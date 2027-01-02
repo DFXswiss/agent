@@ -2,11 +2,26 @@
 agent program and the writes of a combination, at a volume like production's.
 
 **The scene.** `TASKS` tasks of one workgroup and one topic: `EPICS` epics and the others their children, most with
-dates, every tenth child with the second program and its combination, `LINKS` `blocks` links between children; beside
-them `OTHERS` tasks of `ORGS` other organizations. All are copies of tasks the hub created, written in SQL with the
-triggers off, as `test_boards_at_volume.py` seeds; then the seeded tables are vacuumed and analyzed and the hub's start
-objects frozen (`freeze_start_heap`, ADR-1300). The scene's device has room for every session it starts (`ROOM`), so
-the scheduler's worker places what a creation leaves it, as in production.
+dates, every tenth child with the second program and its combination; beside them `OUTSIDE` tasks of the workgroup
+in no topic and `OTHERS` tasks of `ORGS` other organizations. All are copies of tasks the hub created, written in SQL
+with the triggers off, as `test_boards_at_volume.py` seeds; then the database is made quiet (`quiet` of
+`tests/platform/hub/quiet.py`: the seeded tables vacuumed and analyzed, the autovacuum workers waited for, a checkpoint
+written) and the hub's start objects frozen (`freeze_start_heap`, ADR-1300). The scene's device has room for every
+session it starts (`ROOM`), so the scheduler's worker places what a creation leaves it, as in production.
+
+**The links** are `blocks` links of every kind the timeline's summary (`agent_hub.dates.timeline.SUMMARY`) has to tell
+apart, since it reads the organization's links and `hub.task_link` has no index by the organization:
+
+- `LINKS` from a child to the next one by number, which is due later: in the topic and not late;
+- as many from a child to the one before it, which begins earlier: in the topic and late where both have a day;
+- one between every two neighbouring epics without a day of their own, whose bars come from their children: the
+  summary reads the children's days for both ends, and these are late;
+- as many as `LINKS` between two tasks outside the topic and as many from a child to such a task, which the summary
+  reads and does not count;
+- `FOREIGN_LINKS` between tasks of the other organizations, which it must not read row by row.
+
+The seed counts the late links between the topic's epics and their children the plain way, every member with its bar,
+and the answer's summary has to name that number.
 
 **The calls**, each three first requests and then its warm ones, one at a time, by the hub's own figures
 (`agent_hub.http.timing`): the timeline of the topic (the first page, the largest page, the children of an epic),
@@ -43,6 +58,7 @@ from agent_hub.app import freeze_start_heap
 from agent_hub.dates import timeline as timeline_code
 from agent_hub.http import limits, timing
 from tests.platform.hub import scheduler_hold
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.models.conftest import (
     bill,
@@ -67,10 +83,12 @@ from tests.platform.hub.models.conftest import (
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access_candidate_rows_timing import ROOM
 from tests.platform.hub.models.test_pinned import _desk
-from tests.platform.hub.models.test_program_choice import FIRST, PROGRAM, SECOND, _captured, _combination, _new, ready
+from tests.platform.hub.models.test_program_choice import FIRST, PROGRAM, SECOND, _combination, _new, ready
 from tests.platform.hub.models.test_review_child_org import _no_relay
+from tests.platform.hub.operations import test_task_capture
 from tests.platform.hub.operations.test_task_todos import _repo
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.quiet import quiet
 from tests.platform.hub.volume import overrun
 from tests.platform.hub.workflows.support import capture, fields, topic
 
@@ -103,7 +121,26 @@ TASKS = 100_000
 EPICS = 2_000
 """The epics among them; every other task is the child of one."""
 LINKS = 2_000
-"""The `blocks` links between children of the scene."""
+"""The `blocks` links of each kind between tasks of the scene's organization (module docstring, "The links")."""
+OUTSIDE = 4_000
+"""The tasks of the scene's workgroup in no topic: the ends of the links outside the topic."""
+FOREIGN_LINKS = 20_000
+"""The `blocks` links between tasks of the other organizations."""
+SEEDED = ("task", "task_combination", "task_link", "audit")
+"""The tables the seed fills, which `quiet` vacuums and analyzes before the first timed call."""
+LATE = (
+    "WITH epics AS MATERIALIZED (SELECT t.id FROM hub.task t WHERE t.org_id = %(org)s AND t.topic_id = %(topic)s"
+    " AND t.issue_type = 'epic'), members AS MATERIALIZED (SELECT t.id,"
+    " COALESCE(t.start_date, t.due_date, (SELECT min(COALESCE(c.start_date, c.due_date)) FROM hub.task c"
+    " WHERE c.parent_id = t.id)) AS first, COALESCE(t.due_date, t.start_date,"
+    " (SELECT max(COALESCE(c.due_date, c.start_date)) FROM hub.task c WHERE c.parent_id = t.id)) AS last"
+    " FROM hub.task t WHERE t.id IN (SELECT id FROM epics) OR t.parent_id IN (SELECT id FROM epics))"
+    " SELECT count(*), count(*) FILTER (WHERE a.last > b.first) FROM hub.task_link l"
+    " JOIN members a ON a.id = l.from_task_id JOIN members b ON b.id = l.to_task_id WHERE l.kind = 'blocks'"
+)
+"""The `blocks` links between two tasks of the topic's timeline (its epics and their children) and the late ones among
+them, counted the plain way: the bar of every member, then every link between two of them. It is the seed's own
+figure, read before the database is made quiet, and no statement of the hub."""
 OTHERS = 200_000
 """The tasks of the other organizations."""
 ORGS = 500
@@ -158,9 +195,11 @@ def _columns(owner: psycopg.Connection[Any], table: str, without: list[str]) -> 
     ]
 
 
-def _seed(keys: Keys, subject: str, template: str, named: str) -> bool:
-    """Write the scene (module docstring) and return whether the tasks store their program."""
+def _seed(keys: Keys, database: HubDatabase, subject: str, template: str, named: str) -> tuple[bool, int]:
+    """Write the scene (module docstring) and make the database quiet; whether the tasks store their program, and the
+    late links of the topic's timeline as the seed counts them (`LATE`)."""
     dsn, org = _owner(keys), keys.org
+    step = (TASKS - EPICS) // LINKS  # every `step`-th child is an end of a link of each kind
     with psycopg.connect(dsn) as owner, owner.transaction():
         owner.execute(
             "CREATE OR REPLACE FUNCTION public.uuid_v7() RETURNS uuid LANGUAGE sql VOLATILE AS $$ SELECT"
@@ -214,9 +253,16 @@ def _seed(keys: Keys, subject: str, template: str, named: str) -> bool:
                 template,
             ),
         )
+        # the tasks of the workgroup in no topic
+        owner.execute(
+            f"{head_sql} SELECT public.uuid_v7(), %s + g, hub.rank_head(%s + g), NULL, t.issue_type, NULL, NULL, NULL,"
+            f" t.created_at - g * interval '1 second', t.last_activity_at - g * interval '1 second',{same} {copied}"
+            " FROM generate_series(1, %s) g, hub.task t WHERE t.id = %s",
+            (last + TASKS, head + TASKS, OUTSIDE, template),
+        )
         owner.execute(
             "UPDATE hub.task_counter SET last = last + %s, rank_last = rank_last + %s WHERE org_id = %s",
-            (TASKS, TASKS, org),
+            (TASKS + OUTSIDE, TASKS + OUTSIDE, org),
         )
         pinned = _columns(owner, "task_combination", ["task_id"])
         owner.execute(
@@ -226,13 +272,32 @@ def _seed(keys: Keys, subject: str, template: str, named: str) -> bool:
             " AND (p.number - %s) %% 10 = 0",
             (named, org, last + EPICS, last + TASKS, last + EPICS),
         )
-        # `blocks` links between children: each from a child to the next one by number
-        owner.execute(
+        link_sql = (
             "INSERT INTO hub.task_link (id, org_id, from_task_id, to_task_id, kind, created_by, created_at)"
             " SELECT public.uuid_v7(), a.org_id, a.id, b.id, 'blocks', a.owner_id, a.created_at"
-            " FROM hub.task a JOIN hub.task b ON b.org_id = a.org_id AND b.number = a.number + 1"
-            " WHERE a.org_id = %s AND a.number > %s AND a.number < %s AND (a.number - %s) %% %s = 0",
-            (org, last + EPICS, last + TASKS, last + EPICS, (TASKS - EPICS) // LINKS),
+            " FROM hub.task a JOIN hub.task b ON b.org_id = a.org_id AND b.number = "
+        )
+        children = " WHERE a.org_id = %s AND a.number > %s AND a.number < %s AND (a.number - %s) %% %s = "
+        first_child, first_outside = last + EPICS, last + TASKS
+        # `blocks` links between children: each from a child to the next one by number, which is due later
+        owner.execute(link_sql + "a.number + 1" + children + "0", (org, first_child, last + TASKS, first_child, step))
+        # the late ones: each from a child to the one before it by number, which begins earlier
+        owner.execute(link_sql + "a.number - 1" + children + "7", (org, first_child, last + TASKS, first_child, step))
+        # ends whose bar comes from their children: between two neighbouring epics without a day of their own
+        owner.execute(
+            link_sql + "a.number + 3 WHERE a.org_id = %s AND a.number > %s AND a.number <= %s"
+            " AND (a.number - %s) %% 3 = 2",
+            (org, last, last + EPICS - 3, last),
+        )
+        # outside the topic: between two tasks in no topic, and from a child to such a task
+        owner.execute(
+            link_sql + "a.number + 1 WHERE a.org_id = %s AND a.number > %s AND a.number < %s"
+            " AND (a.number - %s) %% 2 = 1",
+            (org, first_outside, first_outside + OUTSIDE, first_outside),
+        )
+        owner.execute(
+            link_sql + "%s + 1 + (a.number - %s) / %s" + children + "11",
+            (first_outside, first_child, step, org, first_child, last + TASKS, first_child, step),
         )
         # the tasks of the other organizations
         owner.execute(
@@ -250,19 +315,30 @@ def _seed(keys: Keys, subject: str, template: str, named: str) -> bool:
             + " FROM generate_series(1, %s) g, hub.task t WHERE t.id = %s",
             (ORGS * 20, OTHERS, template),
         )
+        # links of the other organizations: each between two of these tasks of one organization
+        owner.execute(
+            link_sql + "a.number + %s WHERE a.org_id = md5('org-' || a.number %% %s)::uuid AND a.number <= %s",
+            (ORGS, ORGS, FOREIGN_LINKS),
+        )
     with psycopg.connect(dsn, autocommit=True) as owner:
-        for table in ("task", "task_combination", "task_link", "audit"):
-            owner.execute(f"VACUUM (ANALYZE) hub.{table}")
         [counts] = owner.execute(
             "SELECT (SELECT count(*) FROM hub.task), (SELECT count(*) FROM hub.task WHERE org_id = %s),"
-            " (SELECT count(*) FROM hub.task_combination), (SELECT count(*) FROM hub.task_link)",
-            (org,),
+            " (SELECT count(*) FROM hub.task_combination), (SELECT count(*) FROM hub.task_link),"
+            " (SELECT count(*) FROM hub.task_link WHERE org_id = %s)",
+            (org, org),
         ).fetchall()
+        [(between, late)] = owner.execute(LATE, {"org": org, "topic": subject}).fetchall()
     say(
         f"FIGURE scene: tasks {counts[0]}, of the organization {counts[1]}, combinations {counts[2]},"
-        f" links {counts[3]}, the program stored in the task row: {stored}"
+        f" links {counts[3]}, of the organization {counts[4]}, between tasks of the timeline {between}, late {late};"
+        f" the program stored in the task row: {stored}"
     )
-    return stored
+    assert counts[3] - counts[4] == FOREIGN_LINKS, counts
+    assert counts[4] - between == 2 * LINKS, (counts, between)  # the links with an end outside the topic
+    # the late ones between children with a day, and those between epics whose bars come from their children
+    assert late >= LINKS // 2, (between, late)
+    quiet(database, *(f"hub.{table}" for table in SEEDED))
+    return stored, late
 
 
 def _measure(keys: Keys, label: str, send: Send, warm: int = WARM, route: str | None = None) -> None:
@@ -329,7 +405,7 @@ def _measure(keys: Keys, label: str, send: Send, warm: int = WARM, route: str | 
 
 
 def test_the_task_program_reads_and_writes_at_volume(  # noqa: PLR0915 - one scene, its calls in their order
-    keys: Keys, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
+    keys: Keys, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for kind in limits.PER_MINUTE:
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
@@ -339,7 +415,7 @@ def test_the_task_program_reads_and_writes_at_volume(  # noqa: PLR0915 - one sce
     template = capture(desk_)
     assert fields(desk_, template, {"topic_id": subject}).status_code == 200
     named, _session = _new(keys, **_combination(SECOND))
-    stored = _seed(keys, subject, template, named)
+    stored, late = _seed(keys, migrated_db, subject, template, named)
     freeze_start_heap()
     failed: list[str] = []
 
@@ -363,13 +439,20 @@ def test_the_task_program_reads_and_writes_at_volume(  # noqa: PLR0915 - one sce
         subject,
     )
 
-    def timelines() -> None:
+    def first_page(index: int) -> Any:
+        """The timeline's first page; the scene's very first request of it is a measured one and is checked here, so
+        its figure and its statements count among the first three."""
         answer = writer.browser.get(timeline, **NO_CONTRACT)
-        assert answer.status_code == 200, answer.text[:300]
-        body = answer.json()
-        say(f"FIGURE timeline answer: total {body['total']}, rows {len(body['rows'])}, summary {body['summary']}")
-        assert body["total"] == EPICS
-        _measure(keys, "GET timeline (the first page)", read(timeline))
+        if index == 0:
+            assert answer.status_code == 200, answer.text[:300]
+            body = answer.json()
+            say(f"FIGURE timeline answer: total {body['total']}, rows {len(body['rows'])}, summary {body['summary']}")
+            assert body["total"] == EPICS
+            assert body["summary"]["late_links"] == late, (body["summary"], late)
+        return answer
+
+    def timelines() -> None:
+        _measure(keys, "GET timeline (the first page)", first_page)
         _measure(keys, "GET timeline (100 rows, the widest window)", read(timeline, limit="100", **WIDEST))
         _measure(keys, "GET timeline (the children of an epic)", read(timeline, parent=epic))
 
@@ -438,13 +521,24 @@ def test_the_task_program_reads_and_writes_at_volume(  # noqa: PLR0915 - one sce
     block("POST /v1/tasks", creations)
 
     def captures() -> None:
-        _repo(keys.bill.meter.ops)
+        ops_ = keys.bill.meter.ops
+        _repo(ops_)
         online()
+        captured: list[str] = []
 
         def send(_index: int) -> None:
-            _captured(keys)
+            """One capture, as `test_program_choice._captured` sends it; the hub answers 200 for a refusal too, so the
+            answer has to say that it accepted the capture and made this task."""
+            _asking, session = ops_.session()
+            keys.hub.clock.advance(1)  # after every reading and placement before it
+            _body, task, answer = test_task_capture._capture(ops_, session, f"hub/{new_id()}")
+            assert answer == test_task_capture._accepted(test_task_capture._task(task)), answer
+            captured.append(task)
 
         _measure(keys, "task.capture by a session", send, 10)
+        program = f" AND {PROGRAM_COLUMN} IS NOT NULL" if stored else ""
+        kept = keys.rows(f"SELECT count(*) FROM hub.task WHERE id = ANY(%s::uuid[]){program}", captured)
+        assert kept == [(len(captured),)], (kept, len(captured))  # every capture left its task, with its program
 
     block("task.capture", captures)
 
@@ -483,10 +577,16 @@ def test_the_task_program_reads_and_writes_at_volume(  # noqa: PLR0915 - one sce
             owner.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", (keys.org, keys.device.id))
         client = fleet.client(keys.device)
         listed = f"/v1/device/workgroups/{desk_.wg}/tasks"
-        answer = client.get(listed, **NO_CONTRACT)
-        assert answer.status_code == 200, answer.text[:300]
-        say(f"FIGURE device list answer: rows {len(answer.json().get('tasks', []))}")
-        _measure(keys, "GET /v1/device/workgroups/{wg}/tasks", lambda _i: client.get(listed, **NO_CONTRACT))
+
+        def first_list(index: int) -> Any:
+            """The device's list; its very first request is a measured one and is checked here (`first_page`)."""
+            answer = client.get(listed, **NO_CONTRACT)
+            if index == 0:
+                assert answer.status_code == 200, answer.text[:300]
+                say(f"FIGURE device list answer: rows {len(answer.json().get('tasks', []))}")
+            return answer
+
+        _measure(keys, "GET /v1/device/workgroups/{wg}/tasks", first_list)
         _measure(
             keys,
             "GET /v1/device/workgroups/{wg}/tasks (200 rows)",

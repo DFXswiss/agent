@@ -35,7 +35,9 @@ The task's model (ADR-641; twin of the web's model picker):
   the hub's result for a picker (`state`, `until`, `selectable`, KONZEPT E-58: the tool computes none of it, as the web
   client; for a model that only DFX access runs also `unpinned`, the hub's result for a task without a pinned
   combination), and the models the provider does not offer at all with their reason (`withheld`). The hub's list is
-  the one source: the tool holds no list of models.
+  the one source: the tool holds no list of models. The hub computes the list in the background and stores it
+  (ADR-5092): `computed_at` is the time of that computation as the hub names it, null with a `note` while the hub has
+  stored none for the caller yet (the list is then empty), absent from a hub of an older release.
   Each model shows its provider family (`provider_family`, ADR-1027: named
   by a hub with the feature `multi_agent` on, which then also lists the models of the relayed families `openai` and
   `google` - only a task pinned to such a family takes one; null from a hub that names none); the own subscription and
@@ -438,7 +440,25 @@ def org_models(account: Account, org: str | None) -> dict[str, Any]:
         "default": {"model_access": access, "model_id": model},
         "models": [row for row in (_model(item) for item in models) if row is not None],
         "withheld": [row for row in (_withheld(item) for item in withheld) if row is not None],
+        **_computed(answer),
     }
+
+
+NOT_COMPUTED = "the hub has not stored the list of models for you yet: ask again in a moment"
+"""What `models` says while the hub names no time of a computation (`computed_at` null)."""
+
+
+def _computed(answer: dict[str, Any]) -> dict[str, Any]:
+    """`computed_at` of the list as the hub names it (ADR-5092: a job of the hub computes the list and stores it, the
+    request reads the stored one): the time, or null with the sentence `note` while the hub has stored none for the
+    caller yet; nothing from a hub of an older release, which names none. A value that is no time is
+    `response_invalid`."""
+    if "computed_at" not in answer:
+        return {}
+    ok, computed = _when(answer["computed_at"])
+    if not ok:
+        raise unverified("response_invalid")
+    return {"computed_at": computed} if computed is not None else {"computed_at": None, "note": NOT_COMPUTED}
 
 
 def _task_model(account: Account, args: Any, context: Context) -> dict[str, Any]:

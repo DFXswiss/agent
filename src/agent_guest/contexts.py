@@ -13,10 +13,10 @@ stores no copies of code, git holds it (rule E-67, ADR-072 addendum 2026-12-12):
    ``trees`` the runner sends (``Unsaved``; paths and counts, at most ``UNSAVED_PATHS`` paths, never content; absent
    when the walk exceeded ``files.MAX_ENTRIES``). Every regular file of the session user is read once to hash it as a
    git blob and nothing of it is kept; where a tree names its ``executable`` files (``CONTEXT-TREE-MODES``, ADR-4681
-   section 8), a tracked file with another execute bit, or a link in its place, is ``changed`` although its blob is the
-   same; a link counts like a file whose content is its target, an entry the walk
-   cannot read (a special file, a file of another owner, an unreadable file or directory) is ``unread``, only
-   protected names (``files.path_ok``) are not counted. A runner that sends no ``trees`` (one before
+   section 8; as ``executable_bits`` with ``CONTEXT-MODE-BITS``), a tracked file with another execute bit, or a link
+   in its place, is ``changed`` although its blob is the same; a link counts like a file whose content is its target,
+   an entry the walk cannot read (a special file, a file of another owner, an unreadable file or directory) is
+   ``unread``, only protected names (``files.path_ok``) are not counted. A runner that sends no ``trees`` (one before
    ``CONTEXT-NO-WORKSPACE``; above ``TREE_DIRS_MAX`` directories, ``TREE_FILES_MAX`` paths or ``TREE_REQUEST_BYTES``;
    a commit's tree it does not know; asked again without them after a ``413 size_exceeded`` of the request with them
    - 05-runner.md section 3.6) gets ``workspace: "omitted_too_large"`` with
@@ -126,6 +126,7 @@ root's) and the program continues the thread with ``thread/resume`` (``codex_std
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import errno
 import hashlib
@@ -1101,19 +1102,38 @@ class Unsaved:
         return {**found, "paths": paths}
 
 
+def executable_of(text: str, paths: Iterable[str]) -> frozenset[str]:
+    """The executable files a tree's ``executable_bits`` name (``CONTEXT-MODE-BITS``, b64u): bit ``n % 8`` of byte
+    ``n // 8`` belongs to the path at place ``n`` in code point order. A bit set of another length, or with a bit
+    behind the last path, was made for another tree: ``request_invalid``."""
+    listed = sorted(paths)
+    try:
+        bits = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+    except ValueError:
+        raise FilesError("request_invalid") from None
+    if len(bits) != (len(listed) + 7) // 8 or int.from_bytes(bits, "little") >> len(listed):
+        raise FilesError("request_invalid")
+    return frozenset(path for place, path in enumerate(listed) if bits[place // 8] >> place % 8 & 1)
+
+
 def trees_of(request: list[dict[str, Any]]) -> list[Tree]:
     """The request's ``trees`` (checked by the route's contract): a directory or path that breaks the segment rules
     (``files.path_ok``: ``..``, ``.git``, ...) is ``request_invalid``; a protected name a repository tracks
     (``AGENTS.md``, ``CLAUDE.md``) is left out of its tree - the walk never reads it, so it is neither changed nor
-    deleted. A tree without ``executable`` (its modes are not known) is compared by contents only."""
+    deleted. A tree with neither ``executable`` nor ``executable_bits`` (its modes are not known) is compared by
+    contents only; one with both is ``request_invalid``."""
     found: list[Tree] = []
     for item in request:
         directory, paths = str(item["dir"]), dict(item["files"])
         if not files.path_ok(directory) or any(".." in path.split("/") for path in paths):
             raise FilesError("request_invalid")
         kept = {path: blob for path, blob in paths.items() if files.path_ok(f"{directory}/{path}")}
-        named = item.get("executable")
+        named, bits = item.get("executable"), item.get("executable_bits")
+        if named is not None and bits is not None:
+            raise FilesError("request_invalid")
         executable = None if named is None else frozenset(map(str, named))
+        if bits is not None:
+            executable = executable_of(str(bits), paths)  # over the paths as sent, the protected names included
         found.append(Tree(directory, kept, "sha256" if item.get("format") == "sha256" else "sha1", executable))
     return found
 

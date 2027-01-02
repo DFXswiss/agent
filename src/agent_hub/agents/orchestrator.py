@@ -68,8 +68,8 @@ expired unconfirmed open it anew, a pairing confirmed but not claimed by its dea
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass, fields
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, fields, replace
 from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -112,6 +112,7 @@ _FACT_COLUMNS = (
 )
 _FACT_TABLES = "hub.session s JOIN hub.org o ON o.id = s.org_id LEFT JOIN hub.device d ON d.id = s.device_id"
 _FACTS = f"SELECT {_FACT_COLUMNS} FROM {_FACT_TABLES} WHERE s.id = %s"
+_FACTS_OF = f"SELECT {_FACT_COLUMNS} FROM {_FACT_TABLES} WHERE s.id = ANY(%s::uuid[])"
 _PAIRING_COLUMNS = (
     "id, kem_pub, sig_pub, state, expires_at, device_sig, handover_ct, handover_sig, created_at, vm_claim"
 )
@@ -170,6 +171,14 @@ def facts(connection: Connection, session_id: UUID, *, lock: bool = False) -> Se
     if row is None:
         raise HubError("not_found")
     return SessionFacts(*row)
+
+
+def _facts_of(connection: Connection, sessions: list[UUID]) -> dict[UUID, SessionFacts]:
+    """`facts` of many sessions in one statement (`revoke_unfit`); no statement without a session."""
+    if not sessions:
+        return {}
+    rows = connection.execute(_FACTS_OF, (uuid_array(sessions),)).fetchall()
+    return {row[0]: SessionFacts(*row) for row in rows}
 
 
 def _facts_and_newest(
@@ -867,23 +876,26 @@ or the device stopped being an active platform device (ADR-082 section 9.6)."""
 
 
 def revoke_unfit(
-    connection: Connection, now: datetime, *, org: UUID | None = None, device: UUID | None = None
+    connection: Connection, now: datetime, *, org: UUID | None = None, decertified: Iterable[UUID | str] | None = None
 ) -> list[tuple[UUID, UUID]]:
-    """Revoke (`session_ended`) every confirmed or active session orchestrator of the organization `org` or on the
-    device `device` whose session no longer fits (`UNFIT`), in the caller's transaction (a log append, a
-    decertification); the `(user, agent)` pairs revoked now."""
+    """Revoke (`session_ended`) every confirmed or active session orchestrator of the organization `org` or on one of
+    the devices `decertified` whose session no longer fits (`UNFIT`), in the caller's transaction (a log append,
+    decertifications); the `(user, agent)` pairs revoked now. None fits on a device whose certification ended, also
+    when a later entry of the same batch certified the device again. Its statements do not grow with the orchestrators:
+    one locks them, the next reads the facts of their sessions, and one revokes the unfit ones (ADR-1191)."""
+    on = None if decertified is None else uuid_array(decertified)
     rows = connection.execute(
         "SELECT a.id, a.user_id, a.session_id FROM hub.agent a JOIN hub.session s ON s.id = a.session_id"
         " WHERE a.state IN ('confirmed', 'active') AND (%s::uuid IS NULL OR s.org_id = %s)"
-        " AND (%s::uuid IS NULL OR s.device_id = %s) ORDER BY a.id FOR UPDATE OF a",
-        (org, org, device, device),
+        " AND (%s::uuid[] IS NULL OR s.device_id = ANY(%s::uuid[])) ORDER BY a.id FOR UPDATE OF a",
+        (org, org, on, on),
     ).fetchall()
-    revoked = []
-    for agent_id, user, session_id in rows:
-        if reason(facts(connection, session_id)) in UNFIT:
-            store.revoke(connection, user, agent_id, now, reason="session_ended")
-            revoked.append((user, agent_id))
-    return revoked
+    found = _facts_of(connection, [session_id for _agent, _user, session_id in rows])
+    if decertified is not None:
+        found = {session_id: replace(each, platform=False) for session_id, each in found.items()}
+    unfit = [(user, agent_id) for agent_id, user, session_id in rows if reason(found[session_id]) in UNFIT]
+    store.revoke_locked(connection, unfit, now, reason="session_ended")
+    return unfit
 
 
 def session_hints(connection: Connection, agent_ids: list[UUID]) -> list[tuple[UUID, UUID]]:

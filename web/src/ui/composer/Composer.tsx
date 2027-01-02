@@ -208,12 +208,18 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
       : agent === null && current && setup?.automatic === true
         ? automaticModels(models.list)
         : familyModels(models.list, agent === null ? FIRST_FAMILY : agent.provider_family, agent?.access_kind);
+  // while the hub has no stored list for the person (ADR-5092: it names no time and no model - not yet, or no more
+  // after a list was shown), neither the model of the workgroup's default agent nor one the person picked is replaced
+  // by the default entry or called lost: it stays shown beside the line that the list is being prepared and goes with
+  // the task as it is, and the hub, which decides from the data itself, refuses one that may not run
+  const presetKept = modelList?.computedAt === null ? (model ?? defaultModel) : null;
   // only a model the list of this organization offers for choice goes with the task; else the default (a model chosen
   // in another organization that this one lists without an access is not kept)
   const chosenModel =
-    modelList !== null && modelList.models.some((item) => item.modelId === wanted && selectable(item))
+    presetKept ??
+    (modelList !== null && modelList.models.some((item) => item.modelId === wanted && selectable(item))
       ? wanted
-      : DEFAULT_MODEL;
+      : DEFAULT_MODEL);
   // a model the person chose is never dropped without a word: where it cannot go with the task - the agent setup
   // arrived after the choice and its agent does not run the model, the organization changed, the list is not read - the
   // form says so and holds the start until the person chooses again (a model, or the default)

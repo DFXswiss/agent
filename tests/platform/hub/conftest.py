@@ -13,6 +13,7 @@ from __future__ import annotations
 import atexit
 import contextlib
 import dataclasses
+import itertools
 import json
 import os
 import re
@@ -120,7 +121,8 @@ def admin_params() -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class HubDatabase:
-    """A fresh database of one test with its own owner and writer roles."""
+    """A fresh database of one test with its owner and writer roles: its own (`own_database`) or those of the process's
+    shared template (`template_copy`)."""
 
     admin_params: dict[str, Any] = field(repr=False)
     name: str
@@ -532,11 +534,15 @@ def make_template(params: dict[str, Any]) -> tuple[HubDatabase, MigratedTemplate
 _TEMPLATES: dict[str, MigratedTemplate] = {}
 
 
-def migrated_template(params: dict[str, Any]) -> MigratedTemplate:
+def migrated_template(params: dict[str, Any], *, shared: bool = False) -> MigratedTemplate:
     """The migrated template of this test process on the server of `params` (each xdist worker has its own, so no
     other session reads it while it is copied), made on first use and dropped when the process ends. A function, not
-    a fixture: the conftests that reuse `migrated_db` by importing it need nothing more."""
-    key = json.dumps(params, sort_keys=True, default=str)
+    a fixture: the conftests that reuse `migrated_db` by importing it need nothing more.
+
+    `shared` names the template whose roles its copies keep (`template_copy`), a second one beside the template of
+    `copy_template`: REASSIGN OWNED and DROP OWNED also reach the databases of a role on the whole server, so a
+    `copy_template` from the shared one would take every living copy from its owner and its writer."""
+    key = json.dumps([params, shared], sort_keys=True, default=str)
     found = _TEMPLATES.get(key)
     if found is None:
         database, found = make_template(params)
@@ -584,33 +590,39 @@ def copy_template(database: HubDatabase, template: MigratedTemplate) -> None:
         admin.execute(script)  # one round trip, one transaction
 
 
+_COPY_NUMBERS = itertools.count(1)
+"""The numbers of this process's copies (`template_copy`), each given once."""
+
+
 @contextmanager
 def template_copy() -> Iterator[HubDatabase]:
     """A database of its own that is a copy of the process's migrated template, with the template's two roles: its
     objects and privileges are theirs already, so nothing is handed over (`copy_template` does that for other roles,
-    which cost as much as the copy itself). Dropped at the end; the roles stay for the next test of the process, so a
-    test that changes a role puts it back."""
-    template = migrated_template(admin_params())
-    database = dataclasses.replace(template.database, name=f"t_hub_{secrets.token_hex(6)}")
+    which cost as much as the copy itself). Its name is the template's, which is there once on the server and belongs to
+    this process, with a number given once. Dropped at the end over a connection of its own, also when making it failed
+    or the server's answer was lost, but only when the name was seen free before: else the database is another's. The
+    roles stay for the next test of the process, so a test that changes a role puts it back."""
+    template = migrated_template(admin_params(), shared=True)
+    database = dataclasses.replace(template.database, name=f"{template.name}_{next(_COPY_NUMBERS)}")
     name, owner, writer = map(sql.Identifier, (database.name, database.owner_role, database.writer_role))
-    with psycopg.connect(**database.admin_params, autocommit=True) as admin:
-        admin.execute(
-            sql.SQL("CREATE DATABASE {} TEMPLATE {} OWNER {}").format(name, sql.Identifier(template.name), owner)
-        )
-        try:
+    ours = False
+    try:
+        with psycopg.connect(**database.admin_params, autocommit=True) as admin:
+            there = admin.execute("SELECT 1 FROM pg_catalog.pg_database WHERE datname = %s", (database.name,))
+            ours = there.fetchone() is None
+            admin.execute(
+                sql.SQL("CREATE DATABASE {} TEMPLATE {} OWNER {}").format(name, sql.Identifier(template.name), owner)
+            )
             admin.execute(
                 sql.SQL("REVOKE ALL ON DATABASE {0} FROM PUBLIC; GRANT CONNECT ON DATABASE {0} TO {1}").format(
                     name, writer
                 )
             )
-        except BaseException:
-            drop_database(admin, database.name, ())
-            raise
-    try:
         yield database
     finally:
-        with psycopg.connect(**database.admin_params, autocommit=True) as admin:
-            drop_database(admin, database.name, ())
+        if ours:
+            with psycopg.connect(**database.admin_params, autocommit=True) as admin:
+                drop_database(admin, database.name, ())
 
 
 def forget_access_decisions() -> None:

@@ -5,18 +5,25 @@ gets."""
 from __future__ import annotations
 
 import logging
+import threading
+from collections.abc import Callable
 from datetime import timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
 import pytest
 
 from agent_hub import redrepair
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.agents import pinning
+from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.crypto.ids import uuid7
+from agent_hub.errors import HubError
+from agent_hub.handling import task as handling
+from agent_hub.measuring.rules import MOVED
 from agent_hub.pulls.redbranch import rules
-from agent_hub.redrepair import jobs, store
+from agent_hub.redrepair import jobs, orders, store
+from agent_hub.redrepair import signals as repair_signals
 from agent_hub.sessions.prompts import REPAIR_REASON
 from agent_hub.workflowruns import jobs as sending
 from agent_hub.workflowruns import store as runs
@@ -178,6 +185,73 @@ def test_it_works_without_hub_leads_and_without_the_coordinator(red: Red) -> Non
     assert red.rows("SELECT 1 FROM hub.task_mode WHERE mode = 'coordinator' AND state = 'on'") == []
 
 
+@pytest.mark.parametrize("open_task", [False, True], ids=["no task before", "after the lock of the causing task"])
+def test_a_new_task_is_chosen_and_written_under_the_audit_lock(
+    red: Red, monkeypatch: pytest.MonkeyPatch, *, open_task: bool
+) -> None:
+    """Red before: the first task's rows were written before the lock, and the choice of its program waited for the lock
+    of the creations, which take the audit lock while they hold that one."""
+    task, _ = red.task(12, state="failed" if open_task else "closed")
+    red.owned(task, red.ops.scene.reader)  # may not write any more, so the order goes to a new task
+    red.own()
+    red.broken(12)
+    chosen, seen = pinning.for_new_task, list[tuple[int, int, bool]]()
+
+    def noted(connection: psycopg.Connection[Any], *args: Any, creator: pinning.Creator, **named: Any) -> Any:
+        seen.append((*_before_the_row(connection), creator.starts))
+        return chosen(connection, *args, creator=creator, **named)
+
+    monkeypatch.setattr(pinning, "for_new_task", noted)
+    assert red.pass_() == {"ordered": 1}
+    assert seen == [(1, 1, False)]  # the audit lock, before the new task's row, and never the lock of the creations
+    assert len(red.tasks()) == 2
+
+
+def _before_the_row(connection: psycopg.Connection[Any]) -> tuple[int, int]:
+    """Whether the transaction holds the audit lock, and the number of the tasks it sees."""
+    held = (
+        "SELECT count(*) FROM pg_catalog.pg_locks WHERE locktype = 'advisory' AND granted AND classid = 0"
+        " AND objid = %s AND objsubid = 1 AND pid = pg_backend_pid()"
+    )
+    [(locks,)] = connection.execute(held, (AUDIT_LOCK,)).fetchall()
+    [(tasks,)] = connection.execute("SELECT count(*) FROM hub.task").fetchall()
+    return locks, tasks
+
+
+def test_a_new_task_is_written_under_the_audit_lock_also_where_nothing_chooses_its_program(
+    red: Red, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    red.task(12, state="closed")
+    red.broken(12)
+    monkeypatch.setattr(orders, "MULTI_AGENT", "multi_agent_switched_off")
+    model, seen = handling.start_model, list[tuple[int, int]]()
+
+    def noted(connection: psycopg.Connection[Any], *args: Any, **named: Any) -> Any:
+        seen.append(_before_the_row(connection))
+        return model(connection, *args, **named)
+
+    monkeypatch.setattr(handling, "start_model", noted)
+    assert red.pass_() == {"ordered": 1}
+    assert seen[0] == (1, 1)
+
+
+def test_a_program_nobody_may_start_leaves_no_task_and_is_asked_again(
+    red: Red, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    closed, _ = red.task(12, state="closed")
+    red.broken(12)
+
+    def refused(*_args: Any, **_named: Any) -> Any:
+        raise HubError("combination_unavailable")
+
+    with monkeypatch.context() as now:
+        now.setattr(pinning, "for_new_task", refused)
+        assert red.pass_() == {"waiting": 1}
+        assert (red.repair(), red.orders(), red.tasks()) == (("waiting", "not_startable", 0), [], [closed])
+    assert red.pass_(MINUTE) == {"ordered": 1}
+    assert red.repair() == FAILED_CHECK
+
+
 # --- one repair per cause ---
 
 
@@ -269,6 +343,21 @@ def test_a_measuring_run_that_covers_an_expired_row_is_its_repair(red: Red) -> N
     assert red.pass_() == {"ended": 1}
     assert red.orders() == []
     assert red.steps() == [("measuring", "run_covers"), ("measuring", "waits_for_merge"), ("ended", "cause_ended")]
+
+
+def test_the_end_of_the_measuring_run_reaches_its_repair_without_the_timer(red: Red) -> None:
+    red.own()
+    _expired(red)
+    run = red.measuring(ROW)
+    assert red.pass_() == {"measuring": 1}
+    red.published(run)
+    before, [told] = red.wakes(), repair_signals.SUBSCRIBERS[MOVED]
+    told(MOVED, {"job_id": uuid7()})  # of a VM alone
+    assert red.wakes() == before
+    told(MOVED, {"run_id": run})
+    assert red.wakes() == before + 1
+    assert red.pass_() == {"measuring": 1}
+    assert red.repair() == ("measuring", "waits_for_merge", 0)
 
 
 def test_an_older_run_whose_pull_request_is_open_still_covers_the_row(red: Red) -> None:
@@ -412,6 +501,42 @@ def test_an_infrastructure_failure_that_stays_red_after_its_one_run_gets_a_repai
     assert red.steps() == [("rerun", "failed_run"), ("ordered", "stopped_run")]
 
 
+def _expires(red: Red) -> None:
+    """The request waited too long for the hub's writer."""
+    red.clock.advance(runs.OPEN_FOR.total_seconds() + 1)
+
+
+def _stops(red: Red) -> None:
+    """A hub claimed the request and stopped before it recorded an outcome."""
+    asked = "UPDATE hub.workflow_run_request SET state = 'claimed', claimed_at = %s"
+    red.ops.desk.execute(asked, red.clock())
+    red.clock.advance(sending.STUCK.total_seconds() + 1)
+
+
+@pytest.mark.parametrize(
+    ("answer", "before", "state"),
+    [(422, None, "refused"), (502, None, "unsettled"), (201, _expires, "refused"), (201, _stops, "unsettled")],
+    ids=["refused", "no answer", "expired", "stopped hub"],
+)
+@pytest.mark.usefixtures("listed_light")
+def test_a_re_run_that_went_nowhere_gets_its_repair_without_the_timer(
+    red: Red, answer: int, before: Callable[[Red], None] | None, state: str
+) -> None:
+    """Red before: the repair stayed `rerun` until the next sweep."""
+    red.own()
+    red.broken(types="timed_out")
+    red.failed_run("b", "types")
+    assert red.pass_() == {"rerun": 1}
+    if before is not None:
+        before(red)
+    woken, provider = red.wakes(), cast(Any, Provider(answer))
+    sender = Sender(Coordinating(str(red.org)), lambda: provider)
+    assert sending.run_pass(red.ops.hub.pool, red.clock(), ON, sender) == {state: 1}
+    assert red.wakes() == woken + 1
+    assert red.pass_() == {"ordered": 1}
+    assert red.repair() == ("ordered", "stopped_run", 1)
+
+
 @pytest.mark.usefixtures("listed_light")
 def test_a_run_outside_the_reviewed_list_is_never_run_again(red: Red) -> None:
     red.own()
@@ -496,6 +621,45 @@ def test_a_branch_that_left_the_list_gets_no_order(red: Red) -> None:
     assert (red.pass_(), red.orders()) == ({}, [])
 
 
+@pytest.mark.parametrize("left", ["list", "coordination"])
+def test_a_branch_that_leaves_while_a_pass_runs_gets_no_order(red: Red, left: str) -> None:
+    """The pass has read what is due, and the decision comes after the change."""
+    red.task(12)
+    red.broken(12)
+    with red.ops.hub.pool.connection() as connection, connection.transaction():
+        [(cause, repo, _new)] = store.due(connection)
+        if left == "list":
+            red.unlisted(judged=False)
+        else:
+            red.coordinated(on=False)
+        assert store.step(connection, cause, repo, red.clock(), red.hub()).kind == store.LEFT
+    assert red.orders() == []
+
+
+def test_every_open_cause_is_decided_on_however_many_stay_open(red: Red) -> None:
+    """Red before: only the first 500 of all organizations got a decision."""
+    red.broken()
+    desk = red.ops.desk
+    desk.execute(
+        "INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at) SELECT md5('b' || n)::uuid, b.org_id,"
+        " b.repo_id, 'release/' || n, b.listed_at FROM hub.core_branch b, generate_series(1, 501) n WHERE b.id = %s",
+        red.id(),
+    )
+    desk.execute(
+        "INSERT INTO hub.core_branch_red (id, org_id, branch_id, since, head_sha, checks) SELECT md5('r' || n)::uuid,"
+        " e.org_id, md5('b' || n)::uuid, e.since, e.head_sha, e.checks FROM hub.core_branch_red e,"
+        " generate_series(1, 501) n"
+    )
+    desk.execute(
+        "INSERT INTO hub.core_branch_red_cause (id, org_id, red_id, kind, reason, since, entries, entries_total,"
+        " unjudged, pulls_unnamed) SELECT md5('c' || n)::uuid, c.org_id, md5('r' || n)::uuid, c.kind, c.reason,"
+        " c.since, c.entries, c.entries_total, c.unjudged, c.pulls_unnamed FROM hub.core_branch_red_cause c,"
+        " generate_series(1, 501) n"
+    )
+    with red.ops.hub.pool.connection() as connection:
+        assert len({cause for cause, _repo, _new in store.due(connection)}) == 502
+
+
 def test_the_open_repair_of_a_branch_that_left_the_list_ends(red: Red) -> None:
     red.task(12, state="closed")
     red.broken(12)
@@ -549,7 +713,66 @@ def test_a_release_branch_shares_the_repair_of_develop_and_then_waits_for_the_re
     assert [row[0] for row in red.orders()] == ["order"]
 
 
+def test_a_release_that_did_not_help_is_no_wait_for_a_release(red: Red) -> None:
+    """The shared repair ends, and before the next pass the release branch moves and stays red: its new head gets an
+    order of its own (ADR-4983, point 9)."""
+    red.own()
+    red.task(12)
+    red.broken(12)
+    red.pass_()
+    _released(red, "staging", "d", "e", types="failure")
+    assert red.pass_() == {"shared": 1}
+    red.branch = "develop"
+    red.repaired("c", "b")
+    red.branch = "staging"
+    red.push("f", "e")
+    red.check("f", types="failure")
+    red.step(MINUTE)
+    assert red.pass_() == {"ended": 1, "ordered": 1}
+    assert red.repair(branch="staging") == FAILED_CHECK
+
+
 # --- attempts ---
+
+
+def test_a_report_that_comes_while_the_attempt_fails_comes_after_it(red: Red, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Red before: the order was delivered and had failed at once, so a second task worked on the same repair."""
+    task, _ = red.task(12, state="idle")
+    red.broken(12)
+    red.pass_()
+    session = red.started(task, "idle")
+    [notice] = red.notices()
+    failure, answers = orders.failure, list[tuple[int, Any]]()
+    device = threading.Thread(target=lambda: answers.append(red.report(notice, session)))
+
+    def beside(*args: Any) -> str | None:
+        found = failure(*args)
+        device.start()
+        device.join(0.5)
+        return found
+
+    monkeypatch.setattr(orders, "failure", beside)
+    assert red.pass_(OVER_HOUR) == {"paused": 1}
+    device.join(10)
+    assert answers[0][0] == 200
+    assert red.orders() == [("order", 1, task, False, "not_picked_up")]
+
+
+def test_an_attempt_waits_for_a_report_that_came_first(red: Red) -> None:
+    """The decision is left to a later pass, which then finds the order delivered."""
+    task, _ = red.task(12, state="idle")
+    red.broken(12)
+    red.pass_()
+    session = red.started(task, "idle")
+    with red.ops.hub.pool.connection() as device, device.transaction():
+        device.execute(
+            "UPDATE hub.core_branch_repair_order SET delivered_at = %s, delivered_by = %s, session_id = %s",
+            (red.clock(), red.ops.device.id, session),
+        )
+        red.move(session, "working")
+        assert red.pass_(OVER_HOUR) == {}
+    assert red.pass_() == {}
+    assert (red.repair(), red.orders()) == (FAILED_CHECK, [("order", 1, task, True, None)])
 
 
 def test_a_repair_that_fails_is_tried_three_times_and_then_needs_a_person(red: Red) -> None:
@@ -603,6 +826,29 @@ def test_the_wait_for_a_device_uses_up_no_attempt_and_is_named(red: Red) -> None
     assert red.repair() == ("paused", "not_picked_up", 1)
     steps = [("ordered", "failed_check"), ("ordered", "waits_for_start"), ("ordered", "failed_check")]
     assert red.steps() == [*steps, ("paused", "not_picked_up")]
+
+
+@pytest.mark.parametrize("delivered", [False, True])
+def test_the_start_of_the_session_takes_the_named_wait_back_without_the_timer(red: Red, *, delivered: bool) -> None:
+    """Red before: the page said `waits_for_start` until the next sweep, also of an order the session had taken."""
+    red.task(12, state="closed")
+    red.broken(12)
+    assert red.pass_() == {"ordered": 1}
+    task = red.orders()[0][2]
+    session = red.started(task, "agent_starting")
+    assert red.pass_(OVER_TEN) == {"ordered": 1}
+    assert red.repair() == ("ordered", "waits_for_start", 1)
+    before = red.wakes()
+    red.reports(session, "prompt_delivering")
+    if delivered:
+        red.handed(task)
+    red.tell()
+    assert red.wakes() == before + 1
+    assert red.pass_() == {"ordered": 1}
+    assert red.repair() == FAILED_CHECK
+    red.reports(session, "idle")
+    red.tell()
+    assert red.wakes() == before + 1  # no repair names a wait any more
 
 
 def test_a_repair_whose_pull_request_closed_without_a_merge_goes_to_the_same_task_again(red: Red) -> None:
@@ -846,10 +1092,58 @@ def test_what_only_the_timer_found_is_logged_as_a_defect(
     assert red.pass_() == {}
     red.broken(12)
     if announced:
-        redrepair.announce()
+        redrepair.announce([red.causes()["code"].id])
     assert red.pass_() == {"ordered": 1}
     red.pass_(MINUTE)
     assert _missed(caplog) == (0 if announced else 1)
+
+
+@pytest.mark.parametrize(
+    ("own", "after", "missed"), [(False, 5, 1), (False, 11, 1), (True, 5, 0), (True, 11, 1)], ids=str
+)
+def test_only_its_own_announcement_in_time_explains_a_cause_the_timer_found(
+    red: Red, caplog: pytest.LogCaptureFixture, own: bool, after: int, missed: int
+) -> None:
+    """The sweep finds the cause of `develop` without its event; then the one of `staging`, or itself, is announced.
+    Red before: any announcement took back every find, also one that was overdue."""
+    caplog.set_level(logging.WARNING, "agent_hub.redrepair")
+    red.task(12)
+    red.branch = "staging"
+    red.green("d")
+    red.push("e", "d")
+    red.check("e", web="failure")
+    assert red.step(MINUTE)
+    other = red.causes()["code"].id
+    red.pass_()
+    red.branch = "develop"
+    red.broken(12)
+    # `staging` gets its order now as well: the merge into `develop` names who owns its task
+    assert red.pass_() == {"ordered": 2}
+    red.clock.advance(after)
+    redrepair.announce([red.causes()["code"].id if own else other])
+    red.pass_()
+    red.pass_(MINUTE)
+    assert _missed(caplog) == missed
+
+
+def test_an_announcement_outlives_a_pass_that_failed(
+    red: Red, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fails(_connection: object) -> Any:
+        raise RuntimeError("invented")
+
+    caplog.set_level(logging.WARNING, "agent_hub.redrepair")
+    red.task(12)
+    red.pass_()
+    red.broken(12)
+    redrepair.announce([red.causes()["code"].id])
+    with monkeypatch.context() as broken:
+        broken.setattr(store, "due", fails)
+        with pytest.raises(RuntimeError, match="invented"):
+            red.pass_()
+    assert red.pass_() == {"ordered": 1}
+    red.pass_(MINUTE)
+    assert _missed(caplog) == 0
 
 
 def test_the_first_pass_after_a_start_logs_nothing(red: Red, caplog: pytest.LogCaptureFixture) -> None:

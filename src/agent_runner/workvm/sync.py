@@ -741,6 +741,18 @@ def _check_only(pack: _Pack, only: str | None) -> None:
         raise _invalid("manifest_invalid")
 
 
+def unpack_single(pack_path: Path | str, name: str, out_path: Path | str) -> int:
+    """Write the one file `name` of a `workvm-job packfile` pack to `out_path`, for a caller outside the workspace (a
+    person's tool, ADR-5285); its size. A pack that holds anything else is refused (`_check_only`)."""
+    pack = _scan_pack(pack_path)
+    _check_only(pack, name)
+    size, _sha, offset = pack.files[name]
+    with sealfile.open_read(pack_path) as source, sealfile.open_write(out_path) as out:
+        source.seek(offset)
+        _read_exact(source, size, out.write)
+    return size
+
+
 def merge_from_vm(
     workspace_tar_path: Path | str,
     vm_tar_path: Path | str,

@@ -114,6 +114,7 @@ What the three tasks show:
 - **The order of that quarter is fixed to the ping itself** (amendment of 2027-01-01, #5270): its session, then its time, then its ID, which never change.
   No ping has a rank in it, so no ping that comes, goes, is held or is released moves another one.
   - The hub keeps per device where it is (`hub.device_ping_turn`): a turn shows the pings after a certain ping for at least 90 seconds, and the first read after that goes on after the last ping the turn showed.
+    The read stores the next turn before its answer and never waits for another hub that stores one for the same device: it then stores nothing, and the next read finds what is left to store.
   - A round takes only the pings written until it began, so arrivals cannot make it longer; they have their turn in the next round.
   - While a turn goes on, its end only moves back, when pings of before came in.
     So the quarter never goes past a ping that was not on every page of the turn.

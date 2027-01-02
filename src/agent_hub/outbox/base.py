@@ -34,7 +34,7 @@ notification worker (`agent_hub.usage.outbox.frame_later`): the push only queues
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -42,6 +42,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.audit.agents import SessionActor
 from agent_hub.audit.chain import AuditHeld, try_audit_lock, wait_audit_lock
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
@@ -57,12 +58,21 @@ if TYPE_CHECKING:
     from agent_hub.clock import Clock
     from agent_hub.consumption.prices import Market
     from agent_hub.http.readlog import ReadLog
+    from agent_hub.outbox.bodies import AuditBody
 
 Connection = psycopg.Connection[Any]
 Write = Callable[["PushContext", list[Any]], None]
 """A writer of rows the items of a push left for its end (`ItemContext.together`)."""
 PLATFORM_KIND = "platform"
 """The `kind` of a platform device in `hub.device`."""
+CLAIM = (
+    "SELECT id FROM unnest(%s::text[]) AS id"
+    " WHERE NOT pg_try_advisory_xact_lock(hashtextextended('hub.workvm:' || id, 0))"
+)
+"""Try to lock each of the work VM IDs for the transaction, without waiting; returns the IDs another push holds now.
+A push takes the lock of every work VM it may claim before its first item (`agent_hub.outbox.process.claim_workvms`),
+and a `metrics` item that of one it finds open only at its own read (`agent_hub.outbox.handlers_metrics.hold`). A key
+two IDs share only makes one of their pushes end early or drop that work VM's samples."""
 
 
 class EventsFirst(Exception):
@@ -80,8 +90,9 @@ class AuditFirst(Exception):
 
 class SavepointsFirst(Exception):
     """A part that runs its items without a savepoint each (`PushContext.bare`) met an item that is refused for its
-    content: what the item wrote before its refusal cannot be undone alone. The caller rolls the part back and runs it
-    again with a savepoint per item (`process(..., bare=False)`), which rejects exactly that item."""
+    content and may have written: what it wrote before its refusal cannot be undone alone. The caller rolls the part
+    back and runs it again with a savepoint per item (`process(..., bare=False)`), which rejects exactly that item. An
+    item that only read is refused in its place instead (`agent_hub.outbox.process`, rule 3)."""
 
 
 class TurnFirst(Exception):
@@ -90,11 +101,34 @@ class TurnFirst(Exception):
     back, and the push gives both back and goes on with that part in its turn (`agent_hub.outbox.copies`)."""
 
 
+@dataclass
+class Owed:
+    """A task whose derivation applied session transitions of a part left for later (`PushContext.owed`): the one state
+    all of them reported, and what each of them has to send (`agent_hub.sessions.taskstate.settle_all`, `recorded`).
+    `turn`: the session whose turn ended with the last of them, None once anything of the task followed it, another
+    transition or a step of an operation: only the derivation right after the end of its turn books a task without the
+    device's proof (`turns_ended`, ADR-4681 section 8)."""
+
+    state: str
+    effects: list[Effects] = field(default_factory=list)
+    turn: UUID | None = None
+
+
 class PartsSpent(Exception):
     """A push that has run its parts with events or the audit lock (`agent_hub.outbox.process.PARTS`) met a part that
     is not quiet after all (`process(..., spent=True)`): it holds an event or an item that may take the audit lock, or
     one of its items is refused, whose audit row needs that lock. The caller rolls the part back and ends the push at
     the part before, as at the limit: the runner pushes the rest, whose first part this one is then."""
+
+
+@dataclass(frozen=True)
+class Reporter:
+    """What the `audit` items of a session take from its row (`agent_hub.outbox.handlers_audit`)."""
+
+    scope: tuple[UUID, UUID, UUID, UUID]
+    """`(org_id, wg_id, task_id, session_id)`."""
+    device: UUID | None
+    actor: SessionActor
 
 
 @dataclass
@@ -120,6 +154,16 @@ class PushContext:
     reads: set[tuple[Any, ...]] = field(default_factory=set)
     """The read keys (`agent_hub.http.readlog.read_key`) whose first row this push appended: an identical read later
     in the same push is counted in that row's window after the commit, not appended again."""
+    audit_bodies: Sequence[AuditBody] = ()
+    """The bodies of the part's new `audit` items, whose sessions and steps are read once for all of them."""
+    turned: frozenset[UUID] = frozenset()
+    """The sessions the part's new `session_transition` items name: a turn of them may begin in the part."""
+    reporters: dict[UUID, Reporter] | None = None
+    """The sessions of `audit_bodies`, read by the first of these items behind the audit lock, which every change of a
+    membership and of a session's device holds; None until then."""
+    open_reads: dict[tuple[UUID, str, str], list[tuple[Any, ...]]] | None = None
+    """What the reads among `audit_bodies` prove as told (`agent_hub.notifications.steps.reads_open`), read by the first
+    of them behind the audit lock, which every writer of a step's ping holds; None until then."""
     session_frames: dict[UUID, tuple[UUID, UUID]] = field(default_factory=dict)
     """The sessions whose `session` frame the push's `usage` items leave for after the commit, with their org and
     task (`agent_hub.usage.outbox.frame_later`): built once for all of them, however many items name a session."""
@@ -149,9 +193,14 @@ class PushContext:
     ahead: bool = False
     """The push brings the steps of a start before older items of its device (`agent_hub.outbox.ahead`)."""
     audited: bool = False
-    """Whether the part surely holds the audit lock: taken before its first item (`agent_hub.outbox.process`, rules 2a
-    and 2c) or without waiting, behind a shared row (`behind_shared_row`) or for the audit row of a refused item
-    (`before_refusal`)."""
+    """Whether the part surely holds the audit lock: taken before its first item when it runs again with the lock
+    first (`agent_hub.outbox.process`, rule 2c), before its first item that may need it in a part with events and
+    reports (rule 2a, `before_report`), or without waiting, behind a shared row (`behind_shared_row`) or for the audit
+    row of a refused item (`before_refusal`)."""
+    claimed: frozenset[str] = frozenset()
+    """The work VM IDs whose lock the part took before its first item (`agent_hub.outbox.process.claim_workvms`): a
+    `metrics` item takes the lock of every other work VM it may claim itself, before it writes
+    (`agent_hub.outbox.handlers_metrics.hold`)."""
     shared: bool = False
     """Whether the part may hold a row that pushes of other devices write as well (`took_shared_row`)."""
     reports: bool = False
@@ -160,10 +209,21 @@ class PushContext:
     bare: bool = False
     """Whether the part runs its items without a savepoint each (`agent_hub.outbox.process`, rule 3): a savepoint costs
     two statements per item while the part holds the audit lock the pushes of all devices wait for, and it is needed
-    only for an item that is refused, which ends such a part (`SavepointsFirst`)."""
+    only for an item that is refused after it may have written, which ends such a part (`SavepointsFirst`)."""
     turn: bool = True
     """Whether the part may wait for the audit lock: its push has its turn (`agent_hub.audit.turns`). One without takes
     the lock only without waiting (`before_refusal`)."""
+    settling: bool = False
+    """Whether the caller settles the tasks the session transitions of the part leave (`ItemContext.owes`); without it
+    each transition derives its task itself (`agent_hub.outbox.ahead`)."""
+    tasks: dict[UUID, UUID] = field(default_factory=dict)
+    """The task of each session of the pushing device that a transition of the part names, by session
+    (`agent_hub.outbox.handlers_session.prepare`): a session never changes its task."""
+    step_tasks: dict[str, UUID] = field(default_factory=dict)
+    """The task of each operation the part reports a step of behind a session transition, by operation
+    (`agent_hub.outbox.handlers_operation.tasks_of`): an operation never changes its task."""
+    owed: dict[UUID, Owed] = field(default_factory=dict)
+    """The tasks the applied transitions of the part left to be derived (`agent_hub.outbox.process`, rule 3b)."""
     spent: bool = False
     """Whether the push has run its parts with events or the audit lock (`agent_hub.outbox.process.PARTS`): this part
     is stored only if it stays quiet, so where it would take the audit lock it ends instead (`PartsSpent`)."""
@@ -175,7 +235,10 @@ class PushContext:
         the part takes it here, waiting, unless it has it. So the measurements ahead of the first such item - `metrics`,
         `job_memory`, `usage`, the `runtime` of a VM - run before the lock, which the whole hub waits for: they hold
         nothing but rows of the pushing device, which no holder of the audit lock waits for (`_free`), so the order of
-        the locks stays organization rows, audit lock, rows of the reports, scope heads."""
+        the locks stays organization rows, audit lock, rows of the reports, scope heads. The rows of a work VM are the
+        pushing device's only while no other device may claim the ID: a `metrics` item writes them behind the lock of
+        the work VM, taken without waiting, unless its own stored samples settle the owner
+        (`agent_hub.outbox.handlers_metrics.hold`), so no push of another device ever waits for them."""
         if self.reports and not self.audited:
             wait_audit_lock(self.connection)
             self.audited = True
@@ -283,11 +346,18 @@ class ItemContext:
     batches: dict[Write, list[Any]] = field(default_factory=dict)
     """The rows the item leaves for the end of its push (`together`); a refused item's are dropped with it."""
     settles: list[UUID] = field(default_factory=list)
-    """The tasks whose state and attention record follow a reported operation step of the item: settled once for all
-    items of the part, after the last one (`agent_hub.outbox.process`, rule 3b); a refused item's are dropped."""
+    """The tasks whose state and attention record follow a reported operation step of the item, or the end of a waiting
+    prompt without a turn (its confirmed withdrawal, its refusal by the guest): settled once for all items of the part,
+    after the last one (`agent_hub.outbox.process`, rule 3b); a refused item's are dropped."""
+    owes: tuple[UUID, str, UUID | None] | None = None
+    """The task the item's session transition left to be derived, with the reported state and the session when its turn
+    ended with it (`PushContext.owed`); a refused item's is dropped with it."""
     taken: bool = False
     """The hub took what the item reports before, in another push: the step of a start that came ahead of the queue
     (`agent_hub.outbox.ahead`). It changed nothing now."""
+    unwritten: bool = False
+    """The handler only read so far: a refusal (`HubError`) raised now leaves nothing to undo
+    (`agent_hub.outbox.process`, rule 3). A handler sets it for its checks and clears it before its first write."""
 
     @property
     def status(self) -> str:

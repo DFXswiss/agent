@@ -14,12 +14,18 @@ move a link. `HubPulls.find(repo, number, org_id)` reads that link back on any d
    creation by the platform, D-12) and its sealed body opens with that epoch's key under the origin
    `device:<session_id>` and the row's task, names exactly this repository and number (`open_pr_link_body` recomputes
    the tag) and is not sealed as adopted (the session's `github.create_pull_request` found the pull request open
-   already, `contexts.prlinks`). Every candidate link is read; a link sealed as adopted vetoes every link of the same
-   session, also one of another epoch sealed before CI-02 (the runner registers its adopted links once more after the
-   update, migration `0070_adopted_pr_links`; the hub replaces the body of the same epoch and tag, a rotated epoch gets
-   a link of its own), but never the link of another session that created the pull request (after a key rotation the
-   creator's link and an adopter's link lie under different epochs). A link without a body (registered by an older
-   runner) authenticates no task and does not count;
+   already, `contexts.prlinks`). Every candidate link is read; a link sealed as adopted vetoes the links of the same
+   session under older epochs, which were sealed before CI-02 (the runner registers its adopted links once more after
+   the update, migration `0070_adopted_pr_links`; the hub replaces the body of the same epoch and tag, a rotated epoch
+   gets a link of its own). A link of that session under a newer epoch counts only where the hub has the session's row
+   as the creator (`opened_as` `created`, contracts/changes/PR-LINK-OPENED-AS.md): an undecided find is registered as
+   adopted and, once it is decided to be the session's creation, again under the key of that time
+   (`operations.creations`), while later work on the pull request (`github.merge_base`) makes a link as well. A link
+   whose session only adopted the pull request or worked on it by the hub's rows never counts, whatever its body says;
+   without that answer (an older hub, or no row) it counts unless the session has a link sealed as adopted. That mark
+   does not veto the link of another session that created the pull request (after a key rotation the creator's link
+   and an adopter's link lie under different epochs). A link without a body (registered by an older runner)
+   authenticates no task and does not count;
 3. the owner is the workgroup's organization (from the verified logs of `OrgBook.assignments`), the workgroup, the
    task and the session: the session bears the runtime of the checks (D-13), wherever it runs.
 
@@ -52,7 +58,8 @@ ASKED_AT_ONCE = 8
 
 
 class _Adopted(Exception):
-    """A link sealed as adopted by `session`: no link of that session names a creator."""
+    """A link sealed as adopted by `session`: no link of that session under this epoch or an older one names a creator,
+    and one under a newer epoch only with the session's row as the creator."""
 
     def __init__(self, session: str) -> None:
         super().__init__(session)
@@ -141,21 +148,33 @@ class HubPulls:
 
         # together: one after the other, the waits of a slow hub added up past the controller's bound (2026-12-31)
         rows = await asyncio.gather(*(row_of(wg, epoch, tag) for (_org, wg, epoch), _key, tag in asked))
-        owners: list[Owner] = []
-        adopters: set[str] = set()
+        owners: list[tuple[int, Owner, object]] = []
+        adopted: dict[str, int] = {}
+        # the sessions the hub's rows name as the creator, whichever epoch's link says so
+        created = {row.get("session_id") for row in rows if row is not None and row.get("opened_as") == "created"}
         for (scope, key, tag), row in zip(asked, rows, strict=True):
             if row is None:
                 continue
             try:
                 owner = self._owner(row, scope, key, tag)
             except _Adopted as mark:
-                adopters.add(mark.session)
+                adopted[mark.session] = max(scope[2], adopted.get(mark.session, 0))
                 continue
             if owner is not None:
-                owners.append(owner)
-        # an adopted mark vetoes the links of its own session (one sealed before CI-02 under another epoch), never the
-        # creation of another session
-        first = next((owner for owner in owners if owner.session_id not in adopters), None)
+                owners.append((scope[2], owner, row.get("opened_as")))
+
+        def creates(epoch: int, owner: Owner, opened_as: object) -> bool:
+            """Whether the link names its session as the creator. An adopted mark vetoes the links its own session
+            registered before it (one sealed before CI-02 under an older epoch), never the creation of another session;
+            a later one of its session needs the session's row as the creator (a find decided to be the session's
+            creation after a rotation of the key)."""
+            if owner.session_id in created:
+                return epoch > adopted.get(owner.session_id, 0)
+            return opened_as is None and owner.session_id not in adopted
+
+        first = next((owner for epoch, owner, opened_as in owners if creates(epoch, owner, opened_as)), None)
         if first is not None:
             self.log(f"runner.ci pull_found source=hub task_id={first.task_id} session_id={first.session_id}")
+        elif owners:
+            self.log(f"runner.ci pull_link_no_creator links={len(owners)}")
         return first

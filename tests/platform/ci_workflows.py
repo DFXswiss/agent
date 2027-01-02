@@ -284,7 +284,7 @@ WORKFLOWS: dict[str, dict[str, str]] = {
     "ci-cancel.yml": {**OFF, "digest": "eb41e013776724fc"},
     # the heavy results check of the release pull request develop -> staging: by hand only (ADR-2559)
     "platform-heavy-results-check.yml": {**OFF, "digest": "ebae5afee27fc93c"},
-    "platform-pr-check.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "718e02cb970d7365"},
+    "platform-pr-check.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "dae1aebadbf1a6e8"},
     "platform-release-gate.yml": {
         **_cells("release PR", "CI dispatch", NONE),
         "digest": "1cb0e25a439f9a91",

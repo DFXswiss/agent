@@ -12,16 +12,19 @@ it twice, and nothing of either text leaves the guest:
    the piped programs' worker, which accepts its prompts itself): a prompt whose sender line is the
    platform's (`platform`) changes nothing; every other prompt - an instruction of a person, or text typed into the
    pane - sets the session's scope: `ONLY` when it asks only for an answer, a plan or a stop (`asks_only`), else
-   `WORK`. The scope lives in the control process only (`Scopes`): after a restart of it a session has none until the
-   next instruction of a person, and is not reported until then;
+   `WORK`. That one word, never the text, is kept in the journal database (`guest_meta`, `_KEY`), so it lasts over a
+   restart of the control process and a stop of the VM. It goes with the purge (`forget`), and with a start that
+   restores a checkpoint or hands no rule (`started`): an instruction may have come where this guest did not see it;
 2. at the end of a successful turn of a main session (`Stop`, never `StopFailure`, or a piped program's completed turn;
    `matched`, through `agent_guest.turn_rules`)
-   whose scope is `WORK`: the cause of an early stop in the final text (`cause`) - the `session.state idle` record then
+   whose scope is not `ONLY` - an unknown one is read as strictly as `WORK`, so no end goes unchecked for it: the cause
+   of an early stop in the final text (`cause`) - the `session.state idle` record then
    names `early_stop {rule, cause}`, the rule's version and the kind, never the text. A turn end the moved-target rule
    matched names only that (`agent_guest.moved_target`): its own answer continues the session. A turn end the rule was
    applied to without a finding names the rule's version instead (`early_stop_checked`, `applied`, #4681), so the hub
-   tells a turn that was checked from one nobody checked, and the scope it was read with (`early_stop_scope`), so the
-   answer to a mere question never settles an earlier early stop.
+   tells a turn that was checked from one nobody checked, and the scope it was read with (`early_stop_scope`, absent
+   while it is unknown), so neither the answer to a mere question nor a turn of an unknown scope settles an earlier
+   early stop.
 
 `cause` reads the casefolded final text (its last `moved_target.TEXT_MAX` characters) without the lines that name
 other work worth doing (`handed`, the hub's `OTHER_LINE`), split into
@@ -41,7 +44,7 @@ any other (`compiled`).
 from __future__ import annotations
 
 import re
-import threading
+import sqlite3
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -62,7 +65,7 @@ COUNTS = ("closing_sentences", "question_sentences")
 PROMPT_MAX = 32_768
 """The longest instruction the rule is applied to (characters): a longer one is read from its end."""
 WORK, ONLY = "work", "only"
-"""The scope of a session's last instruction of a person (`Scopes`)."""
+"""The scope of a session's last instruction of a person (`scope_of`)."""
 
 
 @dataclass(frozen=True)
@@ -153,25 +156,22 @@ def rule_of(meta: Mapping[str, Any]) -> object:
     return meta.get(FIELD)
 
 
-# -- the scope of a session's last instruction of a person (control process only) -----------------------------------
+# -- the scope of a session's last instruction of a person (the journal database) -----------------------------------
 
-_SCOPES = "_early_stop_scopes"
-_lock = threading.Lock()
-
-
-class Scopes:
-    """Session -> `WORK` or `ONLY`: the scope of its last instruction of a person (module docstring)."""
-
-    def __init__(self) -> None:
-        self.of: dict[str, str] = {}
+_KEY = "early_stop_scope:"
+"""The key of a session's scope in `guest_meta`, before its ID."""
 
 
-def scopes(context: Any) -> Scopes:
-    with _lock:
-        found = vars(context).get(_SCOPES)
-        if not isinstance(found, Scopes):
-            found = vars(context)[_SCOPES] = Scopes()
-        return found
+def started(db: sqlite3.Connection, session_id: str, data: Mapping[str, Any]) -> None:
+    """An accepted start of the session (the request `data`) keeps its scope, except one that restores a checkpoint or
+    hands no rule (module docstring, step 1)."""
+    if data.get("restore") is not None or data.get(FIELD) is None:
+        forget(db, session_id)
+
+
+def forget(db: sqlite3.Connection, session_id: str) -> None:
+    """The session has no known scope any more."""
+    db.execute("DELETE FROM guest_meta WHERE key = ?", (_KEY + session_id,))
 
 
 def note_prompt(context: Any, rule: object, session_id: str, prompt: str | None, speaker: str | None) -> None:
@@ -181,41 +181,52 @@ def note_prompt(context: Any, rule: object, session_id: str, prompt: str | None,
     if found is None or prompt is None or from_platform(found, speaker):
         return
     scope = ONLY if asks_only(found, prompt) else WORK
-    held = scopes(context)
-    with _lock:
-        held.of[session_id] = scope
+    with context.journal.transaction() as db:
+        db.execute(
+            "INSERT INTO guest_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value"
+            " WHERE guest_meta.value <> excluded.value",
+            (_KEY + session_id, scope),
+        )
 
 
 def scope_of(context: Any, session_id: str) -> str | None:
-    """The scope of the session's last instruction of a person; None when this control process saw none."""
-    held = scopes(context)
-    with _lock:
-        return held.of.get(session_id)
+    """The scope of the session's last instruction of a person; None when it is unknown (module docstring, step 1)."""
+    with context.journal.transaction() as db:
+        row = db.execute("SELECT value FROM guest_meta WHERE key = ?", (_KEY + session_id,)).fetchone()
+    found = None if row is None else str(row[0])
+    return found if found in (WORK, ONLY) else None
 
 
 def matched(context: Any, rule: object, session_id: str, text: object) -> dict[str, Any] | None:
-    """`{rule, cause}` when the final `text` of a turn of a main session whose last instruction of a person asked for
-    work ends early (module docstring, step 2); None otherwise, also without a usable rule or text."""
+    """`{rule, cause}` when the final `text` of a turn of a main session ends early, unless the last instruction of a
+    person asked only for an answer, a plan or a stop (module docstring, step 2); None otherwise, also without a usable
+    rule or text."""
     found = compiled(rule)
     if found is None or not isinstance(text, str) or not text.strip():
         return None
-    if scope_of(context, session_id) != WORK:
+    if scope_of(context, session_id) == ONLY:
         return None
     kind = cause(found, text)
     return None if kind is None else {"rule": found.version, "cause": kind}
 
 
-def applied(context: Any, rule: object, session_id: str, text: object) -> tuple[int, str] | None:
-    """The version of the rule and the scope of the turn (`WORK`, `ONLY`) when the rule was applied to the final `text`
-    of the turn and found no early stop: the proof of this one turn that it did not end early (pull request #4681).
-    None when an early stop was found, and whenever nothing was proven: no usable rule, no final text, or no
-    instruction of a person this control process saw (a restart of it forgets the scope). An instruction that asked
-    only for an answer, a plan or a stop is read by the rule as well, and no end of its turn is early. Such a turn
-    proves nothing about work an earlier turn left open, so the hub needs the scope (ADR-4681 section 7)."""
+def applied(context: Any, rule: object, session_id: str, text: object) -> tuple[int, str | None] | None:
+    """The version of the rule and the scope of the turn (`WORK`, `ONLY`, None while it is unknown) when the rule was
+    applied to the final `text` of the turn and found no early stop: the proof of this one turn that it did not end
+    early (pull request #4681). None when an early stop was found, and whenever nothing was proven: no usable rule or
+    no final text. An instruction that asked only for an answer, a plan or a stop is read by the rule as well, and no
+    end of its turn is early. Such a turn proves nothing about work an earlier turn left open, and neither does one of
+    an unknown scope, so the hub needs the scope (ADR-4681 section 7)."""
     found = compiled(rule)
     if found is None or not isinstance(text, str) or not text.strip():
         return None
     scope = scope_of(context, session_id)
-    if scope is None or (scope == WORK and cause(found, text) is not None):
+    if scope != ONLY and cause(found, text) is not None:
         return None
     return found.version, scope
+
+
+def proof(checked: tuple[int, str | None]) -> dict[str, Any]:
+    """The fields of the `session.state idle` record for what `applied` found; no scope is named while it is unknown."""
+    version, scope = checked
+    return {"early_stop_checked": version, **({} if scope is None else {"early_stop_scope": scope})}

@@ -51,7 +51,9 @@ SPEC_SSE_FRAMES = (
     " merge_constraints"  # ADR-1316 D-7: the state of the kept merge constraints of a workgroup changed
     " platform_alerts"  # ADR-4754: the hub evaluated the platform's alert rules
     " platform_ops_sources"  # ADR-4755: the operations sources or the news of their results changed
+    " attention_orgs"  # contracts/changes/LISTS-ELSEWHERE.md: the numbers of the person's organizations changed
     " device_waiting"  # contracts/changes/DEVICE-OPERATIONS-WAITING.md: the waiting operations of a device changed
+    " org_models"  # contracts/changes/ADR-5092-stored-model-list.md: the stored model list of a person changed
 )
 # 04-crypto.md section 4.7 (membership-log entry types) and section 4.8 (platform-log entry types).
 SPEC_MEMBERSHIP_TYPES = (
@@ -78,6 +80,7 @@ SPEC_REQUEST_KINDS = (
     " program.login"  # the second program's login, routed like claude.login (the owner decision of 2026-12-14)
     " github.release_review"  # the GitHub approval of a release, only with its approval (ADR-1821 section 7)
     " github.person_act"  # an act of a person on GitHub, only with its stored act (ADR-3726)
+    " browser.operate"  # a person's agent operates a session's browser, through the tunnel of ADR-106 (ADR-5285)
 )
 # 03-api.md section 6.1: the device endpoints (CTR-03 rows of INDEX.json) and the two live channels.
 SPEC_CHANNELS = {

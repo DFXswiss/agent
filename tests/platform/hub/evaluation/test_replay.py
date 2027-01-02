@@ -190,9 +190,10 @@ def test_a_missing_review_2_holds_nothing_for_a_released_pull_request(owner: Con
         _pull(owner, repo, number, state="merged")
         _decide(owner, repo, number, (A, A, "wait", ["review2"]), ENDED)
         _record(owner, repo, number, 1)
+    owner.execute("UPDATE hub.core_pull SET node_id = 'PR_' || number WHERE repo_id = %s", (repo,))
     owner.execute(
-        "INSERT INTO hub.core_pull_merge_release (repo_id, number, org_id, released, set_by, set_at)"
-        " VALUES (%s, 7, %s, true, %s, now())",
+        "INSERT INTO hub.core_pull_merge_release (repo_id, number, org_id, released, set_by, set_at, pull_node_id)"
+        " VALUES (%s, 7, %s, true, %s, now(), 'PR_7')",
         (repo, ORG, uuid7()),
     )
     assert _report(writer).counts == {"pulls": 2, "merged_same_head": 1, "merged_unfinished": 1}

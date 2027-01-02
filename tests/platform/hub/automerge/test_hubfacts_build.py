@@ -174,7 +174,7 @@ class Rules:
                 raise ValueError("does not load")
             return SimpleNamespace(release_rule_bases=lambda: frozenset({"staging"}))
 
-        async def guard_of(read: Any, repo: str, head: str, base_ref: str) -> tuple[str, str]:
+        async def guard_of(read: Any, repo: str, head: str, base_ref: str, *, proven: set[str]) -> tuple[str, str]:
             return "success", "approval"
 
         async def state(read: Any, repo: str, base_ref: str, statuses: Any, files: Any, *, proven: Any) -> str:
@@ -193,7 +193,7 @@ class Rules:
                 return rules.gate_lets
             return rules.gate
 
-        async def light_passes(*_: Any, named: bool) -> bool:
+        async def light_passes(*_: Any, named: bool, proven: set[str]) -> bool:
             rules.named.append(named)
             return rules.light
 
@@ -413,6 +413,7 @@ def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
         "red_checks": True,
         "heavy_rows_v2": "pending",  # nobody knows a verdict without the lists
         "light_unread": True,
+        "checks_unread": True,  # nothing that read is red
         "migrations_unread": True,
         "review2_model_read": False,  # the policy did not load: no Review 2 model decided (WP-29b)
     } | {"migrations": "failure"}
@@ -661,6 +662,9 @@ def test_the_lifecycle_decides_the_checks(rules: Rules, change: dict[str, Any], 
     # unread workflow runs leave `light_missing` false: only this fact tells it from light checks that ran
     required = change.get("lifecycle", CONFIG["lifecycle"]).get("required_workflows")
     assert found.get(hubfacts.LIGHT_UNREAD, False) is ("runs" in change and bool(required))
+    # they hold the head, also where they are only ignored, and are no failure of it
+    assert found.get(checks.UNREAD, False) is ("runs" in change)
+    assert found[checks.WORKFLOW_RED] is False
 
 
 @pytest.mark.parametrize(
@@ -899,6 +903,11 @@ def _ended(path: str, conclusion: str | None, suite: int, hour: int = 10, status
     return {**run, "id": suite, "created_at": f"2026-12-15T{hour}:00:00Z", "pull_requests": [{"number": NUMBER}]}
 
 
+def _undated(path: str, conclusion: str | None, suite: int, status: str = "completed") -> dict[str, Any]:
+    """A run without a time: it may be the newest one, whatever the others say (`checks.latest`)."""
+    return {**_ended(path, conclusion, suite, status=status), "created_at": None}
+
+
 @pytest.mark.parametrize("message", ["The job has exceeded the maximum execution time of 3m0s",
                                      "The runner has received a shutdown signal."])  # fmt: skip
 def test_the_details_name_the_workflows_that_passed_beside_a_run_nothing_in_the_change_ended(
@@ -947,6 +956,12 @@ def test_the_details_name_the_workflows_that_passed_beside_a_run_nothing_in_the_
         # it was started once more, and that run was lost as well
         ([_ended("a.yml", "cancelled", 3, hour=9), _ended("a.yml", "cancelled", 1)], None, None),
         ([_ended("a.yml", "cancelled", 1), _ended("b.yml", "cancelled", 2)], None, True),
+        # red before: no time tells which run is the newest, and the stopped one hid the other, which a start repeated
+        ([_ended("a.yml", "cancelled", 1), _undated("a.yml", None, 2, "in_progress")], ["a.yml"], None),
+        ([_undated("a.yml", "cancelled", 1), _ended("a.yml", None, 2, status="queued")], ["a.yml"], None),
+        # the one that still runs is the one that lost a job, or nothing runs any more
+        ([_undated("a.yml", None, 1, "in_progress"), _ended("a.yml", "success", 2)], None, None),
+        ([_ended("a.yml", "cancelled", 1), _undated("a.yml", "success", 2)], None, None),
     ],
 )
 def test_the_details_name_what_still_runs_and_whether_a_lost_workflow_was_started_again(
@@ -962,6 +977,84 @@ def test_the_details_name_what_still_runs_and_whether_a_lost_workflow_was_starte
     details = build(read).facts["check_details"]
     expected = None if running is None else [f".github/workflows/{name}" for name in running]
     assert (details.get("running"), details.get("first_loss")) == (expected, first)
+
+
+@pytest.mark.parametrize(
+    ("known", "first"), [([], None), ([21], True)], ids=["only the one without a suite", "beside one with a suite"]
+)
+def test_a_stopped_check_without_a_suite_stops_no_running_workflow_without_one(
+    rules: Rules, known: list[int], first: bool | None
+) -> None:
+    """Red before: both missing IDs counted as the same suite, so the workflow that still ran was no longer named and a
+    start repeated it. Only a known suite ties a stopped check to its workflow."""
+    read = world()
+    running = {**_ended("b.yml", None, 2, status="in_progress"), "check_suite_id": None}
+    read.answers[f"/repos/{REPO}/actions/runs"] = {"workflow_runs": [_ended("a.yml", "cancelled", 1), running]}
+    read.answers[f"/repos/{REPO}/commits/{HEAD}/check-runs"] = {
+        "check_runs": [
+            run_("extra", "cancelled", suite=None, ident=22),
+            *(run_("unit", "cancelled", suite=1, ident=ident) for ident in known),
+        ]
+    }
+    message = "The runner has received a shutdown signal."
+    for ident in (*known, 22):
+        read.answers[f"/repos/{REPO}/check-runs/{ident}/annotations"] = [{"title": "", "message": message}]
+    details = build(read).facts["check_details"]
+    assert sorted(details["runner"]) == [*known, 22]
+    assert (details.get("running"), details.get("first_loss")) == ([".github/workflows/b.yml"], first)
+
+
+@pytest.mark.parametrize("runs", [1, 2])
+def test_a_workflow_whose_second_run_was_lost_without_a_suite_is_named_as_retried(rules: Rules, runs: int) -> None:
+    """Red before: nothing tied the stopped check to the second run of `a.yml`, so beside the first loss of `b.yml` the
+    facts said only that no lost workflow was started once more, and the further start gave `a.yml` a third run."""
+    read = world()
+    again = {**_ended("a.yml", "cancelled", 3, hour=11), "check_suite_id": None}
+    read.answers[f"/repos/{REPO}/actions/runs"] = {
+        "workflow_runs": [*[_ended("a.yml", "cancelled", 1)][: runs - 1], again, _ended("b.yml", "cancelled", 2)]
+    }
+    read.answers[f"/repos/{REPO}/commits/{HEAD}/check-runs"] = {
+        "check_runs": [run_("unit", "cancelled", suite=None, ident=21), run_("extra", "cancelled", suite=2, ident=22)]
+    }
+    message = "The runner has received a shutdown signal."
+    for ident in (21, 22):
+        read.answers[f"/repos/{REPO}/check-runs/{ident}/annotations"] = [{"title": "", "message": message}]
+    details = build(read).facts["check_details"]
+    assert sorted(details["runner"]) == [21, 22]
+    assert details["first_loss"] is True
+    assert details.get("retried") == ([".github/workflows/a.yml"] if runs == 2 else None)
+
+
+@pytest.mark.parametrize(
+    ("runs", "suite", "first", "retried"),
+    [
+        # GitHub could not start the second run: nothing ran, so the further start takes the workflow in
+        ([_ended("a.yml", "cancelled", 1), _ended("a.yml", "startup_failure", 3, hour=11),
+          _ended("b.yml", "cancelled", 2)], 1, True, None),
+        ([_ended("a.yml", "cancelled", 1), _ended("a.yml", "startup_failure", 3, hour=11)], 1, True, None),
+        # the second attempt of one run is a second run, also where no suite ties its lost check to it
+        ([{**_ended("a.yml", "cancelled", 1), "run_attempt": 2}], 1, None, None),
+        ([{**_ended("a.yml", "cancelled", 1), "run_attempt": 2, "check_suite_id": None},
+          _ended("b.yml", "cancelled", 2)], None, True, [".github/workflows/a.yml"]),
+        # only its third attempt had no job
+        ([{**_ended("a.yml", "startup_failure", 1), "run_attempt": 3}], 1, None, None),
+    ],
+    ids=["beside another first loss", "alone", "an attempt", "an attempt without a suite", "a third attempt"],
+)  # fmt: skip
+def test_a_second_run_is_an_attempt_or_a_run_that_had_a_job(
+    rules: Rules, runs: list[dict[str, Any]], suite: int | None, first: bool | None, retried: list[str] | None
+) -> None:
+    """Red before: a run without a job counted as the second run, and the second attempt of a run did not."""
+    read = world()
+    read.answers[f"/repos/{REPO}/actions/runs"] = {"workflow_runs": runs}
+    read.answers[f"/repos/{REPO}/commits/{HEAD}/check-runs"] = {
+        "check_runs": [run_("unit", "cancelled", suite=suite, ident=21), run_("extra", "cancelled", suite=2, ident=22)]
+    }
+    message = "The runner has received a shutdown signal."
+    for ident in (21, 22):
+        read.answers[f"/repos/{REPO}/check-runs/{ident}/annotations"] = [{"title": "", "message": message}]
+    details = build(read).facts["check_details"]
+    assert (details.get("first_loss"), details.get("retried")) == (first, retried)
 
 
 def test_the_details_of_the_checks_are_no_part_of_what_auto_merge_decides(rules: Rules) -> None:

@@ -87,6 +87,13 @@ def test_a_picture_is_read_only_from_an_answer_to_a_request_that_asked_for_it() 
             helper.parse_picture(result(browser_answer(image=bad)))
 
 
+@pytest.mark.parametrize("named", ["page", "widget", None])
+def test_a_check_for_humans_is_named_and_an_older_helper_names_none(named: str | None) -> None:
+    """ADR-5285: the key is optional, since the helper of an older work image does not look for such a check."""
+    assert helper.parse_answer(result(browser_answer(human_check=named))).human_check == named
+    assert helper.parse_answer(result(browser_answer())).human_check is None
+
+
 REFUSED: list[Any] = [
     browser_answer(extra=1),
     {**browser_answer(), "ok": None},
@@ -101,6 +108,8 @@ REFUSED: list[Any] = [
     browser_answer(tabs=[{"index": 0, "url": "u", "title": "t", "active": True}] * 65),
     browser_answer(masked=None),
     browser_answer(result=7),
+    browser_answer(human_check="captcha"),
+    browser_answer(human_check=True),
     browser_answer(image=OLD_PICTURE, extra=1),
     browser_answer(file={"path": "/etc/passwd", "name": "passwd", "bytes": 1}),
     browser_answer(file={"path": "/var/lib/workvm-browser/../x", "name": "x", "bytes": 1}),

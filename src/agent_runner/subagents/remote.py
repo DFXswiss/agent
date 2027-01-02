@@ -75,9 +75,11 @@ exactly that child.
   lists an instruction until it has the answer, and behind a backlog that takes many device states. Without this each of
   them wrote the answer again, behind the same backlog. An instruction the hub still lists once it has the answer is
   handed over again as before.
-- `report_jobs` tells the hub with every change whether a job runs in one of the child's work VMs (`jobs` of a
-  `session_transition` of its current state; ADR-631 section 5: such a job runs on after the turn, and the hub counts
-  the child as keeping its parent's task until it ends, also while it is idle).
+- `report_jobs` tells the hub with every change whether a job runs in one of the child's work VMs or in one of a session
+  below it on this device (`jobs` of a `session_transition` of its current state; ADR-631 section 5: such a job runs on
+  after the turn, and the hub counts the child as keeping its parent's task until it ends, also while it is idle; it
+  names the job to the devices of the sessions above as well, `jobs_below`). A job from before a restart of the daemon
+  counts as well: the work VMs are asked for it.
 - Everything else - turns, the suspension of an idle child, its runtime, its end when the hub lists it `stopping` - is
   the local machinery of a child (`controller.py`, `turns.py`). A child's turn that waits for a work VM is never cut
   (ADR-631 section 5): a release request names main sessions only.
@@ -104,7 +106,7 @@ import re
 from collections.abc import AsyncGenerator, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from psycopg import AsyncConnection
 from psycopg.rows import dict_row
@@ -134,6 +136,9 @@ from agent_runner.subagents.extensions import FinishedPing
 from agent_runner.subagents.texts import ENDED, NOT_CHILD, REFUSED
 from agent_runner.sync import outbox
 from agent_runner.sync.outbox import order_lock
+
+if TYPE_CHECKING:
+    from agent_runner.workvm.manager import WorkVms  # the work VM area is optional here
 
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 ITEM = "child_prompt"
@@ -295,6 +300,17 @@ def parents_rest(desired: Mapping[str, Any] | None) -> set[str]:
         str(item["session_id"])
         for item in (sessions if isinstance(sessions, list) else [])
         if isinstance(item, Mapping) and item.get("parent_rests") is True
+    }
+
+
+def jobs_below(desired: Mapping[str, Any] | None) -> set[str]:
+    """The suspended children the hub lists with `jobs_below` (ADR-093 addendum PR-5503): a job runs for a session at
+    some depth below them, wherever it runs. An older hub names none."""
+    sessions = (desired or {}).get("sessions")
+    return {
+        str(item["session_id"])
+        for item in (sessions if isinstance(sessions, list) else [])
+        if isinstance(item, Mapping) and item.get("jobs_below") is True
     }
 
 
@@ -686,6 +702,15 @@ async def _end_told(conn: AsyncConnection[Any], child_id: str) -> tuple[str | No
     )
     row = await cursor.fetchone()
     return (None, None, False) if row is None else (row[0], row[1], bool(row[2]))
+
+
+async def _instructions_of(conn: AsyncConnection[Any], child_id: str) -> list[str]:
+    """The IDs of every instruction this device recorded for the child, handed over or not: an end kept without its
+    release flag is a release when its ID is the release ID of one of them (`Remote._ping`)."""
+    cursor = await conn.execute(
+        "SELECT operation_id::text FROM runner.subagent_instruction WHERE child_session_id = %s", (child_id,)
+    )
+    return [str(row[0]) for row in await cursor.fetchall()]
 
 
 # -- the controller's part --------------------------------------------------------------------------------------------
@@ -1164,6 +1189,11 @@ class Remote:
             if end:
                 chosen, release, stopped = await _end_told(conn, child.session_id)
                 asked = asked or stopped
+                if chosen is not None and release is None:
+                    # kept by a runner that did not keep the release with it: the ID of a release is made of the child
+                    # or of one of its instructions, not only of the newest one handed over now
+                    made_of = [child.session_id, *await _instructions_of(conn, child.session_id)]
+                    release = chosen in {released_ping_id(child.session_id, one) for one in made_of}
             # the hub's list is read in snapshots: one may show the child `idle` and the next one `stopped`,
             # `suspended` never seen. Its last turn's ping was sent then (`told`), so the end with that turn's ID would
             # be dropped as a repeat and the parent would never learn of the end: it is a release as well. A turn's
@@ -1179,7 +1209,7 @@ class Remote:
             # as it was kept, whatever the memory, the stored pings and the instructions say now - the end's own ping
             # may be the one stored under its last turn's ID, and an instruction marked as handed over since would
             # give another ID. An end kept before the release was kept with it is one when it has the ID of a release
-            found, moved = chosen, chosen == own if release is None else release
+            found, moved = chosen, bool(release)
         else:
             moved = end and child.state == "stopped" and not asked and (child.session_id in self.released or told)
             if moved:
@@ -1331,13 +1361,16 @@ class Remote:
 
     async def report_jobs(self) -> None:
         """ADR-631 section 5: for each child placed here for a parent on another device, whether a job runs in one of
-        its work VMs (`workvm.manager.WorkVms.job_sessions`), sent to the hub as `jobs` of a `session_transition` of its
-        current state while it differs from what the hub lists (`jobs` of the child in `sessions`); the hub counts such
-        a child as keeping its parent's task, also while it is idle. The state is read and the item enqueued in one
+        its work VMs or in one of a session below it on this device (`workvm.manager.WorkVms.job_sessions`,
+        `store.below`: the hub gets no report of a child whose parent runs here), sent to the hub as `jobs` of a
+        `session_transition` of its current state while it differs from what the hub lists (`jobs` of the child in
+        `sessions`); the hub counts such a child as keeping its parent's task, also while it is idle, and keeps every
+        resting session above it (`jobs_below`). The state is read and the item enqueued in one
         transaction that holds the child's row under the order lock, as every transition of the session service does,
         so the restated state is never older than a transition before it. A report the hub does not list within
-        `fresh_s` (a refused item, a lost one, a desired state that predates it) is sent again; so is one after a
-        restart, which lost the daemon's jobs. An ended or ending child reports nothing (the hub counts no ended
+        `fresh_s` (a refused item, a lost one, a desired state that predates it) is sent again. A restart loses the
+        daemon's jobs, so after one the work VMs are asked for those still running (`_runs`), and until they answered
+        nothing is reported: what the hub lists stays. An ended or ending child reports nothing (the hub counts no ended
         child), and nothing goes to a hub that sends no `capacity_move` (`moving`: the runner sends `jobs` only on that
         sign)."""
         from agent_runner.workvm import service as workvm_service  # noqa: PLC0415 - the work VM area is optional here
@@ -1345,12 +1378,13 @@ class Remote:
         if not moving(self.env.desired):
             return
         vms = workvm_service.existing(self.env.context)
-        running = set() if vms is None else vms.job_sessions()
         listed = with_jobs(self.env.desired)
         now = self.env.clock()
         for child_id in sorted(listed_here(self.env.desired, apart=True)):
-            jobs = child_id in running
+            jobs = False if vms is None else await self._runs(vms, child_id)
             sent = self.jobs.get(child_id)
+            if jobs is None:
+                continue
             if jobs == (child_id in listed) or (sent is not None and sent[0] == jobs and now - sent[1] < self.fresh_s):
                 continue
             async with self.env.transaction() as conn:
@@ -1362,6 +1396,23 @@ class Remote:
                 await self.env.outbox.enqueue(conn, "session_transition", body)
             self.jobs[child_id] = (jobs, now)
             self.line(f"jobs child_session_id={child_id} running={int(jobs)}")
+
+    async def _runs(self, vms: WorkVms, child_id: str) -> bool | None:
+        """A job runs for the child or for a session below it on this device: one of this daemon
+        (`WorkVms.job_sessions`), or one from before it in a work VM of theirs (`WorkVms.older_job`). None: such a VM
+        has not answered yet. The sessions are read only while there is a job of this daemon or a VM from before it."""
+        running = vms.job_sessions()
+        if child_id in running:
+            return True
+        older = await vms.older_vms()
+        if not running and not older:
+            return False
+        async with store_session(self.env.db) as conn:
+            child = await records.get(conn, child_id)
+            own = {child_id, *(one.id for one in await store.below(conn, child_id))}
+        if not running.isdisjoint(own):
+            return True
+        return False if child is None or not older else vms.older_job(child.task_id, own)
 
     async def _params(
         self, item: Desired, prompt: ChildPrompt, *, parent_id: str, first: str | None = None
@@ -1488,7 +1539,12 @@ class Remote:
             self.line(f"handed_over child_session_id={item.session_id} operation_id={prompt.operation_id}")
 
     async def close(self) -> None:
+        from agent_runner.workvm import service as workvm_service  # noqa: PLC0415 - the work VM area is optional here
+
         pending = list(self.placing.values())
         for task in pending:
             task.cancel()
         await asyncio.gather(*pending, return_exceptions=True)
+        vms = workvm_service.existing(self.env.context)
+        if vms is not None:
+            await vms.stop_older()  # the questions of `report_jobs`

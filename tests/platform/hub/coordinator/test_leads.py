@@ -755,7 +755,7 @@ def test_the_hub_leads_a_pull_request_once_its_machine_drives_it(ops: Ops) -> No
 
     def leading() -> bool:
         with transaction(ops.hub.pool) as connection:
-            return store.leading(connection, UUID(task), pull_id)
+            return store.leading(connection, pull_id)
 
     assert not leading()
     _sweep(ops, _now(ops))
@@ -764,10 +764,10 @@ def test_the_hub_leads_a_pull_request_once_its_machine_drives_it(ops: Ops) -> No
     assert not leading()
 
 
-def _leading(ops: Ops, task: str, repo: str) -> bool:
+def _leading(ops: Ops, repo: str) -> bool:
     [(pull_id,)] = ops.desk.rows("SELECT id FROM hub.core_pull WHERE repo_id = %s", repo)
     with transaction(ops.hub.pool) as connection:
-        return store.leading(connection, UUID(task), pull_id)
+        return store.leading(connection, pull_id)
 
 
 def test_a_draft_without_a_change_is_led_from_its_first_push_on(ops: Ops) -> None:
@@ -788,20 +788,20 @@ def test_auto_fix_keeps_the_conflicts_the_machine_gives_no_job_for(ops: Ops) -> 
     task, _session_id = ops.session()
     repo = _pull(ops, task)
     _sweep(ops, _now(ops))
-    assert _leading(ops, task, repo)
+    assert _leading(ops, repo)
     person_waits.wait(ops.desk, repo_id=repo)
-    assert _leading(ops, task, repo)
+    assert _leading(ops, repo)
     person_waits.end(ops.desk, repo_id=repo)
     kept = {"repo": REPO, "number": NUMBER, "head": HEAD, "step": "asked"}
     for reason, led in (("no_push", False), ("rounds", False), ("no_verdict", True), ("checks", True)):
         own = {**kept, "order": {"reason": reason}}
         for state in (own, {store.OTHERS: {store.key_of(REPO, NUMBER): own}}):
             ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(state), task)
-            assert _leading(ops, task, repo) is led, (reason, state)
+            assert _leading(ops, repo) is led, (reason, state)
     # a question on an earlier head holds nothing
     earlier = {**kept, "head": "d" * 40, "order": {"reason": "no_push"}}
     ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(earlier), task)
-    assert _leading(ops, task, repo)
+    assert _leading(ops, repo)
 
 
 def test_a_failed_read_of_the_tasks_to_lead_never_ends_the_pass(
@@ -957,14 +957,14 @@ def test_auto_fix_never_orders_a_conflict_the_machine_ordered(ops: Ops) -> None:
     _sweep(ops, _now(ops))
     assert _driver(ops, task)["order"]["kind"] == "conflict"
     _set(ops, repo, changed_files=0)
-    assert _leading(ops, task, repo)
+    assert _leading(ops, repo)
     asked = {"repo": REPO, "number": NUMBER, "head": HEAD, "step": "asked", "conflict_given": True}
     kept = {**asked, "order": {"reason": "no_push"}}
     ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(kept), task)
-    assert _leading(ops, task, repo)
+    assert _leading(ops, repo)
     # another head without a change: the machine gives it no job, so auto-fix orders its conflict
     _set(ops, repo, head_sha="d" * 40, changed_files_head="d" * 40)
-    assert not _leading(ops, task, repo)
+    assert not _leading(ops, repo)
 
 
 @pytest.mark.parametrize("state", ["ordered", "handed", "taken"])
@@ -1038,7 +1038,7 @@ def test_two_tasks_never_drive_the_same_pull_request(ops: Ops, responsible: int 
     left = _state(ops, idle)
     assert (left.step, left.order, left.start_reason) == ("start", None, "not_tied")
     assert len(_jobs(ops)) == 1  # and no hand-back: the pull request is driven
-    assert (_leading(ops, driving, repo), _leading(ops, idle, repo)) == (True, False)
+    assert _leading(ops, repo)  # whichever of the two drives it
     # no job of the hub continues the other task, so its early turn end is answered as without the mode
     condition = f"SELECT {store.normal_turns('tm.task_id')} FROM hub.task_mode tm WHERE task_id = %s"
     assert ops.desk.rows(condition, idle) == [(True,)]

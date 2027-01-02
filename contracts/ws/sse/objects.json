@@ -177,6 +177,11 @@
           "type": "integer",
           "minimum": 0,
           "description": "the recipient's unread notifications (unread_notifications of GET /v1/me), read after the commit of the row"
+        },
+        "counted_at": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "when unread was counted (counted_at of POST /v1/notifications/read); absent when the hub could not count after the commit, unread is then the count of the transaction that wrote the row"
         }
       },
       "required": [
@@ -723,9 +728,49 @@
           "$ref": "#/$defs/frame_platform_ops_sources"
         },
         {
+          "$ref": "#/$defs/frame_attention_orgs"
+        },
+        {
           "$ref": "#/$defs/frame_device_waiting"
+        },
+        {
+          "$ref": "#/$defs/frame_org_models"
         }
       ]
+    },
+    "data_org_models": {
+      "type": "object",
+      "description": "the hub stored the model list of the organization anew for the person who receives the frame (contracts/changes/ADR-5092-stored-model-list.md): a list where there was none, or one that says something else; content-free, the client reads GET /v1/orgs/{org}/models again",
+      "properties": {
+        "org_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "computed_at": {
+          "$ref": "../../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "org_id",
+        "computed_at"
+      ],
+      "additionalProperties": false
+    },
+    "frame_org_models": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "org_models"
+        },
+        "data": {
+          "$ref": "#/$defs/data_org_models"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
     },
     "data_device_waiting": {
       "type": "object",
@@ -814,6 +859,29 @@
         },
         "data": {
           "$ref": "#/$defs/data_platform_ops_sources"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "data_attention_orgs": {
+      "type": "object",
+      "description": "the numbers of the person's organizations changed (contracts/changes/LISTS-ELSEWHERE.md): read GET /v1/me/attention/organizations again; the frame names nothing",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "frame_attention_orgs": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "attention_orgs"
+        },
+        "data": {
+          "$ref": "#/$defs/data_attention_orgs"
         }
       },
       "required": [

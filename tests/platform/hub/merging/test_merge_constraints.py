@@ -505,6 +505,30 @@ def test_an_agents_event_that_names_no_constraints_sets_nothing_and_kept_ones_st
     assert check(checkpoints, pinned) is None
 
 
+@pytest.mark.parametrize("saved_again_by", ["another_writer", "the_author"])
+def test_an_agents_event_that_names_no_constraints_is_repaired_by_a_fresh_save_of_either(
+    checkpoints: Checkpoints, saved_again_by: str
+) -> None:
+    """Both senders of a publication for such an event: another writer is answered `not_settings_author`, and the
+    person whose agent saved it, or that agent, `settings_event_unbound`, so publishing by the author sets nothing
+    either. A fresh save of either of them, published by its own author, is kept: the step their texts name."""
+    scene_ = checkpoints.scene
+    agent = stored_agent(checkpoints.outbox.hub, UUID(scene_.writer.id))
+    seq, event = settings_event(checkpoints, author=agent.agent_id, kind="agent", ref="")
+    not_author = (409, {"error": "conflict", "detail": {"reason": constraints.NOT_AUTHOR}})
+    unbound = (409, {"error": "conflict", "detail": {"reason": constraints.UNBOUND}})
+    assert publish(checkpoints, body(seq, event), scene_.admin) == not_author
+    for author in (None, local_client(checkpoints, scene_.writer.id)):
+        assert publish(checkpoints, body(seq, event), author) == unbound
+    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.wg_merge_constraints") == [(0,)]
+    assert state(checkpoints) == "stale"
+    saver = scene_.admin if saved_again_by == "another_writer" else scene_.writer
+    later, newer = settings_event(checkpoints, author=saver.id)
+    status, kept = publish(checkpoints, body(later, newer), saver)
+    assert (status, kept["current"], kept["disputed"]) == (200, True, False), kept
+    assert state(checkpoints) == "current"
+
+
 @pytest.mark.parametrize("author", ["another_persons_agent", "sessions_agent", "unknown_agent", "device"])
 def test_an_event_of_no_connected_agent_of_the_person_is_not_theirs(checkpoints: Checkpoints, author: str) -> None:
     """The hub's own rows decide whose agent wrote the settings: an agent of another person, an agent of a session (a

@@ -54,6 +54,8 @@ from tests.platform.hub.quiet import quiet
 from tests.platform.hub.tasks.support import audit_rows
 
 __all__ = ["github", "scene"]
+OPEN_PULLS, KEPT_ROWS = 1_000, 100_000
+"""Far more open pull requests than a repository whose checks the platform runs has, and audit rows of checks."""
 
 
 def test_a_reviewed_head_runs_its_light_checks_on_a_device_and_shows_them(scene: Scene) -> None:
@@ -663,7 +665,9 @@ def test_a_check_behind_a_refused_one_keeps_its_judgement_for_a_while(scene: Sce
 
 
 @pytest.mark.timing
-def test_the_statements_that_keep_why_checks_wait_stay_within_100_ms(scene: Scene, migrated_db: HubDatabase) -> None:
+def test_the_statements_that_keep_why_checks_wait_stay_within_the_maximum(
+    scene: Scene, migrated_db: HubDatabase
+) -> None:
     """ADR-1191, each call on a real PostgreSQL: a full round of checks not judged, and one without room, beside the
     ended placements the hub keeps."""
     scene.review()
@@ -705,6 +709,95 @@ def test_the_statements_that_keep_why_checks_wait_stay_within_100_ms(scene: Scen
     _each_call("why the checks of a round were not judged", unjudged)
     _each_call("the devices of a workgroup", named)
     _each_call("a decision without room", judged)
+
+
+@pytest.mark.timing
+def test_the_statements_that_take_a_head_stay_within_the_maximum(scene: Scene, migrated_db: HubDatabase) -> None:
+    """ADR-1191, each call on a real PostgreSQL: `OPEN_PULLS` open pull requests nobody leads, half of them too young
+    to count as one, beside the audit rows of `KEPT_ROWS` checks of the organization."""
+    fixed = nobody_leads(scene)
+    org = str(scene.desk.org)
+    with migrated_db.admin() as admin, admin.transaction():
+        admin.execute("SET LOCAL session_replication_role = replica")
+        admin.execute(
+            "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+            " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by)"
+            " SELECT gen_random_uuid(), %s, %s, 1000 + n, 'Invented change', 'dev-one', false, 'open', 'develop',"
+            " 'feature', lpad(to_hex(n), 40, '0'), now() - (n %% 2) * interval '10 minutes', now(), 'waiting', true,"
+            " false, false, now(), 'reconcile' FROM generate_series(1, %s::integer) AS n",
+            (org, scene.repo, OPEN_PULLS),
+        )
+        admin.execute(
+            "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+            " SELECT gen_random_uuid(), %s, %s, 1000 + n, %s, 'title', now() FROM generate_series(1, %s::integer) AS n",
+            (org, scene.repo, scene.task, OPEN_PULLS),
+        )
+        admin.execute(
+            "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
+            " built_at, source_read_at) SELECT %s, 1000 + n, %s, lpad(to_hex(n), 40, '0'), 'develop', %s::jsonb, true,"
+            " now(), now() FROM generate_series(1, %s::integer) AS n",
+            (scene.repo, org, '{"fork": false}', OPEN_PULLS),
+        )
+        admin.execute(
+            "INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, task_id, target_kind, target_id,"
+            " detail, prev_hash, hash) SELECT h.seq + n, date_trunc('milliseconds', now()), 'hub', 'ci.job', 'ok', %s,"
+            " %s, 'ci_job', 'ci:' || lpad(to_hex(n / 3), 24, '0') || CASE n %% 3 WHEN 0 THEN '' ELSE"
+            " ':0000000' || n %% 3 END, %s::jsonb, repeat('0', 64), encode(sha256(('row-' || n)::bytea), 'hex')"
+            " FROM (SELECT coalesce(max(seq), 1) AS seq FROM hub.audit) h, generate_series(1, %s::integer) AS n",
+            (org, fixed, '{"stage": "ended", "basis": "pull_request"}', KEPT_ROWS),
+        )
+    quiet(migrated_db, "hub.core_pull", "hub.core_pull_task", "hub.core_pull_facts", "hub.audit")
+    definition = scene.github.at("", "", "")
+    assert definition is not None
+    now = scene.hub.clock()
+    with scene.hub.pool.connection() as connection:
+        found = store.pulls(connection, True)
+        bearers = store.bearers(connection, found)
+        _each_call("the end of the next wait", lambda: store.settles(connection))
+        assert store.settles(connection) is not None
+        _each_call("the open pull requests", lambda: store.pulls(connection, True))
+        _each_call("one of them", lambda: store.pull(connection, True, found[-1].key))
+    free = [pull for pull in found if pull.unled]
+    assert (len(found), len(free)) == (OPEN_PULLS + 1, OPEN_PULLS // 2 + 1)
+    waiting = iter(free)
+
+    def taken() -> None:
+        pull = next(waiting)
+        with scene.hub.pool.connection() as connection:
+            assert store.open_head(connection, pull, bearers[pull.key], definition, now) == []
+
+    _each_call("a head with its checks and its audit row", taken)
+    scene.desk.execute("UPDATE hub.ci_head SET basis = NULL")
+    head = scene.desk.rows("SELECT id FROM hub.ci_head LIMIT 1")[0][0]
+
+    detail = {"stage": "accepted", "reason": None, "result": None, "duration_ms": None, "workvm_id": None}
+
+    def booked() -> None:
+        with scene.hub.pool.connection() as connection:
+            store._audit(connection, head, now, detail, None)
+
+    _each_call("an audit row of a head from before its ground was kept", booked)
+    device = str(scene.checkpoints.outbox.device.id)
+    scene.desk.execute(
+        "INSERT INTO hub.ci_placement (id, check_id, session_id, wg_id, cpus, memory_mib, priority, state, target_id,"
+        " created_at, placed_at) SELECT gen_random_uuid(), c.id, h.session_id, h.wg_id, c.cpus, 2048, 2, 'placed', %s,"
+        " now(), now() FROM hub.ci_check c JOIN hub.ci_head h ON h.id = c.head_id",
+        device,
+    )
+    scene.desk.execute("UPDATE hub.ci_check SET url = %s, base_url = %s, url_at = now()", LINK, BASE_LINK)
+    scene.desk.execute("UPDATE hub.ci_head SET base_sha = %s", MERGE_BASE)
+    heads = [row[0] for row in scene.desk.rows("SELECT id FROM hub.ci_head")]
+    given_up: list[Any] = []
+
+    def renewed() -> None:
+        given_up.append(heads[len(given_up)])
+        with scene.hub.pool.connection() as connection:
+            assert store._renew_base(connection, given_up[-1], now) == [device, device]
+
+    _each_call("the merge base of a head whose two checks wait on a device with their links, given up", renewed)
+    cleared = {row[0] for row in scene.desk.rows("SELECT id FROM hub.ci_head WHERE base_sha IS NULL")}
+    assert given_up
+    assert cleared == set(given_up)
 
 
 def test_a_judgement_stands_for_a_while_when_the_next_round_gets_no_lock(
@@ -915,6 +1008,66 @@ def test_a_definition_github_does_not_give_leaves_the_heads_as_they_are(scene: S
     scene.github.fault = NotWritten("definition_http_502")
     jobs.plan(scene.context)
     assert len(scene.orders()) == 2
+
+
+def _kept(scene: Scene, facts: str, head: str = HEAD) -> None:
+    """The kept facts of the pull request, built at `head`."""
+    scene.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT repo_id, number, org_id, %s, base, %s::jsonb, true, now(), now()"
+        " FROM hub.core_pull WHERE repo_id = %s AND number = %s ON CONFLICT (repo_id, number) DO UPDATE"
+        " SET head_sha = EXCLUDED.head_sha, facts = EXCLUDED.facts",
+        head,
+        facts,
+        scene.repo,
+        NUMBER,
+    )
+
+
+def test_a_head_of_result_rows_alone_runs_its_light_checks_without_a_review_1(scene: Scene) -> None:
+    """A pull request whose whole change is result rows of test runs is owed no review (CONTRIBUTING.md, "A merge never
+    waives Review 2 or any fix"): its light checks run once the kept facts of exactly its head say so
+    (`result_rows.KEPT`). Facts of another head, or without the fact, hold them for the Review 1 as before.
+
+    Red on the old state: held for a Review 1 record nobody gives."""
+    for facts, head in (("{}", HEAD), ('{"rows_only": true}', "e" * 40), ('{"rows_only": "true"}', HEAD)):
+        _kept(scene, facts, head)
+        scene.turn()
+        assert scene.orders() == [], (facts, head)
+    _kept(scene, '{"rows_only": true}')
+    scene.turn()
+    assert scene.carry() == ["checks", "format"]
+
+
+def test_a_review_1_with_a_defect_holds_the_light_checks_of_result_rows_alone(scene: Scene) -> None:
+    """Such a head is owed no review, but a Review 1 given at exactly that head all the same that recorded a defect
+    holds its light checks as for any head (`store.DEFECT`); a defect of another head holds nothing.
+
+    Red on the old state: the fact alone counted as reviewed, so the checks ran past the recorded defect."""
+    _kept(scene, '{"rows_only": true}')
+    scene.set(review1_result="defects", review1_head_sha=HEAD, review1_count=1)
+    scene.turn()
+    assert scene.orders() == []
+    scene.set(review1_head_sha="e" * 40)
+    scene.turn()
+    assert scene.carry() == ["checks", "format"]
+
+
+def test_facts_of_result_rows_built_against_another_base_hold_the_light_checks(scene: Scene) -> None:
+    """The same head against another base is another change, which may hold any file: the kept fact counts only for
+    the base it was built for (`result_rows.KEPT`).
+
+    Red on the old state: the head alone was asked, so a pull request moved to another base kept the exemption until
+    the next build."""
+    _kept(scene, '{"rows_only": true}')
+    moved = "UPDATE hub.core_pull_facts SET base_ref = %s WHERE repo_id = %s AND number = %s"
+    [(base,)] = scene.desk.rows("SELECT base_ref FROM hub.core_pull_facts WHERE number = %s", NUMBER)
+    scene.desk.execute(moved, "another-base", scene.repo, NUMBER)
+    scene.turn()
+    assert scene.orders() == []
+    scene.desk.execute(moved, base, scene.repo, NUMBER)
+    scene.turn()
+    assert scene.carry() == ["checks", "format"]
 
 
 def release_into_main(scene: Scene) -> None:
@@ -1163,6 +1316,33 @@ def test_a_plan_beside_the_reports_at_the_end_of_the_wait_looks_again_right_afte
     assert again not in woken
 
 
+@pytest.mark.parametrize("waited", [False, True])
+def test_the_close_of_the_last_task_of_a_pull_request_begins_a_plan(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, *, waited: bool
+) -> None:
+    """The task closes before the end of the wait, which no plan saw while the task was open, or after it: the signal of
+    its close begins the plan, which wakes the next one for that end or takes the head at once (KONZEPT E-105)."""
+    woken: list[float] = []
+    monkeypatch.setattr(jobs, "wake", lambda name, after=0.0: woken.append(after) if name == PLAN_JOB else None)
+    nobody_leads(scene)
+    scene.desk.execute("UPDATE hub.task SET state = 'idle', closed_at = NULL WHERE id = %s", scene.task)
+    opened = datetime.now(UTC) - unled.SETTLE
+    scene.set(created_at=opened - timedelta(seconds=60) if waited else opened + timedelta(seconds=60))
+    jobs.plan(scene.context)
+    assert (woken, scene.checks()) == ([], {})  # an open task leads it
+    before = runner.wakes(PLAN_JOB)
+    closed = scene.checkpoints.scene.writer.browser.post(f"/v1/tasks/{scene.task}/close", json={})
+    assert closed.status_code == 200, closed.text
+    assert runner.wakes(PLAN_JOB) > before
+    jobs.plan(scene.context)
+    if waited:
+        assert (woken, set(scene.checks())) == ([], {"checks", "format"})
+        return
+    assert scene.checks() == {}
+    [after] = woken
+    assert 30 < after <= 60
+
+
 @pytest.mark.parametrize("taken_over", [True, False])
 def test_every_audit_row_of_a_head_names_the_ground_it_was_taken_on(scene: Scene, *, taken_over: bool) -> None:
     """Who is responsible for the pull request changes while its checks run."""
@@ -1181,13 +1361,40 @@ def test_every_audit_row_of_a_head_names_the_ground_it_was_taken_on(scene: Scene
     assert kept == [("accepted", basis), ("ended", basis), ("ended", basis)]
 
 
-def test_a_head_from_before_its_ground_was_kept_is_booked_by_its_pull_request(scene: Scene) -> None:
+def test_a_head_from_before_its_ground_was_kept_is_booked_as_it_was_accepted(scene: Scene) -> None:
+    """A task takes the pull request over between the acceptance and the end of the checks."""
     nobody_leads(scene)
     scene.turn()
     scene.desk.execute("UPDATE hub.ci_head SET basis = NULL")
+    scene.desk.execute("UPDATE hub.task SET state = 'idle', closed_at = NULL WHERE id = %s", scene.task)
+    scene.set(responsible_task=scene.task)
     scene.carry()
     scene.turn()
-    assert {row[3]["basis"] for row in audit_rows(scene.desk, "ci.job")} == {"repository_task"}
+    kept = [(row[3]["stage"], row[3]["basis"]) for row in audit_rows(scene.desk, "ci.job")]
+    assert kept == [(stage, "repository_task") for stage in ("accepted", "ended", "ended")]
+
+
+@pytest.mark.parametrize("taken_over", [True, False])
+def test_a_head_from_before_its_ground_was_kept_without_its_acceptance_is_booked_as_the_pull_request_stands(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, *, taken_over: bool
+) -> None:
+    """Who is responsible for the pull request changes while its checks run, and no audit row names the head."""
+    if taken_over:
+        nobody_leads(scene)
+    else:
+        scene.review()
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "_audit", lambda *_args: None)
+        scene.turn()
+    assert audit_rows(scene.desk, "ci.job") == []
+    scene.desk.execute("UPDATE hub.ci_head SET basis = NULL")
+    if taken_over:
+        scene.desk.execute("UPDATE hub.task SET state = 'idle', closed_at = NULL WHERE id = %s", scene.task)
+    scene.set(responsible_task=scene.task if taken_over else None)
+    assert scene.carry() == ["checks", "format"]
+    scene.turn()
+    kept = [(row[3]["stage"], row[3]["basis"]) for row in audit_rows(scene.desk, "ci.job")]
+    assert kept == [("ended", "pull_request" if taken_over else "repository_task")] * 2
 
 
 def test_a_held_head_is_let_go_without_a_review_only_while_the_hub_leads(scene: Scene) -> None:
@@ -1359,14 +1566,64 @@ def test_a_check_claimed_before_the_merge_base_is_renewed_goes_on(scene: Scene) 
     assert scene.report(orders["format"], "ended")["state"] == "ended"
 
 
-def test_a_check_with_the_link_of_its_head_alone_waits_for_both(scene: Scene) -> None:
-    """A hub from before the merge base kept a fresh link of the head; its successor takes the placed check over."""
+def test_an_order_with_the_link_of_its_head_alone_is_never_claimed_and_is_replaced(scene: Scene) -> None:
+    """A hub from before the merge base gave a device an order without one, and its successor takes the placed check
+    over: the device's claim is refused before and after the links come, and the check runs under a new order."""
     scene.review()
     scene.turn()
+    held = {order["check"]["name"]: order["id"] for order in scene.orders()}
     scene.desk.execute("UPDATE hub.ci_check SET base_url = NULL")
     assert [(order["url"], order["base"]) for order in scene.orders()] == [(None, None)] * 2
-    assert jobs.links(scene.context) == 2  # at once, not when the kept link is old
-    assert [order["base"] for order in scene.orders()] == [{"sha": MERGE_BASE, "url": BASE_LINK}] * 2
+    client = scene.checkpoints.client()
+
+    def refused() -> None:
+        for ident in held.values():
+            answer = client.post("/v1/device/ci-placements/report", json={"id": ident, "state": "running"}).json()
+            assert answer["claimed"] is False
+
+    refused()
+    assert jobs.links(scene.context) == 0  # links would make the order the device holds one that may be claimed
+    refused()
+    scene.turn()
+    fresh = {order["check"]["name"]: order for order in scene.orders()}
+    assert [order["base"] for order in fresh.values()] == [{"sha": MERGE_BASE, "url": BASE_LINK}] * 2
+    assert not {order["id"] for order in fresh.values()} & set(held.values())
+    refused()
+    runs = scene.desk.rows("SELECT n, attempt, state, reason FROM hub.ci_check WHERE name = 'format' ORDER BY n")
+    assert [tuple(row) for row in runs] == [(1, 1, "cancelled", "superseded"), (2, 1, "queued", None)]
+    assert scene.carry() == ["checks", "format"]
+    scene.turn()
+    assert scene.github.last() == ("success", "2 of 2 passed")
+
+
+def test_an_order_from_before_the_merge_base_is_replaced_also_while_the_hub_does_not_lead(scene: Scene) -> None:
+    scene.review()
+    scene.turn()
+    held = {order["id"] for order in scene.orders()}
+    scene.desk.execute("UPDATE hub.ci_check SET base_url = NULL")
+    scene.asks()
+    assert not jobs.leads(scene.context)
+    scene.turn()
+    fresh = scene.orders()
+    assert [order["base"] for order in fresh] == [{"sha": MERGE_BASE, "url": BASE_LINK}] * 2
+    assert not {order["id"] for order in fresh} & held
+
+
+def test_a_check_claimed_with_the_link_of_its_head_alone_goes_on(scene: Scene) -> None:
+    """Its claim was at the hub before the update, and no pass took it into the check yet."""
+    scene.review()
+    scene.turn()
+    orders = {order["check"]["name"]: order for order in scene.orders()}
+    scene.report(orders["format"], "running")
+    scene.desk.execute("UPDATE hub.ci_check SET base_url = NULL")
+    jobs.plan(scene.context)
+    assert scene.checks() == {"checks": ("queued", None, 2), "format": ("running", None, 1)}
+    assert scene.report(orders["format"], "ended")["state"] == "ended"
+
+
+def test_a_check_with_the_link_of_its_head_alone_leaves_its_device_when_no_link_comes(scene: Scene) -> None:
+    scene.review()
+    scene.turn()
     scene.desk.execute("UPDATE hub.ci_check SET base_url = NULL")
     scene.github.linked = False
     scene.hub.clock.advance(int(sources.GIVE_UP.total_seconds()))

@@ -6,16 +6,20 @@ the walk reaches only later (Review 2 of #5191)."""
 from __future__ import annotations
 
 import logging
+import threading
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.contexts import linkstates
 from agent_hub.contexts.linkstates import LinkStates
+from agent_hub.pulls import handoff
 from agent_hub.stream import publish
-from tests.platform.hub.contexts.support import Checkpoints, error, link_pass, tied
+from tests.platform.hub.contexts.support import Checkpoints, error, job_context, link_pass, tied
 from tests.platform.hub.contexts.test_pr_involvement import path as involvement
 from tests.platform.hub.contexts.test_pr_link_frames import told
 from tests.platform.hub.contexts.test_pr_stale_people import BODY, path, tag
@@ -173,6 +177,79 @@ def test_the_pass_asks_for_the_links_of_that_pull_request_alone(
     }
     assert {str(wg): sorted(links) for wg, links in found.items()} == expected
     assert linkstates.SETTINGS.take() == {}
+
+
+def test_a_run_without_the_lock_comes_again_soon_while_a_setting_waits(
+    checkpoints: Checkpoints,
+    ops: Ops,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 2 of #5255: another process held the lock of the passes when the wake came, and no event follows when it
+    gives the lock back, so the other links kept the setting of before until the interval. Red before: no run asked for
+    an earlier next one."""
+    scene = _scene(checkpoints, ops, "involved")
+    monkeypatch.setattr(linkstates, "WALK", 1)
+    monkeypatch.setattr(linkstates, "MARKED", linkstates.Asked())
+    monkeypatch.setattr(linkstates, "TELL", linkstates.Tell())
+    monkeypatch.setattr(linkstates, "MOVED", threading.Event())
+    asked: list[tuple[str, float]] = []
+    monkeypatch.setattr(linkstates, "next_pass", lambda name, seconds: asked.append((name, seconds)))
+    job, context = LinkStates(), job_context(checkpoints)
+    steps = [*linkstates.MISSED, linkstates.MISSED[-1]]
+    with checkpoints.outbox.hub.pool.connection() as holder:
+        holder.execute("SELECT pg_advisory_lock(%s)", (linkstates.LOCK_KEY,))
+        assert job(context) == 0
+        assert asked == []  # nothing of this process waits
+        _put(checkpoints, scene.own, "off")
+        for _ in steps:
+            assert job(context) == 0
+        assert asked == [(linkstates.JOB, seconds) for seconds in steps]
+        assert _answered(checkpoints, scene) == dict.fromkeys(scene.peers, "inherit")
+        holder.execute("SELECT pg_advisory_unlock(%s)", (linkstates.LOCK_KEY,))
+        asked.clear()
+        job(context)  # the run it asked for, without a wake
+        assert _answered(checkpoints, scene) == dict.fromkeys(scene.peers, "off")
+        assert asked == []
+        holder.execute("SELECT pg_advisory_lock(%s)", (linkstates.LOCK_KEY,))
+        _put(checkpoints, scene.own, "inherit")
+        job(context)
+        assert asked == [(linkstates.JOB, linkstates.MISSED[0])]  # a run with the lock begins the steps anew
+        holder.execute("SELECT pg_advisory_unlock(%s)", (linkstates.LOCK_KEY,))
+    assert linkstates.MISSED[-1] < 1  # KONZEPT E-105
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["well", "with-an-error"])
+def test_a_moved_pull_request_is_looked_at_soon_after_another_process_had_the_lock(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    """Review 2 of #5367: a delivery that opens, ends or names a pull request leaves no link to the pass, so a run that
+    got no lock forgot its wake, while the process with the lock may have read the links before. The run asks for an
+    earlier next one until a pass of this process ended well."""
+    monkeypatch.setattr(linkstates, "MARKED", linkstates.Asked())
+    monkeypatch.setattr(linkstates, "TELL", linkstates.Tell())
+    monkeypatch.setattr(linkstates, "MOVED", threading.Event())
+    monkeypatch.setattr(linkstates, "UNNAMED", threading.Event())
+    asked: list[tuple[str, float]] = []
+    monkeypatch.setattr(linkstates, "next_pass", lambda name, seconds: asked.append((name, seconds)))
+    job, context, missed = LinkStates(), job_context(checkpoints), (linkstates.JOB, linkstates.MISSED[0])
+    read = handoff.Reads((), moved=True)
+    with checkpoints.outbox.hub.pool.connection() as holder:
+        holder.execute("SELECT pg_advisory_lock(%s)", (linkstates.LOCK_KEY,))
+        job(context)
+        assert asked == []  # nothing moved yet
+        handoff.enqueue(read)
+        job(context)
+        assert asked == [missed]
+        holder.execute("SELECT pg_advisory_unlock(%s)", (linkstates.LOCK_KEY,))
+        with monkeypatch.context() as broken:
+            if fails:
+                broken.setattr(linkstates, "_GONE", "SELECT 1 / 0")
+            with pytest.raises(psycopg.errors.DivisionByZero) if fails else nullcontext():
+                job(context)
+        holder.execute("SELECT pg_advisory_lock(%s)", (linkstates.LOCK_KEY,))
+        job(context)
+        assert asked == [missed] * (2 if fails else 1)
+        holder.execute("SELECT pg_advisory_unlock(%s)", (linkstates.LOCK_KEY,))
 
 
 def test_links_a_failed_statement_did_not_find_are_left_to_the_next_pass(

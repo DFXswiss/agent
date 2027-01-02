@@ -13,7 +13,7 @@ import dataclasses
 import threading
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -34,7 +34,7 @@ from agent_hub.orgs import jobs
 from agent_hub.orgs.projections import fill_spans, rebuild_orgs
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.commit_waits import watched_pool
-from tests.platform.hub.conftest import HubDatabase, KeyRing
+from tests.platform.hub.conftest import HubDatabase, KeyRing, template_copy
 from tests.platform.hub.events.support import Scene
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.orgs.support import Actor, OrgDraft, PlatformLog, World, insert_platform_entries, new_id
@@ -286,21 +286,152 @@ FLUSH_SECONDS = FLUSH["commit_delay"] / 1_000_000
 longer delay, so the wait is told by its own length."""
 
 
+def writer_here(database: HubDatabase) -> sql.Composed:
+    """The start of a statement that changes the settings of the writer role in this database alone: the tests of a
+    process share the role, and what is set for one database ends with it."""
+    return sql.SQL("ALTER ROLE {} IN DATABASE {} ").format(
+        sql.Identifier(database.writer_role), sql.Identifier(database.name)
+    )
+
+
+def reset_writer(admin: psycopg.Connection[Any], database: HubDatabase) -> None:
+    """Take the settings of the writer role back over `admin`, which gave them, or over a fresh session when that one
+    is lost."""
+    reset = writer_here(database) + sql.SQL("RESET ALL")
+    try:
+        admin.execute(reset)
+    except psycopg.Error:
+        with database.admin() as fresh:
+            fresh.execute(reset)
+
+
+def slow_pool(admin: psycopg.Connection[Any], database: HubDatabase) -> Pool:
+    """A pool of one connection of the hub's writer with the settings of `FLUSH`. The role has them only in this
+    database and only while this connection is opened, also when that fails. A pool whose role could not be reset is
+    closed."""
+    try:
+        for name, value in FLUSH.items():
+            admin.execute(
+                writer_here(database) + sql.SQL("SET {} = {}").format(sql.Identifier(name), sql.Literal(value))
+            )
+        pool = open_pool(parse_connection_string(database.writer_url), min_size=1, max_size=1)
+    except BaseException:
+        reset_writer(admin, database)
+        raise
+    try:
+        reset_writer(admin, database)
+    except BaseException:
+        pool.close()
+        raise
+    return pool
+
+
 @contextmanager
 def slow_flush(database: HubDatabase) -> Iterator[Pool]:
     """A pool of one connection of the hub's writer whose waiting commits take over `FLUSH_SECONDS`; no other
-    connection gets the settings: the role has them only while this one is opened."""
-    role = sql.Identifier(database.writer_role)
+    connection gets the settings (`slow_pool`)."""
     with database.admin() as admin:
         assert admin.execute("SHOW fsync").fetchone() == ("on",), "without fsync no commit waits for the disk"
-        for name, value in FLUSH.items():
-            admin.execute(sql.SQL("ALTER ROLE {} SET {} = {}").format(role, sql.Identifier(name), sql.Literal(value)))
-        pool = open_pool(parse_connection_string(database.writer_url), min_size=1, max_size=1)
+        pool = slow_pool(admin, database)
         try:
-            admin.execute(sql.SQL("ALTER ROLE {} RESET ALL").format(role))
             yield pool
         finally:
             pool.close()
+
+
+def no_session(*_args: object, **_options: object) -> psycopg.Connection[Any]:
+    """`HubDatabase.admin` while the server takes no further login."""
+    raise psycopg.OperationalError("no session")
+
+
+@pytest.mark.parametrize("fresh", [True, False], ids=["fresh logins work", "fresh logins fail"])
+@pytest.mark.parametrize(
+    ("fails", "error"), [("a setting", psycopg.errors.UndefinedObject), ("the pool", RuntimeError), ("nothing", None)]
+)
+def test_a_slow_pool_leaves_the_shared_role_without_its_settings(
+    migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, fails: str, error: type[Exception] | None, fresh: bool
+) -> None:
+    """Also when a setting after the first ones or the pool itself fails, and when only the session that gave the
+    settings still works."""
+
+    def no_pool(*_args: object, **_options: object) -> Pool:
+        raise RuntimeError("no pool")
+
+    with migrated_db.admin() as admin, monkeypatch.context() as patched:
+        if fails == "a setting":
+            patched.setitem(FLUSH, "no_such_setting", 1)
+        elif fails == "the pool":
+            patched.setitem(globals(), "open_pool", no_pool)
+        if not fresh:
+            patched.setattr(type(migrated_db), "admin", no_session)
+        if error is None:
+            with closing(slow_pool(admin, migrated_db)) as pool, pool.connection() as connection:
+                assert flush_settings(connection) == {name: str(value) for name, value in FLUSH.items()}
+        else:
+            with pytest.raises(error):
+                slow_pool(admin, migrated_db)
+    assert writer_settings(migrated_db) == []
+
+
+def writer_settings(database: HubDatabase) -> list[tuple[Any, ...]]:
+    """What the writer role is set to on the server, read over a fresh session."""
+    kept = "SELECT setconfig FROM pg_catalog.pg_db_role_setting WHERE setrole = %s::regrole"
+    with database.admin() as admin:
+        return admin.execute(kept, (database.writer_role,)).fetchall()
+
+
+def flush_settings(connection: psycopg.Connection[Any]) -> dict[str, str]:
+    """The settings of `FLUSH` as this connection has them."""
+    found = connection.execute(
+        "SELECT name, setting FROM pg_catalog.pg_settings WHERE name = ANY(%s)", (list(FLUSH),)
+    ).fetchall()
+    return dict(found)
+
+
+@pytest.mark.parametrize("reset", ["over a fresh session", "fails"])
+def test_a_slow_pool_whose_admin_session_is_lost(monkeypatch: pytest.MonkeyPatch, reset: str) -> None:
+    """The admin session breaks once the pool is open: the role is reset over a fresh one and the pool is handed over;
+    when no session can reset it, the pool is closed and the settings reach no other database: a second copy, whose
+    writer is the same role, keeps what it had."""
+    opened: list[Pool] = []
+    real = open_pool
+
+    with (
+        template_copy() as database,
+        template_copy() as other,
+        database.admin() as admin,
+        monkeypatch.context() as patched,
+    ):
+        assert other.writer_role == database.writer_role
+        with other.connect(other.writer_role) as connection:
+            baseline = flush_settings(connection)
+
+        def open_and_lose(*args: Any, **options: Any) -> Pool:
+            opened.append(real(*args, **options))
+            admin.close()
+            if reset == "fails":
+                patched.setattr(type(database), "admin", no_session)
+            return opened[-1]
+
+        patched.setitem(globals(), "open_pool", open_and_lose)
+        try:
+            if reset == "fails":
+                with pytest.raises(psycopg.OperationalError):
+                    slow_pool(admin, database)
+                assert [pool.closed for pool in opened] == [True]
+                with database.connect(database.writer_role) as connection:  # not reset: they still hold here
+                    assert flush_settings(connection) == {name: str(value) for name, value in FLUSH.items()}
+            else:
+                assert slow_pool(admin, database) is opened[0]
+                assert not opened[0].closed
+                assert writer_settings(database) == []
+            with other.connect(other.writer_role) as connection:
+                assert flush_settings(connection) == baseline
+        finally:
+            patched.undo()
+            for pool in opened:
+                pool.close()
+            reset_writer(admin, database)
 
 
 def waiting_commit(database: HubDatabase) -> float:
