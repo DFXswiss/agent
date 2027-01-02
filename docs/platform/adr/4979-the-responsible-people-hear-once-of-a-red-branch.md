@@ -52,8 +52,13 @@ A notice per commit would be no help either, because a red branch gets many comm
    A pass knows the notices it wrote itself and sends them at once; any other one that nobody tried it leaves for ten seconds (`OWN`, beside `QUEUED` of ADR-4679), because the hub that wrote it does the same.
    A notice that waited for an earlier one of its branch is sent by the hub that ended the earlier one, so its ten seconds count from then (`free_at`), and it is no defect before they are over.
    A job takes one notice at a time with `SKIP LOCKED`, commits its try with the time of that moment, and leaves a failed one alone for 30 s.
+   That moment is the one in which it has its connection, so the wait for one is no part of the 30 s.
    It then keeps the row locked from the look whether the try is still its own until the end is written, and reads the unread counts on that same connection.
    So a hub that was held up neither sends a notice another one took over nor overwrites its end, and a failure at one branch costs no other branch a try.
+   The frames go out with the commit that writes `sent`, so a hub that stops has done both or neither.
+   One round tries a notice once, however long the try took; one that failed waits for a later round.
+   Writing a notice and ending one take turns on a branch, by a lock of the transaction.
+   So the one that ends a notice sees every later one, and sends at once the one that waited for it and no other.
    After five tries the notice is `failed`, with a second audit row and an error in the log; the row stays in each person's list.
 10. **Audit:** `branch.notice` with the side, the reason (`turned_red`, `cause_joined`, `checks_green`, `undelivered`), the kinds of cause and the number of people, also when that is zero.
 11. **Names from GitHub are plain data of a bounded form**: an owner and a name as GitHub allows them, and a branch of at most 255 printable ASCII characters.
@@ -66,14 +71,14 @@ A notice per commit would be no help either, because a red branch gets many comm
   The same holds for the pull requests of a cause that joins later.
 - Without work management a person cannot change the preference; a choice stored before still holds.
 - A try counts as sent once the frames are published; a browser that is closed reads the row from the list.
-- The list holds a notice once; a browser may get its frame twice when the hub stops between publishing it and writing that down, because a lost notice would be worse than a repeated one.
+- The list holds a notice once, and a browser gets its frame once: the frame and the note that it was sent are one commit.
 - A notice whose hub stopped before sending it comes with the next sweep of a running hub.
   Two sweeps lie one to two minutes apart, because a pass an event woke begins the wait anew: so it comes about 130 s after it was written at the latest, or about 150 s when its try was counted already.
   Where no other hub runs, it comes with the first pass after the restart, which an event brings at once and the sweep within its first minute and a short offset.
 - A notice that cannot be sent holds back the later ones of its branch until it has failed: five tries, in sweeps one to two minutes apart, so about four to eight minutes.
   Passes that events wake come between them and may try it again after 30 s, so about two minutes at the least.
 - Load, calculated from the code: one statement more per sweep, so one per minute, and two more after each notice that was tried to its end.
-  A red phase costs about six statements and one insert per person when it opens, and about five and one count per person to send; its end costs the same.
+  A red phase costs about seven statements and one insert per person when it opens, and about six, one count and one message on the live bus per person to send; its end costs the same.
   No model takes part.
 
 ## Alternatives

@@ -29,7 +29,7 @@ from agent_hub.push import store as push_store
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase, contracts_registry, uuid7
 from tests.platform.hub.measuring.support import Heard
 from tests.platform.hub.measuring.support import heard as listening
-from tests.platform.hub.pulls.redbranch.support import MAX_AGE, START, World
+from tests.platform.hub.pulls.redbranch.support import MAX_AGE, START, Stopped, World
 from tests.platform.hub.pulls.test_core_handoff import ORG
 
 OTHER_ORG = UUID("01a274bd-0000-7000-8000-0000000000bb")
@@ -54,10 +54,6 @@ def frames(migrated_db: HubDatabase) -> Iterator[Heard]:
     """What another hub process receives, and with it the browsers there."""
     with listening(migrated_db.writer_url) as listener:
         yield listener
-
-
-class Stopped(BaseException):
-    """The process ends here: nothing after it runs, and no handler of an error either."""
 
 
 def unsent(_connection: Any, _rows: Sequence[Any]) -> None:
