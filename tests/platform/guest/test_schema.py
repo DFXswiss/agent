@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -28,30 +29,32 @@ SKIPPED = frozenset({"node_modules", "fixtures", "__pycache__", ".pytest_cache"}
 
 
 def _schema_files(root: Path) -> list[str]:
+    """Every worker of a run calls this while it collects: it enters no skipped folder, whose files are most of all."""
     found = []
-    for path in sorted(root.rglob("*.json")):
-        rel = path.relative_to(root)
-        if SKIPPED.intersection(rel.parts[:-1]):
-            continue
-        document = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(document, dict) and "$schema" in document:
-            found.append(rel.as_posix())
-    return found
+    for folder, folders, names in os.walk(root):
+        folders[:] = [name for name in folders if name not in SKIPPED]
+        for name in names:
+            if name.endswith(".json"):
+                path = Path(folder, name)
+                document = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(document, dict) and "$schema" in document:
+                    found.append(path.relative_to(root).as_posix())
+    return sorted(found)
 
 
-def _fixtures(root: Path) -> list[tuple[str, str, str]]:
+def _fixtures(root: Path, schemas: list[str]) -> list[tuple[str, str, str]]:
     cases = []
-    for rel in _schema_files(root):
-        base = root / "fixtures" / rel.removesuffix(".json")
+    for rel in schemas:
         for kind in ("valid", "invalid"):
-            for path in sorted((base / kind).glob("*.json")):
-                cases.append((rel, kind, path.relative_to(root).as_posix()))
+            folder = f"fixtures/{rel.removesuffix('.json')}/{kind}"
+            names = sorted(path.name for path in (root / folder).glob("*.json"))
+            cases.extend((rel, kind, f"{folder}/{name}") for name in names)
     return cases
 
 
 CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
 SCHEMA_FILES = _schema_files(CONTRACTS)
-FIXTURES = _fixtures(CONTRACTS)
+FIXTURES = _fixtures(CONTRACTS, SCHEMA_FILES)
 
 
 def test_contracts_are_present() -> None:

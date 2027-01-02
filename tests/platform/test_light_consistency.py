@@ -1089,8 +1089,12 @@ ESLINT_PARTS = {
     "./eslint/i18n.js",
 }
 """What the configuration of ESLint for the web client loads. The rules of each judge a file by its own text."""
-NEEDS_MORE = re.compile(r"parserOptions|projectService|TypeChecked|\bimport\(|\brequire\(|getTypeChecker|readFile")
+NEEDS_MORE = re.compile(
+    r"parserOptions|projectService|TypeChecked|\bimport\(|\brequire\(|getBuiltinModule|getTypeChecker|readFile"
+)
 """What a rule needs that reads types or another file."""
+LOADS = re.compile(r"^import |^export [^\n]*\bfrom ['\"]|^\} from ['\"]", re.M)
+"""How a file of rules loads another module when it is read."""
 WHOLE_COMMENT = re.compile(r"^[ \t]*(?://[^\n]*|/\*.*?\*/)", re.M | re.S)
 """A comment that begins its line: one that names `import()` loads nothing."""
 
@@ -1102,9 +1106,10 @@ def test_no_rule_of_eslint_judges_a_file_by_another_one() -> None:
     config = (ROOT / "web/eslint.config.js").read_text(encoding="utf-8")
     assert set(re.findall(r"^import .* from '([^']+)';$", config, re.M)) == ESLINT_PARTS
     assert config.count("\nimport ") == len(ESLINT_PARTS)
-    own = (ROOT / "web/eslint/i18n.js").read_text(encoding="utf-8")
-    assert re.findall(r"^import ", own, re.M) == []
-    assert [NEEDS_MORE.findall(WHOLE_COMMENT.sub("", text)) for text in (config, own)] == [[], []]
+    own = WHOLE_COMMENT.sub("", (ROOT / "web/eslint/i18n.js").read_text(encoding="utf-8"))
+    assert LOADS.findall(own) == []
+    assert len(LOADS.findall("import 'a';\nexport {\n  b,\n} from 'b';\nexport * from \"c\";\n")) == 3
+    assert [NEEDS_MORE.findall(text) for text in (WHOLE_COMMENT.sub("", config), own)] == [[], []]
     assert NEEDS_MORE.findall(WHOLE_COMMENT.sub("", "/* import('a') */\n// import('b')\nawait import('c');\n"))
     assert [path.name for path in (ROOT / "web/eslint").iterdir()] == ["i18n.js"]
 

@@ -66,6 +66,8 @@ def repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Repository:
     """The runs of the small repository, none of which ever ran, with commands that work."""
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     monkeypatch.setattr(tempfile, "tempdir", None)
+    # four processes of pytest per run: none loads the plugins of this installation that the small repository never uses
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
     made = Repository(tmp_path / "repository", tmp_path)
     made.write("tests/test_a.py", TESTS)
     made.write("scripts/leave_out.py", (ROOT / "scripts" / "leave_out.py").read_text(encoding="utf-8"))
@@ -120,7 +122,7 @@ def test_a_red_run_is_entered_red_and_the_others_still_run(
     assert len(capfd.readouterr().out.splitlines()) == 2
 
 
-@pytest.mark.parametrize("workers", ["", "-n 2 "])
+@pytest.mark.parametrize("workers", ["", "-p xdist.plugin -n 2 "])
 @pytest.mark.parametrize(
     ("red", "result"),
     [

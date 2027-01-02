@@ -69,14 +69,13 @@ def chosen(program: str, root: Path, files: Sequence[str] | None) -> list[str] |
     """The changed files `program` reads, by their path from `web/`; None for every file."""
     if files is None or any(map(decides, files)):
         return None
-    # Prettier refuses a link that is named, and passes over one it finds in a folder
+    # Prettier refuses a link that is named, and passes over one it finds in a folder; ESLint reads the file behind it
     return [
         file.removeprefix(WEB)
         for file in files
         if file.startswith(WEB)
         and (root / file).is_file()
-        and not (root / file).is_symlink()
-        and (program == "prettier" or PurePosixPath(file).suffix in CODE)
+        and (PurePosixPath(file).suffix in CODE if program == "eslint" else not (root / file).is_symlink())
     ]
 
 

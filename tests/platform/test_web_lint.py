@@ -82,8 +82,8 @@ def lint(
 def test_only_the_changed_files_are_read(
     web: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], program: str
 ) -> None:
-    """Also those of an earlier commit and a renamed one under its new name; a deleted file, a link and a file outside
-    of the web client are not read."""
+    """Also those of an earlier commit and a renamed one under its new name; a deleted file and a file outside of the web
+    client are not read, and a link only by ESLint, as in a whole folder."""
     base = git(web, "rev-parse", "HEAD")
     write(web, "web/src/a.ts", "two\n")
     write(web, "src/a.ts", "two\n")
@@ -92,7 +92,7 @@ def test_only_the_changed_files_are_read(
     (web / "web/src/link.ts").symlink_to("a.ts")
     commit(web)
     expected = {
-        "eslint": "eslint --max-warnings 0 --no-warn-ignored -- src/[c] d.tsx src/a.ts\n",
+        "eslint": "eslint --max-warnings 0 --no-warn-ignored -- src/[c] d.tsx src/a.ts src/link.ts\n",
         "prettier": "prettier --check --ignore-unknown -- README.md src/[c] d.tsx src/a.ts\n",
     }
     assert lint(web, monkeypatch, capfd, program, base) == (0, expected[program])

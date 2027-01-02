@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
@@ -173,14 +174,15 @@ def load_json(path: Path) -> Any:
 
 def schema_files(root: Path) -> dict[str, Schema]:
     """Contract-relative POSIX path → schema, for every JSON file whose top level declares `$schema`."""
+    paths = []
+    for folder, folders, names in os.walk(root):
+        folders[:] = [name for name in folders if name not in SKIPPED_DIRS]
+        paths += [Path(folder, name) for name in names if name.endswith(".json")]
     found: dict[str, Schema] = {}
-    for path in sorted(root.rglob("*.json")):
-        rel = path.relative_to(root)
-        if SKIPPED_DIRS.intersection(rel.parts[:-1]):
-            continue
+    for path in sorted(paths):
         document = load_json(path)
         if isinstance(document, dict) and "$schema" in document:
-            found[rel.as_posix()] = document
+            found[path.relative_to(root).as_posix()] = document
     return found
 
 
