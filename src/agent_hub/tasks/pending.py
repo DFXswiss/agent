@@ -13,8 +13,8 @@ is not an end). Every rule that closes a task reads it with the undelivered prom
   followed (`agent_hub.sessions.derive.model_stop_sql`): a retry is due, or a person has to act;
 - `quota`: a live session waits for model quota or is held by the urgency rule (`hub.session.wait_until`).
 
-`silent_sql` says that the device of a live session is offline or retired, as `agent_hub.sessions.derive.works_sql`
-reads it: whether something still runs there is unknown.
+`silent_sql` says that the device of a live session is offline or retired, as the derivation of the task state reads
+the device (`agent_hub.sessions.work.parts_sql`): whether something still runs there is unknown.
 
 Each part is a scalar subquery of one row and no `EXISTS`: in a statement over many tasks the planner may answer an
 `EXISTS` from one scan of the whole table (ADR-1191), while a scalar one is looked up per task.
@@ -125,7 +125,7 @@ _CUT = ", ".join(f"'{reason}'" for reason in sorted(CUT_REASONS))
 def pending_sql(task: str) -> str:
     """SQL, a word or NULL (module docstring), for the task whose ID is the SQL expression `task`: lookups by the task
     in the caller's statement. The operation is one row in the order of the partial index `operation_task_running`,
-    whose predicate names the same literal states, as `works_sql` reads it."""
+    whose predicate names the same literal states, as `agent_hub.sessions.work.parts_sql` reads it."""
     return (
         f"CASE WHEN (SELECT true FROM hub.operation po WHERE po.task_id = {task} AND po.state IN ({_RUNS})"
         f" AND po.type <> '{REPORT}' ORDER BY po.created_at DESC, po.id DESC LIMIT 1) IS NOT NULL THEN '{OPERATION}'"

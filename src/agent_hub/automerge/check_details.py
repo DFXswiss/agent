@@ -23,6 +23,9 @@ conditions (`agent_hub.mergepolicy.tree`); no part of auto-merge's facts key or 
 - `first_loss`: true, and only there, when each workflow whose newest run lost a check run that way, but those of
   `running`, has no other run of the head that was not skipped: none of them was started once more yet
   (`agent_hub.prflow.plan._restarted`).
+- `retried`: the other workflows with more than one run of the head that was not skipped, by their path, under the same
+  condition: neither passed nor running, so each had its second run. An ended check run without a suite is tied to none
+  of them, so `first_loss` cannot tell; the further start of the head leaves them out (`agent_hub.prflow.live._chosen`).
 - `ignores` (`HELD`): what the hub judged itself and holds the head, as `[name, reason]`: the rows of the list of test
   runs the pull request ignores and may not (`agent_hub.automerge.ignores`, ADR-3374; only there when it ignores one
   longer than `develop` does), and, by a reason of `HUB_REASONS` (ADR-3826), the control check the hub judged and that
@@ -49,6 +52,8 @@ RUNNING = "running"
 """The key of the workflows that still run beside such a run (module docstring)."""
 FIRST_LOSS = "first_loss"
 """The key that says that no workflow such an end stopped was started once more yet (module docstring)."""
+RETRIED = "retried"
+"""The key of the workflows that ran more than once beside such a run and ended without passing (module docstring)."""
 HELD = "ignores"
 """The key of what the hub judged itself and holds the head (module docstring; `agent_hub.automerge.ignores.KEY`)."""
 NOTICE_MISSING = database_notice.MISSING
@@ -105,8 +110,8 @@ def not_started(
 def with_workflows(
     details: dict[str, Any], workflow_runs: Sequence[dict[str, Any]] | None, runs: Sequence[Mapping[str, Any]]
 ) -> dict[str, Any]:
-    """The `details` with `PASSED`, `RUNNING` and `FIRST_LOSS` where they belong (module docstring), by the workflow
-    runs of the head alone (None: they did not read) and its check `runs`."""
+    """The `details` with `PASSED`, `RUNNING`, `FIRST_LOSS` and `RETRIED` where they belong (module docstring), by the
+    workflow runs of the head alone (None: they did not read) and its check `runs`."""
     ended = {*details.get("time_limit", ()), *details.get("runner", ())}
     if not ended or workflow_runs is None:
         return details
@@ -115,6 +120,7 @@ def with_workflows(
     worked = [run for run in workflow_runs if not checks.skipped(run)]
     passed: list[str] = []
     running: list[str] = []
+    retried: list[str] = []
     lost: list[int] = []  # of each workflow an end stopped, how many runs it has
     for path in sorted({str(run["path"]) for run in worked}):
         own = [run for run in worked if run["path"] == path]
@@ -125,7 +131,10 @@ def with_workflows(
             lost.append(len(own))
         elif all(run["conclusion"] == "success" for run in last):
             passed.append(path)
-    found: dict[str, Any] = {PASSED: passed, RUNNING: running, FIRST_LOSS: bool(lost) and set(lost) == {1}}
+        elif len(own) > 1:
+            retried.append(path)
+    first = bool(lost) and set(lost) == {1}
+    found: dict[str, Any] = {PASSED: passed, RUNNING: running, FIRST_LOSS: first, RETRIED: retried}
     return {**details, **{key: value for key, value in found.items() if value}}
 
 

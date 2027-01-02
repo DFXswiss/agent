@@ -2005,12 +2005,17 @@ def test_no_statement_of_a_running_hub_is_unattributed(
     hub_config: HubConfig, hub_pool: ConnectionPool[Any], clock: FixedClock, figures: timing.Timings
 ) -> None:
     """A hub from its start to its stop, with a request: the start and the shutdown count under `task lifespan`, the
-    pool's own work - the settings of the connections it opens and the reset after every borrower, both in its own
-    threads - under `thread pool`, and no statement is left without an owner."""
+    pool's own work - the settings of the connections it opens and the reset after a borrower that changed them,
+    both in its own threads - under `thread pool`, and no statement is left without an owner."""
     for hub in start_hub(hub_config, hub_pool, clock, routers=[("test", router)]):
         assert hub.anon.get(f"/v1/test/timing/item/{PATH_ID}").status_code == 200
-        with timing.attributed("probe", "task"), hub_pool.connection(), hub_pool.connection(), hub_pool.connection():
-            pass  # the pool opens further connections in its own threads
+        with (
+            timing.attributed("probe", "task"),
+            hub_pool.connection(),
+            hub_pool.connection(),
+            hub_pool.connection() as last,
+        ):
+            last.execute("SET jit = off")  # the pool opens further connections in its own threads and resets this one
     expected = {timing.shape_of(SESSION).text, timing.shape_of("RESET ALL; " + SESSION).text}
     deadline = time.monotonic() + 10  # the returned connections are reset in the pool's threads, after the return
     while time.monotonic() < deadline:
@@ -2022,6 +2027,45 @@ def test_no_statement_of_a_running_hub_is_unattributed(
     assert pool == expected
     assert "task lifespan" in {item.owner for item in found}
     assert [item.shape.text for item in found if item.owner == timing.UNATTRIBUTED] == []
+
+
+@pytest.mark.parametrize(
+    ("text", "changes"),
+    [
+        ("SELECT 1", False),
+        ("UPDATE hub.task SET state = %s", False),
+        ("INSERT INTO t VALUES (1) ON CONFLICT (id) DO UPDATE SET a = 1", False),
+        ("SET LOCAL jit = off", False),
+        ("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ; SET LOCAL jit = off", False),
+        ("SET CONSTRAINTS hub.x DEFERRED", False),
+        ("SELECT pg_catalog.set_config('jit', 'off', true), set_config('a', current_setting('b'), true)", False),
+        ("SET jit = off", True),
+        ("set role none", True),
+        ("SET LOCAL jit = off; SET work_mem = '1MB'", True),
+        ("/* why */ SET jit = off", True),
+        ("-- why\nSET jit = off", True),
+        ("SET/**/jit = off", True),
+        ("RESET ALL", True),
+        ("DO $$ BEGIN PERFORM 1; END $$", True),
+        ("SELECT set_config('jit', 'off', %s)", True),
+        ("SELECT set_config('jit', 'off', false)", True),
+        ("SELECT set_config('jit', 'off', true), set_config('jit', 'off', false)", True),
+    ],
+)
+def test_a_statement_that_may_outlive_its_transaction_in_the_session_is_known(text: str, changes: bool) -> None:
+    assert timing.changes_session(text) is changes
+    assert timing.shape_of(text).session is changes
+
+
+def test_a_query_of_an_unknown_type_counts_as_a_change_of_the_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    """And so does one whose shape could not be read."""
+    assert timing.shape_of(object()).session
+    connection: Any = SimpleNamespace(altered=False)
+    timing._note_session(connection, "SELECT 1")
+    assert not connection.altered
+    monkeypatch.setattr(timing, "shape_of", lambda _query: 1 / 0)
+    timing._note_session(connection, "SELECT 1")
+    assert connection.altered
 
 
 def test_owners_of_other_work() -> None:
