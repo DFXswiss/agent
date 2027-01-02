@@ -85,16 +85,18 @@ LOGIN_AT = "CASE WHEN c.login_kept_version = c.version THEN c.login_at ELSE c.up
 the credentials area. `tests/platform/hub/usage/test_subscription_need.py` compares the two."""
 _WORKS = (
     f"(EXCLUDED.cause <> '{LOGIN_ENDING}' OR hub.subscription_need.cause = '{LOGIN_ENDING}' OR %(readable)s"
-    " OR EXISTS (SELECT 1 FROM hub.subscription_quota q WHERE q.credential_id = hub.subscription_need.credential_id"
-    " AND NOT q.unreadable AND q.fetched_at > hub.subscription_need.fetched_at)"
+    " OR EXISTS (SELECT 1 FROM hub.subscription_quota q JOIN hub.credential c ON c.id = q.credential_id"
+    " WHERE q.credential_id = hub.subscription_need.credential_id AND NOT q.unreadable"
+    " AND q.fetched_at > hub.subscription_need.fetched_at AND q.fetched_at > c.updated_at)"
     " OR EXISTS (SELECT 1 FROM hub.credential c WHERE c.id = hub.subscription_need.credential_id"
     f" AND c.sig = %(sig)s::bytea AND {LOGIN_AT} > hub.subscription_need.fetched_at))"
 )
 """`login_ending` takes the place of another cause, whichever it is, only when the hub knows that the login worked after
-it: the report is itself a reading that worked, the hub holds one from after the cause, or the cause is from before the
-stored login was written (`LOGIN_AT`) and the device read the stored version. A write that keeps the login, such as a
-new key or an address, proves nothing: the refused login is in it. The device's word alone never counts: it may rest on
-a reading from before another device's refusal."""
+it: the report is itself a reading that worked, the hub holds one from after the cause and after the last write of the
+record (an older one may be of the version before), or the cause is from before the stored login was written
+(`LOGIN_AT`) and the device read the stored version. A write that keeps the login, such as a new key or an address,
+proves nothing: the refused login is in it. The device's word alone never counts: it may rest on a reading from before
+another device's refusal."""
 UPSERT = (
     "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id,"
     " record_version)"
