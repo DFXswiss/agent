@@ -20,10 +20,11 @@ measure only). The token is created on the device and never printed here.
   no token; `relogin`: the measuring device could not renew it, KOR-71; never "not readable" (SUB-NEED): with the
   hub's `need` `login_needed`, `check_needed` (a check for humans) or `renewing` (the platform logs it in itself), with
   `need` `{cause, blocker}` (and `given_up_at`, once the platform makes no login of its own) and `since` - also a
-  subscription the provider refuses (a `blocked` limit: `login_needed` since the block, cause `provider_refused`, blocker `manual`, unless its device stored a need) and a record from before
-  whose account nobody names while the hub still lists it (`login_needed` without a `need` of its own, its `title` the
-  record ID; the login stores the address, ADR-1892 section 6e); a refused token without a need (an older hub) is
-  `login_needed` since the refusal; `unverifiable` with its code), `use`, `login` (the kind: `oauth_login`,
+  subscription the provider refuses (a `blocked` limit: `login_needed` since the block, cause `provider_refused`,
+  blocker `manual`, unless its device stored a need) and a record from before whose account nobody names while the hub
+  still lists it (`login_needed` without a `need` of its own, its `title` the record ID; the login stores the address,
+  ADR-1892 section 6e); a refused token without a need (an older hub) is `login_needed` since the refusal;
+  `unverifiable` with its code), `use`, `login` (the kind: `oauth_login`,
   `setup_token`, `login_token`), `expires_at` of the access token, `plan` (`type`: `unknown` when the login
   names none; `tier`), for the primary record its own sealed name as `record_name` when it has one (`name` stays
   `own sessions`), the last reading (`week_percent`, `week_resets_at`, `window_percent`, `window_resets_at`,
