@@ -457,28 +457,29 @@ def used_up(state: str, total: str) -> str:
     return f"({state} >= {MAX_WAKES} OR {total} >= {MAX_TOTAL})"
 
 
-_GIVEN = (
-    "SELECT "
-    + used_up(f"count(*) FILTER (WHERE {_WOKE} AND o.next_step = %(step)s)", f"count(*) FILTER (WHERE {_WOKE})")
-    + ", (array_agg(o.kind ORDER BY o.ordered_at DESC, o.id DESC))[1] = 'limit'"
-    " FROM hub.core_pull_order o"
-    " WHERE o.repo_id = %(repo)s AND o.number = %(number)s AND o.task_id = %(task)s"
-    f" AND o.kind IN ('notice', 'start', 'limit') AND NOT {gone('o')}"
-    " AND o.ordered_at > COALESCE(GREATEST({person}, "
-    + _progress("%(repo)s", "%(number)s", "%(task)s")
-    + "), '-infinity'::timestamptz)"
-)
-"""By the index `core_pull_order_head` on repository and number, and `core_pull_task_pull` for the links."""
+def given_sql(*, repo: str, number: str, task: str, step: str) -> str:
+    """The query of `given` for the pull request, the task and the step named by SQL expressions; by the index
+    `core_pull_order_head` on repository and number, and `core_pull_task_pull` for the links. The conflict watch asks it
+    of a conflict its reminder may name as well (`agent_hub.contexts.watch`, "A conflict that stands still")."""
+    from agent_hub.attention.store import person_input  # noqa: PLC0415 - the attention record reads this module
+
+    spent = used_up(f"count(*) FILTER (WHERE {_WOKE} AND o.next_step = {step})", f"count(*) FILTER (WHERE {_WOKE})")
+    return (
+        f"SELECT {spent}, (array_agg(o.kind ORDER BY o.ordered_at DESC, o.id DESC))[1] = 'limit'"
+        f" FROM hub.core_pull_order o WHERE o.repo_id = {repo} AND o.number = {number} AND o.task_id = {task}"
+        f" AND o.kind IN ('notice', 'start', 'limit') AND NOT {gone('o')}"
+        f" AND o.ordered_at > COALESCE(GREATEST({person_input(task)}, {_progress(repo, number, task)}),"
+        " '-infinity'::timestamptz)"
+    )
 
 
 def given(connection: Connection, repo_id: UUID, number: int, task_id: UUID, word: str) -> tuple[bool, bool]:
     """`(used up, limited)`: whether the task got every wake for the open step `word` (`UNKNOWN` for none the hub
     knows) in the present state or every one for the pull request, and whether the newest order of that state is the
     `limit` (module docstring)."""
-    from agent_hub.attention.store import person_input  # noqa: PLC0415 - the attention record reads this module
-
     named = {"repo": repo_id, "number": number, "task": task_id, "step": word}
-    row = connection.execute(_GIVEN.format(person=person_input("%(task)s")), named).fetchone()
+    query = given_sql(repo="%(repo)s", number="%(number)s", task="%(task)s", step="%(step)s")
+    row = connection.execute(query, named).fetchone()
     if row is None:
         return False, False
     return bool(row[0]), row[1] is True

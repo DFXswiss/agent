@@ -693,7 +693,7 @@ async def test_a_judgement_handed_again_reports_no_codes() -> None:
 
 def test_a_new_conflict_read_at_github_is_confirmed_by_a_second_report_in_a_row() -> None:
     """`_confirmed` (step 2a): the first report of a new conflict on a base tip and head is remembered, the second one
-    on the same tip and head confirms it and is forgotten; a report on another tip or head starts again."""
+    on the same tip and head confirms it and is forgotten, on other tips the third one; another head starts again."""
     context = SimpleNamespace()
     item = watch.Candidate("s", "Octo-Org/Hello", 1)
     assert watch._confirmed(context, item, "d" * 40, "e" * 40) is False
@@ -701,6 +701,9 @@ def test_a_new_conflict_read_at_github_is_confirmed_by_a_second_report_in_a_row(
     assert watch._confirmed(context, item, "d" * 40, "f" * 40) is True
     assert watch._unconfirmed(context) == {}
     assert watch._confirmed(context, item, "d" * 40, "f" * 40) is False
+    assert watch._confirmed(context, item, "a" * 40, "f" * 40) is False  # another tip: it may be the answer of before
+    assert watch._confirmed(context, item, "b" * 40, "f" * 40) is True
+    assert watch._unconfirmed(context) == {}
 
 
 # -- the count of changed files GitHub has not named yet (ADR-2032 S11) ------------------------------------------------

@@ -104,8 +104,8 @@
             ]
           },
           "reminded": {
-            "description": "ADR-608 section 7: only with conflict, and only for an item whose assignment carried remind: the device handed the session the prompt that names this conflict again, so its time starts anew; absent: false",
-            "type": "boolean"
+            "description": "ADR-608 section 7: only with conflict, and only for an item whose assignment carried remind: the session took the prompt that names this conflict again, so its time starts anew; the value is the time that remind named, and the hub counts the reminder only while that is still the time of the conflict's last prompt, so a report sent twice counts once; absent: no reminder was taken",
+            "$ref": "../common.json#/$defs/time"
           },
           "pull": {
             "description": "ADR-1316 P3 (contracts/changes/ADR-608.md, \"The state from the hub's reader\"): the link's pull request in the clear, as POST /v1/device/pr-involvement names it (ADR-1137 section 6); the hub keeps it with the link's watch only for a link of the core organization and a listed coordinated core repository, and ignores it otherwise",

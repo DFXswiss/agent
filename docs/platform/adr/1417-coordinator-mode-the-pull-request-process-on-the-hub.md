@@ -878,6 +878,7 @@ Every task the hub had enrolled stayed in the mode, where the machine repeated n
 - **One leader.**
   The machine drives a pull request for another open task in the mode once the responsible one is closed or out of the mode.
   While it does, the hub leads that pull request, and nobody else does (`coordinator.store.driven_by_other`): the guard orders nothing and hands no notice for it, the supervision wakes no session for it, and auto-fix leaves its conflict to the coordinator by the setting of the driving task's workgroup.
+  The conflict watch hands no notice of its conflict either, also for the driving task itself: the job `conflict` is that prompt ([ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) section 7, 2027-01-02).
   Once that task leaves the mode or is closed too, the guard answers for the pull request again, and an order it still owes is told then.
   A responsible task that was never in the mode gets the guard's normal times then.
 - **The responsible task changes.**

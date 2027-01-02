@@ -60,9 +60,10 @@ every watching session in every live state itself, and computes nothing of a con
    `conflict` when GitHub reports that it no longer merges (`mergeable` false), `checking` while GitHub has not
    computed it - also for `mergeable` null with the `mergeable_state` `dirty` of an earlier computation -, else
    `clean`. GitHub keeps `mergeable` of an older base tip until it recomputed (and its `base.sha` is the base of the
-   head's last push, which says nothing about that), so a new conflict is only told once GitHub reports it in two
-   rounds of the watch on the same base tip and head (`_confirmed`; one round of disagreement is GitHub's older base
-   and is reported `checking`, c92f3ca0: such answers told conflicts git and GitHub did not find on the current base) -
+   head's last push, which says nothing about that), so a new conflict is only told once GitHub reports it for the same
+   head in two rounds of the watch in a row on one base tip, or in three (`MOVING_READS`) on a base that moves between
+   them (`_confirmed`; one round of disagreement is GitHub's older base and is reported `checking`, c92f3ca0: such
+   answers told conflicts git and GitHub did not find on the current base) -
    the device merges nothing to confirm it (the branch keeper's merge left with P9a). A pull request the task opened
    from its identity's fork and moved into the repository (`moved`) is told nothing. The conflict's opaque key binds
    the head alone (`crypto.prnotice.conflict_key`).
@@ -112,10 +113,11 @@ every watching session in every live state itself, and computes nothing of a con
    again and with which text: the item then carries `remind`, the hub's time of the last prompt of it, and the answer
    `remind_text` with the one place `{pulls}`. This device only puts the names of the pull requests there, which the hub
    cannot open (ADR-608 section 7), hands the session that one prompt for all such pull requests it read in conflict,
-   told and at rest. Once the session's agent took it (`_accepted`), the next round reports each of them `reminded`, so
-   the hub starts its time anew and counts only what reached a session. Until then the session gets no other reminder,
-   and after `REHAND_S` the prompt is handed again. The prompt ID binds what the hub named, so a round after a restart
-   or a lost report hands the same prompt. A pull request of step 1a has no row at the hub and gets none.
+   told and at rest - asked again at the hand-over: a session that began to work meanwhile gets none. Once the session's
+   agent took it (`_accepted`), the next round reports each of them `reminded` with the time the hub named, so the hub
+   starts its time anew and counts only what reached a session, each once. Until then the session gets no other
+   reminder, and after `REHAND_S` the prompt is handed again. The prompt ID binds what the hub named, so a round after
+   a restart or a lost report hands the same prompt. A pull request of step 1a has no row at the hub and gets none.
 5. **Report**: `POST /v1/device/pr-watch` with every link's state, its key and - when the session's agent took the
    row's notice and its head is the current one - the session told (`told_session_id`). A link the round could not
    read or this device could not open is reported `checking`: the hub keeps its stored state and its time and renews
@@ -245,6 +247,7 @@ from agent_runner.billing import pause as credit
 from agent_runner.credentials import acting
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto import prnotice
+from agent_runner.crypto.encoding import format_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
@@ -481,8 +484,8 @@ class Reminder:
     """A prompt of step 4a at the guest of its session."""
 
     prompt: str
-    links: frozenset[tuple[str, int, str]]
-    """The report keys of the links it names."""
+    links: dict[tuple[str, int, str], str]
+    """The links it names with the hub's times (`_reminded_at`)."""
     handed_at: datetime
 
 
@@ -898,10 +901,15 @@ def _mergeable(found: dict[str, Any]) -> str:
 UNCONFIRMED_ATTRIBUTE = "_watch_unconfirmed"
 
 
-def _unconfirmed(context: Any) -> dict[tuple[str, str, int], tuple[str, str]]:
-    """Candidate key -> (base tip, head) of the last round in which GitHub reported a new conflict not confirmed yet
-    (`_confirmed`); one entry per pull request, kept only for the links of the current tick (`run_once`)."""
-    found: dict[tuple[str, str, int], tuple[str, str]] | None = getattr(context, UNCONFIRMED_ATTRIBUTE, None)
+MOVING_READS = 3
+"""The reports in a row that confirm a new conflict while the base moves between them (`_confirmed`)."""
+
+
+def _unconfirmed(context: Any) -> dict[tuple[str, str, int], tuple[str, str, int]]:
+    """Candidate key -> (base tip, head, the reports in a row) of the last round in which GitHub reported a new conflict
+    not confirmed yet (`_confirmed`); one entry per pull request, kept only for the links of the current tick
+    (`run_once`)."""
+    found: dict[tuple[str, str, int], tuple[str, str, int]] | None = getattr(context, UNCONFIRMED_ATTRIBUTE, None)
     if found is None:
         found = {}
         setattr(context, UNCONFIRMED_ATTRIBUTE, found)
@@ -909,17 +917,21 @@ def _unconfirmed(context: Any) -> dict[tuple[str, str, int], tuple[str, str]]:
 
 
 def _confirmed(context: Any, item: Candidate, base_sha: str, head_sha: str) -> bool:
-    """A new conflict of a link read at GitHub (step 2a) is one once GitHub reported it in two rounds of the watch in a
-    row on the same base tip and head (a round that reads no conflict forgets the first, `_github_round`): GitHub keeps
-    `mergeable` of an older base tip until it recomputed, so the first report on a tip is remembered and the round
-    reports `checking` (c92f3ca0). A conflict the hub names (step 2) needs no such
-    confirmation: its reader keeps the merge state only for the head and base it was computed for (ADR-1137)."""
+    """A new conflict of a link read at GitHub (step 2a) is one once GitHub reported it for the same head in rounds of
+    the watch in a row (a round that reads no conflict, and another head, forget the ones before, `_github_round`):
+    in two while the base stands still, in `MOVING_READS` while it moves between them. GitHub keeps `mergeable` of an
+    older base tip until it recomputed, which each read makes it do. So the second report on one tip was computed for
+    that tip, while a second report on a new tip may still be the answer for the tip before, which the new one may have
+    resolved (c92f3ca0): the round reports `checking`. The third one was computed for the tip of the second or a later
+    one, so a base that moves in every round never holds the conflict back for good. A conflict the hub names (step 2)
+    needs no such confirmation: its reader keeps the merge state only for the head and base it was computed for
+    (ADR-1137)."""
     unconfirmed = _unconfirmed(context)
-    state = (base_sha, head_sha)
-    if unconfirmed.get(item.key()) == state:
-        del unconfirmed[item.key()]
+    base, head, reads = unconfirmed.pop(item.key(), ("", "", 0))
+    reads = reads + 1 if head == head_sha else 1
+    if reads > 1 and (base == base_sha or reads >= MOVING_READS):
         return True
-    unconfirmed[item.key()] = state
+    unconfirmed[item.key()] = (base_sha, head_sha, reads)
     return False
 
 
@@ -1343,15 +1355,21 @@ PULLS = "{pulls}"
 """The one place of the hub's `remind_text` this device fills."""
 
 
-async def remind(deliverer: Any) -> set[tuple[str, int, str]]:
+def _reminded_at(named: list[Link]) -> dict[tuple[str, int, str], str]:
+    """Report key -> the hub's time of each conflict of a reminder, as the hub wrote it: the report names it back, so
+    the hub counts a reminder once, whatever report of it arrives twice."""
+    return {one.report_key: format_time(cast(datetime, one.remind)) for one in named}
+
+
+async def remind(deliverer: Any) -> dict[tuple[str, int, str], str]:
     """Step 4a: the hub's prompt, one per session, for the conflicts it orders told again (`Memory.standing`, the ones
-    of this round); the report keys of the links of a prompt its session took, which the round reports `reminded`. A
-    session whose reminder waits for its agent, or was taken just now, gets no other one this round. Nothing is handed
-    without the hub's text."""
+    of this round); the links of a prompt its session took with the hub's times (`_reminded_at`), which the round
+    reports `reminded`. A session whose reminder waits for its agent, or was taken just now, gets no other one this
+    round. Nothing is handed without the hub's text."""
     env: SessionEnv = deliverer.env
     kept = memory(env.context)
     frame, standing, kept.standing = kept.remind_text, kept.standing, {}
-    reminded: set[tuple[str, int, str]] = set()
+    reminded: dict[tuple[str, int, str], str] = {}
     for session_id in sorted({*kept.reminders, *(standing if frame is not None else ())}):
         try:
             if (waiting := kept.reminders.get(session_id)) is not None:
@@ -1359,13 +1377,13 @@ async def remind(deliverer: Any) -> set[tuple[str, int, str]]:
                 lost = (datetime.now(UTC) - waiting.handed_at).total_seconds() > REHAND_S
                 if taken or lost:
                     del kept.reminders[session_id]
-                reminded |= waiting.links if taken else frozenset()
+                reminded |= waiting.links if taken else {}
                 if taken or not lost:
                     continue
             if frame is not None and (found := standing.get(session_id)):
                 named = sorted(found, key=lambda one: one.candidate_key)
                 if await _remind(deliverer, session_id, named, frame):
-                    reminded |= {one.report_key for one in found}
+                    reminded |= _reminded_at(found)
         except Exception as exc:  # this session only: the next round tries again
             _line(env, f"reminder_failed session_id={session_id} error={type(exc).__name__}")
     return reminded
@@ -1373,7 +1391,9 @@ async def remind(deliverer: Any) -> set[tuple[str, int, str]]:
 
 async def _remind(deliverer: Any, session_id: str, named: list[Link], frame: str) -> bool:
     """Hand the hub's prompt `frame` with the names of `named` and keep it until the session's agent took it
-    (`Memory.reminders`); True when it took it already, in a round whose report the hub did not get."""
+    (`Memory.reminders`); True when it took it already, in a round whose report the hub did not get. Only a session at
+    rest gets it: it is asked again under the session's lock, last before the hand-over, and for one that began to work
+    since the round read it the reminder is dropped - nothing is kept or reported, and a later round decides anew."""
     env: SessionEnv = deliverer.env
     text = speaker.inline(frame.replace(PULLS, ", ".join(f"{one.repo}#{one.number}" for one in named)))
     # what the hub named, last told at the same times: the same prompt, until the hub took the report of it
@@ -1383,9 +1403,14 @@ async def _remind(deliverer: Any, session_id: str, named: list[Link], frame: str
     prompt = uuid7(int(min(times).timestamp() * 1000), seed[:10])
     if await _accepted(env, session_id, prompt):
         return True
-    if await _hand(deliverer, session_id, prompt, text, await _acting(env, session_id, None)):
-        links = frozenset(one.report_key for one in named)
-        memory(env.context).reminders[session_id] = Reminder(prompt, links, datetime.now(UTC))
+
+    async def rests() -> bool:
+        async with env.transaction() as conn:
+            session = await records.get(conn, session_id)
+        return session is not None and session.state in ACTIVE
+
+    if await _hand(deliverer, session_id, prompt, text, await _acting(env, session_id, None), claim=rests):
+        memory(env.context).reminders[session_id] = Reminder(prompt, _reminded_at(named), datetime.now(UTC))
         _line(env, f"reminded session_id={session_id} pulls={len(named)}")
     return False
 
@@ -1562,8 +1587,8 @@ def _from_fork(link: Link, pull: dict[str, Any]) -> bool:
 
 async def _github_round(deliverer: Any, link: Link, relay_actor: str | None) -> Found:
     """Steps 2a to 4 for a link the hub's reader does not cover (`_link_round`): the pull request read at GitHub with
-    the identity the task's operations use (`_scope`); a new conflict is told once GitHub reported it twice on the
-    same base tip and head (`_confirmed`)."""
+    the identity the task's operations use (`_scope`); a new conflict is told once GitHub reported it for the same head
+    in rounds in a row (`_confirmed`)."""
     env: SessionEnv = deliverer.env
     session = await _session(env, link)
     if session is None:
@@ -1585,7 +1610,7 @@ async def _github_round(deliverer: Any, link: Link, relay_actor: str | None) -> 
             head = pulls.ref_of(pull.get("head"))
             item = Candidate(link.session_id, link.repo, link.number)
             if found.state != CONFLICT:
-                _unconfirmed(env.context).pop(item.key(), None)  # two reports in a row confirm, never two apart
+                _unconfirmed(env.context).pop(item.key(), None)  # reports in a row confirm, never two apart
             if found.state == CONFLICT and _from_fork(link, pull) and await moved(env, item, head["sha"]):
                 found.state = CHECKING  # the task moved it into the repository (`moved`): nothing to tell
             if found.state == CLEAN:
@@ -2342,8 +2367,8 @@ async def run_once(deliverer: Any) -> int:
     _prune_rules(kept)
     reminded = await remind(deliverer)
     for item in items:
-        if item["state"] == CONFLICT and _notice_key(item) in reminded:
-            item["reminded"] = True
+        if item["state"] == CONFLICT and (at := reminded.get(cast(Any, _notice_key(item)))) is not None:
+            item["reminded"] = at
     items += [entry for item in unopened if (entry := await _unopened(env, item)) is not None]
     if items:
         await answered(env, links, items, await report(deliverer, items), deliverer)

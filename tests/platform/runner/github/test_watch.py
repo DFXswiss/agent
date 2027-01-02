@@ -401,6 +401,32 @@ def test_a_conflict_github_computed_against_an_older_base_tip_is_checking(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
+def test_a_base_that_moves_in_every_round_never_holds_a_conflict_back(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every round reads the conflict of the same head on another base tip: it is `checking` in the first two and told
+    in the third (`watch.MOVING_READS`). A new head starts again."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    conflicting(github)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        seen = []
+        for count in range(5):
+            if count == 1:
+                advance(github, "feature", {"docs/mine.md": "x\n"})
+            advance(github, "main", {f"docs/{count}.md": "x\n"})
+            await watch.run_once(deliverer)
+            seen.append((hub.reports[-1]["state"], len(files.prompts)))
+        assert seen == [("checking", 0)] * 3 + [("conflict", 1)] * 2
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
 def test_a_dirty_state_without_a_computed_mergeable_is_no_conflict() -> None:
     """c92f3ca0: only `mergeable` false is a conflict; `mergeable` null with the `mergeable_state` `dirty` of an
     earlier computation is still being computed."""

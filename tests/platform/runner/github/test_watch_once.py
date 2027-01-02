@@ -190,6 +190,7 @@ def test_conflicts_the_hub_names_as_standing_still_give_one_reminder(
         advance(github, "main", {"docs/b.md": "x\n"})
         await watch.run_once(deliverer)  # the store knows that the session took it
         assert (len(reminders(files)), reminded(hub)) == (1, [True, True])
+        assert {entry["reminded"] for entry in hub.reports[-2:]} == {"2027-01-02T08:00:00.000Z"}  # the hub's own time
         await watch.run_once(deliverer)  # the hub still names the time: its report was lost
         assert (len(reminders(files)), reminded(hub)) == (1, [True, True])
         due("2027-01-02T09:00:00.000Z")
@@ -246,6 +247,45 @@ def test_a_reminder_counts_once_its_session_took_it_and_no_second_one_waits_besi
         hub.items[0]["remind"] = "2027-01-02T09:30:00.000Z"
         assert await told_so() is False
         assert any(f"watch reminder_failed session_id={sid} error=RuntimeError" in line for line in r.ok.lines)
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_session_that_begins_to_work_before_the_hand_over_gets_no_reminder(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The round read the session at rest and it works when its reminder is handed over: the reminder is dropped and
+    counted by nobody, and the round that finds it at rest again hands it."""
+    github = start_github(world=world())
+    hub = RemindHub()
+    with_hub(monkeypatch, hub)
+    files = guest_of(tmp_path)
+    conflicting(github)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        await watch.run_once(deliverer)
+        await taken(r)
+        hub.items[0]["remind"] = "2027-01-02T08:00:00.000Z"
+        ready = watch._ready
+
+        async def then_works(one: Any, session_id: str) -> bool:
+            found = await ready(one, session_id)
+            await state(r, sid, "working")
+            return found
+
+        with monkeypatch.context() as patch:
+            patch.setattr(watch, "_ready", then_works)
+            await watch.run_once(deliverer)
+        assert reminders(files) == []
+        assert watch.memory(deliverer.env.context).reminders == {}
+        await taken(r)
+        await watch.run_once(deliverer)
+        assert (reminders(files), hub.reports[-1].get("reminded")) == ([], None)
+        await state(r, sid, "idle")
+        await watch.run_once(deliverer)
+        assert reminders(files) == [FRAME.format(pulls=f"{REPO}#1")]
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 

@@ -150,7 +150,8 @@ _RECHECK = (
     f" UNION SELECT a.task_id, true FROM hub.task_attention a WHERE '{PULLS_UNFINISHED[1]}' IN (a.reason, a.need)"
     " AND EXISTS (SELECT 1 FROM hub.core_pull_order o WHERE o.task_id = a.task_id AND o.kind = 'limit')"
     f" AND NOT ({limited('a.task_id', store.person_input('a.task_id'))})"
-    # the device's report that ends such a conflict writes nothing to the task, so no event brings this change
+    # the device's report that ends such a conflict derives the record itself (`contexts.watch._standstills`); this is
+    # the safety net for one it could not, and for a link that ended or moved otherwise
     f" UNION SELECT a.task_id, false FROM hub.task_attention a WHERE '{PULLS_UNFINISHED[1]}' IN (a.reason, a.need)"
     " AND (SELECT true FROM hub.pr_link_watch rw WHERE rw.remind_limit_task = a.task_id LIMIT 1) IS NOT NULL"
     f" AND NOT ({limited('a.task_id', store.person_input('a.task_id'))})"

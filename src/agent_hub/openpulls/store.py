@@ -99,7 +99,11 @@ conflict and that are due as well, at most `OTHERS_MAX`; the device gets them as
 (`agent_hub.notices.pull`). One that becomes due less than `REPEAT_AFTER` after the session was handed such a prompt
 waits for the next one, so a task with many conflicts is told of them once an hour, not once per pull request. The
 others are read before the audit lock, as the pull request of the pass is (`_others_due`); under it the guard asks only
-what another holder of that lock may have changed meanwhile.
+what another holder of that lock may have changed meanwhile. A conflict outside the core repositories the guard cannot
+name, since the hub knows its link sealed. A task that has one as well gets one prompt all the same: the conflict watch
+names both kinds in its reminder, and the guard waits for that one, at most `GUARD_AFTER` beyond the time it is due
+(`contexts.watch.guard_waits`). It counts the reminder as its own notice of each pull request it named (`reminded`), and
+orders none of a conflict within `REPEAT_AFTER` after any reminder the task took.
 
 **The limit** (section 10). `wakes.MAX_WAKES` notices and starts per state and `wakes.MAX_TOTAL` over all steps; then
 the order `limit` once, audited `pr.unattended` with that step, and the attention record of the task shows it to a
@@ -272,7 +276,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub import personwaits
 from agent_hub.attention.derive import CREDIT_EMPTY, MODEL_QUOTA, QUOTA_CHOICE, QUOTA_WAIT, SUSPENDED, URGENCY_HOLD
-from agent_hub.audit.chain import AuditRow, append_audit, append_audits, wait_audit_lock
+from agent_hub.audit.chain import AuditRow, append_audit, append_audits, hold, wait_audit_lock
 from agent_hub.automerge import ignores, owners
 from agent_hub.contexts import watch
 from agent_hub.coordinator import store as coordinator
@@ -819,6 +823,69 @@ def _order(
         append_audit(connection, row)
     else:
         audited.append(row)
+
+
+@dataclass(frozen=True)
+class Reminded:
+    """A core pull request whose conflict a reminder of the conflict watch named, and who took it (`reminded`)."""
+
+    repo_id: UUID
+    number: int
+    task_id: UUID
+    session_id: UUID
+
+
+_REMINDED = (
+    "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, session_id, ordered_at,"
+    " delivered_at, delivered_by, next_step) SELECT k.id, p.org_id, p.repo_id, p.number, p.head_sha, k.task,"
+    f" '{NOTICE}', k.session, %(now)s, %(now)s, %(device)s, '{wakes.CONFLICT}'"
+    " FROM unnest(%(ids)s::uuid[], %(repos)s::uuid[], %(numbers)s::int[], %(tasks)s::uuid[], %(sessions)s::uuid[])"
+    " k(id, repo, number, task, session) JOIN hub.core_pull p ON p.repo_id = k.repo AND p.number = k.number"
+    " AND p.state = 'open' ORDER BY k.id RETURNING id, head_sha,"
+    " (SELECT q.id FROM hub.core_pull q WHERE q.repo_id = core_pull_order.repo_id"
+    " AND q.number = core_pull_order.number)"
+)
+"""The orders of `reminded`, each with the head and the hub's row of its pull request."""
+
+
+def reminded(connection: Connection, taken: Sequence[Reminded], device: UUID, now: datetime, *, records: str) -> bool:
+    """A session took a reminder of the conflict watch that names these conflicts (module docstring, "One notice for
+    the conflicts of a task"): each is a notice of the guard at the present head, ordered and handed now, so it counts
+    for "Again" and "The limit", audited `pr.unattended` and recorded as every notice is; once for a pull request that
+    several links name. In the report's transaction, which holds the audit lock and keeps the rows for its one append;
+    whether there was one."""
+    orders = {UUID(uuid7()): one for one in dict.fromkeys(taken)}
+    if not orders:
+        return False
+    named = {
+        "now": now,
+        "device": device,
+        "ids": list(orders),
+        "repos": [one.repo_id for one in orders.values()],
+        "numbers": [one.number for one in orders.values()],
+        "tasks": [one.task_id for one in orders.values()],
+        "sessions": [one.session_id for one in orders.values()],
+    }
+    found = connection.execute(_REMINDED, named).fetchall()
+    task_rows = read_tasks(connection, {one.task_id for one in orders.values()})
+    for order, head, pull_id in found:
+        one = orders[order]
+        detail = {"pull_id": str(pull_id), "number": one.number, "step": NOTICE, "next_step": wakes.CONFLICT}
+        hold(
+            connection,
+            audit_row(HUB, AUDIT, task_rows[one.task_id], now, detail=detail, session_id=one.session_id),
+        )
+        if records != kinds.OFF:
+            hub_records.notice(
+                connection,
+                task=one.task_id,
+                repo=one.repo_id,
+                number=one.number,
+                head=head,
+                codes=[NOTICE_CODES[NOTICE]],
+                at=now,
+            )
+    return bool(found)
 
 
 def _record(connection: Connection, pull: Pull, kind: str, now: datetime) -> Step:
@@ -1489,8 +1556,9 @@ def _conflict_rests(
     connection: Connection, pull: Pull, task: TaskRow, session: UUID, now: datetime, *, found: wakes.Known | None
 ) -> Step | None:
     """Why no notice of an own pull request's conflict is given now: the conflict has its own prompt (`_conflict_told`),
-    or the session was handed a notice of other conflicts of its task less than `REPEAT_AFTER` ago (module docstring,
-    "One notice for the conflicts of a task"). None for every other step."""
+    the session was handed a notice of other conflicts of its task less than `REPEAT_AFTER` ago, or the conflict watch
+    reminded the task of them or is about to (`watch.guard_waits`; module docstring, "One notice for the conflicts of a
+    task"). None for every other step."""
     if not pull.own or wakes.step(found) != wakes.CONFLICT:
         return None
     until = _conflict_told(connection, [(pull.pull_id, pull.pull_id, task.id, None)], now).get(pull.pull_id)
@@ -1499,6 +1567,8 @@ def _conflict_rests(
         row = connection.execute(_CONFLICTS_HANDED, {**named, "since": now - REPEAT_AFTER}).fetchone()
         handed = cast(tuple[datetime | None], row)[0]
         until = None if handed is None else handed + REPEAT_AFTER
+    if until is None:
+        until = watch.guard_waits(connection, task.id, pull.repo_id, pull.number, now)
     return None if until is None else Step("left", why="conflict", due=until)
 
 

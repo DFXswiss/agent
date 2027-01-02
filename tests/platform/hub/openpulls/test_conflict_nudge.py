@@ -2,7 +2,8 @@
 
 A conflict has a prompt of its own, auto-fix's order (ADR-1088) or the conflict watch's notice (ADR-608). The guard
 orders none beside it, tells the conflict again an hour after it while the session rests and the head does not move,
-whatever the base does, and one notice names every pull request of the task that is due.
+whatever the base does, and one notice names every pull request of the task that is due. A task that also has a conflict
+outside the core repositories hears of both kinds in one prompt, the conflict watch's.
 
 Red before: the guard told the conflict ten minutes after the turn of its order ended, and every conflicting pull
 request of a task woke the session on its own.
@@ -21,6 +22,7 @@ from agent_hub.autofix.delivery import prompt_id
 from agent_hub.crypto.ids import uuid7
 from agent_hub.notices import pull
 from agent_hub.openpulls import jobs, store, wakes
+from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.openpulls.test_openpulls import (
     HEAD,
     LATER,
@@ -29,6 +31,7 @@ from tests.platform.hub.openpulls.test_openpulls import (
     REPO,
     _delivered,
     _notices,
+    _now,
     _post,
     _pull,
     _session,
@@ -51,6 +54,8 @@ from tests.platform.hub.operations.support import Ops
 
 MINUTE = timedelta(minutes=1)
 KEY = "B" * 42 + "Q"
+CORE, OUTSIDE = "T" * 42 + "Q", "S" * 42 + "Q"
+"""The tags of the link of the scene's pull request and of one outside the core repositories (`_watched`)."""
 
 
 @pytest.fixture(autouse=True)
@@ -89,11 +94,12 @@ def _ordered(ops: Ops, scene: Scene, state: str, at: datetime, *, cleared: bool 
     )
 
 
-def _watched(ops: Ops, scene: Scene, at: datetime, *, told: bool) -> None:
-    """The conflict watch's row of the pull request: in conflict since `at`, told to the scene's session then or not."""
-    tag = "T" * 42 + "Q"
+def _watched(ops: Ops, scene: Scene, at: datetime, *, told: bool, tag: str = CORE) -> None:
+    """The conflict watch's row of the pull request: in conflict since `at`, told to the scene's session then or not.
+    The one of the tag `OUTSIDE` is in no core repository, so the hub knows no name of it."""
     ops.desk.execute(
-        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at) VALUES (%s, 1, %s, %s, %s, %s)",
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at, sealed)"
+        " VALUES (%s, 1, %s, %s, %s, %s, repeat('A', 379))",
         ops.scene.wg,
         tag,
         scene.task,
@@ -114,9 +120,88 @@ def _watched(ops: Ops, scene: Scene, at: datetime, *, told: bool) -> None:
         KEY if told else None,
         at if told else None,
         scene.session if told else None,
-        scene.repo,
-        NUMBER,
+        None if tag == OUTSIDE else scene.repo,
+        None if tag == OUTSIDE else NUMBER,
     )
+
+
+def _clock(ops: Ops, at: datetime) -> None:
+    """The hub's clock stands at `at`, for what the device asks and reports."""
+    ops.hub.clock.advance((at - _now(ops)).total_seconds())
+
+
+def _reminds(ops: Ops) -> dict[str, str]:
+    """Tag -> `remind` of the device's assignment: the conflicts the conflict watch's next prompt names."""
+    answer = ops.fleet.client(ops.device).get("/v1/device/pr-watch", extensions=NOT_CONTRACT)
+    assert answer.status_code == 200, answer.text
+    return {entry["tag"]: entry["remind"] for entry in answer.json()["items"] if "remind" in entry}
+
+
+def _taken(ops: Ops, scene: Scene, due: dict[str, str]) -> None:
+    """The device reports that the scene's session took the prompt that names the conflicts `due`."""
+    items = [
+        {
+            "wg_id": str(ops.scene.wg),
+            "epoch": 1,
+            "tag": tag,
+            "state": "conflict",
+            "conflict_key": KEY,
+            "told_session_id": scene.session,
+            "reminded": named,
+        }
+        for tag, named in due.items()
+    ]
+    answer = ops.fleet.client(ops.device).post("/v1/device/pr-watch", json={"items": items}, extensions=NOT_CONTRACT)
+    assert answer.status_code == 200, answer.text
+
+
+def test_a_task_with_conflicts_of_both_kinds_gets_one_reminder_for_all(ops: Ops) -> None:
+    """A conflict in a core repository and one outside, told at the same time: the watch's prompt names both an hour
+    later, the guard leaves its own notice out and counts that prompt as one. So the task hears once an hour, and the
+    conflict of the core repository ends at the guard's limit. Red before: both reminded on a clock of their own."""
+    scene = _idle(ops)
+    _shown(ops, scene, "conflict")
+    for tag in (CORE, OUTSIDE):
+        _watched(ops, scene, scene.ended, told=True, tag=tag)
+    at = scene.ended + store.REPEAT_AFTER
+    for times in range(1, wakes.MAX_WAKES + 1):
+        assert _sweep(ops, at) == {"left": 1}
+        _clock(ops, at)
+        due = _reminds(ops)
+        assert set(due) == {CORE, OUTSIDE}
+        _taken(ops, scene, due)
+        _taken(ops, scene, due)  # the same report again counts nothing
+        assert _kinds(ops, scene) == [("notice", "conflict")] * times
+        assert _steps(ops, scene.task).count("notice") == times
+        assert _notices(ops) == []  # the session has it: nothing is left to hand over
+        assert _reminds(ops) == {}
+        assert "notice" not in _sweep(ops, at + 59 * MINUTE)
+        assert _kinds(ops, scene) == [("notice", "conflict")] * times
+        at += store.REPEAT_AFTER
+    _clock(ops, at)
+    assert _reminds(ops) == {}
+    assert "notice" not in _sweep(ops, at + LATER)
+    assert _kinds(ops, scene)[-1][0] == "limit"
+
+
+def test_the_guard_tells_its_conflict_when_the_watch_does_not(ops: Ops) -> None:
+    """It waits ten minutes longer than the watch's reminder is due, for a device that hands none. Its notice then
+    holds that reminder back for an hour from its hand-over."""
+    scene = _idle(ops)
+    _shown(ops, scene, "conflict")
+    for tag in (CORE, OUTSIDE):
+        _watched(ops, scene, scene.ended, told=True, tag=tag)
+    due = scene.ended + store.REPEAT_AFTER
+    assert _sweep(ops, due + 9 * MINUTE) == {"left": 1}
+    at = due + LATER
+    assert _sweep(ops, at) == {"notice": 1}
+    _clock(ops, at)
+    assert _reminds(ops) == {}
+    _delivered(ops, scene.session, at)
+    _clock(ops, at + 59 * MINUTE)
+    assert _reminds(ops) == {}
+    _clock(ops, at + store.REPEAT_AFTER)
+    assert set(_reminds(ops)) == {CORE, OUTSIDE}
 
 
 @pytest.mark.parametrize("by", ["order", "watch"])

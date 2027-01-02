@@ -22,13 +22,16 @@
     ["reminders_total", "integer"],
     ["remind_limit_at", "timestamp with time zone"],
     ["remind_limit_task", "uuid"],
-    ["clean_at", "timestamp with time zone"]
+    ["clean_at", "timestamp with time zone"],
+    ["reminded_at", "timestamp with time zone"],
+    ["reminded_task", "uuid"]
   ],
   "primary_key": ["wg_id", "epoch", "tag"],
   "indexes": [
     "(wg_id, epoch, tag COLLATE \"C\") WHERE ((repo_id IS NOT NULL) AND (state <> 'merged'::text))",
     "(repo_id, number) WHERE (repo_id IS NOT NULL)",
-    "(remind_limit_task) WHERE ((remind_limit_task IS NOT NULL) OR ((state = 'conflict'::text) AND (told_at IS NOT NULL) AND (repo_id IS NULL)))"
+    "(remind_limit_task) WHERE ((remind_limit_task IS NOT NULL) OR ((state = 'conflict'::text) AND (told_at IS NOT NULL) AND (repo_id IS NULL)))",
+    "(reminded_task, reminded_at) WHERE (reminded_task IS NOT NULL)"
   ],
   "plaintext_allowed": [
     "repo_id"
@@ -46,7 +49,7 @@
       "hub migration 20261214113029_pr_watch_text (owner decision 2026-12-14)",
       "hub migration 20261221213001_pr_watch_pull (ADR-1316 P3): the link's core pull request, for the reader's state",
       "the same migration: the reader's state the last judgement of the text was asked under",
-      "hub migration 20270102114500_pr_watch_reminders (ADR-608 section 7): the count and the end of the reminders, the last clean read"
+      "hub migration 20270102114500_pr_watch_reminders (ADR-608 section 7): the count, the end and the newest of the reminders, the last clean read"
     ],
     "primary_key": [
       "ADR-608"
@@ -54,7 +57,8 @@
     "indexes": [
       "the candidates of `watch.reader_ended` (ADR-608 amendment of 2026-12-22), migration 20261222225014_pr_link_watch_reader",
       "the settings of a link tied by its watch row alone (`merging.requests.settings_of`), migration 20270101174000_pr_link_watch_pull",
-      "the told conflicts the watch reminds of (`contexts.watch.reminders_used_up`) and the tasks shown (`openpulls.wakes.reminded_out`), migration 20270102114600_pr_link_watch_reminded"
+      "the told conflicts the watch reminds of (`contexts.watch.reminders_used_up`) and the tasks shown (`openpulls.wakes.reminded_out`), migration 20270102114600_pr_link_watch_reminded",
+      "when a task last took a reminder (`contexts.watch`), the same migration"
     ],
     "plaintext_allowed": [
       "the core repository of a watched link's pull request, a row ID of `core_repo`, kept only for a core repository",

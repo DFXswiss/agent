@@ -343,6 +343,10 @@ The pass of every minute was the way by which a change reached the guard and the
   The device gets them as one prompt that names all of them, and its `covers` holds each stored notice.
   The others are read before the global audit lock is taken (`store._others_due`), each under its own turn; under the lock the guard asks again only what another holder of that lock may have changed, and it writes their audit rows with one append.
 - The reminders of the conflict watch for pull requests outside the core repositories end by the rule and the numbers of section 10 (`wakes.used_up`), and their end shows the task the same way (`wakes.reminded_out`), as does a reminder no session took.
+- A task that also has a told conflict outside the core repositories gets one reminder for both kinds, the conflict watch's ([ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) section 7).
+  The guard waits for it until ten minutes (`GUARD_AFTER`) after it is due and then gives its own notice (`contexts.watch.guard_waits`).
+  Once a session took that reminder, the guard keeps it as a delivered notice of each core pull request it named (`openpulls.store.reminded`), so it counts for the hour and for the limit.
+  A notice of the guard for a conflict holds the watch's next reminder back for an hour in the same way.
 - A conflict that becomes due within the hour after such a prompt waits for the next one, so a task hears of its conflicts once an hour and not once per pull request.
 - Nothing of this pauses or limits a session: a task that works is left alone as in section 2.
 - Not chosen: a second timer in the conflict watch for these pull requests, because the guard already knows whether the task works, waits or was stopped.

@@ -7,7 +7,9 @@ current conflict no session of the task was told of, or that no report read, for
 its reason, once per reason (`watch.untold_scan`, then each link in a transaction of its own, `watch.untold_link`):
 also when no device reports any more, which no report could show; and it derives the attention record of those tasks
 again (`blocked/conflict_untold`, which notifies the owner). The same pass records the conflicts outside the core
-repositories whose reminders are used up (`watch.reminders_used_up`), whose task becomes `blocked/pulls_unfinished`.
+repositories whose reminders are used up or not taken (`watch.reminders_used_up`), whose task becomes
+`blocked/pulls_unfinished`. The report that reads such a conflict does both in its own transaction
+(`watch._standstills`), so the pass is the safety net for a device that reports nothing.
 
 `contexts.pr_watch_outcomes` (ADR-608, "Outcomes the watch settles"), every `UNTOLD_INTERVAL_SECONDS`, books the outcome
 of a session's link from the watch's kept state - of a link a device's `github.merge_base` made, which no device reports

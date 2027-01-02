@@ -656,7 +656,7 @@
 - names: `agent_runner.github.watch:_mergeable`, `agent_runner.github.watch:_unconfirmed`, `agent_runner.github.watch:UNCONFIRMED_ATTRIBUTE`, `agent_runner.github.watch:_confirmed`, `agent_runner.github.watch:_ended`, `agent_runner.github.watch:_link_round`, `agent_runner.github.watch:_github_round`
 - kind: measure-decide, local-state, fallback, admit
 - decides: the state reported for a link read at GitHub (`conflict`, `clean`, `checking`, `merged`, `closed`);
-  that GitHub's `mergeable` false is a conflict only once GitHub reported it in two rounds of the watch in a row on the same base tip and head, with no merge of the device (`_confirmed`, watch.py:761; a round that reads no conflict forgets the first report), and null is `checking`;
+  that GitHub's `mergeable` false is a conflict only once GitHub reported it in two rounds of the watch in a row on the same base tip and head, or in three in a row on one head while the base moves, with no merge of the device (`_confirmed`, watch.py:761; a round that reads no conflict forgets the first report), and null is `checking`;
   that a low quota skips the link; that a link the hub's reader covers is not read here (P3).
   The keeper's own three-way merge (`_paths`, files of the conflict, the "too large to compute" case) is gone with ADR-1316 P9a (#1965).
 - inputs: GitHub's `mergeable`, an in-memory map of this daemon (`_unconfirmed`), the account's quota view (GB-28).

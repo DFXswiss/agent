@@ -1,7 +1,7 @@
 """U-HUB-contexts ADR-608 section 7 (one prompt per conflict): a conflict of a core repository the hub itself gave a
 prompt of - the guard of open pull requests (ADR-1517) or the conflict job of the coordinator mode (ADR-1417) - counts
 as told for the watch (`agent_hub.contexts.watch._guarded`, `_told_by_hub`): the item says so (`guarded`), and a report
-keeps it as told by the session that got that prompt.
+keeps it as told by the session that got that prompt. A pull request that mode drives is `guarded` before its job too.
 
 Red on the old state: the guard's notice came first, the device then read the conflict as new and handed its own.
 """
@@ -28,6 +28,7 @@ from tests.platform.hub.contexts.test_pr_watch_pull import (
     bound,
     core_org,
     named,
+    tied,
 )
 
 pytestmark = without_auto_fix
@@ -93,6 +94,28 @@ class Scene:
             format_time(at) if handed else None,
         )
         return at
+
+    def driving(self, task: str | None = None) -> None:
+        """The mode `coordinator` of a task, the scene's own by default, that gave no job yet."""
+        self.desk.execute(
+            "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, driver_state)"
+            " VALUES (%s, 'coordinator', 1, 'on', %s, 'web', %s, '{}'::jsonb)",
+            task or self.task,
+            self.checkpoints.scene.writer.id,
+            self.now(),
+        )
+
+    def switched_off(self) -> None:
+        self.desk.execute("UPDATE hub.task_mode SET state = 'off'")
+
+    def handed_back(self) -> None:
+        """The task handed its pull request back to itself (`coordinator.store.handed_back`)."""
+        self.desk.execute(
+            "UPDATE hub.task_mode SET driver_state = jsonb_build_object('others', jsonb_build_object('link:1:x',"
+            " jsonb_build_object('repo', %s::text, 'number', %s::int)))",
+            REPO,
+            NUMBER,
+        )
 
     def guarded(self) -> bool:
         [entry] = watched(self.checkpoints)["items"]
@@ -242,10 +265,13 @@ def test_a_device_that_reports_its_own_notice_beside_the_guards_keeps_nothing(sc
 
 @pytest.mark.parametrize("handed", [True, False])
 def test_the_conflict_job_of_the_coordinator_counts_too(scene: Scene, *, handed: bool) -> None:
+    """It holds by itself once the mode is off: a handed one for good, one that waits for its session for an hour."""
     at = scene.job(handed=handed)
     assert scene.guarded()
     scene.report()
     assert scene.told() == ((KEY, scene.session, at) if handed else (None, None, None))
+    scene.switched_off()
+    assert scene.guarded()
     scene.checkpoints.outbox.hub.clock.advance(int(wakes.REPEAT_AFTER.total_seconds()))
     assert scene.guarded() is handed
 
@@ -253,7 +279,34 @@ def test_the_conflict_job_of_the_coordinator_counts_too(scene: Scene, *, handed:
 @pytest.mark.parametrize("job", [{"head": "d" * 40}, {"kind": "checks"}], ids=["another head", "another job"])
 def test_another_job_of_the_coordinator_is_no_prompt_of_the_conflict(scene: Scene, job: dict[str, str]) -> None:
     scene.job(handed=True, **job)
+    scene.switched_off()
     assert not scene.guarded()
+
+
+@pytest.mark.parametrize("ends", ["switched_off", "handed_back"])
+def test_a_pull_request_the_mode_drives_gets_no_notice_of_the_watch(scene: Scene, ends: str) -> None:
+    """The mode gives its job `conflict` in any case, so the watch hands nothing, also before that job and long after
+    the conflict began; nobody was told yet, so nothing is stored as told. Red before: the watch told the conflict, and
+    the job told it again. Once the mode no longer drives the pull request the watch tells it."""
+    assert not scene.guarded()
+    scene.driving()
+    for _ in range(3):
+        assert scene.guarded()
+        assert scene.report() == answer()
+        assert scene.told() == (None, None, None)
+        scene.checkpoints.outbox.hub.clock.advance(int(wakes.REPEAT_AFTER.total_seconds()))
+    getattr(scene, ends)()
+    assert not scene.guarded()
+
+
+def test_a_pull_request_another_task_drives_gets_no_notice_of_the_watch(scene: Scene) -> None:
+    other, _session = scene.checkpoints.outbox.session()
+    scene.driving(other)
+    assert not scene.guarded()  # the mode of a task without a link to the pull request
+    tied(scene.checkpoints, scene.repo, other)
+    assert scene.guarded()
+    assert scene.report() == answer()
+    assert scene.told() == (None, None, None)
 
 
 def test_nothing_is_read_for_no_conflict(scene: Scene) -> None:

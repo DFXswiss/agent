@@ -17,6 +17,10 @@
 -- the guard made after it, at the present head, is one of the present conflict, which the watch then does not tell a
 -- second time.
 --
+-- `reminded_at`, `reminded_task`: when a session of the task last took a reminder that named the conflict. A task has one
+-- time for the reminders of all its conflicts, and the next one waits an interval after the newest of these. They stay
+-- when the conflict ends or moves to a new head, since the prompt reached the session all the same.
+--
 -- None of the columns is watched by the row history of the table (20261210092540_row_history). The defaults are
 -- constants, so no row is rewritten, and the previous hub code runs on this schema unchanged.
 
@@ -25,4 +29,6 @@ ALTER TABLE hub.pr_link_watch
   ADD COLUMN reminders_total integer NOT NULL DEFAULT 0 CHECK (reminders_total >= 0),
   ADD COLUMN remind_limit_at timestamptz NULL,
   ADD COLUMN remind_limit_task uuid NULL,
-  ADD COLUMN clean_at timestamptz NULL;
+  ADD COLUMN clean_at timestamptz NULL,
+  ADD COLUMN reminded_at timestamptz NULL,
+  ADD COLUMN reminded_task uuid NULL;
