@@ -148,6 +148,28 @@ def test_the_delivery_of_a_rename_moves_everything_in_the_pass_it_woke(
     followed(listed, before, ident, "event")
 
 
+WRITABLE = "SELECT %s = ANY(repos) AND %s <> ALL(read_only) FROM hub.installation_reach WHERE org_id = %s"
+"""Whether the installation may write the repository, as `agent_hub.pulls.device_writer` asks it of the kept answer."""
+
+
+@pytest.mark.parametrize("only_read", [True, False])
+def test_a_repository_the_installation_may_only_read_stays_so_under_its_new_name(
+    listed: World, only_read: bool
+) -> None:
+    """The kept answer names the repositories the installation may only read by their names too: a rename moves that
+    name with the repository, so the renamed one has a writer exactly when it had one before, under both names."""
+    kept = [OLD] if only_read else []
+    listed.writer.execute("UPDATE hub.installation_reach SET read_only = %s WHERE org_id = %s", (kept, ORG))
+    told(listed, "renamed", NEW, before=OLD)
+    reach = listed.one("SELECT repos, read_only FROM hub.installation_reach WHERE org_id = %s", ORG)
+    assert reach == (sorted([HOME, NEW]), [NEW] if only_read else [])
+    for asked in (OLD, NEW):
+        name = repo_names.present(asked)
+        assert listed.one(WRITABLE, name, name, ORG) == (not only_read,)
+    # the repository beside it is judged as before
+    assert listed.one(WRITABLE, HOME, HOME, ORG) == (True,)
+
+
 def test_an_older_answer_of_the_installations_never_takes_the_delivery_back(listed: World) -> None:
     before, ident = settings(listed, OLD), row_of(listed)
     told(listed, "renamed", NEW, before=OLD)

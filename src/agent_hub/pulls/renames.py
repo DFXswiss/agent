@@ -141,10 +141,15 @@ NAME: LiteralString = "UPDATE hub.core_repo SET full_name = %(new)s, github_id =
 OVERVIEW: LiteralString = "SELECT repos FROM hub.core_pull_overview WHERE org_id = %(org)s FOR UPDATE"
 OVERVIEW_SET: LiteralString = "UPDATE hub.core_pull_overview SET repos = %(repos)s WHERE org_id = %(org)s"
 REACH: LiteralString = (
-    "UPDATE hub.installation_reach SET repos = (SELECT array_agg(DISTINCT n ORDER BY n)"
-    " FROM unnest(array_replace(repos, %(old)s, %(new)s)) AS n) WHERE org_id = %(org)s AND %(old)s = ANY(repos)"
+    "UPDATE hub.installation_reach SET repos = coalesce((SELECT array_agg(DISTINCT n ORDER BY n)"
+    " FROM unnest(array_replace(repos, %(old)s, %(new)s)) AS n), '{}'),"
+    " read_only = coalesce((SELECT array_agg(DISTINCT n ORDER BY n)"
+    " FROM unnest(array_replace(read_only, %(old)s, %(new)s)) AS n), '{}')"
+    " WHERE org_id = %(org)s AND (%(old)s = ANY(repos) OR %(old)s = ANY(read_only))"
 )
-"""GitHub's last answer on the reach of the installation with the new name, until the next one names it itself."""
+"""GitHub's last answer on the reach of the installation with the new name, until the next one names it itself. The
+names the installation may only read (`read_only`) follow in the same statement, so a renamed repository keeps what the
+answer said of it: one the installation may only read has no writer under its new name either."""
 LEADS: LiteralString = (
     "UPDATE hub.orchestrator_lead t SET repo = %(new)s, target = %(new)s || '#' || t.number WHERE t.repo = %(old)s"
     " AND (%(taken)s::timestamptz IS NULL OR t.since < %(taken)s) AND NOT EXISTS (SELECT 1 FROM hub.orchestrator_lead o"

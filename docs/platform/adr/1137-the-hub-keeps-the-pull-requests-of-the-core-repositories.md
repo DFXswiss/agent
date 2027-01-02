@@ -84,6 +84,8 @@ Amended on 2027-01-01 (pull request #5380): **a repository is its GitHub ID, and
 - `hub.repo_former_name` keeps every former name with the ID, so a question by the old name, and a versioned list written before the rename, mean the renamed repository.
 - Once another repository has the old name, that name means the other repository alone from that time on, and no rule or link of the renamed one holds for it.
 - A name of a versioned list or of a constant in the code means the repository that had the name first, and every rule, right and layout given by such a name follows that repository (`agent_hub.repo_names`): the release approval (ADR-1821), the layout of the feature switches (ADR-1276), the light checks and the lists.
+- One rule keeps the pinned name: the visual baseline carry (ADR-1525) is the guard's text copied unchanged (`agent_hub.automerge.rules.visual_copy`), so it names its adopter by the name in that text and carries nothing for a renamed adopter until a reviewed change of the text names the new one.
+- GitHub's kept answer on the reach of an installation follows a rename with both of its lists, the repositories it reaches and those of them it may only read.
 - Where the hub does not know since when another repository has the old name, no merge grant, merge order or other order moves with the rename, and an admin gives the renamed repository its own.
 - The tag of a pull request is computed by the clients from the repository's name, so `GET /v1/me` names the former names and a client looks under each of them (`contracts/changes/RENAMED-REPOS.md`).
 - Rows nobody changes after they were written (`hub.merge_operation`, `hub.pull_record`) keep the name of their time.

@@ -9,7 +9,8 @@ may call them.
 A former name counts for the renamed repository until another repository takes it (`taken`). From then on the name is
 that other repository's: `present` leaves it as it is, and no rule a versioned list gives the renamed repository under
 it holds for the other one (`entry`). A name several repositories had means in a versioned list the one that had it
-first (`listed`), for the list was written for that one.
+first (`listed`), for the list was written for that one. One constant is not looked up here: the adopters of the visual
+baseline carry (`agent_hub.automerge.rules.visual_copy`), whose text is the guard's unchanged, keep their pinned name.
 
 This module imports nothing of the hub: `agent_hub.github_access` and the rules of auto-merge read it.
 """
