@@ -374,7 +374,9 @@ async def _take(env: ContextEnv, pull: Pull, taken: tuple[str | None, datetime |
 async def read_due(env: ContextEnv, pulls: Sequence[Pull]) -> list[Pull]:
     """Step 2 of the module docstring: the work with the states read this round, the covered ones taken first."""
     found = {pull.operation_id: pull for pull in pulls}
-    _watch().keep_covered_of(env.sessions.context, {key for pull in pulls if (key := _key(pull)) is not None})
+    # the hub knows the end of a covered link itself, so nothing of one is kept once its task ended
+    asked = {key for pull in pulls if not pull.task_ended and (key := _key(pull)) is not None}
+    _watch().keep_covered_of(env.sessions.context, asked)
     uncovered: list[Pull] = []
     for pull in pulls:
         taken = _covered(env, pull)

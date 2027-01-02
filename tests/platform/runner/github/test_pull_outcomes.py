@@ -32,7 +32,7 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 
 from ..operations.kit import OWNER, TASK, WG
 from ..reconcile.rig import pid
-from ..sessions.kit import ORG, verify_world
+from ..sessions.kit import NOW, ORG, verify_world
 from ..sync.fakehub import SCHEMAS
 from .conftest import REPO
 from .run10_kit import R10, run10
@@ -196,8 +196,8 @@ async def ended_task(r: R10, op_id: str, outcome: str | None, *, tag: str | None
     async with r.ok.env.pool.connection() as conn:
         await conn.execute(
             "INSERT INTO runner.pr_outcome (operation_id, outcome, outcome_at, epoch, tag, task_state, checked_at)"
-            " VALUES (%s, %s, %s, %s, %s, 'closed', now() - interval '1 day')",
-            (op_id, outcome, at, None if tag is None else 1, tag),
+            " VALUES (%s, %s, %s, %s, %s, 'closed', %s)",
+            (op_id, outcome, at, None if tag is None else 1, tag, NOW - timedelta(days=1)),  # the round's clock: due
         )
 
 
