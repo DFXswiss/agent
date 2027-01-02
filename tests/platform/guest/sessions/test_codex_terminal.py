@@ -25,7 +25,8 @@ from agent_guest import codex_terminal, sessions, terminal_pane, tmux
 from agent_guest.codex_stdio import InterruptResult
 from agent_guest.codex_terminal import Client, Closed, Endpoint, Tap, Typed
 from agent_guest.control import ControlContext
-from agent_guest.prompts import PromptRegistry
+from agent_guest.policy import BLOCK_REASON
+from agent_guest.prompts import PromptRegistry, joined
 from agent_guest.sandbox import unit
 from tests.platform.guest.sessions.conftest import SESSION, FakeSystem, TmuxRunner
 from tests.platform.guest.sessions.test_codex_lifecycle import (
@@ -1014,6 +1015,25 @@ def test_a_window_waits_in_its_terminal_and_runs_what_a_person_types(
     assert not os.path.exists(window.socket)
 
 
+def test_a_copy_of_joined_notices_is_refused_with_its_reason_and_remedy(window: Running) -> None:
+    """Review 2 of #5761 at 9664e928, finding 2: red before, the terminal said that the session is not ready for that
+    now, also to an idle one, so the person would send the copy again without end. It says what the pane's hook says."""
+    notices = [("01a1ee56-5e00-7007-8f1b-340691d99f20", "One."), ("01a1ee56-5e00-7007-8f1b-340691d99f21", "Two.")]
+    common = joined(window.context.journal, SESSION, notices)
+    screen = window.screen()
+
+    def sent(text: str) -> dict[str, Any]:
+        return screen.ask("turn/start", {"threadId": THREAD, "input": [{"type": "text", "text": text}]})
+
+    assert "result" in sent("go")
+    wait_for(lambda: state_of(window.context) == "idle")
+    assert sent(common)["error"]["message"] == BLOCK_REASON != codex_terminal.BUSY
+    assert state_of(window.context) == "idle"
+    assert "result" in sent(f"What does this mean?\n{common}")  # what the reason says to do
+    wait_for(lambda: state_of(window.context) == "idle")
+    screen.close()
+
+
 def test_a_person_begins_a_new_conversation(window: Running, session_paths: sessions.Paths) -> None:
     screen = window.screen()
     assert screen.ask("thread/start", {"cwd": "/"})["result"] == {"thread": {"id": SECOND_THREAD}}
@@ -1167,7 +1187,7 @@ def test_a_broken_compaction_ends_the_session(
     window.program.compacts = said
     terminal = window.manager._codex[SESSION].terminal
     assert terminal is not None
-    given: list[dict[str, Any] | None] = []
+    given: list[codex_terminal.Answer] = []
     assert terminal.submit(Typed("compact", "", given.append))
     wait_for(lambda: state_of(window.context) == "failed")
     assert given == answers

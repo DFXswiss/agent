@@ -22,7 +22,7 @@ from agent_guest.control_routes import prompts as control_prompts
 from agent_guest.driver import ClaudeCodeDriver
 from agent_guest.journal import JournalError
 from agent_guest.prompts import PromptRegistry
-from agent_guest.state import Session, StateError
+from agent_guest.state import Session, State, StateError
 from tests.platform.guest.conftest import SESSION_ID, ControlClient, make_session
 from tests.platform.guest.sessions.conftest import FakeSystem, TmuxRunner
 
@@ -96,13 +96,18 @@ class FakeTui:
         self.submitted.append(submitted)
         self.text, self.pasted = "", False
         if self.hook:
-            # the hook's check op: other text than the prompt is refused while the delivery writes (E-52)
-            writing = delivery.delivering(self.context, SESSION_ID)
-            accepted = PromptRegistry(self.context.journal, self.context.state).check(
-                SESSION_ID, submitted, delivering=writing
-            )
-            if not accepted and self.put_back_refused:
+            self.ask(submitted)
+
+    def ask(self, submitted: str) -> bool:
+        """The hook's check op: other text than the prompt is refused while the delivery writes (E-52)."""
+        writing = delivery.delivering(self.context, SESSION_ID)
+        registry = PromptRegistry(self.context.journal, self.context.state)
+        accepted = registry.check(SESSION_ID, submitted, delivering=writing)
+        if not accepted:
+            if self.put_back_refused:
                 self.put_back(submitted)
+            delivery.requeue(self.context, SESSION_ID, submitted)
+        return accepted
 
     def put_back(self, text: str) -> None:
         self.text, self.pasted = text + self.text, False
@@ -1351,7 +1356,8 @@ def test_notices_whose_common_text_the_hook_refuses_are_delivered_alone(
     assert found[-2:] == accepted(*NOTICES[:2])
     assert {body["reason"] for body in found[:-2]} == {"unregistered"}
     assert not {body["prompt_id"] for body in found[:-2]} & set(NOTICES)
-    assert delivery.withdrawn(context, SESSION_ID, common)
+    assert not tui.ask(common)
+    assert len(tui.submitted) == delivery.RETRIES + 3  # and nothing is delivered again for it
     assert engine._shared == set()
 
 
@@ -1450,7 +1456,7 @@ def test_a_restarted_control_process_runs_no_common_text_with_a_withdrawn_notice
     context: ControlContext, engine: delivery.Delivery, make: Callable[..., delivery.Delivery], tui: FakeTui
 ) -> None:
     """Review 2 of #5761 at caa99f0d, finding 2: red before, the late hook took it as typed text, and the notice that
-    was left ran a second time when it was handed over again."""
+    was left ran a second time when it was handed over again. It is delivered once, without a hand-over."""
     put(context, "idle")
 
     def withdrawn() -> None:
@@ -1459,10 +1465,81 @@ def test_a_restarted_control_process_runs_no_common_text_with_a_withdrawn_notice
 
     later = restarts_at_enter(engine, make, tui, withdrawn)
     held(context, engine, (NOTICES[0], "One.", True), (NOTICES[1], "Two.", True))()
-    assert [body["state"] for body in journal(context)] == ["prompt_refused"]
-    later[0].submit(SESSION_ID, NOTICES[0], "One.", shared=True)
-    assert tui.submitted == [written(context, {0: "One.", 1: "Two."}), "One."]
-    assert without_at(journal(context))[1:] == accepted(NOTICES[0])
+    for _hand_over in range(2):
+        assert tui.submitted == [written(context, {0: "One.", 1: "Two."}), "One."]
+        assert [body["state"] for body in journal(context)] == ["prompt_refused", "prompt_accepted"]
+        assert without_at(journal(context))[1:] == accepted(NOTICES[0])
+        later[0].submit(SESSION_ID, NOTICES[0], "One.", shared=True)
+
+
+@pytest.fixture
+def submitted_before_a_restart(
+    context: ControlContext, engine: delivery.Delivery, make: Callable[..., delivery.Delivery], tui: FakeTui
+) -> tuple[str, delivery.Delivery]:
+    """Three notices are typed and sent in one text, the control process ends before the hook asks, and the next one -
+    a new session cache and a new delivery on the same journal - delivers another prompt, whose turn ends. The text and
+    the delivery of that process; the hook of the text is still to come."""
+    put(context, "idle")
+    tui.hook, tui.on_enter = False, engine.close
+    held(context, engine, *[(NOTICES[index], f"Notice {index}.", True) for index in range(3)])()
+    common = written(context, {index: f"Notice {index}." for index in range(3)})
+    assert (tui.submitted, journal(context)) == ([common], [])
+    tui.hook, tui.on_enter = True, None
+    context.state = State(context.journal)
+    later = make()
+    register(context, "A person asks.")
+    later.submit(SESSION_ID, PROMPT_ID, "A person asks.")
+    assert tui.submitted == [common, "A person asks."]
+    set_state(context, "idle")
+    return common, later
+
+
+def test_a_late_hook_after_a_restart_and_another_delivery_accepts_every_notice_once(
+    context: ControlContext, tui: FakeTui, submitted_before_a_restart: tuple[str, delivery.Delivery]
+) -> None:
+    """Review 2 of #5761 at 9664e928, finding 1: red before, the other delivery erased what was kept of the common text,
+    its late hook was refused, and its notices were lost, also the first, which a guest without common texts runs."""
+    common, later = submitted_before_a_restart
+    assert tui.ask(common)
+    assert without_at(journal(context)) == accepted(PROMPT_ID, *NOTICES[:3])
+    set_state(context, "idle")
+    assert not tui.ask(common)  # once
+    for index in range(3):
+        later.submit(SESSION_ID, NOTICES[index], f"Notice {index}.", shared=True)
+    assert tui.submitted == [common, "A person asks."]
+    assert [body["state"] for body in journal(context)] == ["prompt_accepted"] * 4 + ["prompt_refused"]
+
+
+@pytest.mark.parametrize("meanwhile", ["withdrawn", "handed over again", "answered too late"])
+def test_the_notices_of_a_common_text_refused_late_are_delivered_once_in_a_later_turn(
+    context: ControlContext,
+    tui: FakeTui,
+    clock_: Clock,
+    submitted_before_a_restart: tuple[str, delivery.Delivery],
+    meanwhile: str,
+) -> None:
+    """Review 2 of #5761 at 9664e928, finding 1: red before, they stayed registered and nothing delivered them. The
+    common text is refused as a whole, and no notice runs twice."""
+    common, later = submitted_before_a_restart
+    ends_turns(context, clock_)
+    again: list[int] = []
+    left = [0, 2]
+    if meanwhile == "withdrawn":
+        with context.journal.transaction() as db:
+            assert guest_prompts.withdraw(db, SESSION_ID, NOTICES[1]) is True
+    elif meanwhile == "handed over again":
+        later.submit(SESSION_ID, NOTICES[1], "Notice 1.", shared=True)
+        again = [1]
+    else:
+        left = [0, 1, 2]
+    asked: dict[str, Any] = {"session_id": SESSION_ID, "prompt": common}
+    first = {**asked, "answer_by": 0.0} if meanwhile == "answered too late" else asked
+    set_state(context, "idle")
+    for body in (first, asked):  # the op of the hook; the second time nothing is left to deliver
+        assert control_prompts.check(context, body) == {"accepted": False, "speaker": None}
+        assert tui.submitted == [common, "A person asks.", *(f"Notice {index}." for index in (*again, *left))]
+    taken = [body["prompt_id"] for body in journal(context) if body["state"] == "prompt_accepted"]
+    assert taken == [PROMPT_ID, *(NOTICES[index] for index in (*again, *left))]
 
 
 @pytest.mark.parametrize("shared", [True, False])

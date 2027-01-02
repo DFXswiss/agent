@@ -22,7 +22,8 @@
   a blank line between two of them); ``prompt`` ``null`` stands for a hook body that
   could not be read (refused). With ``answer_by`` (HOT-51 stage 2) a decision taken after that time - the API process
   has already answered Claude Code with the closed ``block`` - is the refusal, so the registered prompt stays unused
-  and its delivery goes on as after any refusal. An accepted prompt closes the session's compaction window
+  and its delivery goes on as after any refusal. The notices of a refused common text that are still unused are queued
+  again (``delivery.requeue``, ADR-5761). An accepted prompt closes the session's compaction window
   (``turns.close``): the turn it starts is confirmed. For a session started with the hub's early-stop rule an accepted
   prompt that is not the platform's sets the scope of its last instruction of a person (``turn_rules.prompt_accepted``,
   pull request #2194, the same for the piped programs' worker): the text is read there and kept nowhere, only the
@@ -104,6 +105,8 @@ def check(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
     if accepted:
         turns.close(context, session_id)  # a confirmed turn needs no compaction window (`turns`)
         _note(context, session_id, prompt, speaker)
+    else:
+        delivery.requeue(context, session_id, prompt)  # the notices of a refused common text are not stranded
     return {"accepted": accepted, "speaker": speaker}
 
 

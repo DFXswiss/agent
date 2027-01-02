@@ -47,13 +47,20 @@ It amends section 1 of [ADR-083](083-who-speaks-in-a-shared-session.md) (the sen
    What it kept of the text it typed decides, before any waiting prompt of the same text, so no notice is attributed to a person and no person's prompt to the platform.
    A joined text is known by the reference at the end of its first line, which only the guest can make: a keyed digest of the session, the IDs of the notices and the whole text.
    The guest draws the key once and keeps it in its own root-only state, where it survives a restart of the control process; no prompt, journal record or answer carries it.
-   A submission whose reference is valid is taken only for the text the guest typed last, and refused otherwise, whatever its age, so no notice runs twice and no ended text has to be stored.
+   A submission whose reference is valid is taken only for a joined text the guest still keeps, and refused otherwise, whatever its age, so no notice runs twice and no ended text has to be stored.
    Every other submission is what a person typed, and the guest treats it as any typed text ([E-52](../KONZEPT.md#e-52)), also when it begins like a joined text: the form alone refuses nobody.
    The agent sees the reference, and a notice may repeat one, but neither can make one for another text, other notices or another session.
    Only an exact copy of a joined text stays refused, because nothing tells it from a late submission of the guest's own; the block text says so, and that a question about it begins with other words.
-   The guest keeps the digest of the text with the IDs before it types, so the acceptance also holds when its control process restarts in between; a restart of the runner changes nothing, as it reads the same records.
+   The terminal of a program without hooks gives the same text as the reason.
+   The guest keeps the digest of the text with the IDs in its journal before it types, so the acceptance also holds when its control process restarts in between; a restart of the runner changes nothing, as it reads the same records.
+   It keeps them until each of the notices is settled: accepted, withdrawn, or typed again in another text.
+   The delivery or the acceptance of another prompt ends nothing, so a hook that comes after a restart and another delivery still runs every notice of its text, once.
+   As soon as one notice is settled without the others, the text is accepted no more.
+   A notice is in one kept text at most, so there are never more of them than registrations that wait.
 7. **A text that does not go through loses no notice.**
    When the program does not take the joined text, the guest refuses nobody: it hands each of its notices over alone, and each has its own outcome.
+   When a joined text is refused, its notices that are still registered and unused are queued again and delivered in a later turn, also by a control process that started since and whose queue is empty.
+   Their texts are read from the refused text itself, which its reference proves, and each is matched with its own registration, so no text of a notice is stored.
    A pause of the session withdraws them one by one, as single notices before.
 8. **The watch hands its notices of one session over one after the other** (`agent_runner.prompts.inorder`), so those of one moment wait at the guest together.
    Each asks only when its turn comes whether the session may take it: a person's prompt comes first as before, and a pause or a refused turn that began meanwhile holds it.
@@ -77,6 +84,7 @@ It amends section 1 of [ADR-083](083-who-speaks-in-a-shared-session.md) (the sen
 - Waiting a moment to collect more: it would delay every notice, also the one that is alone.
 - Typing a verified text once more with what came during its typing: the first notice would be submitted later than alone, and a restart in that time could lose it.
 - A list of the joined texts that ended: it would have to grow without bound, or forget a text that can still be submitted late.
+- Keeping only the joined text typed last: a restart after the text was sent and one more delivery before its hook lost all of its notices, also the first one, which ran before notices were joined.
 - Knowing a joined text by the form of its first line alone: it refused genuine input that merely begins like one, in every session.
 - A reference over the session and the IDs alone: with other content behind it the line would still be valid, so an edited copy a person types would be refused.
 - Putting several notices into the tool answers of a running turn: the agent would be told of work in the middle of a step, and no acceptance would say that it read them.

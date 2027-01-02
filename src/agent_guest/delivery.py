@@ -72,8 +72,10 @@ group is fixed when its text is typed, and a notice that arrives after that come
 in as soon as it is verified. The common text is kept with the IDs of its notices (``prompts.keep_bundle``) and the hook
 accepts all of them or none, never another prompt of the same text; the reference in its head line (``prompts.joined``)
 tells it, whenever it is submitted, from text a person types. A common text that is not accepted in the end
-refuses nobody: it is emptied from the input and kept no longer (``_apart``), and each of its notices is delivered
-alone, so one bad text never holds the others back.
+refuses nobody: it is emptied from the input (``_apart``), and each of its notices is delivered alone, so one bad text
+never holds the others back. What is kept of a common text outlives a restart of the control process and the delivery of
+other prompts until its notices are settled (``prompts``), so a late hook of it still runs them; when it is refused
+instead, its notices that wait in no queue are queued again (``requeue``, called by the hook's ``prompt.check``).
 
 Ready for a prompt (05 §6.1 step 6; Claude Code 2.1.330 sends no ``SessionStart`` hook, ADR-029): when a session
 reaches ``agent_starting`` (``SESSION_EVENTS`` of ``control_routes/prompts.py``) a watcher polls until the input box
@@ -95,7 +97,7 @@ Input box: the last line of the pane that starts with the prompt marker (U+276F)
 reaches to the next rule. ``input_box(screen)`` returns its text (marker removed) or ``None``.
 
 Interface: ``Pane`` (protocol), ``TmuxPane``, ``Delivery``, ``manager(context)``, ``install(context, delivery)``,
-``input_box``, ``shows``, ``typed``, ``deliverable``, ``literal_chunks``.
+``requeue``, ``input_box``, ``shows``, ``typed``, ``deliverable``, ``literal_chunks``.
 """
 
 from __future__ import annotations
@@ -121,7 +123,7 @@ from agent_guest.prompts import (
     drop,
     joined,
     keep_bundle,
-    part_bundle,
+    left_of,
     prompt_digest,
     prompt_record,
     withdraw,
@@ -323,6 +325,8 @@ class _Tries:
     """The attempts of one delivery (``Delivery.deliver``)."""
 
     count: int = 0
+    together: list[str] = field(default_factory=list)
+    """The IDs of the prompts whose text the last attempt typed: several for a common text (``Delivery._apart``)."""
 
 
 @dataclass
@@ -518,7 +522,7 @@ class Delivery:
                 return False
             if self._settle(session_id):
                 continue  # an interrupt ended the turn just now: look at the state again (a pause suspends it)
-            ready, outcome = self._write(name, session_id, prompt_id, text)
+            ready, outcome = self._write(name, session_id, prompt_id, text, tries)
             if not ready:
                 continue  # suspended or stopped between the check and the lock: wait again
             again = self._again(name, session_id, prompt_id, outcome, tries)
@@ -541,12 +545,12 @@ class Delivery:
         if outcome is None and tries.count < RETRIES:
             tries.count += 1
             return None if self._used(session_id, prompt_id) is not False else True
-        if self._closed.is_set() or not self._apart(name, session_id):
+        if self._closed.is_set() or not self._apart(name, session_id, prompt_id, tries.together):
             return False
         tries.count = 0
         return True
 
-    def _write(self, name: str, session_id: str, prompt_id: str, text: str) -> tuple[bool, bool | None]:
+    def _write(self, name: str, session_id: str, prompt_id: str, text: str, tries: _Tries) -> tuple[bool, bool | None]:
         """One attempt of steps 2-4 under the pane lock, marked as `writing` until the hook decided: ``(False, None)``
         when the session left the ready states before the lock, else ``(True, outcome)`` of ``_await_acceptance``
         (``False`` when the text could not be written; ``True`` as well for a stale registration it withdrew). The
@@ -567,7 +571,8 @@ class Delivery:
                     return True, True
                 together = self._together(session_id, prompt_id, text)
                 text = joined(self.context.journal, session_id, together)
-                keep_bundle(self.context.journal, session_id, text, [member for member, _text in together])
+                tries.together = [member for member, _text in together]
+                keep_bundle(self.context.journal, session_id, text, tries.together)
                 try:
                     written, mark = self._type(name, session_id, prompt_id, text)
                 except (tmux.TmuxError, OSError, subprocess.SubprocessError):
@@ -576,19 +581,15 @@ class Delivery:
         finally:
             self._mark(session_id, False)
 
-    def _apart(self, name: str, session_id: str) -> bool:
-        """The attempts with a common text are used up: nothing of it stays in the input, no submission is taken for it
-        any more - its text is refused like that of a refused prompt (``withdrawn``) -, and its notices share no turn
-        any more, so each is delivered alone. ``False`` when the prompt was typed alone (or the common text was accepted
-        meanwhile): there is nothing to part."""
-        with self.context.journal.transaction() as db:
-            parted = part_bundle(db, session_id)
-            if parted is None or len(parted[1]) == 1:
-                return False
-            digest, members = parted
-            with self._lock:
-                self._withdrawn[(session_id, digest)] = self.context.journal.clock.now() + WITHDRAWN_SECONDS
-                self._shared -= {(session_id, member) for member in members}
+    def _apart(self, name: str, session_id: str, prompt_id: str, together: list[str]) -> bool:
+        """The attempts with the common text of ``together`` are used up: nothing of it stays in the input, and its
+        notices share no turn any more, so each is delivered alone. A late submission of it counts until one of them is
+        typed again (``prompts.keep_bundle``), and then no more. ``False`` when the prompt was typed alone (or the
+        common text was accepted meanwhile): there is nothing to part."""
+        if len(together) == 1 or self._used(session_id, prompt_id) is not False:
+            return False
+        with self._lock:
+            self._shared -= {(session_id, member) for member in together}
         with self.pane_lock(session_id), contextlib.suppress(tmux.TmuxError, OSError, subprocess.SubprocessError):
             self._empty(name, session_id)  # a pane that is gone keeps nothing
         return True
@@ -890,6 +891,16 @@ def withdrawn(context: ControlContext, session_id: str, prompt: str | None) -> b
     (``Delivery.withdrawn``); ``False`` while no delivery was created."""
     existing = vars(context).get(_DELIVERY)
     return isinstance(existing, Delivery) and existing.withdrawn(session_id, prompt)
+
+
+def requeue(context: ControlContext, session_id: str, prompt: str | None) -> None:
+    """The hook refused ``prompt``: when it is a common text the guest typed, its notices that are still registered and
+    unused are delivered again (``prompts.left_of``), so none is stranded by a restart of the control process, which
+    loses the queue. A notice that still waits in the queue is queued once (``Delivery.submit``)."""
+    if prompt is None:
+        return
+    for prompt_id, text in left_of(context.journal, session_id, prompt):
+        manager(context).submit(session_id, prompt_id, text, shared=True)
 
 
 def manager(context: ControlContext) -> Delivery:

@@ -197,11 +197,11 @@ from agent_guest import (
 )
 from agent_guest.clock import iso_ms
 from agent_guest.codex_stdio import MAX_PROMPT, CodexStdioSession, FailureCode, ThreadConfig, prompt_size
-from agent_guest.codex_terminal import Tap, Typed
+from agent_guest.codex_terminal import Answer, Tap, Typed
 from agent_guest.control import ControlContext
 from agent_guest.driver import AgentDriver, ClaudeCodeDriver, DriverError, Launch
 from agent_guest.journal import JournalError, canonical
-from agent_guest.policy import Policy
+from agent_guest.policy import BLOCK_REASON, Policy
 from agent_guest.prompts import PromptRegistry, normalise
 from agent_guest.sandbox import unit
 from agent_guest.state import Session, StateError
@@ -1424,7 +1424,7 @@ class SessionManager:
         the queueing are one step under the lock a suspend, a stop and a reload tell the worker to stop under, so
         nothing is queued behind them. It counts as open until its answer (``_CodexRunning.typed``)."""
 
-        def done(answer: dict[str, Any] | None) -> None:
+        def done(answer: Answer) -> None:
             with self._lock:
                 self._answered(running, tracked)
             typed.done(answer)
@@ -1813,7 +1813,8 @@ class SessionManager:
         session's next worker (``_hand_over``) instead of a turn on a protocol the reload tears down.
 
         ``typed``: the text comes from the session's terminal, so it is no registered prompt but a typed one, decided
-        as the first program's (``PromptRegistry.decide`` without an ID); the terminal gets the program's answer.
+        as the first program's (``PromptRegistry.decide`` without an ID); the terminal gets the program's answer, or the
+        reason the first program's hook gives for a refused text (``policy.BLOCK_REASON``).
 
         Notices that wait directly behind a notice go into its turn (``_together``), as the first program's
         (``agent_guest.delivery``): one text, every one of them accepted with its own ID, or none."""
@@ -1834,6 +1835,7 @@ class SessionManager:
                 # a typed text may be the one of a registration, whose sender it then has
                 self._turn_file_write(session_id, _with_sender(text, sender), None)
 
+            reason: str | None = BLOCK_REASON  # why a typed text was refused, in the words of the first program's hook
             try:
                 accepted, speaker = registry.decide(
                     session_id,
@@ -1844,7 +1846,7 @@ class SessionManager:
                     members=[member for member, _text in together] if len(together) > 1 else (),
                 )
             except StateError:
-                accepted, speaker = False, None
+                accepted, speaker, reason = False, None, None  # the session ended or rests: no decision on the text
             if running is not None:
                 running.queued.discard(prompt_id)  # decided: it waits no more (`suspend_piped`)
                 running.shared.discard(prompt_id)
@@ -1857,7 +1859,7 @@ class SessionManager:
         if not accepted:
             Path(self._turn_file(session_id)).unlink(missing_ok=True)
             if typed is not None:
-                typed.done(None)
+                typed.done(reason)
             return
         submitted = normalise(text)
         # the scope of a person's instruction for the early-stop rule, as the first program's hook sets it (#2194)

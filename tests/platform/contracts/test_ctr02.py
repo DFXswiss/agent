@@ -698,7 +698,7 @@ SPEC_HOOK_EVENTS = (
     " PermissionDenied Notification Stop StopFailure SubagentStart SubagentStop PreCompact PostCompact ConfigChange"
     " InstructionsLoaded CwdChanged"
 )
-# 03-api.md section 8.2, verbatim.
+# 03-api.md section 8.2, which gives each sentence on a line of its own (test_the_specification_gives_the_block_text).
 SPEC_PROMPT_BLOCK = (
     "Not taken by agent.dfx.swiss: a platform prompt is being delivered into this session, the delivery of this same"
     " text just failed, this is an exact copy of joined notices the platform wrote itself, or the check could not be"
@@ -722,6 +722,13 @@ PING_KINDS = ["whiteboard.entry", "subagent.finished", "operation.finished"]
 def deny() -> dict[str, Any]:
     document: dict[str, Any] = load_json(CONTRACTS / "mcp" / "hook-deny-reasons.json")
     return document
+
+
+def test_the_specification_gives_the_block_text() -> None:
+    sentences = re.split(r"(?<=\.) (?=[A-Z])", SPEC_PROMPT_BLOCK)
+    assert len(sentences) == 3
+    text = (CONTRACTS.parent / "docs" / "platform" / "spec" / "03-api.md").read_text(encoding="utf-8")
+    assert "\n" + "\n".join(f"`{sentence}`" for sentence in sentences) + ";\n" in text
 
 
 def test_hook_events(mcp_index: dict[str, Any], contracts: Contracts) -> None:

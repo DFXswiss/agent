@@ -74,19 +74,22 @@ never runs and is typed again; and the text of a prompt whose delivery was just 
 
 * Notices that share a turn (guest change ``NOTICES-ONE-TURN``, ADR-5761, ``agent_guest.bundles``): each keeps its own
   row. Before ``agent_guest.delivery`` types the common text it keeps the digest of that text with the IDs of its
-  notices (``keep_bundle``, ``guest_meta`` ``bundle:<session>``), so the submission is recognised also by a control
-  process that started meanwhile; the piped programs' worker names the IDs itself (``members``). ``decide`` accepts all
-  of them in one transaction while every one of their rows is unused and none was withdrawn since - each row used,
-  counted and journaled ``prompt_accepted`` with its own ``prompt_id`` and attempt, in their order - and none of them
-  otherwise. The answer carries their sender lines, each different one once with the numbers of its notices
-  (``bundles.senders``). ``part_bundle`` ends the kept text once it was accepted, another prompt was, another text is
-  typed or it could not be delivered: the rows stay, and each notice goes on alone.
+  notices (``keep_bundle``, a list in ``guest_meta`` ``bundle:<session>``), so the submission is recognised also by a
+  control process that started meanwhile; the piped programs' worker names the IDs itself (``members``). A kept text
+  stays until each of its notices is settled: accepted, withdrawn, or typed again in another text (``_settle``). The
+  delivery or the acceptance of another prompt ends nothing, so a late hook still finds its notices. ``decide`` accepts
+  all of them in one transaction while none was settled since - each row used, counted and journaled
+  ``prompt_accepted`` with its own ``prompt_id`` and attempt, in their order - and none of them otherwise. The answer
+  carries their sender lines, each different one once with the numbers of its notices (``bundles.senders``). The
+  notices of a refused common text stay registered, and ``agent_guest.delivery.requeue`` delivers those that wait in no
+  queue again (``left_of``). A prompt is in one kept text at most, so there are never more of them than registrations
+  that wait.
 
 * A common text the guest wrote is known by the reference in its head line (``joined``, ``_issued``): a keyed digest of
   the session, the notices' IDs and the whole text, under a key the guest draws once and keeps in ``guest_meta``
   (``bundle_proof_key``), which only root reads and no prompt, journal record or answer carries. So the text proves by
   itself, also to a control process that started since and whatever its age, that the guest wrote it, and no ended text
-  has to be stored. A submission with a valid reference is taken only for the kept text, never as typed text or for a
+  has to be stored. A submission with a valid reference is taken only for a kept text, never as typed text or for a
   waiting prompt of the same text, and is refused otherwise: no notice is attributed to a person, and a late hook runs
   no notice twice. Every other submission is what it would be without this, also one that begins like a common text:
   the form alone never refuses anybody (E-52). A single registered prompt that is an exact copy of a common text is
@@ -296,31 +299,67 @@ def _issued(db: sqlite3.Connection, session_id: str, text: str) -> bool:
 def keep_bundle(journal: Journal, session_id: str, text: str, prompt_ids: Sequence[str]) -> None:
     """``text`` is about to be typed for ``prompt_ids``: the notices of a common text, or one prompt alone. The IDs are
     kept with the digest of a common text the guest wrote; every other text is named by its own row. An earlier common
-    text of the session ends with it (module docstring)."""
+    text ends only when it holds one of these prompts (``_settle``, module docstring)."""
     with journal.transaction() as db:
-        part_bundle(db, session_id)
+        _settle(db, session_id, prompt_ids)
         if _issued(db, session_id, normalise(text)):
-            digest = prompt_digest(journal, session_id, text)
-            _keep(db, _BUNDLE_KEY + session_id, {"sha256": digest, "prompts": list(prompt_ids)})
+            entry = {"sha256": prompt_digest(journal, session_id, text), "prompts": list(prompt_ids)}
+            _keep(db, _BUNDLE_KEY + session_id, [*_bundles(db, session_id), entry])
 
 
-def part_bundle(db: sqlite3.Connection, session_id: str) -> tuple[str, list[str]] | None:
-    """The common text of the session ends: no submission of it is accepted any more (module docstring). Its digest and
-    the IDs of its notices, None when there was none."""
-    kept = _kept(db, _BUNDLE_KEY + session_id)
-    if kept is None:
-        return None
-    db.execute("DELETE FROM guest_meta WHERE key = ?", (_BUNDLE_KEY + session_id,))
-    return str(kept["sha256"]), [str(prompt_id) for prompt_id in kept["prompts"]]
+def _bundles(db: sqlite3.Connection, session_id: str) -> list[dict[str, Any]]:
+    """The common texts of the session the guest typed and that are not settled, the oldest first (module docstring):
+    ``sha256``, ``prompts`` and, once one of its notices was settled without the others, ``ended``."""
+    found: list[dict[str, Any]] | None = _kept(db, _BUNDLE_KEY + session_id)
+    return found or []
+
+
+def _settle(db: sqlite3.Connection, session_id: str, prompt_ids: Sequence[str]) -> None:
+    """``prompt_ids`` are accepted, withdrawn or about to be typed again: every common text that holds one of them ends
+    - no submission of it is accepted any more - and keeps only its other notices, so the refusal of a late submission
+    still finds them (``left_of``). One without a notice left is forgotten (module docstring)."""
+    before = _bundles(db, session_id)
+    after = []
+    for entry in before:
+        left = [prompt_id for prompt_id in entry["prompts"] if prompt_id not in prompt_ids]
+        if left:
+            after.append(entry if len(left) == len(entry["prompts"]) else {**entry, "prompts": left, "ended": True})
+    if after:
+        if after != before:
+            _keep(db, _BUNDLE_KEY + session_id, after)
+    elif before:
+        db.execute("DELETE FROM guest_meta WHERE key = ?", (_BUNDLE_KEY + session_id,))
 
 
 def _common(db: sqlite3.Connection, session_id: str, digest: str) -> list[tuple[str, str | None]]:
-    """The rows a submission of a common text takes (``_issued``): all of the kept one's, or none when one of them is
-    missing, used or was withdrawn since, or when it is not the kept text (module docstring)."""
-    kept = _kept(db, _BUNDLE_KEY + session_id)
-    if kept is None or kept["sha256"] != digest or kept.get("withdrawn"):
-        return []
-    return _all_unused(db, session_id, kept["prompts"])
+    """The rows a submission of a common text takes (``_issued``): all of the newest kept one's with this digest that
+    did not end, or none (module docstring)."""
+    for entry in reversed(_bundles(db, session_id)):
+        if entry["sha256"] == digest and not entry.get("ended"):
+            return _all_unused(db, session_id, entry["prompts"])
+    return []
+
+
+def left_of(journal: Journal, session_id: str, text: str) -> list[tuple[str, str]]:
+    """The notices ``(prompt_id, text)`` of the refused common text ``text`` that are still registered and unused, to be
+    delivered again (module docstring). Their texts are read from ``text`` itself, which the guest's reference proves,
+    and each is matched with its own row; empty for every other text."""
+    submitted = normalise(text)
+    with journal.transaction() as db:
+        if not _issued(db, session_id, submitted):
+            return []
+        digest = prompt_digest(journal, session_id, text)
+        entries = [entry for entry in _bundles(db, session_id) if entry["sha256"] == digest]
+        texts = {prompt_digest(journal, session_id, notice): notice for notice in bundles.split(submitted)}
+        left = []
+        for prompt_id in (prompt_id for entry in entries for prompt_id in entry["prompts"]):
+            row = db.execute(
+                "SELECT sha256 FROM prompt_registry WHERE session_id = ? AND prompt_id = ? AND used_at IS NULL",
+                (session_id, prompt_id),
+            ).fetchone()
+            if row is not None and row[0] in texts:
+                left.append((prompt_id, texts[row[0]]))
+        return left
 
 
 def _all_unused(db: sqlite3.Connection, session_id: str, prompt_ids: Sequence[str]) -> list[tuple[str, str | None]]:
@@ -348,14 +387,13 @@ def withdraw(db: sqlite3.Connection, session_id: str, prompt_id: str) -> bool:
     already accepted or gone - its outcome journaled when it went - is never refused (again). Nothing of the row is
     kept but its newest attempt, which refuses only an older registration (``_older``): a registration again finds it
     gone (module docstring); a caller that journals the refusal reads the row's attempt (``attempt_of``). A common text
-    that holds the notice is accepted no more, also when the notice is registered anew (``_common``)."""
+    that holds the notice is accepted no more, also when the notice is registered anew (``_settle``)."""
     removed = db.execute(
         "DELETE FROM prompt_registry WHERE session_id = ? AND prompt_id = ? AND used_at IS NULL",
         (session_id, prompt_id),
     ).rowcount
-    kept = _kept(db, _BUNDLE_KEY + session_id) if removed else None
-    if kept is not None and prompt_id in kept["prompts"]:
-        _keep(db, _BUNDLE_KEY + session_id, {**kept, "withdrawn": True})
+    if removed:
+        _settle(db, session_id, [prompt_id])
     db.execute("DELETE FROM guest_meta WHERE key = ?", (_hold_key(session_id, prompt_id),))
     return removed > 0
 
@@ -420,8 +458,8 @@ def _superseded(db: sqlite3.Connection, session_id: str) -> list[tuple[str, str 
 
 
 def forget(db: sqlite3.Connection, session_id: str) -> None:
-    """The session's count, the turns its rows hold, the newest attempt of each of its prompts and its common text (its
-    purge)."""
+    """The session's count, the turns its rows hold, the newest attempt of each of its prompts and its common texts
+    (its purge)."""
     db.execute(
         "DELETE FROM guest_meta WHERE key IN (?, ?) OR key LIKE ? OR key LIKE ?",
         (
@@ -595,7 +633,7 @@ class PromptRegistry:
                 _counted(db, session_id, accepted)
                 body = prompt_record("prompt_accepted", accepted, at, taken)
                 self.journal.insert(db, "session.state", body, session_id)
-            part_bundle(db, session_id)  # a common text was this one, or counts no more behind this turn
+            _settle(db, session_id, [accepted for accepted, _line in rows])  # other common texts may still come
             for gone, held in _superseded(db, session_id):  # this acceptance began a newer turn (module docstring)
                 body = prompt_record("prompt_refused", gone, at, held, "unregistered")
                 self.journal.insert(db, "session.state", body, session_id)

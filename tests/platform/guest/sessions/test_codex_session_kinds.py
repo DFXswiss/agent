@@ -28,6 +28,7 @@ from agent_guest import prompts as guest_prompts
 from agent_guest.codex_terminal import Typed
 from agent_guest.control import ControlContext
 from agent_guest.orchestrator import Orchestrator
+from agent_guest.policy import BLOCK_REASON
 from agent_guest.prompts import PromptRegistry, withdraw
 from agent_guest.sandbox import unit
 from agent_guest.state import Session
@@ -952,7 +953,7 @@ def test_the_terminal_runs_what_only_begins_like_a_common_text(
     common = written(context, (FOLLOW_UP, "One."), (QUEUED, "Two."))
     answers.clear()
     assert manager._queue_typed(manager._codex[SESSION], Typed("prompt", common, answers.append))
-    wait_for(lambda: answers == [None])
+    wait_for(lambda: answers == [BLOCK_REASON])  # the reason of the first program's hook, not `BUSY`
     assert turns(launcher)[before:] == genuine
     edited = f"{common}\nWhat does the second one mean?"
     assert manager._queue_typed(manager._codex[SESSION], Typed("prompt", edited, answers.append))

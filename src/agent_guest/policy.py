@@ -146,12 +146,13 @@ BLOCK_REASON = (
     " your own words. Send any other text again once the session is idle; the text of a failed prompt is taken again 10"
     " minutes after its failure."
 )
-"""The one block text of the UserPromptSubmit hook (E-52). A submission is refused in four cases: while the guest
+"""The one block text of the UserPromptSubmit hook (E-52), also what the terminal of a piped program says of a typed
+text that was refused the same way (`agent_guest.sessions`). A submission is refused in four cases: while the guest
 delivers a prompt into the pane (`agent_guest.delivery.delivering`), for the text of a prompt whose delivery was
 refused less than `WITHDRAWN_SECONDS` ago (`agent_guest.delivery.withdrawn`), for a text of joined notices the guest
-wrote itself that is not the one it waits for (`agent_guest.prompts._issued`, ADR-5761: left in the input or submitted
-late, at any time), and when the check could not be made (a hook body that cannot be read, a decision after
-`answer_by`). The text names each case, and its advice fits each."""
+wrote itself and waits for no more (`agent_guest.prompts._issued`, ADR-5761: one of its notices was accepted, withdrawn
+or typed again since, at any time), and when the check could not be made (a hook body that cannot be read, a decision
+after `answer_by`). The text names each case, and its advice fits each."""
 TOOL_FORBIDDEN = (
     "Tool {name} is forbidden in agent.dfx.swiss sessions. Request actions through the platform tools "
     "(mcp__platform__request_operation)."

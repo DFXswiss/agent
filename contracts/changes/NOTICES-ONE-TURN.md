@@ -15,6 +15,7 @@ Pull request #5761; decision: [ADR-5761](../../docs/platform/adr/5761-notices-th
 - The hook context of that turn holds the sender line of every notice, each different one once with the numbers of its notices at its end, a blank line between two of them (`mcp/objects.json#/$defs/speaker_context`; its pattern allowed that before).
 - The first line of the joined text ends with a reference that only the guest can make, so the guest knows its own text whenever it is submitted.
   Text a person types is never refused for its form.
+  It keeps which notices a joined text holds until each of them is settled, and delivers those of a refused one again.
 - `mcp/hook-deny-reasons.json` `user_prompt_submit.text` and the `const` of `mcp/hooks/UserPromptSubmit.response.json`: the block reason also names an exact copy of joined notices, with what to do then (the ID `prompt_not_registered` stays).
   Fixtures `mcp/hooks/UserPromptSubmit.response/{valid/block,invalid/approve,invalid/block-with-notice}.json`.
 - With `first` or `turn`, `shared` says nothing: such a prompt has a turn of its own.
