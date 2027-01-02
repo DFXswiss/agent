@@ -407,7 +407,7 @@
   `src/agent_runner/github/commit.py` `_record` (953); `src/agent_runner/contexts/checkpoint.py` `Checkpointer._trees` (376), `Checkpointer._readopt` (418);
   `src/agent_runner/contexts/store.py` `checkpoint_references` (232) (since the ADR-072 addendum of 2026-12-12)
 - names: `agent_runner.contexts.gittree:record_checkout`, `agent_runner.contexts.gittree:record_commit`, `agent_runner.contexts.gittree:record_unknown`, `agent_runner.contexts.gittree:checked_out`,
-  `agent_runner.contexts.gittree:record_push`, `agent_runner.contexts.gittree:record_push_of_task`, `agent_runner.contexts.gittree:saved`, `agent_runner.contexts.gittree:bases`, `agent_runner.contexts.gittree:tips`, `agent_runner.contexts.gittree:adopt`, `agent_runner.contexts.gittree:adopt_references`, `agent_runner.contexts.gittree:touch`, `agent_runner.contexts.gittree:KEEP_DAYS`,
+  `agent_runner.contexts.gittree:record_push`, `agent_runner.contexts.gittree:record_push_under`, `agent_runner.contexts.gittree:saved`, `agent_runner.contexts.gittree:bases`, `agent_runner.contexts.gittree:tips`, `agent_runner.contexts.gittree:adopt`, `agent_runner.contexts.gittree:adopt_references`, `agent_runner.contexts.gittree:touch`, `agent_runner.contexts.gittree:KEEP_DAYS`,
   `agent_runner.contexts.gittree:prune`, `agent_runner.contexts.checkpoint:Checkpointer._readopt`, `agent_runner.contexts.store:checkpoint_references`,
   `agent_runner.github.commit:_record`
 - kind: local-state, schedule

@@ -2991,9 +2991,9 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   An answer an update took back is asked for again once the corrected report is queued (`context_session.recheck`), by no time.
   A main session the runner itself ends in the middle of its turn (`sessions.events.turn_cut`: a guest that does not answer, a stop without a running VM) is marked as such a request, so it is `unknown` at once.
   A directory that stands on a commit no branch at GitHub names makes it `git_unsaved` (`gittree.Tip.unpushed`).
-  A push of the task on the same device saves that commit, also below the pushed one (`gittree.record_push_of_task`).
-  A push on another device does not: its signed result is no proof here, so the session stays `git_unsaved`.
-  The sessions it saved a commit for and the pushing one are asked again (`store.ask_again`), and an export under way at the push is no answer.
+  A push of that session saves the commit, also below the pushed one (`gittree.record_push_under`).
+  A push of another session does not, on the same device as on another one (E-92), so the session stays `git_unsaved`.
+  The pushing session is asked again (`store.ask_again`), and an export under way at the push is no answer.
   Once that is committed the export loop runs at once (`gittree.saved`).
   Without an answer a checkpoint that was `git` counts once the VM is deleted.
   `checks` is the number of what the runner compared (`rest.CHECKS`).

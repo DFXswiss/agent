@@ -6,8 +6,8 @@ reaches GitHub through `github.commit` and `github.push`. The runner therefore k
 commit the files came from and which blob each path had there:
 
 - `record_checkout`: the imported commit (`pushed`: GitHub has it under the ref it was resolved from - not when it was
-  named by its ID and the task made it here without a push); the earlier rows of the directory go (the directory was
-  replaced).
+  named by its ID and the session made it itself without a push); the earlier rows of the directory go (the directory
+  was replaced).
 - `record_commit`: a commit made from the directory, its tree = the parent's tree with the commit's entries applied -
   the parent's row, else the parent's tree as GitHub lists it (`parent_files`: the parent is the head of the branch at
   GitHub, which the runner need not have recorded - the head a merge commit's preparation took, a directory without a
@@ -16,8 +16,8 @@ commit the files came from and which blob each path had there:
   and a checkpoint naming it counts nothing (`Tip.known`) - never every file of the directory as changed.
 - `record_push`: the pushed commit becomes the directory's base, with its branch. A head `github.rebase` moved the
   branch to is none: the directory still holds the files from before it, until a `github.checkout` of that head.
-  `record_push_of_task` marks the commit and the ones before it that the push brought as pushed for every session of the
-  task on this device, whichever session pushed them here.
+  `record_push_under` marks the commits of the same session before it that the push brought as pushed. Each session
+  answers for its own commits alone, so it makes no difference whether another one runs on this device (E-92).
 - `stands_on`: the commits the directory's workspace state stands on, which a commit's branch head must be
   (`agent_runner.github.commit`).
 - `bases`: the newest base (`_BASE`) of every directory of a session; `tips` adds the newest unpushed commit after it:
@@ -83,7 +83,7 @@ class Base:
     executable: frozenset[str] | None = None
     packed_executable: bytes | None = field(default=None, compare=False, repr=False)
     pushed: bool = True
-    """A branch at GitHub names the commit, as far as this device knows: False for one the task made and never pushed
+    """A branch at GitHub names the commit, as far as the session knows: False for one it made and never pushed
     (`record_checkout`). Read by `bases` and `tips`; what is stored comes from the recording."""
 
 
@@ -168,20 +168,18 @@ def checked_out(listing: Mapping[str, tuple[str, str]]) -> dict[str, str]:
     return {path: sha for path, (mode, sha) in listing.items() if mode in REGULAR_MODES and not tarsafe.protected(path)}
 
 
-_MADE_HERE = (
-    "SELECT 1 FROM runner.git_tree t WHERE t.session_id = ANY(%s::uuid || ARRAY(SELECT o.id FROM runner.session s"
-    " JOIN runner.session o ON o.task_id = s.task_id WHERE s.id = %s)) AND t.commit_sha = %s AND NOT t.pushed LIMIT 1"
-)
-"""A session of the same task on this device made the commit, and no push of it was recorded."""
+_MADE = "SELECT 1 FROM runner.git_tree WHERE session_id = %s AND commit_sha = %s AND NOT pushed LIMIT 1"
+"""The session made the commit itself and recorded no push of it."""
 
 
 async def record_checkout(conn: AsyncConnection[Any], session_id: str, base: Base) -> None:
     """The directory was replaced by the files of `base.commit` (`github.checkout`). Checked out by its branch the
-    commit is pushed. Checked out by its ID (no branch) it is so unless the task made it here and never pushed it: that
-    stays known, or the session would rest on a commit no branch names and call it saved (ADR-4681 section 8)."""
+    commit is pushed. Checked out by its ID (no branch) it is so unless the session made it itself and never pushed it:
+    that stays known, or the session would rest on a commit no branch names and call it saved (ADR-4681 section 8). For
+    a commit of another session that one answers, wherever it runs."""
     pushed = True
     if base.branch is None:
-        cur = await conn.execute(_MADE_HERE, (session_id, session_id, base.commit))
+        cur = await conn.execute(_MADE, (session_id, base.commit))
         pushed = await cur.fetchone() is None
     await _replace(conn, session_id, base, pushed=pushed)
 
@@ -250,36 +248,34 @@ async def record_push(conn: AsyncConnection[Any], session_id: str, branch: str, 
     return cur.rowcount
 
 
-async def record_push_of_task(
-    conn: AsyncConnection[Any], task_id: str, branch: str, commits: Iterable[str], *, wg_id: str, at: datetime
-) -> list[str]:
-    """`commits` are on `branch` at GitHub since a push of the task on this device: its commit, and the ones before it
-    that the push brought. They are pushed for every session of the task here, whichever made them: an earlier session
-    must not hold the task for a commit its successor saved, also as the base of an own one. A push on another device
-    is not recorded here: its signed result alone is no proof (ADR-4681 section 8).
+async def record_push_under(
+    conn: AsyncConnection[Any], session_id: str, branch: str, commits: Iterable[str], *, at: datetime
+) -> bool:
+    """`commits` are on `branch` at GitHub since a push of the session: the ones before the pushed commit that the push
+    brought. Those the session made are pushed. A commit of another session stays as it is, on this device as on
+    another one: nothing confirmed by the hub tells that session of the push yet, and it must make no difference where
+    it runs (E-92, ADR-4681 section 8).
     The directories did not change, so each row keeps its place among those of its session: just after the base it was
     made on, which a checkpoint of an earlier runner may have given the same time, and before any later commit. That
     base can be an unpushed commit checked out by its ID (no branch, `record_checkout`). It is the first row of its
     directory and keeps its time: moved like the commit made on it, the order of their IDs would decide which one the
     directory stands on, and moved alone it would hide that commit, which is not saved yet. A commit nobody names here
-    stays unsaved, and a push of another workgroup (`wg_id`) saves nothing, whatever task it names. The sessions whose
-    commits were marked are asked again (`store.ask_again`), and returned; the caller wakes the export loop after its
-    commit (`saved`)."""
+    stays unsaved. Returns whether a commit was marked; the session is then asked again (`store.ask_again`), and the
+    caller wakes the export loop after its commit (`saved`)."""
     cur = await conn.execute(
-        "UPDATE runner.git_tree t SET pushed = true, branch = COALESCE(t.branch, %s),"
-        " updated_at = t.updated_at + interval '1 microsecond' * CASE WHEN t.branch IS NULL THEN 0 ELSE 1 END"
-        " FROM runner.session s"
-        " WHERE s.task_id = %s AND s.wg_id = %s AND t.session_id = s.id AND t.commit_sha = ANY(%s::text[])"
-        " AND NOT t.pushed RETURNING t.session_id::text",
-        (branch, task_id, wg_id, sorted(set(commits))),
+        "UPDATE runner.git_tree SET pushed = true, branch = COALESCE(branch, %s),"
+        " updated_at = updated_at + interval '1 microsecond' * CASE WHEN branch IS NULL THEN 0 ELSE 1 END"
+        " WHERE session_id = %s AND commit_sha = ANY(%s::text[]) AND NOT pushed",
+        (branch, session_id, sorted(set(commits))),
     )
-    found = sorted({str(row[0]) for row in await cur.fetchall()})
-    await store.ask_again(conn, found, at=at)
-    return found
+    if not cur.rowcount:
+        return False
+    await store.ask_again(conn, [session_id], at=at)
+    return True
 
 
 def saved(context: Any) -> None:
-    """A push saved commits of this device, and the transaction that asked their sessions again is committed: the export
+    """A push saved commits of its session, and the transaction that asked it again is committed: the export
     loop runs now (`contexts.env.ContextEnv.wake`), not at its next poll. Before the commit it would find nothing due
     and sleep until then."""
     from agent_runner.contexts.env import existing  # noqa: PLC0415 - the area's environment imports this module
@@ -434,7 +430,7 @@ async def touch(conn: AsyncConnection[Any], session_id: str, found: Iterable[Tip
     older than a day move - all of these directories, at every checkpoint - to just over a day ago and in the order they
     have: they stay before every newer row, and a push between the reading of `found` or of their order and this update
     changes none of it. They stand two microseconds apart: a push can still move one of them by a single microsecond
-    (`record_push_of_task`), which must not give it the time of the next one. Rows an earlier runner gave the same time
+    (`record_push_under`), which must not give it the time of the next one. Rows an earlier runner gave the same time
     get the order `tips` reads them in: the unpushed commit after its base."""
     dirs = sorted({tip.base.dir for tip in found})
     if not dirs:

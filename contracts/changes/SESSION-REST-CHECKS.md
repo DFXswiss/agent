@@ -6,8 +6,8 @@ Follow-up of #5176, pull request #5301, [ADR-4681](../../docs/platform/adr/4681-
   1 stands for the contents and modes of the files, and for a branch at GitHub that names each commit a directory stands on.
   A later fact gets the next number, and the hub asks for it with `agent_hub.tasks.pending.CHECKS`.
 - `workspace` is `git_unsaved` also when a directory stands on a commit that was made with `github.commit` and never pushed.
-  A push of the task on the same device saves that commit and the ones below it, whichever session pushed.
-  A push on another device saves nothing here, since the signed result of a device alone is no proof.
+  A push of the session itself saves that commit and the ones of it below.
+  A push of another session saves nothing of this one, on the same device as on another one: the hub confirms no such push to it yet.
 - The runner reports every main session of a task on its device, also one that ended, and no longer the newest one alone.
 - `api/device-state.response.json`: `contexts.api` 5 says that the hub takes `checks`.
 - Hub migration `20270101185100_session_rest_checks`: `hub.session.rest_checks`, NULL for a report without the number.

@@ -22,7 +22,6 @@ from agent_runner.contexts.checkpoint import Checkpointer, current_key
 from agent_runner.contexts.gittree import Base
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.encoding import b64u_decode
-from agent_runner.crypto.ids import uuid7
 from agent_runner.github import gitobj, tarsafe
 from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.sessions import records
@@ -30,7 +29,7 @@ from agent_runner.subagents import guest_features
 
 from ..prompts.kit import run
 from ..reconcile.rig import Rig, scope_key
-from ..sessions.kit import TASK, WG, WG_OTHER, session_id
+from ..sessions.kit import WG, session_id
 from .kit import CONVERSATION, TURN, archive, ckit, context_json, real_stage, tar_bytes
 from .test_checkpoint import due_now, due_rows, guest_changes, objects
 from .test_restore import forget_cache, name_context, start
@@ -312,22 +311,24 @@ def test_a_rest_on_a_commit_no_branch_names_is_unsaved_work(rig: Rig, *, path: s
 
 
 @pytest.mark.parametrize(
-    ("made", "pushed", "answer"),
-    [(True, False, "git_unsaved"), (True, True, "git"), (False, False, "git")],
+    ("maker", "pushed", "answer"),
+    [("itself", False, "git_unsaved"), ("itself", True, "git"), ("an earlier one", False, "git"), ("", False, "git")],
 )
-def test_a_checkout_by_id_is_unsaved_only_for_a_commit_the_task_never_pushed(
-    rig: Rig, *, made: bool, pushed: bool, answer: str
+def test_a_checkout_by_id_is_unsaved_only_for_a_commit_the_session_never_pushed(
+    rig: Rig, *, maker: str, pushed: bool, answer: str
 ) -> None:
-    """A detached head: the session checks out `SECOND` by its ID. An earlier session of the task `made` it here. Red
-    before: every checkout counted as pushed. One of somebody else's commit holds no task, as in a review."""
+    """A detached head: the session checks out `SECOND` by its ID. Red before for one it made `itself`: every checkout
+    counted as pushed. For a commit of an earlier session of the task that one answers, and it would look no different
+    on another device (E-92). One of somebody else's commit holds no task, as in a review."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
         first = await clean_session(ck)
-        if made:
-            await checked_out(ck, first)
-            await committed(ck, first, pushed=pushed)
         sid = await clean_session(ck, 2)
+        if maker:
+            made_by = sid if maker == "itself" else first
+            await checked_out(ck, made_by)
+            await committed(ck, made_by, pushed=pushed)
         await checked_out(ck, sid, SECOND, None)
         await checkpoint_object(ck, sid)
         assert await workspace_state(ck, sid) == answer
@@ -363,22 +364,27 @@ def test_a_restored_session_still_stands_on_the_commit_nobody_pushed(rig: Rig) -
     run(rig, body)
 
 
-def test_a_push_by_the_next_session_saves_the_commit_of_the_one_before(rig: Rig) -> None:
-    """Without it the earlier session would hold its task for a commit its successor pushed: it is asked again, and
-    answers `git`. A session of another task is none of them."""
+def test_a_push_saves_the_commits_of_its_own_session_alone(rig: Rig) -> None:
+    """The session is asked again, and answers `git`. Red before for a push of the next session of the task, which
+    released this one on the same device and never on another one, although it must make no difference (E-92)."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
         sid = await clean_session(ck)
+        later = await clean_session(ck, 2)
         await checked_out(ck, sid)
         await committed(ck, sid, pushed=False)
         await checkpoint_object(ck, sid)
         assert await workspace_state(ck, sid) == "git_unsaved"
         async with ck.pk.env.pool.connection() as conn:
             await conn.execute("UPDATE runner.context_session SET turn_ended = true")
-            for task, wg in ((uuid7(), WG), (TASK, WG_OTHER)):
-                assert await push_of_task(ck, conn, SECOND, task=task, wg=wg) == []
-            assert await push_of_task(ck, conn, SECOND) == [sid]
+            assert not await push_under(ck, conn, later, SECOND)
+            [tip] = await gittree.tips(conn, sid)
+        assert tip.unpushed
+        assert [due.session_id for due in await due_rows(ck)] == []
+        assert await workspace_state(ck, sid) == "git_unsaved"
+        async with ck.pk.env.pool.connection() as conn:
+            assert await push_under(ck, conn, sid, SECOND)
             [tip] = await gittree.tips(conn, sid)
         assert (tip.base.commit, tip.base.branch, tip.unpushed) == (SECOND, "feature", False)
         [due] = await due_rows(ck)
@@ -427,7 +433,7 @@ def test_a_push_of_a_detached_base_and_its_commit_keeps_their_order(
         for commits in named[pushes]:
             async with ck.pk.env.pool.connection() as conn:
                 at = ck.contexts.now()
-                assert await gittree.record_push_of_task(conn, TASK, "feature", commits, wg_id=WG, at=at) == [sid]
+                assert await gittree.record_push_under(conn, sid, "feature", commits, at=at)
             saved.update(commits)
             async with ck.pk.env.pool.connection() as conn:
                 [tip] = await gittree.tips(conn, sid)
@@ -463,7 +469,7 @@ def test_a_push_while_a_checkpoint_refreshes_the_rows_keeps_their_order(
             found = await gittree.tips(conn, sid)
         waiting: asyncio.Task[int] | None = None
         async with pool.connection() as conn, conn.transaction():
-            await gittree.record_push_of_task(conn, TASK, "feature", [below, above], wg_id=WG, at=ck.contexts.now())
+            await gittree.record_push_under(conn, sid, "feature", [below, above], at=ck.contexts.now())
             if push == "under way" and days:
                 waiting = asyncio.create_task(refresh(found))
                 await asyncio.sleep(0.2)
@@ -504,11 +510,11 @@ def test_a_checkpoint_between_the_two_saves_of_a_push_keeps_their_order(rig: Rig
                     (minutes, commit),
                 )
         async with pool.connection() as conn:
-            assert await push_of_task(ck, conn, second) == [sid]
+            assert await push_under(ck, conn, sid, second)
         async with pool.connection() as conn:
             assert await gittree.touch(conn, sid, await gittree.tips(conn, sid)) == 3
         async with pool.connection() as conn:
-            assert await push_of_task(ck, conn, first) == [sid]
+            assert await push_under(ck, conn, sid, first)
         async with pool.connection() as conn:
             [tip] = await gittree.tips(conn, sid)
             assert (tip.base.commit, tip.head, tip.unpushed) == (second, None, False)
@@ -517,8 +523,8 @@ def test_a_checkpoint_between_the_two_saves_of_a_push_keeps_their_order(rig: Rig
     run(rig, body)
 
 
-async def push_of_task(ck: Any, conn: Any, commit: str, *, task: str = TASK, wg: str = WG) -> list[str]:
-    return await gittree.record_push_of_task(conn, task, "feature", [commit], wg_id=wg, at=ck.contexts.now())
+async def push_under(ck: Any, conn: Any, sid: str, commit: str) -> bool:
+    return await gittree.record_push_under(conn, sid, "feature", [commit], at=ck.contexts.now())
 
 
 def test_a_push_while_the_export_is_under_way_asks_the_session_again(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -540,7 +546,7 @@ def test_a_push_while_the_export_is_under_way_asks_the_session_again(rig: Rig, m
         async def export_context(self: Any, *args: Any, **kwargs: Any) -> Any:
             if pushes:
                 async with ck.pk.env.pool.connection() as conn:
-                    assert await push_of_task(ck, conn, pushes.pop()) == [sid]
+                    assert await push_under(ck, conn, sid, pushes.pop())
             return await real(self, *args, **kwargs)
 
         monkeypatch.setattr(type(ck.guest), "export_context", export_context)

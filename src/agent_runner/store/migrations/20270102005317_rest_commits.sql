@@ -5,13 +5,14 @@
 --
 -- ADR-4681 section 8. The runner before recorded every checkout as pushed, also one of a commit by its ID that the
 -- session had made and never pushed (`agent_runner.contexts.gittree.record_checkout`). Those rows are corrected: no
--- branch, made by a `github.commit` of this device, and never the commit of a `github.push`.
-UPDATE runner.git_tree SET pushed = false
-  WHERE pushed AND branch IS NULL
-    AND commit_sha IN (SELECT o.result->>'commit_sha' FROM runner.operation o
-      WHERE o.type = 'github.commit' AND o.state = 'succeeded' AND o.result->>'commit_sha' IS NOT NULL)
-    AND commit_sha NOT IN (SELECT o.result->>'sha' FROM runner.operation o
-      WHERE o.type = 'github.push' AND o.state = 'succeeded' AND o.result->>'sha' IS NOT NULL);
+-- branch, made by a `github.commit` of the session, and never the commit of one of its `github.push`. A commit of another
+-- session is that one's to answer for, so it makes no difference on which device it ran (E-92).
+UPDATE runner.git_tree t SET pushed = false
+  WHERE t.pushed AND t.branch IS NULL
+    AND EXISTS (SELECT 1 FROM runner.operation o WHERE o.session_id = t.session_id
+      AND o.type = 'github.commit' AND o.state = 'succeeded' AND o.result->>'commit_sha' = t.commit_sha)
+    AND NOT EXISTS (SELECT 1 FROM runner.operation o WHERE o.session_id = t.session_id
+      AND o.type = 'github.push' AND o.state = 'succeeded' AND o.result->>'sha' = t.commit_sha);
 -- It also called a workspace saved without a look at its commits. Of a session whose VM is gone nothing can be checked
 -- again, so its answer is corrected from what is recorded: the newest commit of a directory is not pushed.
 UPDATE runner.context_session c SET workspace_state = 'git_unsaved'

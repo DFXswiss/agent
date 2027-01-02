@@ -56,8 +56,6 @@ from datetime import UTC, datetime
 from typing import Any, cast
 from urllib.parse import quote
 
-from psycopg import AsyncConnection
-
 from agent_runner import bulkio
 from agent_runner.contexts import gittree
 from agent_runner.contexts import store as context_store
@@ -409,11 +407,9 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     async with store_session(ctx.context.pool) as conn:
         await merge_prep.pushed(conn, ctx.session.id, branch, sha)
         await gittree.record_push(conn, ctx.session.id, branch, sha)  # a base for checkpoints now (HOT-37)
-        # an earlier session that made the commit rests: its answer is asked again (ADR-4681 section 8), and so is that
-        # of this one, whose turn may have ended before the push did
-        made = await _save(ctx, conn, branch, {sha})
+        # the turn of this session may have ended before the push did: its answer is asked again (ADR-4681 section 8)
         asked = await context_store.ask_again(conn, [ctx.session.id], at=datetime.now(UTC))
-    if made or asked:
+    if asked:
         gittree.saved(ctx.context)
     commits: list[dict[str, Any]] = []
     # every commit of the task, also those made on another device before the session moved
@@ -446,21 +442,15 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
 async def _save_under(
     ctx: OperationContext, branch: str, commits: Sequence[Mapping[str, Any]], ahead: Mapping[str, Sequence[str]] | None
 ) -> None:
-    """The branch names what the pushed head was made on as well, maybe an unpushed commit of an earlier session of the
-    task: the commits the push brought (`brought`) and every one the head reaches over all parents that the default
-    branch does not (`_ahead`; also after a repeated attempt, which finds the branch moved and brings none)."""
+    """The branch names what the pushed head was made on as well, maybe an unpushed commit of the same session
+    (`gittree.record_push_under`): the commits the push brought (`brought`) and every one the head reaches over all
+    parents that the default branch does not (`_ahead`; also after a repeated attempt, which finds the branch moved and
+    brings none)."""
     under = {str(item["sha"]) for item in commits} | set(ahead or ())
     async with store_session(ctx.context.pool) as conn:
-        made = await _save(ctx, conn, branch, under)
+        made = await gittree.record_push_under(conn, ctx.session.id, branch, under, at=datetime.now(UTC))
     if made:
         gittree.saved(ctx.context)
-
-
-async def _save(ctx: OperationContext, conn: AsyncConnection[Any], branch: str, commits: set[str]) -> list[str]:
-    """The commits are saved for every session of the task here (`gittree.record_push_of_task`); the sessions that made
-    one of them."""
-    session, now = ctx.session, datetime.now(UTC)
-    return await gittree.record_push_of_task(conn, session.task_id, branch, commits, wg_id=session.wg_id, at=now)
 
 
 BOUNDARIES_MAX = 4

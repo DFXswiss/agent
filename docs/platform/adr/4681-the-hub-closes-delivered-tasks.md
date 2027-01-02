@@ -260,17 +260,16 @@ The first of these that holds keeps the task open and is the reason of its recor
   Once the VM is deleted nothing is left to compare, and a checkpoint that was `git` answers for the rest.
 - Git holds a commit only while a branch names it: GitHub keeps one without a branch for a while only.
   A rest on a commit that was made with `github.commit` and never pushed is unsaved (`files_unsaved`), although every file equals that commit.
-  So is a checkout of such a commit by its ID.
-  A checkout by ID of a commit the task did not make here stays saved, so a task that only read one closes.
-- A push saves the pushed commit and the commits below it that it brought, for every session of the task on the device (`contexts.gittree.record_push_of_task`).
-  So a session that went on from the unpushed commit of an earlier one saves that commit with its own.
-  The pushing device knows these commits from the push itself: the commits the head reaches and the default branch does not.
+  So is a checkout of such a commit by its ID in the session that made it.
+  A checkout by ID of any other commit stays saved, so a task that only read one closes; for a commit of another session of the task that session answers.
+- A push saves the pushed commit and the commits below it that it brought, for the pushing session alone (`contexts.gittree.record_push_under`).
+  The device knows these commits from the push itself: the commits the head reaches and the default branch does not.
   For a push to a fork, and where GitHub did not name them, it knows the task's own commits below the head alone.
-- The push may also run on another device, after the task moved there.
-  That saves nothing on the device that made the commit, although it receives the signed result: a device of the workgroup can sign a result of an operation the hub never registered.
-  The earlier session therefore stays `files_unsaved` until its VM is deleted or a person closes the task, which keeps a task open and loses nothing.
-  Only a result the hub confirms for that operation could count, and the device would have to hear of it at once; neither exists yet.
-- After a push the device asks each resting session whose commit was saved again, and the pushing session too, whose turn may have ended before its push.
+- An earlier session whose commit a later one pushed stays `files_unsaved` until its VM is deleted or a person closes the task, which keeps a task open and loses nothing.
+  That holds wherever the two ran: one device or two makes no difference (E-92), so a push on the same device releases no other session either.
+  The signed result of another device is no proof, since a device of the workgroup can sign a result of an operation the hub never registered.
+  Only a push the hub confirms could release the earlier session, and its device would have to hear of it at once; neither exists yet.
+- After a push the device asks the pushing session again, whose turn may have ended before its push.
   It asks as soon as the push is stored, not at its next poll.
   An export that is under way at the push may have read the commits before it, so its answer does not count and the session is asked once more.
   A session that ended and whose VM does not run is not asked: it is `files_unknown` until the VM is deleted.
@@ -336,7 +335,7 @@ For every row a person can close the task at once, and the close by the hub foll
 | `pull_missing` | every later close | a pull request of the task; no limit |
 | `terminal_open` | every later close | the person who closes the terminal, and the check of the device after it; no limit |
 | `files_unsaved` | every later close | a push, or the removal of the files, in a next turn; no limit |
-| `files_unsaved`, `files_unknown` or `terminal_open` of an earlier main session | every close of the hub | its device, a push of its commits by the task, or the deletion of its VM; no limit |
+| `files_unsaved`, `files_unknown` or `terminal_open` of an earlier main session | every close of the hub | its device, a push of its own that ends later, or the deletion of its VM; no limit |
 | `files_unknown`, the report is on its way | every later close | the device, after the checkpoint of the turn's end |
 | `files_unknown`, a dropped checkpoint | every later close | the device, hourly while the session is idle or suspended and its VM exists; else an event or a person; no limit |
 | `files_unknown`, a live subagent | every later close | `subagent.stop`, the end of its parent or the runtime limit; a subagent at rest without a limit has none |

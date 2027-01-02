@@ -1070,14 +1070,16 @@ def test_the_rest_commits_migration_corrects_what_no_branch_names(runner_dsn: st
             (early / path.name).write_bytes(path.read_bytes())
     migrate(runner_dsn, early)
     own, pushed, foreign = "1" * 40, "2" * 40, "3" * 40
+    maker, pusher = uid(), uid()  # made the commits
+    reader = uid()  # checked out the commit of the maker, which answers for it
     cut, working = uid(), uid()  # no end of their turn was recorded
     resting, running, waiting = uid(), uid(), uid()  # ended after their turn, the last one with a checkpoint due
     former = uid()  # ended, and its request was dropped; the row that named it the orchestrator is deleted
     rests = {  # the commit, its branch, whether it was recorded as pushed, the VM: what must be known afterwards
-        uid(): ((own, None, True, "deleted"), (False, "git_unsaved", False)),
+        maker: ((own, None, True, "deleted"), (False, "git_unsaved", False)),
         uid(): ((own, "feature", False, "deleted"), (False, "git_unsaved", False)),
-        uid(): ((pushed, None, True, "deleted"), (True, "git", False)),
-        uid(): ((foreign, None, True, "deleted"), (True, "git", False)),
+        pusher: ((pushed, None, True, "deleted"), (True, "git", False)),
+        reader: ((own, None, True, "deleted"), (True, "git", False)),
         uid(): ((foreign, "main", True, "stopped"), (True, "git", True)),
         cut: ((foreign, "main", True, "stopped"), (True, None, False)),
         working: ((foreign, "main", True, "stopped"), (True, "git", False)),
@@ -1095,15 +1097,15 @@ def test_the_rest_commits_migration_corrects_what_no_branch_names(runner_dsn: st
                 " VALUES (%s, %s, 'g1', %s, 'x', 2, 4096)",
                 (vm_id, f"lima-{vm_id}", state),
             )
-        for kind, result in (
-            ("github.commit", {"commit_sha": own}),
-            ("github.commit", {"commit_sha": pushed}),
-            ("github.push", {"sha": pushed}),
+        for by, kind, result in (
+            (maker, "github.commit", {"commit_sha": own}),
+            (pusher, "github.commit", {"commit_sha": pushed}),
+            (pusher, "github.push", {"sha": pushed}),
         ):
             conn.execute(
                 "INSERT INTO runner.operation (id, session_id, task_id, wg_id, type, state, params, result)"
                 " VALUES (%s, %s, %s, %s, %s, 'succeeded', '{}', %s)",
-                (uid(), uid(), uid(), uid(), kind, json.dumps(result)),
+                (uid(), by, uid(), uid(), kind, json.dumps(result)),
             )
         for session, ((commit, branch, recorded, vm), _after) in rests.items():
             ids = (session, uid(), uid(), uid())

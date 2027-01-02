@@ -169,12 +169,13 @@ async def asked_again(r: R10, sid: str, commit_sha: str) -> None:
 
 
 @pytest.mark.parametrize("itself", [False, True])
-def test_a_push_by_the_next_session_asks_the_one_that_made_the_commit_again(
+def test_a_push_asks_its_own_session_again_and_no_other(
     store_dsn: str, start_github: Any, tmp_path: Path, *, itself: bool
 ) -> None:
-    """ADR-4681 section 8: the earlier session rests on the commit and holds the task as unsaved. Red before: nobody
-    told its row of the push, so the task stayed open although a branch names the commit. The same for a push of the
-    session `itself` that ends only after the session was answered for."""
+    """ADR-4681 section 8: the session that made the commit rests on it and holds the task as unsaved. A push of the
+    session `itself` that ends only after the session was answered for releases it. Red before for a push of the next
+    session: on the same device it released this one, on another device never, although it must make no difference
+    (E-92)."""
     github = start_github(world=world())
 
     async def body(r: R10) -> None:
@@ -185,8 +186,14 @@ def test_a_push_by_the_next_session_asks_the_one_that_made_the_commit_again(
         assert made.result is not None, made.answer
         pusher = first if itself else await r.session(2)
         await rests_unsaved(r, first)
-        await pushed_and_told(r, pusher, made.result["commit_sha"], first)
-        await asked_again(r, first, made.result["commit_sha"])
+        if itself:
+            await pushed_and_told(r, pusher, made.result["commit_sha"], first)
+            await asked_again(r, first, made.result["commit_sha"])
+            return
+        await pushed(r, pusher, "work", made.result["commit_sha"])
+        assert (await tip_of(r, first)).unpushed
+        rest = "SELECT due_at, workspace_state FROM runner.context_session WHERE session_id = %s"
+        assert await r.ok.env.rows(rest, first) == [(None, "git_unsaved")]
 
     run10(store_dsn, github, tmp_path, body)
 
@@ -194,9 +201,8 @@ def test_a_push_by_the_next_session_asks_the_one_that_made_the_commit_again(
 def test_a_push_of_a_commit_made_on_an_unpushed_one_saves_both(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
-    """ADR-4681 section 8: the next session goes on from the commit the earlier one never pushed, and pushes its own.
-    Red before: only the pushed commit counted as saved, so the earlier session held the task although the branch
-    names its commit as well."""
+    """ADR-4681 section 8: the session goes on from its own commit it never pushed, and pushes the one made on it. Red
+    before: only the pushed commit counted as saved, although the branch names the other one as well."""
     github = start_github(world=world())
 
     async def body(r: R10) -> None:
@@ -206,14 +212,15 @@ def test_a_push_of_a_commit_made_on_an_unpushed_one_saves_both(
         made = await r.run(first, "github.commit", {"repo": REPO, "branch": "work", "message": "Change a file."})
         assert made.result is not None, made.answer
         below = made.result["commit_sha"]
-        newest = await r.session(2)
-        taken = await r.run(newest, "github.checkout", {"repo": REPO, "ref": below})
+        taken = await r.run(first, "github.checkout", {"repo": REPO, "ref": below})
         assert taken.state == "succeeded", taken.answer
-        (r.guest.work(newest) / "repos" / "octo-org" / "hello" / README).write_text("changed again\n")
-        above = await committed(r, newest, "work", below)
+        (root / README).write_text("changed again\n")
+        above = await committed(r, first, "work", below)
         await rests_unsaved(r, first)
-        await pushed_and_told(r, newest, above, first)
-        await asked_again(r, first, below)
+        await pushed_and_told(r, first, above, first)
+        await asked_again(r, first, above)
+        rows = "SELECT commit_sha, pushed FROM runner.git_tree WHERE session_id = %s"
+        assert {row[0]: row[1] for row in await r.ok.env.rows(rows, first)} == {below: True, above: True}
 
     run10(store_dsn, github, tmp_path, body)
 

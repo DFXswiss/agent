@@ -1715,7 +1715,7 @@ covers that.
   - Decides: which session states make a checkpoint due, that a working session is saved every `CONTEXT_INTERVAL_SECONDS` (default 600) of work, counted from the `prompt_accepted` that opens a turn (`store.turn_ended`, `store.working_since`), and that an orchestrator session or an "impossible" session is never due.
     For a main session at rest (`contexts/rest.py`, ADR-4681 section 8) the device reports what it found (`session.rest` with `workspace`, `terminal`, `attaches` and `checks`) and the hub decides the close.
     The device itself decides that every main session of a task is reported, also one that ended, at most 32 in one round and the latest first, and that a terminal which left a resting session makes a new checkpoint due and drops what was known of its workspace.
-    It also decides that a push of the task asks the sessions again whose commits it saved, and that a main session the runner ended in the middle of its turn rests without an answer.
+    It also decides that a push asks its own session again when it saved commits of it, and that a main session the runner ended in the middle of its turn rests without an answer.
     A session that ended is asked only for such an event and while its VM runs, never by a time of the device.
     Every mark is a numbered request (`due_seq`): a take reads it again right before its export (`store.current`), so a request marked until then is coalesced, and a take or drop clears only the request it read, so the end of a turn marked during a periodic export stays due and is taken next.
   - Package: WP-11

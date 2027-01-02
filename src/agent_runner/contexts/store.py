@@ -299,7 +299,7 @@ async def unasked(conn: AsyncConnection[Any], session_id: str, *, at: datetime) 
 
 
 async def ask_again(conn: AsyncConnection[Any], session_ids: list[str], *, at: datetime) -> int:
-    """A commit of these sessions was pushed (`gittree.record_push_of_task`). Of those at rest become due again the ones
+    """A commit of these sessions was pushed (`gittree.record_push_under`). Of those at rest become due again the ones
     whose workspace held something unsaved - the answer stays until the new one - and the ones whose request is open:
     an export under way may have read the commits before the push, so its request gets the next number and its answer
     counts no more (`_ANSWER`). An ended one whose VM does not run is not asked (`_NOT_ASKED`): its answer is unknown
