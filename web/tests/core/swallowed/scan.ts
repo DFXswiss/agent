@@ -37,6 +37,13 @@ const isFn = (node: ts.Node): node is Fn =>
   ts.isArrowFunction(node) ||
   ts.isMethodDeclaration(node);
 
+/** Whether a call is one of `useCallback`, also as `React.useCallback`. The names are compared as the parser read them:
+ *  the text of a node is cut out of its file anew each time, too slow for a question asked for every function. */
+function isCallback({ expression }: ts.CallExpression): boolean {
+  const name = ts.isPropertyAccessExpression(expression) ? expression.name : expression;
+  return ts.isIdentifier(name) && name.text === 'useCallback';
+}
+
 /** The name a function is called by in its file, null for one that is handed on where it stands: that one counts as a
  *  part of the function around it. */
 function nameOf(node: ts.Node): string | null {
@@ -44,7 +51,7 @@ function nameOf(node: ts.Node): string | null {
   if (ts.isMethodDeclaration(node)) return ts.isClassLike(node.parent) ? `this.${node.name.getText()}` : null;
   if (ts.isFunctionDeclaration(node)) return node.name?.text ?? null;
   const up = node.parent;
-  const holder = ts.isCallExpression(up) && up.expression.getText().endsWith('useCallback') ? up.parent : up;
+  const holder = ts.isCallExpression(up) && isCallback(up) ? up.parent : up;
   return ts.isVariableDeclaration(holder) && ts.isIdentifier(holder.name) ? holder.name.text : null;
 }
 
@@ -92,6 +99,8 @@ class File {
   private readonly wholes = new Map<string, string>();
   readonly again = new Map<string, string>();
   readonly all: string[] = [];
+  /** Whether the file has an `import()`: only then a parameter may stand for a file (`loaded`). */
+  private later = false;
 
   constructor(
     source: Source,
@@ -106,8 +115,10 @@ class File {
   }
 
   private keep(node: ts.Node): void {
-    if (ts.isCallExpression(node)) this.calls.push(node);
-    else if (ts.isTryStatement(node)) this.tries.push(node);
+    if (ts.isCallExpression(node)) {
+      this.calls.push(node);
+      this.later ||= node.expression.kind === ts.SyntaxKind.ImportKeyword;
+    } else if (ts.isTryStatement(node)) this.tries.push(node);
     else if (isFn(node)) {
       const name = nameOf(node);
       if (name !== null) this.functions.push([name, node]);
@@ -157,8 +168,10 @@ class File {
 
   /** The file a name stands for in `import('…').then((name) => …)`. */
   private loaded(node: ts.Node, name: string): string | null {
+    if (!this.later) return null;
+    const isIt = (one: ts.ParameterDeclaration) => ts.isIdentifier(one.name) && one.name.text === name;
     for (let at = node.parent; at !== undefined; at = at.parent) {
-      if (!ts.isArrowFunction(at) || !at.parameters.some((one) => one.name.getText() === name)) continue;
+      if (!ts.isArrowFunction(at) || !at.parameters.some(isIt)) continue;
       const then = at.parent;
       if (!ts.isCallExpression(then) || !ts.isPropertyAccessExpression(then.expression)) return null;
       const from = then.expression.name.text === 'then' ? dynamic(then.expression.expression) : null;
@@ -171,7 +184,7 @@ class File {
   named(expression: ts.Expression): string | null {
     if (ts.isIdentifier(expression)) return this.names.get(expression.text) ?? `${this.path}#${expression.text}`;
     if (!ts.isPropertyAccessExpression(expression)) return null;
-    const name = expression.name.getText();
+    const name = expression.name.text;
     if (expression.expression.kind === ts.SyntaxKind.ThisKeyword) return `${this.path}#this.${name}`;
     if (!ts.isIdentifier(expression.expression)) return null;
     const of = expression.expression.text;
@@ -288,11 +301,11 @@ export function swallowed(sources: readonly Source[]): string[] {
   const callers = new Map<string, string[]>();
   for (const file of files.values()) {
     for (const call of file.calls) {
-      const owner = ownerOf(call);
-      if (owner === null) continue;
       const named = isWrite(call) ? null : file.named(call.expression);
       const called = named === null ? null : resolve(named);
       if (!isWrite(call) && (called === null || !functions.has(called))) continue;
+      const owner = ownerOf(call);
+      if (owner === null) continue;
       if (ends(call, owner.root, bodyIn(file))) continue;
       const key = `${file.path}#${owner.name}`;
       if (called === null) writers.add(key);

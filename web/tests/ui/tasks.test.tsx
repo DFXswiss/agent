@@ -1357,6 +1357,14 @@ describe('task page', () => {
     expect(placement).toHaveAttribute('data-vm', 'vm-1a2b3c4d');
     expect(placement).toHaveTextContent('On Device without a name · vm-1a2b3c4d');
     act(() => putSession(t.store, sessionRow(t, { state: 'working', vm_id: null }) as never, [], 0));
+    // a session never loses its VM either (`staleSession`, ADR-048): a row without one is older than the stored one
+    expect(screen.getByTestId('task.placement')).toHaveAttribute('data-vm', 'vm-1a2b3c4d');
+    const placed = '0190f000-0000-7000-8000-0000000000a3';
+    act(() => {
+      putSession(t.store, sessionRow(t, { session_id: placed, state: 'requested' }) as never, [], 0);
+      putTasks(t.store, [{ ...row, main_session_id: placed } as TaskRow]);
+    });
+    // a new main session has its device before its VM
     expect(screen.getByTestId('task.placement')).toHaveAttribute('data-vm', '');
     // a session never loses its device (`staleSession`, ADR-2431): only a new main session waits without one
     const next = '0190f000-0000-7000-8000-0000000000a2';

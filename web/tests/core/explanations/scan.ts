@@ -47,11 +47,12 @@ export interface Source {
   readonly text: string;
 }
 
+/** The syntax tree of a file. No scan reads a doc comment, so none is parsed: most functions have one. */
 export const parse = ({ path, text }: Source): ts.SourceFile =>
   ts.createSourceFile(
     path,
     text,
-    ts.ScriptTarget.Latest,
+    { languageVersion: ts.ScriptTarget.Latest, jsDocParsingMode: ts.JSDocParsingMode.ParseNone },
     true,
     path.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   );
