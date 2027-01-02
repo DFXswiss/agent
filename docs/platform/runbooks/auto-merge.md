@@ -328,7 +328,7 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
   - Remedy: none for a list that did not read, the hub reads it again with the next facts of the head; split a pull request of 3,000 files or more
 - Shown: `rules_release`
   - Meaning: the pull request changes rules documents alone, and nobody whose release counts released exactly this head: neither an admin of the organization the repository belongs to nor an admin of the repository on GitHub
-  - Remedy: an admin of the organization the repository belongs to, or an admin of the repository on GitHub, has their agent run `agent-platform pr release-rules --repo <owner>/<name> --pr <n>`; every new head needs a new release.
+  - Remedy: an admin of the organization the repository belongs to, or an admin of the repository on GitHub, has their agent run `agent-platform pr release-rules --repo <owner>/<name> --pr <n>`; every push and another base need a new release.
     A person whom GitHub lets merge can also merge it with their own GitHub account, past this condition; the merge of an admin with one of the two roles is their release by that act.
     The role in the organization gives no right on GitHub, which such a merge needs
 - Shown: `not_eligible: no_class`
