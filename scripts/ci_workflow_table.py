@@ -236,7 +236,8 @@ def value_at(record: Json | None, name: str, column: str) -> Decimal | None:
 def judge(record: Json, base: Json | None, changed: set[str]) -> tuple[list[str], list[str]]:
     """The values over a limit: those the change itself brings (the workflow file is among `changed` and the value is
     higher than at the base), and the open defects."""
-    red, defects = [], []
+    red: list[str] = []
+    defects: list[str] = []
     touched = {
         (name, column)
         for row in record["rows"]
