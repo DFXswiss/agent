@@ -255,14 +255,18 @@ def _said(check: Check | derive.CheckRow) -> derive.CheckState:
 def _settles(check: Check, run: derive.CheckRow, checks: Collection[Check]) -> bool:
     """Whether the `check` an answer lists among its `checks` answers what the stored `run` is: it is that run, as
     stored or further on, or the newer one of its workflow and name, beside which GitHub's answer holds no older one. A
-    run whose workflow nobody named may be of any: a newer one of its name settles it where the answer lists no older
-    one beside that, which the run may have replaced."""
+    run whose workflow nobody named is of the one the answer lists it under. Where the answer does not list it, it may
+    be of any: a newer one of its name settles it unless the answer lists an older one beside that, which the run may
+    have replaced."""
     if (check.kind, check.github_id) == (run.kind, run.github_id):
         return run.conclusion in (None, check.conclusion)
     if (check.kind, check.name) != (run.kind, run.name) or check.github_id < run.github_id:
         return False
-    older = any((one.kind, one.name) == (run.kind, run.name) and one.github_id < run.github_id for one in checks)
-    return check.workflow == run.workflow or (not run.workflow and not older)
+    if run.workflow:
+        return check.workflow == run.workflow
+    beside = [one for one in checks if (one.kind, one.name) == (run.kind, run.name) and one.github_id <= run.github_id]
+    itself = [one.workflow for one in beside if one.github_id == run.github_id]
+    return check.workflow in (itself or [run.workflow]) or not beside
 
 
 def _ended_last(run: derive.CheckRow, known: derive.CheckRow) -> derive.CheckRow:

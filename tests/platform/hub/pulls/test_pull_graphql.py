@@ -1157,6 +1157,33 @@ def test_a_newer_run_settles_one_whose_workflow_nobody_named() -> None:
     assert reader._left(awaited, [older, run_of(23, "Nightly", "success")]) == awaited, "it may have replaced 21"
 
 
+def test_a_listed_run_whose_workflow_nobody_named_is_settled_by_no_other_workflow() -> None:
+    """Review 2 of #5614: 22 passed by a delivery that names no workflow. An outdated answer listed it under `CI` as
+    unfinished, beside the newer 23 of `Nightly` with the same name: 23 settled 22, and the CI stayed `pending`."""
+    found = reader.Reader(None)
+    nightly = (run_of(23, "Nightly", "success", ended=3), False)
+    try:
+        model = Model([(run_of(21, "CI", "success", ended=1), False)])
+        model.remember(found)
+        model.write([run_of(22, "", "success", ended=2)])
+        model.answer([(run_of(22, "CI", None), False), nightly])
+        model.read()
+        model.remember(found)
+        assert model.ci == "pending"
+        assert {(run.github_id, run.workflow) for run in found.answers[KEY].awaited} == {(22, "CI")}
+        model.answer([(run_of(22, "CI", "success", ended=2), False), nightly])
+        reads, _extra = model.reads(found)
+        assert (model.ci, reads) == ("success", 1)
+        assert not found.answers[KEY].awaited
+    finally:
+        found.loop.close()
+    awaited = frozenset({row_of(run_of(22, "", "success"))})
+    unfinished = run_of(22, "CI", None)
+    assert not reader._left(awaited, [unfinished, run_of(23, "CI", "success")]), "a newer one of its own workflow"
+    unnamed = run_of(22, "", None)
+    assert reader._left(awaited, [unnamed, run_of(23, "Nightly", "success")]) == awaited, "listed without a workflow"
+
+
 @pytest.mark.parametrize("last", ["failure", "success"])
 def test_a_result_another_reader_read_is_known_from_the_rows(last: str) -> None:
     """Review 2 of #5296: each of the hub's two readers remembers its own answers. This one never read the last result
