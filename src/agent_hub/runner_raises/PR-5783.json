@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner does not take the answer of an outbox push later, so its request stays open beyond the maximum while the push waits for its turn"}

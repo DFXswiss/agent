@@ -15,5 +15,6 @@ A hub before this change refuses a push with `later` as a whole (`400 request_in
 So a runner sends `later` only while the newest device state names `outbox_answers_later`; refused all the same, it sends the push at once without it.
 An older runner ignores the field, never gets `queued`, and its request waits for its push as before.
 Roll-out: hub first.
+The runner version rises by the raise file `runner_raises/PR-5783.json` of both packages, kind `rule`; `MINIMUM` stays.
 
 Fixtures: `device-outbox.request/valid/later.json`, `device-outbox.request/invalid/later-not-boolean.json`, `device-outbox.response/valid/queued.json`, `device-outbox.response/invalid/queued-with-results.json`, `device-outbox-answer.request/`, `device-outbox-answer.response/`, `device-state.response/valid/outbox-answers-later.json`, `device-state.response/invalid/outbox-answers-later-false.json`.
