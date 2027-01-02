@@ -11,6 +11,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import stat
 import sys
 import threading
@@ -125,6 +126,10 @@ class Tool:
         text = out.getvalue()
         assert text.count("\n") == 1, text
         return code, json.loads(text)
+
+    def forget_kept(self) -> None:
+        """A later command, once nothing an earlier one kept counts any more (`agent_platform.kept`)."""
+        shutil.rmtree(self.home / state.KEPT_DIR, ignore_errors=True)
 
     def opened(self) -> list[str]:
         path = self.root / "bin" / "opened.txt"

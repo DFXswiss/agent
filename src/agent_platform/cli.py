@@ -985,7 +985,7 @@ def _task_commands(tree: Tree) -> None:
     sub = tree.add(
         group,
         "list",
-        with_account(Account.reading(cmd_task_list)),
+        with_account(Account.keeping(Account.reading(cmd_task_list))),
         "tasks of a workgroup, or of an org by attention",
         example="agent-platform task list --wg <wg_id> [--state open|closed]",
         words=(
@@ -1092,7 +1092,7 @@ def _task_commands(tree: Tree) -> None:
     sub = tree.add(
         group,
         "show",
-        with_account(cmd_task_show),
+        with_account(Account.keeping(cmd_task_show)),
         "a task and its chat, opened and verified",
         example="agent-platform task show --task <task_id>",
         words="gespräch chat verlauf ergebnis antwort ansehen lesen conversation result answer output read view",
