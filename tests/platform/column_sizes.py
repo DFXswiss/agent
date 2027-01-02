@@ -222,6 +222,43 @@ def deviation_problems(tables: Iterable[Table], deviations: Deviations) -> list[
     return problems
 
 
+def store_problems(tables: Mapping[str, Table], store: Mapping[str, list[str]]) -> list[str]:
+    """Where the table files of the runner store differ from the columns of the store (table -> its columns in order),
+    each with the file and the line that closes it. A column of a fixed width needs its line as well."""
+    kind = "<its data_type in information_schema.columns>"
+    problems: list[str] = []
+    for name, columns in sorted(store.items()):
+        file = f"tests/platform/runner/schema/{name}.json"
+        if name not in tables:
+            lines = ", ".join(f'["{column}", "{kind}"]' for column in columns)
+            problems.append(
+                f'{file} is missing: the runner store has the table {name}. Add the file with "columns": [{lines}],'
+                f' "growth": [<one of {", ".join(KINDS)}>, <reason>] and "sizes" for each column that can hold large'
+                f" data ({ADR})."
+            )
+            continue
+        named = [column for column, _type in tables[name].columns]
+        for index, column in enumerate(columns):
+            if column not in named:
+                place = f'after "{columns[index - 1]}"' if index else "as the first"
+                problems.append(
+                    f'{file}: the column {name}.{column} is missing. Add the line ["{column}", "{kind}"] to "columns"'
+                    f" {place}; a column of a fixed width needs it too."
+                )
+        problems += [
+            f'{file}: {column} is no column of {name} in the store. Remove its line from "columns".'
+            for column in named
+            if column not in columns
+        ]
+        if sorted(named) == sorted(columns) and named != columns:
+            problems.append(f'{file}: "columns" has another order than the store, which has {", ".join(columns)}.')
+    problems += [
+        f"{tables[name].file}: the runner store has no table {name}. Remove the file."
+        for name in sorted(set(tables) - set(store))
+    ]
+    return problems
+
+
 def counts(tables: Iterable[Table]) -> dict[str, int]:
     """How many columns that can hold large data stand where: bounded by a CHECK, by the writing code, without a
     bound, not examined, and how many tables have no verified growth."""

@@ -95,11 +95,12 @@ def test_the_hub_columns_without_a_bound_are_exactly_the_listed_deviations() -> 
 
 
 def test_the_runner_files_name_every_table_and_column_of_the_store() -> None:
-    """A new column of the runner store is added to `TABLES` of its store test; it fails here until the table's file
-    names it with its type."""
-    tables = column_sizes.read_runner_tables()
-    files = {name: [column for column, _type in table.columns] for name, table in tables.items()}
-    assert files == runner_names(), "tests/platform/runner/schema/<table>.json: every column with its type, in order"
+    """A new column of the runner store, also one of a fixed width, is added to `TABLES` of its store test; it fails
+    here until the table's file names it. That the named type is the column's is compared in the store test."""
+    tables, store = column_sizes.read_runner_tables(), runner_names()
+    problems = column_sizes.store_problems(tables, store)
+    assert problems == [], "\n".join(problems)
+    assert {name: [column for column, _type in table.columns] for name, table in tables.items()} == store
 
 
 def test_every_runner_column_that_can_hold_large_data_declares_its_size() -> None:
@@ -147,6 +148,29 @@ def note(**given: Any) -> Table:
 
 DECLARED = (("state", 8, "check: one of 3 values"), ("body", 4096, "code: notes.store caps a body"))
 NONE = Deviations({}, ())
+
+
+def test_a_runner_file_that_differs_from_the_store_fails_with_the_line_to_change() -> None:
+    tables = {"note": note(columns=(("id", "uuid"), ("state", "text")), file="schema/note.json")}
+    assert column_sizes.store_problems(tables, {"note": ["id", "state"]}) == []
+    kind = "<its data_type in information_schema.columns>"
+    file = "tests/platform/runner/schema/note.json"
+    assert column_sizes.store_problems(tables, {"note": ["seq", "id", "state", "at"]}) == [
+        f'{file}: the column note.seq is missing. Add the line ["seq", "{kind}"] to "columns" as the first; a column'
+        " of a fixed width needs it too.",
+        f'{file}: the column note.at is missing. Add the line ["at", "{kind}"] to "columns" after "state"; a column'
+        " of a fixed width needs it too.",
+    ]
+    assert column_sizes.store_problems(tables, {"note": ["id"]}) == [
+        f'{file}: state is no column of note in the store. Remove its line from "columns".'
+    ]
+    assert column_sizes.store_problems(tables, {"note": ["state", "id"]}) == [
+        f'{file}: "columns" has another order than the store, which has state, id.'
+    ]
+    missing, gone = column_sizes.store_problems(tables, {"log": ["id"]})
+    assert missing.startswith("tests/platform/runner/schema/log.json is missing: the runner store has the table log.")
+    assert f'"columns": [["id", "{kind}"]]' in missing
+    assert gone == "schema/note.json: the runner store has no table note. Remove the file."
 
 
 def test_a_column_that_declares_nothing_fails_with_what_to_do() -> None:

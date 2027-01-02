@@ -270,12 +270,13 @@ How a pull request that adds a column passes.
 - It adds the column to the table's file, as before, and one entry under `sizes` of the same file.
 - A value of at most 8192 bytes in a table of kind `latest`, `entity` or `retention` passes with that entry alone.
 - A larger value, a value without a bound, or a new table of kind `record` fails with a message that names the file and what to do: store the content as an object, give the table a retention, or bring the owner's decision and the entry on the list of deviations.
-- A pull request opened before this record meets the guard when it takes `develop` in: it adds the `sizes` entry for its new column, and a new runner table gets its file.
+- A pull request opened before this record meets the guard when it takes `develop` in: it adds the `sizes` entry for its new column that can hold large data, and a new runner table gets its file.
+  Every new column of the runner store, also one of a fixed width, needs its line in `tests/platform/runner/schema/<table>.json`, because that file lists every column with its type.
   Two pull requests that add columns to different tables change different files and do not conflict.
 - A pull request that moves a column out removes its entries, and the guard fails until it does.
   #5846 is no such case: `context_chunk.ct` stays a column that holds content, so its entries stay until the change that drops it.
-- #5846 adds the columns `size` and `place` to `context_chunk`, and whichever of #5846 and this record merges second brings the file in line.
-  `size` is an integer and needs no entry.
+- #5846 lets `ct` be empty and adds the columns `size` and `place` to `context_chunk` and its archive; whichever of #5846 and this record merges second brings the file in line.
+  The declaration and the two deviations of `ct` stay, and `size` is an integer and needs no entry.
   `place` is a text, and `sizes` of `tests/platform/hub/schema/context_chunk.json` gets `["place", 6, "check: one of 2 values (NOT VALID: rows older than the check are not judged)"]`.
 
 What the guard does not see.

@@ -42,10 +42,11 @@ PART_A_SHA256 = "37104f3cb44543b95be933efa5341180301f9a6a5357ed427d7989152fe3e91
 # a heading or anchor, and nothing may link to it (the link checks below find any `#e-NN` without an anchor). Remove
 # the number here in the commit that adds its entry.
 # E-48: ADR-344, personal harness rules
-# E-110: the entry comes with pull request #5756 (a subscription login runs in an ordinary work VM); whichever of #5756
-# and the pull request of E-111 merges second removes the number here, and neither renumbers. If #5756 is closed without
-# a merge, the number stays given out and pending here until a later pull request adds the entry, or it moves to
-# REMOVED_RULES when the owner orders the entry removed; no other rule takes it
+# E-110: taken by an open pull request, #5756 (a subscription login runs in an ordinary work VM); #5880 (a runner device
+# manages its Lima VMs and nothing inside them) claims the same number, and one of the two renumbers. The pull request
+# that brings the entry of a pending number removes that number here, as #5855 brings the entry of E-111, which is
+# therefore not pending. If no open pull request brings the entry of E-110 any more, the number stays given out and
+# pending here until a later one does, or it moves to REMOVED_RULES when the owner orders the entry removed
 PENDING_RULES = frozenset({"E-48", "E-110"})
 # Rule numbers whose entry the owner ordered removed. The number stays given out and, like a pending one, has neither
 # an entry nor an anchor.
