@@ -308,7 +308,8 @@ def test_the_job_takes_the_time_of_each_start_and_goes_on_past_an_outcome_it_cou
     ops: Ops, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 2 of #5598, the whole job under its switch: each start has the time after its own call, and a failed
-    write of one outcome stops no later start. That claim is never sent again."""
+    write of one outcome stops no later start. It fails after the outcome was written, which is rolled back
+    (Review 2 of #5711). That claim is never sent again."""
     marked(ops)
     ops.desk.execute(
         "INSERT INTO hub.pull_record_pull SELECT (jsonb_populate_record(p, jsonb_build_object("
@@ -326,16 +327,20 @@ def test_the_job_takes_the_time_of_each_start_and_goes_on_past_an_outcome_it_cou
     monkeypatch.setattr(shared, "current", lambda: provider)
     settle = outside_write.settle
     settled: list[Any] = []
+    before_rollback: list[Any] = []
 
-    def first_fails(*values: Any, **named: Any) -> Any:
+    def first_fails(connection: Any, statement: Any, row: Any, *values: Any, **named: Any) -> None:
         settled.append(named["now"])
+        settle(connection, statement, row, *values, **named)
         if len(settled) == 1:
-            raise RuntimeError("the write of this outcome fails")
-        return settle(*values, **named)
+            written = "SELECT light_outcome FROM hub.pull_record_pull WHERE id = %s"
+            before_rollback.append(connection.execute(written, (row[0],)).fetchone())
+            raise RuntimeError("the transaction of this outcome fails")
 
     monkeypatch.setattr(outside_write, "settle", first_fails)
     began = ops.hub.clock()
     assert outside_light.sweep(context(ops, ON)) == {"error": 1, "done": 1}
+    assert before_rollback == [("done",)]
     each = timedelta(seconds=len(LIGHT))
     assert settled == [began + each, began + 2 * each]
     kept_times = "SELECT light_outcome, light_at FROM hub.pull_record_pull ORDER BY light_outcome"

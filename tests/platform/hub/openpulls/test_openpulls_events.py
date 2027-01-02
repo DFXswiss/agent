@@ -55,8 +55,10 @@ from tests.platform.hub.openpulls.test_wakes import (
     Scene,
     _base_moved,
     _fails,
+    _former_orders,
     _idle,
     _kinds,
+    _left_to_retire,
     _recheck,
     _record,
     _rows,
@@ -474,6 +476,40 @@ def test_a_task_at_work_costs_one_read(ops: Ops, monkeypatch: pytest.MonkeyPatch
     assert _due(scene) is None
 
 
+@pytest.mark.parametrize("event", [False, True], ids=["alone", "with an event"])
+def test_the_orders_of_former_tasks_are_taken_back_without_a_pause_while_the_task_works(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, event: bool
+) -> None:
+    """Red before: the repetition was dropped because the task works, so each pass of the sweep took back one part, a
+    minute apart. Its next step is still nobody's to work out."""
+    monkeypatch.setattr(store, "FORMER_LIMIT", 2)
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    # as the hub stores it, with its workgroup and person: without the task the step says of no task that it works
+    ops.desk.execute(
+        "UPDATE hub.core_pull_shown SET task_id = t.id, wg_id = t.wg_id, person_id = t.owner_id"
+        " FROM hub.task t WHERE t.id = %s",
+        scene.task,
+    )
+    _former_orders(ops, scene, 5)
+    _session(ops, scene.session, "working", scene.ended)
+    noted.NOTED.take()  # the ends of the turns of the scene
+    asked: list[Any] = []
+    monkeypatch.setattr(nextstore, "store_now", lambda _context, pulls: asked.append(pulls))
+    at = scene.ended + LATER
+    assert _sweep(ops, at) == {"busy": 1}
+    assert _left_to_retire(ops) == 3
+    for left, decided in ((1, "busy"), (0, "left")):
+        if event:
+            noted.note_task(UUID(scene.task))
+        at += noted.AGAIN
+        assert _step(ops, at) == {decided: 1}
+        assert _left_to_retire(ops) == left
+    assert _due(scene) is None
+    assert _step(ops, at + noted.AGAIN) == {}
+    assert asked == []
+
+
 def _never(*_args: Any, **_named: Any) -> Any:
     raise AssertionError("nothing more is read")
 
@@ -593,6 +629,31 @@ def test_a_sweep_takes_no_more_than_its_limit_with_those_left_over(ops: Ops, mon
     assert passed() == []
     assert jobs._after[0] == store.FIRST
     assert passed() == [1, 2]
+
+
+def test_the_first_round_takes_one_page_a_pass_and_ends_with_the_last_one(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bound ADR-1517 section 12 names: with two and a half pages the third pass decides the last pull request, and
+    only then an order of the sweep counts as one the events missed."""
+    keys = [(UUID(int=7), number) for number in range(1, 6)]
+    asked: list[int] = []
+
+    def candidates(_connection: Any, limit: int, after: tuple[UUID, int]) -> list[tuple[UUID, int]]:
+        return [key for key in keys if key > after][:limit]
+
+    def decided(_context: Any, _repo: UUID, number: int, *_args: Any, **_named: Any) -> str:
+        asked.append(number)
+        return "told"
+
+    monkeypatch.setattr(jobs, "SWEEP_LIMIT", 2)
+    monkeypatch.setattr(store, "candidates", candidates)
+    monkeypatch.setattr(jobs, "_decide", decided)
+    jobs._caught_up[0] = False
+    for page, ends in (([1, 2], False), ([3, 4], False), ([5], True)):
+        asked.clear()
+        _sweep(ops, _now(ops))
+        assert (asked, jobs._caught_up) == (page, [ends])
 
 
 @pytest.mark.parametrize("sweeps", [False, True], ids=["step", "sweep"])

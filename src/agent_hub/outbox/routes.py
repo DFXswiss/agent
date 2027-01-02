@@ -18,7 +18,9 @@ part that PostgreSQL aborts as a deadlock victim (the global audit lock meets ro
 decision HUB-10 25) is run once more, and so is one that cannot store its events beside its items after all, then with
 both apart (`agent_hub.outbox.base.EventsFirst`). One whose items' common rows the database refused as data is run again
 with half of its new items until the one at fault is alone and rejected (`agent_hub.outbox.process.RowsRefused`); what
-is behind it follows in the next part or, after the last one, with the runner's next push.
+is behind it follows in the next part or, after the last one, with the runner's next push. One whose `metrics` item
+finds a work VM held by another push is run again up to the item before, and the push ends there
+(`agent_hub.outbox.base.WorkvmHeld`).
 
 A push with `ahead` is no part of the stream: it brings the steps of one start before the older items of the device, in
 one transaction that leaves the stream position and the receipts as they are (`agent_hub.outbox.ahead`).
@@ -44,7 +46,7 @@ from agent_hub.http.context import Context
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.notifications.rules import publish_rows_async
 from agent_hub.outbox import ahead, parts
-from agent_hub.outbox.base import AuditFirst, EventsFirst, PartsSpent, SavepointsFirst, TurnFirst
+from agent_hub.outbox.base import AuditFirst, EventsFirst, PartsSpent, SavepointsFirst, TurnFirst, WorkvmHeld
 from agent_hub.outbox.bodies import OutboxRequest, RawItem
 from agent_hub.outbox.chains import chains
 from agent_hub.outbox.copies import announced, run_push
@@ -64,6 +66,8 @@ class _Part:
     audited: bool = False
     limit: int | None = None
     refused: tuple[int, ...] = ()
+    stop: int | None = None
+    """The new item the part and the push end before: another push holds a work VM of it (`WorkvmHeld`)."""
     repeated: bool = False
     """The part ran again as a deadlock's victim: it does so once."""
     guarded: bool = False
@@ -153,7 +157,8 @@ class _Run:
 
     def _part(self, before: Outcome | None, *, spent: bool) -> Outcome:
         """The next part of the push, run again at most once as a deadlock's victim, once with its events apart and once
-        with the audit lock first, and with half of its new items each time the database refuses their common rows. It
+        with the audit lock first, with half of its new items each time the database refuses their common rows, and
+        up to the item before one whose work VM another push holds, each time an earlier item (`WorkvmHeld`). It
         runs its items without a savepoint each until one of them is refused, then once more with them. With `spent`
         the push has run its `PARTS`: the part is stored only if it is quiet, and is `PartsSpent` otherwise, which
         it raises where it would take the audit lock (`PushContext.spent`), so never `AuditFirst` or `TurnFirst`."""
@@ -169,7 +174,10 @@ class _Run:
                     limit=part.limit,
                     refused=part.refused,
                     spent=spent,
+                    stop=part.stop,
                 )
+            except WorkvmHeld as held:  # the items before that one again; the push ends there, nothing of it dropped
+                part.stop = held.origin_seq
             except SavepointsFirst:  # the same items again, each in its savepoint: the refused one is rejected alone
                 part.guarded = True
             except psycopg.errors.DeadlockDetected:
@@ -212,6 +220,7 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
         limit: int | None,
         refused: tuple[int, ...],
         spent: bool,
+        stop: int | None,
     ) -> Outcome:
         with context.pool.connection() as connection, connection.transaction():
             return process(
@@ -232,6 +241,7 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
                 before=before,
                 clock=context.clock,
                 spent=spent,
+                stop=stop,
             )
 
     run = _Run(device, body.items, attempt, turn=announced(body.items))

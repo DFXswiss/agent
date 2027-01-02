@@ -79,9 +79,9 @@ session adopted again, now marked adopted; audited `session.pr_resealed {epoch}`
 stay. A tag a person linked before
 is **replaced** by the device's link (the creating task is the true origin, ADR-084 section 1): the row takes the
 device's task, session and body, loses `linked_by` and gets the new time, audited `pr.linked {epoch, replaced: true}`;
-a new device link is audited `session.pr_linked {epoch}` as before. A link an adoption made (a session that found the
-pull request open) becomes the creating session's once that one registers its creation (`take_adopted`), audited the
-same way as a replaced one.
+a new device link is audited `session.pr_linked {epoch}` as before. A link of a session that found the pull request
+open or only brought its base in becomes the creating session's once that one registers its creation (`take_adopted`),
+audited the same way as a replaced one.
 
 A person links a pull request by its address (`link_by_user`, `wg:write` checked by the route) with
 `{epoch, tag, sealed, task_id}`: the task must lie in the workgroup (`400 request_invalid` at `/task_id`) and the
@@ -754,28 +754,42 @@ def _moved(
         watch.forget_task(connection, session.wg_id, epoch, tag)
 
 
+_OF_THE_OLD_PULL = (
+    "EXISTS (SELECT 1 FROM hub.core_pull_task c, unnest(%(epochs)s::integer[], %(tags)s::text[]) AS o(epoch, tag)"
+    " JOIN hub.pr_involvement a ON a.wg_id = %(wg)s AND a.epoch = o.epoch AND a.tag = o.tag"
+    " JOIN hub.core_pull_task t ON t.id = a.id"
+    " WHERE c.id = i.id AND a.session_id = i.session_id AND a.role = 'adopted' AND a.at > i.at"
+    " AND t.pull_id <> c.pull_id)"
+)
+"""Whether the `created` row `i` is of an older pull request than the one the tags name now: its session later adopted
+one of another ID of GitHub, in a repository made anew under the name (the rule of `_OPENED_BY_LINK`)."""
 _ROLE_OF_HOLDER = (
     "EXISTS (SELECT 1 FROM unnest(%(epochs)s::integer[], %(tags)s::text[]) AS n(epoch, tag)"
     " JOIN hub.pr_involvement i ON i.wg_id = l.wg_id AND i.epoch = n.epoch AND i.tag = n.tag"
-    " WHERE i.session_id = l.session_id AND i.role = '{role}')"
+    " WHERE i.session_id = l.session_id AND {which})"
 )
+_CREATOR = f"i.role = 'created' AND NOT {_OF_THE_OLD_PULL}"
+_NO_CREATOR = "i.role IN ('adopted', 'resolved_conflicts')"
 _ADOPTED_LINK = (
     "SELECT l.task_id FROM hub.pr_link l WHERE l.wg_id = %(wg)s AND l.epoch = %(epoch)s AND l.tag = %(tag)s"
     " AND l.session_id <> %(session)s"
-    f" AND {_ROLE_OF_HOLDER.format(role='adopted')} AND NOT {_ROLE_OF_HOLDER.format(role='created')}"
+    f" AND {_ROLE_OF_HOLDER.format(which=_NO_CREATOR)} AND NOT {_ROLE_OF_HOLDER.format(which=_CREATOR)}"
 )
-"""The link of a tag while it is another session's that took the pull request over and did not create it
-(`take_adopted`), by the keys of `hub.pr_link` and `pr_involvement_pull`. The holder's rows count under every tag of the
-pull request the request names: its row keeps the tag of its time, its own link may carry that of a newer key."""
+"""The link of a tag while it is another session's that took the pull request over or only worked on it and did not
+create it (`take_adopted`), by the keys of `hub.pr_link` and `pr_involvement_pull`. The holder's rows count under every
+tag of the pull request the request names: its row keeps the tag of its time, its own link may carry that of a newer
+key. Its creation of an older pull request under the same tags does not count (`_OF_THE_OLD_PULL`)."""
 
 
 _OPENED_AS = (
     "SELECT i.role, i.created_at FROM unnest(%(epochs)s::integer[], %(tags)s::text[]) AS n(epoch, tag)"
     " JOIN hub.pr_involvement i ON i.wg_id = %(wg)s AND i.epoch = n.epoch AND i.tag = n.tag"
-    " WHERE i.session_id = %(session)s AND i.role IN ('created', 'adopted')"
+    " WHERE i.session_id = %(session)s AND (i.role = 'adopted'"
+    f" OR (i.role = 'created' AND NOT {_OF_THE_OLD_PULL}))"
     " ORDER BY i.role = 'created' DESC, i.created_at DESC LIMIT 1"
 )
-"""How the session came to the pull request, by its own rows: as its creator where one says so."""
+"""How the session came to the pull request, by its own rows: as its creator where one says so, unless that one is of an
+older pull request under the same tags (`_OF_THE_OLD_PULL`)."""
 CREATOR_WAIT = timedelta(days=1)
 """How long the link of a session known only as an adopter waits for its row to change to `created` (`_awaited`): its
 device may have decided since that the session opened the pull request, and says so with that row."""
@@ -794,9 +808,10 @@ def _asked(session: SessionRow, tags: Sequence[tuple[int, str]]) -> dict[str, An
 
 
 def _awaited(connection: Connection, session: SessionRow, tags: Sequence[tuple[int, str]], now: datetime) -> bool:
-    """Whether the link of the session meets one an adoption holds while the session's own row of the pull request may
-    still come and say that it created it (contracts/changes/PR-LINK-CREATOR.md): there is none yet, or one that says
-    adopted for less than `CREATOR_WAIT`."""
+    """Whether the link of the session meets one of a session that did not create the pull request (`_ADOPTED_LINK`)
+    while its own row of the pull request may still come and say that it created it
+    (contracts/changes/PR-LINK-CREATOR.md): there is none yet, or one that says adopted for less than
+    `CREATOR_WAIT`."""
     asked = _asked(session, tags)
     if connection.execute(_ADOPTED_LINK, asked).fetchone() is None:
         return False
@@ -832,14 +847,14 @@ def take_adopted(
     now: datetime,
     effects: Effects | None,
 ) -> bool:
-    """Give the session that created a pull request the link an adoption made before its registration came
-    (`involvement.register`, role `created`, or its link after that row, `link_pr`): task, session and sealed body
-    become the creator's, the link keeps its time and facts, and both tasks get their attention record and their `task`
-    frame. `tags`: the tag of the link, then those of the same pull request under other epochs the request names. False
-    where the tag's link is no adopter's: a person's link, and one of another creator or of a session that worked on
-    the pull request and never adopted it, stay; an adopter's is the creator's also where the adopter worked on it,
-    before or after. The link's stored state and the totals of both tasks follow with the next pass, also of a link
-    that ended (`_told`). The caller holds the workgroup's lock of `same` and the link's row."""
+    """Give the session that created a pull request the link an adoption or a `github.merge_base` of another session
+    made before its registration came (`involvement.register`, role `created`, or its link after that row, `link_pr`):
+    task, session and sealed body become the creator's, the link keeps its time and facts, and both tasks get their
+    attention record and their `task` frame. `tags`: the tag of the link, then those of the same pull request under
+    other epochs the request names. False where the tag's link is a person's, another creator's or of a session without
+    a row that says how it came to the pull request: these stay. The link's stored state and the totals of both tasks
+    follow with the next pass, also of a link that ended (`_told`). The caller holds the workgroup's lock of `same` and
+    the link's row."""
     epoch, tag = tags[0]
     found = connection.execute(_ADOPTED_LINK, _asked(session, tags)).fetchone()
     if found is None:
@@ -955,9 +970,9 @@ def _link_pr(
     effects: Effects | None,
 ) -> bool:
     """`link_pr` of a checked session and epoch: the link of the first of `tags`, without the marks of its aliases, the
-    others. A link an adoption of another session holds becomes the session's where its row says it created the pull
-    request; while that row may still come the link is `not_found`, which every runner asks again, and never
-    `id_conflict`, which an older one takes for final (contracts/changes/PR-LINK-CREATOR.md)."""
+    others. A link of another session that did not create the pull request (`_ADOPTED_LINK`) becomes the session's where
+    its row says it created it; while that row may still come the link is `not_found`, which every runner asks again,
+    and never `id_conflict`, which an older one takes for final (contracts/changes/PR-LINK-CREATOR.md)."""
     epoch, tag = tags[0]
     if new_link(connection, session, device, epoch=epoch, tag=tag, sealed=sealed, now=now, effects=effects):
         return False
@@ -1052,16 +1067,23 @@ def device_pr_link(connection: Connection, view: DeviceView, wg_id: UUID, epoch:
 
 
 _OPENED_BY_LINK = (
-    "SELECT CASE i.role WHEN 'resolved_conflicts' THEN 'worked' ELSE i.role END"
+    "WITH said AS MATERIALIZED (SELECT i.role, i.at, t.pull_id"
     f" FROM hub.pr_link l JOIN hub.pr_link m ON {same.members('m', 'l')}"
     " JOIN hub.pr_involvement i ON i.wg_id = m.wg_id AND i.epoch = m.epoch AND i.tag = m.tag"
+    " LEFT JOIN hub.core_pull_task t ON t.id = i.id"
     " WHERE l.wg_id = %(wg)s AND l.epoch = %(epoch)s AND l.tag = %(tag)s AND i.session_id = l.session_id"
-    " AND i.role IN ('created', 'adopted', 'resolved_conflicts')"
-    " ORDER BY i.role = 'created' DESC, i.role = 'adopted' DESC LIMIT 1"
+    " AND i.role IN ('created', 'adopted', 'resolved_conflicts'))"
+    " SELECT CASE s.role WHEN 'resolved_conflicts' THEN 'worked' ELSE s.role END FROM said s"
+    " WHERE s.role <> 'created' OR NOT EXISTS (SELECT 1 FROM said a"
+    " WHERE a.role = 'adopted' AND a.at > s.at AND a.pull_id <> s.pull_id)"
+    " ORDER BY s.role = 'created' DESC, s.role = 'adopted' DESC LIMIT 1"
 )
 """How the session of a link came to its pull request, by its own rows of the roles that link a pull request
 (`involvement.LINKING`) under every link of it (`same.members`: a row keeps the tag of the key it was registered under):
-`created` where one says so, else `adopted`, else `worked`."""
+`created` where one says so, else `adopted`, else `worked`. A tag names a repository and a number, so the pull request
+of a repository made anew under the name has the tags of the old one: a creation counts no more where the session later
+adopted a pull request of another ID of GitHub, as far as the hub keeps both (`hub.core_pull_task.pull_id`, whose row
+has the ID of the involvement row, by its primary key)."""
 
 
 def _cursor(at: datetime, epoch: int, tag: str, sort: str = NEWEST, rank: int = 0, *, task: UUID | None = None) -> str:
