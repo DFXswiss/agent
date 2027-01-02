@@ -578,8 +578,7 @@ def over_budget() -> tuple[timing.Timings, int]:
     second channel"). Summed under the figures' own lock without the sorted copy of `Timings.snapshot`, which costs
     tens of milliseconds per call once a worker kept thousands of statement shapes."""
     figures = timing.TIMINGS
-    with figures._lock:
-        return figures, sum(found.over for found in figures._statements.values())
+    return figures, sum(found.over for found in figures.snapshot().statements)
 
 
 def unseen(collector: SlowStatements) -> int:
