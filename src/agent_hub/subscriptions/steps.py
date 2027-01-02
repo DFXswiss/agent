@@ -45,7 +45,7 @@ takes only a sample that is not older.
   (`agent_hub.subscriptions.stepcourse`) for the seconds up to the job's next pass.
 - `record_rows` computes those rows from the samples given: the one function the write path, the job
   `subscriptions.fill_gaps` and the backfill use.
-- Every lookup of a sample reads at most two index rows (100 ms per statement, ADR-1191): an owner's samples of a
+- Every lookup of a sample reads at most two index rows (the maximum of a statement, ADR-1191): an owner's samples of a
   record along `subscription_sample_owner_bucket`.
 - `prune(connection, now, credential, batch=BATCH)`: one step of the job `subscriptions.prune_steps` - the steps
   older than their length keeps of the next `batch` records after `credential` (each found by one probe of the primary
@@ -433,10 +433,16 @@ def _ms(moment: datetime) -> int:
     return (moment - EPOCH) // timedelta(milliseconds=1)
 
 
+EARLIEST = _ms(datetime.min.replace(tzinfo=UTC))
+"""The earliest time a `datetime` holds (Unix ms), the start of a step of every length: no step starts before it."""
+
+
 def kept_from(length: int, moment: datetime) -> datetime:
-    """The oldest step of `length` kept at `moment`: `KEPT` steps up to the one that holds it."""
+    """The oldest step of `length` kept at `moment`: `KEPT` steps up to the one that holds it. A reading's time is a
+    device's word and may be so early that no `datetime` holds that step: then it is the step at `EARLIEST`, no cutoff,
+    and the length keeps every step."""
     size = length * 1000
-    return _time((_ms(moment) // size - KEPT[length] + 1) * size)
+    return _time(max((_ms(moment) // size - KEPT[length] + 1) * size, EARLIEST))
 
 
 def _expired(moment: datetime) -> dict[str, list[Any]]:

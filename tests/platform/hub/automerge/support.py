@@ -199,6 +199,72 @@ def merge_rule(
     )
 
 
+def github_id(number: int = NUMBER) -> int:
+    """GitHub's ID of the pull request `number` in these tests (`identified`); of `NUMBER` the one of the mirror's row
+    (`test_merge_owners.mirrored`)."""
+    return 424242 + number - NUMBER
+
+
+def identified(desk: Any, repo: str, number: int = NUMBER) -> None:
+    """The reader holds GitHub's two immutable IDs of the pull request, unless the test named others."""
+    desk.execute(
+        "UPDATE hub.core_pull SET node_id = COALESCE(node_id, %s), github_id = COALESCE(github_id, %s)"
+        " WHERE repo_id = %s AND number = %s AND (node_id IS NULL OR github_id IS NULL)",
+        f"PR_{number}",
+        github_id(number),
+        repo,
+        number,
+    )
+
+
+def adopted(desk: Any, repo: str, task: str, number: int = NUMBER) -> None:
+    """An operation of `task` took the present pull request over and named it by GitHub's ID: the link by which a
+    release of the task holds for it (`mergerules.TASK_RELEASE`)."""
+    identified(desk, repo, number)
+    operation = uuid7()
+    desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at, pull_id)"
+        " SELECT %s, p.org_id, p.repo_id, p.number, %s, %s, 'adopted', 'operation', now(), p.github_id"
+        " FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = %s",
+        operation,
+        task,
+        operation,
+        repo,
+        number,
+    )
+
+
+def pull_release(desk: Any, repo: str, number: int, by: str, *, released: bool = True) -> None:
+    """The release of one pull request (ADR-1153, amendment of 2026-12-30), or with `released` false the one taken
+    back, as an admin's save stores it for the present pull request of the number, whose IDs the hub holds
+    (`identified`); `repo` is its repository's ID."""
+    identified(desk, repo, number)
+    desk.execute(
+        "INSERT INTO hub.core_pull_merge_release (repo_id, number, org_id, released, set_by, set_at, pull_node_id)"
+        " SELECT p.repo_id, p.number, %s, %s, %s, now(), p.node_id FROM hub.core_pull p WHERE p.repo_id = %s"
+        " AND p.number = %s ON CONFLICT (repo_id, number) DO UPDATE SET released = EXCLUDED.released,"
+        " set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at, pull_node_id = EXCLUDED.pull_node_id",
+        desk.org,
+        released,
+        by,
+        repo,
+        number,
+    )
+
+
+def task_release(desk: Any, task: str, by: str, *, released: bool = True) -> None:
+    """The release of one task, as `pull_release`; it holds for what the task created or took over (`adopted`)."""
+    desk.execute(
+        "INSERT INTO hub.task_merge_release (task_id, org_id, released, set_by, set_at)"
+        " VALUES (%s, %s, %s, %s, now()) ON CONFLICT (task_id) DO UPDATE"
+        " SET released = EXCLUDED.released, set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at",
+        task,
+        desk.org,
+        released,
+        by,
+    )
+
+
 def by_admin(checkpoints: Checkpoints, task: str, *, admin: bool = True) -> None:
     """The owner of `task` is an admin of the organization, or - `admin` false - a member: the hub's verified membership
     (`hub.org_member`), which `agent_hub.automerge.admins` reads."""

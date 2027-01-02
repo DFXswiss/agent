@@ -34,6 +34,11 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     'assigned',
     // its own pull requests are finished and wait for a person's merge (HOT-53); the entry names them (`PullLine`)
     'merge',
+    // the model provider refused the request that ended the agent's last turn and the platform does not go on (ADR-4581,
+    // ADR-4686): a person signs in again or writes; the "since" line names the time of the stop
+    'model_refused',
+    // the hub holds a mail or a Telegram message until the person it names confirms it, at most 15 minutes (ADR-4759)
+    'confirmation',
   ],
   blocked: [
     'session_failed',
@@ -59,9 +64,6 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     // the agent stopped with review work of a pull request it changed for the newest instruction unfinished, and the
     // platform's one wake did not finish it (ADR-1490): a person looks at the task
     'pulls_unfinished',
-    // the model provider refused the request that ended the agent's last turn and the platform continues nothing by
-    // itself (ADR-4581): a person looks at the task; the "since" line names the time of the stop
-    'model_refused',
     // a step the task waited for ended and the platform could not wake its agent for it (ADR-4685): a person looks at
     // the task; the next prompt starts the next turn
     'wake_undelivered',
@@ -72,18 +74,56 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     // the computer of the agent's session does not take the platform's reminder of an open pull request (ADR-1517
     // section 10): whether the agent still works is unknown; the "since" line names how long the computer is silent
     'pulls_unheard',
+    // the platform continues a turn a refusal of the model provider ended at a time (FIX-02): nothing works until then
+    // (KONZEPT E-106), so it is no "In progress"
+    'model_retry',
+    // the early-stop check found that a turn ended with a question, an announced step or open work, and no turn
+    // finished that work since (ADR-4681): the hub does not close the task
+    'ended_early',
+    // the hub cannot prove that the work is finished or that closing the task loses nothing, so the task stays open and
+    // its state word is `unknown` (ADR-4681): the end of its last turn was not checked, or one of the causes after it
+    'end_unchecked',
+    'result_unread',
+    'pull_missing',
+    'terminal_open',
+    'files_unsaved',
+    'files_unknown',
   ],
+  // the causes of a wait that ends by itself (ADR-4759, `common.json#/$defs/wait_cause`): nothing of the task works now.
   // `github_wait`: an operation waits for the GitHub account's quota and is checked again at a time, when it goes on
   // by itself or is held again (HOT-52, ADR-1051 addendum of 2026-12-21);
   // `model_retry`: the platform continues a turn a model rate limit or overload ended at a time (FIX-02)
-  working: ['queued', 'starting', 'working', 'operation', 'subagents', 'github_wait', 'model_retry'],
+  // `repair_place`: the hub starts the task, which repairs an ignored row, once one of the few places for such repairs
+  // is free (ADR-5456)
+  pending: [
+    'queued',
+    'starting',
+    'operation',
+    'test_vm',
+    'work_vm',
+    'github_wait',
+    'checks',
+    'mail',
+    'host',
+    'subagent',
+    'quota_wait',
+    'urgency_hold',
+    'device',
+    'repair_place',
+  ],
+  // the task's device does not answer: the hub cannot see whether it works (ADR-4759)
+  unknown: ['device_silent', 'test_unreported'],
+  // only what really works: a session in a turn, an operation a machine carries out, a subagent in a turn (ADR-4759)
+  working: ['working', 'operation', 'subagents'],
   // `unstarted`: nobody started an agent on the task (HOT-53); `pull_*`: what the own pull request furthest from its
   // merge lacks when it does not wait for a person's merge (`agent_hub.attention.pulls`)
   done: ['idle', 'closed', 'unstarted', ...PULL_LACKS],
 };
 
-/** The message key of a reason's plain words (`attention` catalog). */
+/** The message key of a reason's plain words (`attention` catalog); `operation` is an action that runs in `working` and
+ *  one that waits in `pending`, so the waiting one has words of its own. */
 export function reasonKey(category: Category, reason: string): string {
+  if (category === 'pending' && reason === 'operation') return 'attention.reason.operation.waits';
   return REASONS[category].includes(reason) ? `attention.reason.${reason}` : `attention.generic.${category}`;
 }
 

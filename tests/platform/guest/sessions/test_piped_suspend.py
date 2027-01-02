@@ -1,0 +1,510 @@
+"""A session of the second program pauses, rests and goes on after a failed turn like one of the first
+(``sessions.SessionManager.suspend_piped``, ``_codex_run``): the suspend by the control route from every state, with a
+prompt that waits, and the resume after it; the error class of a failed turn and the turn after it.
+
+Real workers over the fake program of ``test_codex_session_kinds.py``, whose turns can also be held until an interrupt,
+fail or break the protocol; no executable, no provider."""
+
+from __future__ import annotations
+
+import json
+import queue
+import threading
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_guest import delivery, prompts, sessions
+from agent_guest.codex_terminal import Typed
+from agent_guest.control import ControlContext
+from agent_guest.control_routes import control as control_routes
+from agent_guest.prompts import PromptRegistry
+from agent_guest.sandbox import unit
+from agent_guest.state import StateError
+from tests.platform.guest.sessions import test_agy_lifecycle as third
+from tests.platform.guest.sessions.conftest import SESSION
+from tests.platform.guest.sessions.test_codex_lifecycle import FOLLOW_UP, codex_request, records, state_of, wait_for
+from tests.platform.guest.sessions.test_codex_session_kinds import (
+    QUEUED,
+    THREAD,
+    ThreadLauncher,
+    ThreadProcess,
+    ThreadTransport,
+    enable,
+    had_a_turn,
+    relay_upstream,  # noqa: F401 - the same stand-ins for every test of this module
+    rollouts_of_this_user,  # noqa: F401
+    turns,
+)
+
+PRIVATE = "private provider text"
+
+
+class Steered(ThreadTransport):
+    """The fake program whose turns follow ``behave``: ``hold`` runs until it is interrupted, ``broken`` breaks the
+    protocol, an error information fails the turn, None completes it."""
+
+    behave: Any = None
+
+    def write(self, data: bytes) -> None:
+        value = json.loads(data)
+        method = value.get("method")
+        if method == "turn/interrupt":
+            self.requests.append(value)
+            self._send({"id": value["id"], "result": {}})
+            self._ended({"id": value["params"]["turnId"], "status": "interrupted"})
+            return
+        if method != "turn/start" or self.behave is None:
+            super().write(data)
+            return
+        self.requests.append(value)
+        had_a_turn(self.home, self.thread, value["params"]["input"][0]["text"])
+        self.turn += 1
+        turn = f"turn-{self.turn}"
+        self._send({"id": value["id"], "result": {"turn": {"id": turn}}})
+        if self.behave == "broken":
+            self._send({"method": "response.failed", "params": {"threadId": self.thread, "turnId": turn}})
+        elif self.behave != "hold":
+            self._ended({"id": turn, "status": "failed", "error": {"message": PRIVATE, **self.behave}})
+
+    def _ended(self, turn: dict[str, Any]) -> None:
+        self._send({"method": "turn/completed", "params": {"threadId": self.thread, "turn": turn}})
+
+
+@dataclass
+class SteeredLauncher(ThreadLauncher):
+    transports: list[Steered] = field(default_factory=list)
+
+    def __call__(self, argv: Sequence[str], env: Mapping[str, str]) -> ThreadProcess:
+        transport = Steered(self.home, self.listed, self.answer)
+        self.transports.append(transport)
+        process = ThreadProcess(transport)
+        self.processes.append(process)
+        return process
+
+
+def launched(manager: sessions.SessionManager, context: ControlContext, *, prompt: bool = True) -> SteeredLauncher:
+    launcher = SteeredLauncher()
+    enable(manager, launcher)
+    body = codex_request()
+    if not prompt:
+        body.pop("initial_prompt")
+    manager.create(body)
+    assert manager.start(SESSION) is True
+    wait_for(lambda: state_of(context) == ("idle" if prompt else "prompt_delivering"))
+    return launcher
+
+
+def resumed(manager: sessions.SessionManager, context: ControlContext) -> None:
+    """The runner's resume of a suspended session; its prompts follow as registrations."""
+    body = codex_request(resume_claude_session_id=THREAD)
+    body.pop("initial_prompt")
+    manager.create(body)
+    assert manager.start(SESSION) is True
+    wait_for(lambda: state_of(context) == "idle")
+
+
+def prompted(manager: sessions.SessionManager, context: ControlContext, prompt_id: str, text: str) -> None:
+    PromptRegistry(context.journal, context.state).register(SESSION, prompt_id, text, None)
+    assert manager.submit_codex(SESSION, prompt_id, text) is True
+
+
+def working(manager: sessions.SessionManager, context: ControlContext, launcher: SteeredLauncher) -> None:
+    """A turn that runs until it is interrupted."""
+    launcher.transports[-1].behave = "hold"
+    prompted(manager, context, FOLLOW_UP, "Work.")
+    protocol = manager._codex[SESSION].protocol
+
+    def runs() -> bool:
+        active = getattr(protocol, "_active", None)
+        return state_of(context) == "working" and active is not None and active.turn_id is not None
+
+    wait_for(runs)
+    launcher.transports[-1].behave = None
+
+
+def states(context: ControlContext) -> list[str]:
+    return [str(body["state"]) for body in records(context, "session.state")]
+
+
+def ends(context: ControlContext) -> list[dict[str, Any]]:
+    """The turn ends the runner reads (`agent_runner.subagents.results.turn_end`)."""
+    return [body for body in records(context, "session.hook") if body["event"] in ("Stop", "StopFailure")]
+
+
+def all_turns(launcher: SteeredLauncher) -> list[str]:
+    return [text for index in range(len(launcher.processes)) for text in turns(launcher, index)]
+
+
+def test_an_idle_session_is_suspended_and_its_next_prompt_continues_the_thread(
+    manager: sessions.SessionManager, context: ControlContext, fake_system: Any
+) -> None:
+    launcher = launched(manager, context)
+    control_routes.suspend(context, SESSION)
+    assert state_of(context) == "suspended"
+    assert unit.UNIT_PREFIX + SESSION in fake_system.stopped
+    assert SESSION not in manager._codex
+    control_routes.suspend(context, SESSION)  # again: answered without an error
+    assert "failed" not in states(context)
+    resumed(manager, context)
+    prompted(manager, context, FOLLOW_UP, "Go on.")
+    wait_for(lambda: len(records(context, "session.output")) == 2)
+    methods = [value.get("method") for value in launcher.requests()]
+    assert "thread/resume" in methods
+    assert "thread/start" not in methods
+    assert [text.endswith("Go on.") for text in all_turns(launcher)] == [False, True]
+    manager.stop(SESSION)
+
+
+def test_a_session_that_waits_for_its_first_prompt_is_suspended_and_runs_it_once_later(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    launcher = launched(manager, context, prompt=False)
+    control_routes.suspend(context, SESSION)
+    assert state_of(context) == "suspended"
+    body = codex_request(resume_claude_session_id=THREAD)
+    body.pop("initial_prompt")
+    manager.create(body)
+    assert manager.start(SESSION) is True
+    wait_for(lambda: state_of(context) in ("idle", "prompt_delivering"))
+    prompted(manager, context, FOLLOW_UP, "Begin.")
+    wait_for(lambda: len(records(context, "session.output")) == 1)
+    assert [text.endswith("Begin.") for text in all_turns(launcher)] == [True]
+    manager.stop(SESSION)
+
+
+def test_a_pause_interrupts_and_suspends_and_the_waiting_prompt_runs_once_after_the_resume(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    """What `agent_runner.billing.pause` and `agent_runner.model.fallback` do with a working session: refused while the
+    turn runs, then the interrupt, then the suspend, which comes before the prompt that waited behind the turn."""
+    launcher = launched(manager, context)
+    working(manager, context, launcher)
+    prompted(manager, context, QUEUED, "Next.")
+    with pytest.raises(StateError, match="state_conflict"):
+        control_routes.suspend(context, SESSION)
+    control_routes.interrupt(context, SESSION)
+    wait_for(lambda: state_of(context) == "idle")
+    control_routes.suspend(context, SESSION)
+    assert state_of(context) == "suspended"
+    assert "prompt_refused" not in states(context)  # the runner hands the prompt over again
+    assert len(ends(context)) == 1  # the first turn's; an interrupt ends a turn without a hook
+    assert [text for text in all_turns(launcher) if text.endswith("Next.")] == []
+    resumed(manager, context)
+    prompted(manager, context, QUEUED, "Next.")  # the same prompt ID again
+    wait_for(lambda: len(records(context, "session.output")) == 2)
+    wait_for(lambda: state_of(context) == "idle")
+    assert len([text for text in all_turns(launcher) if text.endswith("Next.")]) == 1
+    manager.stop(SESSION)
+
+
+def test_an_interrupt_without_a_pause_only_delays_the_waiting_prompt(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(delivery, "INTERRUPT_SETTLE_SECONDS", 0.05)
+    launcher = launched(manager, context)
+    working(manager, context, launcher)
+    prompted(manager, context, QUEUED, "Next.")
+    control_routes.interrupt(context, SESSION)
+    wait_for(lambda: len(records(context, "session.output")) == 2)
+    assert turns(launcher)[-1] == "Next."
+    assert manager._codex[SESSION].settle_until is None
+    manager.stop(SESSION)
+
+
+def idle_worker(manager: sessions.SessionManager, context: ControlContext) -> sessions._CodexRunning:
+    """An idle session whose worker takes nothing from its queue."""
+    enable(manager, ThreadLauncher())
+    body = codex_request()
+    body.pop("initial_prompt")
+    manager.create(body)
+    session = context.state.session(SESSION)
+    assert session is not None
+    context.state.save_session(replace(session, state="idle"))
+    worker = sessions._CodexRunning(manager._starts[SESSION], [], {})
+    manager._codex[SESSION] = worker
+    return worker
+
+
+def refused(manager: sessions.SessionManager) -> bool:
+    try:
+        manager.suspend_piped(SESSION)
+    except sessions.SessionError as error:
+        return error.code == "state_conflict"
+    return False
+
+
+def typed_in(
+    manager: sessions.SessionManager, context: ControlContext, worker: sessions._CodexRunning, answers: list[Any]
+) -> bool:
+    """A person types a text in the terminal of ``worker``; whether the terminal says that it was taken."""
+    session = context.state.session(SESSION)
+    assert session is not None
+    worker.terminal = worker.terminal or manager._open_terminal(session, worker)
+    return worker.terminal.submit(Typed("prompt", "Typed.", answers.append))
+
+
+class Gated(queue.Queue[tuple[str, str] | Typed | None]):
+    """A queue whose ``put`` of a typed text waits: the moment between the worker's stop check and the queueing."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.reached, self.go = threading.Event(), threading.Event()
+
+    def put(self, item: tuple[str, str] | Typed | None, block: bool = True, timeout: float | None = None) -> None:
+        if isinstance(item, Typed):
+            self.reached.set()
+            assert self.go.wait(5)
+        super().put(item, block, timeout)
+
+
+class Watched:
+    """The manager's lock; ``waits`` is set when a thread finds it held by another one."""
+
+    def __init__(self, lock: Any, waits: threading.Event) -> None:
+        self.lock, self.waits = lock, waits
+
+    def __enter__(self) -> None:
+        if not self.lock.acquire(blocking=False):
+            self.waits.set()
+            self.lock.acquire()
+
+    def __exit__(self, *_error: object) -> None:
+        self.lock.release()
+
+
+@pytest.mark.parametrize("settling", [False, True])
+def test_a_text_typed_while_a_suspend_begins_is_queued_before_it_or_refused(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch, settling: bool
+) -> None:
+    """Review 2 of #5156: the terminal passed the stop check, the suspend saw an empty queue and stopped the worker, and
+    the text was queued behind the stop mark and answered as taken. Nobody has another copy of it. The text is queued
+    here once the suspend is through or waits for the lock."""
+    worker = idle_worker(manager, context)
+    gated = worker.prompts = Gated()
+    if settling:
+        worker.settle_until = manager.monotonic() + 60
+    answers, taken, suspends = list[Any](), list[bool](), list[bool]()
+    monkeypatch.setattr(manager, "_lock", Watched(manager._lock, gated.go))
+
+    def suspend() -> None:
+        suspends.append(not refused(manager))
+        gated.go.set()
+
+    typing = threading.Thread(target=lambda: taken.append(typed_in(manager, context, worker, answers)))
+    typing.start()
+    assert gated.reached.wait(5)
+    suspending = threading.Thread(target=suspend)
+    suspending.start()
+    typing.join(5)
+    suspending.join(5)
+    assert taken == [True]
+    assert suspends == [settling]
+    assert answers == ([None] if settling else [])
+    assert state_of(context) == ("suspended" if settling else "idle")
+    assert typed_in(manager, context, worker, answers) is not settling  # and after it: refused at once
+    manager._codex.pop(SESSION, None)
+
+
+@pytest.mark.parametrize("settling", [False, True])
+def test_a_typed_text_the_worker_holds_is_run_or_refused_openly(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch, settling: bool
+) -> None:
+    """Review 2 of #5156: the worker had taken the text and waited for the tools while the session was still ``idle``,
+    so the suspend closed the terminal under it. Only a pause after an interrupt comes first, and says so."""
+    launcher = launched(manager, context)
+    worker = manager._codex[SESSION]
+    held, go = threading.Event(), threading.Event()
+    answers, told = list[Any](), list[list[Any]]()
+
+    def listed(*_running: Any) -> bool:
+        held.set()
+        return go.wait(5)
+
+    protocol = worker.protocol
+    assert protocol is not None
+    teardown = protocol.teardown
+
+    def torn_down() -> None:
+        told.append(list(answers))  # what the terminal heard before its connections close
+        go.set()
+        teardown()
+
+    monkeypatch.setattr(protocol, "teardown", torn_down)
+    monkeypatch.setattr(manager, "_orchestrator_listed", listed)
+    assert typed_in(manager, context, worker, answers)
+    assert held.wait(5)
+    assert worker.prompts.empty()
+    if settling:
+        worker.settle_until = manager.monotonic() + 60
+    assert refused(manager) is not settling
+    if settling:
+        assert (state_of(context), answers) == ("suspended", [None])
+        assert told[0] == [None]
+        assert "Typed." not in all_turns(launcher)
+        return
+    assert (state_of(context), answers) == ("idle", [])
+    go.set()
+    wait_for(lambda: len(records(context, "session.output")) == 2)
+    assert turns(launcher)[-1] == "Typed."
+    assert [set(answer) for answer in answers] == [{"turn"}]
+    wait_for(lambda: state_of(context) == "idle" and not worker.typed)
+    assert not refused(manager)
+    assert state_of(context) == "suspended"
+
+
+def test_a_suspend_is_refused_while_something_waits_for_the_worker(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    worker = idle_worker(manager, context)
+    worker.queued.add(QUEUED)
+    assert refused(manager)
+    worker.queued.clear()
+    assert typed_in(manager, context, worker, [])
+    assert refused(manager)
+    waiting = worker.prompts.get_nowait()
+    assert isinstance(waiting, Typed)
+    assert refused(manager)  # taken, and not decided yet
+    waiting.done(None)
+    manager._deferred[SESSION] = (FOLLOW_UP, "The initial prompt.")
+    assert refused(manager)
+    manager._deferred_file_write(SESSION, manager._deferred.pop(SESSION))
+    assert refused(manager)
+    Path(manager._deferred_file(SESSION)).unlink()
+    manager._stopping.add(SESSION)
+    assert refused(manager)
+    with pytest.raises(sessions.SessionError, match="state_conflict"):
+        manager.submit_codex(SESSION, QUEUED, "Next.")  # its worker takes none any more
+    manager._stopping.discard(SESSION)
+    del manager._codex[SESSION]
+    assert refused(manager)  # a reload, or the worker ended
+    manager._codex[SESSION] = worker
+    assert not worker.stop.is_set()
+    assert not refused(manager)
+    assert state_of(context) == "suspended"
+
+
+def test_a_pause_drops_what_waits_and_refuses_only_a_continuation(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    worker = idle_worker(manager, context)
+    with context.journal.transaction() as db:
+        prompts.started(db, SESSION, 3)
+    registry = PromptRegistry(context.journal, context.state)
+    registry.register(SESSION, QUEUED, "Next.", None)
+    registry.register(SESSION, FOLLOW_UP, "Go on.", None, 3)
+    worker.queued.update((QUEUED, FOLLOW_UP))
+    answers: list[Any] = []
+    assert typed_in(manager, context, worker, answers)
+    worker.settle_until = manager.monotonic() + 60
+    manager.suspend_piped(SESSION)
+    assert answers == [None]  # no one else has a copy of it: the terminal is told
+    found = [body for body in records(context, "session.state") if body["state"] == "prompt_refused"]
+    assert [(body["prompt_id"], body["reason"]) for body in found] == [(FOLLOW_UP, "delivery_failed")]
+    with context.journal.transaction() as db:
+        assert not prompts.withdraw(db, SESSION, QUEUED)  # withdrawn already
+    assert worker.stop.is_set()
+
+
+@pytest.mark.parametrize("end", ["pause", "stop"])
+def test_everything_asked_for_in_the_terminal_is_answered_once(
+    manager: sessions.SessionManager, context: ControlContext, end: str
+) -> None:
+    """A pause after an interrupt and a stop come before what waits: a text, a shorter and a new conversation."""
+    worker = idle_worker(manager, context)
+    session = context.state.session(SESSION)
+    assert session is not None
+    terminal = manager._open_terminal(session, worker)
+    answers: list[tuple[str, Any]] = []
+
+    def asked(kind: str) -> bool:
+        return terminal.submit(Typed(kind, "", lambda answer: answers.append((kind, answer))))
+
+    assert [asked(kind) for kind in ("prompt", "compact", "renew")] == [True] * 3
+    waiting = [worker.prompts.get_nowait() for _ in range(3)]  # its worker has just taken them
+    if end == "pause":
+        worker.settle_until = manager.monotonic() + 60
+        manager.suspend_piped(SESSION)
+    else:
+        manager.stop(SESSION)
+    assert answers == [("prompt", None), ("compact", None), ("renew", None)]
+    for typed in waiting:
+        assert isinstance(typed, Typed)
+        typed.done({"turn": {}})  # too late
+    assert len(answers) == 3
+    assert not asked("compact")
+
+
+def test_the_third_program_is_never_suspended(manager: sessions.SessionManager, context: ControlContext) -> None:
+    third.enable(manager, third.FakeLauncher())
+    manager.create(third.agy_request())
+    assert manager.start(SESSION) is True
+    wait_for(lambda: state_of(context) == "idle")
+    with pytest.raises(sessions.SessionError, match="state_conflict"):
+        control_routes.suspend(context, SESSION)
+    assert state_of(context) == "idle"
+    manager.stop(SESSION)
+
+
+@pytest.mark.parametrize("program", ["second", "third"])
+@pytest.mark.parametrize("taken", [True, False])
+def test_an_interrupt_holds_the_next_prompt_only_where_a_suspend_can_follow(
+    manager: sessions.SessionManager, context: ControlContext, program: str, taken: bool
+) -> None:
+    """An interrupt the program refuses leaves what was noted before."""
+    if program == "second":
+        enable(manager, ThreadLauncher())
+    else:
+        third.enable(manager, third.FakeLauncher())
+    manager.create(codex_request() if program == "second" else third.agy_request())
+    worker = sessions._CodexRunning(manager._starts[SESSION], [], {})
+    protocol: Any = SimpleNamespace(interrupt=lambda: SimpleNamespace(failure=None if taken else "refused"))
+    worker.protocol = protocol
+    manager._codex[SESSION] = worker
+    if taken:
+        manager.interrupt_codex(SESSION)
+    else:
+        with pytest.raises(sessions.SessionError, match="state_conflict"):
+            manager.interrupt_codex(SESSION)
+    del manager._codex[SESSION]
+    assert (worker.settle_until is not None) is (taken and program == "second")
+
+
+def test_a_used_up_subscription_ends_the_turn_idle_and_the_next_turn_runs(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    launcher = launched(manager, context)
+    launcher.transports[-1].behave = {"codexErrorInfo": "usageLimitExceeded"}
+    prompted(manager, context, FOLLOW_UP, "Work.")
+    wait_for(lambda: len(ends(context)) == 2 and state_of(context) == "idle")
+    last = records(context, "session.state")[-1]
+    assert (last["state"], last["stop_error"], last["claude_session_id"]) == ("idle", "rate_limit", THREAD)
+    assert ends(context) == [{"event": event, "decision": "none"} for event in ("Stop", "StopFailure")]
+    # nothing is left that a restarted control process would run again
+    wait_for(lambda: not Path(manager._turn_file(SESSION)).exists())
+    assert manager._deferred_file_read(SESSION) is None
+    found, _ = context.journal.read(after=0, limit=1000)
+    assert PRIVATE not in json.dumps(found)
+    launcher.transports[-1].behave = None
+    prompted(manager, context, QUEUED, "Go on.")
+    wait_for(lambda: len(records(context, "session.output")) == 2)
+    wait_for(lambda: state_of(context) == "idle")
+    assert turns(launcher)[1:] == ["Work.", "Go on."]
+    assert "stop_error" not in records(context, "session.state")[-1]
+    assert ends(context)[-1]["event"] == "Stop"  # the newest end is the one the runner reads
+    manager.stop(SESSION)
+
+
+def test_a_broken_protocol_still_fails_the_session(manager: sessions.SessionManager, context: ControlContext) -> None:
+    launcher = launched(manager, context)
+    launcher.transports[-1].behave = "broken"
+    prompted(manager, context, FOLLOW_UP, "Work.")
+    wait_for(lambda: state_of(context) == "failed")
+    last = records(context, "session.state")[-1]
+    assert last["reason"] in ("agent_exited", "agent_start_failed")  # the fake program ended within its start window
+    assert "stop_error" not in last
+    assert [body["event"] for body in ends(context)] == ["Stop"]

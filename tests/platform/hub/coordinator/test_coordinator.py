@@ -2291,9 +2291,12 @@ def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting
     assert due()[(repo, NUMBER)] is False
     _set(ops, repo, mergeable_head_sha=HEAD)
 
+    def changed(*names: str) -> dict[str, Any]:
+        return {"files": [{"filename": name, "status": "modified"} for name in names]}
+
     answers = {
-        f"/repos/{REPO}/compare/develop...{HEAD}": {"files": [{"filename": "src/a.py"}, {"filename": "b.md"}]},
-        f"/repos/{REPO}/compare/{HEAD}...develop": {"files": [{"filename": "src/a.py"}, {"filename": "c.py"}]},
+        f"/repos/{REPO}/compare/develop...{HEAD}": changed("src/a.py", "b.md"),
+        f"/repos/{REPO}/compare/{HEAD}...develop": changed("src/a.py", "c.py"),
     }
     asked: list[str] = []
 
@@ -2325,8 +2328,7 @@ def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting
         [(facts, failure)] = ops.desk.rows("SELECT facts, failure FROM hub.core_pull_facts WHERE repo_id = %s", repo)
         return {"facts": facts, "failure": failure}
 
-    assert run(None) == {"facts": RUNNING, "failure": None}
-    assert asked == []
+    assert (run(None), asked) == ({"facts": RUNNING, "failure": None}, [])
     every = ops.hub.app.state.hub.config.features
     # the inputs of the merge assessment of ADR-1688 have their own suite (`test_merge_inputs_lifecycle.py`)
     switches = features.Switches(every.environment, every.on - {features.MERGE_EXECUTOR})
@@ -2663,6 +2665,9 @@ def test_the_triage_is_read_only_with_its_switch() -> None:
     assert store.triage_of(found, False) == ((), 0)
     assert store.triage_of(None, True) == ((), 0)
     assert store.triage_of({"checks": "success"}, True) == ((), 0)
+    unread = {**found, "triage": {"red": True, "rerun": [], "unread": True}}
+    assert (store.rerun_unread(unread, True), store.rerun_unread(unread, False)) == (True, False)
+    assert not any(store.rerun_unread(one, True) for one in (found, None, {"checks": "success"}))
 
 
 @pytest.mark.parametrize("triage", [False, True])

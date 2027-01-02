@@ -5,6 +5,8 @@ Entry `{"body": {...}, "sig": b64u}` (plus `"inv_sig"` exactly on `accept`). `ge
 optional member `agent` `{id, pub{kem,sig}, gen, cert}` (ADR-082: the entry also adds the user's agent and is signed
 by the agent's key); `agent_add` adds an agent `{subject, user, pub{kem,sig}, gen, cert}`. Both may carry
 `alongside: true` (ADR-432): the agent is added next to the user's other agents instead of replacing them.
+With `alongside` they may name the kind of access of the agent's certificate, `access: "full"|"session"` (ADR-4880);
+`agent_access {subject, access}` states it for an agent already in the log.
 `trust {subject}` confirms the user's membership.
 `sig = Ed25519_by(P || label || canonical(body))` with label `log\\0` (membership) or `platform-log\\0` (platform).
 Entry hash `b64u(SHA-256(canonical(entry)))` over the whole entry including signatures; `prev` of the next entry is
@@ -98,14 +100,27 @@ def _alongside(value: object) -> object:  # ADR-432: present only as `true`
     return value
 
 
+def _agent_extra(given: Mapping[str, object]) -> dict[str, Check]:
+    """The optional fields an entry adds its agent with: `alongside` (ADR-432) and `access` (ADR-4880), the kind of
+    access its certificate names; `access` never without `alongside`."""
+    extra: dict[str, Check] = {}
+    if "alongside" in given or "access" in given:
+        extra["alongside"] = _alongside
+    if "access" in given:
+        extra["access"] = _AGENT_ACCESS
+    return extra
+
+
 def _agent(value: object) -> object:  # the optional `agent` member of `genesis` and `accept` (ADR-082)
-    alongside = isinstance(value, dict) and "alongside" in value
-    agent = require_keys(value, _AGENT_KEYS | {"alongside"} if alongside else _AGENT_KEYS)
+    extra = _agent_extra(value) if isinstance(value, dict) else {}
+    agent = require_keys(value, _AGENT_KEYS | extra.keys())
     fields.uuid(agent["id"])
     _pub(agent["pub"])
     _gen(agent["gen"])
     _sig(agent["cert"])
-    return _alongside(agent["alongside"]) if alongside else agent["cert"]
+    for key, check in extra.items():
+        check(agent[key])
+    return agent
 
 
 def _one_of(*allowed: str) -> Check:
@@ -158,6 +173,7 @@ def _wgs(access: Check) -> Check:
 
 
 _WG_ACCESS = _one_of("read", "write")
+_AGENT_ACCESS = _one_of("full", "session")
 
 # Membership log: common fields, then the fields of each type (contracts/common.json log_body_*).
 _LOG_COMMON: dict[str, Check] = {
@@ -201,6 +217,8 @@ _LOG_TYPES: dict[str, dict[str, Check]] = {
     "support_revoke": {"wg": fields.uuid},
     # the user's explicit confirmation of its membership (ADR-082 section 9.1 as amended)
     "trust": {"subject": fields.uuid},
+    # the kind of access the user gives an agent that is already in the log (ADR-4880)
+    "agent_access": {"subject": fields.uuid, "access": _AGENT_ACCESS},
 }
 _INVITE_COMMON: dict[str, Check] = {"invite_id": _invite_id, "pk_inv": _key, "kind": _one_of("user", "device")}
 _INVITE_USER: dict[str, Check] = {
@@ -264,8 +282,8 @@ def _type_fields(body: dict[str, object]) -> dict[str, Check]:
         own["platform_seq"] = _seq
     if kind in ("genesis", "accept") and "agent" in body:
         own["agent"] = _agent
-    if kind == "agent_add" and "alongside" in body:  # ADR-432
-        own["alongside"] = _alongside
+    if kind == "agent_add":
+        own.update(_agent_extra(body))
     return own
 
 
@@ -283,23 +301,31 @@ def _body_type(
     return body
 
 
-def _check_fields(body: dict[str, object], checks: Mapping[str, Check]) -> dict[str, object]:
-    fields.header_dict(body, frozenset(checks))
+def _check_fields(body: dict[str, object], checks: Mapping[str, Check]) -> bytes:
+    """The canonical JSON of `body` once its key set and every field passed."""
+    text = canonical(require_keys(body, frozenset(checks)))
     for key, check in checks.items():
         check(body[key])
-    return body
+    return text
 
 
 def check_log_entry(entry: object) -> dict[str, object]:
     """The body of a well-formed membership-log entry (format only; the rules are in `verify`)."""
     body = _body_type(entry, lambda kind: _ACCEPT_ENTRY_KEYS if kind == "accept" else _ENTRY_KEYS, _LOG_TYPES)
-    return _check_fields(body, {**_LOG_COMMON, **_type_fields(body)})
+    _check_fields(body, {**_LOG_COMMON, **_type_fields(body)})
+    return body
 
 
 def check_platform_entry(entry: object) -> dict[str, object]:
     """The body of a well-formed platform-log entry (format only; the rules are in `platform`)."""
+    return platform_body(entry)[0]
+
+
+def platform_body(entry: object) -> tuple[dict[str, object], bytes]:
+    """`check_platform_entry` and the canonical JSON of the body, which the check made: the signed text and the entry's
+    own canonical JSON hold it, so a batch encodes each body once and not three times (ADR-1191)."""
     body = _body_type(entry, lambda _kind: _ENTRY_KEYS, _PLATFORM_TYPES)
-    return _check_fields(body, {**_PLATFORM_COMMON, **_PLATFORM_TYPES[cast(str, body["type"])]})
+    return body, _check_fields(body, {**_PLATFORM_COMMON, **_PLATFORM_TYPES[cast(str, body["type"])]})
 
 
 def log_text(body: Mapping[str, object]) -> bytes:
@@ -309,12 +335,28 @@ def log_text(body: Mapping[str, object]) -> bytes:
 
 def platform_text(body: Mapping[str, object]) -> bytes:
     """`P || "platform-log\\0" || canonical(body)`: signed by the platform root."""
-    return P + LABEL_PLATFORM_LOG + canonical(dict(body))
+    return signed_platform_text(canonical(dict(body)))
+
+
+def signed_platform_text(body_text: bytes) -> bytes:
+    """`platform_text` of the body whose canonical JSON is `body_text`."""
+    return P + LABEL_PLATFORM_LOG + body_text
+
+
+def platform_entry_text(body_text: bytes, signature: str) -> bytes:
+    """The canonical JSON of a platform-log entry, from that of its body and its signature, which is b64u text and so
+    holds nothing JSON escapes."""
+    return b'{"body":' + body_text + b',"sig":"' + signature.encode("ascii") + b'"}'
 
 
 def entry_hash(entry: Mapping[str, object]) -> str:
     """`b64u(SHA-256(canonical(entry)))` over the whole entry including its signatures."""
-    return b64u_encode(hashlib.sha256(canonical(dict(entry))).digest())
+    return text_hash(canonical(dict(entry)))
+
+
+def text_hash(text: bytes) -> str:
+    """`entry_hash` of the entry whose canonical JSON is `text`."""
+    return b64u_encode(hashlib.sha256(text).digest())
 
 
 def sign_log_entry(

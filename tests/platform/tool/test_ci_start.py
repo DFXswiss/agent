@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.cistart import store
 from agent_platform import cistart, cli, lookup
 from agent_platform.errors import NEXT_FOR_REASON
 from agent_runner.crypto.ids import uuid7
@@ -154,6 +155,23 @@ def test_every_refusal_of_the_hub_names_its_reason_and_what_to_do(
     assert found["next"] == NEXT_FOR_REASON[("hub_refused", f"ci_start_{shown.removeprefix('ci_start_')}")]
 
 
+@pytest.mark.parametrize(("status", "code"), [(409, "conflict"), (403, "forbidden")], ids=["conflict", "forbidden"])
+def test_a_refusal_with_a_reason_the_tool_does_not_know_prints_nothing_of_it(
+    tool: Tool, hub: HubFake, wg: str, *, status: int, code: str
+) -> None:
+    """Only a reason of the closed lists is shown; another one keeps its code and status and shows no detail."""
+    detail = {"reason": "invented_reason", "wg_id": "invented_wg", "more": "invented_more"}
+    serve(hub, "POST", f"/v1/workgroups/{wg}/ci-starts", status, {"error": code, "detail": detail})
+    found = tool.run("pr", "ci-start", PULL, *NAMED, "--wg", wg)[1]
+    assert (found["ok"], found["error"], found["hub_error"], found["status"]) == (False, "hub_refused", code, status)
+    assert "invented" not in json.dumps(found)
+
+
+def test_the_reasons_of_a_refusal_are_those_of_the_hub() -> None:
+    """The tool carries a copy; a reason added at the hub alone would be lost without a word."""
+    assert cistart.REASONS == store.HUB_REASONS
+
+
 def test_the_contract_names_every_reason_of_a_refusal() -> None:
     """Red on `9fa28bff`: the hub answered four reasons the closed list of `contracts/common.json` did not have."""
     common = json.loads((ROOT / "contracts" / "common.json").read_text(encoding="utf-8"))
@@ -169,7 +187,7 @@ STEPS = {
     "ci_start_no_task": ("takes it over", "--rerun --check <check> --wg <wg_id>"),
     "ci_start_other_workgroup": ("--wg", "wg list --org <org_id>"),
     "ci_start_not_open": ("Reopen it",),
-    "ci_start_not_the_head": ("pr show <pull>", "again in a few minutes"),
+    "ci_start_not_the_head": ("pr show <pull>", "again in a few minutes", "half an hour", "review.verdict"),
     "ci_start_review1_missing": ("review.verdict", "--past-review"),
     "ci_start_unknown_check": ("--check", "kind light", "heavy runs"),
     "ci_start_duplicate": ("pr ci-starts <pull> --wg <wg_id>", "Where this answer has a `wg_id`", "run again"),

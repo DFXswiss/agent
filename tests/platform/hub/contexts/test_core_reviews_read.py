@@ -15,7 +15,7 @@ from agent_hub import features
 from agent_hub.crypto.encoding import format_time
 from agent_hub.features import Switches
 from agent_hub.pulls import device_reviews, store
-from tests.platform.hub.automerge.support import merge_rule
+from tests.platform.hub.automerge.support import adopted, merge_rule, pull_release, task_release
 from tests.platform.hub.contexts.support import NOT_CONTRACT, error
 from tests.platform.hub.contexts.test_core_pull_task import (
     SHA,
@@ -216,6 +216,39 @@ def test_a_device_asks_whether_review_2_follows_the_merge_of_the_pull_request(op
     state.hub = replace(
         state.hub, config=replace(state.hub.config, features=Switches(state.hub.config.features.environment, on))
     )
+    assert follows() is False
+
+
+@pytest.mark.parametrize("level", ["pull", "task"])
+def test_a_device_is_told_that_an_admin_released_the_pull_request(ops: Ops, core_org: CoreOrg, level: str) -> None:
+    """The answer the approval gate `agent/approval` and the merge pre-check of a device follow (ADR-1153, amendment of
+    2026-12-30): a release of the pull request or of its task, without any rule of the repository; taken back it is
+    gone, and never for a base that takes no release."""
+    client = ops.fleet.client(ops.device)
+    repo_id = repo(ops, REPO.lower())
+    pull_row(ops, repo_id, NUMBER, "01a2a474 - Records decide")
+    core_org(ops.scene.org)
+    admin = str(ops.scene.admin.id)
+    task = Seed(ops.hub.pool, ops.scene.org, ops.hub.clock()).task(ops.desk.wg, admin)
+    adopted(ops.desk, repo_id, task, NUMBER)
+
+    def follows(query: str = "") -> Any:
+        return error(client.get(f"{path()}&follows=1{query}"))[1]["review2_follows"]
+
+    def release(*, released: bool) -> None:
+        if level == "pull":
+            pull_release(ops.desk, repo_id, NUMBER, admin, released=released)
+        else:
+            task_release(ops.desk, task, admin, released=released)
+
+    assert follows() is False
+    release(released=True)
+    assert follows() is True
+    assert [follows(f"&base={base}") for base in ("develop", "main")] == [True, False]
+    ops.desk.execute("UPDATE hub.core_pull SET base = 'staging' WHERE repo_id = %s", repo_id)
+    assert follows() is False
+    ops.desk.execute("UPDATE hub.core_pull SET base = 'develop' WHERE repo_id = %s", repo_id)
+    release(released=False)
     assert follows() is False
 
 

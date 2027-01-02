@@ -79,6 +79,24 @@ def test_work_the_hub_ties_to_no_pull_request_holds_no_review_1() -> None:
     assert (here.order, here.wait_reason) == (None, "review_running")
 
 
+def test_a_refused_review_is_named_so_unless_a_review_runs() -> None:
+    """ADR-4700 point 4. Red on the old state: an operation of the task made it a review that runs."""
+    review = delivered(step(led(), State()))
+    refused = {"helpers_read": True, "review_refused": NOW}
+    waits = step(led(**refused), review, MINUTE)
+    assert (waits.wait_reason, waits.wait_until) == ("review_refused", NOW + machine.REVIEW_IDLE)
+    assert State.of(waits.json(NOW)) == waits
+    again = step(led(**refused), waits, machine.REVIEW_IDLE + MINUTE)
+    assert (order_of(again).kind, order_of(again).rested, again.tries, again.wait_reason) == ("review_1", 1, 1, None)
+    # an operation of the task still keeps the run open, for `REVIEW_WAIT`, but is no review
+    operates = step(led(**refused, operating=True), review, MINUTE)
+    assert (operates.wait_reason, operates.wait_until) == ("review_refused", NOW + machine.REVIEW_WAIT)
+    assert order_of(step(led(**refused, operating=True), operates, machine.REVIEW_WAIT)).id == order_of(review).id
+    for work in ({"helper_busy_since": NOW}, {"helper_busy_since": NOW, "operating": True}, {"helpers_read": False}):
+        assert step(led(**{**refused, **work}), review, MINUTE).wait_reason == "review_running"
+    assert step(led(**{**refused, "review_refused": NOW - MINUTE}), review, MINUTE).wait_reason == "review_running"
+
+
 def test_only_a_job_that_writes_the_head_waits_for_the_turn_on_it() -> None:
     """`Order.parked`: two would write one branch; a review reads."""
     review = step(led(), State())
@@ -151,6 +169,15 @@ def test_a_light_run_only_its_time_limit_ended_waits_for_its_second_start() -> N
     assert State.of(waiting.json(NOW)) == waiting
     assert step(red, waiting, machine.RERUN_WAIT).wait_reason == "rerun_pending"
     assert order_of(step(red, waiting, machine.RERUN_WAIT + MINUTE)).kind == "fix_checks"
+    # one of them passed meanwhile: the same wait with its first begin. Red on the old state: `fix_checks` at once
+    fewer = step(replace(red, timed_out=(42,)), waiting, 5 * MINUTE)
+    assert (fewer.wait_reason, fewer.order, fewer.limited, fewer.limited_since) == (
+        "rerun_pending",
+        None,
+        (41, 42),
+        NOW,
+    )
+    assert order_of(step(replace(red, timed_out=(42,)), fewer, machine.RERUN_WAIT + MINUTE)).kind == "fix_checks"
     # the second start ended red again, with other runs: a red head
     assert order_of(step(replace(red, timed_out=(43,)), waiting, MINUTE)).kind == "fix_checks"
     assert order_of(step(replace(red, timed_out=()), waiting, MINUTE)).kind == "fix_checks"
@@ -163,6 +190,27 @@ def test_a_light_run_only_its_time_limit_ended_waits_for_its_second_start() -> N
     assert order_of(step(replace(rerunnable, timed_out=()), started, MINUTE)).kind == "fix_checks"
     # before a clean Review 1 the hub starts no light run, so there is nothing to wait for
     assert order_of(step(replace(red, review1=None), State())).kind == "fix_checks"
+
+
+def test_a_light_run_lost_after_the_second_start_left_it_out_is_waited_for_once_more() -> None:
+    """Red before: other lost runs than those of the first wait gave the job `fix_checks` at once, beside the further
+    start of the hub (`prflow.plan._restarted`)."""
+    red = led(review1=clean(1), ci="failure", timed_out=(41,), first_loss=True)
+    waiting = step(red, State())
+    later = replace(red, timed_out=(43,))
+    after = 2 * machine.RERUN_WAIT
+    again = step(later, waiting, after)
+    assert (again.wait_reason, again.order, again.limited, again.limited_since) == (
+        "rerun_pending",
+        None,
+        (43,),
+        NOW + after,
+    )
+    assert step(later, again, after + machine.RERUN_WAIT).wait_reason == "rerun_pending"
+    assert order_of(step(later, again, after + machine.RERUN_WAIT + MINUTE)).kind == "fix_checks"
+    # a workflow that was started again already, and the same runs as before, begin no further wait
+    assert order_of(step(replace(later, first_loss=False), waiting, MINUTE)).kind == "fix_checks"
+    assert order_of(step(red, waiting, after)).kind == "fix_checks"
 
 
 HELD: dict[str, object] = {"wait": (machine.CHECKS_HELD, None, ()), "rows_open": True}

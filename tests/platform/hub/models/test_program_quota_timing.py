@@ -1,5 +1,5 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 section 6): the statements this change adds for the readings of the second
-agent program's own subscription login answer within 100 ms each at a volume like production's - the write of a
+agent program's own subscription login answer within the maximum each at a volume like production's - the write of a
 reading (`agent_hub.subscriptions.store.UPSERT_FAMILY_READING`, through the device's outbox `POST /v1/device/outbox`
 with a `quota` item that names the family), its read (`FAMILY_READING`, `store.family_reading`) and the second
 program's own step that now reads it (`access.own_step`), a whole decision of a pinned session, and the push of a
@@ -13,23 +13,26 @@ certificate check is replaced.
 
 The volume is the one of `test_program_limits_timing.py` (`_estate`: many sessions of many owners, a long log of
 decisions and limits, many stored records of other owners) plus a reading kept for every stored subscription login of
-another owner (`hub.subscription_quota`). It is an estimate of production's: no production row was read.
+another owner (`hub.subscription_quota`) and `BLOCKS` blocks of the writer's own key of the family, each ended by a
+write that kept the login, and as many that a reading ended, all since the login was written: a reading that ends the
+one open block goes through all of them for a confirmed one (`limits._CONFIRMED`). It is an estimate of production's:
+no production row was read.
 
-Before and after (CONTRIBUTING.md, "Every page within 100 ms": "measured the same way"), per test:
+Before and after (CONTRIBUTING.md, the rule of the maximum response times: "measured the same way"), per test:
 
-- `test_the_second_programs_quota_statements_answer_within_100_ms_at_production_volume` found none of its calls on its
-  base - the write and the read were new, and that base's own step read no reading - so it has no base figure
+- `test_the_second_programs_quota_statements_answer_within_the_maximum_at_production_volume` found none of its calls on
+  its base - the write and the read were new, and that base's own step read no reading - so it has no base figure
   (`AFTER_ONLY`); the base's figure of `access.own_step` and of the decision of a pinned session is the one
   `test_program_limits_timing.py` measures there with `AGENT_HUB_E87_BEFORE=1`.
-- `test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_within_100_ms` (#1979) runs the forms of a
-  user's reading on today's base as well, with `AGENT_HUB_E87_BEFORE=1` (`BEFORE`); the forms of an organization that
+- `test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_within_the_maximum` (#1979) runs the forms of
+  a user's reading on today's base as well, with `AGENT_HUB_E87_BEFORE=1` (`BEFORE`); the forms of an organization that
   holds the family's record exist only on the head and run only after.
 
 CI never sets the variable."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -45,13 +48,15 @@ from agent_hub.usage import binding
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import _decide
+from tests.platform.hub.models.test_access import _decide, _settings
 from tests.platform.hub.models.test_program_limits import FAMILY, _now, _pinned, _record
 from tests.platform.hub.models.test_program_limits_timing import (
     AFTER_ONLY,
     BEFORE,
     BOUND,
     SEEDED,
+    _block,
+    _blocks,
     _estate,
     _slowest,
     _slowest_prepared,
@@ -67,6 +72,20 @@ FROM hub.credential c WHERE c.kind IN ('claude_subscription', 'openai_subscripti
 ON CONFLICT (credential_id) DO NOTHING
 """
 """A reading of every stored subscription login of another owner (`_estate` stored 100 000 records of other owners)."""
+
+
+BLOCKS = 5_000
+_BLOCKS = """
+INSERT INTO hub.access_limit (id, access_key, kind, identity, at, ended_at, ended_by, org_id, session_id, device_id,
+  created_at)
+SELECT gen_random_uuid(), %(key)s, 'blocked', (SELECT r.id::text FROM hub.credential r
+  WHERE r.owner_id = %(writer)s::uuid AND r.kind = 'openai_subscription' AND r.is_primary), t.at,
+  t.at + interval '5 seconds', c.cause, s.org_id, s.id, s.device_id, t.at
+FROM hub.session s, generate_series(1, %(blocks)s) i CROSS JOIN (VALUES (NULL, 1), ('reading', 2)) c(cause, day)
+CROSS JOIN LATERAL (SELECT %(now)s - make_interval(days => c.day, secs => 10 * i) AS at) t
+WHERE s.id = %(session)s
+"""
+"""The ended blocks of the writer's own key of the family (module docstring), each of the record marked now."""
 
 
 @pytest.fixture(autouse=True)
@@ -105,6 +124,14 @@ def pinned_estate(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDa
         values = {"now": _now(keys), "device": keys.device.id, "writer": UUID(keys.bill.scene.writer.id)}
         with keys.hub.pool.connection() as connection, connection.transaction():
             connection.execute(_READINGS, values)
+            key = limits.own_key(keys.bill.scene.writer.id, FAMILY)
+            connection.execute(_BLOCKS, {**values, "key": key, "blocks": BLOCKS, "session": codex})
+            # the login is older than all of these blocks
+            connection.execute(
+                "UPDATE hub.credential SET updated_at = %s WHERE owner_id = %s",
+                (_now(keys) - timedelta(days=3), keys.bill.scene.writer.id),
+            )
+        owner.execute("ANALYZE hub.access_limit")
         owner.execute("ANALYZE hub.subscription_quota")
     quiet(migrated_db, *SEEDED, "hub.subscription_quota")  # the seed's checkpoints and autovacuum before the first call
     return codex
@@ -113,7 +140,7 @@ def pinned_estate(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDa
 @AFTER_ONLY
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_second_programs_quota_statements_answer_within_100_ms_at_production_volume(
+def test_the_second_programs_quota_statements_answer_within_the_maximum_at_production_volume(
     keys: Keys, pinned_estate: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     codex = pinned_estate
@@ -141,9 +168,20 @@ def test_the_second_programs_quota_statements_answer_within_100_ms_at_production
     as_central(keys, monkeypatch, meter.low)
 
     def announced() -> None:
-        announce(keys, meter.low)  # the executor's runner announces the measurement (outside the measure)
+        # the executor is online before every timed call, as one that sends heartbeats is (all the calls together take
+        # longer than the hub's online window), and its runner announces the measurement; both outside the measure
+        meter.desk.online(meter.low)
+        announce(keys, meter.low)
 
     figures["POST /v1/device/outbox (quota with family)"] = _slowest_prepared(announced, push)
+    own = limits.own_key(writer, FAMILY)
+
+    def blocked() -> None:
+        announced()
+        _block(keys, own, codex, _now(keys) - timedelta(minutes=2))  # the push before ended the one before
+
+    figures["POST /v1/device/outbox (quota with family, ends a block)"] = _slowest_prepared(blocked, push)
+    assert _blocks(keys, own) == 0
     with keys.hub.pool.connection() as connection:
         # timed from the first call on, its result checked after
         readings: list[Any] = []
@@ -193,9 +231,30 @@ def _org_holds_the_record(keys: Keys) -> None:
     from tests.platform.hub.models.test_org_program_records import _further  # noqa: PLC0415
     from tests.platform.hub.models.test_review_child_org import _pinned_main  # noqa: PLC0415
 
-    _pinned_main(keys, crossing=True)  # the writer has a login of the family as well
+    _session, record = _pinned_main(keys, crossing=True)  # the writer has a login of the family as well
+    # its reading is from before every timed report: the hub keeps the newest one and ignores a report older than it
+    keys.execute(
+        "UPDATE hub.subscription_quota SET fetched_at = %s WHERE credential_id = %s",
+        _now(keys) - timedelta(minutes=5),
+        record,
+    )
     _further(keys)  # a second one, whose readings name it by its ID
+    _settings(keys)  # no crossing any more: the record's reading would outrank the writer's own login without one
     keys.online(keys.device)
+
+
+def _kept(keys: Keys, owner_id: str, record: str | None) -> tuple[list[tuple[str, float]], bool]:
+    """The stored reading of the owner's login of the family, `record` or without one the primary one: the use of each
+    window, and whether the login is unreadable."""
+    [(windows, unreadable)] = keys.rows(
+        "SELECT q.windows, q.unreadable FROM hub.credential c JOIN hub.subscription_quota q ON q.credential_id = c.id"
+        " WHERE c.owner_id = %s AND c.kind = 'openai_subscription'"
+        " AND (c.id = %s::uuid OR (%s::uuid IS NULL AND c.is_primary))",
+        owner_id,
+        record,
+        record,
+    )
+    return [(entry["window"], entry["used_percent"]) for entry in windows or ()], unreadable
 
 
 @pytest.fixture
@@ -216,7 +275,7 @@ def readers(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 @pytest.mark.usefixtures("readers")
-def test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_within_100_ms(
+def test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_within_the_maximum(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`POST /v1/device/outbox` with a `quota` item that names the family (an open call, ADR-1191 section 5, V2), every
@@ -224,7 +283,8 @@ def test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_withi
     organization that holds the family's subscription record, each with windows and with `unavailable`. Run on the
     base branch with `AGENT_HUB_E87_BEFORE=1` for the user's figures before and after (`BEFORE`; the base has no
     record of an organization of the family, so its forms run only after). Both polling devices are central executors
-    that take the measurement (`as_central`), each push announced again outside the measure."""
+    that take the measurement (`as_central`), each push announced again outside the measure. After each series the
+    stored reading is the one its pushes reported (`_kept`): a report the hub ignores is less work than one it keeps."""
     meter = keys.bill.meter
     counter = iter(range(1, 10_000))
     as_central(keys, monkeypatch, meter.low, *(() if BEFORE else (keys.device,)))
@@ -251,31 +311,28 @@ def test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_withi
         meter.desk.online(keys.device)
         announce(keys, keys.device)
 
-    figures = {
-        "POST /v1/device/outbox (quota with family, a user, windows)": _slowest_prepared(
-            low, lambda: push(writer, meter.low)
-        ),
-        "POST /v1/device/outbox (quota with family, a user, unavailable)": _slowest_prepared(
-            low, lambda: push(writer, meter.low, unavailable=True)
-        ),
-    }
+    figures: dict[str, list[float]] = {}
+
+    def series(
+        name: str, prepare: Callable[[], None], owner_id: str, device: Any, *, record: str | None = None
+    ) -> None:
+        figures[f"POST /v1/device/outbox ({name}, windows)"] = _slowest_prepared(
+            prepare, lambda: push(owner_id, device, record=record)
+        )
+        assert _kept(keys, owner_id, record) == ([("five_hour", 40)], False), name
+        figures[f"POST /v1/device/outbox ({name}, unavailable)"] = _slowest_prepared(
+            prepare, lambda: push(owner_id, device, unavailable=True, record=record)
+        )
+        assert _kept(keys, owner_id, record) == ([], True), name
+
+    series("quota with family, a user", low, writer, meter.low)
     if not BEFORE:
         org = keys.org
-        figures["POST /v1/device/outbox (quota with family, an organization, windows)"] = _slowest_prepared(
-            org_device, lambda: push(org, keys.device)
-        )
-        figures["POST /v1/device/outbox (quota with family, an organization, unavailable)"] = _slowest_prepared(
-            org_device, lambda: push(org, keys.device, unavailable=True)
-        )
+        series("quota with family, an organization", org_device, org, keys.device)
         [(further,)] = keys.rows(
             "SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = 'openai_subscription'"
             " AND NOT is_primary",
             org,
         )
-        figures["POST /v1/device/outbox (quota with family and record, windows)"] = _slowest_prepared(
-            org_device, lambda: push(org, keys.device, record=further)
-        )
-        figures["POST /v1/device/outbox (quota with family and record, unavailable)"] = _slowest_prepared(
-            org_device, lambda: push(org, keys.device, unavailable=True, record=further)
-        )
+        series("quota with family and record", org_device, org, keys.device, record=further)
     _report(figures)

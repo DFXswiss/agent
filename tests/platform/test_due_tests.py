@@ -68,6 +68,7 @@ def repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Repository:
     monkeypatch.setattr(tempfile, "tempdir", None)
     made = Repository(tmp_path / "repository", tmp_path)
     made.write("tests/test_a.py", TESTS)
+    made.write("scripts/leave_out.py", (ROOT / "scripts" / "leave_out.py").read_text(encoding="utf-8"))
     made.write("pytest.ini", "[pytest]\nmarkers =\n    timing: a time bound\n")
     made.definition["kinds"][0]["commands"] = [PYTEST % ("not timing", "results"), PYTEST % ("timing", "timing")]
     made.definition["kinds"][1]["commands"] = ["VITEST_RESULTS={out}/results.json npx vitest run {paths}"]
@@ -117,6 +118,42 @@ def test_a_red_run_is_entered_red_and_the_others_still_run(
     assert call(repository, "run", ONE, GROUP) == 1
     assert {name: run.result for name, run in rows(repository).items()} == {ONE: "fail", GROUP: "pass"}
     assert len(capfd.readouterr().out.splitlines()) == 2
+
+
+@pytest.mark.parametrize("workers", ["", "-n 2 "])
+@pytest.mark.parametrize(
+    ("red", "result"),
+    [
+        ("group", {ONE: "pass", GROUP: "fail"}),
+        ("generated", {ONE: "fail", GROUP: "pass"}),
+        ("longer", {ONE: "fail", GROUP: "pass"}),
+        ("case", {ONE: "pass", GROUP: "fail"}),
+        ("sibling", {ONE: "fail", GROUP: "pass"}),
+        ("sibling class", {ONE: "fail", GROUP: "pass"}),
+    ],
+)
+def test_each_test_of_a_shared_file_runs_in_one_run(
+    repository: Repository, workers: str, red: str, result: dict[str, str]
+) -> None:
+    """`GROUP` names a class and a test of the file and `ONE` has the rest: also a test that only a call makes, which no
+    list of the source knows, a class whose name begins like the other run's, and a test or class whose name holds `::`
+    and so reads like a child of the other run's."""
+    repository.definition["runs"][1]["paths"].append("tests/test_a.py::test_named")
+    commands = repository.definition["kinds"][0]["commands"]
+    repository.definition["kinds"][0]["commands"] = [
+        command.replace("-m pytest ", f"-m pytest {workers}") for command in commands
+    ]
+    repository.save()
+    source = TESTS.replace("test_two(self): ...", f"test_two(self): assert {red != 'group'}")
+    source += f"class TestGroupOfOthers:\n    def test_three(self): assert {red != 'longer'}\n"
+    source += f"def made():\n    assert {red != 'generated'}\nglobals()['test_generated'] = made\n"
+    source += f"@pytest.mark.parametrize('value', ['a::b'])\ndef test_named(value): assert {red != 'case'}\n"
+    source += f"def beside():\n    assert {red != 'sibling'}\nglobals()['test_named::extra'] = beside\n"
+    source += f"def inside(self):\n    assert {red != 'sibling class'}\n"
+    source += "globals()['TestGroup::extra'] = type('Extra', (), {'test_inside': inside})\n"
+    repository.write("tests/test_a.py", source)
+    assert call(repository, "run", ONE, GROUP) == 1
+    assert {name: run.result for name, run in rows(repository).items()} == result
 
 
 @pytest.mark.parametrize(("value", "code", "result"), [("0", 0, "pass"), ("1", 1, "fail")])
@@ -440,8 +477,8 @@ def test_an_ignored_run_holds_no_change_back(repository: Repository, capfd: pyte
 
 
 TASK = "01a2b852-4481-792b-b74a-ad21e12f5c24"
-UNNAMED = "without the ID of the task that repairs it or an overrun of 100 ms"
-OVER = "106.2 ms: SELECT 1, 'pulls'"
+UNNAMED = "without the ID of the task that repairs it or an overrun"
+OVER = "506.2 ms: SELECT 1, 'pulls'"
 FAR = "is not a time in the future, at most 3 days ahead"
 
 
@@ -589,7 +626,7 @@ def test_a_task_named_for_a_far_overrun_lets_no_newer_failure_through(
     repository.write(f"{RESULTS.removesuffix('.csv')}/README.md", "What these files are.\n")
     repository.rows[UNITS] = "2026-12-24T09:00:00Z,1.000,4,fail"
     repository.save()
-    for why in (f"106.2 ms: SELECT {'x' * 120}", TASK):  # a long line stays beside the one after it
+    for why in (f"506.2 ms: SELECT {'x' * 120}", TASK):  # a long line stays beside the one after it
         due.results.ignore(file, UNITS, far, NOW, why)
     base = repository.commit()
     assert call(repository, "check", "--base", base, now=NOW) == 0
@@ -609,7 +646,7 @@ def test_a_task_named_for_a_far_overrun_lets_no_newer_failure_through(
         ("2027-01-23T12:00:00Z", "", f"2027-01-23T12:00:00Z {FAR}"),
         ("2026-12-26T00:00:00Z", "", f"ignored until 2026-12-26T00:00:00Z {UNNAMED}"),
         ("2026-12-26T00:00:00Z", TASK, ""),
-        ("2027-01-23T12:00:00Z", "107.0 ms: COMMIT", ""),
+        ("2027-01-23T12:00:00Z", "507.0 ms: COMMIT", ""),
     ],
 )
 def test_nothing_takes_the_place_of_an_overrun_of_the_base_with_its_far_time(
@@ -1047,7 +1084,8 @@ def test_what_a_release_needs(
     del repository.rows[MERGE]
     repository.save()
     at = due.times.times.written(NOW - timedelta(hours=1))
-    text = f"endpoint,duration_ms,measured_at\nGET /a,1.0,{at}\nGET /b,0,0\n"
+    header = "endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason"
+    text = f"{header}\nGET /a,1.0,{at},,500,\nGET /b,0,0,,500,\n"
     repository.write("docs/platform/measurements/response-times.csv", text)
     monkeypatch.setattr(due.times.times, "endpoints", lambda root: ["GET /a", "GET /b"])
     assert call(repository, "list", now=NOW) == 0
@@ -1068,7 +1106,7 @@ def test_what_a_release_needs(
         PAGES: "0,0,,,soon",
     }
     repository.save()
-    repository.write("docs/platform/measurements/response-times.csv", text.replace("/b,0,0", f"/b,0,0,{until}"))
+    repository.write("docs/platform/measurements/response-times.csv", text.replace("/b,0,0,", f"/b,0,0,{until}"))
     assert call(repository, "list", now=NOW) == 0
     assert capfd.readouterr().out.splitlines() == [
         "2 of 5 heavy test runs are due, 2 ignored",

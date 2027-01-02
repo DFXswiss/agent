@@ -115,7 +115,7 @@ LOOK = 5000
 """The deliveries looked through at most. The time is at most two reconciliations (`PULLS`) and `GRACE` back, so 15
 minutes, in which about 1,600 arrive at the measured peak (`agent_hub.ghmirror.projector.PASS_LIMIT`)."""
 PUSH_BYTES = 2 * 1024 * 1024
-"""The bodies of pushes read at most, so that the request stays within its 100 ms: those of the asked branch in these
+"""The bodies of pushes read at most, so that the request stays within its maximum: those of the asked branch in these
 15 minutes, so large pushes of other branches hold nothing. The 30 pushes a whole repository gets then at 120 an hour
 (ADR-1137) may have 70 kB each."""
 NUMBERS = (
@@ -222,8 +222,8 @@ def repository(connection: Connection, org: UUID, repo: str) -> Repository:
     return found
 
 
-def _lead(connection: Connection, user: UUID, org: UUID, found: Repository, branch: str) -> Target:
-    if not rights.can(connection, user, rights.ORG_ADMIN, org_id=org):
+def _lead(connection: Connection, user: UUID | None, org: UUID, found: Repository, branch: str) -> Target:
+    if user is not None and not rights.can(connection, user, rights.ORG_ADMIN, org_id=org):
         raise HubError("forbidden", detail={"reason": "org_admin"})
     row = connection.execute(BRANCH, (found.id, branch)).fetchone()
     if row is None or row[0] is None:
@@ -326,7 +326,7 @@ def _pull(
 
 def check(
     connection: Connection,
-    user: UUID,
+    user: UUID | None,
     org: UUID,
     found: Repository,
     branch: str,
@@ -337,10 +337,15 @@ def check(
     now: datetime,
 ) -> Target:
     """The target of `action` with `workflow` on `branch` for `user` (module docstring): `Refused` with its reason, or
-    `403 forbidden` with the right that is missing (`org_admin`, `wg_write`)."""
+    `403 forbidden` with the right that is missing (`org_admin`, `wg_write`). Without a `user` the hub itself asks, for
+    a red branch (`store.request_red`): only the re-run of a light check on a branch without a pull request."""
     place = catalog.place_of(branch)
     if workflow is None or not workflow.allows(action, place):
         raise Refused("not_permitted")
+    if user is None and (action != catalog.RERUN or workflow.kind != catalog.LIGHT):
+        raise Refused("not_permitted")
     if place != catalog.PULL:
         return _lead(connection, user, org, found, branch)
+    if user is None:
+        raise Refused("not_permitted")
     return _pull(connection, user, org, found, branch, records=records, now=now)

@@ -1,8 +1,8 @@
 """U-HUB-personacts (timing, ADR-3726, ADR-3819, ADR-1191): every request of a person's acts on GitHub and every
-statement of its jobs stays within 100 ms on every single call, in the hub's process on a real PostgreSQL: the page's
-read, also of a release, the act itself, one act alone, the name of the account and the one GitHub named, the central
-executor's question and its answer, the release page with what the person may do, the release approval that carries the
-act, and the approval that rolls out a release merged on GitHub.
+statement of its jobs stays within the maximum on every single call, in the hub's process on a real PostgreSQL: the
+page's read, also of a release, the act itself, one act alone, the name of the account and the one GitHub named, the
+central executor's question and its answer, the release page with what the person may do, the release approval that
+carries the act, and the approval that rolls out a release merged on GitHub.
 
 Volume: `ROWS` pull requests of the measured repository with their mirrored rows, `ROWS` acts of the organization, a
 tenth of them on the measured pull request, each with its answered device request, `MEMBERS` members of the organization
@@ -31,7 +31,17 @@ from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer,
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.merging.support import local_client, repo_id
-from tests.platform.hub.personacts.support import ACCOUNT, GITHUB, KEPT, NUMBER, Acts, conditions_of, named, worked_out
+from tests.platform.hub.personacts.support import (
+    ACCOUNT,
+    GITHUB,
+    KEPT,
+    NUMBER,
+    Acts,
+    conditions_of,
+    named,
+    reached,
+    worked_out,
+)
 from tests.platform.hub.personacts.test_release_own import AGENT, MERGED, Release
 from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 from tests.platform.hub.quiet import quiet
@@ -169,7 +179,7 @@ def _within(measured: dict[str, list[float]]) -> None:
 
 
 @pytest.mark.timing
-def test_every_request_of_an_act_stays_below_100_ms(
+def test_every_request_of_an_act_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     acts = Acts(checkpoints)
@@ -242,7 +252,7 @@ def test_every_request_of_an_act_stays_below_100_ms(
 
 
 @pytest.mark.timing
-def test_every_request_of_an_act_outside_the_kept_repositories_stays_below_100_ms(
+def test_every_request_of_an_act_outside_the_kept_repositories_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The ask for a read, the page, the act an agent asks for - its first refusal, the person's confirmation with the
@@ -335,7 +345,7 @@ def test_every_request_of_an_act_outside_the_kept_repositories_stays_below_100_m
 
 
 @pytest.mark.timing
-def test_the_release_of_rules_documents_stays_below_100_ms(
+def test_the_release_of_rules_documents_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An admin's release (ADR-4767) beside the kept releases of every other pull request and of older heads of the
@@ -377,11 +387,15 @@ SELECT {V7}, %(org)s, %(repo)s, CASE WHEN n %% 10 = 0 THEN %(number)s ELSE %(fir
     }
     owner.execute("UPDATE hub.github_right SET role = 'write' WHERE account_id = %s", (ACCOUNT,))
     measured["POST rules-release (no admin)"] = _measure(timer, refused)
+    # an admin of the organization, whose installation reaches as many repositories as the hub reads of one
+    reached(checkpoints, *(f"dfxswiss/repo-{n:03d}" for n in range(999)), "dfxswiss/services")
+    owner.execute("UPDATE hub.org_member SET role = 'admin' WHERE principal_id = %s", (acts.writer.id,))
+    measured["POST rules-release (an admin of the organization)"] = _measure(timer, given, moved)
     _within(measured)
 
 
 @pytest.mark.timing
-def test_the_open_confirmations_of_acts_stay_below_100_ms(
+def test_the_open_confirmations_of_acts_stay_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The person's list full of acts, each as long as the contract lets it be: as the browser reads it and as one
@@ -434,7 +448,7 @@ def test_the_open_confirmations_of_acts_stay_below_100_ms(
 
 
 @pytest.mark.timing
-def test_every_statement_of_the_jobs_stays_below_100_ms(
+def test_every_statement_of_the_jobs_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     release = Release(checkpoints)
@@ -502,7 +516,7 @@ def test_every_statement_of_the_jobs_stays_below_100_ms(
 
 
 @pytest.mark.timing
-def test_the_page_of_a_release_stays_below_100_ms(
+def test_the_page_of_a_release_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The person's acts on `staging` -> `main` of DFXswiss/agent, read and asked for: beside the others these answers
@@ -535,7 +549,7 @@ def test_the_page_of_a_release_stays_below_100_ms(
 
 
 @pytest.mark.timing
-def test_every_request_of_a_release_a_person_gives_stays_below_100_ms(
+def test_every_request_of_a_release_a_person_gives_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     release = Release(checkpoints, confirmed=True)

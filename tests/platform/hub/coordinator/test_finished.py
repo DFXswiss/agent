@@ -4,12 +4,14 @@ the hub's own rows, against a real PostgreSQL. Red on the old state: the step `d
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
 
+import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
@@ -246,6 +248,31 @@ def test_a_condition_a_person_set_on_the_link_is_the_persons(ops: Ops, asked: di
     _stays(ops, task, "person_merge")
 
 
+@pytest.mark.parametrize(("setting", "asked"), [("off", {}), ("on", {"github_approvals": 1})], ids=["off", "approval"])
+def test_a_link_known_by_its_watch_row_alone_counts_for_the_hold(ops: Ops, setting: str, asked: dict[str, Any]) -> None:
+    """Review 2 of #5264: no involvement row ties the link, only its watch row and the work of its task
+    (`merging.requests.settings_of`); its `off` and its conditions are a person's all the same."""
+    task, session, repo = finished(ops)
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+        " VALUES (%s, 1, %s, %s, %s, now())",
+        *(ops.desk.wg, TAG, task, session),
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+        " VALUES (%s, 1, %s, %s, %s, %s, now())",
+        *(ops.desk.wg, TAG, setting, Jsonb(asked), ops.scene.writer.id),
+    )
+    assert _sweep(ops, _now(ops)) == 0
+    assert _state(ops, task).wait_reason == "merge_pending"
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at, repo_id, number)"
+        " VALUES (%s, 1, %s, 'clean', now(), now(), %s, %s)",
+        *(ops.desk.wg, TAG, repo, NUMBER),
+    )
+    _stays(ops, task, "person_merge")
+
+
 def test_the_quiet_time_of_a_link_brings_no_job(ops: Ops) -> None:
     """Red on the old state: after an hour the job `not_merged` asked for a new head, which starts the time again."""
     task, _session_id, repo = linked(ops, quiet_minutes=180)
@@ -431,6 +458,20 @@ def test_the_hour_begins_again_with_the_end_of_a_merge_request(ops: Ops) -> None
     assert (order.reason, order.code) == ("not_merged", "unclear")
 
 
+def test_a_merge_request_that_ended_before_the_next_pass_takes_back_the_job_as_well(ops: Ops) -> None:
+    """Review 2 of #4844. Red before: no pass saw the request run, so the job was still listed."""
+    now = store.in_ms(_now(ops))
+    task, _session_id, _repo = linked(ops)
+    _sweep(ops, now)
+    assert _sweep(ops, now + 61 * MINUTE) == 1
+    request(ops, "failed", "unclear", now + 62 * MINUTE)
+    _sweep(ops, now + 63 * MINUTE)
+    state = _state(ops, task)
+    assert (state.step, state.order, state.wait_reason) == ("done", None, "merge_pending")
+    assert state.wait_until == now + 122 * MINUTE
+    assert _jobs(ops) == []
+
+
 def test_a_merge_request_that_starts_late_takes_back_the_job_no_session_got(ops: Ops) -> None:
     """Review 2 of #4711. Red before: the job was still listed, and its session pushed a new head under the merge."""
     now = store.in_ms(_now(ops))
@@ -444,6 +485,28 @@ def test_a_merge_request_that_starts_late_takes_back_the_job_no_session_got(ops:
     assert (state.step, state.order, state.wait_reason) == ("done", None, "merge_pending")
     assert state.wait_until == now + machine.CHECKS_WAIT
     assert _jobs(ops) == []
+
+
+def test_stale_facts_move_the_time_a_merge_request_takes_back_the_job(ops: Ops) -> None:
+    """Review of #4844. Red before: the six hours ran on while the facts were stale and the job waited."""
+    now = store.in_ms(_now(ops))
+    task, _session_id, repo = linked(ops)
+    _sweep(ops, now)
+    assert _sweep(ops, now + 61 * MINUTE) == 1
+    ops.desk.execute("UPDATE hub.core_pull_facts SET built_at = %s", now - 60 * MINUTE)  # by the clock of the passes
+    _sweep(ops, now + 70 * MINUTE)
+    state = _state(ops, task)
+    assert (state.step, state.waiting, state.stale_since) == ("asked", True, now + 70 * MINUTE)
+    build(ops, repo)
+    _sweep(ops, now + 100 * MINUTE)
+    state = _state(ops, task)
+    assert state.order is not None
+    assert (state.order.hub_since, state.stale_since) == (now + 30 * MINUTE, None)
+    request(ops, "queued", None, now + 101 * MINUTE)
+    _sweep(ops, now + 101 * MINUTE)
+    state = _state(ops, task)
+    assert (state.step, state.order, state.wait_reason) == ("done", None, "merge_pending")
+    assert state.wait_until == now + 30 * MINUTE + machine.CHECKS_WAIT
 
 
 def test_stale_facts_use_up_nothing_of_the_hubs_hour(ops: Ops) -> None:
@@ -728,6 +791,66 @@ def test_a_ring_of_more_than_one_page_has_its_one_as_well(ops: Ops, size: int) -
     order = _state(ops, task).order
     assert order is not None
     assert (order.kind, order.reason) == ("ask", "merge_order_ring")
+
+
+WIDTH = 20
+"""The most numbers a text names as earlier ones (`agent_hub.automerge.holds.NUMBERS_MAX`)."""
+WIDE = list(range(NUMBER + 1, NUMBER + WIDTH + 1))
+"""The earlier ones the text of the finished pull request names in a wide ring (`wide_ring`)."""
+
+
+def wide_ring(ops: Ops, owner: psycopg.Connection[Any], repo: str, size: int) -> None:
+    """The other `size - 1` open pull requests of a ring as wide as the texts allow: each names the next
+    `WIDTH` no text named yet, as the finished one does (`WIDE`), and the last ones name the finished one.
+    So a page leaves many more unread numbers than it read. The `owner` connection writes them, since so many rows
+    take longer than a statement of the hub may."""
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by)"
+        " SELECT gen_random_uuid(), %s, %s, %s + n, 'Earlier change', 'dev-one', false, 'open', 'develop', 'earlier',"
+        " %s, now(), now(), 'draft', true, false, false, now(), 'reconcile' FROM generate_series(1, %s) n",
+        (ops.desk.org, repo, NUMBER, "e" * 40, size - 1),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT %s, %s + n, %s, %s, 'develop', jsonb_build_object('after_pulls', COALESCE((SELECT"
+        " jsonb_agg(%s + m) FROM generate_series(%s * n + 1, least(%s * (n + 1), %s)) m),"
+        " jsonb_build_array(%s::integer))), true, now(), now() FROM generate_series(1, %s) n",
+        (repo, NUMBER, ops.desk.org, "e" * 40, NUMBER, WIDTH, WIDTH, size - 1, NUMBER, size - 1),
+    )
+
+
+class Pages:
+    """The connection of a read of the ring, which keeps of every statement the length of the longest list it sent and
+    how long it took."""
+
+    def __init__(self, connection: psycopg.Connection[Any]) -> None:
+        self.connection = connection
+        self.sent: list[int] = []
+        self.took: list[float] = []
+
+    def execute(self, statement: str, params: dict[str, Any]) -> psycopg.Cursor[Any]:
+        started = time.perf_counter()
+        answer = self.connection.execute(statement, params)
+        self.took.append(time.perf_counter() - started)
+        self.sent.append(max(len(value) for value in params.values() if isinstance(value, list)))
+        return answer
+
+
+def test_the_pages_of_a_wide_ring_send_lists_as_short_as_a_page(ops: Ops, owner: psycopg.Connection[Any]) -> None:
+    """Review 2 of #4844. Red before: only the rows were bounded, and each page sent every number read or left so far.
+    Every open one is still found, and one that is not open ends no read."""
+    size = 5 * finish.RING_MAX
+    _task, _session_id, repo = finished(ops, after_pulls=WIDE)
+    wide_ring(ops, owner, repo, size + 1)
+    ops.desk.execute("UPDATE hub.core_pull SET state = 'merged' WHERE number = %s", NUMBER + size)
+    with transaction(ops.hub.pool) as connection:
+        pages = Pages(connection)
+        found = finish._named_by(cast(Any, pages), UUID(repo), NUMBER)
+        assert finish.in_ring(connection, UUID(repo), NUMBER)
+    assert sorted(found) == list(range(NUMBER, NUMBER + size))
+    assert len(pages.sent) >= 5
+    assert max(pages.sent) <= finish.RING_MAX
 
 
 def leads_newer(ops: Ops, repo: str, number: int = NUMBER + 1) -> None:

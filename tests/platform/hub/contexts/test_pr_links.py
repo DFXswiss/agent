@@ -211,8 +211,8 @@ def test_a_device_of_the_workgroup_reads_one_link(checkpoints: Checkpoints) -> N
     assert post(checkpoints, session, sealed=body) == (200, {"replayed": False})
     path = f"/v1/device/pr-links/{scene.wg}/1/{TAG}"
     single = {"task_id": task, "session_id": session, "linked_by": None, "sealed": body, "created_at": at, **OPEN}
-    for device in (None, scene.other_device):
-        assert error(checkpoints.client(device).get(path)) == (200, single)
+    for device in (None, scene.other_device):  # `opened_as`: no row says yet how the session came to the pull request
+        assert error(checkpoints.client(device).get(path)) == (200, {**single, "opened_as": None})
     assert error(checkpoints.client(scene.other_device).get(f"/v1/device/pr-links/{scene.wg}/1/{OTHER}")) == (
         404,
         {"error": "not_found"},
@@ -220,6 +220,7 @@ def test_a_device_of_the_workgroup_reads_one_link(checkpoints: Checkpoints) -> N
     assert link(checkpoints, task, tag=OTHER, sealed=sealed(task, f"user:{scene.writer.id}", tag=OTHER))[0] == 201
     person = error(checkpoints.client(scene.other_device).get(f"/v1/device/pr-links/{scene.wg}/1/{OTHER}"))
     assert (person[0], person[1]["session_id"], person[1]["linked_by"]) == (200, None, scene.writer.id)
+    assert person[1]["opened_as"] is None
     for wg in (scene.draft.default_wg, new_id()):  # a workgroup the device is not assigned to names nothing
         assert error(checkpoints.client().get(f"/v1/device/pr-links/{wg}/1/{TAG}")) == (404, {"error": "not_found"})
     for epoch, tag in (("0", TAG), ("2147483648", TAG), ("x", TAG), ("1", "short")):
@@ -444,6 +445,14 @@ def test_the_list_pages_newest_first_and_filters_by_task(checkpoints: Checkpoint
         task=first,
     )
     assert [item["tag"] for item in found] == [*sorted(same, reverse=True), tags[2], tags[0]]
+    # the cursor of the older order names a place alone, so the list of another task goes on behind it
+    for order in [{}, {"sort": "newest"}]:
+        query = {"task": first, "limit": "3", **order}
+        page = scene.reader.browser.get(links(checkpoints), params=query).json()
+        assert page["items"][-1]["tag"] == tags[2]
+        other = {"task": second, "cursor": page["next_cursor"], **order}
+        status, rest_of_other = error(scene.reader.browser.get(links(checkpoints), params=other))
+        assert (status, [item["tag"] for item in rest_of_other["items"]]) == (200, [tags[1]])
 
 
 def test_the_open_list_holds_only_the_links_the_hub_keeps_as_open(checkpoints: Checkpoints) -> None:
@@ -612,7 +621,8 @@ def test_the_hub_produces_the_shared_fixture_of_outcomes(checkpoints: Checkpoint
     # the browser's single read adds `obligation` too (ADR-1153 decision 8); the device's read does not
     facts = {"watch": None, "untold": None, "auto_merge": NO_AUTO_MERGE, "obligation": None}
     assert found == (200, {**merged, **facts, **unread(merged["created_at"])})
-    assert error(checkpoints.client().get(f"/v1/device/pr-links/{scene.wg}/1/{expected[0]['tag']}")) == (200, merged)
+    device = error(checkpoints.client().get(f"/v1/device/pr-links/{scene.wg}/1/{expected[0]['tag']}"))
+    assert device == (200, {**merged, "opened_as": None})
     row = error(scene.reader.browser.get(f"/v1/tasks/{task}"))[1]["task"]
     counts = json.loads(COUNTS.read_text())["task"]
     assert (row["pr_links"], row["pr_open"]) == (counts["pr_links"], counts["pr_open"]) == (4, 2)

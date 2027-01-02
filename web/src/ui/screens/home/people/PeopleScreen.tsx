@@ -3,12 +3,12 @@
 // shell – the way back to the start page by person (to the tasks while the start page of net free is on, ADR-1189,
 // `useSituationBack`), a search over the names (sealed, so the browser searches the
 // loaded rows; `#q=`), the order (the user first and the others by name, or the people with the most open agents
-// first; `?sort=`) and the shared windowed list (`home.people`), whose end reads the hub's next page as it
-// is scrolled. A row is the row of the start page (`PersonRow`): it opens the person's agents. While the start page of
-// net free is on its introduction leads to the other organizations with open tasks, which the start page's view by person
-// named (`PeopleElsewhere`).
+// first; `?sort=`) and the shared windowed list (`home.people`). Both orders are the browser's, so the page reads the
+// hub's pages one after the other and keeps the hub's order until the last one (`calm/orders.ts`). A row is the row of
+// the start page (`PersonRow`): it opens the person's agents. While the start page of net free is on its introduction
+// leads to the other organizations with open tasks, which the start page's view by person named (`ElsewhereLink`).
 import '../../../../core/i18n/lazy/home';
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import { loadPeople } from '../../../../core/agents/people';
 import { STEP, WINDOW } from '../../../../core/attention/view';
@@ -16,6 +16,7 @@ import type { OrgState } from '../../../../core/log/state';
 import type { Directory } from '../../../../core/tasks/directory';
 import { startNetFreeOn } from '../../../../core/work/features';
 import { FullListPage, type SortDef } from '../../../calm/FullListPage';
+import { ofWhole, useWholeList } from '../../../calm/orders';
 import { useNow } from '../../../countdown/useNow';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
@@ -24,7 +25,6 @@ import { useAppEnv } from '../../../shell/context';
 import { useDirectory, useOrgView } from '../../tasks/hooks';
 import { useSituationBack } from '../hooks';
 import { BY_PERSON, ElsewhereLink } from '../Elsewhere';
-import { useAcross } from '../Overview';
 import { PeopleError, PeopleWaiting, PersonRow, type PersonRowProps, usePeople } from './PeopleView';
 import '../../../../core/i18n/lazy/mainagent';
 
@@ -40,16 +40,9 @@ function EntryRow({ item }: RowProps<Entry>) {
 const entryKey = (entry: Entry): string => entry.person.owner_id;
 const entryName = (entry: Entry): string => entry.name;
 /** The page's order: the user first, the others by name. */
-const byPlace = (a: Entry, b: Entry): number => a.place - b.place;
+const byPlace = ofWhole((a: Entry, b: Entry): number => a.place - b.place);
 /** The people with the most open main agents first (the hub's number), equal ones in the page's order. */
-const byAgents = (a: Entry, b: Entry): number => b.person.agents - a.person.agents || byPlace(a, b);
-
-/** The way to the other organizations with open tasks (`ElsewhereLink`, with the counters of `useAcross`), where each
- *  stands with the hub's number (`open_total`) as a link to this sub-page there. */
-function PeopleElsewhere({ org }: { readonly org: string }) {
-  const across = useAcross();
-  return <ElsewhereLink org={org} across={across} of={BY_PERSON} />;
-}
+const byAgents = ofWhole((a: Entry, b: Entry): number => b.person.agents - a.person.agents || byPlace(a, b));
 
 function People(props: {
   readonly org: string;
@@ -64,20 +57,20 @@ function People(props: {
   const { people, order, nameOf } = usePeople(org, userId, directory);
   const back = useSituationBack(org);
   const netFree = useStore(startNetFreeOn, app.store);
-  const items = useMemo(
-    (): readonly Entry[] =>
-      order.map((owner, place) => ({
-        org,
-        person: people.rows[owner]!,
-        name: nameOf(owner),
-        state,
-        userId,
-        directory,
-        now,
-        place,
-      })),
-    [order, people.rows, nameOf, org, state, userId, directory, now],
-  );
+  // in the hub's order, each with its place in the page's one
+  const items = useMemo((): readonly Entry[] => {
+    const places = new Map(order.map((owner, place) => [owner, place]));
+    return people.owners.map((owner) => ({
+      org,
+      person: people.rows[owner]!,
+      name: nameOf(owner),
+      state,
+      userId,
+      directory,
+      now,
+      place: places.get(owner)!,
+    }));
+  }, [order, people.owners, people.rows, nameOf, org, state, userId, directory, now]);
   const sorts = useMemo(
     (): SortDef<Entry>[] => [
       { id: 'name', label: t('mainagent.people.sort.name'), compare: byPlace },
@@ -85,6 +78,15 @@ function People(props: {
     ],
     [t],
   );
+  const loadMore = useCallback(() => void loadPeople(app.tasks, org, true), [app, org]);
+  const paging = {
+    hasMore: people.nextAfter !== null,
+    loading: people.status === 'loading',
+    failed: people.code !== null,
+    loadMore,
+  };
+  // neither order is the hub's, also not the one the page opens with
+  useWholeList(sorts, paging, true);
   return (
     <FullListPage<Entry>
       title={t('mainagent.people.title')}
@@ -97,7 +99,7 @@ function People(props: {
       {...((netFree || people.code !== null) && {
         intro: (
           <>
-            {netFree && <PeopleElsewhere org={org} />}
+            {netFree && <ElsewhereLink org={org} of={BY_PERSON} />}
             {/* a failed first read is read again itself, also over rows an earlier visit left (`loadPeople`) */}
             {people.code !== null && <PeopleError org={org} code={people.code} />}
           </>
@@ -116,10 +118,10 @@ function People(props: {
       page={STEP}
       maxRows={WINDOW}
       // while the hub has a further page the shell states no number of entries: the loaded rows are not every person
-      hasMore={people.nextAfter !== null}
-      loading={people.status === 'loading'}
-      failed={people.code !== null}
-      onLoadMore={() => void loadPeople(app.tasks, org, true)}
+      hasMore={paging.hasMore}
+      loading={paging.loading}
+      failed={paging.failed}
+      onLoadMore={loadMore}
     />
   );
 }

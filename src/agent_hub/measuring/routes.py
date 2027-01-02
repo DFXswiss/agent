@@ -3,7 +3,7 @@
 
 | Route | Right |
 |---|---|
-| `GET /v1/orgs/{org}/measuring-runs?before&nights_before&nights_sort` | `org:member`: read of `org.measuring_runs` |
+| `GET /v1/orgs/{org}/measuring-runs?before&nights_before&nights_sort&given_from` | `org:member`: `org.measuring_runs` |
 | `POST /v1/orgs/{org}/measuring-runs` | `org:admin`: audit `measuring_run.start` per run that began |
 | `POST /v1/orgs/{org}/measuring-runs/{id}/stop` | `org:admin`: audit `measuring_run.stop` |
 | `PUT /v1/orgs/{org}/measuring-setting` | `org:admin`: audit `measuring_setting.set` |
@@ -26,6 +26,7 @@ What moved a run, or ended it, is sent as the signal `measuring.moved` after the
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated, Any, Literal, cast
@@ -42,10 +43,11 @@ from agent_hub.errors import HubError
 from agent_hub.events import views
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
-from agent_hub.measuring import orders, plan, read, settings, sources, store
-from agent_hub.measuring.rules import MAX_ROWS, MOVED
+from agent_hub.measuring import orders, plan, read, renewal, settings, sources, store
+from agent_hub.measuring.rules import MAX_ROWS, MOVED, NO_ORDER
 from agent_hub.orgs import rights
 from agent_hub.pulls.routes import ALIAS_RE, REPO_RE
+from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import hint
 from agent_hub.workgroups.routes import path_id
 
@@ -75,6 +77,7 @@ class SettingRequest(Closed):
     device_cores: Annotated[StrictInt, Field(ge=1, le=6)] = settings.Bounds.device_cores
     total_vms: Annotated[StrictInt, Field(ge=1, le=32)] = settings.Bounds.total_vms
     total_cores: Annotated[StrictInt, Field(ge=settings.LEAST_TOTAL_CORES, le=64)] = settings.Bounds.total_cores
+    renew_hours: Annotated[StrictInt, Field(ge=4, le=48)] = settings.RENEW_HOURS
 
 
 ListName = Literal["test-results", "response-times"]
@@ -151,6 +154,15 @@ def _cursor(name: str, value: str | None) -> UUID | None:
         raise HubError("request_invalid", detail={"pointers": [f"/{name}"]}) from None
 
 
+def _place(name: str, value: str | None) -> int:
+    """The place in a stored list a page begins at, its beginning without one; any other text is refused."""
+    if value is None:
+        return 0
+    if not re.fullmatch(r"[1-9][0-9]{0,5}", value):
+        raise HubError("request_invalid", detail={"pointers": [f"/{name}"]})
+    return int(value)
+
+
 @router.get("/v1/orgs/{org}/measuring-runs", auth="browser", right="org:member", read_resource="org.measuring_runs")
 async def get_runs(
     context: Context,
@@ -160,9 +172,11 @@ async def get_runs(
     before: str | None = None,
     nights_before: str | None = None,
     nights_sort: str | None = None,
+    given_from: str | None = None,
 ) -> dict[str, Any]:
     user, org_id = cast(UUID, principal.principal_id), path_id(org)
     run, night = _cursor("before", before), _cursor("nights_before", nights_before)
+    begin = _place("given_from", given_from)
     if nights_sort is not None and nights_sort not in views.SORTS:
         raise HubError("request_invalid", detail={"pointers": ["/nights_sort"]})
 
@@ -172,11 +186,14 @@ async def get_runs(
         nights, earlier = read.nights(connection, org_id, night, oldest=nights_sort == views.OLDEST)
         measured = [repo.named for repo in plan.repositories(connection, org_id)]
         setting = settings.read(connection, org_id)
+        given_up, further = renewal.shown(connection, org_id, begin)
         return {
             "runs": runs,
             "next_before": following,
             "nights": nights,
             "next_nights_before": earlier,
+            "given_up": given_up,
+            "next_given_from": further,
             "repositories": measured,
             "setting": None if setting is None else setting.described,
         }
@@ -217,12 +234,15 @@ async def stop_run(
             raise HubError("conflict") from error
         if devices is None:
             raise HubError("not_found")
+        renewal.keep(connection, org_id, now, effects=effects)
         _audit(connection, user=user, action="measuring_run.stop", org=org_id, run=run, now=now)
         told.extend(devices)
         return {"id": str(run), "stopped": True}
 
     told: list[UUID] = []
+    effects = Effects()
     answer = await _run(context, work)
+    effects.flush()
     for device in told:
         hint(device, "reconcile")
     signals.emit(MOVED, run_id=run)
@@ -244,6 +264,7 @@ async def put_setting(body: SettingRequest, context: Context, principal: Current
         if not changed:
             recorder.unchanged()
             return setting.described
+        renewal.keep(connection, org_id, now, effects=effects)  # another lead time names other rows
         append_audit(
             connection,
             AuditRow(
@@ -259,7 +280,10 @@ async def put_setting(body: SettingRequest, context: Context, principal: Current
         )
         return setting.described
 
-    return await _run(context, work)
+    effects = Effects()
+    answer = await _run(context, work)
+    effects.flush()
+    return answer
 
 
 @router.post("/v1/device/measuring-jobs/{id}/start", auth="device", right="device")
@@ -274,12 +298,12 @@ async def start_job(id: str, body: JobStart, context: Context, principal: Active
             moved.append(source["state"] == sources.WAITING)  # the first request of a VM is answered so
             return {"order": None, "sources": source}
         claimed = store.claim(connection, placement, claim, now)
-        if claimed is None:
-            moved.append(True)  # a runner that restarted lost its VM
+        if claimed is None or claimed == "lost":
+            moved.append(claimed == "lost")  # a runner that restarted lost its VM; a stale placement changed nothing
             return {"order": None}
         order = orders.order(connection, placement.job_id, first=claimed == "first")
         if order is None:
-            store.refused(connection, placement, "no_order", now)
+            store.refused(connection, placement, NO_ORDER, now)
         return {"order": order}
 
     moved: list[bool] = []

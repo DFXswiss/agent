@@ -1,6 +1,6 @@
 # ADR-4550: The checks of the CI controller show as running on the pull request
 
-Status: Accepted (2026-12-30), amended twice on 2026-12-31 and once on 2027-01-01 (the last three sections; each replaces what the text above it says otherwise).
+Status: Accepted (2026-12-30), amended twice on 2026-12-31, twice on 2027-01-01 and twice on 2027-01-02 (the last six sections; each replaces what the text above it says otherwise).
 It carries out for the repositories of the CI controller what [ADR-3794](3794-a-run-that-is-running-shows-as-running.md) decided for the runs of GitHub Actions.
 It amends [ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md) section 10: a check that starts is a new check run, no update of the queued one.
 It amends [ADR-1759](1759-one-github-app-for-dfx-agent.md) section 3 and ADR-3794 point 5: the role `coordinator` gets the operation `ci.checks`, which writes the check runs of the hub's own CI controller and nothing else.
@@ -299,12 +299,17 @@ It also left a check run that was unfinished already beside that status for as l
 2. **Without that answer the controller does nothing by itself.**
    A refusal (`403`, `409` or any other), a hub that does not answer and one from before the route decide nothing: no check run is created, no report changes its form, and the controller asks again.
    So on a repository where the App lacks the right "Checks" the hub is released before the runner.
+   Since #4953 the controller keeps the report GitHub refused in its file (`refused`) and asks the hub about it before the next check run of that name is written, its end included.
+   Before, the refused write went to GitHub again every 10 seconds for as long as the hub did not answer, which was a repetition no hub had ordered.
+   So a right that comes back shows only once the hub answers.
+   Where the repository reports statuses as well, the last report of a name that waited for that answer is kept as owed and written as a check run by the next poll after it.
+   It is tried once: refused again, it stays a status until the next report, or a missing right would cost a write with every poll.
 3. **No check run stays unfinished beside a status.**
    A check run the controller knows, or one the hub's record names, says every phase of the report and ends with the result.
 
    | What happens | Who ends the run, and when |
    |---|---|
-   | The hub answers `status` | The controller with the report of the end; a refused end is sent again at every poll |
+   | The hub answers `status` | The controller with the report of the end, again at every poll, after a `403` once the hub answered |
    | Nobody follows the commit any more | The controller at the next poll, `cancelled` |
    | A lost creation made a run after all | The controller, once the hub decides again and names it |
    | GitHub refuses every write of a check run | The controller, once GitHub takes them again |
@@ -320,3 +325,53 @@ It also left a check run that was unfinished already beside that status for as l
    The hub keeps what the newest attempt said (`hub.ci_creation`, `sent`), so the ended run of that attempt is taken up although the file does not know it, and the same result is not created a second time.
 6. **A lost creation holds up its own name and `agent/ci` alone, also where a head is over** (`cicontrol/statuses.py`; point 6 of amendment 2).
    The checks a new definition no longer names end all the same, and so do the older runs of a name on a head that is over for more than an hour.
+
+## Amendment 4 (2027-01-01, #5066)
+
+The review of #4670 found three ways in which a run could stand for another one or be made twice.
+
+1. **A lost creation is known again by what it said**, its phase included (it adds to point 1 of amendment 2).
+   - The device's side (`ghmirror/cireports.py`): with the answers to `queued` and to the granted `in_progress` both lost, the run that waited could be delivered first.
+     The hub named it for the newest attempt, and the controller then made the one that runs a second time.
+     Now the hub waits for a run that shows what that attempt sent; the earlier one is ended after it.
+   - The hub's own side (`cicontrol/checkruns.py`, `_FIND`): it took the newest run of the name that it did not know.
+     A green one the device's controller left right before the hub took over could stand for a lost red one.
+   - The controller keeps in its file what it asked the run to show (`report`), since the words of `agent/ci` between two checks say `queued` or `in_progress` by what stood before.
+2. **No check run is created without a note on the disk**, the first time as little as later.
+   Before, a first one went out all the same; with its answer lost, a restart knew of nothing and made it again without asking.
+   While the file cannot be written a check that begins shows no new check run, and a result whose run stands is written.
+3. **A late run that is the newest of its name takes the last report.**
+   Before, it was ended as `cancelled` and stood over the result.
+
+## Amendment 5 (2027-01-02, #5479)
+
+Three ways were left in which a check run was written without the hub's word, or an older result stood for a newer one.
+
+1. **The controller's file forgets no refusal to make room** (it adds to point 2 of amendment 3).
+   The file holds at most 10,000 names, and the oldest one with nothing left to do goes for a new one.
+   A name whose report GitHub refused counted as one of those, so its next report was sent again without the hub's answer.
+   - Now a name stays while its commit is followed and anything is open: a refusal, a creation without an answer, a run to end or a report that is owed.
+   - **A file full of such names takes no new one.**
+     The report of a new name is not sent as a check run and is made again later, like one that waits for the hub (`hub_awaited`, `ci.check_runs_full`).
+     With `both` its commit status goes out all the same.
+     To drop a name instead would write to GitHub unasked, and to go beyond the bound would let the file grow for as long as the hub is away.
+   - There is room again once the hub answers for one of the names, or once nobody follows its commit: then a refusal is forgotten as well, since no report waits there.
+2. **The end of a refused creation and its refusal are one write of the file.**
+   Before, they were two, and a controller that stopped between them knew of neither and sent the creation again.
+   Now a stop leaves the creation or the refusal, and the hub is asked about either.
+3. **Only the newest unknown run of a name can answer a lost creation of the hub's own controller** (`cicontrol/checkruns.py`, `_FIND`; it adds to point 1 of amendment 4).
+   Before, the lookup left out the runs that do not fit and then took the newest of the rest.
+   So an older red run of a device's controller could stand for a lost red one while a newer green one stayed the newest at GitHub.
+   Where the newest one does not fit, none is taken, and the creation is sent again once it is proven missing.
+   Its run is then the newest of the name.
+
+## Amendment 6 (2027-01-02, #5625)
+
+**A commit whose record was not read whole yet is kept apart from the names** (`check-runs.json`, `unread`; it adds to point 1 of amendment 5).
+
+- After a lost file the controller takes up the unfinished check runs the hub names, and only a name of the commit with a report of its own asked for them.
+- With a full file the first run it took up could push that name out, also one that had ended.
+  Once the run was ended nobody asked any more, and the next unfinished run stayed for good.
+- Now each followed commit is noted until its record was read whole, and every poll asks for it, whatever became of its names.
+- The note goes with the commit, so there are never more of them than followed commits.
+  The hub's answer serves both for ten seconds, so a commit with a name in the file costs no further question.

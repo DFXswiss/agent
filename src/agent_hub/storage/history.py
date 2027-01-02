@@ -4,12 +4,13 @@ The live tables keep their rows, columns, indexes and readers. What the hub dele
 database trigger into an append-only keep table before it is lost, so the rule holds for every writer: the current
 code, the previous hub code during a rollout and the `ON DELETE CASCADE` children (each child fires its own trigger).
 No API answers with a row of a keep table and nothing puts one back: a removed passkey, credential, agent or link stays
-unusable. The hub reads `hub.row_history` for four things, the first three through an index:
+unusable. The hub reads `hub.row_history` for five things, the first four through an index:
 
 - whether a credential record was removed or replaced before (`agent_hub.subscriptions.outcomes`, `.need` and
   `agent_hub.credentials.records`), and the owner of a removed one for the rows that go with it (`hub.keep_row()`);
 - the replaced decisions of the last days (`agent_hub.evaluation.replay`);
 - the use a subscription had at the time of a request reported later (`agent_hub.subscriptions.shared.own_times`);
+- when the firing period of an alert ended that another takes the place of (`agent_hub.alerts.evaluate.store`);
 - the operator's measurement and cleanup of the keep tables themselves (`agent_hub.storage.measure`, `.classes`).
 
 - `HISTORY` (pattern H, migration `20261210092540_row_history`): small and medium tables. The trigger
@@ -41,13 +42,14 @@ Trigger arguments of `hub.keep_row()` (each a comma-separated list, empty for no
    `credential` (the ID is a credential record's: its owner, also when a cascade of the record's delete removed it -
    then the owner its own history row names, which the record's BEFORE DELETE trigger wrote), `agent` (a pairing's
    agent: its user, else the session of an orchestrator pairing, live or from its kept delete row) or `invite` (an
-   invitation: its org; a platform invitation: `hub`). `hub` is only what a trigger names (a hub-wide table);
-1. the columns of the selected ID (`row_history.sel_id`; empty for `hub`), read from the old row: the old values
-   belong to the scope the row had; a row that had no owner yet takes the new row's (a confirmed pairing belongs to
-   its new user); a row without any owner is kept as `none`, which no export selects (it belongs to no org and may
+   invitation: its org; a platform invitation: `hub`). `hub` is only what a trigger names (a hub-wide table), and a
+   trigger names `none` for the rows of a table of the platform alone (`alert_state`);
+1. the columns of the selected ID (`row_history.sel_id`; empty for `hub` and `none`), read from the old row: the old
+   values belong to the scope the row had; a row that had no owner yet takes the new row's (a confirmed pairing belongs
+   to its new user); a row without any owner is kept as `none`, which no export selects (it belongs to no org and may
    carry a network address or another org's IDs: KONZEPT part D, E-66 (f));
 2. the key columns (`row_history.row_key`);
-3. the excluded columns (secrets): never written;
+3. the excluded columns (secrets, and what the hub derives from other kept rows): never written;
 4. the watched columns: an update writes a row only when one of them changed (empty: every column);
 5. the digested columns: written as `<column>_sha256`, the hex SHA-256 of the UTF-8 text, instead of the value;
 6. optional (migration `20261212095639_row_history_bumps`, task 01a2699c): the bump columns, a time the writer sets
@@ -407,6 +409,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "core_merge_rule": (Kept(ORG, ("org_id", "repo", "base")),),
         # whose pull requests the hub merges at once, overwritten or ended by an admin's change (ADR-695)
         "org_merge_owner": (Kept(ORG, ("org_id", "person_id")),),
+        "core_pull_merge_release": (Kept(ORG, ("repo_id", "number")),),
+        "task_merge_release": (Kept(ORG, ("task_id",)),),
         # the org's release branches, overwritten by an admin's change (ADR-3800)
         "org_release_branches": (Kept(ORG, ("org_id",)),),
         # who a pull request waits for, ended by a person (`agent_hub.personwaits`)
@@ -530,9 +534,24 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 changed=True,
             ),
         ),
+        # each period in which an alert rule or one of its series fired (ADR-4754), kept with its end: the old `since`
+        # is its begin, the time of the history row its end, never before the begin (migration
+        # `20270101172500_alert_period_end`), and the period that runs is the live row. The other states
+        # say less than their rule's input and are computed again. The rows are the platform's alone and name devices by
+        # their ID, so they go into no export
+        "alert_state": (
+            Kept(
+                (("none", ""),),
+                ("rule", "labels"),
+                watched=("state", "since"),
+                events="UPDATE",
+                when="OLD.state = 'firing'",
+            ),
+        ),
         # the newest result of a registered operations source (ADR-4755): every replaced one but the moving figures of a
-        # host, of which only a change of state is kept; selected by the source's own ID, which is no device's, so no
-        # organization's export carries it; the hub deletes no row
+        # host, of which only a change of state is kept, and the passed single tests of a run (`passed_tests`), which
+        # are never kept; selected by the source's own ID, which is no device's, so no organization's export carries
+        # it; the hub deletes no row
         "ops_report": (
             Kept(
                 (("device", "source_id"),),
@@ -554,8 +573,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the time the hub last looked and the claim of a pass, move alone; the short-lived download link of a check is
         # never kept
         "ci_controller": (Kept(HUB, ("id",), bumped=("heard_at", "seen_at")),),
-        "ci_head": (Kept(ORG, ("id",), bumped=("post_after",)),),
-        "ci_check": (Kept(ORG, ("id",), excluded=("url",), bumped=("url", "url_at")),),
+        "ci_head": (Kept(ORG, ("id",), bumped=("post_after", "base_sha")),),
+        # and neither is that of the merge base, whose commit stands on the head (20270101124500_ci_check_base)
+        "ci_check": (Kept(ORG, ("id",), excluded=("url", "base_url"), bumped=("url", "url_at", "base_url")),),
         # the check runs of those heads (20261230184500_hub_ci_report): a creation only sent again is no new version
         "ci_report": (Kept(ORG, ("id",), bumped=("asked_at", "failure")),),
         # the creations of a device's CI controller without an answer (20261231083000_ci_creation): every attempt and
@@ -854,6 +874,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the person's step confirmations (ADR-1750 gap G1, 20261219174500_step_confirmation): decided and used,
         # never deleted
         "step_confirmation": (Kept(_user(), ("id",)),),
+        # the agent's own proofs (ADR-4880, 20261231210000_agent_proof): signed, acted on or voided, never deleted
+        "agent_proof": (Kept(_user(), ("id",)),),
         # the orchestrators of a user (20261226100731_orchestrator_claim_and_leads): the claim, the leads and the
         # watched tasks end or change their holder, never deleted; the renewal of a claim alone keeps nothing
         "orchestrator_claim": (Kept(_user(), ("user_id",), bumped=("expires_at",)),),
@@ -905,8 +927,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "measuring_row": (Kept(ORG, ("run_id", "list", "entry")),),
         # 20261227073000_measuring_sources: a link opens a private repository for some minutes, so it is never kept
         "measuring_source": (Kept(ORG, ("job_id", "placement"), excluded=("links",)),),
-        # 20261226190000_measuring_placements: the setting is overwritten by an admin's next change
-        "measuring_setting": (Kept(ORG, ("org_id",)),),
+        # 20261226190000_measuring_placements: the setting is overwritten by an admin's next change; the rows the hub
+        # stores beside it for the pages (20261231184500_measuring_renewal) follow from tables with a history of their
+        # own, and each change would copy the whole list
+        "measuring_setting": (Kept(ORG, ("org_id",), excluded=("given_up", "given_up_at")),),
         # 20261230102058_measuring_nights: a night is opened, gets what its passes found and is closed
         "measuring_night": (Kept(ORG, ("id",)),),
         # the notes of tasks about a pull request (ADR-2925, 20261226153000_pull_note): only their delivery to the
@@ -919,7 +943,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # a person's next change, and the hub's orders, which end by their state (autofix/store.py)
         "pr_fix_setting": (Kept(ORG, ("pull_id",)),),
         "pr_fix": (Kept(ORG, ("id",), bumped=("checked_at",)),),
-        # the orders of the guard of open pull requests (ADR-1517, 20261217203000_core_pull_orders): delivered once
+        # the orders of the guard of open pull requests (ADR-1517, 20261217203000_core_pull_orders): delivered once, and
+        # before that retired at most once (20270101090000_core_pull_order_retired)
         "core_pull_order": (Kept(ORG, ("id",)),),
         # the intents of the shadow of the hub's pull request orchestration (ADR-1661, 20261218175158_pr_flow_intent):
         # the writer only inserts; a change of the owner is kept
@@ -953,12 +978,28 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         ),
         # the repositories an organization's installation reaches as GitHub last answered (ADR-1316 D-2, migration
         # 20261222193000_pr_link_pull): a new list is kept, an answer or failed ask that moves only its times is not
-        "installation_reach": (Kept(ORG, ("org_id",), bumped=("read_at", "failed_at")),),
+        "installation_reach": (Kept(ORG, ("org_id",), bumped=("read_at", "failed_at", "writes_at")),),
         "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        # whether a branch is in the repository (HOT-33, 20270101060000_core_branch_place): a push to a branch that is
+        # there moves only the times
+        "core_branch_place": (
+            Kept(
+                ORG,
+                ("repo_id", "name"),
+                bumped=("at", "pushed_at", "pushed_from", "pushed_until", "deleted_from", "deleted_until", "judged_at"),
+            ),
+        ),
         # the red branches (ADR-4679, 20261231070500_core_branch_red): the judge writes only what changed
         "core_branch_head": (Kept(ORG, ("branch_id", "head_sha")),),
         "core_branch_red": (Kept(ORG, ("id",)),),
         "core_branch_red_cause": (Kept(ORG, ("id",)),),
+        # the repairs the hub orders for them (ADR-4983, 20270101035000_core_branch_repair): only a changed state is
+        # written
+        "core_branch_repair": (Kept(ORG, ("id",)),),
+        "core_branch_repair_order": (Kept(ORG, ("id",)),),
+        "core_branch_repair_owner": (Kept(ORG, ("repo_id",)),),
+        # the notices of a red phase (ADR-4979, 20270101040000_core_branch_notice)
+        "core_branch_notice": (Kept(ORG, ("red_id", "side")),),
         # the row for every organization has none and is kept as `none`
         "core_branch_rule": (Kept(ORG, ("id",), events="UPDATE"),),
         # the lists of test runs and response times (ADR-2784, 20261226090000_core_lists): only a changed file or row is
@@ -971,12 +1012,16 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # `claimed` is derived from the append-only links (migration 20261214231556_core_pull_claimed), `changed_at`
         # from the writes of the row, its checks and its review comments (20261215213012_core_pull_facts)
         # `claimed` and `responsible_task` are derived by the database (20261214231556_core_pull_claimed,
-        # 20261222190503_core_pull_responsible_task): a change of them alone keeps no version
+        # 20261222190503_core_pull_responsible_task), the last four from the row and the stored merge decision
+        # (20261231145500_core_pull_merge_state): a change of them alone keeps no version
         "core_pull": (
             Kept(
                 ORG,
                 ("id",),
-                bumped=("read_at", "written_by", "delivery_seq", "claimed", "changed_at", "responsible_task"),
+                bumped=(
+                    *("read_at", "written_by", "delivery_seq", "claimed", "changed_at", "responsible_task"),
+                    *("decision_hold", "merge_hold", "shown_merge_ready", "shown_class"),
+                ),
             ),
         ),
         # the covered repositories and their pull requests (ADR-4518, 20261230120622_covered_pulls): a read, its lane
@@ -1014,7 +1059,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # it asked the merge executor for (20261224121328_pull_record_pull_merge), as `core_pull_facts` keeps none,
         # nor one of the times of the newest reads that named the kept head (20261229161742_pull_record_pull_head_read),
         # nor the hold the page shows, which its trigger derives from the others, and who can merge
-        # (20261231183000_pull_record_pull_hold)
+        # (20261231183000_pull_record_pull_hold, 20270101014500_pull_record_pull_by_person)
         "pull_record_pull": (
             Kept(
                 ORG,
@@ -1037,6 +1082,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                     "merge_by",
                     "refused_by",
                     "hold_moved_at",
+                    "by_person",
                 ),
             ),
         ),
@@ -1067,6 +1113,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the check run that shows a dispatched run (ADR-3794, 20261228095911_core_run_check): a change of only its
         # retry keeps nothing
         "core_run_check": (Kept(ORG, ("repo_id", "run_id"), bumped=("posted_at", "tries", "next_at", "failure")),),
+        # the newest move of a branch (ADR-3826, 20261231205000_core_base_move): a count and its time, which no earlier
+        # one explains
+        "core_base_move": (Kept(ORG, ("repo_id", "name"), bumped=("moved", "moved_at")),),
         # the stages of a merged core pull request (TASK-GLANCE, 20261214173809_core_pull_stages): the job
         # `glance.stages` overwrites the current row; a re-check that changes only its time and the branch head it saw
         # keeps nothing; `core_pull_revert` is append-only
@@ -1224,6 +1273,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " decision; the decisions are in session_access and the audit chain (models.pending, migration"
             " 20261218193348_access_pending)",
         ),
+        "hub_wait": (
+            "3c",
+            "a measurement of the running process: which lock or queue its own work waited for, and which work held it;"
+            " a ring that overwrites its oldest row, as the log of the process does (agent_hub.db.lockwatch, migration"
+            " 20261231143000_hub_wait)",
+        ),
         "access_candidate": (
             "3c",
             "derived from the records, uses and logs (ADR-1963, job access.candidate_rows): a rebuild overwrites a"
@@ -1336,6 +1391,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " told; each access stays in support_access, what was told in notification (ADR-096 section 5, migration"
             " 20261227101518_support_access_due)",
         ),
+        "support_people_due": (
+            "3c",
+            "the organizations still to be told that a person joined or left support: the job support.tell_people takes"
+            " off what it told; the change stays in platform_entry, what was told in audit and notification (ADR-096"
+            " section 5, migration 20270102014000_support_people_due)",
+        ),
         "task_count_job": (
             "3c",
             "the one row of the job tasks.counts: its watermark and failures (20261223094944_task_counts_kept)",
@@ -1396,6 +1457,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per model with its name in the catalog of the configuration, written by the job models.names"
             " (20261229060700_model_name)",
         ),
+        "org_model_list": (
+            "3c",
+            "the model list of an organization for each of its members, computed from the model catalog, the settings,"
+            " the records of model access, their readings and limits by the job models.lists"
+            " (20270101113202_org_model_list)",
+        ),
         "task_figure": (
             "3c",
             "one row per task with the sums of its sessions' usage_counter, metric_total, metric_rollup and"
@@ -1422,11 +1489,6 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the figures of a person's subscriptions a small view shows, computed from the subscriptions, their"
             " readings and their use by the job subscriptions.overview (20261230190000_subscription_overview)",
         ),
-        "alert_state": (
-            "3c",
-            "the states of the alert rules, computed by the job alerts.evaluate from the hub's own figures and the"
-            " devices' samples (ADR-4754)",
-        ),
         "alert_input": (
             "3c",
             "measured values the job alerts.evaluate keeps while a window of an alert rule reads them (ADR-4754)",
@@ -1436,10 +1498,51 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the totals of the device lists and of a workgroup's outdated VMs, counted from device, org_member,"
             " wg_device and vm by the job workgroups.list_totals (20261229204500_list_totals)",
         ),
+        "wg_merge_constraints_state": (
+            "3c",
+            "what the kept merge constraints of a workgroup are worth now, written by the triggers of event and"
+            " wg_merge_constraints from the two (20261231214800_merge_constraints_state); what the admins were told is"
+            " in notification, what was taken up again in merge_request",
+        ),
+        "community_reader": (
+            "3c",
+            "the community figures of each reader, written by the triggers of community_member and community_message"
+            " from the two (20270101140428_community_reader)",
+        ),
         "list_total_due": (
             "3c",
             "the marks of the totals a change moved, removed by the job workgroups.list_totals with its count; the"
             " changes are in their own tables (20261229204500_list_totals)",
+        ),
+        "attention_org_total": (
+            "3c",
+            "the open tasks of each person per organization and situation, counted from task_attention, org_member and"
+            " wg_access by the job attention.organizations (20270102011540_attention_org_total)",
+        ),
+        "attention_org_due": (
+            "3c",
+            "the marks of the numbers a change moved, removed by the job attention.organizations with its count; the"
+            " changes are in their own tables (20270102011540_attention_org_total)",
+        ),
+        "pr_task_part": (
+            "3c",
+            "the tasks that took part in a pull request with their newest time, written by the triggers of"
+            " pr_involvement and pr_link from the two (20270102011538_pr_task_part)",
+        ),
+        "pr_part_total": (
+            "3c",
+            "the number of these tasks per pull request, written by the same triggers (20270102011538_pr_task_part)",
+        ),
+        "release_total": (
+            "3c",
+            "the totals of the reviews and of the grants of each release per person, counted from org_member,"
+            " core_repo, core_pull, core_pull_facts, wg, wg_access and merge_grant by the job release.totals"
+            " (20270101203000_release_total)",
+        ),
+        "release_total_due": (
+            "3c",
+            "the marks of the totals of the releases a change moved, removed by the job release.totals with its"
+            " count; the changes are in their own tables (20270101203000_release_total)",
         ),
         "session_figure_delta": (
             "3c",
@@ -1495,6 +1598,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "what a list shows of an open pull request, replaced when the job coordinator.next_steps works out another"
             " answer (pulls.shown, 20261229140500_pull_figures); derived from tables that keep their own history",
         ),
+        "core_pull_merge_after": (
+            "3c",
+            "by which level Review 2 follows the merge of a core pull request as its page shows it, replaced when the"
+            " job automerge.merge_after, coordinator.next_steps or a changed release works out another answer"
+            " (20261231233800_merge_after_stored); derived from tables that keep their own history",
+        ),
         "core_pull_wait": (
             "3c",
             "what the next step of an open pull request waits for now, replaced when the job openpulls.sweep sees"
@@ -1517,15 +1626,48 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "which repositories of the overview setting have a current count, replaced as core_pull_shown"
             " (20261229140500_pull_figures); the setting is in core_pull_overview, the read in core_repo",
         ),
+        "core_repo_worked": (
+            "3c",
+            "when a pass last worked out every open pull request of a core repository, only moved forward"
+            " (20270101172000_core_repo_worked); derived from core_pull and core_pull_shown",
+        ),
         "core_pull_figure": (
             "3c",
             "the figures over the rows of core_pull_shown, replaced in the transaction that changes these"
             " (20261229140500_pull_figures); their course is in core_pull_open_snapshot and core_pull_open_person",
         ),
+        "core_pull_person_figure": (
+            "3c",
+            "the figures per responsible person over the rows of core_pull_shown and covered_pull_shown, replaced as"
+            " core_pull_figure and removed once nothing is counted (20261231092500_pull_person_figures); their course"
+            " is in core_pull_open_person",
+        ),
         "core_pull_open_window": (
             "3c",
             "what the chart of open pull requests says beside its line, replaced when the job pulls.open_history counts"
             " its slots again (20261229140500_pull_figures); derived from the append-only core_pull_open_slot",
+        ),
+        "pull_life": (
+            "3c",
+            "when a pull request of a counted repository was open, replaced when it ends, is reopened or GitHub names"
+            " its times again, and removed once another repository took the name (20261231104300_pull_course); derived"
+            " from GitHub, which the job pulls.lives asks again, and from core_pull and covered_pull, which keep their"
+            " own history",
+        ),
+        "pull_life_repo": (
+            "3c",
+            "when GitHub was last asked for these times and is asked next, replaced by the job pulls.lives"
+            " (20261231104300_pull_course); the state of its reads alone",
+        ),
+        "pull_course": (
+            "3c",
+            "what the course of the open pull requests counts, replaced by every count of the job pulls.course"
+            " (20261231104300_pull_course); derived from pull_life, core_pull and covered_pull",
+        ),
+        "pull_course_line": (
+            "3c",
+            "the lines of that course, replaced when the job pulls.course counts another one and removed once nothing"
+            " counts for one (20261231104300_pull_course); derived as pull_course",
         ),
         "core_pull_acts": (
             "3c",
@@ -1734,6 +1876,18 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row, how far the job reports.project read the audit chain (ADR-906 section 7), written by its first"
             " step and moved by its steps, put back to seq 0 with the marker reset_at by agent-hub reports-reset;"
             " derived from hub.audit; not exported, so a restored hub projects again",
+        ),
+        "step_wake_cursor": (
+            "cursor",
+            "one row, up to which transition the job notifications.wake_steps looked for the ends of subagents nobody"
+            " told, only moved forward (20270101012500_step_wake_ends, ADR-4685); not exported, so a restored hub looks"
+            " back an hour",
+        ),
+        "device_ping_turn": (
+            "cursor",
+            "one row per device whose page of pings once left some out: which of them its last part shows now"
+            " (20270101180000_device_ping_turn, ADR-4685 section 4), replaced by the next turn; not exported, so a"
+            " restored hub begins a round",
         ),
         "metric_rollup_cursor": ("seeded", "one row, how far the rollup looked; restore replaces the seeded row"),
         "prompt_steps_by_time": ("seeded", "one row of the migration; restore replaces the seeded row"),
@@ -2055,6 +2209,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the identity with the smallest current share of a GitHub quota left and the free share of all of them,"
             " computed anew from the kept words by the job github_budgets.quota (20261227150750_github_quota_shares,"
             " 20261228161000_github_quota_free)",
+        ),
+        "ops_item": (
+            "3c",
+            "the state of each item of the operations page, found anew by its writer from what the hub knows elsewhere;"
+            " what only the row held, whether the log store answers the hub, is in the audit on each change"
+            " (ops.log_access); the row of an item that is gone is removed (20261231113500_ops_item)",
         ),
         "github_budget_window": ("additive", "an update only adds sessions (20261212160512_github_budgets)"),
         "github_budget_hour": (

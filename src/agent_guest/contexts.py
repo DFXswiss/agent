@@ -12,9 +12,11 @@ stores no copies of code, git holds it (rule E-67, ADR-072 addendum 2026-12-12):
    only), ``unsaved`` what of it git does not hold: ``{changed, deleted, outside, unread, paths}`` against the
    ``trees`` the runner sends (``Unsaved``; paths and counts, at most ``UNSAVED_PATHS`` paths, never content; absent
    when the walk exceeded ``files.MAX_ENTRIES``). Every regular file of the session user is read once to hash it as a
-   git blob and nothing of it is kept; a link counts like a file whose content is its target, an entry the walk
-   cannot read (a special file, a file of another owner, an unreadable file or directory) is ``unread``, only
-   protected names (``files.path_ok``) are not counted. A runner that sends no ``trees`` (one before
+   git blob and nothing of it is kept; where a tree names its ``executable`` files (``CONTEXT-TREE-MODES``, ADR-4681
+   section 8; as ``executable_bits`` with ``CONTEXT-MODE-BITS``), a tracked file with another execute bit, or a link
+   in its place, is ``changed`` although its blob is the same; a link counts like a file whose content is its target,
+   an entry the walk cannot read (a special file, a file of another owner, an unreadable file or directory) is
+   ``unread``, only protected names (``files.path_ok``) are not counted. A runner that sends no ``trees`` (one before
    ``CONTEXT-NO-WORKSPACE``; above ``TREE_DIRS_MAX`` directories, ``TREE_FILES_MAX`` paths or ``TREE_REQUEST_BYTES``;
    a commit's tree it does not know; asked again without them after a ``413 size_exceeded`` of the request with them
    - 05-runner.md section 3.6) gets ``workspace: "omitted_too_large"`` with
@@ -124,6 +126,7 @@ root's) and the program continues the thread with ``thread/resume`` (``codex_std
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import errno
 import hashlib
@@ -968,7 +971,7 @@ class _UnsavedWalk(files._Export):
         self.bytes += info.st_size
         self.added.add(path)
         self.files.append({"path": path})
-        self.counter.file(path, blob)
+        self.counter.file(path, blob, executable=files.git_mode(info.st_mode) == files.MODE_EXEC)
 
     def directory(self, parent: int, name: str, path: str, depth: int) -> None:
         assert self.counter is not None
@@ -988,11 +991,13 @@ class _UnsavedWalk(files._Export):
 @dataclass(frozen=True)
 class Tree:
     """A repository directory of the workspace with the ``{path: blob}`` of its newest commit (the request's
-    ``trees``) and the hash of its object format."""
+    ``trees``), the hash of its object format and its ``executable`` files - None when the request names none: then
+    only contents are compared."""
 
     dir: str
     files: dict[str, str]
     algorithm: str
+    executable: frozenset[str] | None = None
 
 
 REBUILDABLE = frozenset(
@@ -1010,10 +1015,11 @@ UNSAVED_PATHS = 50
 class Unsaved:
     """What of the workspace git does not hold - the rules of ``agent_runner.contexts.gitpart.UnsavedCount``: a file of
     a repository directory whose blob is not the one of its path in the tree, or that git does not track (an untracked
-    ``REBUILDABLE`` directory excepted), is ``changed``; a path of the tree the directory no longer has is
-    ``deleted``; a file outside every repository directory is ``outside`` (``bundles/<owner>/<name>/git.bundle`` of
-    ``github.bundle`` and ``REBUILDABLE`` directories excepted); an entry the walk could not read is ``unread`` (a
-    tracked one is never ``deleted``)."""
+    ``REBUILDABLE`` directory excepted), is ``changed``, and so is one with the same blob whose execute bit differs or
+    that is a link by now, where the request names the tree's ``executable`` files (ADR-4681 section 8); a path of the
+    tree the directory no longer has is ``deleted``; a file outside every repository directory is ``outside``
+    (``bundles/<owner>/<name>/git.bundle`` of ``github.bundle`` and ``REBUILDABLE`` directories excepted); an entry the
+    walk could not read is ``unread`` (a tracked one is never ``deleted``)."""
 
     def __init__(self, trees: list[Tree]) -> None:
         self.trees = {tree.dir: tree for tree in trees}
@@ -1055,7 +1061,9 @@ class Unsaved:
         if path in self.trees:
             self.found.add(path)
 
-    def file(self, path: str, blob: str | None) -> None:
+    def file(self, path: str, blob: str | None, *, executable: bool | None = None) -> None:
+        """A file the walk read: ``executable`` its execute bit as git keeps it, None for a link (the trees hold regular
+        files only, so a link where one was is a changed file)."""
         parts = path.split("/")
         if (len(parts) == 4 and parts[0] == "bundles" and parts[3] == "git.bundle") or path == RESTORE_REFERENCES:
             return
@@ -1068,8 +1076,8 @@ class Unsaved:
         directory, rel = owned
         self.found.add(directory)
         self.seen[directory].add(rel)
-        tree = self.trees[directory].files
-        if blob is not None and tree.get(rel) == blob:
+        tree, modes = self.trees[directory].files, self.trees[directory].executable
+        if blob is not None and tree.get(rel) == blob and (modes is None or executable is (rel in modes)):
             return
         if rel not in tree and self._rebuildable(directory, rel):
             return
@@ -1094,18 +1102,39 @@ class Unsaved:
         return {**found, "paths": paths}
 
 
+def executable_of(text: str, paths: Iterable[str]) -> frozenset[str]:
+    """The executable files a tree's ``executable_bits`` name (``CONTEXT-MODE-BITS``, b64u): bit ``n % 8`` of byte
+    ``n // 8`` belongs to the path at place ``n`` in code point order. A bit set of another length, or with a bit
+    behind the last path, was made for another tree: ``request_invalid``."""
+    listed = sorted(paths)
+    try:
+        bits = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+    except ValueError:
+        raise FilesError("request_invalid") from None
+    if len(bits) != (len(listed) + 7) // 8 or int.from_bytes(bits, "little") >> len(listed):
+        raise FilesError("request_invalid")
+    return frozenset(path for place, path in enumerate(listed) if bits[place // 8] >> place % 8 & 1)
+
+
 def trees_of(request: list[dict[str, Any]]) -> list[Tree]:
     """The request's ``trees`` (checked by the route's contract): a directory or path that breaks the segment rules
     (``files.path_ok``: ``..``, ``.git``, ...) is ``request_invalid``; a protected name a repository tracks
     (``AGENTS.md``, ``CLAUDE.md``) is left out of its tree - the walk never reads it, so it is neither changed nor
-    deleted."""
+    deleted. A tree with neither ``executable`` nor ``executable_bits`` (its modes are not known) is compared by
+    contents only; one with both is ``request_invalid``."""
     found: list[Tree] = []
     for item in request:
         directory, paths = str(item["dir"]), dict(item["files"])
         if not files.path_ok(directory) or any(".." in path.split("/") for path in paths):
             raise FilesError("request_invalid")
         kept = {path: blob for path, blob in paths.items() if files.path_ok(f"{directory}/{path}")}
-        found.append(Tree(directory, kept, "sha256" if item.get("format") == "sha256" else "sha1"))
+        named, bits = item.get("executable"), item.get("executable_bits")
+        if named is not None and bits is not None:
+            raise FilesError("request_invalid")
+        executable = None if named is None else frozenset(map(str, named))
+        if bits is not None:
+            executable = executable_of(str(bits), paths)  # over the paths as sent, the protected names included
+        found.append(Tree(directory, kept, "sha256" if item.get("format") == "sha256" else "sha1", executable))
     return found
 
 
@@ -1133,6 +1162,28 @@ def unsaved(session: Session, stage: str, trees: list[Tree]) -> tuple[dict[str, 
     return walk.counter.result(), len(walk.files), walk.bytes
 
 
+NO_TRANSCRIPT = frozenset({"state_conflict", "size_exceeded"})
+"""The refusals of an export for its conversation alone: they say nothing about the workspace."""
+WORKSPACE_CLEAN, WORKSPACE_UNSAVED = "workspace_clean", "workspace_unsaved"
+"""The causes ``_counted`` names (``contracts/guest/error.response.json``)."""
+
+
+def _counted(session: Session, stage: str, trees: list[Tree] | None, error: FilesError) -> FilesError:
+    """The refusal of an export for its conversation (``NO_TRANSCRIPT``) with what ``trees`` say of the workspace as
+    its cause (ADR-4681 section 8): whether a close of the task loses files does not depend on the conversation. Any
+    other refusal, one without ``trees`` and a workspace that could not be counted stay as they are."""
+    if trees is None or error.code not in NO_TRANSCRIPT or error.cause is not None:
+        return error
+    try:
+        found = unsaved(session, stage, trees)[0]
+    except (FilesError, OSError):
+        return error
+    if found is None:
+        return error
+    clean = not any(found[name] for name in ("changed", "deleted", "outside", "unread"))
+    return FilesError(error.code, cause=WORKSPACE_CLEAN if clean else WORKSPACE_UNSAVED)
+
+
 def _part(stage: str, name: str) -> tuple[str, tarfile.TarFile]:
     path = os.path.join(stage, name)
     return path, tarfile.open(path, mode="w", format=tarfile.PAX_FORMAT)
@@ -1157,17 +1208,20 @@ def export_context(
     against which ``unsaved`` is counted (None: a runner that sends none - the causes in the module docstring,
     05-runner.md section 3.6 -, which gets ``workspace`` ``omitted_too_large`` and no ``unsaved``: not counted).
     ``workspace_max`` is no longer used: no workspace is exported. ``agent_kind``: the session's program,
-    ``CODEX_KIND`` for the second one (its thread's rollout).
+    ``CODEX_KIND`` for the second one (its thread's rollout). A conversation that cannot be exported (none, no complete
+    turn, over ``transcript_max``) is refused with what ``trees`` say of the workspace as its cause (``_counted``).
     """
     del workspace_max  # the request still names it (contract), but nothing of the workspace is exported
     claude_session_id = session.claude_session_id
-    if session.uid < 0 or claude_session_id is None:
+    if session.uid < 0:
         raise FilesError("state_conflict")
     try:
         stage = files.make_stage(session)
     except FileNotFoundError:
-        raise FilesError("not_found") from None
+        raise FilesError("state_conflict" if claude_session_id is None else "not_found") from None
     try:
+        if claude_session_id is None:
+            raise FilesError("state_conflict")
         slug = cwd_key(session.workspace)
         base = os.open(os.path.dirname(session.workspace), files.DIR_FLAGS)
         codex = agent_kind == CODEX_KIND
@@ -1222,6 +1276,10 @@ def export_context(
                 context["unsaved"] = found
         head = files.member_bytes(CONTEXT_FILE, canonical(context).encode("utf-8"), MEMBER_MODE)
         parts: list[tuple[str, int | None]] = [(transcript_path, transcript_end)]
+    except FilesError as error:
+        refused = _counted(session, stage, trees, error)
+        files.remove_stage(stage)
+        raise refused from None
     except BaseException:
         files.remove_stage(stage)
         raise

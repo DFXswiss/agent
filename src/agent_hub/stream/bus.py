@@ -1,6 +1,6 @@
 """The live bus between hub processes: PostgreSQL `LISTEN`/`NOTIFY` (00-overview.md section 4, 03-api.md section 5).
 
-Every hub process runs one `Bus` with one dedicated autocommit connection that listens to three channels:
+Every hub process runs one `Bus` with one dedicated autocommit connection that listens to four channels:
 
 - `hub_events` (`agent_hub.events.notify.CHANNEL`): one message per committed event, sent by the bus of the process
   that stored it right after the commit (`send_events`; the storing transaction itself notifies only where no bus
@@ -13,6 +13,14 @@ Every hub process runs one `Bus` with one dedicated autocommit connection that l
   `NOTIFY_LIMIT` bytes (PostgreSQL allows 8000) travels as `{"i", "a", "f", "w", "r": true}` instead (without the
   data): the other processes send `resync {buffer_overflow}` to the browsers of that audience that would have
   received the frame (same filter: workgroup, monitoring flag) or `reconcile` to the device, and the receivers pull.
+  A rare frame that must not be lost is sent by the transaction of its change (`tell`), with an empty `i`: every
+  process delivers it, the sending one included.
+- `hub_job_wake` (`JOB_CHANNEL`): the name of a wakeable job, whose next pass begins in every process
+  (`agent_hub.jobs.wake`). A command, a process of its own without a bus, sends it inside its transaction (`wake_job`).
+  A channel of its own, so a hub process of a release before it does not listen to it and receives nothing. The
+  triggers that mark the totals of a release send `TOTALS_JOB` the same way, with the commit of the rare change that
+  moves one (migration `20270101203000_release_total`), and those of a membership or an access `ORGANIZATIONS_JOB`
+  (migration `20270102011540_attention_org_total`). A gap wakes both jobs as well.
 - `hub_deliveries` (`DELIVERY_CHANNEL`): the content-free message `DELIVERY` for a committed webhook delivery of GitHub
   (`agent_hub.webhooks.store.announce`), sent like an event notification: by the bus of the process that stored it
   right after the commit, kept and sent again until it is out. Every process, the storing one included, calls
@@ -59,15 +67,23 @@ from psycopg_pool import ConnectionPool
 from agent_hub.events.notify import CHANNEL as EVENT_CHANNEL
 from agent_hub.events.notify import Appended, parse
 from agent_hub.http import timing
+from agent_hub.jobs import wake
 from agent_hub.stream.publish import CLOSE_KEYS, Audience, Published, check
 
 LOG = logging.getLogger("agent_hub.stream")
 STREAM_CHANNEL = "hub_stream"
+JOB_CHANNEL = "hub_job_wake"
 DELIVERY_CHANNEL = "hub_deliveries"
 DELIVERY = "stored"
 """The one message of `DELIVERY_CHANNEL`: a webhook delivery is committed. It names none: the relay has its position."""
 RELAY_JOB = "webhooks.relay"
 """The job a message of `DELIVERY_CHANNEL` wakes in every hub process (`agent_hub.webhooks.jobs`)."""
+TOTALS_JOB = "release.totals"
+"""The job the database wakes itself, by a trigger (`agent_hub.release.totals`): it looks again after every gap."""
+ORGANIZATIONS_JOB = "attention.organizations"
+"""The other job the database wakes itself (`agent_hub.attention.organizations`), and after every gap."""
+NO_INSTANCE = ""
+"""The sender of a frame a transaction sends (`tell`): no process delivered it itself, so none skips it."""
 NOTIFY_LIMIT = 7900
 POLL_SECONDS = 0.25
 RECONNECT_MIN_SECONDS = 0.2
@@ -145,6 +161,23 @@ def decode(text: str) -> BusMessage:
     item = Published(audience=audience, frame=data["f"], data=body, wg_id=wg)
     check(item)
     return BusMessage(data["i"], item, oversized)
+
+
+def wake_job(connection: psycopg.Connection[Any], job: str) -> None:
+    """Wake the wakeable job `job` in every hub process when the running transaction is committed, never on a rollback:
+    for a command, a process of its own without a bus, that changes what the job works on (ADR-4753). The notification
+    is part of the transaction, so it is never sent without the change nor the change made without it."""
+    connection.execute("SELECT pg_notify(%s, %s)", (JOB_CHANNEL, job))
+
+
+def tell(connection: psycopg.Connection[Any], item: Published) -> None:
+    """Send a frame to the receivers of every hub process, this one included, when the running transaction is committed,
+    never on a rollback: for a rare change whose frame must not be lost when the process stops right after the commit.
+    The notification is part of the transaction, as in `wake_job`; a process that does not listen at that moment resyncs
+    its receivers once it listens again (`on_gap`). The commit holds the server's one lock of notifying commits, also
+    while it goes to the disk, so nothing a request writes often may use this (ADR-1191)."""
+    check(item)
+    connection.execute("SELECT pg_notify(%s, %s)", (STREAM_CHANNEL, encode(NO_INSTANCE, item)))
 
 
 Connect = Callable[..., psycopg.Connection[Any]]
@@ -311,6 +344,9 @@ class Bus:
                     return
                 self._on_event(parse(payload))
                 return
+            if channel == JOB_CHANNEL:
+                wake(payload)
+                return
             if payload.startswith(self._own):
                 return  # a message of this process, which delivered it at once: skipped before it is parsed
             message = decode(payload)
@@ -325,10 +361,13 @@ class Bus:
             self._on_delivery()
 
     def _gap(self) -> None:
-        """Notifications were lost: the receivers resync (`on_gap`), and the relay looks for deliveries."""
+        """Notifications were lost: the receivers resync (`on_gap`), the relay looks for deliveries and the jobs
+        `TOTALS_JOB` and `ORGANIZATIONS_JOB` for marks."""
         try:
             self._on_gap()
         finally:
+            wake(TOTALS_JOB)
+            wake(ORGANIZATIONS_JOB)
             self._delivered()
 
     def _listen(self) -> None:
@@ -339,6 +378,7 @@ class Bus:
                 with self._connect(**self._connect_kwargs, autocommit=True) as connection:
                     connection.execute(f"LISTEN {EVENT_CHANNEL}")
                     connection.execute(f"LISTEN {STREAM_CHANNEL}")
+                    connection.execute(f"LISTEN {JOB_CHANNEL}")
                     connection.execute(f"LISTEN {DELIVERY_CHANNEL}")
                     self.listener_pid = connection.info.backend_pid
                     if listened:

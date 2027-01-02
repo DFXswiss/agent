@@ -84,7 +84,7 @@ def _volume(desk: Desk, migrated_db: HubDatabase) -> list[str]:
 
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
-def test_the_list_of_held_placements_answers_within_100_ms_at_production_volume(
+def test_the_list_of_held_placements_answers_within_the_maximum_at_production_volume(
     world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     desk = Desk(org_device_scene(world))
@@ -143,6 +143,8 @@ def _plan(hub: Any, device: str, named: list[str]) -> None:
     values = {"held": named, "source": device, "due": now - store.FORGOTTEN_AFTER, "step": store.HELD_STEP}
     with hub.pool.connection() as connection:
         plan = "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + store.HELD_SQL, values))
+        asked = (named, device, list(store.STARTING), ["stopped"])
+        plan += "\n" + "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + store.STANDING_SQL, asked))
     print(f"ML-18 held: plan\n{plan}")
     assert "Seq Scan on work_placement" not in plan, plan
     assert "Seq Scan on work_start" not in plan, plan

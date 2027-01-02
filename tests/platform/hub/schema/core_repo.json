@@ -32,7 +32,8 @@
     ["ancestry_doubt_at", "timestamp with time zone"],
     ["ancestry_void_at", "timestamp with time zone"],
     ["ancestry_cursor", "integer"],
-    ["ancestry_cycle", "integer"]
+    ["ancestry_cycle", "integer"],
+    ["blocked", "boolean"]
   ],
   "defaults": [
     ["decision_revision", "0"]
@@ -45,7 +46,10 @@
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "triggers": [
     ["core_repo_core_pull_titles", "O", ["row", "update"], "core_pull_claimed"],
-    ["core_repo_decision_revision", "O", ["row", "before", "insert", "update"], "core_repo_decision_revision"]
+    ["core_repo_decision_revision", "O", ["row", "before", "insert", "update"], "core_repo_decision_revision"],
+    ["core_repo_release_total", "A", ["row", "update"], "release_total_mark"],
+    ["core_repo_release_total_gone", "A", ["row", "delete"], "release_total_mark"],
+    ["core_repo_release_total_new", "A", ["row", "insert"], "release_total_mark"]
   ],
   "notes": {
     "columns": [
@@ -60,7 +64,9 @@
       "the newest read that confirmed or broke the chain of GitHub's answers of the default branch's ancestry",
       "(hub.core_default_answer): its start, the repository's GitHub ID, the branch and its tip; the hub's time of the",
       "newest sign that the branch may have gone back and of the newest break, the last open pull request the walk of",
-      "the bases took and its round (ADR-695 addendum of 2026-12-30, migration 20261230100000_core_default_ancestry)"
+      "the bases took and its round (ADR-695 addendum of 2026-12-30, migration 20261230100000_core_default_ancestry)",
+      "whether a red develop or staging blocks it, as the page shows it (KONZEPT E-101, migration",
+      "20270101073000_core_branch_stored_figures)"
     ],
     "defaults": [
       "#2383: 0 for every existing row; the previous hub code names the column nowhere"
@@ -79,7 +85,8 @@
       "of a task and after an update of a repository's `coordinated` (ADR-1137 section 6 amendment of",
       "2026-12-22, migration 20261222190503_core_pull_responsible_task; 4 = insert, 16 = update)",
       "the revision of the columns the stored decision reads: one more before every insert and every update that changes",
-      "one of them, as exported during a restore (#2383, migration 20261223230115_core_repo_decision_revision)"
+      "one of them, as exported during a restore (#2383, migration 20261223230115_core_repo_decision_revision)",
+      "the totals of the releases a change moves wait for the job release.totals (migration 20270101203000_release_total)"
     ]
   }
 }

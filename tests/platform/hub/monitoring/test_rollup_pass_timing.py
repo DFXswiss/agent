@@ -1,7 +1,7 @@
 """U-HUB-monitoring-timing (rule E-87, ADR-1191 sections 2 and 6, #2752): every statement of the job `monitoring.rollup`
-(`rollup.roll_up`, one whole pass) within 100 ms at production's volume (marked `timing`, ADR-3753). In every test run,
-`test_the_passes_over_a_history_lose_nothing_and_count_nothing_twice` runs the same scenes over a small estate (`SMALL`)
-and asserts the derived tables and that a pass plans its statements with its own values.
+(`rollup.roll_up`, one whole pass) within the maximum at production's volume (marked `timing`, ADR-3753). In every test
+run, `test_the_passes_over_a_history_lose_nothing_and_count_nothing_twice` runs the same scenes over a small estate
+(`SMALL`) and asserts the derived tables and that a pass plans its statements with its own values.
 
 The estate (`PRODUCTION`) holds production's planner estimates of 2026-12-25 for the tables a pass reads, or a little
 more:
@@ -26,8 +26,8 @@ The scenes follow each other on that database, each a pass as the job runs it, c
 - `standstill`: the pass finds the samples of 7 h at once.
 - `expired`: 5-minute rollups past their retention are pruned (`rollup.prune_rollups`, rolled back).
 
-Every statement is timed to its last row, printed by name with its slowest run, and held to 100 ms, the `COMMIT` of each
-pass included. Beside each scene stands the slowest read of a probe outside the database (`Disk`), and beside each
+Every statement is timed to its last row, printed by name with its slowest run, and held to the maximum, the `COMMIT` of
+each pass included. Beside each scene stands the slowest read of a probe outside the database (`Disk`), and beside each
 statement over the bound the slowest one during it, in the failure's message too, so a stall of the machine's disk is
 visible beside a slow statement; it excuses none. What the database's processes and the machine did during each
 statement over 50 ms is printed as well (`server_watch`), also for one the statement budget names. At the end the
@@ -54,6 +54,7 @@ from typing import Any, cast
 import pytest
 from psycopg import Connection
 
+from agent_hub.http import maximum
 from agent_hub.monitoring import rollup
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
@@ -62,7 +63,7 @@ from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
 
-BOUND_SECONDS = 0.100
+BOUND_SECONDS = maximum.DEFAULT_SECONDS
 """ADR-1191 section 1, for every single statement."""
 LIFE = 21
 """The buckets of five minutes each entity is alive for."""

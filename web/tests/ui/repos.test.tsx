@@ -1110,8 +1110,74 @@ describe('the verdict of the hub on the branches (ADR-4679)', () => {
     mount(t, `/o/${t.org}/repos`);
     const words = await screen.findAllByTestId('repos.causes');
     expect(words.map((found) => [found.dataset.branch, found.textContent])).toEqual([
-      ['develop', 'Row of a list, Code'],
+      ['develop', 'Row of a list, Code (repair ordered)'],
     ]);
+  });
+
+  it('shows with each cause where its repair stands, who works on it, or why nobody does (ADR-4983)', async () => {
+    const t = await taskWorld();
+    t.clock.now = Date.parse(AT);
+    const given = {
+      reason: 'x',
+      since: AT,
+      attempt: 0,
+      attempts: 3,
+      task: null,
+      run_id: null,
+      pull: null,
+      shares: null,
+    };
+    const causes = [
+      rows,
+      { ...code, repair: { ...given, state: 'ordered', attempt: 2, task: { id: 'task-1', number: 12 }, pull: 9 } },
+      { ...rows, kind: 'infrastructure', repair: { ...given, state: 'waiting', reason: 'no_owner' } },
+      { ...rows, kind: 'unclear', repair: { ...given, state: 'person', reason: 'storm', attempt: 3 } },
+    ];
+    const stagingRed = {
+      ...develop,
+      name: 'staging',
+      light: {
+        ...develop!.light,
+        red: {
+          ...develop!.light!.red,
+          causes: [
+            { ...rows, repair: { ...given, state: 'measuring', run_id: 'run-1', shares: 'develop' } },
+            { ...rows, repair: { ...given, state: 'measuring', reason: 'waits_for_merge', run_id: 'run-2', pull: 11 } },
+            { ...code, repair: { ...given, state: 'ordered', reason: 'waits_for_start', attempt: 1 } },
+          ],
+        },
+      },
+    };
+    serveSummary(t, () => summary([summaryRepo({ branches: [branches(causes)[0], stagingRed, main] })]));
+    servePulls(t);
+    const check = (found: readonly HTMLElement[]) => {
+      const states = ['none', 'ordered', 'waiting', 'person', 'measuring', 'measuring', 'ordered'];
+      expect(found.map((line) => line.dataset.state)).toEqual(states);
+      expect(found[0]).toHaveTextContent('No repair decided yet');
+      expect(found[1]).toHaveTextContent('attempt 2 of 3');
+      expect(found[1]).not.toHaveTextContent('–');
+      expect(within(found[1]!).getByRole('link', { name: 'Task #12' })).toHaveAttribute('href', `/o/${t.org}/t/task-1`);
+      expect(within(found[1]!).getByTestId('repos.repair.pull')).toHaveAttribute(
+        'href',
+        'https://github.com/dfxswiss/backend/pull/9',
+      );
+      expect(found[2]).toHaveTextContent('no repair ordered – nobody is named to own the task');
+      expect(found[3]).toHaveTextContent('a person is needed – storm');
+      expect(found[4]).toHaveTextContent('a measuring run renews the rows (develop)');
+      expect(within(found[4]!).getByTestId('repos.repair.run')).toHaveAttribute(
+        'href',
+        `/o/${t.org}/repos/measuring/runs/all`,
+      );
+      expect(found[4]).not.toHaveTextContent('–');
+      expect(found[5]).toHaveTextContent('a measuring run renews the rows – its pull request waits for the merge');
+      expect(within(found[5]!).getByTestId('repos.repair.pull')).toHaveTextContent('11');
+      expect(found[6]).toHaveTextContent('repair ordered – the session waits for its start');
+    };
+    const page = mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
+    check(within(await screen.findByTestId('repos.lights')).getAllByTestId('repos.repair'));
+    page.unmount();
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend/branches`);
+    check(within(await screen.findByTestId('repos.repairs')).getAllByTestId('repos.repair'));
   });
 
   it('shows on the page of the repository since when and why a branch is red, with its commits and pull requests', async () => {
@@ -1271,6 +1337,7 @@ describe('the verdict of the hub on the branches (ADR-4679)', () => {
     shown = [staging];
     const green = mount(t, path);
     expect(await screen.findByTestId('repos.evidence.empty')).toHaveTextContent('stands behind a red branch here');
+    expect(screen.queryByTestId('repos.verdict')).toBeNull();
     green.unmount();
     state.fail = true;
     mount(t, path);
@@ -1279,6 +1346,192 @@ describe('the verdict of the hub on the branches (ADR-4679)', () => {
     state.fail = false;
     fireEvent.click(screen.getByTestId('repos.reload'));
     expect(await screen.findByTestId('repos.evidence.empty')).toBeInTheDocument();
+  });
+
+  it('shows in the table and on the list page since when a branch is red', async () => {
+    const t = await taskWorld();
+    t.clock.now = Date.parse(AT);
+    serveSummary(t, () => summary([summaryRepo({ branches: branches([rows, code]) })]));
+    for (const [path, ready] of [
+      ['/repos', 'repos.table'],
+      ['/repos/all', 'repos.all.row'],
+    ] as const) {
+      const page = mount(t, `/o/${t.org}${path}`);
+      await screen.findByTestId(ready);
+      // the green staging and main without a verdict name no time
+      const [since, ...others] = screen.getAllByTestId('repos.red-since');
+      expect([since!.dataset.branch, others]).toEqual(['develop', []]);
+      expect(since).toHaveTextContent(/^since /);
+      expect(Date.parse(since!.querySelector('time')!.dateTime)).toBe(Date.parse(develop!.light!.since));
+      page.unmount();
+    }
+  });
+
+  it('shows the verdict, the cause and since when of a red branch without any evidence', async () => {
+    const t = await taskWorld();
+    const stuck = {
+      ...code,
+      kind: 'infrastructure',
+      reason: 'unfinished_run',
+      entries: [],
+      entries_total: 0,
+      pulls: [],
+      pulls_total: 0,
+    };
+    let causes: readonly unknown[] = [stuck];
+    const bare = () => {
+      const red = { ...develop!.light!.red, checks: [], checks_total: 0, causes };
+      return [{ ...develop, light: { ...develop!.light, red } }, staging, main];
+    };
+    serveSummary(t, () => summary([summaryRepo({ branches: bare() })]));
+    const path = `/o/${t.org}/repos/dfxswiss/backend/branches`;
+    const first = mount(t, path);
+    const verdict = await screen.findByTestId('repos.verdict');
+    expect(verdict.dataset.branch).toBe('develop');
+    const at = (id: string) => Date.parse(within(verdict).getByTestId(id).querySelector('time')!.dateTime);
+    expect(at('repos.verdict.since')).toBe(Date.parse(develop!.light!.since));
+    const cause = within(verdict).getByTestId('repos.verdict.cause');
+    expect(cause).toHaveTextContent('Infrastructure – a run never ended, since');
+    expect(at('repos.verdict.cause.since')).toBe(Date.parse(code!.since));
+    expect(screen.queryAllByTestId('repos.evidence')).toEqual([]);
+    expect(screen.getByTestId('repos.evidence.empty')).toHaveTextContent(
+      'The branch is red, but the hub names no check',
+    );
+    first.unmount();
+    // also without an open cause the page says that the branch is red and since when
+    causes = [];
+    mount(t, path);
+    expect(within(await screen.findByTestId('repos.verdict')).getByTestId('repos.verdict.since')).toBeInTheDocument();
+    expect(screen.queryByTestId('repos.verdict.cause')).toBeNull();
+  });
+
+  it('calls no green branch red because another one is', async () => {
+    const t = await taskWorld();
+    const red = { ...develop!.light!.red, checks: [], checks_total: 0, causes: [] };
+    const shown = [{ ...develop, light: { ...develop!.light, red } }, staging, { ...main, light: staging!.light }];
+    serveSummary(t, () => summary([summaryRepo({ branches: shown })]));
+    for (const [query, text] of [
+      ['?branch=main', 'stands behind a red branch here'],
+      ['?cause=code', 'stands behind a red branch here'],
+      ['?branch=develop', 'The branch is red, but the hub names no check'],
+    ] as const) {
+      const page = mount(t, `/o/${t.org}/repos/dfxswiss/backend/branches${query}`);
+      expect(await screen.findByTestId('repos.evidence.empty')).toHaveTextContent(text);
+      expect(screen.queryAllByTestId('repos.verdict')).toHaveLength(query === '?branch=develop' ? 1 : 0);
+      page.unmount();
+    }
+  });
+
+  it('says that a branch is red without evidence although another red one has some', async () => {
+    const t = await taskWorld();
+    const red = { ...develop!.light!.red, checks: [], checks_total: 0, causes: [] };
+    const bare = { ...develop, light: { ...develop!.light, red } };
+    const [full] = branches([{ ...rows, entries_total: 300 }, code]);
+    const unjudged = { ...develop, ci: 'failure', light: null };
+    let shown: readonly unknown[] = [];
+    serveSummary(t, () => summary([summaryRepo({ branches: shown })]));
+    for (const first of [bare, unjudged]) {
+      shown = [first, { ...staging, light: full!.light }, main];
+      const page = mount(t, `/o/${t.org}/repos/dfxswiss/backend/branches?branch=develop`);
+      expect(await screen.findByTestId('repos.evidence.empty')).toHaveTextContent(
+        'The branch is red, but the hub names no check',
+      );
+      for (const other of ['repos.evidence.all.none', 'repos.evidence.capped', 'repos.evidence']) {
+        expect(screen.queryByTestId(other)).toBeNull();
+      }
+      page.unmount();
+    }
+    // the branch with evidence still lists it and says what the hub leaves out
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend/branches?branch=staging`);
+    expect((await screen.findAllByTestId('repos.evidence')).length).toBeGreaterThan(0);
+    expect(screen.getByTestId('repos.evidence.capped')).toBeInTheDocument();
+    expect(screen.queryByTestId('repos.evidence.empty')).toBeNull();
+  });
+
+  it('says what the hub leaves out only where the filters leave that branch and cause', async () => {
+    const t = await taskWorld();
+    const [full] = branches([{ ...rows, entries_total: 300 }, code]);
+    const green = staging!.light;
+    const shown = [
+      { ...develop, light: green },
+      { ...staging, light: full!.light },
+      { ...main, light: green },
+    ];
+    serveSummary(t, () => summary([summaryRepo({ branches: shown })]));
+    const path = `/o/${t.org}/repos/dfxswiss/backend/branches`;
+    // the list of the green branch is whole: no entry matches, and not only none of the loaded ones
+    const other = mount(t, `${path}?branch=main`);
+    expect(await screen.findByTestId('repos.evidence.all.none')).toBeInTheDocument();
+    expect(screen.queryByTestId('repos.evidence.capped')).toBeNull();
+    expect(screen.queryByTestId('repos.evidence.all.intro')).toBeNull();
+    other.unmount();
+    for (const [query, capped] of [
+      ['?branch=staging&cause=code', false],
+      ['?branch=staging&cause=rows', true],
+      ['', true],
+    ] as const) {
+      const page = mount(t, `${path}${query}`);
+      expect((await screen.findAllByTestId('repos.evidence')).length).toBeGreaterThan(0);
+      expect(screen.queryByTestId('repos.evidence.capped') !== null).toBe(capped);
+      page.unmount();
+    }
+  });
+
+  it('names a branch without a verdict whose checks failed, also from an older hub', async () => {
+    const t = await taskWorld();
+    const { light: _light, ...older } = develop!;
+    let shown: readonly unknown[] = [{ ...develop, ci: 'failure', light: null }, staging, main];
+    serveSummary(t, () => summary([summaryRepo({ branches: shown })]));
+    const path = `/o/${t.org}/repos/dfxswiss/backend/branches`;
+    const unjudged = () => screen.queryAllByTestId('repos.verdict.unjudged').map((found) => found.dataset.branch);
+    for (const branches of [shown, [{ ...older, ci: 'failure' }, staging, main]]) {
+      shown = branches;
+      const page = mount(t, path);
+      expect(await screen.findByTestId('repos.verdict.unjudged')).toHaveTextContent(
+        'develop red by the checks of its newest commit; the hub has no verdict on the branch yet',
+      );
+      expect(unjudged()).toEqual(['develop']);
+      expect(screen.getByTestId('repos.evidence.empty')).toHaveTextContent('The branch is red');
+      page.unmount();
+    }
+    for (const query of ['?branch=main', '?cause=code']) {
+      const page = mount(t, `${path}${query}`);
+      expect(await screen.findByTestId('repos.evidence.empty')).toHaveTextContent('stands behind a red branch here');
+      expect(unjudged()).toEqual([]);
+      page.unmount();
+    }
+  });
+
+  it('narrows the verdicts of the list page to the branch and the cause of the address', async () => {
+    const t = await taskWorld();
+    const both = [...branches([rows, code]).slice(0, 1), { ...staging, light: develop!.light }, main];
+    serveSummary(t, () => summary([summaryRepo({ branches: both })]));
+    const seen = () =>
+      screen.queryAllByTestId('repos.verdict').map((found) => [
+        found.dataset.branch,
+        ...within(found)
+          .queryAllByTestId('repos.verdict.cause')
+          .map((cause) => cause.dataset.kind),
+      ]);
+    for (const [query, expected] of [
+      [
+        '',
+        [
+          ['develop', 'rows', 'code'],
+          ['staging', 'rows', 'code'],
+        ],
+      ],
+      ['?branch=staging', [['staging', 'rows', 'code']]],
+      ['?branch=develop&cause=code', [['develop', 'code']]],
+      ['?cause=unclear', []],
+    ] as const) {
+      const page = mount(t, `/o/${t.org}/repos/dfxswiss/backend/branches${query}`);
+      await screen.findAllByTestId(expected.length > 0 ? 'repos.verdict' : 'repos.evidence.all.none');
+      expect(seen()).toEqual(expected);
+      // one repair for each cause named there, and none of a cause the filters leave out
+      expect(screen.queryAllByTestId('repos.repair')).toHaveLength(seen().flat().length - seen().length);
+      page.unmount();
+    }
   });
 
   it('names no pull request for a cause none of them brought', async () => {
@@ -1328,6 +1581,7 @@ describe('the routes and navigation', () => {
       '/o/:org/repos/measuring',
       '/o/:org/repos/measuring/runs/all',
       '/o/:org/repos/measuring/nights/all',
+      '/o/:org/repos/measuring/given/all',
       '/o/:org/repos/:owner/:name',
       '/o/:org/repos/:owner/:name/pulls',
       '/o/:org/repos/:owner/:name/branches',
@@ -1351,6 +1605,7 @@ describe('the routes and navigation', () => {
     expect(route('measuring/all')).toBe('/o/:org/repos/:owner/:name');
     expect(route('measuring/runs/all')).toBe('/o/:org/repos/measuring/runs/all');
     expect(route('measuring/nights/all')).toBe('/o/:org/repos/measuring/nights/all');
+    expect(route('measuring/given/all')).toBe('/o/:org/repos/measuring/given/all');
     expect(route('measuring')).toBe('/o/:org/repos/measuring');
   });
 

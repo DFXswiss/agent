@@ -1,4 +1,4 @@
-"""U-HUB-models (timing, rule E-87, ADR-1191 section 6): the calls ADR-1882 changes answer within 100 ms each at a
+"""U-HUB-models (timing, rule E-87, ADR-1191 section 6): the calls ADR-1882 changes answer within the maximum each at a
 volume like production's.
 
 The changed calls: the registration of a `subagent.request` (H4b with `review_child.decide`, the child's placement on a
@@ -35,7 +35,7 @@ import pytest
 
 from agent_hub.agents.combinations import LOG_PROVIDERS
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.loki import service as loki_service
 from agent_hub.models import access
 from agent_hub.notifications import signals as notifications
@@ -63,12 +63,13 @@ from tests.platform.hub.quiet import quiet
 
 BEFORE = os.environ.get("AGENT_HUB_E87_BEFORE") == "1"
 HUB_LINE = re.compile(
-    r"hub\.request method=GET route=/v1/device/state kind=plain status=\d+ ms=([0-9.]+) budget=\w+"
-    r" statements=(\d+) db_ms=([0-9.]+)"
+    r"hub\.request method=GET route=/v1/device/state kind=plain status=\d+ ms=([0-9.]+) max_ms=[0-9.]+"
+    r" budget=(?P<budget>\w+) statements=(\d+) db_ms=([0-9.]+)"
 )
-"""The hub's line of one request of the device state (`agent_hub.http.timing.RequestClock`)."""
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+"""The hub's line of one request of the device state (`agent_hub.http.timing.RequestClock`); `budget` is `ok` or
+`over`."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 TRIES = 20
 CHILDREN = 20_000
 LOG_QUERIES = 50_000
@@ -214,7 +215,7 @@ def test_the_outside_check_of_a_log_query_scans_no_session_and_no_combination(
 
 @pytest.mark.timing
 @pytest.mark.usefixtures("estate")
-def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
+def test_the_calls_of_a_review_child_answer_within_the_maximum_at_production_volume(
     keys: Keys,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
@@ -298,11 +299,8 @@ def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
     )
     # the hub's own measure (ADR-1191 section 2, `agent_hub.http.timing`): every request of the device state as the hub
     # timed it, with its statements' share, and its slowest statements
-    hub = [
-        (float(found.group(1)), int(found.group(2)), float(found.group(3)))
-        for record in caplog.records
-        if (found := HUB_LINE.search(record.getMessage())) is not None
-    ]
+    lines = [line for record in caplog.records if (line := HUB_LINE.search(record.getMessage())) is not None]
+    hub = [(float(line.group(1)), int(line.group(3)), float(line.group(4))) for line in lines]
     print(
         f"\nE-87 hub GET /v1/device/state: {max(item[0] for item in hub):.1f} ms;"
         f" every call (ms, statements, db ms) {hub}"
@@ -310,5 +308,6 @@ def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
     owned = [item for item in timing.TIMINGS.snapshot().statements if "device/state" in item.owner]
     for item in sorted(owned, key=lambda found: -found.largest)[:6]:
         print(f"\nE-87 statement {item.largest * 1000:.1f} ms x{item.count}: {item.shape.text[:150]}")
+    assert [line["budget"] for line in lines] == ["ok"] * len(lines), [line.group(0) for line in lines]
     assert all(max(found) < BOUND for found in figures.values()), figures
     central_images.check()  # switch on: one `IMAGE_BUILDS` per occupancy count; off: none

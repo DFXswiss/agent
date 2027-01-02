@@ -1,13 +1,13 @@
-"""U-HUB-merging (timing, ADR-1191): the tree of the merge conditions answers each call within the maximum of its
-endpoint, 500 ms, in the hub's process, on a real PostgreSQL, and so does every statement it runs. The test judges both
-by the stricter `BOUND_SECONDS`, so a slower answer shows long before the maximum is reached.
+"""U-HUB-merging (timing, ADR-1191): the tree of the merge conditions answers each call within the maximum in the hub's
+process, on a real PostgreSQL, and every statement it runs stays below the maximum.
 
 Volume: 20,000 pull requests of the repository, each linked to a task, with facts and a stored decision; 200,000 check
 runs, among them 20,000 successful runs of each of the measured head's running checks; 60 checks of the measured head,
 ten of them running; 20,000 merge requests of the repository, 200 of them of the measured pull request; both review
 records of the head with 50 merge blockers each, and 20,000 links of the workgroup with extra conditions, 20 of them of
-the measured pull request; and another pull request with 2,000 links of closed tasks without conditions, the worst case
-of `COORDINATOR_HOLD`. The coordinator leads the measured pull request as the last of 20 kept ones of its task.
+the measured pull request; and another pull request with 4,000 links of closed tasks without conditions, half of them
+known by their watch row alone, the worst case of `COORDINATOR_HOLD`. The coordinator leads the measured pull request as
+the last of 20 kept ones of its task.
 
 The calls are measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
 stack, the statements one by one on a connection of the hub's pool; the printed 99th percentile and median are an aid
@@ -105,10 +105,21 @@ SELECT md5('involved-' || n)::uuid, %(wg)s, 1, {TAG.format(i="(30000 + n)")}, md
   'created', repeat('A', 379), %(now)s, %(now)s FROM generate_series(1, 2000) n;
 INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)
 SELECT md5('involved-' || n)::uuid, %(org)s, %(repo)s, %(held)s, md5('closed-' || n)::uuid, {V7}, 'created',
-  'operation', %(now)s FROM generate_series(1, 2000) n
+  'operation', %(now)s FROM generate_series(1, 2000) n;
+INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)
+SELECT %(wg)s, 1, {TAG.format(i="(40000 + n)")}, CASE WHEN n <= 20 THEN %(task)s ELSE md5('closed-' || (n - 20))::uuid
+  END, {V7}, %(now)s FROM generate_series(1, 2020) n;
+INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)
+SELECT %(wg)s, 1, {TAG.format(i="(40000 + n)")}, 'inherit',
+  CASE WHEN n <= 20 THEN '{{"github_approvals": 1}}'::jsonb ELSE '{{}}'::jsonb END, %(user)s, %(now)s
+  FROM generate_series(1, 2020) n;
+INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at, repo_id, number)
+SELECT %(wg)s, 1, {TAG.format(i="(40000 + n)")}, 'clean', %(now)s, %(now)s, %(repo)s,
+  CASE WHEN n <= 20 THEN %(number)s ELSE %(held)s END FROM generate_series(1, 2020) n
 """
 HELD = 999
-"""A pull request with 2,000 links, each of a closed task and without conditions of its own."""
+"""A pull request with 4,000 links, each of a closed task and without conditions of its own: half of them are known by
+their watch row alone (`merging.requests.settings_of`), as 20 links of the measured pull request are."""
 SEEDED = (
     "hub.core_pull",
     "hub.core_pull_task",
@@ -118,6 +129,7 @@ SEEDED = (
     "hub.merge_request",
     "hub.pr_link",
     "hub.pr_link_auto_merge",
+    "hub.pr_link_watch",
     "hub.pr_involvement",
     "hub.task",
     "hub.task_mode",
@@ -161,7 +173,7 @@ def test_the_usual_time_of_a_running_check_is_read_by_its_own_index(
 
 
 @pytest.mark.timing
-def test_the_tree_and_each_of_its_statements_stay_within_the_endpoints_maximum_of_500_ms(
+def test_the_tree_and_each_of_its_statements_stay_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for kind in limits.PER_MINUTE:  # the test measures the route, not the rate limits of one client

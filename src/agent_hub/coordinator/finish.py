@@ -40,7 +40,7 @@ from agent_hub.automerge import conditions, holds, hubfacts, orders, selfmerge
 from agent_hub.mergepolicy import constraints
 from agent_hub.merging import conditions as merge_conditions
 from agent_hub.merging import policy
-from agent_hub.merging.requests import OPEN_LINK, off_at
+from agent_hub.merging.requests import OPEN_LINK, off_at, settings_of
 from agent_hub.pulls.unchanged import known
 
 from . import machine, store
@@ -75,15 +75,16 @@ _SET = (
     + orders.COVERING.format(link="l", task="lt")
     + " IS NOT NULL), t.wg_id, p.org_id,"
     " EXISTS (SELECT 1 FROM hub.merge_freeze z WHERE z.org_id = p.org_id AND z.frozen),"
-    " (SELECT COALESCE(jsonb_agg(q.conditions), '[]'::jsonb) FROM hub.pr_link_auto_merge q"
-    " WHERE q.repo_id = p.repo_id AND q.number = p.number AND q.setting <> 'off'),"
+    " (SELECT COALESCE(jsonb_agg(q.conditions), '[]'::jsonb) FROM "
+    + settings_of("p.repo_id", "p.number")
+    + " q WHERE q.setting <> 'off'),"
     " COALESCE((SELECT g.github_approvals FROM hub.wg_merge_constraints g WHERE g.wg_id = t.wg_id), 0)"
     " FROM hub.core_pull p, hub.task t WHERE p.repo_id = %s AND p.number = %s AND t.id = %s"
 )
 """Whether a person set a link of the pull request `off`, whether the task's workgroup has a merge account
 (`automerge.store.Link.blocker`), whether a person's merge order covers it, the workgroup and the organization, whether
 its merges are frozen (`merging.freeze.frozen`), the conditions of every link of the pull request
-(`pr_link_auto_merge_by_pull`) and the approvals the workgroup's merge constraints ask for."""
+(`merging.requests.settings_of`) and the approvals the workgroup's merge constraints ask for."""
 _CHECKS = (
     "SELECT c.kind, c.name, c.status, c.conclusion FROM hub.core_pull p LEFT JOIN hub.core_pull_facts f"
     " ON f.repo_id = p.repo_id AND f.number = p.number JOIN hub.core_check c ON c.repo_id = p.repo_id"
@@ -120,14 +121,14 @@ link's state names (`requests.OWNER`, `requests.COORDINATOR`), which only a pers
 auto-merge alone (`automerge.store._stopped`). After the hub's own stop the link keeps no facts and is ordered
 again."""
 RING_MAX = 200
-"""The most pull requests one page of `_NAMED_BY` reads; `_named_by` reads on until it has all of them."""
+"""The most pull requests one page of `_NAMED_BY` starts at, and the most it reads from there on; `_named_by` reads on
+until it has all of them."""
 _NAMED_BY = (
     "WITH RECURSIVE named(number) AS (SELECT s.number FROM hub.core_pull s WHERE s.repo_id = %(repo)s"
     " AND s.number = ANY(%(start)s::integer[]) AND s.state = 'open' UNION SELECT e.number FROM named d"
     " JOIN hub.core_pull_facts f ON f.repo_id = %(repo)s AND f.number = d.number"
     " CROSS JOIN LATERAL jsonb_array_elements_text(" + holds.NAMED + ") n"
-    " JOIN hub.core_pull e ON e.repo_id = f.repo_id AND e.number = n::integer AND e.state = 'open'"
-    " AND e.number <> ALL(%(seen)s::integer[]))"
+    " JOIN hub.core_pull e ON e.repo_id = f.repo_id AND e.number = n::integer AND e.state = 'open')"
     " SELECT d.number, ARRAY(SELECT n::integer FROM jsonb_array_elements_text("
     + holds.NAMED
     + ") n), "
@@ -135,15 +136,16 @@ _NAMED_BY = (
     + ", NOT ("
     + known("p")
     + " OR coalesce(f.facts ->> 'fork' = 'true', false))"
-    + f" FROM (SELECT number FROM named LIMIT {RING_MAX}) d"
+    + " FROM (SELECT s.number FROM hub.core_pull s WHERE s.repo_id = %(repo)s AND s.number = ANY(%(start)s::integer[])"
+    f" AND s.state = 'open' UNION (SELECT number FROM named LIMIT {RING_MAX})) d"
     " JOIN hub.core_pull p ON p.repo_id = %(repo)s AND p.number = d.number"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
 )
 """One page of the open pull requests of `start`, those their texts name as earlier ones, those these name, and so on,
-each once and none of those `seen` in a page before: its number, the numbers its own text names, whether the hub leads
-it, and whether nothing may keep its steps from `done` for ever: a head without a change gets no job
-(`unchanged.known`), and a fork's waits for light checks the hub does not start (`machine.FORK_HEAD`). By the unique
-keys `(repo_id, number)`."""
+each once: every open one of `start`, and at most `RING_MAX` found from there. Of each its number, the numbers its own
+text names (at most `holds.NUMBERS_MAX`), whether the hub leads it, and whether nothing may keep its steps from `done`
+for ever: a head without a change gets no job (`unchanged.known`), and a fork's waits for light checks the hub does not
+start (`machine.FORK_HEAD`). By the unique keys `(repo_id, number)`."""
 
 
 class Held(NamedTuple):
@@ -249,9 +251,11 @@ def _asks(facts: conditions.Facts, kept: Mapping[str, Any]) -> bool:
 
 
 def merging_of(connection: psycopg.Connection[Any], repo_id: UUID, number: int) -> dict[str, Any]:
-    """What the merge requests of a finished head no hold keeps from its merge add to the facts of the machine (module
-    docstring): one that waits or runs, or when the newest one ended, with its reason, or the hold of a stopped link or
-    of a person's cancel, after which the hub orders no merge on the same facts."""
+    """What the newest merge request of a finished head no hold keeps from its merge adds to the facts of the machine
+    (module docstring), each with the request's reason as `merge_code`: `merging` while it waits or runs; the hold
+    `SET_OFF` once it was cancelled, by a person or while no link is left that auto-merge would take; the hold
+    `MERGE_STOPPED` where the hub stopped the merge of a link at this head and no such link is left; else `merge_ended`,
+    when it ended, None without a request of this head."""
     found = connection.execute(_MERGING, (repo_id, number)).fetchone()
     state, code, at, persons, stopped, left = found or (None, None, None, False, False, False)
     if state in ("queued", "running"):
@@ -266,17 +270,23 @@ def merging_of(connection: psycopg.Connection[Any], repo_id: UUID, number: int) 
 def _named_by(
     connection: psycopg.Connection[Any], repo_id: UUID, number: int
 ) -> dict[int, tuple[list[int], bool, bool]]:
-    """Every pull request `_NAMED_BY` finds from `number` on, whatever their count: the numbers its text names, whether
-    the hub leads it and whether nothing may keep it from `done`. Each page starts at the named ones no page read."""
+    """Every open pull request `_NAMED_BY` finds from `number` on, whatever their count: the numbers its text names,
+    whether the hub leads it and whether nothing may keep it from `done` for ever. Each page starts at up to `RING_MAX`
+    numbers no page answered yet, `number` or named ones, and answers at least these, a closed one by leaving it out:
+    what is sent is bounded, a page holds at most twice as many, and the reads end."""
     found: dict[int, tuple[list[int], bool, bool]] = {}
-    start = {number}
-    while start:
-        page = {"repo": repo_id, "start": sorted(start), "seen": sorted(found)}
-        rows = connection.execute(_NAMED_BY, page).fetchall()
-        found.update({one: (names, leads, ends) for one, names, leads, ends in rows})
-        if len(rows) < RING_MAX:
-            break
-        start = {name for names, _leads, _ends in found.values() for name in names} - found.keys()
+    answered: set[int] = set()  # in `found`, or known to be not open
+    left = {number}
+    while left:
+        start = sorted(left)[:RING_MAX]
+        rows = connection.execute(_NAMED_BY, {"repo": repo_id, "start": start}).fetchall()
+        page = {one: (names, leads, ends) for one, names, leads, ends in rows}
+        found.update(page)
+        named = {name for names, _leads, _ends in page.values() for name in names}
+        answered.update(start, page)
+        if len(page) < RING_MAX:  # below its limit, so all from `start` on: a named one it does not hold is not open
+            answered |= named
+        left = (left | named) - answered
     return found
 
 

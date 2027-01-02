@@ -1,7 +1,9 @@
 # ADR-1191: Every API call of the hub answers within 100 ms
 
 Status: Accepted (2026-12-14; rule of the owner).
-Supersedes nothing; the page budget of [06-web.md section 12.2a](../spec/06-web.md#122a-page-budget-100-ms) stays as it is and is the stricter bound where it applies.
+Amended by [ADR-4525](4525-every-endpoint-has-its-own-maximum-response-time.md) (2026-12-30): every endpoint has its own maximum, 500 ms by default, in place of the bound of 100 ms; the open calls of section 5 and the stricter bound of section 8 end.
+This record keeps its text: where it says 100 ms, that bound held until 2026-12-30.
+Supersedes nothing; the page budget of [06-web.md section 12.2a](../spec/06-web.md#122a-page-budget) stayed as it was and was the stricter bound where it applies.
 
 - [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-19](../KONZEPT.md#e-19), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
@@ -104,7 +106,7 @@ Not allowed:
 - Raising the bound, also for one route, one client or one environment.
 - A list of exemptions that anyone other than the owner fills.
 - Measuring something narrower than section 2: only the handler, only the statements, only the time to the first byte, or a percentile.
-- Dropping data to be faster: deleting or no longer storing what the hub receives is forbidden by rule [E-66](../KONZEPT.md#e-66) ("The hub does not delete").
+- Dropping data to be faster: deleting or no longer storing what the hub receives is forbidden by rule [E-66](../KONZEPT.md#e-66), because the software would do it of its own accord.
 - Cutting what an answer contains below what the caller needs, so that a second call or a client computation has to make up for it.
 
 A list answered without a page or with a large page, and a request that writes many rows, are ordinary calls of this rule.

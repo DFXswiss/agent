@@ -267,10 +267,11 @@ The order is WP-00 first, then the packages without an ADR-538 dependency, then 
   a test per sent field proves that the device refuses with `decision_missing <field>` when the field is absent and applies no default of its own; the allow-list entries of these items are removed from `tests/platform/runner_decisions/WP-21.json` and its `ceiling` is lowered by the same count
 
 ### WP-22  Pausing, continuing and retrying a session for model reasons is ordered by the hub
-- items: MQ-35, MQ-36, MQ-37, AD-01
-- files: `src/agent_runner/model/fallback.py`, `src/agent_runner/model/retry.py`, `src/agent_runner/model/revocation.py`, `src/agent_runner/model/session_state.py`, `src/agent_runner/model/tasks.py`, `src/agent_hub/sessions/model_retry.py`, `src/agent_hub/sessions/retry.py`
+- items: MQ-35, MQ-36, MQ-37, AD-01, SE-67
+- files: `src/agent_runner/model/fallback.py`, `src/agent_runner/model/retry.py`, `src/agent_runner/model/revocation.py`, `src/agent_runner/model/session_state.py`, `src/agent_runner/model/tasks.py`, `src/agent_runner/subagents/retries.py`, `src/agent_hub/sessions/model_retry.py`, `src/agent_hub/sessions/retry.py`
 - hub decides: the hub issues every platform instruction (`switched`, `available`, `renewed`, the continuation after a rate limit) as a prompt of the one prompt path with its text and the acting person, and owns the retry schedule of a turn a rate limit ended as fields of the session entry (`turn_retry`: `after_s` list, `attempts`);
-  the carrying-on after a refused token disappears with the relay grant of ADR-538 P3
+  the carrying-on after a refused token disappears with the relay grant of ADR-538 P3;
+  the hub names the wait of a child whose refused turn waits, with the time of its next try or none, also to a parent on the child's own device, as it does today for a parent on another device (SE-67)
 - depends on: WP-00, WP-SUB, ADR-538 P3 (MQ-36), ADR-538 P7 (MQ-35)
 - acceptance: the device writes no prompt of its own to a session and keeps no `runner.turn_retry`; a retry survives the move of the session to another device; a session entry without `turn_retry` is not continued by the device (`decision_missing sessions.turn_retry` in its report);
   a test per sent field proves that the device refuses with `decision_missing <field>` when the field is absent and applies no default of its own; the allow-list entries of these items are removed from `tests/platform/runner_decisions/WP-22.json` and its `ceiling` is lowered by the same count
@@ -317,10 +318,10 @@ The order is WP-00 first, then the packages without an ADR-538 dependency, then 
   a test per sent field proves that the device refuses with `decision_missing <field>` when the field is absent and applies no default of its own; the allow-list entries of these items are removed from `tests/platform/runner_decisions/WP-26.json` and its `ceiling` is lowered by the same count
 
 ### WP-27  GitHub workspace transfers: commit, checkout, merge preparation, push and rebase under one rule set
-- items: GA-02, GA-03, GA-06, GA-07, GA-08, GA-09, GA-10, GA-11, GA-16, GA-17, GA-18, GA-19, GA-20, GA-21, GA-22, GA-29, GA-37, GA-51, GA-52, GA-53, GA-54, GB-01, GB-02, GB-03, GB-17, GB-23, GB-24, GB-25, GB-26, GB-27, GB-32, GB-33, GB-36, GB-37, GB-39, RV-06
+- items: GA-02, GA-03, GA-06, GA-07, GA-08, GA-09, GA-10, GA-11, GA-16, GA-17, GA-18, GA-19, GA-20, GA-21, GA-22, GA-29, GA-37, GA-51, GA-52, GA-53, GA-54, GB-01, GB-02, GB-03, GB-17, GB-23, GB-24, GB-25, GB-26, GB-27, GB-32, GB-33, GB-36, GB-37, GB-39, GB-51, RV-06
 - files: `src/agent_runner/github/actions.py`, `src/agent_runner/github/app_form.py`, `src/agent_runner/github/archives.py`, `src/agent_runner/github/artefacts.py`, `src/agent_runner/github/branches.py`, `src/agent_runner/github/bundle.py`, `src/agent_runner/github/checkout.py`, `src/agent_runner/github/commit.py`, `src/agent_runner/github/fork.py`, `src/agent_runner/github/issues.py`,
-  `src/agent_runner/github/joblogs.py`, `src/agent_runner/github/merge3.py`, `src/agent_runner/github/merge_base.py`, `src/agent_runner/github/merge_commit.py`, `src/agent_runner/github/merge_prep.py`, `src/agent_runner/github/pages.py`, `src/agent_runner/github/pull_list.py`, `src/agent_runner/github/pulls.py`, `src/agent_runner/github/push.py`, `src/agent_runner/github/rebase.py`,
-  `src/agent_runner/github/repos.py`, `src/agent_runner/github/snapshot.py`, `src/agent_runner/github/tarsafe.py`, `src/agent_hub/github/limits.py` (new), `src/agent_hub/github/operation_decisions.py` (new)
+  `src/agent_runner/github/joblogs.py`, `src/agent_runner/github/merge3.py`, `src/agent_runner/github/merge_base.py`, `src/agent_runner/github/merge_commit.py`, `src/agent_runner/github/merge_lists.py`, `src/agent_runner/github/merge_prep.py`, `src/agent_runner/github/pages.py`, `src/agent_runner/github/pull_list.py`, `src/agent_runner/github/pulls.py`, `src/agent_runner/github/push.py`,
+  `src/agent_runner/github/rebase.py`, `src/agent_runner/github/repos.py`, `src/agent_runner/github/snapshot.py`, `src/agent_runner/github/tarsafe.py`, `src/agent_hub/github/limits.py` (new), `src/agent_hub/github/operation_decisions.py` (new)
 - hub decides: the central executor of ADR-538 P4 builds trees, merges and pushes; E-76 adds that every rule and bound is one central version sent as parameters, not release content of a device:
   commit limits, secret patterns, protected names and artefact lists, author, committer and co-authors, the signing identity, archive and export bounds, the three-way merge rules and their time and read limits, the fast-forward rule, paging and result cuts,
   and one clock - the central executor's - for everything written to GitHub and into records
@@ -427,7 +428,7 @@ Up to 11 packages can be open at the same time directly after WP-00 (WP-04, WP-0
 WP-01 and WP-20 follow WP-LOAD (#819), WP-22 follows WP-SUB (#818), WP-11 follows WP-06 (DV-04), WP-08 follows WP-07 (SE-40 in `subagents/remote.py`), the last item of WP-15 follows WP-07 (AR-05 in `terminal/attached.py`), and WP-32 starts after WP-02, WP-16 and ADR-538 P6.
 
 The critical path without ADR-538 is WP-00 -> WP-LOAD -> WP-01 -> WP-06 -> WP-07 -> WP-12 (five packages after the foundation; WP-06 also waits for WP-SUB).
-The longest path overall ends in the GitHub lane: WP-00 -> WP-LOAD -> WP-01 -> WP-06 -> WP-07 -> WP-28 -> WP-29 -> WP-27 -> WP-30, gated by ADR-538 P4 from WP-28 on, with WP-27 (36 items) as its largest pull request; ADR-538 P7 closes the last items of WP-04, WP-06, WP-07, WP-08, WP-09, WP-10, WP-11, WP-12, WP-15, WP-17, WP-18, WP-19, WP-20, WP-22, WP-27, WP-29, WP-31 and WP-32.
+The longest path overall ends in the GitHub lane: WP-00 -> WP-LOAD -> WP-01 -> WP-06 -> WP-07 -> WP-28 -> WP-29 -> WP-27 -> WP-30, gated by ADR-538 P4 from WP-28 on, with WP-27 (37 items) as its largest pull request; ADR-538 P7 closes the last items of WP-04, WP-06, WP-07, WP-08, WP-09, WP-10, WP-11, WP-12, WP-15, WP-17, WP-18, WP-19, WP-20, WP-22, WP-27, WP-29, WP-31 and WP-32.
 
 WP-SUB and WP-LOAD name no files yet.
 Their items share these files with numbered packages, which therefore list them under `depends on` and take the files over after #818 and #819:

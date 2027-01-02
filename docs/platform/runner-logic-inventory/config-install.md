@@ -10,6 +10,7 @@
 - `src/agent_runner/encoding.py` | none - base64url coding only
 - `src/agent_runner/files.py` | MI-15
 - `src/agent_runner/failplace.py` | none - log and alarm formatting (`PassAlarm.CLEAN_PASSES` only debounces a log alarm)
+- `src/agent_runner/jsontext.py` | none - formal check of a JSON value
 - `src/agent_runner/logstamp.py` | none - log transport (`MAX_PENDING`, `CLOSE_S` only protect memory and exit)
 - `src/agent_runner/httpshare.py` | none - shared transport (`GUEST_TRANSPORTS` is a memory bound)
 - `src/agent_runner/inbox/__init__.py` | none - empty file
@@ -76,6 +77,7 @@
 - `src/agent_runner/doctor/__init__.py` | none - empty file
 - `src/agent_runner/doctor/checks.py` | MI-40, MI-41, RV-05
 - `src/agent_runner/doctor/cli.py` | MI-40, MI-41
+- `src/agent_runner/doctor/storage.py` | MI-40
 - `src/agent_runner/selfcheck/__init__.py` | none - docstring only
 - `src/agent_runner/selfcheck/check.py` | MI-42
 - `src/agent_runner/selfcheck/tasks.py` | MI-42
@@ -654,7 +656,7 @@
 - risk: medium
 
 ### MI-40  The doctor's verdicts stay on the device
-- where: `src/agent_runner/doctor/checks.py` all `check_*` functions (286-761); `src/agent_runner/doctor/cli.py` `cmd_doctor` (379), `cmd_status` (174), `workvm_slots` (345)
+- where: `src/agent_runner/doctor/checks.py` all `check_*` functions (286-761); `src/agent_runner/doctor/storage.py`; `src/agent_runner/doctor/cli.py` `cmd_doctor` (379), `cmd_status` (174), `workvm_slots` (345)
 - names: `agent_runner.doctor.checks:MIN_LANDLOCK_ABI`, `agent_runner.doctor.checks:CREDENTIAL_SETTINGS`, `agent_runner.doctor.checks:CREDENTIAL_TABLES`, `agent_runner.doctor.checks:LOGIN_PROGRAMS`, `agent_runner.doctor.checks:check_hardware_only`, `agent_runner.doctor.cli:cmd_doctor`, `agent_runner.doctor.cli:cmd_status`
 - kind: measure-decide, threshold
 - decides: nothing the daemon acts on: it measures the host, store, images, open files and what of a credential function is left (`hardware_only`), and prints the result to the person at the terminal.

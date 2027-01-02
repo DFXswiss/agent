@@ -1,15 +1,25 @@
 """Merge the hub's request lines into the response-time file: the slowest request of every endpoint in the fed log.
 
 `docs/platform/measurements/response-times.csv` holds one row per endpoint of the hub, with the duration of the slowest
-request of its last fed log in ms, the time of the newest request of that log and until when the row is ignored (columns
-`endpoint,duration_ms,measured_at,ignored_until`, rows sorted by path, then method, and one blank line between two
-rows, so git merges changes of two neighbouring rows without a conflict; a file without these lines is read as well and
-stays without them, and a row without the last column is read as one that is not ignored). An endpoint that was never
-measured has the row
-`<endpoint>,0,0,`: `0` in both columns says that there is no measurement, never that the endpoint took 0 ms. The hub
-writes one line `hub.request` per request (`agent_hub.http.timing`):
+request of its last fed log in ms, the time of the newest request of that log, until when the row is ignored, and the
+maximum response time of the endpoint in ms with its reason (columns
+`endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason`, rows sorted by path, then method, and one blank line
+between two rows, so git merges changes of two neighbouring rows without a conflict; a file without these lines is read
+as well and stays without them, and so is one from before the last columns). An endpoint that was never measured has the
+row `<endpoint>,0,0,,500,`: `0` in both columns says that there is no measurement, never that the endpoint took 0 ms.
 
-    hub.request method=GET route=/v1/tasks/{task} kind=plain status=200 ms=12.3 budget=ok statements=2 db_ms=1.0
+**The maximum** (owner's rule of 2026-12-30): every single request stays within `max_ms` of its own row. The default is
+`DEFAULT_MAX_MS` of `scripts/list_entries.py`; more needs a `max_reason`, less needs none (`maximum_problem`). It stands
+in the CSV file alone: no measurement and no entry changes it, only
+
+    python3 scripts/response_times.py --maximum "<endpoint>" <ms> "<reason>"
+    python3 scripts/response_times.py --table
+
+where `--table` writes the maxima other than the default for the hub (`TABLE`), as `--maximum` and `--routes` do too.
+
+The hub writes one line `hub.request` per request (`agent_hub.http.timing`), with the maximum it judged the request by:
+
+    hub.request method=GET route=/v1/tasks/{task} kind=plain status=200 ms=12.3 max_ms=500 budget=ok statements=2 ...
 
 The line itself names no time, so the time of a measurement is the timestamp in front of it, as the container log
 writes it with `docker logs --timestamps` (`2026-12-24T08:58:05.531234567Z INFO:     hub.request ...`); an offset
@@ -17,25 +27,28 @@ other than `Z` is turned into UTC. The person or session that operates the hub f
 
     timeout 24h docker logs --timestamps --follow <hub container> 2>&1 | python3 scripts/response_times.py
 
-Every `hub.request` line counts, and the bound holds for every single request (ADR-1191): the slowest request of the fed
-log decides an endpoint (`<method> <route>`), never its newest line alone. Its row gets that duration and the time of
-the endpoint's newest line in the log, up to which it was judged. A line the hub flags `budget=over` with `ms=100.0`
-(it writes one decimal) counts as `OVER_ROUNDED`, over the bound. An endpoint whose newest line is not newer than its
-row keeps the row, except that the slower one of two logs that end with the same request stays; a measured route the
-file does not hold yet is added. So feeding the same log twice, in any order of its lines, or an older one, changes
-nothing (a time in the future, from a wrong clock, counts as older). What is no route of the hub, such as `(unmatched)`
-for the requests no route serves, gets no row and is named on standard error. Lines that are no `hub.request` line are
-ignored; a `hub.request` line without a timestamp in front or with a field that does not parse is skipped and counted on
-standard error. Standard library only.
+Every `hub.request` line counts, and the maximum holds for every single request (ADR-1191): the slowest request of the
+fed log decides an endpoint (`<method> <route>`), never its newest line alone. Its row gets that duration and the time
+of the endpoint's newest line in the log, up to which it was judged. A line the hub flags `budget=over` with a
+duration that is not over its `max_ms` (it writes one decimal) counts as `ROUNDED` more than that maximum, so the hub's
+verdict holds for a maximum of any decimals. An endpoint whose newest
+line is not newer than its row keeps the row, except that the slower one of two logs that end with the same request
+stays; a measured route the file does not hold yet is added. So feeding the same log twice, in any order of its lines,
+or an older one, changes nothing (a time in the future, from a wrong clock, counts as older). What is no route of the
+hub, such as `(unmatched)` for the requests no route serves, gets no row and is named on standard error. Lines that are
+no `hub.request` line are ignored; a `hub.request` line without a timestamp in front or with a field that does not parse
+is skipped and counted on standard error. Standard library only.
 
-Every endpoint with a request over `BOUND_MS` in the fed log is named on standard error with its count, also when a
+Every endpoint with a request over its maximum in the fed log is named on standard error with its count, also when a
 newer row stays. `request-counts.csv` beside the file keeps, for each endpoint, how many requests its last fed log of
-more than one had, how many of them were over `BOUND_MS` and the time of the newest one (columns
-`endpoint,requests,over_100_ms,measured_at`, with the blank lines of the file). A single request, such as the one line
+more than one had, how many of them were over its maximum and the time of the newest one (columns
+`endpoint,requests,over_max,measured_at`, with the blank lines of the file). A single request, such as the one line
 of a test VM, writes no count: its row says everything, and the count of the last log stays. Of two counted logs that
 end at the same time, the row and the count come from the same one, and a count of that time without a request over the
 bound goes when a single request puts the row over it. The counts have a file of their own because the readers of
-the response times (the hub, the release gate, the merge of the lists) refuse a file with other columns.
+the response times (the hub, the release gate, the merge of the lists) refuse a file with other columns. A file from
+before 2026-12-30 counted the requests over the former bound of 100 ms: only its counts without one are read, because
+the others say nothing about the maximum.
 
     python3 scripts/response_times.py --routes
 
@@ -57,8 +70,9 @@ logger (`tests/platform/hub/measured.py`), and the line is fed like a `hub.reque
 
 set and take back `ignored_until`. Until that time the row holds nothing back, whatever it says; it lies at most
 `IGNORE_DAYS` days ahead at every moment a check reads it (`ignored`). When it may be used says
-`images/harness/topics/tests.md`. A value of at most `BOUND_MS` that is entered takes the time back by itself, a slower
-one leaves it: a log with a request over the bound never takes it back. Nothing here changes a duration or its time.
+`images/harness/topics/tests.md`. A value within the maximum of its row that is entered takes the time back
+by itself, a slower one leaves it: a log with a request over the maximum never takes it back. Nothing
+here changes a duration or its time.
 
 A file whose header has no `ignored_until` yet keeps that form: only a row that is ignored gets the column, so a change
 of one row changes no other line. `--column` gives the header and every row the column.
@@ -67,7 +81,7 @@ of one row changes no other line. `--column` gives the header and every row the 
 
 merges lines of a test VM for endpoints no change touches, as the measuring run of develop does (ADR-2852). A test's
 database is smaller than production's, so a value of a test VM says nothing against a slow one of production:
-`production-values.csv` beside the file holds the values over `BOUND_MS` measured in production, and a row of one of
+`production-values.csv` beside the file holds the values over their maximum measured in production, and a row of one of
 them stays as it is, also its `ignored_until`, unless the test VM was slower than production. The row stays kept after
 such a slower value too, until a value no slower than production's is entered without this option. Standard output names
 each kept row with both values. The counts stay as they are.
@@ -78,15 +92,22 @@ the value of the test VM is entered like any other, by no hand and no new ignore
 value of production, and `scripts/response_times_check.py` goes on naming it.
 
 A small database is no proof against a volume like production's either: `volume-values.csv` beside the file holds the
-values over `BOUND_MS` that the volume scenes measured (`scripts/measure_response_time.py --volume`, `update` with
+values over their maximum that the volume scenes measured (`scripts/measure_response_time.py --volume`, `update` with
 `volume`), in the form of `production-values.csv`, and `--keep-production` keeps a row of one of them the same way and
-as long. Only a measuring run of the scenes changes that file: it puts in each route it measured over the bound and
+as long. Only a measuring run of the scenes changes that file: it puts in each route it measured over its maximum and
 takes out each one it measured within it. No run of the other list shows such an overrun, because a duration makes no
 test run red (ADR-3753): once the row holds a faster value, that file alone keeps it, and
 `scripts/response_times_check.py` names it. The lines of such a run replace a value of the file only as a row is
 replaced (`replaces`): an older measurement, or a faster one of the same time, leaves the value. The run's standard
 output marks each line `scene=volume` (`VOLUME_MARK`), so feeding it into another checkout treats the routes of those
 lines as the run itself does, `volume-values.csv` included.
+
+    python3 scripts/response_times.py --judge ["<endpoint>" ...]
+
+judges the kept values again after a maximum changed: a value of `production-values.csv` or `volume-values.csv` within
+the maximum of its row leaves its file, one over it stays, and no value changes. An endpoint it names stays in
+`production-values.csv` too: production answered another request of it over the maximum, which the value of one request
+does not show. The counts are written with the columns above.
 
     python3 scripts/response_times.py --resolve
 
@@ -123,30 +144,35 @@ import re
 import shutil
 import sys
 import tempfile
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from types import ModuleType
+from types import MappingProxyType, ModuleType
 from typing import Any, NamedTuple, TextIO
 
 ROOT = Path(__file__).resolve().parents[1]
 FILE = ROOT / "docs" / "platform" / "measurements" / "response-times.csv"
 """The response-time file of the repository."""
 PRODUCTION = "production-values.csv"
-"""The file beside it with production's values over the bound, in the same form without the last column."""
+"""The file beside it with the values of the endpoints that were over their maximum in production, in the form of
+`OLDER[1]`."""
 VOLUME_VALUES = "volume-values.csv"
-"""The file beside it with the values over the bound of the volume scenes, in the form of `PRODUCTION`."""
+"""The file beside it with the values over the maximum of the volume scenes, in the form of `PRODUCTION`."""
 COUNTS = "request-counts.csv"
 """The file beside it with the requests of each endpoint's last fed log of more than one; there once a log was fed."""
-COUNT_HEADER = ("endpoint", "requests", "over_100_ms", "measured_at")
+COUNT_HEADER = ("endpoint", "requests", "over_max", "measured_at")
+FORMER_COUNT_HEADER = ("endpoint", "requests", "over_100_ms", "measured_at")
+"""The columns while one bound of 100 ms held for every endpoint (`read_counts`)."""
 ROUTES = Path("docs", "platform", "hub-call-inventory", "routes")
 """The route files of the hub call inventory, below the root of a checkout: one per route and method of the hub."""
 NEVER = "0"
 """Both values of an endpoint that was never measured; the hub writes a measured duration with a decimal (`0.0`)."""
-HEADER = ("endpoint", "duration_ms", "measured_at", "ignored_until")
-"""Its columns; a file or a row from before the last one is read as well."""
-BOUND_MS = 100.0
-"""The bound of every hub call (rule E-87, ADR-1191)."""
+HEADER = ("endpoint", "duration_ms", "measured_at", "ignored_until", "max_ms", "max_reason")
+"""Its columns; a file or a row of `OLDER` is read as well."""
+OLDER = (HEADER[:4], HEADER[:3])
+"""The columns from before the maxima, and from before `ignored_until`."""
+TABLE = Path("src", "agent_hub", "http", "maximum_table.py")
+"""The maxima other than the default as the hub reads them, below the root of a checkout (`table_text`)."""
 IGNORE_DAYS = 30
 """How far ahead an `ignored_until` of one of the two lists may lie. The one place of this number."""
 RENEWAL_HOURS = 48
@@ -167,11 +193,12 @@ LINE = re.compile(
     r"^(?P<at>\S+)\s.*?\bhub\.request\s+method=(?P<method>\S+)\s+route=(?P<route>\S+)\s.*?\bms=(?P<ms>\S+)"
 )
 """A timestamped `hub.request` line: its timestamp, method, route and duration in ms."""
-OVER = re.compile(r"\sbudget=over(?:\s|$)")
-"""The hub's own flag of a request over the bound, which also marks one its duration rounds down to `BOUND_MS`."""
-OVER_ROUNDED = "100.01"
-"""The duration of a flagged request written as `BOUND_MS`: the hub writes one decimal, so it took more than 100.0 and
-less than 100.05 ms, and this value in between keeps its row over the bound."""
+OVER = re.compile(r"\smax_ms=(?P<max>\S+)\s+budget=over(?:\s|$)")
+"""The hub's own flag of a request over its maximum, which also marks one its duration rounds down to it."""
+ROUNDED = 0.01
+"""What a flagged request whose written duration is not over its maximum gets more than that maximum: the hub writes the
+duration with one decimal and the maximum as the list says it, so the request took less than 0.05 ms more than it
+wrote, and this value keeps its row over the maximum, whatever decimals that one has (`measurement`)."""
 WORK_LINE = re.compile(r"^(?P<at>\S+)\s.*?\bhub\.measured\s+work=(?P<route>\S+)\s.*?\bms=(?P<ms>\S+)")
 """A timestamped `hub.measured` line of a test: its timestamp, the name of the work and its duration in ms."""
 VOLUME_MARK = " scene=volume"
@@ -196,17 +223,24 @@ NUMBER = re.compile(r"[0-9]{1,18}")
 
 class Row(NamedTuple):
     """One row: the endpoint, the duration of the slowest request of its last fed log in ms as written, the time of the
-    newest request of that log (UTC) and its `ignored_until` as written; an endpoint that was never measured has the
-    duration `NEVER` and no time."""
+    newest request of that log (UTC), its `ignored_until` and its maximum with the reason, as written; an endpoint that
+    was never measured has the duration `NEVER` and no time."""
 
     endpoint: str
     duration_ms: str = NEVER
     measured_at: datetime | None = None
     ignored_until: str = ""
+    max_ms: str = ""
+    max_reason: str = ""
+
+    @property
+    def maximum(self) -> float:
+        """The maximum the row is judged by in ms, the default while it says none (`maximum_problem` names that)."""
+        return entries.maximum(self.max_ms) or DEFAULT_MAX_MS
 
 
 class Count(NamedTuple):
-    """The requests of an endpoint in a fed log, how many of them were over `BOUND_MS` and the time of the newest."""
+    """The requests of an endpoint in a fed log, how many of them were over its maximum and the time of the newest."""
 
     endpoint: str
     requests: int
@@ -251,11 +285,37 @@ def beside(name: str) -> ModuleType:
 
 
 entries = beside("list_entries")
+DEFAULT_MAX_MS: float = entries.DEFAULT_MAX_MS
+"""The maximum of an endpoint without one of its own, in ms."""
+DEFAULT_TEXT = f"{DEFAULT_MAX_MS:g}"
+"""It as the column `max_ms` says it."""
+MAXIMUM_REASONS = {
+    "no_maximum": ("without maximum", 'give it one: `scripts/response_times.py --maximum "<endpoint>" <ms>`'),
+    "no_reason": (
+        f"over {DEFAULT_TEXT} ms without reason",
+        'write the reason: `scripts/response_times.py --maximum "<endpoint>" <ms> "<reason>"`',
+    ),
+}
+"""Why the maximum of a row does not pass: the words of a message and what to do."""
+
+
+def maximum_problem(row: Any) -> str:
+    """The reason of `MAXIMUM_REASONS` the maximum of a row does not pass for, empty when it does: every row has one,
+    and one above the default says why."""
+    found = entries.maximum(row.max_ms)
+    if found is None:
+        return "no_maximum"
+    return "no_reason" if found > DEFAULT_MAX_MS and not row.max_reason.strip() else ""
 
 
 def bare(row: Any) -> Any:
-    """A row of either list without its `ignored_until`, to compare the runs or measurements alone."""
-    return row._replace(ignored_until="")
+    """A row of either list without its `ignored_until` and its maximum, to compare the runs or measurements alone."""
+    return row._replace(**{name: "" for name in HEADER[3:] if name in row._fields})
+
+
+def limited(row: Any, held: Any) -> Any:
+    """The row with the maximum and the reason of the row `held` of its endpoint, None for an endpoint without one."""
+    return row if held is None else row._replace(max_ms=held.max_ms, max_reason=held.max_reason)
 
 
 def kept_until(mine: Any, old: Any, base: Any, won: Any, good: bool) -> str:
@@ -269,6 +329,18 @@ def kept_until(mine: Any, old: Any, base: Any, won: Any, good: bool) -> str:
     if base.ignored_until == old.ignored_until:
         return str(mine.ignored_until)
     return str(max(mine.ignored_until, base.ignored_until))
+
+
+def kept_maximum(mine: Row, old: Row, base: Row) -> Row:
+    """The row whose maximum a merge of `mine` and `base` gives; `old` is their common ancestor. The side that
+    changed it decides, and the lower maximum when both did; a side from before the maxima says none."""
+    if not (mine.max_ms and base.max_ms):
+        return mine if mine.max_ms else base
+    if (mine.max_ms, mine.max_reason) == (old.max_ms, old.max_reason):
+        return base
+    if (base.max_ms, base.max_reason) == (old.max_ms, old.max_reason):
+        return mine
+    return min(mine, base, key=lambda row: row.maximum)
 
 
 def sides(text: str) -> tuple[str, str, str]:
@@ -321,7 +393,7 @@ def replaces(row: Row, held: Row | None) -> bool:
 def later(count: Count, row: Row | None, held: Count | None, before: Row | None) -> bool:
     """Whether `count` replaces `held`; `row` and `before` are the rows beside them. It does when it is newer. Of the
     same time, the log with the slower request counts, as it decides the row (`replaces`), then the one with more
-    requests over the bound, then the one with more requests."""
+    requests over the maximum, then the one with more requests."""
     if held is None or newer(count, held):
         return True
     if count.measured_at != held.measured_at:
@@ -419,16 +491,17 @@ def duration(text: str) -> str | None:
 
 def measurement(line: str) -> Row | None:
     """The measurement of a timestamped `hub.request` or `hub.measured` line, else None. A request the hub flags over
-    the bound (`budget=over`) is over it here too, also when its written duration rounds down to the bound
-    (`OVER_ROUNDED`)."""
+    its maximum (`budget=over`) is over it here too, also when its written duration rounds down to that maximum or
+    below it (`ROUNDED`)."""
     found = LINE.match(line) or WORK_LINE.match(line)
     if found is None:
         return None
     moment, ms = timestamp(found.group("at")), duration(found.group("ms"))
     if moment is None or ms is None:
         return None
-    if float(ms) == BOUND_MS and OVER.search(line):
-        ms = OVER_ROUNDED
+    limit = None if (over := OVER.search(line)) is None else entries.maximum(over.group("max"))
+    if limit is not None and float(ms) <= limit:
+        ms = f"{limit + ROUNDED:.2f}"  # two decimals take at most 0.005 off, so it stays over any maximum
     method = found.group("method") if found.re is LINE else WORK
     # `NEVER` is no duration in the file, so a whole `0` gets the decimal the hub writes
     return Row(f"{method} {found.group('route')}", "0.0" if ms == NEVER else ms, moment)
@@ -452,10 +525,12 @@ def newest(lines: Iterable[str]) -> tuple[dict[str, Row], int]:
     return found, skipped
 
 
-def fed(lines: Iterable[str]) -> tuple[dict[str, Row], dict[str, Count], int]:
+def fed(
+    lines: Iterable[str], limits: Mapping[str, Row] = MappingProxyType({})
+) -> tuple[dict[str, Row], dict[str, Count], int]:
     """What the log `lines` says of every endpoint: the duration of its slowest request with the time of its newest one,
-    the counts of its requests, and the count of `hub.request` lines that were skipped. It keeps no line, so a log of
-    any length can be fed."""
+    the counts of its requests, and the count of `hub.request` lines that were skipped. Each request is judged by the
+    maximum of its endpoint in the rows `limits`. It keeps no line, so a log of any length can be fed."""
     rows: dict[str, Row] = {}
     counts: dict[str, Count] = {}
     skipped = 0
@@ -467,6 +542,7 @@ def fed(lines: Iterable[str]) -> tuple[dict[str, Row], dict[str, Count], int]:
             skipped += 1
             continue
         name = row.endpoint
+        row = limited(row, limits.get(name))
         held, seen = rows.get(name, row), counts.get(name, Count(name, 0, 0, row.measured_at))
         last = row if newer(row, seen) else seen
         assert last.measured_at is not None
@@ -484,9 +560,11 @@ def cells(text: str) -> list[list[str]]:
 
 
 def read_counts(text: str) -> dict[str, Count]:
-    """The counts of the text of `COUNTS`, by endpoint; ValueError for a file of another shape."""
+    """The counts of the text of `COUNTS`, by endpoint, of one with `FORMER_COUNT_HEADER` those without a request over
+    the former bound; ValueError for a file of another shape."""
     lines = cells(text)
-    if lines and tuple(lines[0]) != COUNT_HEADER:
+    former = bool(lines) and tuple(lines[0]) == FORMER_COUNT_HEADER
+    if lines and not former and tuple(lines[0]) != COUNT_HEADER:
         raise ValueError(f"the header of {COUNTS} is {','.join(lines[0])!r}, not {','.join(COUNT_HEADER)!r}")
     counts: dict[str, Count] = {}
     for number, fields in enumerate(lines[1:], start=2):
@@ -496,7 +574,7 @@ def read_counts(text: str) -> dict[str, Count]:
         if count is None or count.endpoint in counts:
             raise ValueError(f"line {number} of {COUNTS} is no row of its own of {','.join(COUNT_HEADER)}")
         counts[count.endpoint] = count
-    return counts
+    return {name: count for name, count in counts.items() if not (former and count.over)}
 
 
 def count_of(fields: Sequence[str]) -> Count | None:
@@ -517,7 +595,7 @@ def read(text: str) -> dict[str, Row]:
     if not lines:
         return {}
     header = lines[0]
-    if tuple(header) not in (HEADER, HEADER[:-1]):
+    if tuple(header) not in (HEADER, *OLDER):
         raise ValueError(f"the header is {','.join(header)!r}, not {','.join(HEADER)!r}")
     rows: dict[str, Row] = {}
     for number, fields in enumerate(lines[1:], start=2):
@@ -533,21 +611,23 @@ def read(text: str) -> dict[str, Row]:
 def row_of(fields: Sequence[str]) -> Row | None:
     """The row of the fields of one line of the file, None when they have another form; `NEVER` in only one of the two
     values is no row."""
-    if len(fields) not in (len(HEADER), len(HEADER) - 1):
+    if len(fields) not in {len(header) for header in (HEADER, *OLDER)}:
         return None
-    endpoint, ms, at, until = *fields, *[""] * (len(HEADER) - len(fields))
+    endpoint, ms, at, *rest = *fields, *[""] * (len(HEADER) - len(fields))
     if NEVER in (ms, at):
-        return Row(endpoint, ignored_until=until) if ms == at else None
+        return Row(endpoint, NEVER, None, *rest) if ms == at else None
     moment = timestamp(at)
-    return None if moment is None or duration(ms) is None else Row(endpoint, ms, moment, until)
+    return None if moment is None or duration(ms) is None else Row(endpoint, ms, moment, *rest)
 
 
 def merged(held: Mapping[str, Row], found: Mapping[str, Row]) -> list[Row]:
     """The rows of the file after the measurements of `found` that replace theirs (`replaces`), sorted by path, then
-    method. One within the bound takes the `ignored_until` of its row back, a slower one keeps it."""
+    method. One within the maximum of its row takes the `ignored_until` of the row back, a slower one keeps it; the row
+    keeps its maximum."""
     rows = dict(held)
-    for endpoint, row in found.items():
+    for endpoint, measured in found.items():
         before = rows.get(endpoint)
+        row = limited(measured, before)
         if replaces(row, before):
             until = "" if before is None or within(row) else before.ignored_until
             rows[endpoint] = row._replace(ignored_until=until)
@@ -557,9 +637,9 @@ def merged(held: Mapping[str, Row], found: Mapping[str, Row]) -> list[Row]:
 def production_kept(
     held: Mapping[str, Row], found: Mapping[str, Row], production: Mapping[str, Row], now: datetime
 ) -> list[str]:
-    """The endpoints of `found` whose row holds a value of production over the bound that a test VM does not replace at
-    the time `now`: the row is still that value, or a slower one entered since, the new one is no slower than production
-    was, and the row holds nothing back until a later night renewed it (`lasts`)."""
+    """The endpoints of `found` whose row holds a value of `PRODUCTION` that a test VM does not replace at the time
+    `now`: the row is still that value, or a slower one entered since, the new one is no slower than production was, and
+    the row holds nothing back until a later night renewed it (`lasts`)."""
     kept = []
     for endpoint in sorted(found.keys() & held.keys() & production.keys()):
         row, real = held[endpoint], production[endpoint]
@@ -578,8 +658,8 @@ def lasts(row: Row, now: datetime) -> bool:
 
 
 def within(row: Row) -> bool:
-    """Whether the row holds a measurement within the bound."""
-    return row.measured_at is not None and float(row.duration_ms) <= BOUND_MS
+    """Whether the row holds a measurement within its maximum."""
+    return row.measured_at is not None and float(row.duration_ms) <= row.maximum
 
 
 def resolved(text: str, routes: Iterable[str]) -> list[Row]:
@@ -592,8 +672,9 @@ def resolved(text: str, routes: Iterable[str]) -> list[Row]:
         if ours is None or theirs is None:
             rows.append(ours or theirs or Row(name))
             continue
-        won = ours if replaces(ours, theirs) else theirs
-        until = kept_until(ours, old.get(name, Row(name)), theirs, won, within(won))
+        before = old.get(name, Row(name))
+        won = limited(ours if replaces(ours, theirs) else theirs, kept_maximum(ours, before, theirs))
+        until = kept_until(ours, before, theirs, won, within(won))
         rows.append(won._replace(ignored_until=until))
     return sorted(rows, key=order)
 
@@ -611,7 +692,7 @@ def counted(
 
 
 def without_singles(counts: Mapping[str, Count], rows: Iterable[Row]) -> dict[str, Count]:
-    """The `counts` without those that name no request over the bound although the row of the same time is over it: a
+    """The `counts` without those that name no request over the maximum although the row of the same time is over it: a
     single request, which writes no count, decided that row."""
     slow = {(row.endpoint, row.measured_at) for row in rows if row.measured_at is not None and not within(row)}
     return {name: count for name, count in counts.items() if count.over or (name, count.measured_at) not in slow}
@@ -639,17 +720,25 @@ def line_of(values: Sequence[str], every: bool) -> Sequence[str]:
     return values if every or values[-1] else values[:-1]
 
 
-def text_of(rows: Sequence[Row], blank: bool = True, every: bool = True) -> str:
-    """The file's text of `rows`, with a blank line between two of them unless `blank` is false, and with the last
-    column in the header and in every row unless `every` is false: then only in a row that is ignored."""
+def header_of(text: str) -> tuple[str, ...]:
+    """The columns a file with this text is written with: the most any header in it has (two in the conflict of a
+    merge), or all of them for a file that has none yet."""
+    lines = text.splitlines()
+    return next((header for header in (HEADER, *OLDER) if ",".join(header) in lines), HEADER)
+
+
+def text_of(rows: Sequence[Row], blank: bool = True, header: Sequence[str] = HEADER) -> str:
+    """The file's text of `rows` with the columns of `header`, and with a blank line between two of them unless `blank`
+    is false. A header without `ignored_until` has it only in a row that is ignored."""
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
-    writer.writerow(HEADER if every else HEADER[:-1])
+    writer.writerow(header)
     for number, row in enumerate(rows):
         if number and blank:
             out.write("\n")
         at = written(row.measured_at) if row.measured_at else NEVER
-        writer.writerow(line_of((row.endpoint, row.duration_ms, at, row.ignored_until), every))
+        values = (row.endpoint, row.duration_ms, at, *row[3:])
+        writer.writerow(values if len(header) == len(HEADER) else line_of(values[:4], len(header) == 4))
     return out.getvalue()
 
 
@@ -671,25 +760,31 @@ def file_rows(path: Path) -> dict[str, Row]:
 
 
 def values_of(rows: Iterable[Row]) -> dict[str, tuple[str, ...]]:
-    """The rows as `list_entries` takes them."""
+    """The rows as `list_entries` takes them, without their maxima, which no entry holds."""
     return {
         row.endpoint: (row.duration_ms, written(row.measured_at) if row.measured_at else NEVER, row.ignored_until)
         for row in rows
     }
 
 
+def form_of(rows: Mapping[str, Row]) -> Any:
+    """The form of the list (`list_entries.TIMES`) with the maxima of these rows."""
+    return entries.TIMES.limited({name: row.maximum for name, row in rows.items()})
+
+
 def with_entries(base: Mapping[str, Row], texts: Mapping[str, str], production: str = "") -> dict[str, Row]:
-    """The rows of the list whose file has the rows `base` and whose entries have these `texts`; `production` is the
-    text of `PRODUCTION` beside it. ValueError for an entry with a value of another form."""
+    """The rows of the list whose file has the rows `base` and whose entries have these `texts`, each with its maximum
+    of the file; `production` is the text of `PRODUCTION` beside it. ValueError for an entry with a value of another
+    form."""
     if not texts:
         return dict(base)
     rows: dict[str, Row] = {}
     real = entries.rows_in(entries.TIMES, production)
-    for name, values in entries.merged(entries.TIMES, values_of(base.values()), texts, real).rows.items():
+    for name, values in entries.merged(form_of(base), values_of(base.values()), texts, real).rows.items():
         row = row_of((name, *values))
         if row is None:
             raise ValueError(f"{name}: an entry holds a value of another form")
-        rows[name] = row
+        rows[name] = limited(row, base.get(name))
     return rows
 
 
@@ -745,10 +840,17 @@ def put(path: Path, text: str) -> None:
         os.replace(temporary, path)
 
 
+def given(row: Row) -> Row:
+    """The row with the default for a maximum it does not say, as the file holds it."""
+    return row if row.max_ms else row._replace(max_ms=DEFAULT_TEXT)
+
+
 def store(path: Path, rows: Sequence[Row], every: bool = False) -> None:
-    """Write the file at `path` in the form it has (`apart`, `full`); with `every` each row gets the last column."""
+    """Write the file at `path` in the form it has (`apart`, `header_of`), a row without a maximum with the default;
+    with `every` each row gets the column `ignored_until`."""
     text = path.read_text(encoding="utf-8") if path.exists() else ""
-    put(path, text_of(rows, apart(text), every or full(text)))
+    header = header_of(text)
+    put(path, text_of([given(row) for row in rows], apart(text), OLDER[0] if every and header == OLDER[1] else header))
 
 
 Reads = Callable[[dict[str, Any], Mapping[str, str]], Any]
@@ -858,7 +960,8 @@ def held_by(
     found = set()
     for run, moment in ran.items():
         name, at = map(re.escape, run)
-        lines = rf'^("?{name}"?,([^,]*,){{{form.time}}}{at}|[0-9a-f]{{8}},{at},(.*,)?"?{name}"?$)'
+        # the mark of an entry, with the random characters the first line of a new one has behind it (`list_entries`)
+        lines = rf'^("?{name}"?,([^,]*,){{{form.time}}}{at}|[0-9a-f]{{8,}},{at},(.*,)?"?{name}"?$)'
         search = (*every, "--text", since(moment), f"-G{lines}")
         if git("log", "-1", "--format=%H", *search, base, "--", *places):
             found.add(run)
@@ -885,7 +988,7 @@ def save(path: Path, rows: Sequence[Row], now: datetime | None = None) -> None:
     takes all of them while it has no row."""
     base = file_rows(path)
     if base and entries.folder(path).is_dir():
-        entries.write(entries.TIMES, path, values_of(base.values()), values_of(rows), now or datetime.now(UTC))
+        entries.write(form_of(base), path, values_of(base.values()), values_of(rows), now or datetime.now(UTC))
     else:
         store(path, rows)
 
@@ -917,8 +1020,30 @@ def slower(one: Mapping[str, Row], other: Mapping[str, Row]) -> dict[str, Row]:
     return both
 
 
+def judge(path: Path, over: Collection[str]) -> list[str]:
+    """Judge the values beside the response-time file `path` again by the maxima of its rows (module docstring); what
+    left. ValueError for one of `over` without a value of production."""
+    left = []
+    with alone(path):
+        rows = file_rows(path)
+        for name, stays in ((PRODUCTION, frozenset(over)), (VOLUME_VALUES, frozenset())):
+            file = path.with_name(name)
+            held = read(file.read_text(encoding="utf-8")) if file.exists() else {}
+            if missing := sorted(stays - held.keys()):
+                raise ValueError(f"{name} has no value of {', '.join(missing)}")
+            gone = {one for one, row in held.items() if one not in stays and within(limited(row, rows.get(one)))}
+            if gone:
+                kept = [row for one, row in held.items() if one not in gone]
+                put(file, text_of(sorted(kept, key=order), header=OLDER[1]))
+            left += [f"{name}: {one}: {held[one].duration_ms} ms is within its maximum" for one in sorted(gone)]
+        counts = path.with_name(COUNTS)
+        if counts.exists():
+            put(counts, counts_text(counts_beside(path).values()))
+    return left
+
+
 def store_volume(path: Path, measured: Mapping[str, Row]) -> None:
-    """Put the values over the bound of a measuring run of the volume scenes into `VOLUME_VALUES` beside `path`, and
+    """Put the values over the maximum of a measuring run of the volume scenes into `VOLUME_VALUES` beside `path`, and
     take out those it measured within it, each only when its measurement replaces the held value as it would replace a
     row (`replaces`): an older one, or a faster one of the same time, leaves the value. Unchanged values write
     nothing."""
@@ -932,7 +1057,7 @@ def store_volume(path: Path, measured: Mapping[str, Row]) -> None:
         else:
             values[name] = row._replace(ignored_until="")
     if values != held:
-        put(path.with_name(VOLUME_VALUES), text_of(sorted(values.values(), key=order), every=False))
+        put(path.with_name(VOLUME_VALUES), text_of(sorted(values.values(), key=order), header=OLDER[1]))
 
 
 def update(
@@ -947,7 +1072,7 @@ def update(
     """Merge the measurements of `routes` in the log `lines` (`fed`) into the file at `path` (created when missing) and
     its counts into `COUNTS` beside it; the counts of the rows replaced, the rows added and the `hub.request` lines
     skipped, the measured endpoints that are none of `routes`, and what to say of each of `routes` with a request over
-    the bound. With `keep` the values of production and of the volume scenes stay and are named (`production_kept`, at
+    its maximum. With `keep` the values of production and of the volume scenes stay and are named (`production_kept`, at
     the time `now`), and so do the counts; a missing `PRODUCTION` is an error then, never no value. With `volume` (and
     `keep`) the lines are those of a measuring run of the volume scenes: only production's values stay, and
     `VOLUME_VALUES` takes the measured ones (`store_volume`). Without `volume` the same holds for each endpoint with a
@@ -960,7 +1085,7 @@ def update(
                 marked.add(row.endpoint)
             yield line
 
-    found, counts, skipped = fed(noted(lines))
+    found, counts, skipped = fed(noted(lines), file_rows(path))  # read before the lock: a log may last a day
     wanted = set(routes)
     scenes = set(found) if volume else marked
     measured = {name: row for name, row in found.items() if name in wanted and name in scenes}
@@ -990,14 +1115,15 @@ def update(
         name = row.endpoint
         if name in found and counts[name].over:
             of = f"{counts[name].over} of {counts[name].requests} requests, the slowest {found[name].duration_ms} ms"
-            stays = "" if bare(row) == found[name] else f"; not entered, its row of {row.duration_ms} ms stays"
-            over.append(f"{name}: {of}{stays}")
+            stays = "" if bare(row) == bare(found[name]) else f"; not entered, its row of {row.duration_ms} ms stays"
+            over.append(f"{row.maximum:g} ms: {name}: {of}{stays}")
     return replaced, added, skipped, sorted(found.keys() - wanted), over
 
 
 def complete(path: Path, routes: Iterable[str]) -> tuple[list[str], list[str]]:
     """Give the file at `path` exactly one row for each of `routes`; the endpoints that got a row without a measurement
-    and those whose row went, with their counts."""
+    and those whose row went, with their counts. Each of `routes` gets its row in the CSV file itself, where its maximum
+    stands, also when only an entry has it so far."""
     wanted = set(routes)
     with alone(path):
         held, counts = held_in(path), counts_beside(path)
@@ -1006,6 +1132,9 @@ def complete(path: Path, routes: Iterable[str]) -> tuple[list[str], list[str]]:
         missing = sorted(wanted - held.keys())
         kept = {name: row for name, row in held.items() if name in wanted}
         save(path, merged(kept, {name: Row(name) for name in missing}))
+        base = file_rows(path)
+        if fresh := wanted - base.keys():
+            store(path, sorted((base | {name: Row(name) for name in fresh}).values(), key=order))
     return missing, gone
 
 
@@ -1033,14 +1162,66 @@ def ignore(path: Path, endpoint: str, until: str, now: datetime | None = None) -
         save(path, list((held | {endpoint: held[endpoint]._replace(ignored_until=until)}).values()), now)
 
 
+def table_text(rows: Mapping[str, Row]) -> str:
+    """The text of `TABLE`: the maximum of each endpoint of `rows` that has another one than the default. Measured work
+    is no request, so the hub needs none of its maxima."""
+    lines = [
+        f"        ({method!r}, {route!r}): {row.maximum!r},\n".replace("'", '"')
+        for row in sorted(rows.values(), key=order)
+        if row.maximum != DEFAULT_MAX_MS
+        for method, _, route in [row.endpoint.partition(" ")]
+        if method != WORK
+    ]
+    return (
+        '"""The maximum response time in ms of each route that has another one than the default. Generated from\n'
+        "`docs/platform/measurements/response-times.csv` by `python3 scripts/response_times.py --table`; never edited"
+        ' by hand.\n"""\n\n'
+        "from collections.abc import Mapping\nfrom types import MappingProxyType\n\n"
+        "MAXIMA: Mapping[tuple[str, str], float] = MappingProxyType(\n    {\n" + "".join(lines) + "    }\n)\n"
+        '"""By the method and the route template, as `agent_hub.http.timing` labels a request."""\n'
+    )
+
+
+def store_table(path: Path) -> None:
+    """Write `TABLE` of the checkout whose list is the file at `path`; nothing for a file that is no list of one."""
+    if path.resolve() == FILE:
+        put(ROOT / TABLE, table_text(file_rows(path)))
+
+
+def limit(path: Path, endpoint: str, ms: str, reason: str) -> None:
+    """Give the row of `endpoint` in the file at `path` this maximum; ValueError without such a row, and for a maximum
+    that would not pass (`maximum_problem`)."""
+    with alone(path):
+        rows = file_rows(path)
+        if endpoint not in rows:
+            raise ValueError(f"no row {endpoint}")
+        row = rows[endpoint]._replace(max_ms=ms, max_reason=reason.strip())
+        if problem := maximum_problem(row):
+            raise ValueError(f"{endpoint}: {MAXIMUM_REASONS[problem][0]}")
+        store(path, list((rows | {endpoint: row}).values()))
+
+
+def give(path: Path, values: Sequence[str]) -> None:
+    """Do what `--maximum` says: the endpoint, the ms and the reason, which may be missing up to the default."""
+    if len(values) not in (2, 3):
+        raise ValueError("--maximum takes the endpoint, the ms and, above the default, the reason")
+    name, ms, reason = *values, *[""] * (3 - len(values))
+    limit(path, name, ms, reason)
+    print(f"{name}: at most {ms} ms")
+
+
 def as_file(args: argparse.Namespace) -> None:
     """Do what the options about the file as a whole say (module docstring)."""
+    if args.judge is not None:
+        print("\n".join(judge(args.file, args.judge)))
+        return
     with alone(args.file):
         rows = file_rows(args.file) if args.column else held_in(args.file)
         if args.new:
             rows = {name: Row(name) for name in rows} | file_rows(args.file)
+        rows = {name: given(row) for name, row in rows.items()}
         if args.fold:
-            before = read(args.fold.read_text(encoding="utf-8"))
+            before = {name: given(row) for name, row in read(args.fold.read_text(encoding="utf-8")).items()}
             rows = file_rows(args.file) | {name: row for name, row in rows.items() if row != before.get(name)}
         listed = sorted(rows.values(), key=order)
         if args.show:
@@ -1058,6 +1239,11 @@ def main(argv: Sequence[str] | None = None, stdin: TextIO | None = None, now: da
     parts.add_argument("--routes", action="store_true", help="read no log; give every route of the hub its row")
     parts.add_argument("--ignore", nargs=2, metavar=("ENDPOINT", "TIME"), help="ignore this row until TIME (UTC)")
     parts.add_argument("--unignore", metavar="ENDPOINT", help="count the row of this endpoint again")
+    parts.add_argument(
+        "--maximum", nargs="+", metavar=("ENDPOINT", "MS"), help="give this endpoint the maximum MS, with its reason"
+    )
+    parts.add_argument("--table", action="store_true", help=f"write the hub's table of the maxima ({TABLE})")
+    parts.add_argument("--judge", nargs="*", metavar="ENDPOINT", help="judge the kept values by the maxima again")
     parts.add_argument("--resolve", action="store_true", help="resolve the conflict markers of a merge in the file")
     parts.add_argument("--keep-production", action="store_true", help="merge lines of a test VM, keep production's")
     parts.add_argument("--column", action="store_true", help="give every row the column ignored_until")
@@ -1073,8 +1259,13 @@ def main(argv: Sequence[str] | None = None, stdin: TextIO | None = None, now: da
             ignore(args.file, name, until, now)
             print(f"{name}: ignored until {until}" if until else f"{name}: counts again")
             return 0
-        if args.column or args.show or args.fold or args.new:
+        if args.maximum:
+            give(args.file, args.maximum)
+        if args.maximum or args.table:
+            store_table(args.file)
+        elif whole := args.judge is not None or args.column or args.show or args.fold or args.new:
             as_file(args)
+        if args.maximum or args.table or whole:
             return 0
         named = set(endpoints()) | set(work_of(args.file))
         if args.resolve:
@@ -1082,6 +1273,7 @@ def main(argv: Sequence[str] | None = None, stdin: TextIO | None = None, now: da
             return 0
         if args.routes:
             missing, gone = complete(args.file, named)
+            store_table(args.file)
             print(
                 f"{args.file}: {len(missing)} rows without a measurement added, {len(gone)} rows removed",
                 file=sys.stderr,
@@ -1098,7 +1290,7 @@ def main(argv: Sequence[str] | None = None, stdin: TextIO | None = None, now: da
     for name in foreign:
         print(f"left out, no route of the hub: {name}", file=sys.stderr)
     for text in over:
-        print(f"over {BOUND_MS:.0f} ms: {text}", file=sys.stderr)
+        print(f"over {text}", file=sys.stderr)
     return 0
 
 

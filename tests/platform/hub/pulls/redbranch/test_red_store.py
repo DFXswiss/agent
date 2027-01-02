@@ -5,6 +5,7 @@ this platform's own repository."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -12,7 +13,9 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.pulls.redbranch import store
+from agent_hub.http import maximum
+from agent_hub.pulls import owner
+from agent_hub.pulls.redbranch import origin, store
 from agent_hub.pulls.redbranch.origin import Origin
 from tests.platform.hub.pulls.redbranch.support import MAX_AGE, START, TESTS, TIMES, World, sha
 
@@ -92,8 +95,8 @@ def test_a_night_with_an_expired_row_and_two_pull_requests_that_broke_the_branch
 
 
 def test_a_defect_beside_judged_lists_stays_open_behind_a_red_one(world: World) -> None:
-    """The consistency tests run after the static checks and may fail while the lists are judged: the statuses of the
-    lists do not say that they pass."""
+    """The guards run after the static checks and may fail while the lists are judged: the statuses of the lists do not
+    say that they pass."""
     world.platform_rule()
     world.push("a")
     world.platform_run("a")
@@ -114,6 +117,38 @@ def test_a_defect_beside_judged_lists_stays_open_behind_a_red_one(world: World) 
     world.platform_run("d")
     assert world.step(60)
     assert world.state() == ("green", world.clock() - MINUTE)
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "name"),
+    [
+        ("failure", "success", "platform consistency tests 1 of 2"),
+        ("success", "failure", "platform consistency tests 2 of 2"),
+    ],
+)
+def test_a_repaired_consistency_test_is_over_behind_a_red_list(
+    world: World, first: str, second: str, name: str
+) -> None:
+    """The consistency tests have jobs of their own beside `platform tests` (ADR-1998), so their result is known while
+    a list is red: a defect of theirs is over where its job passed, unlike one of the guards (the test above)."""
+    world.platform_rule()
+    world.push("a")
+    world.platform_run("a")
+    assert world.step(60)
+    world.push("b", "a", pull=12)
+    world.runs(missing=None)
+    world.platform_run("b", runs="failure", first=first, second=second)
+    assert world.step(60)
+    causes = world.causes()
+    assert set(causes) == {"code", "rows"}
+    assert (causes["code"].checks, causes["code"].before_lists) == ((name,), False)
+    assert causes["code"].came == Origin(sha("b"), sha("a"), pulls=(12,))
+    world.push("c", "b", pull=13)
+    world.runs(missing=None)
+    world.platform_run("c", runs="failure")
+    assert world.step(60)
+    assert set(world.causes()) == {"rows"}
+    assert world.causes()["rows"].id == causes["rows"].id
 
 
 def test_defects_before_and_beside_the_lists_have_their_own_origins(world: World) -> None:
@@ -564,12 +599,69 @@ def test_a_row_a_pull_request_turns_red_beside_an_expired_one_names_that_pull_re
     assert second.came == Origin(sha("b"), sha("a"), pulls=(13,))
     light = world.light()
     assert light is not None
-    (shown,) = store.shown(light)["red"]["causes"]
+    (shown,) = store.shown(light, {})["red"]["causes"]
     rows = [{"list": "test-results", "entry": name} for name in (["broken"] if renewed else ["broken", RUN])]
     assert (shown["entries"], shown["pulls"]) == (rows, [13])
     before = world.written()
     assert not world.step(60)
     assert world.written() == before
+
+
+@pytest.mark.parametrize("new_head", [True, False])
+def test_an_expired_row_that_began_a_cause_beside_a_broken_one_blames_no_commit_once_it_is_alone(
+    world: World, new_head: bool
+) -> None:
+    world.rule()
+    world.push("a")
+    world.light_checks("a")
+    world.runs(**{RUN: MAX_AGE - 10 * MINUTE})
+    assert world.step(60)
+    # the row expires while `a` stands, and the hub sees it first on the commit that breaks another one
+    world.clock.advance(15 * 60)
+    world.push("b", "a", pull=13)
+    world.runs(broken=None)
+    world.light_checks("b", runs="failure")
+    assert world.step(60)
+    first = world.causes()["rows"]
+    assert (first.entries_total, first.came) == (2, Origin(sha("b"), sha("a"), pulls=(13,)))
+    if new_head:
+        world.push("c", "b", pull=14)
+    world.runs(broken=MINUTE)
+    if new_head:
+        world.light_checks("c", runs="failure")
+    assert world.step(60)
+    left = world.causes()["rows"]
+    assert (left.id, [row["entry"] for row in left.entries]) == (first.id, [RUN])
+    assert left.came == Origin(None, sha("a"), pulls=())
+    before = world.written()
+    assert not world.step(60)
+    assert world.written() == before
+    # a row that the next commit breaks is a cause of that commit
+    world.push("d", "c" if new_head else "b", pull=15)
+    world.runs(other=None)
+    world.light_checks("d", runs="failure")
+    assert world.step(60)
+    assert world.causes()["rows"].came.first_red_sha == sha("d")
+
+
+def test_a_broken_row_that_is_left_beside_a_renewed_one_keeps_its_commit(world: World) -> None:
+    world.rule()
+    world.push("a")
+    world.light_checks("a")
+    world.runs(**{RUN: MAX_AGE - 10 * MINUTE})
+    assert world.step(60)
+    world.clock.advance(15 * 60)
+    world.push("b", "a", pull=13)
+    world.runs(broken=None)
+    world.light_checks("b", runs="failure")
+    assert world.step(60)
+    first = world.causes()["rows"]
+    world.push("c", "b", pull=14)
+    world.runs(**{RUN: MINUTE})
+    world.light_checks("c", runs="failure")
+    assert world.step(60)
+    left = world.causes()["rows"]
+    assert (left.id, left.came) == (first.id, first.came)
 
 
 def test_rows_that_follow_other_failing_rows_have_an_origin_of_their_own(world: World) -> None:
@@ -708,6 +800,54 @@ def test_a_late_delivery_completes_the_origin(world: World) -> None:
     assert len(world.audit()) == 1
 
 
+def test_a_late_merge_is_named_in_a_cause_of_the_rows_while_a_newer_head_waits(world: World) -> None:
+    """Red on the old state: the cause of the rows got no pull request until the newer head had a verdict."""
+    world.rule()
+    world.push("a")
+    world.light_checks("a")
+    assert world.step(60)
+    world.push("b", "a")  # the delivery of its merge is late
+    world.runs(one=None)
+    world.light_checks("b", runs="failure")
+    assert world.step(60)
+    first = world.causes()["rows"]
+    assert first.came == Origin(sha("b"), sha("a"), pulls=(), unnamed=1)
+    world.push("c", "b", pull=13)
+    world.check("c", types=None)
+    assert not world.step(1)
+    world.merged(12, "b")
+    assert world.step(1)
+    named = world.causes()["rows"]
+    assert named == replace(first, came=Origin(sha("b"), sha("a"), pulls=(12,)), pulls_total=1)
+    assert not world.step(1)
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_a_late_merge_of_an_unjudged_commit_is_named_only_while_the_hub_knows_the_way(
+    world: World, *, known: bool
+) -> None:
+    world.rule()
+    world.push("a")
+    world.light_checks("a")
+    assert world.step(60)
+    world.push("b", "a")
+    world.light_checks("b", runs="failure")
+    assert world.step(60)
+    world.push("c", "b", pull=13)
+    world.runs(one=None)
+    world.light_checks("c", runs="failure")
+    assert world.step(60)
+    first = world.causes()["rows"].came
+    assert first == Origin(sha("c"), sha("a"), unjudged=1, pulls=(13,), unnamed=1)
+    world.push("d", "c", pull=14)
+    world.check("d", types=None)
+    world.merged(12, "b")
+    if not known:
+        world.writer.execute("UPDATE hub.core_branch_head SET before_sha = NULL WHERE head_sha = %s", (sha("c"),))
+    assert world.step(1) is known
+    assert world.causes()["rows"].came == (replace(first, pulls=(12, 13), unnamed=0) if known else first)
+
+
 def test_a_branch_a_delivery_writes_is_left_to_the_next_pass(world: World, owner: psycopg.Connection[Any]) -> None:
     world.push("a")
     world.check("a", types="success")
@@ -715,6 +855,123 @@ def test_a_branch_a_delivery_writes_is_left_to_the_next_pass(world: World, owner
         owner.execute("SELECT 1 FROM hub.core_branch WHERE id = %s FOR UPDATE", (world.id(),))
         assert not world.step(60)
     assert world.step()
+
+
+def test_a_row_that_expires_while_the_checks_of_its_head_run_has_one_cause(world: World) -> None:
+    """Seen at 0, expired after 5 minutes, passed after 7. Red on the old state: the check counted as passing for an
+    open cause and as failing for a new one, so every look ended the cause and began the same one again."""
+    world.rule()
+    world.push("a", pull=12)
+    world.runs(**{RUN: MAX_AGE - 5 * MINUTE})
+    world.clock.advance(7 * 60)
+    world.light_checks("a")
+    assert world.step(60)
+    first = world.causes()["rows"]
+    assert (first.reason, first.since) == ("row_expired", START + 5 * MINUTE)
+    before = world.written()
+    for _ in range(5):
+        assert not world.step(60)
+    assert world.causes() == {"rows": first}
+    assert world.written() == before
+    assert world.audit() == [("opened", "row_expired", "none", "rows:row_expired")]
+    # a head the hub saw since, whose check passed, ends it
+    world.push("b", "a", pull=13)
+    world.runs(**{RUN: MINUTE})
+    world.light_checks("b")
+    assert world.step(60)
+    assert world.state() == ("green", world.clock() - MINUTE)
+
+
+def test_a_head_that_was_green_with_an_unknown_list_is_no_proof_about_its_rows(world: World) -> None:
+    """Red on the old state: the row counted as one that no commit brought, with `b` itself as the last good one."""
+    world.rule()
+    world.push("a")
+    world.light_checks("a")
+    assert world.step(60)
+    world.push("b", "a", pull=12)
+    world.check("b", types="success")  # no status of a list yet, and the hub read none
+    assert not world.step(60)  # green as before
+    kinds = "SELECT green_kinds FROM hub.core_branch_head WHERE head_sha = %s"
+    assert world.rows(kinds, sha("b")) == [(["code", "infrastructure", "unclear"],)]
+    world.runs(missing=None)
+    world.status("b", TESTS, "failure")
+    assert world.step(1)
+    assert world.causes()["rows"].came == Origin(sha("b"), sha("a"), pulls=(12,))
+    # its green verdict still proves the code
+    world.push("c", "b", pull=13)
+    world.runs(missing=MINUTE)
+    world.light_checks("c", types="failure")
+    assert world.step(1)
+    assert world.causes()["code"].came == Origin(sha("c"), sha("b"), pulls=(13,))
+
+
+def test_a_later_head_goes_past_one_that_was_green_with_an_unknown_list(world: World) -> None:
+    world.rule()
+    world.push("a")
+    world.light_checks("a")
+    assert world.step(60)
+    world.push("b", "a", pull=12)
+    world.check("b", types="success")
+    assert not world.step(60)
+    world.check("b", types="cancelled")  # the last verdict of `b` is no longer its green one
+    assert world.step(600)
+    world.push("c", "b", pull=13)
+    world.runs(missing=None)
+    world.light_checks("c", runs="failure")
+    assert world.step(1)
+    assert world.causes()["rows"].came == Origin(sha("c"), sha("a"), unjudged=1, pulls=(12, 13))
+
+
+@pytest.mark.parametrize(("unsure", "proof"), [("{}", True), ("{rows}", False)])
+def test_a_green_head_the_release_before_wrote_counts_by_its_last_verdict(
+    world: World, unsure: str, proof: bool
+) -> None:
+    world.rule()
+    world.push("a")
+    world.light_checks("a")
+    assert world.step(60)
+    world.push("b", "a", pull=12)
+    world.light_checks("b")
+    assert not world.step(60)
+    world.writer.execute(
+        "UPDATE hub.core_branch_head SET green_kinds = NULL, unsure = %s WHERE head_sha = %s", (unsure, sha("b"))
+    )
+    world.push("c", "b", pull=13)
+    world.runs(missing=None)
+    world.status("c", TESTS, "failure")
+    assert world.step(1)
+    known = world.rows("SELECT green_kinds FROM hub.core_branch_head WHERE head_sha = %s", sha("b"))
+    assert known == [(None,)]
+    # without the kinds the checks of `b` still say that its lists passed
+    assert world.causes()["rows"].came == Origin(sha("c"), sha("b"), pulls=(13,))
+    asked = {"branch": world.id(), "head": sha("b"), "kind": "rows", "steps": 1, "without": None}
+    assert world.writer.execute(origin.CHAIN, asked).fetchall()[0][3] is proof
+
+
+@pytest.mark.parametrize("read", [True, False])
+def test_a_green_head_the_release_before_wrote_keeps_its_proof_when_it_turns_red(world: World, read: bool) -> None:
+    """Its first verdict with the kinds is a red one. Red on the old state: it replaced what the green one had proved
+    before the lookup read it, so a row that failed later blamed the commit, and the kinds stayed unknown."""
+    world.rule()
+    world.push("a")
+    world.light_checks("a")
+    assert world.step(60)
+    world.push("b", "a", pull=12)
+    world.check("b", types="success")
+    if read:
+        world.light_checks("b")
+        world.runs(missing=MINUTE)
+    assert not world.step(60)
+    was = world.rows("SELECT kinds, unsure FROM hub.core_branch_head WHERE head_sha = %s", sha("b"))
+    assert was == [([], [] if read else ["rows"])]
+    world.writer.execute("UPDATE hub.core_branch_head SET green_kinds = NULL WHERE head_sha = %s", (sha("b"),))
+    world.runs(missing=None)
+    world.status("b", TESTS, "failure")
+    assert world.step(1)
+    brought = Origin(sha("b"), sha("a"), pulls=(12,))
+    assert world.causes()["rows"].came == (Origin(None, sha("b"), pulls=()) if read else brought)
+    proven = ["code", "infrastructure", *(["rows"] if read else []), "unclear"]
+    assert world.rows("SELECT green_kinds FROM hub.core_branch_head WHERE head_sha = %s", sha("b")) == [(proven,)]
 
 
 def test_an_ignored_row_fails_from_the_time_it_is_no_longer_ignored(world: World) -> None:
@@ -740,6 +997,18 @@ def test_a_list_of_an_older_head_says_nothing_about_the_new_one(world: World) ->
     world.check("b", types="failure")
     assert world.step(60)
     assert set(world.causes()) == {"code"}
+
+
+def test_a_list_this_hub_has_not_read_says_nothing_until_it_has(world: World) -> None:
+    """Also when the rows are of this very file and a hub of other rules read them (`lists.mark`)."""
+    world.rule()
+    world.push("a")
+    world.runs(never=None)
+    [(seen, read)] = world.rows("SELECT seen_sha, blob_sha FROM hub.core_list")
+    for blob, known, rows in ((seen, False, 0), (sha("f"), False, 0), (read, True, 1)):
+        world.writer.execute("UPDATE hub.core_list SET blob_sha = %s", (blob,))
+        [one] = store.standings(world.writer, world.clock(), branch=world.id())
+        assert ("test-results" in one.facts.known, len(one.facts.entries)) == (known, rows)
 
 
 def test_rows_that_expired_before_a_new_head_came_blame_no_commit_of_it(world: World) -> None:
@@ -904,12 +1173,51 @@ def test_the_verdict_needs_no_setting_of_a_workgroup(world: World) -> None:
     assert world.causes()["code"].came == Origin(sha("b"), sha("a"), pulls=(12,))
 
 
+def test_the_length_of_each_list_is_kept_when_it_is_written(world: World) -> None:
+    """KONZEPT E-101: the rows hold the two numbers, whatever a writer sends for them, also the hub code before them,
+    which names no number; `shown` answers the stored ones. Red on the old state: each request counted the lists."""
+    world.green("a")
+    world.push("b", "a", pull=12)
+    world.check("b", types="failure", lint="failure")
+    assert world.step(1)
+    checks = "UPDATE hub.core_branch_red SET {} RETURNING checks_total"
+    pulls = "UPDATE hub.core_branch_red_cause SET {} RETURNING pulls_total"
+    assert world.rows(checks.format("since = since")) == [(2,)]
+    assert world.rows(pulls.format("since = since")) == [(1,)]
+    assert world.rows(checks.format("checks_total = 9")) == [(2,)]
+    assert world.rows(pulls.format("pulls_total = 9")) == [(1,)]
+    assert world.rows(checks.format("checks = '{types}'")) == [(1,)]
+    assert world.rows(pulls.format("pulls = '{12,13,14}'")) == [(3,)]
+    light = world.light()
+    assert light is not None
+    shown = store.shown(light, {})["red"]
+    assert (shown["checks_total"], shown["causes"][0]["pulls_total"]) == (1, 3)
+    assert world.rows(pulls.format("pulls = NULL")) == [(None,)]
+
+
+@pytest.mark.parametrize("whole", [False, True])
+def test_the_answer_names_the_stored_numbers_and_counts_no_list(world: World, *, whole: bool) -> None:
+    """Numbers no length of the lists gives: an answer that counts them again fails here."""
+    world.green("a")
+    world.push("b", "a", pull=12)
+    world.check("b", types="failure")
+    assert world.step(1)
+    light = world.light()
+    assert light is not None
+    assert light.red is not None
+    (cause,) = light.red.causes
+    red = replace(light.red, checks_total=250, causes=(replace(cause, pulls_total=240),))
+    shown = store.shown(replace(light, red=red), {}, whole=whole)["red"]
+    assert (shown["checks"], shown["checks_total"]) == (["types"], 250)
+    assert (shown["causes"][0]["pulls"], shown["causes"][0]["pulls_total"]) == ([12], 240)
+
+
 def test_the_answer_of_the_summary_names_each_cause(world: World) -> None:
     assert world.light() is None
     world.green("a")
     light = world.light()
     assert light is not None
-    assert store.shown(light) == {"state": "green", "since": "2026-11-21T12:00:00.000Z", "red": None}
+    assert store.shown(light, {}) == {"state": "green", "since": "2026-11-21T12:00:00.000Z", "red": None}
     world.push("b", "a", forced=True)
     world.writer.execute("UPDATE hub.core_branch SET head_sha = %s WHERE id = %s", (sha("b"), world.id()))
     world.check("b", types="failure")
@@ -917,7 +1225,7 @@ def test_the_answer_of_the_summary_names_each_cause(world: World) -> None:
     light = world.light()
     assert light is not None
     at = "2026-11-21T12:01:00.000Z"
-    assert store.shown(light) == {
+    assert store.shown(light, {}) == {
         "state": "red",
         "since": at,
         "red": {
@@ -937,7 +1245,33 @@ def test_the_answer_of_the_summary_names_each_cause(world: World) -> None:
                     "pulls": None,
                     "pulls_total": None,
                     "pulls_unnamed": 0,
+                    "repair": None,
                 }
             ],
         },
     }
+
+
+def test_a_response_time_is_judged_by_the_maximum_of_its_own_row(world: World) -> None:
+    """What the judge hands to `owner.JUDGED` (`store.judging`): a row between the former bound and its maximum is not
+    slow and one above its maximum is, by the default for a row that names none and by its own one else."""
+    world.push("a")
+    rows: dict[str, tuple[float, float | None]] = {"default within": (300.0, None)}
+    rows |= {"default above": (maximum.DEFAULT_MS + 0.1, None)}
+    rows |= {"default at": (maximum.DEFAULT_MS, None), "own within": (900.0, 1000.0), "own above": (1000.1, 1000.0)}
+    rows |= {"lower within": (150.0, 200.0), "lower above": (300.0, 200.0)}
+    world.times(**dict.fromkeys(rows, MINUTE))
+    for entry, (duration, limit) in rows.items():
+        world.writer.execute(
+            "UPDATE hub.core_list_row SET duration = %s, maximum = %s WHERE repo_id = %s AND entry = %s",
+            (duration, limit, world.repo, entry),
+        )
+    statement = (
+        "WITH listed AS MATERIALIZED (SELECT r.* FROM hub.core_repo r WHERE r.id = ANY(%(repos)s::uuid[])), "
+        + owner.JUDGED.replace("{where}", "AND b.id = ANY(%(ids)s::uuid[])")
+        + " SELECT entry, slow FROM judged"
+    )
+    params = store.judging([(world.id(), world.org, world.repo)], world.clock())
+    slow = dict(world.writer.execute(statement, params).fetchall())
+    assert slow == {entry: entry.endswith("above") for entry in rows}
+    world.step(60)  # the judge's own statement takes the same parameters

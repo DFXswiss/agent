@@ -100,6 +100,10 @@ def comment(
     }
 
 
+TIMELINE = 100
+"""The events of a pull request GitHub answers at once."""
+
+
 @dataclass
 class FakePull:
     number: int
@@ -124,6 +128,29 @@ class FakePull:
     contexts: list[dict[str, Any]] = field(default_factory=list)
     comments: list[dict[str, Any]] = field(default_factory=list)
     changed_files: int = 1
+    events: list[tuple[str, str]] = field(default_factory=list)
+    """The events that closed, merged and reopened it: GitHub's type and the time."""
+
+    def timeline(self, before: str | None, size: int) -> dict[str, Any]:
+        """The `size` newest events before the cursor, the oldest of them first, as GitHub answers `last`."""
+        events = sorted(self.events, key=lambda event: event[1])
+        end = len(events) if before is None else int(before)
+        start = max(end - size, 0)
+        return {
+            "pageInfo": {"hasPreviousPage": start > 0, "startCursor": str(start) if end > start else None},
+            "nodes": [{"__typename": kind, "createdAt": at} for kind, at in events[start:end]],
+        }
+
+    def lived(self) -> dict[str, Any]:
+        return {
+            "number": self.number,
+            "title": self.title,
+            "state": self.state,
+            "createdAt": self.created,
+            "updatedAt": self.updated,
+            "closedAt": self.closed_at,
+            "timelineItems": self.timeline(None, TIMELINE),
+        }
 
     def listed(self) -> dict[str, Any]:
         return {
@@ -280,7 +307,8 @@ class GitHub:
                 },
             )
         repo = self.repos[full_name]
-        answers = {"reconcile": self._reconcile, "pull": self._pull, "lists": self._lists}
+        answers = {"reconcile": self._reconcile, "pull": self._pull, "lists": self._lists, "lives": self._lives}
+        answers["life"] = self._life
         data = answers[operation](repo, variables)
         if data is None:
             return httpx.Response(
@@ -390,17 +418,36 @@ class GitHub:
             if name.startswith(("list", "production"))
         }
 
-    @staticmethod
-    def _ref(branch: FakeBranch | None) -> dict[str, Any] | None:
+    def _ref(self, branch: FakeBranch | None) -> dict[str, Any] | None:
+        """A listed branch with the first page of its head's contexts."""
         if branch is None or branch.head_sha is None:
             return None
         rollup = None
         if branch.rollup is not None:
+            nodes, info = _page(branch.contexts, None, self.page)
             rollup = {
                 "state": branch.rollup,
-                "contexts": {"pageInfo": {"hasNextPage": False}, "nodes": branch.contexts},
+                "contexts": {"pageInfo": {"hasNextPage": info["hasNextPage"]}, "nodes": nodes},
             }
         return {"target": {"oid": branch.head_sha, "statusCheckRollup": rollup}}
+
+    def _lives(self, repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any]:
+        """The pull requests in every state, the one changed last first, with their events."""
+        latest = sorted(repo.pulls.values(), key=lambda pull: pull.updated, reverse=True)
+        nodes, info = _page(latest, variables.get("cursor"), self.page)
+        return {
+            "databaseId": repo.github_id,
+            "pullRequests": {"pageInfo": info, "nodes": [pull.lived() for pull in nodes]},
+        }
+
+    @staticmethod
+    def _life(repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any] | None:
+        """The events of one pull request before the cursor."""
+        pull = repo.pulls.get(variables["number"])
+        if pull is None:
+            return None
+        found = {"timelineItems": pull.timeline(variables["cursor"], TIMELINE)}
+        return {"databaseId": repo.github_id, "pullRequest": found}
 
     def _pull(self, repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any] | None:
         pull = repo.pulls.get(variables["number"])
@@ -410,6 +457,7 @@ class GitHub:
         node.update(
             {
                 "id": f"PR_node{pull.number}",  # GitHub's node ID, which the reader keeps (WP-29b, E-93)
+                "fullDatabaseId": str(900000 + pull.number),  # a `BigInt`, which GraphQL answers as text
                 "baseRefOid": pull.base_sha,
                 "merged": pull.merged,
                 "mergedAt": pull.merged_at,

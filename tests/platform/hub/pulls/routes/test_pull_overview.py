@@ -6,6 +6,8 @@ of `pulls.sync_overview`, a removal is in effect at once, and every change sends
 
 from __future__ import annotations
 
+import threading
+import time
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -14,14 +16,19 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 import agent_hub
 from agent_hub import github_access
+from agent_hub.coordinator import jobs as coordinator_jobs
 from agent_hub.coordinator import nextstore
 from agent_hub.crypto.encoding import format_time
 from agent_hub.glance import read as glance_read
-from agent_hub.pulls import every, overview, sync, tasks
+from agent_hub.pulls import course, every, overview, sync, tasks
+from agent_hub.pulls import frames as pulls_frames
+from agent_hub.pulls import shown as pulls_shown
+from agent_hub.pulls.shown import Contended
 from agent_hub.stream import publish
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
@@ -63,14 +70,15 @@ def put(desk: Desk, repos: Any, status: int = 200, actor: Any = None, *, counted
 
 
 def formed(params: dict[str, Any]) -> dict[str, Any]:
-    """The query as the present client sends it: with `form` where it names a person (`routes._person_form`)."""
-    return {**params, "form": every.FORM} if "person" in params else params
+    """The query with a person of one workgroup: with the `form` that means it (`every.FORM_WG`, `routes._person_form`).
+    A person over every workgroup the caller reads is checked in `test_covered_pulls`."""
+    return {**params, "form": every.FORM_WG} if "person" in params else params
 
 
 def plain(answer: Json) -> Json:
-    """An answer of `open-counts` without the split of its total, the time of the check and the repositories no total
-    names (`test_covered_pulls`)."""
-    left = ("figures", "counted_at", "unreadable_total", "unreadable", "pending_total", "pending")
+    """An answer of `open-counts` without the split of its total, its bars, the time of the check and the
+    repositories no total names (all in `test_covered_pulls`)."""
+    left = ("figures", "people", "counted_at", "unreadable_total", "unreadable", "pending_total", "pending")
     return {key: value for key, value in answer.items() if key not in left}
 
 
@@ -103,7 +111,7 @@ def test_an_organization_without_a_setting_has_no_repository_and_no_count(desk: 
     assert get(desk, setting_path(desk)) == {"repos": [], "set_at": None, "list_pending": None}
     # no repository: no total (a dash, never a false zero) and none uncounted
     nothing: Json = {"repos": [], "total": None, "uncounted": 0, "figures": None, "counted_at": None}
-    nothing |= {"unreadable_total": 0, "unreadable": None, "pending_total": 0, "pending": None}
+    nothing |= {"people": None, "unreadable_total": 0, "unreadable": None, "pending_total": 0, "pending": None}
     assert get(desk, counts_path(desk)) == nothing
     assert count(desk) == 0
     assert get(desk, counts_path(desk)) == nothing
@@ -279,13 +287,18 @@ def test_the_counts_are_githubs_open_pull_requests_in_the_settings_order_and_a_d
 
 
 def test_the_core_organizations_setting_reaches_the_readers_list_within_a_pass(
-    desk: Desk, core_org: None, published: publish.MemoryPublisher
+    desk: Desk, core_org: None, published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1191 V51: the save writes no list; the answer says `list_pending` until a pass of `pulls.sync_overview`
     writes it, and a repository the save removes is out of effect at its commit (`github_access.IN_EFFECT`)."""
     del core_org
     hub = desk.hub.app.state.hub
-    sync.sync_repos(hub)  # the file's repositories, as at the hub's start
+    told: list[UUID] = []
+    with monkeypatch.context() as patched:
+        patched.setattr(pulls_frames, "tell_org", lambda _connection, org: told.append(org))
+        sync.sync_repos(hub)  # the file's repositories, as at the hub's start
+    assert told == [UUID(str(desk.scene.org))]  # their branches are listed now: the frame goes out with that commit
+    published.clear()
     assert put(desk, ["example-org/extra", "DFXswiss/agent"], counted=False)["list_pending"] is True
     assert get(desk, setting_path(desk))["list_pending"] is True
     assert sync.sync_overview(hub) is not None
@@ -386,7 +399,7 @@ def test_a_repository_read_only_for_the_overview_stays_out_of_every_existing_vie
     )
     assert refused.status_code == 404
     with desk.hub.pool.connection() as connection:
-        own, total = glance_read.pulls_of(connection, UUID(task), UUID(str(desk.scene.org)), now=seed.now)
+        own, total = glance_read.pulls_of(connection, UUID(task), UUID(str(desk.scene.org)))
         # the title match itself, also where a read reaches the row of such a repository directly
         title_task = connection.execute(
             "SELECT t.id FROM hub.core_pull p"
@@ -471,6 +484,10 @@ def test_the_volume_seed_keeps_the_read_of_its_core_repository_current(
     count(desk)
     page = open_list(desk, repo="DFXswiss/agent")
     assert (page["open"], [row["number"] for row in page["pulls"]]) == (6, [8, 7, 5, 4, 2, 1])
+    # its past counts as read, so the chart over time has its line without a reader of GitHub (ADR-1516 section 17)
+    assert course.run_job(desk.hub.app.state.hub) == 1
+    chart = get(desk, f"/v1/orgs/{desk.scene.org}/pulls/open-history?days=1&form=3")
+    assert (chart["state"], chart["points"][-1]["open"]) == ("ready", 6)
 
     calls: list[str] = []
     clock = [5.0]  # a process that starts within a minute of the boot still reads in its first round
@@ -649,6 +666,78 @@ def test_a_short_answer_names_the_first_repositories_and_the_figures_of_the_whol
         assert short(status=400, limit=value) == refused, value[:60]
 
 
+def test_the_hub_names_exactly_the_repositories_without_a_current_count(desk: Desk, seed: Seed) -> None:
+    """`show=uncounted` (contracts/changes/PULLS-UNCOUNTED-REPOS.md, a review finding of #4408): `repos` holds only the
+    repositories without a current count, as many as `uncounted`, selected by the mark the pass stored with each
+    entry; every other field is that of the whole setting."""
+
+    def only(status: int = 200, **params: str) -> Json:
+        extensions = NOT_CONTRACT if status != 200 else {}
+        query = formed({"show": "uncounted", **params})
+        response = desk.scene.reader.browser.get(counts_path(desk), params=query, extensions=extensions)
+        assert response.status_code == status, response.text
+        return dict(response.json())
+
+    def names(answer: Json) -> list[str]:
+        assert all(row["open"] is None for row in answer["repos"])
+        return [row["repo"] for row in answer["repos"]]
+
+    # no setting: none, and that is a statement (`uncounted_named`), unlike the empty list of a row without marks below
+    assert plain(only()) == {"repos": [], "total": None, "uncounted": 0, "uncounted_named": True}
+    assert "uncounted_named" not in get(desk, counts_path(desk))
+    for index, name in enumerate(("app", "lib"), start=1):
+        repo = seed.repo(f"example-org/{name}", read_at=seed.now, reconciled_at=seed.now)
+        for number in range(1, index + 1):
+            seed.pull(repo, number)
+    setting = ["example-org/lib", "example-org/never", "example-org/app", "example-org/late"]
+    # before the first pass no repository of the setting is counted: the save stored each as one of them
+    put(desk, setting, counted=False)
+    first = only()
+    assert (names(first), first["uncounted"], first["uncounted_named"]) == (setting, 4, True)
+    count(desk)
+    whole = get(desk, counts_path(desk))
+    assert (whole["total"], whole["uncounted"]) == (3, 2)
+    found = only()
+    assert names(found) == ["example-org/never", "example-org/late"]
+    assert len(found["repos"]) == found["uncounted"]
+    assert found == {**whole, "repos": found["repos"], "uncounted_named": True}
+    # with `limit` the first of them, and the number of all repositories
+    short = only(limit="1")
+    assert (names(short), short["repos_total"], short["uncounted"]) == (["example-org/never"], 4, 2)
+    # a person changes the figures, never which repositories have no current count
+    person = only(wg=desk.scene.wg, person=str(desk.scene.writer.id))
+    assert (names(person), person["total"], person["uncounted"]) == (names(found), 0, 2)
+    # a repository that gets its count is none of them from that pass on
+    late = seed.repo("example-org/late", read_at=seed.now, reconciled_at=seed.now)
+    seed.pull(late, 1)
+    count(desk)
+    after = only()
+    assert (names(after), after["total"], after["uncounted"]) == (["example-org/never"], 4, 1)
+    # a row a hub from before stored marks no entry, and an old hub can store one again during a deployment: the
+    # answer says that the row names none (`uncounted_named` false), so its empty list beside `uncounted` 1 is no
+    # statement that no repository is without a count (Review 2 of #5076); the next pass stores the marks
+    seed.run(
+        "UPDATE hub.core_pull_counted SET repos = (SELECT jsonb_agg(e - 'uncounted' ORDER BY n)"
+        " FROM jsonb_array_elements(repos) WITH ORDINALITY AS t(e, n))",
+        {},
+    )
+    old = only()
+    assert (names(old), old["uncounted"], old["uncounted_named"]) == ([], 1, False)
+    assert "uncounted_named" not in get(desk, counts_path(desk))
+    count(desk)
+    new = only()
+    assert (names(new), new["uncounted"], new["uncounted_named"]) == (["example-org/never"], 1, True)
+    # a real empty result: every repository of the setting has its count, and the answer says that it names them
+    never = seed.repo("example-org/never", read_at=seed.now, reconciled_at=seed.now)
+    seed.pull(never, 1)
+    count(desk)
+    none = only()
+    assert (names(none), none["uncounted"], none["uncounted_named"]) == ([], 0, True)
+    refused = {"error": "request_invalid", "detail": {"pointers": ["/show"]}}
+    for value in ("", "all", "counted", "true"):
+        assert only(status=400, show=value) == refused, value
+
+
 def people_world(desk: Desk, seed: Seed) -> dict[str, str]:
     """Two people's pull requests in two repositories of the setting (`test_..._responsible_person_...`): links, a
     title, a task's person, a closed creating task beside an open working one and a workgroup the reader cannot read."""
@@ -771,13 +860,13 @@ def test_the_counts_filter_by_a_workgroup_and_the_responsible_person_in_it(desk:
             for more in ({}, {"person": writer}):
                 refused = desk.scene.reader.browser.get(
                     f"/v1/orgs/{desk.scene.org}/pulls/{route}",
-                    params={"wg": unknown, **more, **extra, "form": every.FORM},
+                    params={"wg": unknown, **more, **extra, "form": every.FORM_WG},
                     extensions=NOT_CONTRACT,
                 )
                 assert (refused.status_code, refused.json()["error"]) == (404, "not_found"), route
         malformed = desk.scene.reader.browser.get(
             f"/v1/orgs/{desk.scene.org}/pulls/{route}",
-            params={"wg": "x", **extra, "form": every.FORM},
+            params={"wg": "x", **extra, "form": every.FORM_WG},
             extensions=NOT_CONTRACT,
         )
         assert malformed.json() == {"error": "request_invalid", "detail": {"pointers": ["/wg"]}}, route
@@ -825,7 +914,10 @@ def test_a_page_from_before_gets_no_other_figures_of_a_person(desk: Desk, seed: 
         for person in (w["writer"], *(["mine"] if route == "open-history" else [])):
             for scope in ({}, {"wg": str(desk.scene.wg)}):
                 assert asked(route, person=person, **scope) == (409, "client_outdated"), (route, person)
-                assert asked(route, person=person, form=every.FORM, **scope) == (200, None), (route, person)
+                assert asked(route, person=person, form=every.FORM_WG, **scope) == (200, None), (route, person)
+                # the course over time counts a person over every workgroup and takes none (ADR-1516 section 17)
+                present = (400, "request_invalid") if route == "open-history" and scope else (200, None)
+                assert asked(route, person=person, form=every.FORM, **scope) == present, (route, person)
         assert asked(route) == (200, None), route
         # what is no value of a query is refused as before
         assert asked(route, person="nobody") == (400, "request_invalid"), route
@@ -1056,3 +1148,500 @@ def test_the_list_of_a_repository_filters_by_the_responsible_person(desk: Desk, 
     assert refused.status_code == 400
     assert refused.json()["detail"] == {"pointers": ["/person"]}
     open_list(desk, status=400, repo="example-org/app", person="nobody")
+
+
+@pytest.fixture
+def saved(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[tuple[str, float]]]:
+    """The wakes of `coordinator.saved_settings` (no job loop runs in a test), with nothing noted before the test."""
+    woken: list[tuple[str, float]] = []
+
+    def wake(name: str, after: float = 0.0) -> bool:
+        woken.append((name, after))
+        return False
+
+    monkeypatch.setattr(nextstore, "wake", wake)
+    nextstore.SAVED.take()
+    yield woken
+    nextstore.SAVED.take()
+
+
+WAKE = (nextstore.SAVED_JOB, 0.0)
+
+
+def test_a_save_shows_the_new_setting_with_its_counts_by_its_own_event(
+    desk: Desk, seed: Seed, published: publish.MemoryPublisher, saved: list[tuple[str, float]]
+) -> None:
+    """CONTRIBUTING E-105: the stored row of the figures is read as it is (`shown.counted`), so without the job the save
+    wakes the page read the old setting and its old counts until the next pass of `coordinator.next_steps` (5 s and
+    more). The save wakes `coordinator.saved_settings` after its commit, which settles the organization from the stored
+    state alone and sends a second frame `pulls`: each repository keeps what the stored row says of it, and one with a
+    pull request no pass worked out keeps the count it had, until a pass worked it out. No memory of the process takes
+    part (Review 2 of #4932): before any pass of this process - a hub that just started, or one whose passes another
+    hub runs - the job settles at once, with nothing counted that no pass counted."""
+    app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
+    docs = seed.repo("example-org/docs", read_at=seed.now, reconciled_at=seed.now)
+    for repo, numbers in ((app, (1, 2)), (docs, (1,))):
+        for number in numbers:
+            seed.pull(repo, number)
+    put(desk, ["example-org/app"], counted=False)
+    assert saved == [WAKE]
+    assert nextstore.settle_saved(desk.hub.app.state.hub) == 1  # no pass ran in this process: it settles all the same
+    assert nextstore.SAVED.take() == []
+    assert plain(get(desk, counts_path(desk)))["repos"] == [
+        {"repo": "example-org/app", "open": None},
+        {"repo": "example-org/docs", "open": None},
+    ]
+    count(desk)  # the first pass: every open pull request worked out and counted
+    assert nextstore.settle_saved(desk.hub.app.state.hub) == 0  # nothing noted
+    before = len(frames(published))
+    put(desk, ["example-org/docs", "example-org/app"], counted=False)
+    assert len(frames(published)) == before + 1
+    assert saved[-1] == WAKE
+    # the save's frame alone: the stored row still holds the old setting, the other repository after it (ADR-4518)
+    assert plain(get(desk, counts_path(desk)))["repos"] == [
+        {"repo": "example-org/app", "open": 2},
+        {"repo": "example-org/docs", "open": 1},
+    ]
+    assert nextstore.settle_saved(desk.hub.app.state.hub) == 1
+    assert len(frames(published)) == before + 2
+    found = get(desk, counts_path(desk))
+    assert plain(found) == {
+        "repos": [{"repo": "example-org/docs", "open": 1}, {"repo": "example-org/app", "open": 2}],
+        "total": 3,
+        "uncounted": 0,
+    }
+    assert found["counted_at"] == format_time(desk.hub.clock())
+    assert nextstore.settle_saved(desk.hub.app.state.hub) == 0  # nothing noted any more
+    # a pull request opened since the last pass was not worked out: that repository keeps its count by the save
+    seed.pull(docs, 2)
+    put(desk, ["example-org/app", "example-org/docs"], counted=False)
+    assert nextstore.settle_saved(desk.hub.app.state.hub) == 1
+    found = get(desk, counts_path(desk))
+    assert plain(found)["repos"] == [{"repo": "example-org/app", "open": 2}, {"repo": "example-org/docs", "open": 1}]
+    # the pass works it out and counts it
+    count(desk)
+    assert plain(get(desk, counts_path(desk)))["repos"] == [
+        {"repo": "example-org/app", "open": 2},
+        {"repo": "example-org/docs", "open": 2},
+    ]
+
+
+def test_a_save_counts_no_repository_of_a_pull_request_the_last_pass_could_not_work_out(
+    desk: Desk, seed: Seed, saved: list[tuple[str, float]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4932: a pass that cannot work a pull request out keeps its last row, whose facts are still the
+    present ones. Its repository keeps the count it had for `shown.STALE_SECONDS` after the last pass that counted it
+    whole, and the save's settlement must not take that row for a worked out one: a repository whose kept count ran out
+    gets none from it, no `worked_at` moves and `counted_at` stays, as the pass left them (`shown.settle` with nothing
+    worked out)."""
+    del saved
+    app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
+    docs = seed.repo("example-org/docs", read_at=seed.now, reconciled_at=seed.now)
+    seed.pull(app, 1)
+    failing = seed.pull(docs, 1)
+    put(desk, ["example-org/app"])  # the pass stores a row of every open pull request
+    # the last pass that counted docs whole lies longer back than the kept count holds
+    seed.run(
+        "UPDATE hub.core_pull_counted SET repos = (SELECT jsonb_agg(CASE WHEN e->>'id' = %(docs)s"
+        " THEN jsonb_set(e, '{worked_at}', to_jsonb('2000-01-01T00:00:00+00:00'::text)) ELSE e END ORDER BY n)"
+        " FROM jsonb_array_elements(repos) WITH ORDINALITY AS t(e, n)) WHERE org_id = %(org)s",
+        {"docs": docs, "org": seed.org},
+    )
+    seed.run(  # and so does the note of that pass for a settlement after a save (`shown.PROVEN`)
+        "UPDATE hub.core_repo_worked SET worked_at = '2000-01-01T00:00:00+00:00' WHERE repo_id = %(docs)s",
+        {"docs": docs},
+    )
+    keep = nextstore.keep
+
+    def refusing(connection: Any, pulls: Any, now: Any, *, records: bool) -> Any:
+        if UUID(failing) in pulls:
+            raise ValueError("cannot work it out")
+        return keep(connection, pulls, now, records=records)
+
+    monkeypatch.setattr(nextstore, "keep", refusing)
+    count(desk)  # docs#1 fails alone and keeps its row of the present facts
+    checked = get(desk, counts_path(desk))["counted_at"]
+    assert desk.fleet.rows("SELECT count(*) FROM hub.core_pull_shown WHERE pull_id = %s", failing) == [(1,)]
+    assert {"repo": "example-org/docs", "open": None} in plain(get(desk, counts_path(desk)))["repos"]
+    put(desk, ["example-org/docs", "example-org/app"], counted=False)
+    assert nextstore.settle_saved(desk.hub.app.state.hub) == 1
+    found = get(desk, counts_path(desk))
+    assert plain(found) == {
+        "repos": [{"repo": "example-org/docs", "open": None}, {"repo": "example-org/app", "open": 1}],
+        "total": 1,
+        "uncounted": 1,
+    }
+    assert found["counted_at"] == checked
+    [(worked_at,)] = desk.fleet.rows(
+        "SELECT e->>'worked_at' FROM hub.core_pull_counted, jsonb_array_elements(repos) e"
+        " WHERE org_id = %s AND e->>'id' = %s",
+        seed.org,
+        docs,
+    )
+    assert worked_at == "2000-01-01T00:00:00+00:00"
+    # the pass works it out again and counts it
+    monkeypatch.setattr(nextstore, "keep", keep)
+    count(desk)
+    assert plain(get(desk, counts_path(desk)))["repos"][0] == {"repo": "example-org/docs", "open": 1}
+
+
+SHOWN_AGAINST_FACTS = (
+    "SELECT s.changed_at IS NOT DISTINCT FROM coalesce(p.changed_at, p.read_at)"
+    " FROM hub.core_pull_shown s JOIN hub.core_pull p ON p.id = s.pull_id WHERE s.pull_id = %s"
+)
+WORKED_AT = (
+    "SELECT e->>'worked_at' FROM hub.core_pull_counted, jsonb_array_elements(repos) e"
+    " WHERE org_id = %s AND e->>'id' = %s"
+)
+
+
+def test_a_save_works_out_no_pull_request_that_changed_after_the_last_pass(
+    desk: Desk, seed: Seed, saved: list[tuple[str, float]]
+) -> None:
+    """Review 1 of #4932 (to-do 01a2d010): the facts of a pull request the last pass worked out changed afterwards. The
+    settlement after a save works nothing out: the stored row keeps the facts of that pass, the repository keeps its
+    count and its `worked_at`, and `counted_at` stays; only the next pass stores the new facts."""
+    del saved
+    app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
+    pull = seed.pull(app, 1)
+    put(desk, ["example-org/app"])  # the pass works it out and counts it
+    at = seed.now - timedelta(seconds=60)  # within the time a kept count holds (`shown.STALE_SECONDS`)
+    earlier = at.isoformat()
+    seed.run(
+        "UPDATE hub.core_pull_counted SET counted_at = %(at)s, repos = (SELECT jsonb_agg(jsonb_set(e, '{worked_at}',"
+        " to_jsonb(%(text)s::text)) ORDER BY n) FROM jsonb_array_elements(repos) WITH ORDINALITY AS t(e, n))"
+        " WHERE org_id = %(org)s",
+        {"at": at, "text": earlier, "org": seed.org},
+    )
+    seed.run(
+        "UPDATE hub.core_pull SET title = 'changed', read_at = %(at)s WHERE id = %(id)s",  # moves its `changed_at`
+        {"at": seed.now + timedelta(seconds=1), "id": pull},
+    )
+    assert desk.fleet.rows(SHOWN_AGAINST_FACTS, pull) == [(False,)]
+    put(desk, ["example-org/app", "example-org/docs"], counted=False)
+    assert nextstore.settle_saved(desk.hub.app.state.hub) == 1
+    found = get(desk, counts_path(desk))
+    assert plain(found)["repos"][0] == {"repo": "example-org/app", "open": 1}
+    assert found["counted_at"] == format_time(at)
+    assert desk.fleet.rows(WORKED_AT, seed.org, app) == [(earlier,)]
+    assert desk.fleet.rows(SHOWN_AGAINST_FACTS, pull) == [(False,)]  # the row of the facts of the pass
+    count(desk)
+    assert desk.fleet.rows(SHOWN_AGAINST_FACTS, pull) == [(True,)]
+    assert desk.fleet.rows(WORKED_AT, seed.org, app) != [(earlier,)]
+
+
+def test_a_first_save_counts_what_a_pass_of_any_hub_worked_out(
+    desk: Desk, seed: Seed, saved: list[tuple[str, float]]
+) -> None:
+    """Review 1 of #5163: at the first save of a setting the organization's row holds no count, and no pass settled the
+    organization before, since it had no page. Each pass notes the core repositories of which it worked out every open
+    pull request (`hub.core_repo_worked`, on any hub), so the settlement after the save counts each of them whose open
+    pull requests all still have a row of their present facts (`shown.PROVEN`), with that pass's time as `worked_at`;
+    one with a pull request that changed since waits for the next pass. `counted_at` stays null: no pass checked the
+    figures of this setting yet."""
+    del saved
+    app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
+    docs = seed.repo("example-org/docs", read_at=seed.now, reconciled_at=seed.now)
+    seed.pull(app, 1)
+    seed.pull(app, 2)
+    changed = seed.pull(docs, 1)
+    count(desk)  # a pass before any setting: it works out every open pull request, and the organization has no row
+    assert desk.fleet.rows("SELECT count(*) FROM hub.core_pull_counted WHERE org_id = %s", seed.org) == [(0,)]
+    noted = desk.fleet.rows("SELECT repo_id::text, worked_at FROM hub.core_repo_worked WHERE org_id = %s", seed.org)
+    assert sorted(repo for repo, _at in noted) == sorted([app, docs])
+    worked_at = dict(noted)[app]
+    seed.run(
+        "UPDATE hub.core_pull SET title = 'changed', read_at = %(at)s WHERE id = %(id)s",  # moves its `changed_at`
+        {"at": seed.now + timedelta(seconds=1), "id": changed},
+    )
+    put(desk, ["example-org/app", "example-org/docs"], counted=False)
+    assert nextstore.settle_saved(desk.hub.app.state.hub) == 1
+    found = get(desk, counts_path(desk))
+    assert plain(found) == {
+        "repos": [{"repo": "example-org/app", "open": 2}, {"repo": "example-org/docs", "open": None}],
+        "total": 2,
+        "uncounted": 1,
+    }
+    assert found["counted_at"] is None
+    assert desk.fleet.rows(WORKED_AT, seed.org, app) == [(worked_at.isoformat(),)]
+    count(desk)  # the next pass works the changed one out and counts all
+    assert plain(get(desk, counts_path(desk)))["repos"] == [
+        {"repo": "example-org/app", "open": 2},
+        {"repo": "example-org/docs", "open": 1},
+    ]
+
+
+NOTED = "SELECT repo_id::text FROM hub.core_repo_worked WHERE org_id = %s ORDER BY repo_id"
+
+
+def test_a_first_save_counts_no_repository_with_a_row_stored_after_the_pass(
+    desk: Desk, seed: Seed, saved: list[tuple[str, float]]
+) -> None:
+    """Review 2 of #5163: a pull request opened after the last pass that worked its repository out completely, whose row
+    `nextstore.store_now` stored at once, has the present facts too; but the pass did not work it out, so the first save
+    does not count that repository from the pass's note (`shown.PROVEN`: no row stored since the pass), and the next
+    pass counts it."""
+    del saved
+    app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
+    seed.pull(app, 1)
+    count(desk)  # the pass works app out completely and notes it
+    assert desk.fleet.rows(NOTED, seed.org) == [(app,)]
+    hub, org = desk.hub.app.state.hub, UUID(str(desk.scene.org))
+    later = seed.now + timedelta(seconds=1)
+    opened = seed.pull(app, 2, read_at=later)  # the reader read it after the pass
+    nextstore.store_now(replace(hub, clock=lambda: later), {UUID(opened): org})
+    assert desk.fleet.rows(SHOWN_AGAINST_FACTS, opened) == [(True,)]  # its row of the present facts, stored after
+    put(desk, ["example-org/app"], counted=False)
+    assert nextstore.settle_saved(hub) == 1
+    found = get(desk, counts_path(desk))
+    assert plain(found) == {"repos": [{"repo": "example-org/app", "open": None}], "total": None, "uncounted": 1}
+    count(desk)
+    assert plain(get(desk, counts_path(desk)))["repos"] == [{"repo": "example-org/app", "open": 2}]
+
+
+def test_a_first_save_counts_no_repository_with_a_pull_request_the_noting_pass_did_not_list(
+    desk: Desk, seed: Seed, saved: list[tuple[str, float]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5163, Review 1 of #5337: a pull request opened after the pass listed the open ones, and stored by
+    another writer before the pass's note, was not worked out by the pass. The note takes the time of the listing
+    (`nextstore._note_worked`, no lock), and the settlement after the first save refuses the repository, since that row
+    was stored after the listing and its facts are newer than it (`shown.PROVEN`); it counts the repository whose pull
+    requests the pass listed."""
+    del saved
+    app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
+    docs = seed.repo("example-org/docs", read_at=seed.now, reconciled_at=seed.now)
+    seed.pull(app, 1)
+    seed.pull(docs, 1)
+    org, ticks, listed = UUID(str(desk.scene.org)), [0], []
+
+    def clock() -> datetime:  # each reading later than the one before: the listing, the pages, the store
+        ticks[0] += 1
+        return seed.now + timedelta(milliseconds=ticks[0])
+
+    note = nextstore._note_worked
+
+    def noting(context: Any, rows: Any, worked: Any, listed_at: datetime) -> None:
+        listed.append(listed_at)
+        opened = seed.pull(app, 2, read_at=context.clock())  # read by the reader after the listing
+        nextstore.store_now(context, {UUID(opened): org})
+        assert desk.fleet.rows(SHOWN_AGAINST_FACTS, opened) == [(True,)]  # its row of the present facts
+        note(context, rows, worked, listed_at)
+
+    monkeypatch.setattr(nextstore, "_note_worked", noting)
+    nextstore.run_job(replace(desk.hub.app.state.hub, clock=clock))
+    noted = "SELECT repo_id::text, worked_at FROM hub.core_repo_worked WHERE org_id = %s ORDER BY repo_id"
+    assert desk.fleet.rows(noted, seed.org) == sorted([(app, listed[0]), (docs, listed[0])])
+    put(desk, ["example-org/app", "example-org/docs"], counted=False)
+    assert nextstore.settle_saved(desk.hub.app.state.hub) == 1
+    assert plain(get(desk, counts_path(desk)))["repos"] == [
+        {"repo": "example-org/app", "open": None},
+        {"repo": "example-org/docs", "open": 1},
+    ]
+
+
+def test_a_first_save_counts_a_repository_whose_row_was_stored_again_of_unchanged_facts(
+    desk: Desk, seed: Seed, saved: list[tuple[str, float]]
+) -> None:
+    """Review 1 of #5337: after the noting pass, a writer stores the row of a pull request the pass listed again, of the
+    same facts: here `nextstore.store_now` three days later, with a new age. Its `stored_at` is later than the note, its
+    `changed_at` the same, so the settlement after the first save still counts the repository from the note
+    (`shown.PROVEN`) and does not wait for the next pass."""
+    del saved
+    app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
+    pull = seed.pull(app, 1)
+    count(desk)  # the pass works app out completely and notes it
+    hub, org = desk.hub.app.state.hub, UUID(str(desk.scene.org))
+    stored = "SELECT stored_at, age_hours FROM hub.core_pull_shown WHERE pull_id = %s"
+    [before] = desk.fleet.rows(stored, pull)
+    nextstore.store_now(replace(hub, clock=lambda: seed.now + timedelta(days=3)), {UUID(pull): org})
+    [after] = desk.fleet.rows(stored, pull)
+    assert after[0] > before[0]  # stored again, later
+    assert after[1] != before[1]  # with a new age
+    assert desk.fleet.rows(SHOWN_AGAINST_FACTS, pull) == [(True,)]  # of the same facts
+    put(desk, ["example-org/app"], counted=False)
+    assert nextstore.settle_saved(hub) == 1
+    assert plain(get(desk, counts_path(desk)))["repos"] == [{"repo": "example-org/app", "open": 1}]
+
+
+def test_the_note_of_a_pass_raises_a_lost_connection_and_logs_any_other_failure(
+    desk: Desk,
+    seed: Seed,
+    saved: list[tuple[str, float]],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Review 2 of #5163: the note of a pass (`nextstore._note_worked`) raises a lost connection, so the job's next pass
+    tries again; any other failure is logged, nothing is noted, and the pass still settles the organizations."""
+    del saved
+    app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
+    seed.pull(app, 1)
+    put(desk, ["example-org/app"], counted=False)
+    failure: list[Exception] = [psycopg.OperationalError("the server closed the connection")]
+
+    def failing(*args: Any, **kwargs: Any) -> int:
+        raise failure[0]
+
+    monkeypatch.setattr(pulls_shown, "worked_out", failing)
+    with pytest.raises(psycopg.OperationalError):
+        count(desk)
+    assert plain(get(desk, counts_path(desk)))["repos"] == [{"repo": "example-org/app", "open": None}]
+    failure[0] = ValueError("a defect")
+    count(desk)
+    assert "could not note the core repositories it worked out" in caplog.text
+    assert desk.fleet.rows(NOTED, seed.org) == []
+    assert plain(get(desk, counts_path(desk)))["repos"] == [{"repo": "example-org/app", "open": 1}]  # settled
+
+
+ADVISORY = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'"
+SHORT_WAIT_MS = 50
+"""The settlement's wait in the lock's queue in the test below, where another writer holds the lock throughout: the
+wait ends refused however long it is, so the test judges the recovery and no time (ADR-3753)."""
+
+
+def test_a_settlement_refused_in_the_locks_queue_is_noted_again_and_settles_once_the_lock_is_free(
+    desk: Desk, seed: Seed, saved: list[tuple[str, float]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5163, with PostgreSQL's own lock and no fake: another writer holds the organization throughout. The
+    settlement after the save tries the lock, then waits in its queue until `lock_timeout` refuses it (`shown.held`),
+    which rolls its transaction back and leaves no lock; the organization is noted again and the job woken after
+    `PAUSE_SECONDS`. Once the lock is free, that run settles the saved setting."""
+    app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
+    seed.pull(app, 1)
+    put(desk, ["example-org/app"])
+    hub, org = desk.hub.app.state.hub, UUID(str(desk.scene.org))
+    monkeypatch.setattr(pulls_shown, "WAIT_MS", SHORT_WAIT_MS)
+    put(desk, ["example-org/app", "example-org/docs"], counted=False)
+    with desk.hub.pool.connection() as holder, pulls_shown.held(holder, [org]), holder.transaction():
+        assert desk.fleet.rows(ADVISORY) == [(1,)]
+        assert nextstore.settle_saved(hub) == 0
+        assert desk.fleet.rows(ADVISORY) == [(1,)]  # the holder's alone: the refused wait took none and kept none
+    assert desk.fleet.rows(ADVISORY) == [(0,)]
+    assert saved == [WAKE, WAKE, (nextstore.SAVED_JOB, nextstore.PAUSE_SECONDS)]
+    assert nextstore.SAVED.take() == [org]
+    nextstore.SAVED.put([org])  # as the job's wake after the pause runs it
+    assert nextstore.settle_saved(hub) == 1
+    assert nextstore.SAVED.take() == []
+    assert [repo["repo"] for repo in plain(get(desk, counts_path(desk)))["repos"]] == [
+        "example-org/app",
+        "example-org/docs",
+    ]
+
+
+def test_an_unchanged_or_refused_save_wakes_nothing(desk: Desk, saved: list[tuple[str, float]]) -> None:
+    put(desk, ["example-org/app"], counted=False)
+    put(desk, ["example-org/app"], counted=False)
+    put(desk, ["example-org/app"], status=403, actor=desk.scene.writer)
+    put(desk, ["no slash"], status=400)
+    assert saved == [WAKE]
+    assert nextstore.SAVED.take() == [UUID(str(desk.scene.org))]
+
+
+def test_the_saved_settings_job_notes_again_what_another_hub_holds_and_keeps_all_of_a_lost_connection(
+    desk: Desk, saved: list[tuple[str, float]], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`nextstore.settle_saved`: the organizations go in the order of their saves, first each with a lock it only tries,
+    so a held one delays no free one (Review 2 of #4932); then each held one waits for at most `shown.WAIT_MS`. One
+    still held may have been read before the save, so it is noted again and the job woken after `PAUSE_SECONDS`; a lost
+    connection keeps every organization not settled yet and raises; any other failure is logged and left to the next
+    pass of `coordinator.next_steps`."""
+    hub = desk.hub.app.state.hub
+    held, lost, failing, fine = (UUID(int=index) for index in range(1, 5))
+    failures: dict[UUID, Exception] = {
+        held: Contended(),
+        lost: psycopg.OperationalError("the server closed the connection"),
+        failing: ValueError("a defect"),
+    }
+    tried: list[tuple[UUID, int]] = []
+
+    def written(context: Any, orgs: Any, work: Any, *, wait_ms: int = 0, again: bool = True) -> bool:
+        del context, work
+        assert not again
+        [org] = orgs
+        tried.append((org, wait_ms))
+        if org in failures:
+            raise failures[org]
+        return False
+
+    monkeypatch.setattr(nextstore, "_written", written)
+    assert [job.name for job in coordinator_jobs.JOBS if job.wakeable and job.run is nextstore.settle_saved] == [
+        nextstore.SAVED_JOB
+    ]
+    nextstore.SAVED.put([held, failing, fine])
+    assert nextstore.settle_saved(hub) == 0
+    assert tried == [(held, 0), (failing, 0), (fine, 0), (held, pulls_shown.WAIT_MS)]
+    assert nextstore.SAVED.take() == [held]
+    assert saved == [(nextstore.SAVED_JOB, nextstore.PAUSE_SECONDS)]
+    assert "could not settle the figures of organization" in caplog.text
+    nextstore.saved(held)
+    nextstore.SAVED.put([lost, fine])
+    with pytest.raises(psycopg.OperationalError):
+        nextstore.settle_saved(hub)
+    assert nextstore.SAVED.take() == [held, lost, fine]
+    assert saved[-1] == WAKE
+
+
+PAGE_SECONDS = 0.03
+"""How long each page of the running pass below holds the organization, back to back."""
+QUEUE_MS = 20_000
+"""The wait of the settlement in the lock's queue in the test below: longer than any page there, so the test judges the
+hand-off and no time (ADR-3753, Review 1 of #5163); `shown.WAIT_MS` against the measured page is the timing test's."""
+
+
+def test_a_save_during_a_running_pass_settles_between_two_of_its_pages(
+    desk: Desk, seed: Seed, saved: list[tuple[str, float]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4932 (to-do 01a2cf44): a pass of `coordinator.next_steps`, on this hub or another one, holds the
+    organization page after page (`shown.held`) and gives it back only between two of its transactions. A lock that is
+    only tried would meet a page almost always, and the save would wait for the end of the pass. The settlement after
+    the save waits in the lock's queue (`shown.WAIT_MS`), so the pass hands it the lock at the end of its page: it
+    settles in its first run, and the pass, which meets the settlement's lock once, goes on after it. Whether one page
+    fits into `shown.WAIT_MS` is measured by the timing test of the overview (ADR-3753)."""
+    app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
+    seed.pull(app, 1)
+    put(desk, ["example-org/app"])
+    org = UUID(str(desk.scene.org))
+    stop, met, pages, yielded = threading.Event(), threading.Event(), [0], [0]
+    settle = pulls_shown.settle
+
+    def settling(connection: Any, org_id: UUID, now: datetime, *, worked: Any) -> bool:
+        assert met.wait(timeout=10)  # holds the lock until the pass met it, so neither order depends on a time
+        return settle(connection, org_id, now, worked=worked)
+
+    monkeypatch.setattr(pulls_shown, "WAIT_MS", QUEUE_MS)
+    monkeypatch.setattr(pulls_shown, "settle", settling)
+
+    def running() -> None:
+        while not stop.is_set():
+            try:
+                with (
+                    desk.hub.pool.connection() as connection,
+                    pulls_shown.held(connection, [org]),
+                    connection.transaction(),
+                ):
+                    time.sleep(PAGE_SECONDS)
+                pages[0] += 1
+            except Contended:
+                yielded[0] += 1
+                met.set()
+                time.sleep(nextstore.PAUSE_SECONDS)
+
+    runner = threading.Thread(target=running, daemon=True)
+    runner.start()
+    try:
+        while pages[0] < 3:
+            time.sleep(0.01)
+        put(desk, ["example-org/app", "example-org/docs"], counted=False)
+        assert nextstore.settle_saved(desk.hub.app.state.hub) == 1
+        done = pages[0]
+        while pages[0] < done + 3:
+            time.sleep(0.01)
+    finally:
+        stop.set()
+        runner.join(timeout=5)
+    assert nextstore.SAVED.take() == []
+    assert saved == [WAKE, WAKE]  # the two saves; settled in its first run, nothing noted again
+    assert yielded[0] >= 1  # the pass met the settlement's lock once and went on
+    assert [repo["repo"] for repo in plain(get(desk, counts_path(desk)))["repos"]] == [
+        "example-org/app",
+        "example-org/docs",
+    ]

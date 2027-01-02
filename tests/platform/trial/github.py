@@ -10,6 +10,7 @@ Every request needs a live installation token of `POST /app/installations/{id}/a
 request before the state sees it (GitHub down, a rate limit), `after_write` runs after GitHub took a write and before
 the hub gets the answer. A request no rule here answers raises `UnknownRoute` and is kept in `unknown`: a trial with one
 is no result. Every write is kept in `writes` with whether it changed anything, the base of the count of doubled writes.
+Every run the hub itself starts again though it may not is kept in `forbidden` (`GitHub.repeats`).
 Every name of a person here is invented.
 """
 
@@ -44,7 +45,14 @@ OUR_APP = {"id": APP_ID, "slug": "dfx-agent", "name": "DFX Agent"}
 TOKEN_SECONDS = 3600
 PER_HOUR = 15000
 JOBS: Mapping[str, tuple[str, ...]] = {
-    "platform-pr-check.yml": ("earlier results", "platform tests", "web checks and release build", "check"),
+    "platform-pr-check.yml": (
+        "earlier results",
+        "platform tests",
+        "platform consistency tests 1 of 2",
+        "platform consistency tests 2 of 2",
+        "web checks and release build",
+        "check",
+    ),
     "platform-static.yml": ("static",),
 }
 """The jobs of each light workflow, the names of their check runs."""
@@ -58,8 +66,28 @@ tells such a run from one somebody cancelled."""
 REPLACED_RUN = ("Canceling since a higher priority waiting request for the same branch exists",)
 CANCELLED_RUN = (f"The run was canceled by @{BOT}.",)
 FAILED_STEP = ("Process completed with exit code 1.",)
+TIME_LIMIT = (
+    "The job running on runner GitHub Actions 1 has exceeded the maximum execution time of 10 minutes.",
+    "The operation was canceled.",
+)
+"""GitHub's annotations of a job its `timeout-minutes` stopped."""
+NOT_THE_CHANGE = (LOST_RUNNER, TIME_LIMIT)
+"""The ends of a job no check of the change brought about. The stand-in ended the job itself, so it compares what it
+said and reads no text as the hub does."""
+WITHOUT_JOB = ("startup_failure", "skipped")
+"""The ends of a run none of whose jobs ran; such a run counts as none (ADR-1661 section 5)."""
+RECOVERS_AFTER = 600.0
+"""The seconds the hub must wait after a start that brought no run with a job before it starts the workflow once more,
+written down from ADR-1661 section 5 and never asked of the hub: until then GitHub may still bring the run."""
 OUTSIDE = f"{LOGIN}/outside"
 """An invented repository of the installation that is no core repository of the hub."""
+DISPATCH, RERUN = "dispatch", "re-run"
+RETRIES: Mapping[str, str] = {REPO.lower(): DISPATCH}
+"""How the hub itself may repeat a run of each simulated repository (lower case); one that is not named allows no way.
+It is written down from the documents and never asked of the hub, whose function may be the one that is wrong. In
+DFXswiss/agent the one retry is a new start of the light workflow; a re-run of the run itself stays a person's
+(`CONTRIBUTING.md`, "The one exception, where the hub leads"; ADR-1467 section 2; ADR-1661 section 5). In a repository
+outside the core list the hub starts nothing."""
 KEPT_FILES = (
     "CONTRIBUTING.md",
     "REVIEW.md",
@@ -477,6 +505,9 @@ class GitHub:
 
     def __init__(self, clock: VirtualClock, tree: Mapping[str, str], outside: tuple[str, ...] = ()) -> None:
         self.clock = clock
+        self.leads = True
+        """Whether the hub leads the pull requests, the setting under trial (`process.HubProcess` sets it): only then
+        may it retry a light run (`repeats`)."""
         self.lock = threading.RLock()
         self.repos: dict[str, Repo] = {}
         self.tokens: dict[str, float] = {}
@@ -489,6 +520,11 @@ class GitHub:
         self.on_expired: Callable[[], None] | None = None
         """Told of each of them."""
         self.writes: list[Write] = []
+        self.repeated: dict[tuple[str, str, bool], tuple[float, set[str]]] = {}
+        """The first start again of each repository and head: its time and its workflows. One of runs without a job
+        (True) is kept apart from the retry (`repeats`)."""
+        self.forbidden: list[tuple[float, str]] = []
+        """The runs the hub started again though it may not, each with its time and the reason (`repeats`)."""
         self.unknown: list[str] = []
         self.fault: Callable[[httpx.Request], httpx.Response | None] | None = None
         self.after_write: Callable[[Write], None] | None = None
@@ -607,6 +643,63 @@ class GitHub:
             if self.on_run is not None:
                 self.on_run(repo, run)
 
+    def repeats(self, repo: Repo, file: str, sha: str, way: str) -> None:
+        """The hub asks for a run of `file` on `sha` in the way `way`: judge it before it begins, when it repeats one.
+
+        Only a hub that leads the pull requests (`leads`) may retry a run, by the rule below. Where the sessions lead,
+        each retry is forbidden, whatever ended the run. A start that brought no run is no retry and may be made up for
+        either way.
+
+        A light run may be started once more per head, and only when the time limit or a failure of a runner or of
+        GitHub ended every red light run of the head (`RETRIES` names the documents). The first start of a workflow and
+        one after a start that brought no run repeat nothing. A run that a newer one replaced or that somebody
+        cancelled proves nothing. Only the requests of the hub come here: a session's re-run (`rerun`) is judged by the
+        text of its job (`jobtext.NO_RETRY`). No pull request of a trial is reopened, which would allow a new start.
+
+        The one retry is the head's, whatever workflows it starts. The hub starts them with one request each in one
+        pass, in which the clock stands still: requests for different workflows at one time are one retry, a second
+        request for the same workflow or one at a later time is another.
+
+        A run that ended without a job (`WITHOUT_JOB`) counts as no run, so its next start is not the retry and leaves
+        the head that one. It is the recovery of a lost start, which the hub has once per head as well, and no sooner
+        than `RECOVERS_AFTER` after that start: a further or an earlier one is forbidden too. Once any run of the
+        workflow had a job at this head, each further start is a retry, whatever the newest run came to."""
+        own = [run for run in repo.runs.values() if run.sha == sha and not run.moved]
+        newest = {run.file: run for run in own}
+        before = newest.get(file)
+        if before is None and way == DISPATCH:
+            return
+        no_job = before is not None and all(run.conclusion in WITHOUT_JOB for run in own if run.file == file)
+        if not self.leads and not no_job:
+            not_led = f"{file} of {repo.name}@{sha[:8]}: the hub does not lead the pull request"
+            self.forbidden.append((self.clock.elapsed(), not_led))
+            return
+        ended = [run for run in newest.values() if run.status == "completed" and run.conclusion != "success"]
+        failed = [run.file for run in ended if not self._not_the_change(repo, run)]
+        now = self.clock.elapsed()
+        began, files = self.repeated.setdefault((repo.name, sha, no_job), (now, set()))
+        had = "the head had its one recovery of a start" if no_job else "the head had its one retry"
+        waited = 0.0 if before is None else (self.clock() - before.created).total_seconds()
+        early = f"a start that brought no run is made up for after {RECOVERS_AFTER:.0f} s, not after {waited:.0f}"
+        rules = (
+            (RETRIES.get(repo.name.lower()) != way, f"the repository allows the hub no {way}"),
+            (began != now or file in files, had),
+            (no_job and waited < RECOVERS_AFTER, early),
+            (before is None or before.status != "completed", "the run before has not ended"),
+            (before is not None and before.conclusion == "success", "the run before had passed"),
+            (bool(failed), f"neither a failure of the runner nor a time limit ended {', '.join(failed)}"),
+        )
+        files.add(file)
+        why = next((reason for broken, reason in rules if broken), None)
+        if why is not None:
+            self.forbidden.append((now, f"{file} of {repo.name}@{sha[:8]}: {why}"))
+
+    def _not_the_change(self, repo: Repo, run: Run) -> bool:
+        """Whether every job of the red run `run` ended by its time limit or by a failure of its runner or of GitHub, or
+        none of them ran."""
+        red = [one for one in repo.checks[run.sha] if one.id in run.checks and one.conclusion != "success"]
+        return run.conclusion in WITHOUT_JOB or all(one.notes in NOT_THE_CHANGE for one in red)
+
     def edit(self, repo: Repo, pull: Pull, body: str) -> None:
         """An author changes the text of a pull request."""
         with self.lock:
@@ -615,7 +708,7 @@ class GitHub:
 
     def end_run(self, repo: Repo, run: Run, conclusion: str, notes: tuple[str, ...] = ()) -> None:
         """End a run; a failure is one of its last job. `notes` are the annotations of the jobs that did not pass, by
-        default a failed step's."""
+        default a failed step's; a run that was skipped has none."""
         with self.lock:
             if run.status == "completed":
                 return
@@ -625,7 +718,7 @@ class GitHub:
                 if check.id in run.checks:
                     check.status, check.completed = "completed", self.clock()
                     check.conclusion = conclusion if conclusion != "failure" or check.name == last else "success"
-                    if check.conclusion != "success":
+                    if check.conclusion not in ("success", "skipped"):
                         check.notes = notes or FAILED_STEP
             if run.file == "platform-pr-check.yml" and conclusion in ("success", "failure"):
                 context = "platform-static / static (workflow_dispatch)"
@@ -1282,6 +1375,33 @@ def _merge_pull(github: GitHub, repo: Repo, found: re.Match[str], asked: Asked) 
     return 200, {"merged": True, "sha": made, "message": "Pull Request successfully merged"}
 
 
+@route("PUT", r"/pulls/(?P<number>\d+)/update-branch")
+def _update_branch(github: GitHub, repo: Repo, found: re.Match[str], asked: Asked) -> Answer:
+    """GitHub merges the base into the head (`repo.take_base`), only into the expected one and never over a conflict."""
+    pull = repo.pulls.get(int(found["number"]))
+    if pull is None:
+        return NOT_FOUND
+    target, head = f"{repo.name}#{pull.number}", repo.head_of(pull)
+    expected = (asked.body or {}).get("expected_head_sha") or head
+    why, text = "", ""
+    if pull.state != "open":
+        why, text = "closed", "Cannot update a closed pull request."
+    elif expected != head:
+        why, text = "another head", "expected head sha didn't match current head ref."
+    elif repo.contains(head, repo.branches[pull.base]):
+        why, text = "nothing new", "There are no new commits on the base branch."
+    elif repo.conflicts(pull):
+        why, text = "a conflict", "merge conflict between base and head"
+    if why:
+        github._refuse("base", target, str(expected), why)
+        return 422, {"message": text}
+    repo.take_base(pull, BOT)
+    github.pushed(repo, pull.head)
+    github._wrote("base", target, head, True)
+    url = f"https://github.com/{repo.name}/pull/{pull.number}"
+    return 202, {"message": "Updating pull request branch.", "url": url}
+
+
 @route("GET", r"/pulls/(?P<number>\d+)/files")
 def _get_files(github: GitHub, repo: Repo, found: re.Match[str], asked: Asked) -> Answer:
     return asked.listed(repo.files_of(repo.pulls[int(found["number"])]))
@@ -1555,6 +1675,8 @@ def _post_run(github: GitHub, repo: Repo, found: re.Match[str], asked: Asked) ->
         return NOT_FOUND
     running = run.status != "completed"
     effect = running if verb == "cancel" else not running
+    if verb != "cancel":
+        github.repeats(repo, run.file, run.sha, RERUN)
     if effect and verb == "cancel":
         github.end_run(repo, run, "cancelled", CANCELLED_RUN)
     elif effect:
@@ -1573,6 +1695,8 @@ def _dispatch(github: GitHub, repo: Repo, found: re.Match[str], asked: Asked) ->
     held = [run for run in repo.runs.values() if (run.file, run.sha) == (file, sha)]
     again = any(run.status != "completed" or run.conclusion == "success" for run in held)
     pull = int(inputs["pr"]) if str(inputs.get("pr") or "").isdigit() else None
+    if inputs.get("head") in (None, sha):  # a start for a head the branch left repeats no run of this one
+        github.repeats(repo, file, sha, DISPATCH)
     run = github.start_run(repo, file, branch, "workflow_dispatch", pull)
     if inputs.get("head") not in (None, sha):  # the first step of the light workflows refuses another head
         moved = f"the branch moved after the gate's check ({inputs['head']} -> {sha})"

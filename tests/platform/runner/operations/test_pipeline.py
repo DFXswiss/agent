@@ -14,9 +14,11 @@ from typing import Any
 
 import pytest
 
+from agent_runner.contexts import env as context_env
+from agent_runner.crypto.ids import uuid7
 from agent_runner.github import pulls, rights
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
-from agent_runner.operations import contentfree, drain, records, review_record
+from agent_runner.operations import contentfree, drain, records, review_record, test_vm
 from agent_runner.operations import pipeline as pipeline_module
 from agent_runner.operations.extensions import (
     CheckFailed,
@@ -354,6 +356,69 @@ def test_an_existing_pull_request_succeeds_and_is_answered_as_duplicate(rig: Rig
     run(rig, body)
 
 
+def test_the_end_of_an_operation_decides_who_opened_what_another_session_found(rig: Rig) -> None:
+    """A session's find waits for what another session sent; the end of that session's operation decides it in the
+    pipeline itself, and the rounds that tell the hub are woken."""
+
+    async def body(env: Any) -> None:
+        async def existing(_ctx: OperationContext) -> dict[str, Any]:
+            return {"number": 5, "url": f"https://github.com/{REPO}/pull/5", "id": 99, "draft": True, "existing": True}
+
+        kit_, _ = await comment_kit(env, executors={"github.create_pull_request": existing})
+        sid = await kit_.session()
+        params = {"repo": REPO, "head": "feature/x", "base": "main", "title": "Fix"}
+        found = await kit_.run(sid, "github.create_pull_request", params)
+        post = uuid7()
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.creation_post (id, operation_id, session_id, repo, head, base, sent_at, ended_at,"
+                " outcome) VALUES (%s, %s, %s, 'r', 'h', 'main', now(), now(), 'refused')",
+                (post, uuid7(), uuid7()),
+            )
+            await conn.execute(
+                "UPDATE runner.operation SET result = result || jsonb_build_object('undecided_by', jsonb_build_array("
+                "%s::text)) WHERE id = %s",
+                (post, found.id),
+            )
+        rounds = SimpleNamespace(involved=asyncio.Event(), wake=asyncio.Event())
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setattr(context_env, "existing", lambda _context: rounds)
+            await kit_.run(sid, "github.create_pull_request", {**params, "head": "feature/y"})
+        async with env.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT result ? 'existing' OR result ? 'undecided_by' FROM runner.operation WHERE id = %s", (found.id,)
+            )
+            assert await cur.fetchone() == (False,)
+        assert (rounds.involved.is_set(), rounds.wake.is_set()) == (True, True)
+
+    run(rig, body)
+
+
+def test_a_second_creation_of_one_pull_request_is_kept_as_a_find_of_it(rig: Rig) -> None:
+    """Two operations of a session both claim pull request 5, as two finds decided apart do: the second one's result
+    is stored as a find of the first in the same transaction, and its answer is the one it gave."""
+
+    async def body(env: Any) -> None:
+        pr = {"number": 5, "url": f"https://github.com/{REPO}/pull/5", "id": 99, "draft": True}
+
+        async def claimed(_ctx: OperationContext) -> dict[str, Any]:
+            return dict(pr)
+
+        kit_, _ = await comment_kit(env, executors={"github.create_pull_request": claimed})
+        sid = await kit_.session()
+        params = {"repo": REPO, "head": "feature/x", "base": "main", "title": "Fix"}
+        kept = []
+        for head in ("feature/x", "feature/y"):
+            op = await kit_.run(sid, "github.create_pull_request", {**params, "head": head})
+            assert op.answer == {"operation_id": op.id, "status": "succeeded", "result": pr}
+            async with env.pool.connection() as conn:
+                cur = await conn.execute("SELECT result ? 'existing' FROM runner.operation WHERE id = %s", (op.id,))
+                kept.append(await cur.fetchone())
+        assert kept == [(False,), (True,)]
+
+    run(rig, body)
+
+
 PAGE_PREFIX = f"https://agent.example.org/github/{REPO}/pull/"
 
 
@@ -399,6 +464,31 @@ async def page_kit(env: Any, api: int, switch: object = True) -> tuple[OKit, Pul
 
 
 PAGE_PARAMS = {"repo": REPO, "head": "refs/heads/feature/x", "base": "main", "title": "Fix", "body": "EN:\nOne."}
+
+
+@pytest.mark.parametrize("api", [test_vm.HUB_API - 1, test_vm.HUB_API])
+def test_a_test_run_says_whether_its_command_runs(rig: Rig, api: int) -> None:
+    """ADR-4759: the step to `executing` says that the test waits for its VM, and the start of its command that it runs;
+    another type says nothing of it, and an older hub gets the items as before."""
+
+    async def body(env: Any) -> None:
+        async def tested(ctx: OperationContext) -> dict[str, Any]:
+            await kit_.pipeline.test_vm(ctx.operation.id, test_vm.RUNNING)
+            return {}
+
+        kit_, _ = await comment_kit(env, executors={"test.run": tested})
+        kit_.pipeline.env.desired = {"limits": {"api": api}}
+        sid = await kit_.session()
+        await kit_.run(sid, "test.run", {"kind": "unit", "command": "pytest"})
+        await kit_.run(sid, "task.set_title", {"title": "x"})
+        steps = [
+            body.get("test_vm")
+            for kind, body in await kit_.outbox()
+            if kind == "operation_transition" and body["state"] == "executing"
+        ]
+        assert steps == (["waiting", "running", None] if api == test_vm.HUB_API else [None, None])
+
+    run(rig, body)
 
 
 @pytest.mark.parametrize("api", [rights.HUB_API - 1, rights.HUB_API])
@@ -448,6 +538,58 @@ def test_a_verdict_with_a_record_names_the_tasks_newest_read_of_the_pull_request
         ]
         read_of = {"operation_id": newest.id, "head_sha": SHA}
         assert told == ([{"details": True}, {"details": True, "read": read_of}] if api == 21 else [{}, {}])
+
+    run(rig, body)
+
+
+def test_a_verdict_refused_before_its_read_was_reported_asks_to_repeat_it_later(rig: Rig) -> None:
+    """A verdict the hub refuses with `not_reviewer` is told to read the pull request only while no operation of the
+    task on it is on its way to the hub; else the same verdict is given again later. The registration of the read
+    decides: none, `pending`, or `done` only after the verdict was asked for. Another reason keeps its own sentence."""
+
+    async def body(env: Any) -> None:
+        kit_, _ = await comment_kit(env, executors={"github.get_pull_request": ok, "review.verdict": ok})
+        kit_.pipeline.env.desired = {"limits": {"api": review_record.HUB_READ}}
+        sid = await kit_.session()
+        record = {"run": 1, "passes": 1, "models": ["model-a"], "findings": []}
+        verdict = {"repo": REPO, "number": 7, "head_sha": SHA, "outcome": "passed", "summary": "Clean."}
+
+        async def told(reason: str = "not_reviewer") -> str:
+            answer = {"refused": reason}
+            refused: dict[str, Any] = {"state": "rejected", "error_code": "params_invalid", "review_record": answer}
+            kit_.hub.decisions.append(refused)
+            op = await kit_.run(sid, "review.verdict", {**verdict, "record": record})
+            assert (op.state, op.error_code) == ("rejected", "params_invalid")
+            assert op.answer is not None
+            assert op.answer["error"]["code"] == "params_invalid"
+            return str(op.answer["error"]["message"])
+
+        async def registered(op_id: str, state: str | None, age: int = 0) -> None:
+            async with env.pool.connection() as conn:
+                await conn.execute("DELETE FROM runner.context_pr_involvement WHERE operation_id = %s", (op_id,))
+                if state is not None:
+                    await conn.execute(
+                        "INSERT INTO runner.context_pr_involvement (operation_id, state, updated_at)"
+                        " VALUES (%s, %s, now() - make_interval(secs => %s))",
+                        (op_id, state, age),
+                    )
+
+        unlinked, later = review_record.message("not_reviewer"), review_record.unreported()
+        await kit_.run(sid, "github.get_pull_request", {"repo": REPO, "number": 8})
+        assert await told() == unlinked  # only another pull request was read
+        read = await kit_.run(sid, "github.get_pull_request", {"repo": REPO.upper(), "number": 7})
+        await registered(read.id, None)
+        assert await told() == later
+        assert await told("no_change_yet") == review_record.message("no_change_yet")
+        for state, age, expected in (
+            ("pending", 3600, later),
+            ("done", -3600, later),  # reported after the verdict was asked for
+            ("done", 3600, unlinked),
+            ("skipped", 3600, unlinked),
+            ("refused", 3600, unlinked),
+        ):
+            await registered(read.id, state, age)
+            assert await told() == expected, (state, age)
 
     run(rig, body)
 

@@ -301,23 +301,32 @@ class _Judge:
 
     # --- the lists ---
 
+    def judged_at(self, name: str) -> datetime | None:
+        """Up to when the passed check of the list `name` surely judged its rows, None where it did not pass: it judged
+        them some time before it ended, so nothing says that it saw a row that expired since the head was seen. This one
+        boundary opens a cause of such a row (`fails`) and closes it (`says`); with two, a row that expired between them
+        would begin its cause anew at every look."""
+        status = self.statuses.get(name)
+        if status is None or not status.passed:
+            return None
+        return min(self.facts.seen_at, status.at or self.facts.seen_at)
+
     def fails(self, entry: Entry) -> bool:
-        """Whether a failing row is a cause although no check of its list failed. A check that passed judged the rows
-        some time before it ended, so a row that expired since the head was seen or since then is news."""
-        status = self.statuses.get(entry.list)
-        if status is None:  # the check of the list never ran: as long as nothing else fails, nothing says it will not
+        """Whether a failing row is a cause although no check of its list failed: it expired after the check that passed
+        judged the rows (`judged_at`)."""
+        if entry.list not in self.statuses:
+            # the check of the list never ran: as long as nothing else fails, nothing says it will not
             return bool(self.own or self.stopped or self.starts)
-        if not status.passed:
-            return True
-        after = min(self.facts.seen_at, status.at or self.facts.seen_at)
-        return entry.expired_at is not None and entry.expired_at > after
+        judged = self.judged_at(entry.list)
+        return judged is None or (entry.expired_at is not None and entry.expired_at > judged)
 
     def says(self, name: str) -> bool:
-        """Whether this head says of the list `name` that its rows pass: its check did, and not only before the row of
-        the open cause expired; or the hub read the list and no row of it fails, where no check judges it."""
-        held, status = self.held.get(ROWS), self.statuses.get(name)
+        """Whether this head says of the list `name` that its rows pass: its check did, and judged them when the row of
+        the open cause had expired (`judged_at`); or the hub read the list and no row of it fails, where no check judges
+        it."""
+        held, judged = self.held.get(ROWS), self.judged_at(name)
         since = held.since if held is not None and held.reason == ROW_EXPIRED else None
-        if status is not None and status.passed and (since is None or (status.at or self.facts.seen_at) >= since):
+        if judged is not None and (since is None or since <= judged):
             return True
         if name not in self.facts.known or any(entry.list == name for entry in self.facts.entries):
             return False
@@ -640,6 +649,18 @@ def judge(facts: Facts, now: datetime) -> Verdict | None:
     """The verdict on a head at `now`, None while there is none."""
     found = decide(facts, now)
     return None if isinstance(found, Wait) else found
+
+
+def timeout(facts: Facts) -> datetime | None:
+    """When the open runs of the head have all been open too long, which ends the wait for them (`decide`); None without
+    an open run."""
+    head = _Judge(facts, facts.seen_at)
+    return max(head.starts) + head.rule.stuck if head.starts else None
+
+
+def waited(facts: Facts, at: datetime) -> bool:
+    """Whether the head waited for the time `at` alone (`Wait.until`)."""
+    return decide(facts, at - timedelta(microseconds=1)) == Wait(at)
 
 
 def has(facts: Facts, kind: str, names: frozenset[str], before_lists: bool) -> bool | None:

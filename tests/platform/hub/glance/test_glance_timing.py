@@ -1,7 +1,7 @@
 """U-HUB-glance-timing (TASK-GLANCE): with 50 core repositories of 1,000 pull requests each, 150 of them the task's (by
 operation and by title, merged ones with their stages, release pull requests and reverts), each of 200 reads of a
-task's glance (`agent_hub.glance.read.glance`, everything `GET /v1/tasks/{task}/glance` reads) stays below 100 ms in
-the hub's process, on a real PostgreSQL, with the switch `records_decide` on and off. Every pull request holds a
+task's glance (`agent_hub.glance.read.glance`, everything `GET /v1/tasks/{task}/glance` reads) stays below the maximum
+in the hub's process, on a real PostgreSQL, with the switch `records_decide` on and off. Every pull request holds a
 defect-free Review 1 and Review 2 of its head, by review rows only of the source the switch does not count in the
 seeded state (`SOURCES`), so each read takes both lookups of `agent_hub.pulls.review_source.hidden` per run."""
 
@@ -15,16 +15,17 @@ from uuid import UUID
 import pytest
 
 from agent_hub.glance import read
+from agent_hub.http import maximum
 from tests.platform.hub import statement_budget
 from tests.platform.hub.budget_classes import Seen, check, classify
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.operations.support import Ops
-from tests.platform.hub.pulls.decisions import JUDGE, judge
+from tests.platform.hub.pulls.decisions import JUDGE, judge, settle
 from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
 
 REPOS, PULLS, CALLS = 50, 1000, 200
-BOUND_SECONDS = 0.100
+BOUND_SECONDS = maximum.of_seconds("GET /v1/tasks/{task}/glance")
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 SEED = f"""
 INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, read_at, reader, reconcile_seconds)
@@ -144,6 +145,7 @@ def seeded(ops: Ops, migrated_db: HubDatabase, repos: int, pulls: int, records: 
                 if statement.strip():
                     connection.execute(statement, params if "%(" in statement else None)
             connection.execute(JUDGE, judge(FIXED_NOW))  # the hub's merge decision of every pull request
+            settle(connection, FIXED_NOW, records=records)  # and what then holds each
             connection.execute(ANALYZE)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     return task
@@ -178,7 +180,7 @@ def test_the_seed_is_fixture_setup_and_the_hub_stays_counted(
     """The statement budget reports the seed of `glance_volume` as the fixture's setup, and counts every statement of
     the hub: the requests in the setup and the glance's reads in the call (`budget_classes`)."""
     with ops.hub.pool.connection() as connection:
-        assert read.glance(connection, small_glance_volume, now=FIXED_NOW)["pulls_total"] > 0
+        assert read.glance(connection, small_glance_volume)["pulls_total"] > 0
     seeds = ("INSERT INTO hub.task", "INSERT INTO hub.core_repo", "INSERT INTO hub.core_pull ")
     check(classified, "glance_volume", (*seeds, "INSERT INTO hub.core_pull_task", "INSERT INTO hub.core_pull_stage"))
     assert any(entry.hub and not entry.in_call for entry in classified), classified  # the requests of the setup
@@ -186,24 +188,25 @@ def test_the_seed_is_fixture_setup_and_the_hub_stays_counted(
 
 @pytest.mark.timing
 @pytest.mark.parametrize("records", [True, False], ids=["records_decide_on", "records_decide_off"])
-def test_a_glance_stays_below_100_ms_in_each_read(ops: Ops, glance_volume: UUID, records: bool) -> None:
+def test_a_glance_stays_below_the_maximum_in_each_read(ops: Ops, glance_volume: UUID, records: bool) -> None:
     task = glance_volume
     with ops.hub.pool.connection() as connection:
-        found = read.glance(connection, task, now=FIXED_NOW, records=records)
+        found = read.glance(connection, task, records=records)
         # by operation: 4 in each of the 23 repositories named up to repo-3; by title: 7 in each repository
         assert found["pulls_total"] == 23 * 4 + REPOS * 7
         assert len(found["pulls"]) == read.LIMIT
         assert any(pull["stages"] for pull in found["pulls"])
         # the rows of the source that does not count authorize nothing; in the other state they do
         assert not any(pull["merge_ready"] for pull in found["pulls"])
-        counted = read.glance(connection, task, now=FIXED_NOW, records=not records)
-        assert any(pull["merge_ready"] for pull in counted["pulls"])
+        counted = read.glance(connection, task, records=not records)
+        assert any(pull["review1"]["done"] for pull in counted["pulls"])
+        assert not any(pull["review1"]["done"] for pull in found["pulls"])
         durations: dict[bool, list[float]] = {records: [], not records: []}
         for state, kept in durations.items():
             for _ in range(CALLS):
                 started = time.perf_counter()
                 with connection.transaction():
-                    read.glance(connection, task, now=FIXED_NOW, records=state)
+                    read.glance(connection, task, records=state)
                 kept.append(time.perf_counter() - started)
     print("p95 seconds:", {state: round(statistics.quantiles(kept, n=100)[94], 4) for state, kept in durations.items()})
     # the measure of ADR-1191 section 2 is each read: its maximum, also in the job summary of the run

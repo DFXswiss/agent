@@ -44,10 +44,12 @@ Agent (the owner's decision of 2026-12-19, superseding a separate merge App of A
   executor never writes again before it read the pull request's merge state. The token is taken before the write: a
   token the provider does not give raises `WriterError`, nothing was written, and the executor puts the request back
   without an attempt.
-- **The exemption right before every send** (follow-up of #4526, point S4): a write that rests on a merge owner's
-  exemption carries the executor's check of it (`Pinned.check`); the writer calls it after the token it fetched and
-  right before each send of the merge write - the merge call, its send again after a `401`, the one write more with
-  `workflows` and the enqueue mutation -, never before a read or a dequeue. It reads the hub's own facts in a
+- **The check right before every send** (follow-up of #4526, point S4): every write carries the executor's check of what
+  it rests on (`Pinned.check`): the conditions on rules documents, no link set `off` for a merge the hub asked for by
+  itself (`opt_out`), a merge owner's exemption, the word that lets Review 2 follow the merge (ADR-1153) and the kept
+  facts of the head; the writer calls it after the token it fetched and right before each send of the merge write - the
+  merge call, its send again after a `401`, the one write more with `workflows` and the enqueue mutation -, never before
+  a read or a dequeue. It reads the hub's own facts in a
   transaction of its own that ends before the send (no lock and no transaction is held across the network call, and
   GitHub is not read, E-93); `policy.ProofLost` sends nothing.
 - **A base with a merge queue** (ADR-1471): GitHub refuses the direct merge (`405` naming the merge queue); the writer
@@ -102,6 +104,8 @@ import httpx
 from agent_hub.github_budgets import hub_meter
 from agent_hub.merging.policy import (
     ANSWER_SECONDS,
+    GONE,
+    REMOVED,
     WORKFLOWS_REFUSED,
     Pinned,
     TokenSource,
@@ -343,7 +347,7 @@ class AppWriter:
     ) -> httpx.Response:
         """One call with a token of the request's repository and `scope` - `minted` when the caller took it for exactly
         this call (`_chosen`), else asked here; a 401 drops that token at the provider and asks once more. A `write` of
-        the merge (the merge call, the enqueue) calls the request's check of the exemption (`Pinned.check`) after the
+        the merge (the merge call, the enqueue) calls the request's check of what it rests on (`Pinned.check`) after the
         token and right before each send, the second after a `401` too: `policy.ProofLost` sends nothing."""
         token, identity = minted or self._token(request, scope)
         if write and request.check is not None:
@@ -449,7 +453,8 @@ class AppWriter:
 
     def _pull(self, request: Pinned) -> tuple[str, str | None] | None:
         """The pull request's node ID and its merge queue entry (None outside the queue); None only for one GitHub
-        answers as unknown (`pullRequest` null, with no error or only `NOT_FOUND`). Any other error or a malformed
+        answers as unknown (`pullRequest` null, with no error or only `NOT_FOUND`, or `repository` null with
+        `NOT_FOUND`). Any other error or a malformed
         answer is `WriterError`: an answer that tells nothing never counts as "not in the queue", so a request GitHub
         may still merge is never settled on it."""
         owner, name = request.repo.split("/", 1)
@@ -461,20 +466,25 @@ class AppWriter:
         ):
             raise WriterError("graphql_error")
         data = found.get("data")
-        repository = data.get("repository") if isinstance(data, dict) else None
-        if not isinstance(repository, dict):
-            if errors:
-                return None  # the repository itself is not found
+        repository = data.get("repository", "") if isinstance(data, dict) else ""
+        if repository is None and errors:
+            return None  # the repository itself is not found
+        # left out is no null: the answer tells nothing (Review 2 of #5251; of the repository, Review 2 of #5291)
+        if not isinstance(repository, dict) or "pullRequest" not in repository:
             raise WriterError("invalid_answer")
-        pull = repository.get("pullRequest")
+        pull = repository["pullRequest"]
         if pull is None:
             return None
         ident = pull.get("id") if isinstance(pull, dict) else None
-        if not isinstance(ident, str) or not ident:
+        if not isinstance(ident, str) or not ident or "mergeQueueEntry" not in pull:
             raise WriterError("invalid_answer")
-        entry = pull.get("mergeQueueEntry")
+        entry = pull["mergeQueueEntry"]
+        if entry is None:
+            return ident, None
         queued = entry.get("id") if isinstance(entry, dict) else None
-        return ident, queued if isinstance(queued, str) and queued else None
+        if not isinstance(queued, str) or not queued:  # an entry without its ID is no "not in the queue"
+            raise WriterError("invalid_answer")
+        return ident, queued
 
     def queued(self, request: Pinned) -> bool:
         """Whether the pull request waits in its base's merge queue; `WriterError` when GitHub does not tell."""
@@ -482,28 +492,27 @@ class AppWriter:
         pull = self._pull(request)
         return pull is not None and pull[1] is not None
 
-    def dequeue(self, request: Pinned) -> bool:
-        """Take the pull request out of its base's merge queue; True when it no longer waits there (also when it never
-        did), False when that is not known (the executor then keeps the request alive) - also while the scope is not
-        known. A request outside a known scope raises `WriterError` `not_found`: the hub cannot take it out, and the
-        executor settles it (`executor._out_of_queue`)."""
+    def dequeue(self, request: Pinned) -> str | None:
+        """Take the pull request out of its base's merge queue: `REMOVED` when this call took it out, `GONE` when it no
+        longer waits there without that (its queue may have merged it, or dropped it before), None when it is not known
+        to be out - also when GitHub erred on the removal or answered it without naming that entry (`_removed`), and
+        while the scope is not known. The executor then keeps the request enqueued; nothing is read again for that
+        answer (KONZEPT E-93). A request outside a known scope raises `WriterError` `not_found`: the hub cannot take it
+        out, and the executor settles it (`executor._out_of_queue`)."""
         try:
             self._scoped(request)
         except WriterError as refused:
             if refused.code == SCOPE_REFUSED:
                 raise
-            return False
+            return None
         try:
             pull = self._pull(request)
             if pull is None or pull[1] is None:
-                return True
+                return GONE
             done = self._graphql(_DEQUEUE, {"id": pull[0]}, request, WRITE)  # it changes no file: no `workflows`
-            if not done.get("errors"):
-                return True
-            again = self._pull(request)
         except WriterError:
-            return False
-        return again is None or again[1] is None
+            return None
+        return REMOVED if _removed(done, pull[1]) else None
 
     # --- the write -------------------------------------------------------------------------------------------------
 
@@ -762,6 +771,18 @@ def enqueue_class(done: Mapping[str, Any]) -> str:
         ident = entry.get("id") if isinstance(entry, dict) else None
         return ENQUEUED_CLASS if isinstance(ident, str) and ident else UNCLEAR
     return LACKING if enqueue_refused_for_workflows(done) else UNCLEAR
+
+
+def _removed(done: Mapping[str, Any], entry: str | None) -> bool:
+    """Whether GitHub's answer to the dequeue mutation says that it took out exactly `entry`, the queue entry read right
+    before: no error (`errors` absent, null or an empty list) and `data.dequeuePullRequest.mergeQueueEntry.id` names it.
+    Any other answer, also one without errors, proves nothing: the request stays enqueued (`AppWriter.dequeue`)."""
+    if done.get("errors") not in (None, []):
+        return False
+    data = done.get("data")
+    dequeued = data.get("dequeuePullRequest") if isinstance(data, dict) else None
+    found = dequeued.get("mergeQueueEntry") if isinstance(dequeued, dict) else None
+    return entry is not None and isinstance(found, dict) and found.get("id") == entry
 
 
 def enqueue_refused_for_workflows(done: Mapping[str, Any]) -> bool:

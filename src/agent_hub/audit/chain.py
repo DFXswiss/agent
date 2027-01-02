@@ -375,6 +375,14 @@ def hold(connection: psycopg.Connection[Any], row: AuditRow) -> None:
     found[1].append(_prepared(row))
 
 
+def append_held(connection: psycopg.Connection[Any]) -> None:
+    """Append the rows `hold` kept for `connection` now, before work that reads the chain: a kept row is in no
+    statement's sight until it is appended. Without a kept row it runs no statement."""
+    found = _HELD.get()
+    if found is not None and found[0] is connection and found[1]:
+        append_audits(connection, [])
+
+
 def _take_held(connection: psycopg.Connection[Any]) -> list[AuditRow]:
     """The rows `hold` kept for `connection` (already prepared), taken out of the block's keeping."""
     found = _HELD.get()
@@ -397,11 +405,11 @@ def append_audit(connection: psycopg.Connection[Any], row: AuditRow) -> StoredAu
 def append_audits(connection: psycopg.Connection[Any], rows: Sequence[AuditRow]) -> list[StoredAudit]:
     """Append rows in their order inside the connection's transaction, as `append_audit` appends each, with one lock,
     one read of the chain's head and one insert for all of them (ADR-1191: a request that audits many rows answers
-    within 100 ms). Inside an open transaction the rows join it as they are - no savepoint around them: every failure
-    here raises and so ends the caller's transaction, which a savepoint's two round trips per append would not change
-    -, and outside one they are appended in a transaction of their own. The check of the isolation level and the lock
-    are one statement: the head is read in the next one, after the lock is held; both are sent before the first answer
-    is read. The hashes are those of `audit_hash` (`_prepared_hash`). Rows `hold` kept for the connection
+    within its maximum). Inside an open transaction the rows join it as they are - no savepoint around them: every
+    failure here raises and so ends the caller's transaction, which a savepoint's two round trips per append would not
+    change -, and outside one they are appended in a transaction of their own. The check of the isolation level and the
+    lock are one statement: the head is read in the next one, after the lock is held; both are sent before the first
+    answer is read. The hashes are those of `audit_hash` (`_prepared_hash`). Rows `hold` kept for the connection
     (`held`) are appended first, before `rows`; the answer names `rows` alone.
 
     `rows` are checked before the kept rows are taken, so a row that breaks the form leaves them kept."""
@@ -484,18 +492,18 @@ def wait_audit_lock(connection: psycopg.Connection[Any]) -> None:
 
 
 BRIEF_WAIT_MS = 80
-"""The longest wait of a statement of `brief_audit_lock`'s transaction for a lock, below the 100 ms every statement
+"""The longest wait of a statement of `brief_audit_lock`'s transaction for a lock, below the maximum every statement
 keeps (ADR-1191)."""
 BRIEF_WAIT = "SELECT pg_catalog.set_config('lock_timeout', %s, true)"
 """The bound of every lock wait for the rest of the transaction."""
 
 
-def brief_audit_lock(connection: psycopg.Connection[Any]) -> None:
-    """Take the global audit lock for the transaction, waiting in its queue for at most `BRIEF_WAIT_MS`, else raise
+def brief_audit_lock(connection: psycopg.Connection[Any], wait_ms: int = BRIEF_WAIT_MS) -> None:
+    """Take the global audit lock for the transaction, waiting in its queue for at most `wait_ms`, else raise
     `AuditHeld` (the caller rolls back). For a job's step that must get its turn while the lock is busy, where a try
     finds it held nearly every time. Only as the first lock of a transaction, before any row, so the wait closes no
     circle. The bound stays for the later locks of the transaction (`psycopg.errors.LockNotAvailable`)."""
-    connection.execute(BRIEF_WAIT, (f"{BRIEF_WAIT_MS}ms",))
+    connection.execute(BRIEF_WAIT, (f"{wait_ms}ms",))
     try:
         connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
     except psycopg.errors.LockNotAvailable as held_by_another:

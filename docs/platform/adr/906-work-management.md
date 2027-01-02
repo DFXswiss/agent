@@ -12,6 +12,7 @@ superseded, and the statements of existing documents the design changes are list
 The
 open decisions of the owner are section 14.
 Amended 2026-12-26 by [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 12: the full lists named here read their further pages while scrolling, and no "Load more" exists.
+Amended 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): for the rules of section 8, a change by a person's agent with full access has that person as its actor; built with pull request #4749 (`agent_hub.automation.engine`).
 
 - [KONZEPT](../KONZEPT.md): [E-77](../KONZEPT.md#e-77), [E-41](../KONZEPT.md#e-41), [A22](../KONZEPT.md#a-22), [E-04](../KONZEPT.md#e-04), [E-26](../KONZEPT.md#e-26), [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-70](../KONZEPT.md#e-70), [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no
@@ -60,8 +61,8 @@ them.
   [ADR-046](046-hub-columns-against-the-visibility-list.md)): a hub column holds an ID, a code of a closed list, a
   number or a time.
   Every name and every text people write is sealed in an event the hub cannot open.
-- **The hub does not delete** ([E-66](../KONZEPT.md#e-66)): whatever this design lets people remove is archived,
-  ended or voided and stays stored.
+- **The hub does not delete of its own accord** ([E-66](../KONZEPT.md#e-66)).
+  That whatever this design lets people remove is archived, ended or voided and stays stored is a choice of this design: E-66 does not forbid a deletion by a person.
 - **The hub computes, and the frontend shows what the database holds** ([E-58](../KONZEPT.md#e-58); `CONTRIBUTING.md`,
   "The frontend shows what the database holds"): a figure is computed once, by the hub, and a page shows the hub's
   answer.
@@ -481,7 +482,7 @@ the contract changes `contracts/changes/WM-02.md`).
      1,161.8 s, with the job's pauses), so the steps stay at 5 tasks.
      That is open (priority 1): the archive, the change and the move's read are violations
      ([V-PR2190](../hub-call-inventory/V-PR2190.md), [V-PR2190-b](../hub-call-inventory/V-PR2190-b.md),
-     [V-PR2190-c](../hub-call-inventory/V-PR2190-c.md)) until a volume-gate run a person starts on the CI's hardware
+     [V-PR2190-c](../hub-call-inventory/M-PR4525.md)) until a volume-gate run a person starts on the CI's hardware
      measures them within the bound (REVIEW.md).
 - **A whole workflow is sent back as it was read:** a status that stays archived may name its stored successor
   again; another successor is refused, because its tasks have theirs already.
@@ -2379,8 +2380,7 @@ the contract changes `contracts/changes/WM-12.md`).
   the steps after a reset are in inventory entry V-PR1834); `agent-hub rebuild-projections` leaves these tables alone, since computing them
   inside its transaction, which locks every table it rebuilds, took 145 s per 2,000,000 audit rows (tests compare the
   job's tables with one computed anew, byte for byte).
-  KONZEPT part D names the reset's deletion of these derived rows as an open deviation from E-66 that waits for the
-  owner (proposed: E-66 (d)); no request and no job deletes there.
+  The reset's deletion of these derived rows is no deviation from E-66: a person triggers it with this command (KONZEPT part D, E-66); no request and no job deletes there.
 - **A job, not the writing transaction** - a deviation from point 3 of section 2 of 02-data-model.md, which writes a
   projection in its source row's transaction: the audit row is appended last, under the global audit lock (place 4 of
   `LOCK_ORDER`) that every audited write of the hub waits for, so a projection written there would lengthen every
@@ -2472,12 +2472,10 @@ the contract changes `contracts/changes/WM-12.md`).
   It is a value of the trigger's context that WM-14 adds to the conditions of a rule, not a function
   of the query language of section 6.
   For a change by a person it is that person.
-  A change the hub made itself – its
-  own status paths, a pull request reported to it, a due day – and a change made by an agent, or by a device carrying
-  out an agent's operation, have no person as their actor: a condition that asks for a person is false, and an action
-  that names the actor does nothing.
-  The person named with an agent's act stays attribution in the audit and gives a
-  rule nothing ([E-72](../KONZEPT.md#e-72), [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md)).
+  Amended 2026-12-31 by ADR-4749: a change by the person's agent with full access – one the person connected, or the hosted orchestrator – is the person's own change, so its actor is that person.
+  A change the hub made itself – its own status paths, a pull request reported to it, a due day – has no person as its actor, nor has a change made by a session or its agent, or by a device carrying out a session's operation.
+  Then a condition that asks for a person is false, and an action that names the actor does nothing.
+  The person named with the act of a session's agent stays attribution in the audit and gives a rule nothing ([E-72](../KONZEPT.md#e-72), [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md)).
   For a change
   made by a rule the actor is that rule, never a person.
 - **A rule acts with the rights of the person who last saved it** (an admin under the recommendation of D-906-2) and
@@ -2658,8 +2656,9 @@ What it settled beyond the decision above:
   organization wrote many rows, also of workgroups they cannot read (invariant 2).
   A parent and its children are in one workgroup (the trigger `hub.task_tree` refuses another), so a run on a parent
   never stands in a chain of runs on tasks of another workgroup.
-- **The actor of a trigger** is the audit row's actor of kind `user` without an agent; a rule's change is the hub's,
-  and its audit rows `task.fields`, `task.close`, `task.watch` and `task.offer` name `rule_id` and `run_id`.
+- **The actor of a trigger** is the audit row's actor of kind `user`.
+  Amended 2026-12-31 by ADR-4749: where the row names an agent, it is the agent's user, unless the agent acts as a session (`agent_hub.agents.store.person_of`); before, every row with an agent had no person.
+  A rule's change is the hub's, and its audit rows `task.fields`, `task.close`, `task.watch` and `task.offer` name `rule_id` and `run_id`.
   Its notifications leave nobody out.
 - **Loop protection:** a run caused by a rule's change is in the chain of that run one step deeper; deeper than 5 is
   `depth`, a rule that ran on the task in the chain already is `loop`, and a rule that set out to act (`done`,
@@ -3729,7 +3728,7 @@ of work management").
   3. **The statuses come from the hub's answers.**
      A new board starts with one column per status the topic's boards show - the computed default board's columns, or a live stored board's columns and its unmapped statuses -, the first ten; the section reads no workflow for them and orders nothing of its own.
   4. **No write over 100 ms is offered.**
-     The change of a Scrum board to Kanban settles its planned sprints inside the request and is the one case of the route measured over 100 ms (hub-call inventory [V40](../hub-call-inventory/V40.md), 136.8 ms in 1 of 1,000 requests of runs 4 and 5); the archive of a board settles them too ([V31](../hub-call-inventory/V31.md)).
+     The change of a Scrum board to Kanban settles its planned sprints inside the request and is the one case of the route measured over 100 ms (hub-call inventory [V40](../hub-call-inventory/P-PR4525.md), 136.8 ms in 1 of 1,000 requests of runs 4 and 5); the archive of a board settles them too ([V31](../hub-call-inventory/V31.md)).
      The section offers neither and says that they stay the agent tool's (`board save --mode`, `board archive`, `board unarchive`); the change of a Kanban board to Scrum, measured at 21.9 ms at most in run 8 of V31, is offered.
   5. **Column names and quick filters belong to the board's name.**
      The contract of `board.profile` requires a name, so a board without a profile is named first, and a board whose profile cannot be opened here keeps its name, its column names and its filters unchanged.
@@ -4143,7 +4142,7 @@ one records the exception and its reason in its amendment of this ADR.
 5. **Every change of a stored value is kept and audited.**
    An overwritten value stays readable in the history, the
    change is an audit row of the task or object it changes, and whatever people can remove is archived, ended or
-   voided ([E-66](../KONZEPT.md#e-66)).
+   voided (a choice of this design, not a demand of [E-66](../KONZEPT.md#e-66)).
 6. **A previous release's writes stay valid.**
    During a rollout and after a rollback the code of the previous hub
    release writes into the new schema.

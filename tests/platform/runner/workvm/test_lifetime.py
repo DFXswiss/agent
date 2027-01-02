@@ -23,7 +23,6 @@ from agent_runner.ci.area import Area
 from agent_runner.ci.build import command as build_command
 from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationContext, OperationFailed
-from agent_runner.store.migrate import migrate
 from agent_runner.subagents import guest_features
 from agent_runner.subagents.guest_features import RUN_LIFETIME
 from agent_runner.workvm import jobmemory, lifetime, work_cap
@@ -282,9 +281,8 @@ def test_bounded_work_that_ignores_its_cut_is_left_after_the_grace(monkeypatch: 
 
 
 @pytest.fixture
-def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
-    assert migrate(runner_dsn).status == "applied"
-    created = World(dsn=runner_dsn, tmp=tmp_path)
+def world(migrated_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    created = World(dsn=migrated_dsn, tmp=tmp_path)
     created.workspace = {"repos/o/r/test_calc.py": b"assert 1 + 1 == 2\n"}
 
     async def guest_for(env: Any, local: Any) -> Any:

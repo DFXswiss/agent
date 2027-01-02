@@ -2,7 +2,8 @@
 
 PostgreSQL is real: `AGENT_RUNNER_TEST_PG` names an admin DSN of a running server, otherwise one ephemeral cluster
 is created per session with `initdb` (pattern of the legacy `tests/conftest.py`). Every test that asks for
-`runner_dsn` gets its own database `t_run_<hex>`, dropped afterwards. A test may start a cluster of its own, also
+`runner_dsn` gets its own empty database `t_run_<hex>`, dropped afterwards, and with `migrated_dsn` its own migrated
+store (a copy, `storecopy`). A test may start a cluster of its own, also
 where the suite runs as root (`_cluster_programs`).
 
 External tools are injected (07-testing.md section 1): `fake_tools` records argv lists and answers from a script,
@@ -26,6 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_cli.pg import PgError, _bin, create_database, drop_database, ensure_cluster, stop_cluster
@@ -39,7 +41,9 @@ from agent_runner.quota import claims
 from agent_runner.sync import outbox as runner_outbox
 from agent_runner.terminal import attached
 from agent_runner.vm import capacity as vm_capacity
+from tests.platform import timing_guard
 from tests.platform.contracts.audit_rows import audit_refusal
+from tests.platform.runner import storecopy
 
 TEST_PG_ENV = "AGENT_RUNNER_TEST_PG"
 # A syntactically valid Ed25519 public key (32 bytes, b64u); public test data, not a secret.
@@ -122,17 +126,40 @@ def _cluster_programs(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None
         yield
 
 
-@pytest.fixture(scope="session")
-def runner_pg_admin(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
-    """Admin DSN of the test PostgreSQL server."""
+@contextlib.contextmanager
+def own_cluster(data: Path, *, measuring: bool) -> Iterator[str]:
+    """Admin DSN of a cluster in `data` that ends with the block. Its `fsync` and `full_page_writes` are off, as in the
+    throwaway servers of the CI (`scripts/ci_postgres_throwaway.sql`), except in a `measuring` run of the response
+    times, whose times contain the waits for the disk as in production."""
+    dsn = ensure_cluster(data)
+    try:
+        if not measuring:
+            with psycopg.connect(dsn, autocommit=True) as admin:
+                admin.execute("ALTER SYSTEM SET fsync = off")
+                admin.execute("ALTER SYSTEM SET full_page_writes = off")
+                admin.execute("SELECT pg_catalog.pg_reload_conf()")
+        yield dsn
+    finally:
+        stop_cluster(data)
+
+
+@contextlib.contextmanager
+def pg_admin(config: pytest.Config, tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
+    """Admin DSN of the test PostgreSQL server: the one `TEST_PG_ENV` names, else a cluster of this run's own, set up
+    for what the run of `config` is (`own_cluster`)."""
     configured = os.environ.get(TEST_PG_ENV)
     if configured:
         yield configured
         return
-    data = tmp_path_factory.mktemp("runner-pg")
-    dsn = ensure_cluster(data)
-    yield dsn
-    stop_cluster(data)
+    with own_cluster(tmp_path_factory.mktemp("runner-pg"), measuring=timing_guard.measuring(config)) as dsn:
+        yield dsn
+
+
+@pytest.fixture(scope="session")
+def runner_pg_admin(pytestconfig: pytest.Config, tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
+    """Admin DSN of the test PostgreSQL server of this session (`pg_admin`)."""
+    with pg_admin(pytestconfig, tmp_path_factory) as dsn:
+        yield dsn
 
 
 @pytest.fixture
@@ -142,6 +169,20 @@ def runner_dsn(runner_pg_admin: str) -> Iterator[str]:
     dsn = create_database(runner_pg_admin, name)
     yield dsn
     drop_database(runner_pg_admin, name)
+
+
+@pytest.fixture(scope="session")
+def runner_template(runner_pg_admin: str) -> Iterator[str]:
+    """The migrated store of this test process that `migrated_dsn` copies (`storecopy.store_template`)."""
+    with storecopy.store_template(runner_pg_admin) as name:
+        yield name
+
+
+@pytest.fixture
+def migrated_dsn(runner_pg_admin: str, runner_template: str) -> Iterator[str]:
+    """DSN of a migrated store for one test: a database of its own, as `migrate` leaves that of `runner_dsn`."""
+    with storecopy.store_copy(runner_pg_admin, runner_template) as dsn:
+        yield dsn
 
 
 @pytest.fixture

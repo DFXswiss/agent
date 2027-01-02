@@ -27,8 +27,11 @@
 - `src/agent_runner/github/fork.py` | GA-29
 - `src/agent_runner/github/gitdata.py` | GA-13
 - `src/agent_runner/github/gitfiles.py` | none - reads files and directories by path and names the paths two trees differ in; who asks decides
+- `src/agent_runner/github/gitmirror.py` | none - reads commits from the Git mirror with the hub's ticket and falls back to GitHub; the hub decides whether an operation gets a ticket (ADR-4717)
+- `src/agent_runner/github/gitmirror_facts.py` | none - names the operation's repository to the hub and reads the form of the hub's answer (ADR-4717)
 - `src/agent_runner/github/gitobj.py` | none - hashing and parsing
 - `src/agent_runner/github/gitsend.py` | GA-21
+- `src/agent_runner/github/gitwhole.py` | none - checks that a pack holds everything its commits reach (ADR-4717)
 - `src/agent_runner/github/gitwire.py` | none - wire parsing only
 - `src/agent_runner/github/heavy.py` | none - docstring only, removed
 - `src/agent_runner/github/identity.py` | GA-30, GA-31, GA-32, GA-33, GA-34, GA-35, GA-36
@@ -422,13 +425,14 @@
 - risk: medium
 
 ### GA-29  Writing through the identity's fork, creating it, and opening the pull request from it
-- where: `src/agent_runner/github/fork.py` `route` (230), `pull_route` (253), `find` (171), `ensure` (291), `_ready` (277), `sync` (310), `may_push` (107), `READY_DELAYS` (52); `src/agent_runner/github/branch_home.py` `writes_here` (71), `changes_here` (100), `_place` (127)
+- where: `src/agent_runner/github/fork.py` `route` (277), `pull_route` (304), `find` (218), `ensure` (343), `_ready` (330), `sync` (370), `may_push` (153), `READY_DELAYS` (59); `src/agent_runner/github/branch_home.py` `writes_here` (104), `changes_here` (134), `_place` (161), `_decided` (180)
 - names: `agent_runner.github.branch_home:writes_here`, `agent_runner.github.branch_home:changes_here`, `agent_runner.github.fork:route`, `agent_runner.github.fork:pull_route`, `agent_runner.github.fork:find`, `agent_runner.github.fork:ensure`, `agent_runner.github.fork:sync`, `agent_runner.github.fork:may_push`.
   Also `agent_runner.github.fork:app_writes_itself`.
   Constants: `agent_runner.github.fork:READY_DELAYS`, `agent_runner.github.fork:KEEP`, `agent_runner.github.fork:REFUSED`
 - kind: choose, fallback, retry-policy, threshold
 - decides: that a write goes through a fork once the hub named no account that writes the repository.
   `branch_home.writes_here` asks `GET /v1/device/core-writer/{owner}/{name}` and carries the answer out.
+  Without a decision of the hub it refuses the operation; it reads nothing at GitHub.
   Also which fork (by relation, whatever its name), whether a fork is created, how long its creation is waited for (1+2+4+8 s), that a diverged fork branch is left alone, and that `repo_read_only` is final.
   A pull request is changed with the account the hub names for it (`branch_home.changes_here`).
 - inputs: `permissions` of GitHub's repository answer, the hub's answer, the token's login, the fork list, `allow_forking`.

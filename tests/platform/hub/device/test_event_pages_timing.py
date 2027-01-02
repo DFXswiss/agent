@@ -1,5 +1,5 @@
 """ADR-1191 for `GET /v1/scopes/{scope_id}/events` and the pages of `GET /v1/device/pull` at a volume like production's:
-every single request within 100 ms at the hub, and so every statement behind it.
+every single request within the maximum at the hub, and so every statement behind it.
 
 The volume (`SEED`): `ROWS` events of one workgroup scope beyond the scene's own, copies of one stored event with their
 own position, kind, task, session, `ref` and content. `FOREIGN` other scopes receive as many at the same time, so the
@@ -35,7 +35,7 @@ import pytest
 
 from agent_hub.device.pull import WG_KINDS
 from agent_hub.events import read, watched
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase, uuid7
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -49,12 +49,12 @@ ROWS = 310_000  # so each of the three rare kinds has more than the 1,000 events
 FOREIGN = 2
 LARGE = 60_000
 RUNS = 20
-BOUND_MS = 100.0
+BOUND_MS = maximum.DEFAULT_MS
 NEWEST = 9_999_999_999_999_999
 TASK, SESSION = str(uuid7()), str(uuid7())  # the device pull takes no other version
 HUB_LINE = re.compile(
     r"hub\.request method=GET route=(/v1/scopes/\{scope_id\}/events|/v1/device/pull) kind=plain status=200 ms=([0-9.]+)"
-    r" budget=\w+ statements=(\d+) db_ms=([0-9.]+)"
+    r" max_ms=[0-9.]+ budget=\w+ statements=(\d+) db_ms=([0-9.]+)"
 )
 SEED = """
 INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, task_id, session_id, author_id, author_kind,
@@ -202,7 +202,7 @@ def _judged(
         f"\n{name}: requests={len(found)} pages={max(item[1] for item in asked)}"
         f" events={max(item[0] for item in asked)} statements_max={max(item[1] for item in found)}"
         f" p50_ms={statistics.median(ordered):.2f} max_ms={ordered[-1]:.2f}"
-        f" db_ms_max={max(item[2] for item in found):.2f} over_100_ms={sum(ms > BOUND_MS for ms in ordered)}"
+        f" db_ms_max={max(item[2] for item in found):.2f} over_maximum={sum(ms > BOUND_MS for ms in ordered)}"
     )
     return [ms for ms in ordered if ms > BOUND_MS]
 

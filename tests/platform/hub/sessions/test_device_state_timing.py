@@ -23,12 +23,20 @@ the test asserts that each of them ran.
 
 Measured: the device state of the device at the hub (`HubTime`, ADR-1191 section 2: the first request cold, then
 `TRIES` more) and every statement of those requests by the hub's own timing (`agent_hub.http.timing.TIMINGS`, per
-statement shape of the route: this scene's runs and runs over 100 ms; the slowest is the process's, so a figure per
+statement shape of the route: this scene's runs and runs over the maximum; the slowest is the process's, so a figure per
 scene comes from a run of that scene alone).
 
 On top of that as well (`_pulls`, contracts/changes/PULL-REPOS.md): every listed task holds `PULLS_PER_TASK` open core
 pull requests it created. The device state names the repositories (`pull_repos`) for every listed main session, at
 rest included, in one statement driven from the open pull requests; the test asserts that it ran and named them.
+
+And in every scene (`_mixed_page`, ADR-4685): the listed main sessions have a large backlog of undelivered pings,
+`WAITING` of every kind - open wakes, closes of an open step, wakes of sessions that hold their prompts, whiteboard
+pings, wakes the hub gave up - beside `PINGS_TOLD` delivered ones, and every seventh of them continues a session ended
+`runner_not_updated`. The test asserts that the answer holds a full page shared by both kinds and exactly the successors
+that repeat an instruction, and that no statement counts the rows of the page beside reading it. Nobody acknowledges a
+ping, so the page is stalled, and an older close of a step waits behind it (`_BEHIND`): after the measured requests the
+test reads the page turn by turn, as far as one round and the turn that runs, and asserts that the close is listed.
 
 A third scene, `restarts` (V1, the cold first request after #2162): `original` with tasks that were started again
 and again. The other sessions of each listed task started three hours before the listed main session (`_EARLIER`),
@@ -38,8 +46,8 @@ overflowed sessions and every main session of each task without a start of the r
 66,000 rows of `hub.session` per request in each of the two reads. The partial index
 `session_overflowed` and `prompts.routing_of`, which reads no main session of a task without a prompt since its start,
 read none of them. The statement budget of the test run
-(`tests/platform/hub/statement_budget.py`) fails the test on any statement over 100 ms as well. Printed: every figure.
-The bound holds for every single request and statement, the cold one included; nothing is retried, averaged or
+(`tests/platform/hub/statement_budget.py`) fails the test on any statement over the maximum as well. Printed: every
+figure. The bound holds for every single request and statement, the cold one included; nothing is retried, averaged or
 skipped.
 
 The hub of this test has the pools of the served hub (`hub_pool`, `open_served_pool`), and before the first request it
@@ -56,7 +64,9 @@ statement of the fallbacks (`review2_fallback.OF_TASKS_LIVE`), so the route runs
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -64,9 +74,11 @@ import pytest
 from agent_core.record.connection import parse_connection_string
 from agent_hub.agents import acceptance
 from agent_hub.automerge.rules import policy
+from agent_hub.db import kept
 from agent_hub.db.pool import HubPool, open_served_pool
 from agent_hub.device import rehearsal
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
+from agent_hub.notifications import pings
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
@@ -74,8 +86,8 @@ from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.test_runner_version_timing import SEEDED, V7, HubTime, _copied, _estate
 from tests.platform.hub.tasks.support import Desk
 
-BOUND = 0.1
-"""ADR-1191 section 1: every request and every statement within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every request and every statement within the maximum, each single one."""
 ROUTE = "/v1/device/state"
 TRIES = 20
 OWN_VMS = 40
@@ -271,6 +283,77 @@ _RESTART_VALUES = {
     "retry_of": "NULL",
 }
 
+PAGE = pings.STATE_LIMIT
+WAITING = 20 * PAGE
+"""The undelivered pings of each of the `KINDS` of `_PINGS`."""
+PINGS_TOLD = 100_000
+_MAIN = (
+    "SELECT s.id, s.task_id, s.state, row_number() OVER (ORDER BY s.id) AS n FROM hub.session s"
+    " WHERE s.device_id = %(device)s AND s.depth = 0 AND s.state NOT IN ('stopped', 'failed')"
+)
+"""The measured device's listed main sessions, numbered as in `_LISTED`."""
+_HELD = f"""
+UPDATE hub.session s SET state_reason = 'credit_exhausted' FROM ({_MAIN}) l
+WHERE s.id = l.id AND l.n %% 5 = 0 AND s.state = 'idle'
+"""
+"""Every fifth listed main session that rests holds its prompts for want of credit (`steps.holds_sql`)."""
+_PINGS = f"""
+INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at, attempts, next_at, gave_up_at,
+  gave_up_reason, step_ended_at)
+SELECT {V7}, CASE WHEN k.name = 'held' THEN l.held[1 + i %% cardinality(l.held)]
+    ELSE l.free[1 + i %% cardinality(l.free)] END,
+  CASE WHEN k.name IN ('entry', 'step') THEN 'whiteboard.entry' ELSE 'operation.finished' END,
+  CASE WHEN k.name IN ('entry', 'step') THEN 'task' END,
+  CASE WHEN k.name = 'step' THEN l.tasks[1 + i %% cardinality(l.tasks)] ELSE {V7} END::text,
+  %(now)s::timestamptz - make_interval(secs => i), CASE WHEN k.name IN ('open', 'gave up') THEN 1 END,
+  CASE WHEN k.name = 'gave up' THEN 'infinity'::timestamptz
+    WHEN k.name IN ('open', 'held') THEN %(now)s::timestamptz END,
+  CASE WHEN k.name = 'gave up' THEN %(now)s::timestamptz END, CASE WHEN k.name = 'gave up' THEN 'undelivered' END,
+  CASE WHEN k.name = 'step' THEN %(now)s::timestamptz - make_interval(secs => i) END
+FROM (SELECT array_agg(s.id ORDER BY s.id) FILTER (WHERE s.state_reason = 'credit_exhausted') AS held,
+    array_agg(s.id ORDER BY s.id) FILTER (WHERE s.state_reason IS DISTINCT FROM 'credit_exhausted') AS free,
+    array_agg(s.task_id ORDER BY s.id) AS tasks
+  FROM hub.session s JOIN ({_MAIN}) m ON m.id = s.id) l,
+  (VALUES ('open'), ('step'), ('held'), ('entry'), ('gave up')) AS k (name), generate_series(1, %(waiting)s) i
+"""
+"""The undelivered pings of every kind (`WAITING` each): open wakes, closes of an open step (their `ref` is its task),
+wakes of sessions that hold their prompts, whiteboard pings, and wakes the hub gave up."""
+KINDS = 5
+_BEHIND = f"""
+INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at, step_ended_at)
+SELECT {V7}, l.id, 'whiteboard.entry', 'task', l.task_id::text, %(now)s::timestamptz - interval '1 day',
+  %(now)s::timestamptz - interval '1 day'
+FROM ({_MAIN}) l JOIN hub.session s ON s.id = l.id
+WHERE s.state = 'idle' AND s.state_reason IS DISTINCT FROM 'credit_exhausted' ORDER BY l.n LIMIT 1 RETURNING id::text
+"""
+"""The close of a step for a resting session that can run, older than every other ping of the stalled page."""
+_TOLD = f"""
+INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at, attempts, delivered_at)
+SELECT {V7}, l.a[1 + i %% cardinality(l.a)], 'operation.finished', NULL, {V7}::text,
+  %(now)s::timestamptz - make_interval(secs => i), 1, %(now)s::timestamptz
+FROM (SELECT array_agg(m.id) AS a FROM ({_MAIN}) m) l, generate_series(1, %(told)s) i
+"""
+"""The delivered pings of the same sessions, which the hub keeps."""
+_MOVED = f"""
+UPDATE hub.session p SET state_reason = 'runner_not_updated', redeliver_event_id = CASE WHEN x.n %% 2 = 0 THEN {V7} END
+FROM (SELECT DISTINCT ON (l.id) l.n, e.id FROM ({_MAIN}) l JOIN hub.session e ON e.task_id = l.task_id
+    AND e.depth = 0 AND e.state = 'stopped' WHERE l.n %% 7 = 3 ORDER BY l.id, e.created_at, e.id) x
+WHERE p.id = x.id
+"""
+"""An ended main session of every seventh listed task was moved off a device with an outdated runner; every second of
+them rested for open work, so its successor repeats its last instruction."""
+_SUCCESSORS = f"""
+UPDATE hub.session s SET failover_of = p.id FROM ({_MAIN}) l JOIN hub.session p ON p.task_id = l.task_id
+  AND p.state = 'stopped' AND p.state_reason = 'runner_not_updated' WHERE s.id = l.id
+RETURNING p.redeliver_event_id IS NOT NULL
+"""
+PING_TABLES = ("hub.session_ping", "hub.session")
+PINGS_READ = "WITH RECURSIVE waiting AS MATERIALIZED"
+"""The start of `agent_hub.notifications.pings.undelivered_read`: the measurement asserts that it ran once per
+request, and so no statement that only counts its rows."""
+FAILOVERS_READ = "SELECT s.id, s.failover_of, s.wg_id"
+"""The start of `agent_hub.failover.device_state._read`: the measurement asserts that it ran."""
+
 
 @pytest.fixture
 def hub_pool(migrated_db: HubDatabase) -> Iterator[HubPool]:
@@ -317,6 +400,52 @@ def _pulls(owner: psycopg.Connection[Any], desk: Desk) -> int:
     return pulls
 
 
+def _mixed_page(owner: psycopg.Connection[Any], desk: Desk) -> tuple[int, str]:
+    """More undelivered pings of every kind than one page holds, and successors of sessions ended `runner_not_updated`
+    (`_HELD` to `_SUCCESSORS`, seeded after the checkpoints); how many of these the device state lists in
+    `failovers`, and the ID of the ping behind the page (`_BEHIND`)."""
+    values = {"now": desk.hub.clock(), "device": desk.scene.device.id, "waiting": WAITING, "told": PINGS_TOLD}
+    with owner.transaction():
+        for statement in (_HELD, _PINGS, _TOLD, _MOVED):
+            assert owner.execute(statement, values).rowcount, statement
+        behind = owner.execute(_BEHIND, values).fetchone()
+        repeats = [row[0] for row in owner.execute(_SUCCESSORS, values).fetchall()]
+    owner.execute("ANALYZE " + ", ".join(PING_TABLES))
+    assert {True, False} <= set(repeats), "the successors after runner_not_updated are not of both kinds"
+    assert behind is not None, "no resting session can run"
+    return sum(repeats), str(behind[0])
+
+
+def _turn_of(desk: Desk, behind: str) -> int | None:
+    """After how many turns a stalled page lists the ping `behind`, read and stored as the route does it, within the
+    round that runs; None: not in this round."""
+    turning = PAGE // pings.TURNING_SHARE
+    device, now = UUID(desk.scene.device.id), desk.hub.clock()
+    with desk.hub.pool.connection() as connection:
+        for turn in range(-(-(KINDS * WAITING + 1) // turning) + 1):
+            rows = kept.rows(connection, pings.undelivered_read(device, now))
+            page = pings.listed(rows)
+            assert PAGE - turning <= len(page) <= PAGE
+            if any(item["ping_id"] == behind for item in page):
+                return turn
+            following = pings.next_turn(rows, now)
+            if following is not None:
+                pings.keep_turn(connection, device, following)
+            now += timedelta(seconds=2 * pings.TURN_SECONDS)
+    return None
+
+
+def _assert_pings(desk: Desk, answer: dict[str, Any], repeated: int, behind: str, figures: str) -> None:
+    """The answer holds a full page of pings, both kinds at its front, and the successors that repeat an instruction;
+    the ping `behind` the stalled page has its turn."""
+    kinds = [item["kind"] for item in answer["pings"]]
+    front = PAGE - PAGE // pings.TURNING_SHARE
+    assert len(kinds) == PAGE, figures
+    assert kinds.count("whiteboard.entry") >= front // 2, figures
+    assert _turn_of(desk, behind) is not None, "the ping behind a stalled page is not listed within a round"
+    assert len(answer["failovers"]) == repeated, figures
+
+
 def _offers(sessions: list[dict[str, Any]]) -> dict[str, int]:
     """How many listed main sessions the answer offers a checkpoint, refuses one (by reason) or neither."""
     found: dict[str, int] = {}
@@ -352,7 +481,7 @@ def _vms(owner: psycopg.Connection[Any], desk: Desk, *, elsewhere: bool) -> None
 
 
 def _route_statements() -> dict[str, tuple[int, int, float]]:
-    """Per statement shape of the route: how many ran, how many of them over 100 ms and the slowest of the process,
+    """Per statement shape of the route: how many ran, how many of them over the maximum and the slowest of the process,
     from the hub's own timing."""
     found: dict[str, tuple[int, int, float]] = {}
     for item in timing.TIMINGS.snapshot().statements:
@@ -361,10 +490,24 @@ def _route_statements() -> dict[str, tuple[int, int, float]]:
     return found
 
 
+def _seed(owner: psycopg.Connection[Any], desk: Desk, scene: str) -> tuple[int, int, int, str]:
+    """The whole scene of the module docstring: how many ended main sessions `_restarts` added, how many pull requests
+    `_pulls`, and the two values of `_mixed_page`."""
+    _estate(desk, owner)
+    _vms(owner, desk, elsewhere=scene == "device_600")
+    restarts = _restarts(owner, desk) if scene == "restarts" else 0
+    _checkpoints(owner, desk)
+    pulls = _pulls(owner, desk)
+    repeated, behind = _mixed_page(owner, desk)
+    owner.execute(_CREDENTIALS, {"count": CREDENTIALS})
+    owner.execute("ANALYZE hub.credential")
+    return restarts, pulls, repeated, behind
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(1800)
 @pytest.mark.parametrize("scene", ["original", "device_600", "restarts"])
-def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_100_ms(  # noqa: PLR0917
+def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_the_maximum(  # noqa: PLR0917
     world: World,
     fleet: Fleet,
     migrated_db: HubDatabase,
@@ -374,14 +517,9 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_1
     scene: str,
 ) -> None:
     desk = Desk(org_device_scene(world))
-    _estate(desk, owner)
-    _vms(owner, desk, elsewhere=scene == "device_600")
-    restarts = _restarts(owner, desk) if scene == "restarts" else 0
-    _checkpoints(owner, desk)
-    pulls = _pulls(owner, desk)
-    owner.execute(_CREDENTIALS, {"count": CREDENTIALS})
-    owner.execute("ANALYZE hub.credential")
-    quiet(migrated_db, *dict.fromkeys((*SEEDED, *TABLES, *CHECKPOINT_TABLES, *PULL_TABLES, "hub.credential")))
+    restarts, pulls, repeated, behind = _seed(owner, desk, scene)
+    seeded = (*SEEDED, *TABLES, *CHECKPOINT_TABLES, *PULL_TABLES, *PING_TABLES, "hub.credential")
+    quiet(migrated_db, *dict.fromkeys(seeded))
     # ADR-1882 second amendment of 2026-12-23: the preferred Review 2 model is in effect, and no task of the estate
     # holds a record of its family, so the device state names the base's model for every listed task
     monkeypatch.setattr(acceptance, "accepted", lambda program: program == "codex-app-server")
@@ -407,8 +545,8 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_1
     assert len(response.json()["agent_profiles"]["sessions"]) == listed
     offers = _offers(sessions)
     named = [item for item in sessions if "pull_repos" in item]
-    # this scene's runs and runs over 100 ms of each statement (the hub keeps its figures per process; the slowest is
-    # the process's, so the bound is judged on the runs over 100 ms of this scene)
+    # this scene's runs and runs over the maximum of each statement (the hub keeps its figures per process; the slowest
+    # is the process's, so the bound is judged on the runs over the maximum of this scene)
     statements = {
         shape: (count - before.get(shape, (0, 0, 0.0))[0], over - before.get(shape, (0, 0, 0.0))[1], largest)
         for shape, (count, over, largest) in _route_statements().items()
@@ -417,15 +555,18 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_1
         f"{scene}: {listed} sessions listed for the measured device, {restarts} ended main sessions added",
         f"{scene} the start: {prepared}",
         f"{scene} device state at the hub: slowest {max(hub_time.seconds) * 1000:.1f} ms,"
-        f" cold {hub_time.seconds[0] * 1000:.1f} ms, {sum(value > BOUND for value in hub_time.seconds)} over 100 ms,"
+        f" cold {hub_time.seconds[0] * 1000:.1f} ms,"
+        f" {sum(value > BOUND for value in hub_time.seconds)} over the maximum,"
         f" every request ms {[round(value * 1000, 1) for value in hub_time.seconds]}",
         f"{scene} statements of the route: {sum(count for count, _, _ in statements.values())} runs in"
         f" {1 + TRIES} requests",
         f"{scene} checkpoint offers of the listed main sessions: {dict(sorted(offers.items()))}",
+        f"{scene} pings: {len(response.json()['pings'])} listed of {KINDS * WAITING + 1} undelivered ones, {repeated}"
+        " successors after runner_not_updated that repeat an instruction",
         f"{scene} pull_repos: {pulls} open core pull requests of the listed tasks, {len(named)} sessions named them",
     ]
     lines.extend(
-        f"{scene} statement: {count} runs, {over} over 100 ms, slowest in the process {largest * 1000:.1f} ms:"
+        f"{scene} statement: {count} runs, {over} over the maximum, slowest in the process {largest * 1000:.1f} ms:"
         f" {shape[:160]}"
         for shape, (count, over, largest) in sorted(statements.items(), key=lambda item: (-item[1][1], -item[1][2]))
         if count
@@ -444,6 +585,9 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_1
     assert len(named) == sum(item["depth"] == 0 for item in sessions), "\n".join(lines)
     assert all(len(item["pull_repos"]) == PULLS_PER_TASK and item["depth"] == 0 for item in named), named[:3]
     assert any(count and PULL_READ in shape for shape, (count, _, _) in statements.items()), "\n".join(lines)
+    _assert_pings(desk, response.json(), repeated, behind, "\n".join(lines))
+    assert any(count and FAILOVERS_READ in shape for shape, (count, _, _) in statements.items()), "\n".join(lines)
+    assert sum(count for shape, (count, _, _) in statements.items() if PINGS_READ in shape) == 1 + TRIES
     assert (restarts > 0) == (scene == "restarts"), restarts
     statements_over = sum(over for _, over, _ in statements.values())
     assert (max(hub_time.seconds) <= BOUND, statements_over) == (True, 0), "\n".join(lines)

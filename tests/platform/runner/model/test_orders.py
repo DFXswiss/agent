@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -27,6 +28,7 @@ from agent_runner.model import (
     orders,
     pauses,
     provision,
+    retry,
     revocation,
 )
 from agent_runner.model.operator import Entry, Use
@@ -40,7 +42,9 @@ from agent_runner.sessions import records as session_records
 from agent_runner.sessions.records import time_text
 from agent_runner.sessions.start import Starter
 from agent_runner.subagents import controller, guest_features
+from agent_runner.subscription_kinds import BY_KIND, SUBSCRIPTIONS
 from agent_runner.vm import records as vm_records
+from tests.platform.kind_cases import each_kind
 
 from ..credentials.continued import continued_audits, continued_request, set_turn
 from ..credentials.kit import BOB
@@ -83,6 +87,8 @@ from .kit import (
 from .test_operator import token
 from .test_program_provision import OWNER, _purge_world
 
+FAMILY = SUBSCRIPTIONS[0].family
+"""The provider family of the kit's sessions, which run the first program."""
 RECORD = "01930060-0000-7000-8000-000000000060"
 SHARED = orders.SHARED_PREFIX + RECORD
 SHARED_TOKEN = token(7)
@@ -160,6 +166,14 @@ def test_an_order_is_parsed_strictly_in_the_fields_the_runner_uses() -> None:
     assert (orders.parse(on_entry("a")).label, orders.parse(on_entry("a")).entry) == ("operator", ENTRY_A)
     assert (orders.parse(on_file("a")).label, orders.parse(on_file("a")).entry) == ("operator", "a")
     assert (nothing.label, nothing.entry, orders.parse(order()).entry) == (None, None, None)
+    # a subagent that waits without an access: since when, and whether one exists at all (ADR-4686)
+    wait = {"wait": waiting(AT)}
+    begun = {"trigger": "timer", "reason": "model_access_unavailable", "since": time_text(T0)}
+    missing = orders.parse({**order(7, None, None), **wait, "cause": begun})
+    assert (missing.since, missing.unserved, missing.missing) == (T0, True, True)
+    used_up = orders.parse({**order(8, None, None, reason="model_quota_exhausted"), **wait})
+    assert (used_up.since, used_up.unserved, used_up.missing) == (None, True, False)
+    assert [(item.unserved, item.missing) for item in (nothing, held)] == [(False, False)] * 2
     # what the session ran on before the order, why it leaves it and until when that is used up (ADR-818 section 6)
     first = orders.parse(order())
     assert (first.former, first.why, first.former_until) == (None, None, None)
@@ -186,6 +200,8 @@ def test_an_order_is_parsed_strictly_in_the_fields_the_runner_uses() -> None:
         {**order(), "cause": None},
         {**order(), "cause": {"trigger": "start", "reason": 5}},
         {**order(), "cause": {"trigger": "start", "reason": "No Reason"}},
+        {**order(), "cause": {**begun, "since": "soon"}},
+        {**order(), "cause": {**begun, "since": 5}},
         {**order(), "wait": {"until": "soon", "dfx_choice": False}},
         {**order(), "wait": {"until": time_text(AT)}},
         {**order(), "wait": []},
@@ -2232,6 +2248,134 @@ def test_the_gateway_of_a_subagent_follows_its_order_without_a_pause(store_dsn: 
     case(store_dsn, tmp_path, body)
 
 
+async def refused_turn(found: FKit, sid: str) -> None:
+    """The session is idle after a turn its provider refused, and the platform's continuation of it is due."""
+    at = datetime.fromtimestamp(found.kit.session_env.wall(), UTC)
+    async with found.env.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.turn_retry (session_id, stop_error, failed_at, attempts, due_at)"
+            " VALUES (%s, 'overloaded', %s, 0, %s)",
+            (sid, at, at),
+        )
+    await found.state(sid, "idle")
+
+
+async def deleted(found: FKit) -> None:
+    """The owner deletes the own subscription: this device's cache drops it."""
+    del found.env.hub.records[(ALICE, "claude_subscription")]
+    assert await cache.fetch(found.context, ALICE, "claude_subscription") is None
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+def test_a_subagent_on_a_refused_turn_outlives_its_deleted_credential(
+    store_dsn: str, tmp_path: Path, restarted: bool
+) -> None:
+    """ADR-4686: the deleted token leaves the gateway at once, but the subagent is neither ended nor continued on the
+    empty gateway. The access of a later order is delivered in place, then its turn goes on."""
+
+    async def body(found: FKit) -> None:
+        parent = await started(found, 1, on_entry("a"))
+        sid = await started(found, 2, order(1), depth=1, parent_session_id=parent)
+        await refused_turn(found, sid)
+
+        def ordered_now(given: dict[str, Any]) -> None:
+            found.set_desired(obeying(listed(2, given, depth=1, parent_session_id=parent)))
+
+        def holds() -> list[str]:
+            return [secret(credential) for session, credential in found.credentials() if session == sid]
+
+        await deleted(found)
+        await renew(found, sid)
+        assert holds() == [TOKEN, "withdrawn"]
+        assert (await found.stored(sid)).state == "idle"
+        assert await held_holder(found, sid) == access.HELD_NONE
+        cause = f"access_withdrawn session_id={sid} access=subscription cause={gateways.DELETED}"
+        assert f"{cause} waits=true" in found.log()
+        if restarted:
+            restart(found)
+            kept = access.provisions(found.context)
+            kept.withdrawn.clear()
+            kept.resting.clear()
+        # the hub knows of no other access: its order waits
+        ordered_now(
+            {**order(2, None, None, reason="model_access_unavailable"), "wait": waiting(found.kit.session_env.wall())}
+        )
+        for _ in range(2):
+            await renew(found, sid)
+            await retry.run_once(found.deliverer)
+        assert (holds(), found.guest.texts()) == ([TOKEN, "withdrawn"], [])
+        # the login is stored again, and the hub orders it
+        store_record(found.env, "claude_subscription", {"token": token(9), "email": None, "kind": "setup_token"})
+        await cache.refresh_owner(found.context, ALICE)
+        ordered_now(order(3))
+        await renew(found, sid)
+        assert holds() == [TOKEN, "withdrawn", token(9)]
+        assert sid not in access.provisions(found.context).resting
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts() == [retry.CONTINUATION]
+        assert "failed" not in {name for name, _reason in await found.kit.transitions(sid)}
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_a_subagent_is_not_continued_before_its_new_credential_is_confirmed(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The delivery after the wait got no answer: the gateway may still be empty, so the turn stays due and the next
+    renewal delivers again."""
+
+    async def body(found: FKit) -> None:
+        parent = await started(found, 1, on_entry("a"))
+        sid = await started(found, 2, order(1), depth=1, parent_session_id=parent)
+        await refused_turn(found, sid)
+        await deleted(found)
+        await renew(found, sid)
+        store_record(found.env, "claude_subscription", {"token": token(9), "email": None, "kind": "setup_token"})
+        await cache.refresh_owner(found.context, ALICE)
+        found.set_desired(obeying(listed(2, order(2), depth=1, parent_session_id=parent)))
+        delivers = gateways.put
+
+        async def unanswered(*_args: Any) -> bool:
+            return False
+
+        monkeypatch.setattr(gateways, "put", unanswered)
+        await renew(found, sid)
+        await retry.run_once(found.deliverer)
+        assert (found.guest.texts(), (await found.stored(sid)).state) == ([], "idle")
+        monkeypatch.setattr(gateways, "put", delivers)
+        await renew(found, sid)
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts() == [retry.CONTINUATION]
+
+    case(store_dsn, tmp_path, body)
+
+
+@pytest.mark.parametrize("rests", [False, True])
+def test_a_subagent_ends_with_its_deleted_credential_unless_it_waits(
+    store_dsn: str, tmp_path: Path, rests: bool
+) -> None:
+    """One that works ends at once, as before. One that rests ends once the hub's order names neither an access nor a
+    wait."""
+
+    async def body(found: FKit) -> None:
+        parent = await started(found, 1, on_entry("a"))
+        sid = await started(found, 2, order(1), depth=1, parent_session_id=parent)
+        if rests:
+            await refused_turn(found, sid)
+        await deleted(found)
+        await renew(found, sid)
+        failed = ("failed", access.UNAVAILABLE)
+        assert (failed in await found.kit.transitions(sid)) is not rests
+        if rests:
+            nothing = order(2, None, None, reason="model_access_unavailable")
+            found.set_desired(obeying(listed(2, nothing, depth=1, parent_session_id=parent)))
+            await renew(found, sid)
+            assert failed in await found.kit.transitions(sid)
+            assert sid not in access.provisions(found.context).resting
+
+    case(store_dsn, tmp_path, body)
+
+
 def test_a_waiting_subagent_keeps_no_token_of_an_ended_release(
     store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2701,7 +2845,8 @@ def test_another_kind_suspends_and_resumes_the_session_on_the_ordered_access(sto
         assert ("suspended", fallback.SWITCH_REASON) in await found.kit.transitions(sid)
         assert orders.memory(found.context).held == {sid: 3}
         assert await found.pause_row(sid) is None
-        expected = fallback.ORDERED.format(source=fallback.NAMES["operator"], target=fallback.NAMES["api_key"])
+        names = fallback.names(FAMILY)
+        expected = fallback.ORDERED.format(source=names["operator"], target=names["api_key"])
         assert found.guest.texts() == [expected]
         assert env.desired is not None
         # a wait: suspended with the hub's `until`, continued when an order without a wait arrives
@@ -2727,16 +2872,28 @@ def test_another_kind_suspends_and_resumes_the_session_on_the_ordered_access(sto
     case(store_dsn, tmp_path, body)
 
 
-def test_the_sentences_of_a_pause() -> None:
-    names = fallback.NAMES
-    assert fallback.sentence("operator", "operator", None) == fallback.AVAILABLE
-    moved = fallback.sentence("subscription", "platform", None)
-    assert moved == fallback.ORDERED.format(source=names["subscription"], target=names["platform"])
-    removed = fallback.sentence("subscription", "platform", None, removed=True)
-    assert removed == fallback.REMOVED.format(source=names["subscription"], target=names["platform"])
-    assert "is used up until" in fallback.sentence("operator", "platform", pauses.stamp(AT))
+@each_kind()
+def test_the_sentences_of_a_pause_name_the_subscription_of_the_sessions_provider(subscription_kind: str) -> None:
+    entry = BY_KIND[subscription_kind]
+    sentence = partial(fallback.sentence, family=entry.family)
+    assert sentence("operator", "operator", None) == fallback.AVAILABLE
+    assert sentence("subscription", "platform", None) == (
+        f"The platform switched this session's model access from the own {entry.name} subscription to DFX model access."
+        " Continue the interrupted work."
+    )
+    assert sentence("api_key", "operator", None, removed=True) == (
+        f"The platform switched this session's model access from the own {entry.company} API key to the organization's"
+        f" {entry.name} subscription because the own {entry.company} API key was removed."
+        " Continue the interrupted work."
+    )
+    used_up = f"because the organization's {entry.name} subscription is used up until"
+    assert used_up in sentence("operator", "platform", pauses.stamp(AT))
     # a release time the order names wins over the reason: the sentence says until when
-    assert "is used up until" in fallback.sentence("operator", "platform", pauses.stamp(AT), removed=True)
+    assert used_up in sentence("operator", "platform", pauses.stamp(AT), removed=True)
+    # no other provider is ever named
+    told = " ".join(fallback.names(entry.family).values())
+    others = [other for other in SUBSCRIPTIONS if other.kind != subscription_kind]
+    assert [name for other in others for name in (other.name, other.company) if name in told] == []
 
 
 def test_a_move_is_told_with_the_fields_of_its_order_and_reported_by_nobody_but_the_hub(
@@ -2748,7 +2905,7 @@ def test_a_move_is_told_with_the_fields_of_its_order_and_reported_by_nobody_but_
 
     async def body(found: FKit) -> None:
         env = found.kit.session_env
-        names = fallback.NAMES
+        names = fallback.names(FAMILY)
         store_record(found.env, "anthropic_api_key", api_key_body())
         sid = await started(found, 1, on_entry("a"))
         await set_turn(found.env.pool, sid, BOB)
@@ -2757,7 +2914,7 @@ def test_a_move_is_told_with_the_fields_of_its_order_and_reported_by_nobody_but_
         found.set_desired(obeying(listed(1, order(2, "api_key", former=ran_on("operator", "exhausted", release)))))
         await fallback.run_once(found.deliverer)
         assert (await found.stored(sid)).model_access == "api_key"
-        assert found.guest.texts() == [fallback.sentence("operator", "api_key", pauses.stamp(release))]
+        assert found.guest.texts() == [fallback.sentence("operator", "api_key", pauses.stamp(release), family=FAMILY)]
         assert found.guest.speakers() == [fallback.LINE]
         # the continued turn acts for the person of the interrupted one
         (prompt_id,) = found.guest.sent()
@@ -2785,7 +2942,7 @@ def test_a_move_is_told_with_the_fields_of_its_order_and_reported_by_nobody_but_
         assert (pause.kind, pause.until) == (pauses.SWITCH, None)
         found.set_desired(obeying(listed(2, order(3, "api_key", former=ran_on("operator", "exhausted", release)))))
         await fallback.run_once(found.deliverer)
-        assert found.guest.texts()[-1] == fallback.sentence("operator", "api_key", pauses.stamp(release))
+        assert found.guest.texts()[-1] == fallback.sentence("operator", "api_key", pauses.stamp(release), family=FAMILY)
         # nothing of all this is reported as a wait or a switch: the hub wrote both with its orders
         assert await found.kit.of_kind("session_wait") == []
         assert [row for row in await found.env.audits() if row["action"] == "session.model_switched"] == []

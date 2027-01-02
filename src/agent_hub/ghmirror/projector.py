@@ -45,12 +45,13 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
 import psycopg
 
+from agent_hub.automerge import asked
 from agent_hub.db.pool import transaction
 from agent_hub.features import FINDING_CLASSES, GITHUB_MIRROR, GITHUB_MIRROR_CHECKS_MODEL
 from agent_hub.ghmirror import checks, facts, rebuild, reviews, store, totals
@@ -128,11 +129,13 @@ deterministic in a delivery fails it alone and never stalls the projector for ev
 class Step:
     """One step: a projected delivery with its `seq`, the outcome it was counted by and the name (`hub.gh_count`); a
     delivery of a rebuild's replay has the outcome `replayed` (not counted); a step of the rebuild's start or clearing
-    has `seq` 0, the outcome `rebuild` and the name `start`, the table it cleared or `cleared`."""
+    has `seq` 0, the outcome `rebuild` and the name `start`, the table it cleared or `cleared`. `pulls` are the pull
+    requests it wrote a first row of or a merge with its commit (`store.Applied.pulls`)."""
 
     seq: int
     outcome: str
     name: str
+    pulls: tuple[tuple[int, int], ...] = field(default=(), compare=False)
 
 
 def payload_of(body: bytes) -> dict[str, Any] | None:
@@ -210,18 +213,20 @@ def _project(
     connection: Any,
     stored: Stored,
     now: datetime,
+    pulls: list[tuple[int, int]],
     *,
     record: bool,
     checks_on: bool = False,
     classes: bool = False,
     ended: list[told.Commit] | None = None,
 ) -> tuple[str, str]:
-    """Apply one delivery in a savepoint (module docstring); the outcome and name it is counted by. Without `record`
-    (a rebuild's replay) it writes the rows and the event and counts nothing (`agent_hub.ghmirror.rebuild`); a delivery
-    that fails again keeps or opens its object's reason (`store.note_reason`), and one of kind `delivery` - no object
-    readable or no owner named, recorded closed at its first projection - is recorded again only with a commit no
-    record of it names yet (`_failed`). Every row and reason is bound to the delivery's owner; a readable delivery
-    without one writes nothing (module docstring). `ended` takes the commits of `_told`."""
+    """Apply one delivery in a savepoint (module docstring); the outcome and name it is counted by; `pulls` takes the
+    pull requests of `Step.pulls`. Without `record` (a rebuild's replay) it writes the rows and the event and counts
+    nothing (`agent_hub.ghmirror.rebuild`); a delivery that fails again keeps or opens its object's reason
+    (`store.note_reason`), and one of kind `delivery` - no object readable or no owner named, recorded closed at its
+    first projection - is recorded again only with a commit no record of it names yet (`_failed`). Every row and reason
+    is bound to the delivery's owner; a readable delivery without one writes nothing (module docstring). `ended` takes
+    the commits of `_told`."""
     seq, event, owner = stored.seq, stored.event, stored.owner
     payload = payload_of(stored.body)
     if payload is None:
@@ -254,6 +259,7 @@ def _project(
             subject = store.Subject(*facts.named(event, payload), owner)
         _failed(connection, subject, "failed", seq, now=now, detail=type(exc).__name__, record=record)
         return "failed", event
+    pulls.extend(applied.pulls)
     for table in applied.ties:
         count(connection, "tie", table, now)
     if found.skipped is not None:
@@ -293,23 +299,30 @@ def project_one(
     seq = stored.seq
     replaying = replay_until is not None and seq <= replay_until
     named = {"classes": True} if classes else {}
-    outcome, name = _project(connection, stored, now, record=not replaying, checks_on=checks_on, ended=ended, **named)
+    pulls: list[tuple[int, int]] = []
+    outcome, name = _project(
+        connection, stored, now, pulls, record=not replaying, checks_on=checks_on, ended=ended, **named
+    )
     if not replaying:
         count(connection, outcome, name, now)
     if checks_on:
         connection.execute(ADVANCE_CHECKS, {"seq": seq, "now": now})
     else:
         connection.execute(ADVANCE, (seq, now, seq, seq))
-    return Step(seq, "replayed" if replaying else outcome, name)
+    return Step(seq, "replayed" if replaying else outcome, name, tuple(pulls))
 
 
 def drain(context: Any, limit: int = PASS_LIMIT, clock: Callable[[], datetime] | None = None) -> int:
-    """One pass (module docstring): the deliveries it projected."""
+    """One pass (module docstring): the deliveries it projected. Whose a pull request without a task is rests on the
+    author the mirror names, so what its page shows is stored anew after the commit of its first row, and that of every
+    open one after a rebuild cleared tables (`agent_hub.automerge.asked`). The commit of a merge is told the same way:
+    a merge request may wait for it."""
     now_of = clock or context.clock
     checks_on = context.config.features.enabled(GITHUB_MIRROR_CHECKS_MODEL)
     # ADR-2294: the comments' reviews read as the hub's reader of pull requests reads them (`facts._review`)
     named = {"classes": True} if context.config.features.enabled(FINDING_CLASSES) else {}
     projected = 0
+    rebuilt = False
     ended: list[told.Commit] = []
     try:
         while projected < limit:
@@ -318,8 +331,12 @@ def drain(context: Any, limit: int = PASS_LIMIT, clock: Callable[[], datetime] |
             if step is None:
                 break
             projected += 1
+            rebuilt = rebuilt or step.outcome == "rebuild"
+            asked.mirrored(step.pulls)
     finally:  # also what a pass that failed later has committed
         told.ended(context.pool, ended)
+    if rebuilt:
+        asked.every()
     return projected
 
 

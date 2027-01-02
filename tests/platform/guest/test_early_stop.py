@@ -3,8 +3,8 @@
 
 The rule travels as JSON, so every case runs on the rule after a JSON round trip. The control process names an early
 stop in the `session.state idle` record only by the rule's version and the kind (`early_stop {rule, cause}`), never by
-the text; only for a main session whose last instruction of a person asked for work. Red on the old state: the guest
-read no turn end for an early stop and nothing continued such a session.
+the text; only for a main session whose last instruction of a person did not ask merely for an answer. Red on the old
+state: the guest read no turn end for an early stop and nothing continued such a session.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -19,7 +20,7 @@ from typing import Any
 import pytest
 
 from agent_guest import early_stop, moved_target, sessions, tmux
-from agent_guest.control import ControlContext
+from agent_guest.control import ControlContext, ControlService
 from agent_guest.control_routes import control, prompts
 from agent_guest.driver import ClaudeCodeDriver
 from agent_guest.prompts import PromptRegistry
@@ -1244,6 +1245,7 @@ def ended(context: ControlContext, text: str | None) -> dict[str, Any]:
 
 
 QUESTION = "The fix is pushed. Shall I also update the docs?"
+FINISHED = "All tests pass and both reviews are posted."
 
 
 @pytest.mark.parametrize("speaker", [None, PERSON], ids=["typed", "registered"])
@@ -1268,38 +1270,108 @@ def test_a_platform_prompt_keeps_the_persons_scope(context: ControlContext, mana
     prompted(context, "Go on?", PLATFORM)
     assert ended(context, "I will continue once the checks are green.")["early_stop"]["cause"] == "announced"
     prompted(context, "What is the state?")  # a person's question: an answer is all that is asked
-    assert ended(context, QUESTION) == {"state": "idle"}
+    assert ended(context, QUESTION) == ANSWERED
     prompted(context, "Continue the work, please?", PLATFORM)
-    assert ended(context, QUESTION) == {"state": "idle"}  # the platform's prompt changes nothing of that
+    assert ended(context, QUESTION) == ANSWERED  # the platform's prompt changes nothing of that
+
+
+CHECKED = {"state": "idle", "early_stop_checked": hub_rule.VERSION, "early_stop_scope": "work"}
+"""The record of a turn end the rule was applied to without a finding (#4681), after an instruction to work."""
+ANSWERED = {**CHECKED, "early_stop_scope": "only"}
+"""The same after an instruction that asked only for an answer, a plan or a stop: the turn ended no work."""
+UNCHECKED = {"state": "idle"}
+"""The record of a turn end nobody checked."""
 
 
 @pytest.mark.parametrize(
     "case",
     [
-        (0, hub_rule.RULE, "Make a plan only.", QUESTION),  # the person asked only for a plan
-        (0, hub_rule.RULE, "Fix it.", "All tests pass and both reviews are posted."),  # finished work
-        (0, hub_rule.RULE, "Fix it.", None),  # no final text
-        (0, None, "Fix it.", QUESTION),  # a session started without the rule (an older runner, the switch off)
-        (0, {"version": 1}, "Fix it.", QUESTION),  # a rule that cannot be applied
-        (1, hub_rule.RULE, "Fix it.", QUESTION),  # a subagent: it reports to its main agent
+        (0, hub_rule.RULE, "Make a plan only.", QUESTION, ANSWERED),  # the person asked only for a plan
+        (0, hub_rule.RULE, "Fix it.", "All tests pass and both reviews are posted.", CHECKED),  # finished work
+        (0, hub_rule.RULE, "Fix it.", None, UNCHECKED),  # no final text
+        (0, hub_rule.RULE, "Fix it.", " \n", UNCHECKED),  # an empty one
+        (0, None, "Fix it.", QUESTION, UNCHECKED),  # started without the rule (an older runner, the switch off)
+        (0, {"version": 1}, "Fix it.", QUESTION, UNCHECKED),  # a rule that cannot be applied
+        (1, hub_rule.RULE, "Fix it.", QUESTION, UNCHECKED),  # a subagent: it reports to its main agent
     ],
-    ids=["plan-only", "finished", "no-text", "no-rule", "broken-rule", "subagent"],
+    ids=["plan-only", "finished", "no-text", "empty-text", "no-rule", "broken-rule", "subagent"],
 )
 def test_no_early_stop_without_a_main_session_a_rule_a_work_instruction_and_an_early_end(
-    context: ControlContext, manager: sessions.SessionManager, case: tuple[int, object, str, str | None]
+    context: ControlContext,
+    manager: sessions.SessionManager,
+    schemas: Any,
+    case: tuple[int, object, str, str | None, dict[str, Any]],
 ) -> None:
-    depth, rule, prompt, text = case
+    """No early stop is named; the record says whether the rule was applied to this turn (#4681), so a turn nobody
+    checked is never taken for a checked one."""
+    depth, rule, prompt, text, expected = case
     write_rules(manager, depth, rule)
     prompted(context, prompt)
-    assert ended(context, text) == {"state": "idle"}
+    assert ended(context, text) == expected
+    records, _ = context.journal.read(after=0, limit=100)
+    assert not schemas.errors("guest/journal/session.state.json", records[-1]["body"])
 
 
-def test_no_instruction_of_a_person_seen_since_the_control_process_started_reports_nothing(
-    context: ControlContext, manager: sessions.SessionManager
+def test_a_turn_of_an_unknown_scope_is_checked_as_strictly_as_work_and_names_no_scope(
+    context: ControlContext, manager: sessions.SessionManager, schemas: Any
 ) -> None:
+    """No instruction of a person is known (a restored checkpoint, a session from before the guest kept the scope): an
+    early stop is named, and a clean end is checked without a scope, so it settles no earlier early stop (ADR-4681
+    section 7). Red on the old state: the record said that nobody checked the turn."""
     write_rules(manager, 0, hub_rule.RULE)
     put(context, "working")
-    assert ended(context, QUESTION) == {"state": "idle"}
+    assert ended(context, QUESTION) == {"state": "idle", "early_stop": {"rule": hub_rule.VERSION, "cause": "question"}}
+    prompted(context, "Go on.", PLATFORM)
+    assert ended(context, FINISHED) == {"state": "idle", "early_stop_checked": hub_rule.VERSION}
+    records, _ = context.journal.read(after=0, limit=100)
+    assert not schemas.errors("guest/journal/session.state.json", records[-1]["body"])
+
+
+def test_an_unreadable_scope_is_an_unknown_one(context: ControlContext, manager: sessions.SessionManager) -> None:
+    write_rules(manager, 0, hub_rule.RULE)
+    prompted(context, "What is the state?")
+    with context.journal.transaction() as db:
+        db.execute("UPDATE guest_meta SET value = 'x' WHERE key = ?", (f"early_stop_scope:{SESSION_ID}",))
+    assert early_stop.scope_of(context, SESSION_ID) is None
+    assert "early_stop" in ended(context, QUESTION)
+
+
+@contextmanager
+def restarted(service: ControlService, manager: sessions.SessionManager) -> Iterator[ControlContext]:
+    """The control process stopped and started again on the same disk, as after a stop of the VM: nothing in memory."""
+    service.stop()
+    again = ControlService(service.config, service.clock, startup=())
+    try:
+        context = again.start()
+        fresh = sessions.SessionManager(
+            context=context, system=manager.system, tmux=manager.tmux, driver=manager.driver, paths=manager.paths
+        )
+        sessions.install(context, fresh)
+        yield context
+    finally:
+        again.stop()
+
+
+@pytest.mark.parametrize(
+    ("instruction", "scope"), [("Fix the bug.", early_stop.WORK), ("What is the state?", early_stop.ONLY)]
+)
+def test_a_wake_after_a_restart_of_the_control_process_keeps_the_persons_scope(
+    context: ControlContext, control: ControlService, manager: sessions.SessionManager, instruction: str, scope: str
+) -> None:
+    """Two turns of the platform in a row after the restart, then a person's new instruction replaces the scope. Red on
+    the old state: both turns of the platform were reported as unchecked."""
+    write_rules(manager, 0, hub_rule.RULE)
+    prompted(context, instruction, PERSON)
+    ended(context, FINISHED)
+    with restarted(control, manager) as again:
+        early = {"state": "idle", "early_stop": {"rule": hub_rule.VERSION, "cause": "question"}}
+        prompted(again, "The test run ended.", PLATFORM)
+        assert ended(again, QUESTION) == (early if scope == early_stop.WORK else ANSWERED)
+        prompted(again, "The next run ended.", PLATFORM)
+        assert ended(again, FINISHED) == {**CHECKED, "early_stop_scope": scope}
+        other = "What is the state?" if scope == early_stop.WORK else "Fix the bug."
+        prompted(again, other, PERSON)
+        assert ended(again, QUESTION) == (ANSWERED if scope == early_stop.WORK else early)
 
 
 def test_a_moved_target_end_gets_that_answer_alone(context: ControlContext, manager: sessions.SessionManager) -> None:

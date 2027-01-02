@@ -55,8 +55,9 @@ The hub keeps no prompt table: everything is derived from rows it already has (a
   `withdrawn_at`: at once for a session without a device, else when the device reported `session.prompt_withdrawn`)
   leaves the routing by its event ID: it never counts as delivered and the rest keep their order. The device reports
   a withdrawal through the same ordered outbox as the transitions, so the hub learns of it before the acceptance of a
-  later prompt. A prompt that is pending in several sessions (the ended session and the one it was carried to) is
-  **held** by the last of them (`holders`).
+  later prompt; the failure of a start goes ahead of the outbox only while no such report waits before it (ADR-048). A
+  prompt that is pending in several sessions (the ended session and the one it was carried to) is **held** by the last
+  of them (`holders`).
 
 - **Starts (ADR-1191, KONZEPT E-87).** The routing of a main session depends on the ones before it only through what
   its predecessor hands on. A main session whose predecessor ended (`stopped`/`failed`) and hands it nothing is a
@@ -95,7 +96,7 @@ The hub keeps no prompt table: everything is derived from rows it already has (a
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -106,6 +107,7 @@ import psycopg
 from agent_hub.agents.store import acting_user
 from agent_hub.capacity import room
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db import kept
 from agent_hub.db.arrays import uuid_array
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Decision, Placement
@@ -155,6 +157,26 @@ OPEN_PULL_REASON = "platform_open_pull"
 (`agent_hub.openpulls`, ADR-1517): like a person's prompt, also after a failure or the close of the task, not after a
 person's stop of an open one; again after `REPEAT_AFTER` while nothing changes, up to the limit of ADR-1517 section 10;
 it takes over like HOT-51's attempt."""
+REPAIR_REASON = "platform_branch_repair"
+"""The reason of the first transition of the session the hub starts for the repair of a red branch
+(`agent_hub.redrepair`, ADR-4983): the first one of a task it created, or the next one of a task whose session ended; it
+takes over like HOT-51's attempt."""
+ROW_REPAIR_REASON = "platform_row_repair"
+"""The reason of the first transition of the session the hub starts for a task that repairs an entry of a repository's
+lists (`agent_hub.tasks.repair_starts`, ADR-5456). It is the task's first main session, so it takes over nothing and is
+none of `RETRY_REASONS`."""
+ROW_REPAIR_SQL = (
+    "EXISTS (SELECT 1 FROM hub.session f JOIN hub.session_transition x ON x.session_id = f.id AND x.seq = 1"
+    f" AND x.reason = '{ROW_REPAIR_REASON}' WHERE f.task_id = s.task_id AND f.depth = 0)"
+)
+"""SQL over `hub.session s`: the hub started the task of the session to repair an entry of a list (ADR-5456)."""
+ROW_ORDER_SQL = (
+    f"{ROW_REPAIR_SQL} AND NOT EXISTS (SELECT 1 FROM hub.event e WHERE e.task_id = s.task_id AND e.kind = 'prompt')"
+)
+"""SQL over `hub.session s`: as `ROW_REPAIR_SQL`, and the order of the hub, a notice, is still the only instruction of
+the task."""
+NO_TURN_SQL = "NOT EXISTS (SELECT 1 FROM hub.session_transition w WHERE w.session_id = s.id AND w.state = 'working')"
+"""SQL over `hub.session s`: the session never had a turn."""
 HELD_FOR_MOVE = "(release_requested_at IS NOT NULL AND release_closed_at IS NULL)"
 """SQL over a `hub.session` row that has not begun to end: its mark `release_requested` is open, so the hub holds its
 prompts back (`agent_hub.capacity.marks`, ADR-631 section 3 step 1)."""
@@ -186,6 +208,7 @@ RETRY_REASONS = (
     MOVE_REASON,
     CONFLICT_FIX_REASON,
     OPEN_PULL_REASON,
+    REPAIR_REASON,
 )
 """First-transition reasons of a main session that takes over the undelivered prompts of the one before it, also when
 that one `failed`: the hub's attempts, the successor after a device failure (ADR-087 section 3), the successor of a
@@ -194,8 +217,8 @@ resting session moved off a device whose runner stayed below the minimum (`runne
 start the hub ended on a device without the task's chosen model (`model_outdated`, ADR-641 section 2 as amended,
 `agent_hub.models.choice.replace_outdated`), the conflict watch's
 start (ADR-608; `agent_hub.sessions.recovery.attempt_number` counts on across it), the next session of a task that
-moved off a device short of room (ADR-631 section 3 step 4), auto-fix's start for an order (ADR-1088 section 6a) and
-the start for an open pull request no session works on (ADR-1517)."""
+moved off a device short of room (ADR-631 section 3 step 4), auto-fix's start for an order (ADR-1088 section 6a), the
+start for an open pull request no session works on (ADR-1517) and the one for the repair of a red branch (ADR-4983)."""
 
 
 @dataclass(frozen=True)
@@ -245,9 +268,15 @@ the join, and every read went through all prompts of the task, one page after th
 
 
 def _prompts_since(connection: Connection, since: Mapping[str, datetime | None]) -> dict[str, list[Prompt]]:
+    return kept.alone(connection, _prompting(since))
+
+
+def _prompting(since: Mapping[str, datetime | None]) -> kept.Asking[dict[str, list[Prompt]]]:
+    """`_prompts_since` in rounds (`agent_hub.db.kept.rounds`): one."""
     found: dict[str, list[Prompt]] = {task: [] for task in since}
     tasks = list(since)
-    for row in connection.execute(PROMPTS_SINCE_SQL, ([UUID(task) for task in tasks], [since[t] for t in tasks])):
+    (rows,) = yield [kept.Read(PROMPTS_SINCE_SQL, ([UUID(task) for task in tasks], [since[t] for t in tasks]))]
+    for row in rows:
         found[row[0]].append(Prompt(row[1], row[2], row[3], row[4], row[5]))
     return found
 
@@ -302,11 +331,18 @@ def delivery_steps(
     return found
 
 
+_STEPS_BY_TIME = "SELECT since FROM hub.prompt_steps_by_time"
+
+
 def steps_since(connection: Connection) -> datetime | None:
     """Since when steps are matched by time (`hub.prompt_steps_by_time`, the time its migration ran); None without the
     row: every step is counted by number."""
-    found = connection.execute("SELECT since FROM hub.prompt_steps_by_time").fetchone()
-    return None if found is None else cast(datetime, found[0])
+    return _steps_since(connection.execute(_STEPS_BY_TIME).fetchall())
+
+
+def _steps_since(rows: Sequence[tuple[Any, ...]]) -> datetime | None:
+    """`steps_since` from the rows of its statement."""
+    return cast(datetime, rows[0][0]) if rows else None
 
 
 _STEPS = (
@@ -366,12 +402,11 @@ def main_sessions(connection: Connection, task_ids: Sequence[UUID | str]) -> dic
     rows = connection.execute(
         MAIN_SESSIONS_SQL, (list(UNCOUNTED_TURNS), list(RETRY_REASONS), [UUID(str(task)) for task in task_ids])
     ).fetchall()
-    return _mains(connection, [str(task) for task in task_ids], rows)
+    return _mains(steps_since(connection), [str(task) for task in task_ids], rows)
 
 
-def _mains(connection: Connection, task_ids: Sequence[str], rows: Sequence[tuple[Any, ...]]) -> dict[str, list[Main]]:
-    """The `Main` of each row of `_MAIN_COLUMNS`, by task (`main_sessions`)."""
-    since = steps_since(connection)
+def _mains(since: datetime | None, task_ids: Sequence[str], rows: Sequence[tuple[Any, ...]]) -> dict[str, list[Main]]:
+    """The `Main` of each row of `_MAIN_COLUMNS`, by task (`main_sessions`); `since`: `steps_since`."""
     found: dict[str, list[Main]] = {task: [] for task in task_ids}
     for row in rows:
         again = None if row[6] is None else str(row[6])
@@ -431,6 +466,28 @@ def routing(connection: Connection, task_ids: Sequence[UUID | str]) -> dict[str,
     return found
 
 
+def undelivered_sent(connection: Connection, task_ids: Sequence[UUID]) -> Callable[[], set[UUID]]:
+    """The tasks with a prompt that is not delivered yet, routed as `routing` routes them: an ended session hands its
+    undelivered prompts on, so only the newest main session of a task holds what is still open. The three statements,
+    the same number for one task and for many, are sent now and read by the returned function: in the pipeline of a
+    report they add no wait of their own (`agent_hub.tasks.completion`, ADR-1191)."""
+    ids = list(task_ids)
+    prompts_sent = connection.execute(PROMPTS_SINCE_SQL, (ids, [None] * len(ids)))
+    sessions_sent = connection.execute(MAIN_SESSIONS_SQL, (list(UNCOUNTED_TURNS), list(RETRY_REASONS), ids))
+    since_sent = connection.execute(_STEPS_BY_TIME)
+
+    def read() -> set[UUID]:
+        given: dict[str, list[Prompt]] = {str(task): [] for task in ids}
+        for row in prompts_sent.fetchall():
+            given[row[0]].append(Prompt(row[1], row[2], row[3], row[4], row[5]))
+        rows, since = sessions_sent.fetchall(), since_sent.fetchone()
+        sessions = _mains(None if since is None else cast(datetime, since[0]), list(given), rows)
+        routed = {task: route(given[str(task)], sessions[str(task)], str(task)) for task in ids}
+        return {task for task, items in routed.items() if items and items[-1].pending}
+
+    return read
+
+
 ENDED = frozenset({STOPPED, FAILED})
 """End states after which a main session takes no transition (`record_starts`, module docstring "Starts" check 3)."""
 STILL_A_START = (
@@ -488,6 +545,41 @@ FOLLOWED_SQL = (
 
 Start = tuple[datetime, str]
 """A start of the routing: the `created_at` and the ID of its main session."""
+UNTAKEN_SCAN = 10
+"""How many of a task's newest prompts `untaken_sql` looks at."""
+
+
+def untaken_sql(before: str | None = None) -> str:
+    """SQL, a boolean over a row `t` of `hub.task`: a prompt of the task waits that no step took yet and that was not
+    withdrawn - with `before`, an SQL expression, one the hub received at or before that time (ADR-4783).
+
+    The rule of `delivery_steps` without its loop: every step takes the next prompt received before it (`STEP_SKEW`), so
+    the prompts still waiting are the most by which the prompts from any one on outnumber the steps since it, and they
+    are the newest ones. Read are the `UNTAKEN_SCAN` newest prompts since the newest start of the routing (module
+    docstring, "Starts"), so what a failed session kept is not counted again. Not seen is a prompt handed out a second
+    time after a device failure (`Main.redeliver`): its successor starts by itself."""
+    uncounted = ", ".join(f"'{reason}'" for reason in UNCOUNTED_TURNS)
+    since = f"p.at - interval '{STEP_SKEW.total_seconds():.0f} seconds'"
+    steps = (
+        "(SELECT count(*) FROM hub.session s CROSS JOIN LATERAL (SELECT 1 FROM hub.session_transition x"
+        f" WHERE x.session_id = s.id AND x.state = 'working' AND x.received_at >= {since}"
+        f" AND NOT COALESCE(x.reason IN ({uncounted}), false) UNION ALL SELECT 1 FROM hub.audit f"
+        f" WHERE f.session_id = s.id AND f.action = 'session.prompt_refused' AND f.at >= {since}) y"
+        " WHERE s.task_id = t.id AND s.depth = 0)"
+    )
+    prompts = (
+        "SELECT e.received_at AS at FROM hub.event e WHERE e.task_id = t.id AND e.kind = 'prompt'"
+        " AND e.scope_id = t.wg_id AND e.received_at >= COALESCE((SELECT r.created_at FROM hub.prompt_route_start r"
+        f" WHERE r.task_id = t.id{STILL_A_START} ORDER BY r.created_at DESC, r.session_id DESC LIMIT 1),"
+        " '-infinity'::timestamptz) AND NOT EXISTS (SELECT 1 FROM hub.prompt_withdrawal w WHERE w.event_id = e.id"
+        f" AND w.withdrawn_at IS NOT NULL) ORDER BY e.received_at DESC LIMIT {UNTAKEN_SCAN}"
+    )
+    old = "" if before is None else f" AND q.at <= {before}"
+    return (
+        f"(SELECT true FROM (SELECT p.at, p.n, max(p.n - {steps}) OVER () AS waiting"
+        f" FROM (SELECT at, row_number() OVER (ORDER BY at DESC) AS n FROM ({prompts}) v) p) q"
+        f" WHERE q.n <= q.waiting{old} LIMIT 1) IS NOT NULL"
+    )
 
 
 def _since(starts: Mapping[str, Start | None]) -> dict[str, datetime | None]:
@@ -509,21 +601,31 @@ def _tails(
     Without `steps_of_unprompted` the sessions of a task without a prompt since its start carry no steps (`Main.done` 0,
     `done_at` empty) and `retry` false: `route` gives each of them nothing delivered, nothing pending and hands nothing
     on, whatever these are, so only their routing is exact, not their `Main` (`record_starts` reads them all)."""
+    return kept.alone(connection, _tailing(starts, steps_of_unprompted=steps_of_unprompted, given=given))
+
+
+def _tailing(
+    starts: Mapping[str, Start | None], *, steps_of_unprompted: bool, given: Mapping[str, list[Prompt]] | None
+) -> kept.Asking[dict[str, tuple[list[Main], list[Routed]]]]:
+    """`_tails` in rounds (`agent_hub.db.kept.rounds`): the prompts unless `given`, then the main sessions."""
     tasks = list(starts)
     if given is None:
-        given = _prompts_since(connection, _since(starts))
-    rows = connection.execute(
-        MAIN_SESSIONS_FROM_SQL,
-        (
-            list(UNCOUNTED_TURNS),
-            list(RETRY_REASONS),
-            uuid_array(tasks),
-            [None if starts[task] is None else cast(Start, starts[task])[0] for task in tasks],
-            [None if starts[task] is None else UUID(cast(Start, starts[task])[1]) for task in tasks],
-            [steps_of_unprompted or bool(given[task]) for task in tasks],
+        given = yield from _prompting(_since(starts))
+    rows, since = yield [
+        kept.Read(
+            MAIN_SESSIONS_FROM_SQL,
+            (
+                list(UNCOUNTED_TURNS),
+                list(RETRY_REASONS),
+                uuid_array(tasks),
+                [None if starts[task] is None else cast(Start, starts[task])[0] for task in tasks],
+                [None if starts[task] is None else UUID(cast(Start, starts[task])[1]) for task in tasks],
+                [steps_of_unprompted or bool(given[task]) for task in tasks],
+            ),
         ),
-    ).fetchall()
-    sessions = _mains(connection, tasks, rows)
+        kept.Read(_STEPS_BY_TIME, ()),
+    ]
+    sessions = _mains(_steps_since(since), tasks, rows)
     return {task: (sessions[task], route(given[task], sessions[task], task)) for task in tasks}
 
 
@@ -539,17 +641,23 @@ def routing_of(connection: Connection, session_ids: Sequence[UUID | str]) -> dic
     are not read at all and only those asked for are answered, each with nothing delivered and nothing pending.
     `GET /v1/device/state` asks for the main sessions of hundreds of tasks, and reading every main session of each took
     one page of `hub.session` per session when the pages were not cached (V1, ADR-1191)."""
+    return kept.alone(connection, routing_in_rounds(session_ids))
+
+
+def routing_in_rounds(session_ids: Sequence[UUID | str]) -> kept.Asking[dict[str, Routed]]:
+    """`routing_of` in rounds (`agent_hub.db.kept.rounds`): the starts, their prompts, then the main sessions of the
+    tasks with a prompt."""
     if not session_ids:
         return {}
-    rows = connection.execute(STARTS_OF_SESSIONS_SQL, (uuid_array(session_ids),)).fetchall()
+    (rows,) = yield [kept.Read(STARTS_OF_SESSIONS_SQL, (uuid_array(session_ids),))]
     starts = _starts(rows)
-    given = _prompts_since(connection, _since(starts))
+    given = yield from _prompting(_since(starts))
     found = {
         session: Routed(str(row[0]), session, (), ()) for row in rows if not given[str(row[0])] for session in row[3]
     }
     prompted = {task: start for task, start in starts.items() if given[task]}
     if prompted:
-        tails = _tails(connection, prompted, steps_of_unprompted=False, given=given)
+        tails = yield from _tailing(prompted, steps_of_unprompted=False, given=given)
         found.update({item.session_id: item for _mains, routed in tails.values() for item in routed})
     return found
 
@@ -629,21 +737,29 @@ def via_agent(connection: Connection, event_ids: Sequence[str]) -> set[str]:
     """The prompts among `event_ids` the hub received from their author's agent: the audit row `event.append` of the
     event names the agent (`agent_id`, ADR-056; ADR-083 section 1). A queue asks for up to 10,000 of them at once, so
     the IDs go as one array literal and come back as text, without a conversion per ID in the hub (ADR-1191)."""
-    found = connection.execute(
+    return {row[0] for row in kept.rows(connection, via_agent_read(event_ids))}
+
+
+def via_agent_read(event_ids: Sequence[str]) -> kept.Read:
+    """The read of `via_agent`."""
+    return kept.Read(
         "SELECT DISTINCT event_id::text FROM hub.audit WHERE event_id = ANY(%s::uuid[]) AND action = 'event.append'"
         " AND agent_id IS NOT NULL",
         (uuid_array(event_ids),),
-    ).fetchall()
-    return {row[0] for row in found}
+    )
 
 
 def withdrawing(connection: Connection, event_ids: Sequence[str]) -> set[str]:
     """The prompts among `event_ids` whose withdrawal is requested and not yet confirmed (`hub.prompt_withdrawal`)."""
-    found = connection.execute(
+    return {str(row[0]) for row in kept.rows(connection, withdrawing_read(event_ids))}
+
+
+def withdrawing_read(event_ids: Sequence[str]) -> kept.Read:
+    """The read of `withdrawing`."""
+    return kept.Read(
         "SELECT event_id FROM hub.prompt_withdrawal WHERE event_id = ANY(%s::uuid[]) AND withdrawn_at IS NULL",
         (list(event_ids),),
-    ).fetchall()
-    return {str(row[0]) for row in found}
+    )
 
 
 def withdrawing_of_task(connection: Connection, task_id: UUID | str) -> set[str]:
@@ -660,6 +776,17 @@ def first_author(connection: Connection, pending: Sequence[Prompt]) -> UUID:
     `triggered_by` (ADR-083 section 2) - the author, or the user of an agent author (ADR-082: an agent's prompt is its
     user's; `triggered_by` always names a person)."""
     return acting_user(connection, UUID(str(pending[0].author_id)))
+
+
+def order_unanswered(connection: Connection, session_id: UUID, *, broken_off: bool = False) -> bool:
+    """The session was to work on the hub's order to repair an entry of a list, which is no prompt (`ROW_ORDER_SQL`),
+    and never had a turn, or with `broken_off` its turn did not end: the hub's next attempt gets the order again
+    (`agent_hub.notices.row_repair`), so it is due without a prompt to take over."""
+    found = connection.execute(
+        f"SELECT 1 FROM hub.session s WHERE s.id = %s AND (%s OR {NO_TURN_SQL}) AND {ROW_ORDER_SQL}",
+        (session_id, broken_off),
+    ).fetchone()
+    return found is not None
 
 
 NOT_HELD = f" AND NOT {HELD_FOR_MOVE}"

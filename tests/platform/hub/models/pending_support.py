@@ -6,10 +6,11 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from typing import Any
+from uuid import UUID
 
 import psycopg
 
-from agent_hub.models import access, pending
+from agent_hub.models import listnames, pending
 from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.models.support import Keys
@@ -18,29 +19,31 @@ Write = Callable[[psycopg.Connection[Any], Effects], None]
 
 
 def drained(keys: Keys) -> list[str]:
-    """Decide every open row now, oldest first, as `pending.drain` does; the sessions decided, in that order."""
+    """Decide every open row now, oldest first, as `pending.drain` does; the sessions judged, in that order."""
     found: list[str] = []
     settings.bind(keys.hub.config)  # as the worker binds it
-    verified = access.platform_once(keys.hub.config.platform_root_key)
     with keys.hub.pool.connection() as connection:
         with connection.transaction():
             rows = pending.open_rows(connection, None, keys.hub.clock())
         for row in rows:
-            found.extend(str(session) for session in pending.decide(keys.hub, connection, row, verified))
+            found.extend(str(session) for session in pending.decide(keys.hub, connection, row))
     return found
 
 
-def left(keys: Keys, write: Write) -> list[str]:
+def left(keys: Keys, write: Write, *, lists: bool = False) -> list[str]:
     """`write` the open rows in a transaction of their own, as a route does, and decide them (`drained`); the sessions
-    decided. A write that left a row records the signal of its lane once, else nothing."""
+    judged. A write that left a row records the signal of the worker once, else none of it. `lists` says that the
+    write is one of a further subscription's record (`pending.credential` with a record): it records the signal of
+    the stored model lists once after it, whether it left a row or not (ADR-5092); every other write records none."""
     effects = Effects()
     with keys.hub.pool.connection() as connection, connection.transaction():
         before = open_count(keys)
         write(connection, effects)
         written = connection.execute("SELECT count(*) FROM hub.access_pending WHERE decided_at IS NULL").fetchone()
-        newest = connection.execute("SELECT trigger FROM hub.access_pending ORDER BY pos DESC LIMIT 1").fetchone()
-    name = pending.CHILD_SIGNAL if newest == (access.CHILD,) else pending.SIGNAL
-    assert effects.signals == ([(name, {})] if written != (before,) else [])
+    expected: list[tuple[str, dict[str, UUID | int | str]]] = [(pending.SIGNAL, {})] if written != (before,) else []
+    if lists:
+        expected.append((listnames.SIGNAL, {}))
+    assert effects.signals == expected
     return drained(keys)
 
 

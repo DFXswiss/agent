@@ -1,6 +1,6 @@
 """U-HUB-capacity (timing, rule E-87, ADR-1191 sections 2 and 6): the calls of placed runs (rule E-92, ADR-1776),
-measured each single call at a volume like production's; every call answers within 100 ms, and every statement stays
-within 100 ms (the `statement_budget` plugin fails a test on any slower statement).
+measured each single call at a volume like production's; every call answers within the maximum, and every statement
+stays within the maximum (the `statement_budget` plugin fails a test on any slower statement).
 
 The estate is the one of `test_work_start_timing` (`DEVICES` devices of the scene's organization, all assigned to its
 workgroup, online and with a fresh load score, `TASKS` tasks, `SESSIONS` ended and `RESTING` resting main sessions,
@@ -212,7 +212,7 @@ def _relay_history(desk: Desk, fleet: Fleet, mains: list[str]) -> list[Any]:
 @pytest.mark.timing
 @pytest.mark.timeout(1800)
 @pytest.mark.usefixtures("work_starts_left")
-def test_the_calls_of_placed_runs_answer_within_100_ms_at_production_volume(
+def test_the_calls_of_placed_runs_answer_within_the_maximum_at_production_volume(
     world: World,
     *,
     fleet: Fleet,
@@ -300,15 +300,15 @@ def test_the_job_of_a_switched_off_hub_ends_the_live_runs_in_short_steps_at_prod
 ) -> None:
     """`runplace.switched_off` (`agent_hub.runplace.jobs`) on the estate of the module docstring with the switch off:
     its `RUNNING` running attempts are ended in steps of `jobs.STEP`, each step one transaction timed from its start to
-    its end; every step stays within 100 ms (a job is no call, ADR-1191 section 3, but it holds the rows it takes for
-    its step), and so does every statement (the statement budget). The waiting tickets of the estate, of other kinds,
-    stay as they are."""
+    its end; every step stays within the maximum (a job is no call, ADR-1191 section 3, but it holds the rows it takes
+    for its step), and so does every statement (the statement budget). The waiting tickets of the estate, of other
+    kinds, stay as they are."""
     desk, _mains, _operations = estate
     hub = desk.hub
     steps: list[float] = []
     real_step = jobs.step
 
-    def timed(connection: Any, now: Any) -> tuple[int, int, int]:
+    def timed(connection: Any, now: Any) -> tuple[int, list[UUID], int]:
         started = time.perf_counter()
         try:
             return real_step(connection, now)

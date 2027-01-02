@@ -63,6 +63,10 @@ class Stopper:
         self.calls.append("cleanup")
         return []
 
+    async def missing_pass(self) -> list[str]:
+        self.calls.append("missing")
+        return []
+
     async def dedicated_pass(self) -> list[str]:
         self.calls.append("dedicated")
         return []
@@ -120,10 +124,11 @@ def test_pool_task_reconciles_then_refills(fake_clock: Any) -> None:
         await tasks.run_pool(ctx)
         return fake.calls
 
-    # the golden switch (ADR-093) and the clean-up of unused goldens (HOT-38) follow every refill
+    # the search for missing VMs (PR-4761), the golden switch (ADR-093) and the clean-up of unused goldens (HOT-38)
+    # follow every refill
     assert asyncio.run(body()) == [
-        "reconcile", "refill", "switch", "cleanup", "dedicated", "replace", "rebuild", "wait:60",
-        "refill", "switch", "cleanup", "dedicated", "replace", "rebuild", "wait:60",
+        "reconcile", "refill", "missing", "switch", "cleanup", "dedicated", "replace", "rebuild", "wait:60",
+        "refill", "missing", "switch", "cleanup", "dedicated", "replace", "rebuild", "wait:60",
     ]  # fmt: skip
 
 
@@ -504,4 +509,6 @@ def test_pool_task_reconciles_only_once(fake_clock: Any) -> None:
         await tasks.run_pool(ctx)
         return fake.calls
 
-    assert asyncio.run(body()) == ["refill", "switch", "cleanup", "dedicated", "replace", "rebuild", "wait:60"]
+    assert asyncio.run(body()) == [
+        "refill", "missing", "switch", "cleanup", "dedicated", "replace", "rebuild", "wait:60",
+    ]  # fmt: skip

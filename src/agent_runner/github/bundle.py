@@ -25,11 +25,17 @@ the target repository itself. The answer is written to the scratch directory (th
 `@object-format=sha256` for a SHA-256 repository, `gitwire.bundle_header`) with the refs `refs/heads/head` (and
 `refs/heads/base` when the base is another commit) and `HEAD`. A plain tar with that one file is imported into
 `bundles/<owner>/<name>` with `replace=true` (lower case as `github.checkout`; the guest checks it again). Nothing of
-the repository runs on the runner and the runner parses no object: `git clone` in the work VM indexes the pack and
-checks every object id. The protected names a checkout leaves out (`tarsafe.PROTECTED_SEGMENTS`) stay inside the
-packed bundle: the session's workspace never holds them as files, and `workvm_sync` from the VM leaves them out.
+the repository runs on the runner and the runner parses no object of GitHub's answer: `git clone` in the work
+VM indexes the pack and checks every object id. The protected names a checkout leaves out
+(`tarsafe.PROTECTED_SEGMENTS`) stay inside the packed bundle: the session's workspace never holds them as files, and
+`workvm_sync` from the VM leaves them out.
 
-Result `{repo, head_sha, base_sha?, path, objects, bytes}`: `path` is the bundle file in the workspace.
+Where the hub answered a ticket, the same fetch asks the Git mirror of the local network first (`gitmirror`, ADR-4717).
+Its pack becomes a bundle only after the runner read every object of it and found everything the head and the base reach
+(`gitwhole`); whatever is wrong with it leads to the fetch from GitHub above.
+
+Result `{repo, head_sha, base_sha?, path, objects, bytes, source, mirror_fallback?}`: `path` is the bundle file in the
+workspace, the last two say where the commits were read (`gitmirror.Reads.result`).
 """
 
 from __future__ import annotations
@@ -39,7 +45,19 @@ from pathlib import Path
 from typing import Any
 
 from agent_runner import bulkio, sealfile
-from agent_runner.github import access, archives, checkout, gitobj, gitwire, objects, ops, snapshot, tarsafe
+from agent_runner.github import (
+    access,
+    archives,
+    checkout,
+    gitmirror,
+    gitobj,
+    gitwhole,
+    gitwire,
+    objects,
+    ops,
+    snapshot,
+    tarsafe,
+)
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import (
     CheckFailed,
@@ -120,23 +138,51 @@ def build(answer: Path, named: list[tuple[str, str]], target: Path) -> tuple[int
     return number, size
 
 
+def build_checked(answer: Path, wants: list[str], named: list[tuple[str, str]], target: Path) -> tuple[int, int]:
+    """`build` of the Git mirror's `answer`, once its pack is whole for `wants` (`gitwhole`, module docstring).
+    `answer` lies among the plain files of the operation: the check reads the pack where it lies. Without a free place
+    for the check the mirror counts as `busy`, and GitHub is read."""
+    packed = answer.with_suffix(".pack")
+    try:
+        with answer.open("rb") as raw, packed.open("wb") as whole:
+            gitwire.unframed(raw, whole, gitobj.object_format(wants[0]))
+        gitwhole.check_apart(packed, wants)
+    except gitwhole.ChecksBusy:
+        raise gitmirror.MirrorFailed("busy", "verification") from None
+    finally:
+        packed.unlink(missing_ok=True)
+    return build(answer, named, target)
+
+
+async def _built(
+    github: GitHubClient, repo: str, named: list[tuple[str, str]], scratch: Path, mirror: gitmirror.Reads
+) -> tuple[int, int]:
+    """The bundle's tar `import.tar` in `scratch` (`build`), of the Git mirror's answer or else of GitHub's."""
+    wants, target = [sha for sha, name in named if name != "HEAD"], scratch / "import.tar"
+    body = gitwire.fetch_request(wants)
+    mirrored = snapshot.repository(scratch) / "answer"
+    found = await mirror.read(repo, body, mirrored, lambda: build_checked(mirrored, wants, named, target), limit=LIMIT)
+    if found is not None:
+        return found
+    # no slot: the fetch streams, the build runs in the `bulkio` pool (review of HOT-43: nothing waits for a fixed
+    # number of heavy parts)
+    answer = scratch / "answer"
+    async with bulkio.FileSink(answer) as sink:
+        bounded = snapshot.BoundedSink(sink, LIMIT)
+        await github.upload_pack(repo, body, bounded.write)
+    return await bulkio.run(build, answer, named, target)
+
+
 async def bundle(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     repo = str(ctx.params["repo"])
     head = ops.text(ctx.data.get("head_sha"), ops.SHA_RE)
     found = ctx.data.get("base_sha")
     base = None if found is None else ops.text(found, ops.SHA_RE)
-    named = refs(head, base)
-    wants = [sha for sha, name in named if name != "HEAD"]
+    mirror = gitmirror.reads(ctx, github)
     await bulkio.run(snapshot.sweep, ctx.context)
     scratch = await bulkio.run(snapshot.fresh, ctx.context, ctx.operation.id, ctx.session.task_id)
     try:
-        # no slot: the fetch streams, the build runs in the `bulkio` pool (review of HOT-43: nothing waits for a fixed
-        # number of heavy parts)
-        answer = scratch / "answer"
-        async with bulkio.FileSink(answer) as sink:
-            bounded = snapshot.BoundedSink(sink, LIMIT)
-            await github.upload_pack(repo, gitwire.fetch_request(wants), bounded.write)
-        objects, size = await bulkio.run(build, answer, named, scratch / "import.tar")
+        objects, size = await _built(github, repo, refs(head, base), scratch, mirror)
         await checkout.import_tar(ctx, directory(repo), scratch / "import.tar")
     except snapshot.TooLarge:
         raise OperationFailed("size_exceeded", message=TOO_LARGE) from None
@@ -150,7 +196,7 @@ async def bundle(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     result: dict[str, Any] = {"repo": repo, "head_sha": head}
     if base is not None:
         result["base_sha"] = base
-    return {**result, "path": f"{directory(repo)}/{FILE}", "objects": objects, "bytes": size}
+    return {**result, "path": f"{directory(repo)}/{FILE}", "objects": objects, "bytes": size, **mirror.result()}
 
 
 execute = ops.executor(bundle)

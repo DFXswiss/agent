@@ -9,11 +9,13 @@ from typing import Any
 
 import pytest
 
+from agent_hub.audit.chain import append_audits
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.ids import is_uuid7
+from agent_hub.jobs import runner
 from agent_hub.monitor import routes as monitor_routes
 from agent_hub.orgs import rights
-from agent_hub.support import jobs, notify, projections, store
+from agent_hub.support import jobs, notify, people, projections, store
 from agent_hub.support import routes as support_routes
 from tests.platform.hub.milestones.support import Board
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -60,6 +62,11 @@ def told(desk: Desk, recipient: Actor) -> list[tuple[Any, ...]]:
     jobs.tell_access(desk.hub.app.state.hub)
     assert desk.rows("SELECT count(*) FROM hub.support_access_due") == [(0,)]
     return kinds(desk, recipient, "support.access")
+
+
+def tell_people(desk: Desk) -> int:
+    """A pass of the job that tells the organizations of a change of the roster; the number told."""
+    return jobs.tell_people(desk.hub.app.state.hub)
 
 
 def test_a_person_gets_the_role_and_a_name(desk: Desk, roots: Roots, world: Any) -> None:
@@ -188,7 +195,12 @@ def test_a_person_leaving_support_owes_a_rotation(desk: Desk, roots: Roots, worl
     scene = desk.scene
     assert release(desk, scene.admin, "read", [leaving, staying]).status_code == 200
     roots.leave(leaving)
+    # the append shuts the person out itself; what the organization is told waits for the job
     assert desk.rows("SELECT active FROM hub.support_person WHERE user_id = %s", leaving.id) == [(False,)]
+    assert leaving.browser.get(f"/v1/workgroups/{desk.wg}/tasks").status_code == 404
+    assert desk.rows("SELECT rotation_pending FROM hub.org WHERE id = %s", desk.org) == [([],)]
+    assert kinds(desk, scene.admin, "support.people") == []
+    assert (tell_people(desk), tell_people(desk)) == (1, 0)
     pending = desk.rows("SELECT rotation_pending FROM hub.org WHERE id = %s", desk.org)[0][0]
     assert {"scope": "wg", "scope_id": desk.wg} in pending
     assert desk.rows("SELECT detail->>'change' FROM hub.audit WHERE action = 'support.people'") == [("left",)]
@@ -203,7 +215,53 @@ def test_a_person_leaving_support_owes_a_rotation(desk: Desk, roots: Roots, worl
     # coming back: the existing row is active again, nothing is owed
     assert roots.post({"type": "role_grant", "subject": leaving.id, "role": "support"}).status_code == 200
     assert desk.rows("SELECT active FROM hub.support_person WHERE user_id = %s", leaving.id) == [(True,)]
+    assert tell_people(desk) == 1
     assert (f"joined:{leaving.id}", None) in kinds(desk, scene.admin, "support.people")
+
+
+def test_several_people_joining_and_leaving_in_one_batch(
+    desk: Desk, roots: Roots, world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One row per person and admin, in the order of the changes and the admins, however many one statement writes."""
+    leaving, back, new = world.user(), world.user(), world.user()
+    for person in (leaving, back):
+        roots.support(person)
+    scene = desk.scene
+    assert release(desk, scene.admin, "read", [leaving, back]).status_code == 200
+    roots.leave(back)
+    assert tell_people(desk) == 1
+    desk.execute("DELETE FROM hub.notification")
+    response = roots.post(
+        {"type": "role_revoke", "subject": leaving.id, "role": "support"},
+        {"type": "role_grant", "subject": back.id, "role": "support"},
+        {"type": "user_certify", "user": new.id, "pub": new.pub},
+        {"type": "role_grant", "subject": new.id, "role": "support"},
+    )
+    assert response.status_code == 200, response.text
+    people = dict(desk.rows("SELECT user_id::text, active FROM hub.support_person"))
+    assert people == {leaving.id: False, back.id: True, new.id: True}
+    assert tell_people(desk) == 1
+    joined = [f"joined:{user}" for user in sorted([back.id, new.id])]
+    assert sorted(ref for ref, _wg in kinds(desk, scene.admin, "support.people")) == [*joined, f"left:{leaving.id}"]
+    org, first, second = uuid.UUID(new_id()), *sorted([new_id(), new_id()])
+    at, changes = desk.hub.clock(), [("joined", new.id), ("left", leaving.id)]
+    monkeypatch.setattr(notify, "INSERT_ROWS", 3)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert notify.people_notices(connection, org, changes, at) == []  # no admin
+        for admin in (second, first):
+            connection.execute(
+                "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
+                " VALUES (%s, %s, 'user', 'admin', 1)",
+                (org, admin),
+            )
+        assert notify.people_notices(connection, org, [], at) == []
+        told = notify.people_notices(connection, org, changes, at)
+    assert [(str(item.recipient_id), item.ref) for item in told] == [
+        (first, f"joined:{new.id}"),
+        (second, f"joined:{new.id}"),
+        (first, f"left:{leaving.id}"),
+        (second, f"left:{leaving.id}"),
+    ]
 
 
 def test_a_release_row_without_its_org_is_skipped(desk: Desk, roots: Roots, world: Any) -> None:
@@ -218,7 +276,153 @@ def test_a_release_row_without_its_org_is_skipped(desk: Desk, roots: Roots, worl
         desk.hub.clock(),
     )
     roots.leave(person)
+    assert (tell_people(desk), desk.rows("SELECT count(*) FROM hub.support_people_due")) == (1, [(0,)])
     assert desk.rows("SELECT count(*) FROM hub.audit WHERE action = 'support.people'") == [(0,)]
+
+
+def test_an_append_tells_no_organization_itself_and_wakes_the_job(
+    desk: Desk, roots: Roots, world: Any, published: Any
+) -> None:
+    """The append stores one row however many organizations have a release and wakes the job after its commit; without a
+    release there is no row and no wake. The job publishes the notifications (ADR-096 section 5)."""
+    person = world.user()
+    before = runner.wakes(people.JOB)
+    roots.support(person)
+    assert desk.rows("SELECT count(*) FROM hub.support_people_due") == [(0,)]
+    assert runner.wakes(people.JOB) == before
+    assert release(desk, desk.scene.admin, "read", [person]).status_code == 200
+    orgs = sorted([uuid.UUID(desk.org), *(uuid.UUID(new_id()) for _ in range(20))])
+    for org in orgs:
+        desk.execute(
+            "INSERT INTO hub.support_release (wg_id, org_id, access, granted_seq, granted_at)"
+            " VALUES (%s, %s, 'read', 1, %s)",
+            new_id(),
+            org,
+            desk.hub.clock(),
+        )
+    roots.leave(person)
+    assert runner.wakes(people.JOB) == before + 1
+    due = desk.rows("SELECT joined_ids, left_ids, org_ids FROM hub.support_people_due")
+    assert due == [([], [uuid.UUID(person.id)], orgs)]
+    published.clear()
+    assert tell_people(desk) == len(orgs)
+    frames = [item.data["ref"] for item in published.items() if item.frame == "notification"]
+    assert frames == [f"left:{person.id}"]
+
+
+def test_an_organization_that_fails_or_is_held_waits_and_the_others_are_told(
+    desk: Desk, roots: Roots, world: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Every organization is told once: what fails is rolled back whole and told by the next pass, and a row another
+    process holds is left to it."""
+    (_access, job) = jobs.JOBS
+    assert (job.name, job.interval_seconds, job.run, job.wakeable) == (people.JOB, 5.0, jobs.tell_people, True)
+    person, scene = world.user(), desk.scene
+    roots.support(person)
+    assert release(desk, scene.admin, "read", [person]).status_code == 200
+    gone = uuid.UUID(new_id())
+    desk.execute(
+        "INSERT INTO hub.support_release (wg_id, org_id, access, granted_seq, granted_at)"
+        " VALUES (%s, %s, 'read', 1, %s)",
+        new_id(),
+        gone,
+        desk.hub.clock(),
+    )
+    roots.leave(person)
+    root = desk.hub.app.state.hub.config.platform_root_key
+    with desk.hub.pool.connection() as other, other.transaction():
+        ((_at, due, _orgs),) = people.waiting(other, None)
+        assert people.tell(other, root, due, gone) == []
+        assert tell_people(desk) == 0
+    # a later change, behind the page of the row that fails
+    monkeypatch.setattr(people, "PAGE_ROWS", 1)
+    desk.hub.clock.advance(1)
+    assert roots.post({"type": "role_grant", "subject": person.id, "role": "support"}).status_code == 200
+
+    def broken(*_args: Any) -> None:
+        raise RuntimeError("the process ended before its commit")
+
+    monkeypatch.setattr(people, "append_audits", broken)
+    assert tell_people(desk) == 1  # `gone` of the later row
+    assert "support.tell_people row" in caplog.text
+    assert kinds(desk, scene.admin, "support.people") == []
+    assert desk.rows("SELECT rotation_pending FROM hub.org WHERE id = %s", desk.org) == [([],)]
+    assert desk.rows("SELECT org_ids FROM hub.support_people_due") == [([uuid.UUID(desk.org)],)] * 2
+    monkeypatch.setattr(people, "append_audits", append_audits)
+    assert (tell_people(desk), tell_people(desk)) == (2, 0)
+    told = [(f"left:{person.id}", None), (f"joined:{person.id}", None)]
+    assert kinds(desk, scene.admin, "support.people") == told
+
+
+def test_a_timed_pass_logs_what_no_wake_announced_as_a_defect(
+    desk: Desk, roots: Roots, world: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The process that stored a change ended between its commit and its wake: whichever pass finds the row tells it and
+    logs the lost event, once. A row with a wake of its own is none; the wake of another row, before or while the pass
+    runs, hides nothing."""
+    person = world.user()
+    roots.support(person)
+    assert release(desk, desk.scene.admin, "read", [person]).status_code == 200
+
+    def stored() -> uuid.UUID:
+        """A committed change without a wake, later than the ones before."""
+        desk.hub.clock.advance(1)
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            due = people.note(connection, [], [person.id], desk.hub.clock())
+        assert due is not None
+        return due
+
+    def lost(due: uuid.UUID) -> str:
+        return jobs.LOST % (due, 1)
+
+    def passed() -> tuple[int, list[str]]:
+        """The organizations a pass told, and the lost events it logged."""
+        caplog.clear()
+        told = tell_people(desk)
+        return told, [line for line in caplog.messages if "a defect of the event path" in line]
+
+    # as in a new process: nothing woke it yet
+    monkeypatch.setattr(people, "WOKEN", set())
+    monkeypatch.setattr(jobs, "REPORTED", set())
+    first = stored()
+    assert passed() == (1, [lost(first)])
+    assert passed() == (0, [])
+    people.wake_for(stored())
+    assert passed() == (1, [])
+
+    # the wake of a later row came before the pass
+    first, second = stored(), stored()
+    people.wake_for(second)
+    assert passed() == (2, [lost(first)])
+
+    # a later row is stored and woken while the pass tells the first one
+    tell = people.tell
+    later: list[uuid.UUID] = []
+
+    def overlapped(*given: Any) -> Any:
+        if not later:
+            later.append(stored())
+            people.wake_for(later[0])
+        return tell(*given)
+
+    first = stored()
+    with monkeypatch.context() as meanwhile:
+        meanwhile.setattr(people, "tell", overlapped)
+        assert passed() == (2, [lost(first)])
+    assert set(later) == people.WOKEN
+    assert passed() == (0, [])
+    assert not people.WOKEN
+    assert not jobs.REPORTED
+
+    def broken(*_args: Any) -> None:
+        raise RuntimeError("the organization cannot be told")
+
+    first = stored()
+    with monkeypatch.context() as failing:
+        failing.setattr(people, "append_audits", broken)
+        assert passed() == (0, [lost(first)])
+        assert passed() == (0, [])
+    assert passed() == (1, [])
 
 
 def test_rights_of_a_support_person(desk: Desk, roots: Roots, world: Any) -> None:
@@ -246,7 +450,9 @@ def test_the_rights_of_many_workgroups_keep_the_support_release(desk: Desk, root
     other = uuid.UUID(scene.draft.default_wg)
     wgs = [uuid.UUID(desk.wg), other, uuid.UUID(new_id())]
     with desk.hub.pool.connection() as connection, connection.transaction():
-        found = rights.readable_wgs(connection, uuid.UUID(person.id), wgs)
+        counted: Any = Counted(connection)
+        found = rights.readable_wgs(counted, uuid.UUID(person.id), wgs)
+        assert counted.statements == 2  # the read and the record of the first access, however many are released
         again = rights.readable_wgs(connection, uuid.UUID(person.id), wgs)
         expected = {
             wg: org
@@ -473,7 +679,7 @@ def test_the_first_accesses_are_told_in_steps_each_once(
     """The job `support.tell_access`: one row of many workgroups is told step by step, a pass that breaks in the middle
     is made up by the next one without telling a workgroup twice, a row that fails holds up no other row, and the
     member that released is told also when the release ended before the job came (ADR-096 section 5)."""
-    (job,) = jobs.JOBS
+    (job, _people) = jobs.JOBS
     assert (job.name, job.interval_seconds, job.run) == ("support.tell_access", 5.0, jobs.tell_access)
     first, second, scene = world.user(), world.user(), desk.scene
     roots.support(first)
@@ -538,7 +744,6 @@ def test_first_access_without_a_member_releaser_and_pending_of_an_unknown_org(de
         assert is_uuid7(str(written[0][0]))
         assert written[0][0].int >> 80 == int(at.timestamp() * 1000)
         store.merge_pending(connection, uuid.UUID(new_id()), [("wg", desk.wg)])
-        assert notify.people_notices(connection, [], [], desk.hub.clock()) == []
 
 
 def test_the_rebuild_derives_the_same_roster(desk: Desk, roots: Roots, world: Any) -> None:

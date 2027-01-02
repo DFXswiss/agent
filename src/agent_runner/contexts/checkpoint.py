@@ -53,7 +53,8 @@ takes the turn's end:
 5. gzip, pieces of `archive.PIECE_BYTES` (256 KiB), each sealed with `k_ctx` of a new object (UUIDv7, random salt)
    under the **current** epoch key of the workgroup (`runner.scope_key`), written to the cache; the manifest is signed
    with the device key and the object recorded `sealed` together with the content hash (one transaction); the upload
-   task is woken.
+   task is woken. That transaction first asks again whether the session may have a checkpoint (`store.storable`): one
+   that became the main orchestrator during the export gets none, and the sealed pieces leave the cache (`_record`).
 
 Export failures: a guest refusal (`not_found`: no such session - or a guest without the export route, which answers
 the same, HOT-24; `state_conflict`: no conversation yet; `size_exceeded`: transcript over its limit) drops this request
@@ -72,7 +73,9 @@ addendum): `nothing` for `state_conflict`/`context_incomplete` of a session that
 to save: it holds no VM); `impossible` with the reason (`export_refused:not_found` - also a guest without the export
 route -, `export_refused:size_exceeded`) for a refusal that stays as long as the guest stays - the session is not made
 due again until it worked again; `dropped` for everything else (the session or its VM is gone, the attempts ran out,
-another refusal), which a later request may still end.
+another refusal), which a later request may still end. A refusal for the conversation alone names whether git holds the
+workspace (`WORKSPACE_CAUSES`), which is kept as the answer of this rest (`contexts.rest`). In both paths `git` is that
+answer only when the file modes were compared as well as the contents (`Checkpointer._trees`).
 
 **Upload** (`upload`, `upload_round`, its own loop in the daemon task so a long upload never delays an export):
 `PUT /v1/device/contexts/{object}/chunks/{i}` from the first chunk the hub has not confirmed, then `POST .../commit`;
@@ -81,7 +84,9 @@ another refusal), which a later request may still end.
 `refused` and stays local - such a hub gets no uploads, the device keeps the newest checkpoint of each task (review
 no. 12). `not_found` after the hub had accepted chunks of the object, or a commit refused for missing chunks, means
 the hub expired the interrupted upload (6 h): the object is `refused` (the local copy stays) and the session's
-checkpoint becomes due again, so a new object with a new ID is uploaded (review no. 7). Any other refusal
+checkpoint becomes due again, so a new object with a new ID is uploaded (review no. 7); of a session that is exported
+no more because it was the main orchestrator or may have been (`store.sent_again`), the cached archive goes up again as
+a new object, with the time of its checkpoint. Any other refusal
 (`quota_exceeded`, `size_exceeded`, `forbidden`, ...) ends the object `refused` and keeps the local copy (log line
 `upload_refused`; a restore on this device still uses it, review no. 6). A missing commit never makes a checkpoint
 visible: the hub lists only committed objects. Every chunk names the object's sealed `size` when the last desired
@@ -104,11 +109,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import json
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -119,7 +125,8 @@ from agent_runner.contexts import archive, gitpart, gittree, offload, store
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.contexts.store import DueSession, StoredObject
 from agent_runner.crypto import context as crypto
-from agent_runner.crypto.encoding import b64u_encode
+from agent_runner.crypto.encoding import b64u_decode, b64u_encode
+from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.kdf import SALT_BYTES
 from agent_runner.errors import RunnerError
@@ -152,8 +159,9 @@ TREE_FILES_MAX = 100_000
 a body well within the guest's `EXPORT_REQUEST_BYTES`."""
 TREE_REQUEST_BYTES = 48 * 1024 * 1024
 """The most bytes the body of one export request with its trees may take (`offload.export_body`): the guest's body
-limit `EXPORT_REQUEST_BYTES` (64 MiB, `agent_guest.control_routes.context`) with a margin. Above it (long paths) the
-trees are not sent and the checkpoint is taken without a count, like above `TREE_FILES_MAX`."""
+limit `EXPORT_REQUEST_BYTES` (64 MiB, `agent_guest.control_routes.context`) with a margin. Above it (long paths),
+with the file modes in the shortest form the guest takes, the trees are not sent and the checkpoint is taken without a
+count, like above `TREE_FILES_MAX`."""
 SIZE_SECTION = "contexts"
 """The section of `GET /v1/device/state` by which a hub says it takes the object's `size` with a chunk."""
 
@@ -206,6 +214,7 @@ class _Stop(Exception):
         wait: bool = False,
         outcome: str = "dropped",
         reason: str | None = None,
+        workspace: str | None = None,
     ) -> None:
         super().__init__(why)
         self.why = why
@@ -213,8 +222,13 @@ class _Stop(Exception):
         self.wait = wait
         self.outcome = outcome
         self.reason = reason
+        self.workspace = workspace
+        """What the refusal said of the workspace (`WORKSPACE_CAUSES`), None for nothing."""
 
 
+WORKSPACE_CAUSES = {"workspace_clean": "git", "workspace_unsaved": "git_unsaved"}
+"""The causes with which a guest that refuses an export for its conversation says whether git holds the workspace
+(ADR-4681 section 8) → the workspace state (`context_session.workspace_state`)."""
 NOTHING_REFUSALS = frozenset({"state_conflict"})
 """Guest refusals of an export that mean: no complete turn to save yet."""
 NOTHING_ARCHIVES = frozenset({"context_incomplete"})
@@ -226,21 +240,25 @@ RETRY_REFUSALS = frozenset({"unavailable"})
 """Guest refusals of a passing fault (a file that changed while it was read, an error of the handler): postponed."""
 
 
-def _ended(code: str, why: str, *, nothing: frozenset[str], first: bool) -> _Stop:
+def _ended(code: str, why: str, *, nothing: frozenset[str], first: bool, workspace: str | None = None) -> _Stop:
     """A request that ends for good: `nothing` to save (no complete turn, and the session never had a checkpoint,
     `first`), `impossible` on this VM for a refusal in `IMPOSSIBLE_REFUSALS`, else `dropped` (HOT-24, ADR-093
-    addendum)."""
+    addendum), each with what the refusal said of the `workspace`."""
     if code in nothing and first:
-        return _Stop(why, outcome="nothing")
+        return _Stop(why, outcome="nothing", workspace=workspace)
     if code in IMPOSSIBLE_REFUSALS:
-        return _Stop(why, outcome="impossible", reason=f"export_refused:{code}")
-    return _Stop(why)
+        return _Stop(why, outcome="impossible", reason=f"export_refused:{code}", workspace=workspace)
+    return _Stop(why, workspace=workspace)
 
 
 class _TreesRefused(Exception):
     """The guest refused an export request that carried trees with `size_exceeded`: the body may have been too large
     for it (`EXPORT_REQUEST_BYTES`), which says nothing about the conversation - the export is asked again without the
     trees, and only a refusal of that request counts (`IMPOSSIBLE_REFUSALS`)."""
+
+
+class _ChunkGone(Exception):
+    """A cached chunk is missing or no longer opens, so its archive cannot be sealed again (`_seal_again`)."""
 
 
 @dataclass
@@ -326,7 +344,7 @@ class Checkpointer:
                     return "waiting"
                 if stop.postpone:
                     return await self._postpone(due, stop.why)
-                return await self._drop(due, stop.why, stop.outcome, stop.reason)
+                return await self._drop(due, stop.why, stop.outcome, stop.reason, stop.workspace)
         if stored is None:
             return "identical"
         self.env.upload_wake.set()
@@ -358,14 +376,16 @@ class Checkpointer:
             raise _Stop("vm_not_running", wait=True)
         # the hub's rule of what the checkpoint leaves out: to the guest with the order, else applied by `strip`
         ordered, applied = await self._exclude(vm.id)
-        tips, body, counted = await self._trees(sid, vm.id, ordered)
+        tips, body, counted, modes = await self._trees(sid, vm.id, ordered)
         # sealed with the task's key (`sealfile`, ADR-776 section 2b)
         scratch = await bulkio.run(bulkio.make_scratch, env.scratch, session.task_id, "ctx-")
         try:
             tar = scratch / "context.tar"
             # the session folder's key: an ended session's folder is locked after a restart of its VM (ADR-776 4)
             folder_key = await folders.folder_key(env.db, session)
-            if not await self._export_with(due, vm, tar, folder_key, body=body, repos=len(tips), exclude=ordered):
+            if not await self._export_with(
+                due, vm, tar, folder_key, body=body, repos=len(tips), exclude=ordered, modes=modes
+            ):
                 counted = False
             limits = archive.limits_for(env.transcript_bytes, env.workspace_bytes)
             try:
@@ -382,8 +402,15 @@ class Checkpointer:
             same = found.workspace_state if found.workspace == gitpart.WORKSPACE_NONE else due.archive_state
             if found.content_sha256 == due.archive_sha256 and same is not None:
                 async with env.sessions.transaction() as conn:
+                    await self._storable(conn, sid)
                     await store.taken(
-                        conn, sid, due_seq=due.due_seq, sha256=found.content_sha256, workspace=same, at=env.now()
+                        conn,
+                        sid,
+                        due_seq=due.due_seq,
+                        sha256=found.content_sha256,
+                        workspace=same,
+                        at=env.now(),
+                        modes=modes,
                     )
                 env.line(f"checkpoint_identical session_id={sid}")
                 return None
@@ -397,7 +424,41 @@ class Checkpointer:
             stripping = await _strip(tar, sealed_tar, tips, limits, count=counted, exclude=applied)
             state = archive.git_state(stripping.unsaved)
             stored = await bulkio.run(self._seal, session, key, sealed_tar)
+            references = [_reference(tip).json() for tip in tips]
+            await self._record(
+                due, stored, sha256=found.content_sha256, workspace=state, references=references, modes=modes
+            )
+        finally:
+            await bulkio.run(bulkio.remove_scratch, scratch)
+        env.line(
+            f"checkpoint_taken session_id={sid} object_id={stored.object_id} chunks={stored.manifest['chunks']}"
+            f" bytes={stored.bytes} workspace={state} {stripping.line()}"
+        )
+        return stored
+
+    async def _storable(self, conn: AsyncConnection[Any], sid: str) -> None:
+        """`_Stop` when the session became the main orchestrator since `_as_now` (`store.storable`, 05-runner.md
+        section 17.6): its checkpoint is dropped, whatever the export held. The answer holds until the transaction of
+        `conn` ends."""
+        if not await store.storable(conn, sid):
+            raise _Stop("orchestrator_session")
+
+    async def _record(
+        self,
+        due: DueSession,
+        stored: StoredObject,
+        *,
+        sha256: str,
+        workspace: str,
+        references: list[dict[str, Any]],
+        modes: bool,
+    ) -> None:
+        """Record the sealed object for the upload and its request as taken, in one transaction; the cached chunks of
+        an object that may not be stored go (`_storable`)."""
+        env = self.env
+        try:
             async with env.sessions.transaction() as conn:
+                await self._storable(conn, due.session_id)
                 await store.insert_object(
                     conn,
                     manifest=stored.manifest,
@@ -409,20 +470,17 @@ class Checkpointer:
                 )
                 await store.taken(
                     conn,
-                    sid,
+                    due.session_id,
                     due_seq=due.due_seq,
-                    sha256=found.content_sha256,
-                    workspace=state,
+                    sha256=sha256,
+                    workspace=workspace,
                     at=env.now(),
-                    references=[_reference(tip).json() for tip in tips],
+                    references=references,
+                    modes=modes,
                 )
-        finally:
-            await bulkio.run(bulkio.remove_scratch, scratch)
-        env.line(
-            f"checkpoint_taken session_id={sid} object_id={stored.object_id} chunks={stored.manifest['chunks']}"
-            f" bytes={stored.bytes} workspace={state} {stripping.line()}"
-        )
-        return stored
+        except _Stop:
+            await bulkio.run(env.cache.remove, stored.object_id)
+            raise
 
     async def _exclude(self, vm_id: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
         """The hub's rule of what the checkpoint leaves out (`exclude_rule`, ADR-072 addendum 2026-12-12: the hub stores
@@ -439,7 +497,7 @@ class Checkpointer:
 
     async def _trees(
         self, sid: str, vm_id: str, exclude: Mapping[str, Any] | None = None
-    ) -> tuple[list[gittree.Tip], bytes | None, bool]:
+    ) -> tuple[list[gittree.Tip], bytes | None, bool, bool]:
         """The session's repositories (`gittree.tips`, their trees left packed), for a guest with
         `CONTEXT-NO-WORKSPACE` the body of the export request with the trees it counts the unsaved files against (None
         for an older guest: `strip` counts them), and whether the unsaved files are counted at all. The body is built
@@ -451,7 +509,14 @@ class Checkpointer:
         also for an older guest: `strip` then counts nothing). The other cause of no trees, the export asked again
         without them after a `413 size_exceeded` of the request with them, is `_export_with`'s; every cause, also a
         runner before `CONTEXT-NO-WORKSPACE`, is listed in 05-runner.md section 3.6. `exclude`: the hub's rule for a
-        guest that applies it (`_exclude`), carried in the body."""
+        guest that applies it (`_exclude`), carried in the body. Last, whether the file modes of every repository are
+        compared too (ADR-4681 section 8): the guest has `CONTEXT-MODE-BITS` or `CONTEXT-TREE-MODES` and the runner
+        knows the executable files of each (`gittree.Tip.executable`); a session without a repository has none to
+        compare. Only then is `git` an answer for the session's rest (`store.taken`, `_export`): a changed execute bit
+        would stay unnoticed else. The first guest change takes one bit per path, the second the paths by name, which
+        can double the request and is shorter only for few executable files: it is tried when the bits do not fit. When
+        known modes fit in no form the guest takes, nothing is counted, as above: equal contents would hide a changed
+        mode, and a switch of the VM would delete the only copy."""
         env = self.env
         async with env.sessions.transaction() as conn:
             tips = await gittree.tips(conn, sid, decoded=False)
@@ -459,14 +524,20 @@ class Checkpointer:
                 tips = await self._readopt(conn, sid)
             await gittree.touch(conn, sid, tips)  # the rows this checkpoint names outlive `gittree.prune`
             counts = await guest_features.current_guest(conn, vm_id, guest_features.NO_WORKSPACE)
+            bits = await guest_features.current_guest(conn, vm_id, guest_features.MODE_BITS)
+            names = await guest_features.current_guest(conn, vm_id, guest_features.TREE_MODES)
+        compares = bits or names
+        executable = {tip.base.dir: packed for tip in tips if (packed := tip.executable) is not None}
+        modes = not tips or (compares and len(executable) == len(tips))
         if not all(tip.known for tip in tips):
             # a commit whose tree the runner could not learn (`gittree.record_unknown`): nothing can be counted
             # against it, and counting its files as changed would name pushed work as lost
             env.line(f"checkpoint_uncounted session_id={sid} repos={len(tips)} reason=unknown")
-            return tips, None, False
+            return tips, None, False, modes
         if not counts:
-            return tips, None, True
-        body = await offload.export_body(
+            return tips, None, True, modes
+        build = functools.partial(
+            offload.export_body,
             [(tip.base.dir, tip.packed, gitobj.object_format((tip.head or tip.base).commit)) for tip in tips],
             workspace_max_bytes=env.workspace_bytes,
             transcript_max_bytes=env.transcript_bytes,
@@ -474,14 +545,18 @@ class Checkpointer:
             files_max=TREE_FILES_MAX,
             exclude=exclude,
         )
+        body = await build(executable=executable if compares else None, bits=bits)
+        if body is not None and len(body) > TREE_REQUEST_BYTES and bits and names and executable:
+            # one bit per path is more than the names of a tree with few executable files
+            body = await build(executable=executable)
         if body is None:
             env.line(f"checkpoint_uncounted session_id={sid} repos={len(tips)} reason=count")
-            return tips, None, False
+            return tips, None, False, modes
         if len(body) > TREE_REQUEST_BYTES:
             # long paths: the request would pass the guest's body limit and be refused `size_exceeded`
             env.line(f"checkpoint_uncounted session_id={sid} repos={len(tips)} reason=size")
-            return tips, None, False
-        return tips, body, True
+            return tips, None, False, modes
+        return tips, body, True, modes
 
     async def _readopt(self, conn: Any, sid: str) -> list[gittree.Tip]:
         """A session without `runner.git_tree` rows whose newest checkpoint named repositories (they should never be
@@ -550,13 +625,14 @@ class Checkpointer:
         body: bytes | None,
         repos: int,
         exclude: Mapping[str, Any] | None = None,
+        modes: bool = False,
     ) -> bool:
         """`_export` with the request `body` that carries the trees; False when the guest refused that request as too
         large and the export was asked again without them (`_TreesRefused`): never `impossible` for the trees - the
         checkpoint is taken without a count (`git_unsaved`). `exclude`: the hub's rule for a guest that applies it
-        (`_exclude`; in `body` when there is one)."""
+        (`_exclude`; in `body` when there is one). `modes`: `_export`."""
         try:
-            await self._export(due, vm, tar, folder_key, body, exclude=exclude)
+            await self._export(due, vm, tar, folder_key, body, exclude=exclude, modes=modes)
         except _TreesRefused:
             self.env.line(f"checkpoint_uncounted session_id={due.session_id} repos={repos} reason=refused")
             await self._export(due, vm, tar, folder_key, None, exclude=exclude)
@@ -572,11 +648,14 @@ class Checkpointer:
         body: bytes | None = None,
         *,
         exclude: Mapping[str, Any] | None = None,
+        modes: bool = False,
     ) -> None:
         """Stream the guest's archive of the session into `tar` (with the session folder's key, `folder_key`, and, for
         a guest with `CONTEXT-NO-WORKSPACE`, the request `body` with the repositories' trees, sent as these bytes);
         `_Stop` when the guest refuses or fails. `exclude` (a guest with `CHECKPOINT-EXCLUDE`, `_exclude`): the hub's
-        rule of what the checkpoint leaves out, sent with a request without `body` (a `body` carries it itself)."""
+        rule of what the checkpoint leaves out, sent with a request without `body` (a `body` carries it itself).
+        `modes` (`_trees`) False: a refusal that calls the workspace clean proves only its contents, so it is no answer
+        for the rest (ADR-4681 section 8)."""
         env = self.env
         extra: dict[str, Any] = {"exclude": exclude} if body is None else {"body": body}
         try:
@@ -590,18 +669,63 @@ class Checkpointer:
                     **extra,
                 )
         except GuestRefused as refused:
-            if body is not None and refused.error == "size_exceeded":
-                raise _TreesRefused from None  # possibly the trees, not the transcript: asked again without them
+            workspace = WORKSPACE_CAUSES.get(refused.cause or "")
+            if body is not None and refused.error == "size_exceeded" and workspace is None:
+                # possibly the trees, not the transcript: asked again without them. A guest that counted the workspace
+                # against them took them, so its refusal is of the transcript
+                raise _TreesRefused from None
             why = f"export_refused error={refused.error} cause={refused.cause or 'unknown'}"
             if refused.error in RETRY_REFUSALS:
                 raise _Stop(why, postpone=True) from None
             first = await self._first(due)
-            raise _ended(refused.error, why, nothing=NOTHING_REFUSALS, first=first) from None
+            answer = workspace if modes or workspace != "git" else None
+            raise _ended(refused.error, why, nothing=NOTHING_REFUSALS, first=first, workspace=answer) from None
         except GuestError as failed:
             raise _Stop(f"export_failed error={failed.code}", postpone=True) from None
 
     def _seal(self, session: records.LocalSession, key: tuple[int, bytes], tar: Path) -> StoredObject:
         """Compress, seal and cache the archive (runs in a worker thread)."""
+
+        def feed(emit: Callable[[int, bytes], None]) -> int:
+            with sealfile.open_read(tar) as source:
+                return archive.compress_chunks(source, emit)
+
+        ids = {"org": session.org_id, "wg": session.wg_id, "task": session.task_id, "session": session.id}
+        return self._new_object(ids, key, feed, ts=self.env.sessions.at(), at=self.env.now())
+
+    def _seal_again(self, obj: StoredObject, old_key: bytes, key: tuple[int, bytes]) -> StoredObject | None:
+        """The cached archive of `obj` as a new object (runs in a worker thread): the same content with the time of the
+        checkpoint it is, sealed chunk by chunk under the current `key`. None when a chunk is gone or does not open."""
+        env = self.env
+        manifest = obj.manifest
+
+        def feed(emit: Callable[[int, bytes], None]) -> int:
+            k_ctx = crypto.context_key(old_key, b64u_decode(manifest["salt"], SALT_BYTES), obj.object_id)
+            chunks = int(manifest["chunks"])
+            for index in range(chunks):
+                sealed = env.cache.read_chunk(obj.task_id, obj.object_id, index)
+                if sealed is None:
+                    raise _ChunkGone
+                emit(index, crypto.open_chunk(k_ctx, obj.object_id, index, sealed))
+            return chunks
+
+        ids = {"org": obj.org_id, "wg": obj.wg_id, "task": obj.task_id, "session": obj.session_id}
+        try:
+            return self._new_object(ids, key, feed, ts=str(manifest["ts"]), at=obj.created_at)
+        except (_ChunkGone, CryptoError):
+            return None
+
+    def _new_object(
+        self,
+        ids: Mapping[str, str],
+        key: tuple[int, bytes],
+        feed: Callable[[Callable[[int, bytes], None]], int],
+        *,
+        ts: str,
+        at: datetime,
+    ) -> StoredObject:
+        """A new object of the compressed pieces `feed` hands on (it returns their number), sealed and cached, with its
+        signed manifest. `ids`: `org`, `wg`, `task` and `session` of the manifest."""
         env = self.env
         epoch, workgroup_key = key
         object_id = uuid7()
@@ -611,13 +735,12 @@ class Checkpointer:
 
         def emit(index: int, piece: bytes) -> None:
             chunk = crypto.seal_chunk(k_ctx, object_id, index, piece)
-            env.cache.write_chunk(session.task_id, object_id, index, chunk)
+            env.cache.write_chunk(ids["task"], object_id, index, chunk)
             sealed.hashes.append(crypto.chunk_hash(chunk))
             sealed.size += len(chunk)
 
         try:
-            with sealfile.open_read(tar) as source:
-                chunks = archive.compress_chunks(source, emit)
+            chunks = feed(emit)
         except BaseException:
             env.cache.remove(object_id)
             raise
@@ -625,25 +748,22 @@ class Checkpointer:
             {
                 "v": crypto.VERSION,
                 "object": object_id,
-                "org": session.org_id,
-                "wg": session.wg_id,
-                "task": session.task_id,
-                "session": session.id,
+                **ids,
                 "author": env.device_id,
                 "epoch": epoch,
                 "salt": b64u_encode(salt),
                 "chunks": chunks,
                 "size": sealed.size,
                 "digest": crypto.digest_of_hashes(sealed.hashes),
-                "ts": env.sessions.at(),
+                "ts": ts,
             }
         )
         return StoredObject(
             object_id=object_id,
-            task_id=session.task_id,
-            session_id=session.id,
-            org_id=session.org_id,
-            wg_id=session.wg_id,
+            task_id=ids["task"],
+            session_id=ids["session"],
+            org_id=ids["org"],
+            wg_id=ids["wg"],
             source="local",
             state="sealed",
             manifest=manifest,
@@ -651,13 +771,26 @@ class Checkpointer:
             bytes=sealed.size,
             uploaded=0,
             attempts=0,
-            created_at=env.now(),
+            created_at=at,
         )
 
-    async def _drop(self, due: DueSession, why: str, outcome: str = "dropped", reason: str | None = None) -> str:
+    async def _drop(
+        self,
+        due: DueSession,
+        why: str,
+        outcome: str = "dropped",
+        reason: str | None = None,
+        workspace: str | None = None,
+    ) -> str:
         async with self.env.sessions.transaction() as conn:
             await store.drop_due(
-                conn, due.session_id, due_seq=due.due_seq, at=self.env.now(), outcome=outcome, reason=reason
+                conn,
+                due.session_id,
+                due_seq=due.due_seq,
+                at=self.env.now(),
+                outcome=outcome,
+                reason=reason,
+                workspace=workspace,
             )
         self.env.line(f"checkpoint_dropped session_id={due.session_id} {why} outcome={outcome}")
         return "dropped"
@@ -771,10 +904,23 @@ class Checkpointer:
         return await self._finish(obj, "committed", "checkpoint_committed")
 
     async def _expired(self, obj: StoredObject, code: str) -> str:
-        """The hub dropped the interrupted upload: the object stays local, the session's checkpoint is due again."""
+        """The hub dropped the interrupted upload: the object stays local, the session's checkpoint is due again. A
+        session that is exported no more (`store.sent_again`) sends the cached archive as a new object instead: without
+        it the hub would never get that checkpoint."""
         env = self.env
+        again = await self._again(obj)
         async with env.sessions.transaction() as conn:
             await store.finish_object(conn, obj.object_id, "refused", env.now())
+            if again is not None:
+                await store.insert_object(
+                    conn,
+                    manifest=again.manifest,
+                    sig=again.sig,
+                    source="local",
+                    state="sealed",
+                    size=again.bytes,
+                    at=again.created_at,
+                )
             await store.mark_due(
                 conn,
                 session_id=obj.session_id,
@@ -785,8 +931,24 @@ class Checkpointer:
                 forget=True,
             )
         env.wake.set()
+        if again is not None:
+            env.upload_wake.set()
+            env.line(f"upload_again object_id={again.object_id} before={obj.object_id} session_id={obj.session_id}")
         env.line(f"upload_expired code={code} object_id={obj.object_id} session_id={obj.session_id}")
         return "expired"
+
+    async def _again(self, obj: StoredObject) -> StoredObject | None:
+        """The cached archive of `obj` as a new object (`_seal_again`) when it goes up again as it is
+        (`store.sent_again`), else None."""
+        env = self.env
+        async with env.sessions.transaction() as conn:
+            if not await store.sent_again(conn, obj):
+                return None
+            key = await current_key(conn, env.sessions.storage_key, obj.wg_id)
+            old = await load_scope_key(conn, env.sessions.storage_key, "wg", obj.wg_id, int(obj.manifest["epoch"]))
+        if key is None or old is None:
+            return None
+        return await bulkio.run(self._seal_again, obj, old, key)
 
     async def _finish(self, obj: StoredObject, state: str, line: str) -> str:
         async with self.env.sessions.transaction() as conn:

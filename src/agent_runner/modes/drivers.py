@@ -58,7 +58,7 @@ from agent_runner.operations.journal import CHANNEL
 from agent_runner.orchestrator import gate
 from agent_runner.orgs.db import session as store_session
 from agent_runner.pings.send import stable_ping_id
-from agent_runner.prompts import speaker
+from agent_runner.prompts import queue, speaker
 from agent_runner.prompts.deliver import deliverer_for
 from agent_runner.prompts.wake import instruction_waits, running_vm, wake_vm
 from agent_runner.sessions import records
@@ -224,10 +224,13 @@ async def wake(context: Any, session_id: str, ref: str, actor: str | None = None
 async def _may_go_on(deliverer: Any, session_id: str, still: Callable[[], Awaitable[bool]] | None) -> bool:
     """Before the session's lock (`deliver`): with `still` the prompt goes on only while no instruction of a person
     waits (it is not handed first, the prompt waits instead), else after a waiting instruction was handed first
-    (`_instruction_first`)."""
+    (`_instruction_first`). It also waits while the platform still continues a turn the model provider refused
+    (`queue.continuation_due`)."""
+    async with deliverer.env.transaction() as conn:
+        refused = await queue.continuation_due(conn, session_id)
     if still is not None:
-        return not await instruction_waits(deliverer, session_id)
-    return await _instruction_first(deliverer, session_id)
+        return not refused and not await instruction_waits(deliverer, session_id)
+    return await _instruction_first(deliverer, session_id) and not refused
 
 
 async def deliver(
@@ -246,13 +249,21 @@ async def deliver(
     again: bool = False,
     retry: bool = False,
     registered: Callable[[AsyncConnection[Any], str], Awaitable[None]] | None = None,
-    sending: Callable[[AsyncConnection[Any]], Awaitable[None]] | None = None,
+    sending: Callable[[AsyncConnection[Any], str], Awaitable[str | None]] | None = None,
+    sent: Callable[[], None] | None = None,
+    answered: Callable[[str | None], Awaitable[None]] | None = None,
 ) -> bool:
     """The wake of a working mode with its own prompt ID, text and sender line (`wake`; the monitor's wake with the
     hits as its prompt, `agent_runner.monitor.wakes`, ADR-940 section 4); `cause` the cause of the stored platform
     prompt (`monitor` for a monitor's notice to the hosted orchestrator, `agent_runner.notices`). `sending` runs in a
     transaction of its own right before the registration goes to the guest, and never when none goes: the caller keeps
-    what the prompt holds, so a restart after the hand-over still knows it (`notices.delivery.taken`, #4699).
+    what the prompt holds, so a restart after the hand-over still knows it (`notices.delivery.taken`, #4699). It gets
+    the ID of the VM and answers the identity of this attempt the registration names, None for none. `sent` runs
+    once that transaction is committed and before the registration goes, so what it does holds whatever becomes of the
+    answer, also when storing that answer fails (#5236). `answered`
+    runs once the guest answered definitively (`_refused`): with None for `2xx`, else with the code of the refusal,
+    which tells the caller whether the guest holds this text or an earlier one; never while the answer is unknown. It
+    gets no transaction: the caller remembers the answer before it opens one, as that can fail too.
 
     With `still` (the hub's continuation of an early stop, `notices.delivery.IDLE_ONLY`) the prompt belongs to one turn
     end: it never goes after an instruction of a person - a waiting one is not handed first, the prompt waits instead -
@@ -284,7 +295,10 @@ async def deliver(
             return False  # a newer turn, a waiting instruction or a pause came after the turn end it answers
         async with env.transaction() as conn:
             acts = None if actor is None else await acting.still_acting(context, conn, session_id, actor)
-            await acting.continuation(conn, session_id=session_id, prompt_id=prompt_id, actor_id=acts, cause=cause)
+            holds = sending is not None  # a new row begins with an empty list of jobs (`notices.delivery._keeping`)
+            await acting.continuation(
+                conn, session_id=session_id, prompt_id=prompt_id, actor_id=acts, cause=cause, holds_jobs=holds
+            )
             if acts != actor:
                 return False  # held: stored for nobody, also a wake stored for the chooser at an earlier pass
         row = await (running_vm(deliverer, session_id) if still is not None else wake_vm(deliverer, session_id))
@@ -293,9 +307,12 @@ async def deliver(
         goes, turn = await _with_turn(env, row, turn, bind, again=again, retry=retry)
         if not goes:
             return False
+        named = None if turn is None else attempt
         if sending is not None:
             async with env.transaction() as conn:
-                await sending(conn)
+                named = await sending(conn, row.id)
+        if sent is not None:
+            sent()
         try:
             async with await env.client(row) as guest:
                 await speaker.register(
@@ -308,11 +325,15 @@ async def deliver(
                     line=line,
                     turn=turn,
                     again=again,
-                    attempt=None if turn is None else attempt,
+                    attempt=named,
                 )
         except (GuestError, RunnerError) as failed:
+            if answered is not None and _refused(failed):
+                await answered(getattr(failed, "error", failed.code))
             # unknown unless refused: the guest may hold the registration, its acceptance decides (`notices.delivery`)
             return not (bind is None or turn is None or _refused(failed))
+        if answered is not None:
+            await answered(None)
         if registered is not None and turn is not None:
             async with env.transaction() as conn:
                 await registered(conn, row.id)

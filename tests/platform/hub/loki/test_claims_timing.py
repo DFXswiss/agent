@@ -1,6 +1,6 @@
-"""U-HUB-loki-claims (timing, rule E-87, ADR-1191 section 6): `POST /v1/device/loki/claim` answers within 100 ms, each
-single request, at a volume like production's, and so does each of its statements (#2513: the claim takes the session
-row `FOR NO KEY UPDATE SKIP LOCKED` after the audit lock, `agent_hub.loki.claims`, "Locks").
+"""U-HUB-loki-claims (timing, rule E-87, ADR-1191 section 6): `POST /v1/device/loki/claim` answers within the maximum,
+each single request, at a volume like production's, and so does each of its statements (#2513: the claim takes the
+session row `FOR NO KEY UPDATE SKIP LOCKED` after the audit lock, `agent_hub.loki.claims`, "Locks").
 
 The volume is the one of `test_query_timing` (`test_program_limits_timing.volume`: 300,000 sessions of 10,000 owners,
 most of them ended, and 50,000 earlier log queries of other tasks). The timer holds each request (ADR-1191 section 2),
@@ -23,7 +23,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.loki import claims, service
 from tests.platform.hub.contract_checks import contracts_after
 from tests.platform.hub.loki.support import Logs, LogStore
@@ -33,8 +33,8 @@ from tests.platform.hub.loki.test_query_timing import estate  # noqa: F401 - the
 pytestmark = pytest.mark.timing
 
 BEFORE = os.environ.get("AGENT_HUB_E87_BEFORE") == "1"
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+BOUND = maximum.of_seconds("POST /v1/device/loki/claim")
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 TRIES = 20
 WARM = 20
 PROBES = 200
@@ -44,10 +44,10 @@ HELD = f"{FIND} FOR NO KEY UPDATE SKIP LOCKED"
 """The lookup #2513 adds under the audit lock."""
 ROWS = "SELECT reltuples::bigint FROM pg_catalog.pg_class WHERE oid = 'hub.session'::regclass"
 HUB_LINE = re.compile(
-    r"hub\.request method=POST route=/v1/device/loki/claim kind=plain status=\d+ ms=([0-9.]+) budget=\w+"
-    r" statements=(\d+) db_ms=([0-9.]+)"
+    r"hub\.request method=POST route=/v1/device/loki/claim kind=plain status=\d+ ms=([0-9.]+) max_ms=[0-9.]+"
+    r" budget=(?P<budget>\w+) statements=(\d+) db_ms=([0-9.]+)"
 )
-"""The hub's line of one request (`agent_hub.http.timing.RequestClock`)."""
+"""The hub's line of one request (`agent_hub.http.timing.RequestClock`); `budget` is `ok` or `over`."""
 
 
 def _probe(logs: Logs, session: str, statement: str) -> list[float]:
@@ -79,7 +79,7 @@ def _ms(found: list[float]) -> str:
     return f"median {statistics.median(ordered) * 1000:.3f} / p99 {p99 * 1000:.3f} / slowest {ordered[-1] * 1000:.3f}"
 
 
-def test_a_claim_answers_within_100_ms_at_production_volume(
+def test_a_claim_answers_within_the_maximum_at_production_volume(
     logs: Logs,
     store: LogStore,
     estate: tuple[str, str],  # noqa: F811 - the shared fixture
@@ -97,11 +97,8 @@ def test_a_claim_answers_within_100_ms_at_production_volume(
             answer = claim(logs, session, logs.ops.device, position)
             found.append(time.perf_counter() - started)
         assert (answer.status_code, answer.json()) == (200, {"granted": True})
-    hub = [
-        (float(line.group(1)), int(line.group(2)), float(line.group(3)))
-        for record in caplog.records
-        if (line := HUB_LINE.search(record.getMessage())) is not None
-    ]
+    lines = [line for record in caplog.records if (line := HUB_LINE.search(record.getMessage())) is not None]
+    hub = [(float(line.group(1)), int(line.group(3)), float(line.group(4))) for line in lines]
     # the planner's count after the volume's `ANALYZE`: a `count(*)` of the table would itself be a slow statement
     [(sessions,)] = owner.execute(ROWS).fetchall()
     probes = {"unlocked lookup": _probe(logs, session, FIND), "held lookup": _probe(logs, session, HELD)}
@@ -115,6 +112,7 @@ def test_a_claim_answers_within_100_ms_at_production_volume(
         + f"\nE-87 plan of the held lookup:\n{_plan(logs, session)}"
     )
     assert len(hub) == TRIES
+    assert [line["budget"] for line in lines] == ["ok"] * TRIES, [line.group(0) for line in lines]
     assert all(item[0] < BOUND * 1000 for item in hub), hub
     assert max(found) < BOUND, found
     assert all(max(times) < BOUND for times in probes.values()), probes

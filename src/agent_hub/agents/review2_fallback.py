@@ -82,6 +82,7 @@ import psycopg
 
 from agent_hub.agents.combinations import Combination
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db import kept
 from agent_hub.log.platform import PlatformState
 
 Connection = psycopg.Connection[Any]
@@ -246,7 +247,7 @@ def of_tasks(connection: Connection, tasks: Iterable[UUID | str]) -> dict[str, d
     wanted = sorted({str(task) for task in tasks})
     if not wanted:
         return {}
-    rows = connection.execute(OF_TASKS, (wanted,)).fetchall()
+    rows = kept.rows(connection, kept.Read(OF_TASKS, (wanted,)))
     return {
         str(row[0]): {"reason": str(row[1]), "model": str(row[2]), "preferred": str(row[3]), "at": row[4].isoformat()}
         for row in rows
@@ -462,6 +463,26 @@ def _access_joins(index: int) -> tuple[str, str]:
     return f", CASE WHEN {org}.found IS NULL AND {own}.found IS NULL THEN {further} END", joins
 
 
+def of_tasks_and_models_read(
+    tasks: Iterable[UUID | str], effect: Sequence[tuple[str, str, str]] | None = None
+) -> kept.Read:
+    """The first read of `of_tasks_and_models` for at least one task, with the flags of each model of `effect`
+    (`_in_effect`, read here when it is not given). Who reads the flags gives its own list: a model may come into effect
+    between two reads of it."""
+    wanted = sorted({str(task) for task in tasks})
+    if effect is None:
+        effect = _in_effect()
+    if not effect:
+        return kept.Read(OF_TASKS, (wanted,))
+    params: dict[str, Any] = {"tasks": wanted}
+    for index, (_preferred, program, _model) in enumerate(effect):
+        kinds = _kinds(program)
+        params[f"org_kind_{index}"], params[f"owner_kinds_{index}"] = kinds["org_kind"], kinds["owner_kinds"]
+    parts = [_access_joins(index) for index in range(len(effect))]
+    statement = OF_TASKS_LIVE.format(flags="".join(flag for flag, _ in parts), joins="".join(join for _, join in parts))
+    return kept.Read(statement, params)
+
+
 def of_tasks_and_models(
     connection: Connection, tasks: Iterable[UUID | str]
 ) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, str]]]:
@@ -476,16 +497,10 @@ def of_tasks_and_models(
     effect = _in_effect()
     if not effect:
         return of_tasks(connection, wanted), {}
-    params: dict[str, Any] = {"tasks": wanted}
-    for index, (_preferred, program, _model) in enumerate(effect):
-        kinds = _kinds(program)
-        params[f"org_kind_{index}"], params[f"owner_kinds_{index}"] = kinds["org_kind"], kinds["owner_kinds"]
-    parts = [_access_joins(index) for index in range(len(effect))]
-    statement = OF_TASKS_LIVE.format(flags="".join(flag for flag, _ in parts), joins="".join(join for _, join in parts))
     fallbacks: dict[str, dict[str, str]] = {}
     models: dict[str, dict[str, str]] = {}
     without: list[list[tuple[str, str, bool, bool]]] = [[] for _ in effect]
-    for row in connection.execute(statement, params).fetchall():
+    for row in kept.rows(connection, of_tasks_and_models_read(wanted, effect)):
         task = str(row[0])
         if row[1] is not None:
             fallbacks[task] = {

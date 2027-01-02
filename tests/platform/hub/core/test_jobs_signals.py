@@ -52,6 +52,9 @@ def test_job_rules() -> None:
     for name, interval, delay in (("Bad Name", 1, 0), ("ok", 0, 0), ("ok", 1, -1)):
         with pytest.raises(ValueError, match="job"):
             Job(name, interval, lambda _context: None, delay)
+    for spacing, wakeable in ((-0.1, True), (0.1, False)):
+        with pytest.raises(ValueError, match="spacing"):
+            Job("ok", 1, lambda _context: None, wakeable=wakeable, spacing_seconds=spacing)
     job = Job("a.b", 1, lambda _context: None)
     assert check_jobs([job]) == [job]
     with pytest.raises(TypeError, match="Job values"):
@@ -95,6 +98,91 @@ def test_initial_delay_and_stop_before_the_first_run() -> None:
 
     asyncio.run(scenario())
     assert runs == []
+
+
+def test_a_burst_of_wakes_is_one_pass_after_the_spacing() -> None:
+    """`Job.spacing_seconds`: the wakes that follow a pass closely are one pass, that long after its beginning; a wake
+    after a quiet time begins its pass at once, and a stop ends the wait without a pass."""
+    spacing = 0.3
+    begins: list[float] = []
+
+    async def until(count: int) -> None:
+        async with asyncio.timeout(10):
+            while len(begins) < count:
+                await asyncio.sleep(0.005)
+
+    async def scenario() -> float:
+        job = Job(
+            "test.burst",
+            3600,
+            lambda _context: begins.append(time.monotonic()),
+            wakeable=True,
+            spacing_seconds=spacing,
+        )
+        runner = JobRunner([job], None, workers=1, start_offsets=no_offsets)
+        runner.start()
+        await until(1)
+        for _ in range(20):
+            assert job_runner.wake("test.burst")
+        await until(2)
+        await asyncio.sleep(spacing + 0.1)
+        assert len(begins) == 2
+        woken = time.monotonic()
+        job_runner.wake("test.burst")
+        await until(3)
+        job_runner.wake("test.burst")
+        await asyncio.sleep(0.02)
+        await runner.stop()
+        return woken
+
+    woken = asyncio.run(scenario())
+    assert begins[1] - begins[0] >= spacing - 0.05
+    assert begins[2] - woken < spacing
+    assert len(begins) == 3
+
+
+def test_the_spacing_bounds_a_pass_asked_for_with_next_pass() -> None:
+    """A job with `spacing_seconds` whose pass asks for its next one (`next_pass`): asked for sooner than the spacing,
+    the next pass begins the spacing after the beginning of the pass that asked; asked for later, it begins when asked.
+    Wakes during the wait for the time asked and during the rest of the spacing are one pass after the spacing, and
+    the time that pass had asked for brings no further one. The times are far apart, so a slow machine confuses none:
+    the last wakes come about 0.9 s before the spacing ends."""
+    spacing = 1.0
+    asked = 3.0
+    asks = [0.05, asked, asked]
+    begins: list[float] = []
+
+    def work(_context: Any) -> None:
+        begins.append(time.monotonic())
+        if len(begins) <= len(asks):
+            job_runner.next_pass("test.both", asks[len(begins) - 1])
+
+    async def until(count: int) -> None:
+        async with asyncio.timeout(10):
+            while len(begins) < count:
+                await asyncio.sleep(0.005)
+
+    async def scenario() -> None:
+        job = Job("test.both", 3600, work, wakeable=True, spacing_seconds=spacing)
+        runner = JobRunner([job], None, workers=1, start_offsets=no_offsets)
+        runner.start()
+        await until(3)
+        await asyncio.sleep(0.05)  # the third pass waits for the time it asked for
+        assert job_runner.wake("test.both")
+        await asyncio.sleep(0.05)  # and now for the rest of its spacing
+        assert job_runner.wake("test.both")
+        assert job_runner.wake("test.both")
+        await until(4)
+        while time.monotonic() < begins[2] + asked + 0.2:  # past the time the third pass had asked for
+            await asyncio.sleep(0.05)
+        await runner.stop()
+
+    asyncio.run(scenario())
+    assert len(begins) == 4
+    asked_sooner, asked_later, woken = (later - earlier for earlier, later in itertools.pairwise(begins))
+    assert spacing - 0.05 <= asked_sooner < asked
+    assert asked_later >= asked - 0.05
+    assert spacing - 0.05 <= woken < asked
 
 
 def alive(threads: list[threading.Thread]) -> list[str]:

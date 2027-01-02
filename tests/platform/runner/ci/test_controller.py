@@ -362,6 +362,15 @@ def _statuses(github: FakeGitHub, context: str) -> list[tuple[str, str]]:
     ]
 
 
+def test_the_runner_is_asked_with_githubs_id_of_the_pull_request(tmp_path: Path) -> None:
+    """Follow-up of #4598: the controller names GitHub's ID of the pull request as `pull_id` (never `id`, the link's own
+    request ID), so the runner counts no creation of another pull request of the same number (`area.Area.pull`)."""
+    control, link, github, _clock, _logs = _controller(tmp_path)
+    github.open = [Pull(7, SHA, "develop", pull_id=6169217407)]
+    asyncio.run(control.poll())
+    assert link.ops("pull") == [{"repo": REPO, "number": 7, "org_id": ORG, "pull_id": 6169217407}]
+
+
 def test_an_agent_pull_request_is_checked_and_its_statuses_follow_the_checks(tmp_path: Path) -> None:
     control, link, github, clock, logs = _controller(tmp_path)
     asyncio.run(control.poll())
@@ -1510,6 +1519,7 @@ def test_a_restart_supersedes_the_running_checks_of_a_head_that_is_no_longer_the
             "ordered": [],
             "attempts": {},
             "queued_at": "1970-01-12T13:46:40.000Z",
+            "whole": True,
         }
     ]
     assert os.stat(before.ledger).st_mode & 0o777 == 0o600
@@ -1780,6 +1790,8 @@ def test_the_ledger_leaves_out_what_does_not_fit_and_sends_its_cancels_again(tmp
         {**good, "attempts": {"Bad Name": 1}},
         {**good, "queued_at": 5},
         {**good, "queued_at": "yesterday"},
+        {**good, "whole": 1},
+        {**good, "carried": "unit"},
     ]
     cancels = {
         "ck-00000000000a": "superseded",
@@ -2657,6 +2669,11 @@ def test_a_check_waits_visibly_for_its_archive_or_its_owner(tmp_path: Path) -> N
     assert _statuses(github, "agent/unit")[-1] == ("pending", f"queued: waiting for GitHub (quota) since {SINCE}")
     run = head.runs[0]
     Controller._unwait(run)
+    head.archive_error = "spool_unwritable"  # Review 2 of #5085: the device's own disk, said as what it is
+    assert control._not_ready(head, run)
+    assert run.waiting == ("github", f"waiting for the device's disk to take the code since {SINCE}")
+    head.archive_error = "rate_limited"
+    Controller._unwait(run)
     head.attribution = None
     assert asyncio.run(control._start(head, run, {})) is None  # holds no room: no later head waits behind it
     assert run.waiting == ("owner", f"owner of the pull request not known yet since {SINCE}")
@@ -2666,6 +2683,7 @@ def test_a_check_waits_visibly_for_its_archive_or_its_owner(tmp_path: Path) -> N
 def test_the_texts_of_a_waiting_check() -> None:
     assert github_text("rate_limited") == "waiting for GitHub (quota)"
     assert github_text("server_error") == "waiting for GitHub (server_error)"
+    assert github_text("spool_unwritable") == "waiting for the device's disk to take the code"  # no failure of GitHub's
     assert github_text(None) == "waiting for GitHub (archive)"
     assert room_text(4, "slot") == "no room for a 4-core CI VM on this device (slot)"
     assert room_text(4, "made up") == "no room for a 4-core CI VM on this device"  # off the closed list: not shown

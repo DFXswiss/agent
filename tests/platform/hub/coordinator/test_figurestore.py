@@ -20,7 +20,16 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.ghmirror import projector
 from tests.platform.hub.contexts.support import NOT_CONTRACT, error
-from tests.platform.hub.coordinator.test_coordinator import NUMBER, REPO, _helper, _now, _on, _pull, _review
+from tests.platform.hub.coordinator.test_coordinator import (
+    NUMBER,
+    REPO,
+    _helper,
+    _now,
+    _on,
+    _pull,
+    _review,
+    _second_repo,
+)
 from tests.platform.hub.ghmirror import support as mirrored
 from tests.platform.hub.operations.support import Ops
 
@@ -82,18 +91,20 @@ def _change(ops: Ops, repo: str, number: int, at: datetime, kind: str, *values: 
 
 
 def _check(ops: Ops, repo: str, head: str, began: datetime, ended: datetime, **changes: Any) -> None:
-    """A check run of the workflow `ci`; `changes`: when the hub first kept it (`kept`), its `kind`, GitHub's `id`."""
+    """A check run of the workflow `ci`; `changes`: when the hub first kept it (`kept`), its `kind`, GitHub's `id`, its
+    `workflow`, its `conclusion`."""
     kept, kind = changes.get("kept"), changes.get("kind", "check_run")
     ops.desk.execute(
         "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
         " github_id, started_at, completed_at, read_at) VALUES (%s, %s, %s, %s, %s, %s, 'ci', 'completed',"
-        " 'success', %s, %s, %s, %s)",
+        " %s, %s, %s, %s, %s)",
         str(uuid7(None if kept is None else int(kept.timestamp() * 1000))),
         ops.desk.org,
         repo,
         head,
         kind,
-        "ci" if kind == "check_run" else "",
+        changes.get("workflow", "ci") if kind == "check_run" else "",
+        changes.get("conclusion", "success"),
         changes.get("id", 1),
         began,
         ended,
@@ -349,10 +360,14 @@ def test_a_light_run_counts_as_it_stood_at_the_merge(
     assert _judged(ops, task) == judged
 
 
-def _mirrored(ops: Ops, kind: str, number: int, conclusion: str, at: datetime) -> None:
-    """A run or status of the merged head in the mirror of GitHub."""
-    columns = "sha, context, state" if kind == "status" else "head_sha, name, status, conclusion"
-    values = ["ci", conclusion] if kind == "status" else ["ci", "completed", conclusion]
+def _mirrored(ops: Ops, kind: str, number: int, conclusion: str, at: datetime, **changes: Any) -> None:
+    """A run or status of the merged head in the mirror of GitHub. A run is of the workflow `ci`; `changes`: another
+    `workflow`, None while the mirror does not know it, or another `app`, whose run has none."""
+    columns = "sha, context, state" if kind == "status" else "head_sha, name, status, conclusion, suite_id, app_slug"
+    app, workflow = changes.get("app", "github-actions"), changes.get("workflow", "ci")
+    values: list[str | int] = ["ci", conclusion]
+    if kind != "status":
+        values = ["ci", "completed", conclusion, number, app]
     digest = ("", "") if kind == "status" else (", fact_digest", ", sha256('x')")
     ops.desk.execute(
         f"INSERT INTO hub.gh_{kind} (id, repository_id, {columns}, as_of, written_at, source, seq, owner{digest[0]})"
@@ -365,6 +380,21 @@ def _mirrored(ops: Ops, kind: str, number: int, conclusion: str, at: datetime) -
         at,
         OWNER,
     )
+    if kind == "check_run" and workflow is not None and "app" not in changes:
+        ops.desk.execute(
+            "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_name, check_suite_id,"
+            " status, conclusion, linked_numbers, fact_digest, seq, as_of, written_at, source, owner)"
+            " VALUES (%s, %s, %s, 1, %s, %s, 'completed', %s, '{}', sha256('x'), 1, %s, %s, 'delivery', %s)",
+            number,
+            GITHUB,
+            SECOND,
+            workflow,
+            number,
+            conclusion,
+            at,
+            at,
+            OWNER,
+        )
 
 
 @pytest.mark.parametrize("kind", ["check_run", "status"])
@@ -393,6 +423,95 @@ def test_a_check_run_again_after_the_merge_counts_as_it_stood_at_the_merge(
     if before is not None:
         _mirrored(ops, kind, 7, before[0], at(before[1]))
     _mirrored(ops, kind, 8, "success", at(115))
+    assert _judged(ops, task) == judged
+
+
+@pytest.mark.parametrize(
+    ("kind", "between", "judged"),
+    [
+        ("check_run", 112, "not_stored"),  # it may have been running at the merge, whatever the run before it was
+        ("check_run", 100, []),  # it ended before the merge, so it counts
+        ("status", 112, []),  # a status is of one moment: this one came after the merge
+    ],
+)
+def test_a_run_between_that_ended_after_the_merge_leaves_the_check_unknown(
+    ops: Ops, kind: str, between: int, judged: Any
+) -> None:
+    """Three runs of one name: the first is green before the merge of 110, the hub's row keeps only the third."""
+    since, _until = _period(ops)
+    task, repo = _led(ops, since)
+    _rule(ops, since)
+    ops.desk.execute("DELETE FROM hub.core_check WHERE repo_id = %s", repo)
+
+    def at(minutes: int) -> datetime:
+        return since + timedelta(minutes=minutes)
+
+    _check(ops, repo, SECOND, at(113), at(115), kept=at(81), kind=kind, id=9)
+    for number, seen in ((7, 95), (8, between), (9, 115)):
+        _mirrored(ops, kind, number, "success", at(seen))
+    assert _judged(ops, task) == judged
+
+
+@pytest.mark.parametrize("after", [True, False])
+@pytest.mark.parametrize(
+    ("newer", "judged"),
+    [
+        (None, "not_stored"),  # the green run may be of either workflow
+        ("other", [["checks"]]),  # it is of the other one, so the red run counts
+        ("ci", []),
+    ],
+)
+def test_a_green_run_of_an_unknown_workflow_hides_no_red_one(
+    ops: Ops, after: bool, newer: str | None, judged: Any
+) -> None:
+    """Two workflows have a check `ci`: the one of `ci` was red before the merge, then a green one came whose workflow
+    the mirror may not know. Either both rows of the hub are of then, or its row is of a run begun `after` the merge."""
+    since, _until = _period(ops)
+    task, repo = _led(ops, since)
+    _rule(ops, since)
+    ops.desk.execute("DELETE FROM hub.core_check WHERE repo_id = %s", repo)
+
+    def at(minutes: int) -> datetime:
+        return since + timedelta(minutes=minutes)
+
+    _mirrored(ops, "check_run", 7, "failure", at(95))
+    _mirrored(ops, "check_run", 8, "success", at(100), workflow=newer)
+    if after:
+        _check(ops, repo, SECOND, at(113), at(115), kept=at(81), id=9)
+    else:
+        _check(ops, repo, SECOND, at(90), at(95), id=7, conclusion="failure")
+        _check(ops, repo, SECOND, at(97), at(100), id=8, workflow="")
+    assert _judged(ops, task) == judged
+
+
+def test_the_workflow_of_a_run_is_that_of_its_own_owner(ops: Ops) -> None:
+    """The mirror may keep one run for two owners: the other one's row neither fails the question nor is read."""
+    since, _until = _period(ops)
+    task, repo = _led(ops, since)
+    ops.desk.execute("DELETE FROM hub.core_check WHERE repo_id = %s", repo)
+    _mirrored(ops, "check_run", 7, "success", since + timedelta(minutes=95))
+    ops.desk.execute(
+        "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, status, conclusion, suite_id, app_slug,"
+        " as_of, written_at, source, seq, owner, fact_digest)"
+        " SELECT id, repository_id, head_sha, name, status, conclusion, suite_id, 'foreign-app', as_of,"
+        " written_at, source, seq, 'another-owner', fact_digest FROM hub.gh_check_run"
+        " WHERE id = 7"
+    )
+    _check(ops, repo, SECOND, since + timedelta(minutes=90), since + timedelta(minutes=95), id=7, workflow="")
+    assert [check.workflow for check in _pull_of(ops, task).checks if check.head == SECOND] == ["ci"]
+
+
+@pytest.mark.parametrize(("app", "judged"), [("invented-app", []), ("another-app", "not_stored")])
+def test_the_run_of_another_app_has_no_workflow_and_is_known_all_the_same(ops: Ops, app: str, judged: Any) -> None:
+    """Its App tells its runs apart; nothing else of the name stood at the merge where the App is another one."""
+    since, _until = _period(ops)
+    task, repo = _led(ops, since)
+    _rule(ops, since)
+    ops.desk.execute("DELETE FROM hub.core_check WHERE repo_id = %s", repo)
+    for number, minutes, name in ((7, 95, app), (9, 115, "invented-app")):
+        _mirrored(ops, "check_run", number, "success", since + timedelta(minutes=minutes), app=name)
+    began, ended = since + timedelta(minutes=113), since + timedelta(minutes=115)
+    _check(ops, repo, SECOND, began, ended, kept=since + timedelta(minutes=81), id=9, workflow="")
     assert _judged(ops, task) == judged
 
 
@@ -681,6 +800,35 @@ def test_a_carried_review_an_equal_head_and_an_order_are_read(ops: Ops) -> None:
         ("one,two", True),
     ]
     assert (pull.carried, pull.later, pull.measured, pull.light, pull.cut) == ((), False, False, (), False)
+
+
+def _older(ops: Ops, task: str, number: int, created: datetime) -> None:
+    """A pull request of the task in another repository from before the period: its head `SECOND` was replaced."""
+    repo, head = _second_repo(ops), "c" * 40
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at) VALUES (%s, %s, %s, %s, %s,"
+        " 'title', %s)",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        number,
+        task,
+        created,
+    )
+    _pull(ops, task, repo=repo, number=number, created_at=created, head_sha=head)
+    _change(ops, repo, number, created + timedelta(minutes=5), "head", SECOND, head)
+
+
+@pytest.mark.parametrize(("number", "heads"), [(NUMBER, frozenset({SECOND, "c" * 40})), (NUMBER + 1, frozenset())])
+def test_every_head_of_an_older_pull_request_with_a_number_of_the_period_is_read(
+    ops: Ops, number: int, heads: frozenset[str]
+) -> None:
+    """The head it shares with the one of the period may be an earlier one; of another number none is needed."""
+    since, until = _period(ops)
+    task, _repo = _led(ops, since)
+    _older(ops, task, number, since - timedelta(hours=1))
+    found = figurestore.read_task(ops.hub.pool, figurestore.Period(UUID(ops.desk.wg), since, until), UUID(task))
+    assert [(older.number, older.heads) for older in found.outside] == [(number, heads)]
 
 
 def test_only_a_reader_of_the_workgroup_sees_figures_and_only_of_its_tasks(ops: Ops) -> None:

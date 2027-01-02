@@ -1,5 +1,5 @@
-"""U-HUB-operations (timing, ADR-1191 sections 2 and 6): the repetition of a registration answers within 100 ms each
-at a volume like production's (#2220, #2307).
+"""U-HUB-operations (timing, ADR-1191 sections 2 and 6): the repetition of a registration answers within the maximum
+each at a volume like production's (#2220, #2307).
 
 A repeated registration answers its original decision (`agent_hub.operations.register._replay`); for an accepted
 `subagent.request` it names the child the registration created (`agent_hub.operations.children.child_of`). Without an
@@ -96,7 +96,7 @@ def scene(request: pytest.FixtureRequest, keys: Keys) -> tuple[str, str]:
 
 
 @pytest.mark.timing
-def test_the_repetition_of_a_registration_answers_within_100_ms_at_production_volume(
+def test_the_repetition_of_a_registration_answers_within_the_maximum_at_production_volume(
     keys: Keys, scene: tuple[str, str]
 ) -> None:
     _task, session = scene

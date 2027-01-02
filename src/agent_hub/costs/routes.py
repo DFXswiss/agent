@@ -52,9 +52,9 @@ ALL = "all"
 PRICE_MAX = 1_000_000_000_000
 """The highest monthly price of a tier in micro-USD (1 000 000 USD; the contract and the table's CHECK)."""
 ASSIGNMENTS_MAX = 500
-"""Assignments in one write (the contract): the largest body, every tier and 500 assignments, holds the 100 ms of
-ADR-1191 on the volume data set with room for a full collection of the hub process; 1 000 did not (ADR-1164,
-"Consequences")."""
+"""Assignments in one write (the contract): the largest body, every tier and 500 assignments, held 100 ms, the bound of
+ADR-1191 at that time, on the volume data set with room for a full collection of the hub process; 1 000 did not
+(ADR-1164, "Consequences")."""
 
 
 def _all(value: str | None, pointer: str) -> bool:
@@ -85,7 +85,7 @@ with the default of 4 MB the planner sorted the hour rows by task first (15 of 6
 def _snapshot(connection: read.Connection) -> None:
     """One snapshot for every statement of the transaction, the sums in memory (`WORK_MEM`) and no JIT compilation: the
     planner's estimate of the joined base relations grows far faster than their rows, and compiling then took more than
-    a second, against the bound of 100 ms for every single request (CONTRIBUTING.md, "Every hub call within 100 ms").
+    a second, against the maximum every single request keeps (ADR-1191).
     And no parallel workers: starting two of them and joining their parts took longer than these sums."""
     connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
     connection.execute("SET LOCAL jit = off")

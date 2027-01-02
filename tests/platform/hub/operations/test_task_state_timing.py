@@ -2,21 +2,26 @@
 measured in every single run at a volume, and its statements read no table that grows with the hub's history by a
 sequential scan.
 
-- `jobs.LAGGING_SQL`, the search of the comparison of the job `operations.expire`, once per pass: row
-  `WORK taskstate.lagging`.
+- The search of the comparison of the job `operations.expire` (`jobs._lagging`), once per pass over the tasks that
+  work, wait or are unknown and those with a running operation, in pages of `jobs.PAGE`: each statement of a page
+  (`jobs.ACTIVE_SQL`, then the derivation of its tasks, `taskstate.outdated`), row `WORK taskstate.lagging`.
 - `sessions.signals.DEVICE_TASKS`, the read of the subscriber of `device.presence` and `device.retired`: row
   `WORK taskstate.device_tasks`.
 - The time a batch of ten tasks holds the global audit lock while their states are derived again (`settle_all`, ten
   times `refresh_task` with the task's frame and attention record): row `WORK taskstate.settle_batch`. Every audited
-  writer of the hub waits for that time.
+  writer of the hub waits for that time. The comparison itself sizes its parts by `jobs.HOLD_SECONDS`, up
+  to ten tasks (`test_first_pass_timing.py` measures them).
 
 The rows of the response times alone judge the figures (ADR-3753). The volume: `RUNNING` tasks with a running operation
 of a resting session on one device, `LAGGING` of them stored `idle` against the derivation; `RESTING` further resting
-tasks without one; `HISTORY` ended sessions that were once placed on the same device; `ROWS` ended operations.
+tasks without one, `GONE` of them with a session on one of `RETIRED` retired devices, the sessions of `WOKEN` of them on
+the device and being woken for the end of a step; `HISTORY` ended sessions that were once placed on the same device;
+`ROWS` ended operations; `PINGS` pings that are over; for the last figure `OPEN` open waits of one task
+(`_with_open_waits`).
 
-Both statements start from the running operations (the partial index `operation_task_running`): the search never
-walks the resting tasks of the hub, and the read of a device with a history never walks the sessions the device ever
-had (`session_device`).
+The statements read the running operations by the partial index `operation_task_running`, the read of a device
+also the open wakes (the partial index `session_ping_due`): the search never walks the resting tasks of the hub,
+and the read of a device with a history never walks the sessions the device ever had (`session_device`).
 
 The rows are written by the database's superuser with `session_replication_role = replica`, so no trigger runs for
 them (history, not writes of the hub), as `tests/platform/hub/sessions/test_task_works_timing.py` seeds its rows."""
@@ -26,6 +31,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from functools import partial
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -37,7 +43,7 @@ from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.operations import jobs
 from agent_hub.sessions import signals as session_signals
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import HUB, settle_all
+from agent_hub.sessions.taskstate import HUB, outdated, settle_all
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.measured import measured as figure
@@ -52,15 +58,26 @@ TRIES = 20
 RUNNING = 300
 """Tasks with a running operation of a resting session on the measured device."""
 LAGGING = 60
-"""Those of them stored `idle` although they work: six batches of the comparison."""
+"""Those of them stored `idle` although they work: six batches of ten."""
 RESTING = 20_000
 """Resting tasks without a running operation, which the search must never walk."""
 HISTORY = 50_000
 """Ended sessions once placed on the measured device, which the read of the device must never walk."""
 ROWS = 200_000
 """Ended operations of the task of that history."""
-SEEDED = ("hub.task", "hub.session", "hub.operation", "hub.device")
-SCANNED = ("Seq Scan on operation", "Seq Scan on session", "Seq Scan on task")
+OPEN = 1_000
+"""Waits for a mail of one task, all requested after the operation by which it works: its state is decided from every
+open operation, so the derivation reads them all."""
+WOKEN = 200
+"""Further resting tasks whose session on the measured device is being woken for the end of a step (ADR-4685)."""
+RETIRED = 20
+GONE = 1_000
+"""Retired devices and the open sessions that rested on them, all stored as ended: each pass reads them and derives
+none of their tasks."""
+PINGS = 200_000
+"""Pings of the ended sessions of that history: all delivered but every hundredth, which the hub gave up."""
+SEEDED = ("hub.task", "hub.session", "hub.operation", "hub.device", "hub.session_ping")
+SCANNED = ("Seq Scan on operation", "Seq Scan on session", "Seq Scan on session_ping", "Seq Scan on task")
 """What the plans never hold: a scan of a table that grows with the hub's history."""
 
 
@@ -84,14 +101,36 @@ _TASKS = (
 _MAINS = (
     "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at, active_at)"
     " SELECT md5('main-' || n)::uuid, md5('task-' || n)::uuid, %(org)s, %(wg)s, %(owner)s, %(device)s, 0, 'idle',"
-    " %(now)s, %(now)s FROM generate_series(1, %(running)s) AS n"
+    " %(now)s, %(now)s FROM generate_series(1, %(mains)s) AS n"
+)
+_WAKES = (
+    "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at, attempts, next_at)"
+    " SELECT md5('wake-' || n)::uuid, md5('main-' || n)::uuid, 'operation.finished', NULL,"
+    " md5('step-' || n)::uuid::text, %(now)s, 1, %(now)s + make_interval(secs => n)"
+    " FROM generate_series(%(running)s + 1, %(mains)s) AS n"
+)
+_PINGS = (
+    "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at, attempts, next_at, delivered_at,"
+    " gave_up_at, gave_up_reason)"
+    " SELECT md5('ping-' || n)::uuid, md5('past-' || 1 + n %% %(history)s)::uuid, 'operation.finished', NULL,"
+    " md5('ended-' || n)::uuid::text, %(now)s - make_interval(secs => n), 1,"
+    " CASE WHEN n %% 100 = 0 THEN 'infinity'::timestamptz END, CASE WHEN n %% 100 <> 0 THEN %(now)s::timestamptz END,"
+    " CASE WHEN n %% 100 = 0 THEN %(now)s::timestamptz END, CASE WHEN n %% 100 = 0 THEN 'undelivered' END"
+    " FROM generate_series(1, %(pings)s) AS n"
 )
 _RUNNING = (
     "INSERT INTO hub.operation (id, task_id, session_id, org_id, wg_id, device_id, actor_id, type, state, created_at,"
     " decided_at)"
     " SELECT md5('run-' || n)::uuid, md5('task-' || n)::uuid, md5('main-' || n)::uuid, %(org)s, %(wg)s, %(device)s,"
-    " %(owner)s, 'github.comment', CASE WHEN n %% 2 = 0 THEN 'executing' ELSE 'accepted' END,"
+    " %(owner)s, 'github.comment', 'executing',"
     " %(now)s - make_interval(secs => n), %(now)s - make_interval(secs => n) FROM generate_series(1, %(running)s) AS n"
+)
+_OPEN = (
+    "INSERT INTO hub.operation (id, task_id, session_id, org_id, wg_id, device_id, actor_id, type, state, created_at,"
+    " decided_at)"
+    " SELECT md5('open-' || n)::uuid, s.task_id, s.id, s.org_id, s.wg_id, s.device_id,"
+    " s.owner_id, 'mail.find', 'executing', %(now)s, %(now)s FROM hub.session s, generate_series(1, %(open)s) AS n"
+    " WHERE s.id = md5('main-1')::uuid"
 )
 _HISTORY = (
     "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
@@ -113,6 +152,21 @@ _DEVICE = (
 )
 
 
+_RETIRED = (
+    "INSERT INTO hub.device (id, kind, kem_pub, sig_pub, state, enrolled_at, agent_version, os, arch, capacity,"
+    " updated_at, retired_at, retired_by, retire_reason)"
+    " SELECT md5('gone-device-' || n)::uuid, 'platform', sha256(('gk' || n)::bytea), sha256(('gs' || n)::bytea),"
+    " 'removed', %(now)s, '0.1.0', 'macos', 'arm64', '{}'::jsonb, %(now)s, %(now)s, %(owner)s, 'broken'"
+    " FROM generate_series(0, %(retired)s - 1) AS n"
+)
+_ON_RETIRED = (
+    "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at, active_at,"
+    " meaning) SELECT md5('gone-' || n)::uuid, md5('task-' || %(mains)s + n)::uuid, %(org)s, %(wg)s, %(owner)s,"
+    " md5('gone-device-' || n %% %(retired)s)::uuid, 0, 'idle', %(now)s, %(now)s,"
+    """ '{"kind": "end", "cause": null, "since": null}'::jsonb FROM generate_series(1, %(gone)s) AS n"""
+)
+
+
 def _seed(database: HubDatabase) -> tuple[UUID, UUID]:
     """An organization with the volume of the module docstring; the measured device, which is online, and another
     device without a session."""
@@ -128,9 +182,20 @@ def _seed(database: HubDatabase) -> tuple[UUID, UUID]:
         for name, each in (("k", device), ("o", other)):
             admin.execute(_DEVICE, (each, name.encode(), (name + "s").encode(), FIXED_NOW, FIXED_NOW))
         values = {"org": org, "wg": wg, "owner": owner, "device": device, "now": FIXED_NOW}
-        counts = {"running": RUNNING, "lagging": LAGGING, "tasks": RUNNING + RESTING + 1}
+        counts = {
+            "running": RUNNING,
+            "lagging": LAGGING,
+            "mains": RUNNING + WOKEN,
+            "tasks": RUNNING + RESTING + 1,
+            "retired": RETIRED,
+            "gone": GONE,
+        }
         admin.execute(_TASKS, {**values, **counts})
         admin.execute(_MAINS, {**values, **counts})
+        admin.execute(_RETIRED, {**values, **counts})
+        admin.execute(_ON_RETIRED, {**values, **counts})
+        admin.execute(_WAKES, {**values, **counts})
+        admin.execute(_PINGS, {**values, "history": HISTORY, "pings": PINGS})
         admin.execute(_RUNNING, {**values, **counts})
         # the last task holds the history: its main session, the ended sessions of the device and the ended operations
         past = admin.execute("SELECT md5('task-' || %s)::uuid", (RUNNING + RESTING + 1,)).fetchone()
@@ -156,6 +221,21 @@ def seeded(migrated_db: HubDatabase) -> tuple[UUID, UUID]:
     return found
 
 
+def _with_open_waits(database: HubDatabase) -> UUID:
+    """The first task after `OPEN` waits were added to it: only once every other figure is taken, because their number
+    would change the plans of the statements that start from the running operations of the whole hub."""
+    setup = statement_budget.fixture_setup("open waits")
+    with setup, database.admin(autocommit=False) as admin, admin.transaction():
+        admin.execute("SET LOCAL session_replication_role = replica")
+        admin.execute(_OPEN, {"open": OPEN, "now": FIXED_NOW})
+    quiet(database, "hub.operation")
+    with database.admin() as admin:
+        found = admin.execute("SELECT md5('task-1')::uuid").fetchone()
+    assert found is not None
+    task: UUID = found[0]
+    return task
+
+
 def _slowest(call: Callable[[], object]) -> float:
     """The slowest of `TRIES` calls, each measured on its own (ADR-1191 section 2: every single call, no percentile)."""
     slowest = 0.0
@@ -166,12 +246,25 @@ def _slowest(call: Callable[[], object]) -> float:
     return slowest
 
 
-def _lagging(connection: psycopg.Connection[Any], *, prepare: bool = False) -> list[UUID]:
-    return [row[0] for row in connection.execute(jobs.LAGGING_SQL, (jobs.BATCH,), prepare=prepare).fetchall()]
+FIRST_PAGE = {"after": None, "page": jobs.PAGE}
+
+
+def _page(connection: psycopg.Connection[Any]) -> list[UUID]:
+    """The first page of the tasks the comparison derives, read as the job reads it (without JIT compilation)."""
+    return jobs._active(connection, None)
+
+
+def _outdated(connection: psycopg.Connection[Any], page: list[UUID]) -> list[UUID]:
+    return list(outdated(connection, page, FIXED_NOW))
+
+
+def _lagging(pool: Pool) -> list[UUID]:
+    """What the whole search of a pass finds."""
+    return list(jobs._lagging(SimpleNamespace(pool=pool), FIXED_NOW))
 
 
 def _device_tasks(connection: psycopg.Connection[Any], device: UUID, *, prepare: bool = False) -> list[UUID]:
-    found = connection.execute(session_signals.DEVICE_TASKS, (device,), prepare=prepare).fetchall()
+    found = connection.execute(session_signals.DEVICE_TASKS, {"device": device}, prepare=prepare).fetchall()
     return [row[0] for row in found]
 
 
@@ -195,7 +288,7 @@ def _hold(pool: Pool, batch: list[UUID]) -> float:
 
 @pytest.mark.timing
 def test_the_statements_that_follow_a_device_and_a_batch_under_the_audit_lock_at_volume(
-    hub_pool: Pool, seeded: tuple[UUID, UUID]
+    hub_pool: Pool, migrated_db: HubDatabase, seeded: tuple[UUID, UUID]
 ) -> None:
     device, other = seeded
     lagging: dict[str, float] = {}
@@ -205,49 +298,56 @@ def test_the_statements_that_follow_a_device_and_a_batch_under_the_audit_lock_at
     with hub_pool.connection() as connection:
         connection.autocommit = True
         plans = {
-            "LAGGING_SQL": _plan(connection, jobs.LAGGING_SQL, (jobs.BATCH,)),
-            "DEVICE_TASKS": _plan(connection, session_signals.DEVICE_TASKS, (device,)),
-            "DEVICE_TASKS (no session)": _plan(connection, session_signals.DEVICE_TASKS, (other,)),
+            "ACTIVE_SQL": _plan(connection, jobs.ACTIVE_SQL, FIRST_PAGE),
+            "DEVICE_TASKS": _plan(connection, session_signals.DEVICE_TASKS, {"device": device}),
+            "DEVICE_TASKS (no session)": _plan(connection, session_signals.DEVICE_TASKS, {"device": other}),
         }
         for name, plan in plans.items():
             assert not [scan for scan in SCANNED if scan in plan], plan
             assert "operation_task_running" in plan, plan  # it starts from the running operations
+            # and the read of a device from the open wakes, never from the pings of the hub's history
+            assert name == "ACTIVE_SQL" or "session_ping_due" in plan, plan
+            # the waits and the skipped meanings of resting tasks by their own index, never from every live session
+            assert name != "ACTIVE_SQL" or "session_unsettled" in plan, plan
+            # the sessions of the retired devices by the open ones of each device
+            assert name != "ACTIVE_SQL" or "session_device_open" in plan, plan
             # never from the sessions the device ever had; a device without a session has none to walk, and there the
             # planner may read the empty range of `session_device` first
-            assert name.endswith("(no session)") or "session_device" not in plan, plan
+            assert name.endswith("(no session)") or "session_device " not in plan, plan
         # what the statements find
-        found = _lagging(connection)
-        assert len(found) == jobs.BATCH
+        found = _lagging(hub_pool)
+        assert len(found) == LAGGING
         assert found == sorted(found)
-        assert len(_device_tasks(connection, device)) == RUNNING
+        page = _page(connection)
+        assert len(page) == jobs.PAGE
+        assert len(_device_tasks(connection, device)) == RUNNING + WOKEN
         assert _device_tasks(connection, other) == []
-        lagging["a full batch lags"] = _slowest(partial(_lagging, connection))
+        ((gone,),) = connection.execute("SELECT md5('gone-device-0')::uuid").fetchall()
+        assert _device_tasks(connection, gone) == []  # its sessions are stored as ended
+        lagging["a page"] = _slowest(partial(_page, connection))
+        lagging["the derivation of a page"] = _slowest(partial(_outdated, connection, page))
         of_device["the device"] = _slowest(partial(_device_tasks, connection, device))
         of_device["a device without a session"] = _slowest(partial(_device_tasks, connection, other))
+        of_device["a retired device"] = _slowest(partial(_device_tasks, connection, gone))
         connection.execute("SET plan_cache_mode = force_generic_plan")
         try:
-            lagging["a full batch lags, generic"] = _slowest(partial(_lagging, connection, prepare=True))
+            # the calls before prepared the statement, so the setting holds for it
+            lagging["a page, generic"] = _slowest(partial(_page, connection))
+            lagging["the derivation of a page, generic"] = _slowest(partial(_outdated, connection, page))
             of_device["the device, generic"] = _slowest(partial(_device_tasks, connection, device, prepare=True))
         finally:
             connection.execute("RESET plan_cache_mode")
-        # the batches of the comparison, each under the audit lock, until nothing lags any more
+        # batches of ten, each under the audit lock, until nothing lags any more
         stored = "SELECT count(*) FROM hub.task WHERE state = 'working'"
         assert connection.execute(stored).fetchall() == [(RUNNING - LAGGING,)]
-        for _ in range(LAGGING // jobs.BATCH):
-            batch = _lagging(connection)
-            assert len(batch) == jobs.BATCH
-            holds.append(_hold(hub_pool, batch))
-        assert _lagging(connection) == []
+        for start in range(0, LAGGING, jobs.BATCH):
+            holds.append(_hold(hub_pool, found[start : start + jobs.BATCH]))
+        assert _lagging(hub_pool) == []
         assert connection.execute(stored).fetchall() == [(RUNNING,)]
-        # the pass that finds nothing evaluates the derivation of every task with a running operation: its worst case
-        plan = _plan(connection, jobs.LAGGING_SQL, (jobs.BATCH,))
-        assert not [scan for scan in SCANNED if scan in plan], plan
-        lagging["nothing lags"] = _slowest(partial(_lagging, connection))
-        connection.execute("SET plan_cache_mode = force_generic_plan")
-        try:
-            lagging["nothing lags, generic"] = _slowest(partial(_lagging, connection, prepare=True))
-        finally:
-            connection.execute("RESET plan_cache_mode")
+        lagging["the derivation of a page, nothing lags"] = _slowest(partial(_outdated, connection, page))
+        busiest = _with_open_waits(migrated_db)
+        assert _outdated(connection, [busiest]) == [busiest]  # its waits are not stored yet
+        lagging["the derivation of a task with 1,000 open waits"] = _slowest(partial(_outdated, connection, [busiest]))
     # the rows `WORK taskstate.…` take the slowest figure each; no test judges them
     for name, seconds in lagging.items():
         figure(LAGGING_WORK, seconds, name)

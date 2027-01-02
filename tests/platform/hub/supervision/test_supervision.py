@@ -712,6 +712,15 @@ def _coordinator(ops: Ops, scene: Scene) -> None:
     assert response.status_code == 200, response.text
 
 
+def _coordinator_of_another_task(ops: Ops, scene: Scene) -> None:
+    """The hub drives both pull requests for another task, which their titles name: its session gets the jobs."""
+    other, _session = ops.session()
+    for name, number in ((APP, 2184), (BACKEND, 7026)):
+        _link(ops, scene.repos[name], number, other, role=None, at=_now(ops))
+    response = ops.scene.writer.browser.put(f"/v1/tasks/{other}/modes/coordinator", json={})
+    assert response.status_code == 200, response.text
+
+
 def _running(ops: Ops, scene: Scene) -> None:
     ops.desk.transition(scene.session, "working")
     ops.decide(scene.session, "github.get_checks")  # an operation of the task still runs after the turn
@@ -758,6 +767,7 @@ NEGATIVE = {
     "reviews_done": _reviewed,
     "conflict_told_elsewhere": _conflict,
     "coordinator_mode": _coordinator,
+    "coordinator_mode_of_another_task": _coordinator_of_another_task,
     "operation_runs": _running,
     **UNREAD,
 }
@@ -998,9 +1008,9 @@ def test_a_turn_ended_for_credit_is_no_normal_turn_end(ops: Ops) -> None:
 def test_a_turn_the_model_provider_refused_is_a_turn_end_the_supervision_wakes_after(ops: Ops) -> None:
     """ADR-4581: the runner now names the class of a refused turn as the reason of its `idle`. Before, such a turn
     ended without a reason and the supervision woke the task; it still does, under the record
-    `blocked/model_refused`."""
+    `needs_decision/model_refused`."""
     scene = _incident(ops, end_reason="model_billing_error")
-    assert _record(ops, scene.task) == ("blocked", "model_refused")
+    assert _record(ops, scene.task) == ("needs_decision", "model_refused")
     assert _sweep(ops) == 0  # within the grace after the turn end: nothing yet
     _woken(ops, scene)
     assert _rows(ops, scene.task) == [("woken", None, scene.session, 2)]

@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| GET | `/orchestrator` | anon | plain | open, section 5 |
+| GET | `/orchestrator` | anon | plain | not measured |

@@ -10,6 +10,9 @@ every few seconds. Every task stood still meanwhile - also a transaction that he
 in its transaction for 3.4 s while holding it; on the device 27 s), so every outbox writer of the daemon waited behind
 it.
 
+The trees a `github.checkout` or `github.commit` records (`pack_tree`, `commit_tree`) are encoded here for the same
+reason.
+
 They run in worker processes now (`spawn`: a fresh interpreter, no copy of the daemon's threads or connections). The
 pool has `WORKERS` processes, is started at its first use and anew after a worker died (`BrokenProcessPool`: that
 walk fails and its caller retries it as any failed checkpoint or restore). The worker gets paths, limits and plain
@@ -26,7 +29,7 @@ import asyncio
 import functools
 import json
 import multiprocessing
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
@@ -34,6 +37,7 @@ from typing import Any
 
 from agent_runner import sealfile
 from agent_runner.contexts import archive, gitpart, gittree
+from agent_runner.crypto.encoding import b64u_encode
 
 WORKERS = 2
 
@@ -86,12 +90,17 @@ def export_body_of(
     dirs_max: int,
     files_max: int,
     exclude: Mapping[str, Any] | None = None,
+    executable: Mapping[str, bytes] | None = None,
+    bits: bool = False,
 ) -> bytes | None:
     """The JSON body of the guest's export request with the `trees` (`(dir, stored tree, object format)` each, decoded
     here) and, for a guest with `CHECKPOINT-EXCLUDE`, the hub's rule `exclude` (ADR-072 addendum 2026-12-12) - built
     once, here, and sent as these bytes; None when the trees are above the request's limits (`dirs_max` directories,
-    `files_max` paths in all). Runs in the worker process: decoding and encoding up to 100 000 paths holds the
-    interpreter lock for tens of milliseconds (module docstring)."""
+    `files_max` paths in all). `executable` (a guest with `CONTEXT-TREE-MODES`): per directory whose modes are known its
+    executable files in their stored form (`gittree.encode_executable`). With `bits` (a guest with `CONTEXT-MODE-BITS`)
+    they go as one bit per path of the tree (`gittree.mode_bits`) and not by name, which repeats each path. Runs in the
+    worker process: decoding and encoding up to 100 000 paths holds the interpreter lock for tens of milliseconds
+    (module docstring)."""
     if len(trees) > dirs_max:
         return None
     found: list[dict[str, Any]] = []
@@ -101,7 +110,14 @@ def export_body_of(
         paths += len(files)
         if paths > files_max:
             return None
-        found.append({"dir": directory, "files": files, "format": object_format})
+        tree: dict[str, Any] = {"dir": directory, "files": files, "format": object_format}
+        if executable is not None and directory in executable:
+            named = gittree.decode(executable[directory])
+            if bits:
+                tree["executable_bits"] = b64u_encode(gittree.mode_bits(files, named))
+            else:
+                tree["executable"] = list(named)
+        found.append(tree)
     body: dict[str, Any] = {
         "workspace_max_bytes": workspace_max_bytes,
         "transcript_max_bytes": transcript_max_bytes,
@@ -110,6 +126,24 @@ def export_body_of(
     if exclude is not None:
         body["exclude"] = dict(exclude)
     return json.dumps(body, separators=(",", ":")).encode("utf-8")
+
+
+def pack_tree_of(files: Mapping[str, str], executable: Iterable[str] | None) -> gittree.Packed:
+    """A tree and its executable paths in their stored form (runs in the worker process)."""
+    return gittree.encode(files), gittree.encode_executable(executable)
+
+
+def commit_tree_of(
+    files: bytes | Mapping[str, str],
+    executable: bytes | Iterable[str] | None,
+    entries: Sequence[Mapping[str, Any]],
+    *,
+    modes: bool,
+) -> gittree.Packed:
+    """`gittree.applied` on a tree given in its stored form or as GitHub lists it (runs in the worker process)."""
+    tree = gittree.decode(files) if isinstance(files, bytes) else files
+    named = gittree.decode(executable) if isinstance(executable, bytes) else executable
+    return pack_tree_of(*gittree.applied(tree, named, entries, modes=modes))
 
 
 def unreferenced_file(
@@ -158,6 +192,38 @@ async def _run[T](work: Callable[..., T], *args: Any, **keywords: Any) -> T:
         raise
 
 
+async def _run_again[T](work: Callable[..., T], *args: Any, **keywords: Any) -> T:
+    """`_run` with a second try in a new pool: the checkout or commit this records already happened, so nobody makes
+    it again for a worker that died."""
+    try:
+        return await _run(work, *args, **keywords)
+    except BrokenProcessPool:
+        return await _run(work, *args, **keywords)
+
+
+async def pack_tree(files: Mapping[str, str], executable: Iterable[str] | None) -> gittree.Packed:
+    """`pack_tree_of` in a worker process."""
+    return await _run_again(pack_tree_of, dict(files), None if executable is None else frozenset(executable))
+
+
+ENTRY_KEYS = ("path", "sha", "type", "mode")
+"""What `gittree.applied` reads of a commit's entry; the rest stays here."""
+
+
+async def commit_tree(
+    files: bytes | Mapping[str, str],
+    executable: bytes | Iterable[str] | None,
+    entries: Iterable[Mapping[str, Any]],
+    *,
+    modes: bool,
+) -> gittree.Packed:
+    """`commit_tree_of` in a worker process."""
+    made = [{key: entry[key] for key in ENTRY_KEYS if key in entry} for entry in entries]
+    tree = files if isinstance(files, bytes) else dict(files)
+    named = executable if executable is None or isinstance(executable, bytes) else frozenset(executable)
+    return await _run_again(commit_tree_of, tree, named, made, modes=modes)
+
+
 async def inspect(path: Path, limits: Any, *, seal: sealfile.Seal | None = None) -> archive.Context:
     """The checked context of the archive at `path` (module docstring); `seal` the seal of its directory."""
     return await _run(check_file, path, limits, seal)
@@ -192,13 +258,17 @@ async def export_body(
     dirs_max: int,
     files_max: int,
     exclude: Mapping[str, Any] | None = None,
+    executable: Mapping[str, bytes] | None = None,
+    bits: bool = False,
 ) -> bytes | None:
-    """`export_body_of` in a worker process: the export request's body as bytes (with the hub's rule `exclude` when
-    given), None above the request's limits."""
+    """`export_body_of` in a worker process: the export request's body as bytes (with the hub's rule `exclude` and the
+    `executable` files of the trees when given, as `bits` or by name), None above the request's limits."""
     rule = None if exclude is None else dict(exclude)
+    modes = None if executable is None else dict(executable)
     return await _run(
         export_body_of, list(trees), workspace_max_bytes=workspace_max_bytes,
         transcript_max_bytes=transcript_max_bytes, dirs_max=dirs_max, files_max=files_max, exclude=rule,
+        executable=modes, bits=bits,
     )  # fmt: skip
 
 

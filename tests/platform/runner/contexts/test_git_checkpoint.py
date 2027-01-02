@@ -9,11 +9,13 @@ from __future__ import annotations
 import io
 import json
 import zlib
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from agent_guest import contexts as guest_contexts
 from agent_runner.contexts import checkpoint, gitpart, gittree, store
 from agent_runner.contexts.checkpoint import Checkpointer, current_key
 from agent_runner.contexts.gittree import Base
@@ -35,6 +37,7 @@ REPO_DIR = "repos/example-org/example-repo"
 FIRST, SECOND = "1" * 40, "2" * 40
 COMMITTED = {f"src/module_{n}.py": f"def f{n}():\n    return {n}\n".encode() * 40 for n in range(30)}
 COMMITTED["README.md"] = b"# example\n" * 100
+MODE_CHANGES = (guest_features.TREE_MODES, guest_features.MODE_BITS)
 API_2 = {"api": 2, "max_object_bytes": 1 << 30, "log_max_object_bytes": 1 << 30}
 
 
@@ -198,6 +201,96 @@ def test_a_guest_without_workspace_gets_the_trees_and_its_count_is_kept(rig: Rig
     run(rig, body)
 
 
+async def workspace_state(ck: Any, sid: str) -> str | None:
+    """What the newest checkpoint or refusal answered for the session's rest (None: nothing, reported `unknown`)."""
+    async with ck.pk.env.pool.connection() as conn:
+        cur = await conn.execute("SELECT workspace_state FROM runner.context_session WHERE session_id = %s", (sid,))
+        row = await cur.fetchone()
+    return None if row is None else row[0]
+
+
+@pytest.mark.parametrize("path", ["checkpoint", "refused"])
+@pytest.mark.parametrize(
+    ("guest_compares", "modes_known", "unsaved", "answer"),
+    [(True, True, 0, "git"), (True, False, 0, None), (False, True, 0, None), (False, False, 1, "git_unsaved")],
+)
+def test_git_answers_for_the_rest_only_when_the_file_modes_were_compared(
+    rig: Rig, *, path: str, guest_compares: bool, modes_known: bool, unsaved: int, answer: str | None
+) -> None:
+    """ADR-4681 section 8: equal contents say nothing of a changed execute bit. A clean workspace answers for the rest
+    only when the guest compares modes and the runner knows those of the commit - in the checkpoint and in a refusal
+    for the conversation alike -, a workspace with unsaved files always. The checkpoint's own state stays as it was."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        changes = [guest_features.NO_WORKSPACE.name]
+        if guest_compares:
+            changes.append(guest_features.TREE_MODES.name)
+        await guest_changes(ck, *changes)
+        found = {"changed": unsaved, "deleted": 0, "outside": 0, "unread": 0, "paths": ["a"] * unsaved}
+        head_json = json.dumps(context_json(workspace="none", workspace_files=31, unsaved=found)).encode()
+        ck.guest.archives[sid] = tar_bytes([("context.json", head_json), *_transcript()])
+        checked_out = replace(base(), executable=frozenset({"README.md"}) if modes_known else None)
+        async with ck.pk.env.pool.connection() as conn:
+            await gittree.record_checkout(conn, sid, checked_out)
+        if path == "refused":
+            cause = "workspace_unsaved" if unsaved else "workspace_clean"
+            ck.guest.fail["export_context"] = GuestRefused("context_export", 409, "state_conflict", cause=cause)
+            assert await Checkpointer(ck.contexts).take(await due_now(ck, sid)) == "dropped"
+            assert await checkpoint_state(ck, sid) == "nothing"
+        else:
+            await checkpoint_object(ck, sid)
+            tree = {"dir": REPO_DIR, "files": dict(base().files), "format": "sha1"}
+            if guest_compares and modes_known:
+                tree["executable"] = ["README.md"]
+            assert ck.guest.trees[sid] == [tree]  # an older guest would refuse the field
+            assert await checkpoint_state(ck, sid) == ("git_unsaved" if unsaved else "git")
+            assert await workspace_state(ck, sid) == answer
+            assert await Checkpointer(ck.contexts).take(await due_now(ck, sid)) == "identical"
+        assert await workspace_state(ck, sid) == answer
+
+    run(rig, body)
+
+
+def test_a_commit_carries_the_execute_bits_of_its_parent_only_where_the_directory_holds_them(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        sha = gitobj.blob_sha(b"x\n")
+        made: list[dict[str, Any]] = [
+            {"path": "README.md", "mode": "100644", "type": "blob", "sha": sha},
+            {"path": "src/module_0.py", "mode": "100644", "type": "blob", "sha": None},
+            {"path": "new.sh", "mode": "100755", "type": "blob", "sha": sha},
+        ]
+        known = frozenset({"README.md", "src/module_0.py", "src/module_1.py"})
+        where: dict[str, Any] = {"directory": REPO_DIR, "repo": "example-org/example-repo", "branch": "feature"}
+
+        async def executable(parent: str = FIRST, **given: Any) -> frozenset[str] | None:
+            async with ck.pk.env.pool.connection() as conn:
+                assert await gittree.record_commit(
+                    conn, sid, **where, parent=parent, commit=SECOND, entries=made, **given
+                )
+            async with ck.pk.env.pool.connection() as conn:
+                [tip] = await gittree.tips(conn, sid)
+                [packed] = await gittree.tips(conn, sid, decoded=False)
+            assert tip.head is not None
+            assert tip.executable == packed.executable
+            return tip.head.executable
+
+        async with ck.pk.env.pool.connection() as conn:
+            await gittree.record_checkout(conn, sid, replace(base(), executable=known))
+        assert await executable(modes=True) == frozenset({"src/module_1.py", "new.sh"})
+        assert await executable(modes=False) is None  # the workspace holds other modes than git
+        listed = {"parent_files": dict(base().files), "parent_executable": frozenset({"src/module_2.py"})}
+        assert await executable("9" * 40, modes=True, **listed) == frozenset({"src/module_2.py", "new.sh"})
+        async with ck.pk.env.pool.connection() as conn:
+            await gittree.record_checkout(conn, sid, base())  # a row of before the column
+        assert await executable(modes=True) is None
+
+    run(rig, body)
+
+
 @pytest.mark.parametrize("limit", ["TREE_DIRS_MAX", "TREE_FILES_MAX"])
 def test_trees_over_the_guest_limits_leave_the_count_out_never_the_checkpoint(
     rig: Rig, monkeypatch: pytest.MonkeyPatch, limit: str
@@ -259,6 +352,103 @@ def test_trees_with_long_paths_over_the_request_size_are_not_sent(rig: Rig, monk
     run(rig, body)
 
 
+def long_tree() -> dict[str, str]:
+    """30 000 files with paths of 900 bytes: about 28 MB as a tree."""
+    return {f"{('d' * 180 + '/') * 4}{n:05}".ljust(900, "f"): f"{n:040x}" for n in range(30_000)}
+
+
+def test_modes_that_an_older_guest_cannot_take_hold_the_switch_of_its_vm(rig: Rig) -> None:
+    """A guest that knows the executable files only by name, and too many of them for one request. Red before: the
+    contents were counted without the modes, so a changed execute bit counted as held by git, and a switch to a new
+    golden deleted the only copy."""
+    large = long_tree()
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        await guest_changes(ck, guest_features.NO_WORKSPACE.name, guest_features.TREE_MODES.name)
+        head = context_json(workspace="omitted_too_large", workspace_files=0, workspace_bytes=0)
+        ck.guest.archives[sid] = tar_bytes([("context.json", json.dumps(head).encode()), *_transcript()])
+        async with ck.pk.env.pool.connection() as conn:
+            await gittree.record_checkout(conn, sid, replace(base(), files=large, executable=frozenset(large)))
+        await checkpoint_object(ck, sid)
+        assert ck.guest.trees[sid] is None
+        assert any(f"checkpoint_uncounted session_id={sid} repos=1 reason=size" in line for line in ck.lines)
+        state = await checkpoint_state(ck, sid)
+        worked = {"turns": 1, "known": True, "due": False, "here": True, "archive_sha256": "a" * 64, "cached": True}
+        worked["orchestrator"] = False
+        assert state == "git_unsaved"
+        assert store._hold({**worked, "checkpoint_state": state}) == "workspace_incomplete"
+        assert await workspace_state(ck, sid) == "git_unsaved"
+
+    run(rig, body)
+
+
+def test_the_names_go_where_only_the_bits_are_too_much(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A tree without an executable file takes no name, but one bit per path all the same. Red before: when only these
+    bits passed the limit the modes were left out, and the clean rest stayed unknown."""
+    files = {f"src/module_{n}.py": f"{n:040x}" for n in range(6_000)}
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        await guest_changes(ck, *(c.name for c in (guest_features.NO_WORKSPACE, *MODE_CHANGES)))
+        found = {"changed": 0, "deleted": 0, "outside": 0, "unread": 0, "paths": []}
+        head = context_json(workspace="none", workspace_files=len(files), unsaved=found)
+        ck.guest.archives[sid] = tar_bytes([("context.json", json.dumps(head).encode()), *_transcript()])
+        async with ck.pk.env.pool.connection() as conn:
+            await gittree.record_checkout(conn, sid, replace(base(), files=files, executable=frozenset()))
+        await checkpoint_object(ck, sid)
+        by_bits = ck.guest.bodies[sid]
+        assert by_bits is not None
+        assert "executable_bits" in (ck.guest.trees[sid] or [{}])[0]
+        monkeypatch.setattr(checkpoint, "TREE_REQUEST_BYTES", len(by_bits) - 1)
+        assert await Checkpointer(ck.contexts).take(await due_now(ck, sid)) == "identical"
+        [tree] = ck.guest.trees[sid] or []
+        assert tree["executable"] == []
+        assert "executable_bits" not in tree
+        assert await checkpoint_state(ck, sid) == "git"
+        assert await workspace_state(ck, sid) == "git"
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize(("chmod", "answer"), [(False, "git"), (True, "git_unsaved")])
+def test_the_modes_of_many_long_executable_paths_fit_into_the_request(rig: Rig, *, chmod: bool, answer: str) -> None:
+    """Review 2 of #5176: 30 000 executable files with paths of 900 bytes take about 28 MB as a tree, and their paths
+    once more took the request over `TREE_REQUEST_BYTES`, so a clean checkout was never counted. One bit per path
+    fits: the guest finds the clean tree clean and a changed execute bit."""
+    large = long_tree()
+    by_name = len(json.dumps(list(large), separators=(",", ":")))
+    touched = next(iter(large)) if chmod else None
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        await guest_changes(ck, *(c.name for c in (guest_features.NO_WORKSPACE, *MODE_CHANGES)))
+        found = {"changed": int(chmod), "deleted": 0, "outside": 0, "unread": 0, "paths": ["a"] * chmod}
+        head_json = json.dumps(context_json(workspace="none", workspace_files=len(large), unsaved=found)).encode()
+        ck.guest.archives[sid] = tar_bytes([("context.json", head_json), *_transcript()])
+        async with ck.pk.env.pool.connection() as conn:
+            await gittree.record_checkout(conn, sid, replace(base(), files=large, executable=frozenset(large)))
+        await checkpoint_object(ck, sid)
+        sent = ck.guest.bodies[sid]
+        assert sent is not None
+        assert len(sent) <= checkpoint.TREE_REQUEST_BYTES < len(sent) + by_name
+        [tree] = ck.guest.trees[sid] or []
+        assert "executable" not in tree
+        assert "executable_bits" in tree
+        # the guest's own count of that request over the workspace
+        count = guest_contexts.Unsaved(guest_contexts.trees_of([tree]))
+        for path, blob in large.items():
+            count.file(f"{REPO_DIR}/{path}", blob, executable=path != touched)
+        assert (count.result()["changed"], count.result()["deleted"]) == (int(chmod), 0)
+        assert await checkpoint_state(ck, sid) == answer
+        assert await workspace_state(ck, sid) == answer
+
+    run(rig, body)
+
+
 def test_a_guest_that_refuses_the_trees_as_too_large_never_makes_the_session_impossible(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -316,6 +506,7 @@ def test_a_dropped_request_then_an_identical_export_releases_the_hold(rig: Rig) 
         await checkpoint_object(ck, sid)
         assert await checkpoint_state(ck, sid) == "git"
         worked = {"turns": 1, "known": True, "due": False, "here": False, "archive_sha256": "a" * 64, "cached": True}
+        worked["orchestrator"] = False
         assert store._hold({**worked, "checkpoint_state": "dropped"}) == "checkpoint_missing"  # the hold found
         assert store._hold({**worked, "checkpoint_state": "git"}) is None
         async with ck.pk.env.pool.connection() as conn:

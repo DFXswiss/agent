@@ -36,7 +36,7 @@ of origin `order` (`CreateTaskWithTodos`, `agent_hub.tasks.service.create_task`)
 without it, so the field is refused as every unknown field.
 It takes `release_request`: the task is the canary of that release request (ADR-1821 section 13,
 `agent_hub.release.canary`). It takes `release_review`: the task is this review of a release pull request, started by a
-person's click and never by an agent (`agent_hub.release.review_page`).
+person or their agent with full access and never by a session's agent (`agent_hub.release.review_page`).
 """
 
 from __future__ import annotations
@@ -60,6 +60,7 @@ from agent_hub.agents.identity import actor
 from agent_hub.agents.store import acting_user
 from agent_hub.attention.derive import OVERVIEW, SITUATIONS, WORK_STATES
 from agent_hub.attention.read import readable_workgroups
+from agent_hub.audit import turns
 from agent_hub.auth.fields import ModelId
 from agent_hub.consumption import figures
 from agent_hub.contexts import linkstates
@@ -80,7 +81,7 @@ from agent_hub.orgs import rights
 from agent_hub.orgs.logs import member_orgs
 from agent_hub.placement.service import AUTOMATIC, Requested
 from agent_hub.pulls.covered import created as created_pulls
-from agent_hub.records import lists
+from agent_hub.records import lists, outside_hold
 from agent_hub.release import review_page
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
@@ -237,9 +238,10 @@ class PromptRequest(BaseModel):
 
 
 class CloseRequest(BaseModel):
-    """Body of `POST /v1/tasks/{task}/close` (empty)."""
+    """Body of `POST /v1/tasks/{task}/close` (`unprompted`: `agent_hub.tasks.service` module docstring)."""
 
     model_config = ConfigDict(extra="forbid")
+    unprompted: StrictBool = False
 
 
 class WithdrawRequest(BaseModel):
@@ -1086,7 +1088,8 @@ async def post_prompt(context: Context, principal: CurrentPrincipal, task: str, 
 @router.post("/v1/tasks/{task}/close", auth="browser", right="task:write")
 async def close_task(context: Context, principal: CurrentPrincipal, task: str, body: CloseRequest) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_run, context, service.close, user, path_id(task))
+    close = functools.partial(service.close, unprompted=body.unprompted)
+    return await asyncio.to_thread(_run, context, close, user, path_id(task))
 
 
 def _outcomes(context: HubContext, device: UUID, items: list[completion.Item]) -> dict[str, Any]:
@@ -1111,8 +1114,13 @@ def _outcomes(context: HubContext, device: UUID, items: list[completion.Item]) -
         )
     if reported:
         created_pulls.wake()  # where the hub cannot read the repository, the outcome ends the kept pull request
+        outside_hold.wake()  # the `off` of a merged link holds nothing any more
     linkstates.store_report(context.pool, reported, now=now, online=context.config.device_online_seconds)
     effects.flush()
+    for wg_id, outcomes in reported.items():
+        for (epoch, tag), ended in outcomes.items():
+            if ended:
+                completion.link_ended(wg_id, epoch, tag)
     return body
 
 
@@ -1131,7 +1139,8 @@ async def post_pr_outcomes(context: Context, principal: ActiveDevice, body: Outc
         )
         for index, item in enumerate(body.items)
     ]
-    return await asyncio.to_thread(_outcomes, context, device_id(principal), items)
+    device = device_id(principal)
+    return await turns.WRITERS.run(lambda: _outcomes(context, device, items))  # it takes the audit lock
 
 
 @router.get("/v1/tasks/{task}/queue", auth="browser", right="task:read", read_resource="task.queue")

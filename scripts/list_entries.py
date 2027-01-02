@@ -20,22 +20,29 @@ the same row. The list as it stands is the CSV file with every entry on top (`me
   there with its old time, and no run would ever replace the line (ADR-3245 point 3).
 
 A line has the mark of its file first and the name last. git takes a removed file and an added one for a renamed file
-when half of it is the same, compared in pieces of 64 bytes, and two branches that renamed one file differently do
-conflict. With the mark in front the first piece always differs, also of a line that comes again with the same values,
-so a removed file whose lines are all under `PIECES` bytes never reaches the half, whatever is added.
+when half of the larger one is in the other, and a branch that removed a file conflicts with one where git took it for
+a renamed one. git compares in pieces, each a line or `PIECE` bytes of one, and only by a hash of each piece with
+107,927 values: two pieces that differ count as equal about once in 108,000 pairs. An entry of one short line is one
+piece, so that chance alone made a removed entry and any new one a renamed file, and the folders held such pairs. So
+the first line of a new entry has random characters behind its mark, as many pieces of them as it takes (`salted`)
+until the entry is apart from every other file (`apart`): what another entry can repeat, which is every piece without
+the mark, and its two largest pieces with the mark are less than half of it. git then takes it for another file only
+when three of its pieces meet the hash of that file's pieces at once, and for an entry of one line from before this,
+which is smaller than half of it, never. A reader passes over these characters as over the mark.
 
 A line that sets a time may say in its first field, after the mark, why its row is ignored: the ID of the task that
-repairs it, or the statement or call that took over `BOUND_MS`, as `106.2 ms: <statement>` (ADR-3374, `repairs`).
+repairs it, or the statement or call that took over `FORMER_BOUND_MS`, as `106.2 ms: <statement>` (ADR-3374, `repairs`).
 Whoever reads the rows alone passes over that field, so an older reader takes such a line like any other. A later line
 with the same time says it again until that time has come (`write`). A time set for an overrun counts for the run
 it was given for alone: once a newer run is there, whichever branch or file it came from, the row counts again. A later
 line that names a task for the same run and time lifts that, but only for a time at most `TASK_AHEAD` after its entry.
 
-`write` also removes files no row needs any more (`Merged.used`), at most `TIDIED` per call and none with a longer
-line, unless each of its lines names a task and its times have come: no new line does for such a time, so none is half
-the same. The statement of an overrun may come again with a later time, so such a longer line stays. Both branches may
-remove the same one. What a file is superseded by stands in the tree it is removed from, and newer entries only
-supersede more, so no order of merges loses the newest one.
+`write` also removes files no row needs any more (`Merged.used`), at most `TIDIED` per call and none with a line that
+is longer without its random characters, unless each of its lines names a task and its times have come. Before these
+characters a new line could repeat more than half of such a longer one, such as the statement of an overrun with a
+later time; it stays as before, and a task that follows an overrun still finds it. Both branches may remove the same
+one. What a file is superseded by stands in the tree it is removed from, and newer entries only supersede more, so no
+order of merges loses the newest one.
 
 A reader holds no lock (`held`): it sees each entry whole or not at all, and each row as it was before a call or as
 it is after it.
@@ -73,11 +80,21 @@ TASK = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a
 TASK_AHEAD = timedelta(days=3)
 """How far after its entry a time may lie that a task takes over from an overrun; `IGNORE_DAYS` of
 `scripts/last_test_results.py`."""
-BOUND_MS = 100
+DEFAULT_MAX_MS = 500.0
+"""The maximum response time in ms of everything that has none of its own: an endpoint, a page, a statement, a piece of
+measured work (owner's rule of 2026-12-30). The one place of this number: the hub, the scripts, the checks, the web
+volume gate and the tests read it from here."""
+FORMER_BOUND_MS = 100
+"""The bound until 2026-12-30: a line says an overrun by it, because lines of that time stay as they were written."""
 OVERRUN = re.compile(r"(\d{1,9}(?:\.\d{1,3})?) ms: [^\s\x00-\x1f\x7f][^\x00-\x1f\x7f]{0,299}", re.ASCII)
 """A measured value and its statement or call, as a line names an overrun (`overrun`)."""
-PIECES = 128
-"""Two pieces of 64 bytes, which is how git compares files (module docstring)."""
+PIECE = 64
+"""The bytes of a piece git compares two files by; a line ends one earlier (module docstring)."""
+PIECES = 2 * PIECE
+"""From this length on a line from before the random characters can be half the same as a new one."""
+MARK = 8
+"""The characters of a mark, and how many random ones a piece needs to be one of its entry alone."""
+HEX = frozenset(b"0123456789abcdef")
 TIDIED = 10
 READS = 100
 """How often a reader starts again because a call changed the folder meanwhile."""
@@ -94,12 +111,22 @@ class Form(NamedTuple):
     """The values of a row that never ran."""
     bad: Callable[[Values], float]
     """How bad a run is: of two with the same time the higher one stays."""
-    good: Callable[[Values], bool]
-    """Whether a run takes the `ignored_until` of its row back."""
+    good: Callable[[Values, float], bool]
+    """Whether a run takes the `ignored_until` of its row back, by the maximum of the row (`takes_back`)."""
     fixed: tuple[str, ...] = ()
     """The columns only the CSV file has, after those of `header`: what a person sets and no run or entry changes."""
+    limits: Mapping[str, float] = MappingProxyType({})
+    """The maximum of each row by its name, `DEFAULT_MAX_MS` for a name it does not hold (`limited`)."""
     production: str | None = None
     """The file beside the list with the values of production, in the form of the list."""
+
+    def limited(self, limits: Mapping[str, float]) -> Form:
+        """This form with the maxima of a list."""
+        return self._replace(limits=limits)
+
+    def takes_back(self, name: str, values: Values) -> bool:
+        """Whether the run `values` of the row `name` takes the `ignored_until` of the row back."""
+        return self.good(values, self.limits.get(name, DEFAULT_MAX_MS))
 
 
 NO_ROWS: Mapping[str, Values] = MappingProxyType({})
@@ -113,19 +140,28 @@ def _milliseconds(values: Values) -> float:
     return found if math.isfinite(found) else math.inf
 
 
+def maximum(text: str) -> float | None:
+    """The maximum in ms a column `max_ms` says, None for one that is no number above 0."""
+    try:
+        found = float(text)
+    except ValueError:
+        return None
+    return found if math.isfinite(found) and found > 0 else None
+
+
 TESTS = Form(
     ("test", "last_run", "duration_seconds", "cpu_cores", "result", "ignored_until"),
     0,
     (NEVER, NEVER, "", "", ""),
     lambda values: float(values[3] == "fail"),
-    lambda values: values[3] == "pass",
+    lambda values, _maximum: values[3] == "pass",
 )
 TIMES = Form(
     ("endpoint", "duration_ms", "measured_at", "ignored_until"),
     1,
     (NEVER, NEVER, ""),
     _milliseconds,
-    lambda values: _milliseconds(values) <= 100,
+    lambda values, maximum: _milliseconds(values) <= maximum,
     ("max_ms", "max_reason"),
     production="production-values.csv",
 )
@@ -153,9 +189,15 @@ def _when(text: str) -> datetime | str:
 
 
 def overrun(why: str) -> bool:
-    """Whether the reason of an ignored row is a measured value over `BOUND_MS` with its statement or call."""
+    """Whether the reason of an ignored row is a measured value over `FORMER_BOUND_MS` with its statement or call."""
     found = OVERRUN.fullmatch(why)
-    return found is not None and float(found.group(1)) > BOUND_MS
+    return found is not None and float(found.group(1)) > FORMER_BOUND_MS
+
+
+def over_maximum(why: str) -> bool:
+    """Whether such a reason names a value over `DEFAULT_MAX_MS`, as one that is given since 2026-12-30 must; one from
+    before that day may name a value above `FORMER_BOUND_MS` alone (`overrun`)."""
+    return overrun(why) and float(why.partition(" ")[0]) > DEFAULT_MAX_MS
 
 
 def _line(form: Form, mark: str, name: str, values: Values) -> Values:
@@ -271,12 +313,14 @@ def _is(form: Form, held: Values, real: Values | None) -> bool:
 
 def _one(
     form: Form,
+    name: str,
     held: Values | None,
     entries: list[tuple[str, Values]],
     overruns: Collection[tuple[datetime | str, datetime | str]] = (),
+    *,
     real: Values | None = None,
 ) -> tuple[Values | None, set[str]]:
-    """The row of one name from the list file (`held`) and its `entries` in the order of their files, None when it is
+    """The row `name` from the list file (`held`) and its `entries` in the order of their files, None when it is
     gone, and the files that decide it (module docstring). `overruns` are the runs, by their time, with the
     `ignored_until` an entry gives them for an overrun, both as `_when` compares them; `real` is the value of
     production of the row, if there is one."""
@@ -302,7 +346,7 @@ def _one(
     else:
         file, run = ("", without_run) if without_run is not None else (live[-1][0], form.never)
     used.add(file)
-    says = [one for one in timed if one[2][-1] not in ("", NEW) or (one[0] != FIRST and form.good(one[2]))]
+    says = [one for one in timed if one[2][-1] not in ("", NEW) or (one[0] != FIRST and form.takes_back(name, one[2]))]
     until = ""
     if says:
         at, file, values = max(says, key=lambda one: one[:2])
@@ -346,7 +390,7 @@ def merged(
     rows = dict(base)
     used: set[str] = set()
     for name, found in entries.items():
-        row, needed = _one(form, rows.pop(name, None), found, overruns.get(name, ()), production.get(name))
+        row, needed = _one(form, name, rows.pop(name, None), found, overruns.get(name, ()), real=production.get(name))
         used |= needed
         if row is not None:
             rows[name] = row
@@ -399,7 +443,8 @@ def merged_text(form: Form, text: str, files: Mapping[str, str], production: str
     if not files:
         return text
     header, base, fixed, odd = _table(form, text)
-    rows = merged(form, base, files, rows_in(form, production)).rows
+    limits = {name: found for name, said in fixed.items() if said and (found := maximum(said[0])) is not None}
+    rows = merged(form.limited(limits), base, files, rows_in(form, production)).rows
     none = [""] * (len(form.fixed) if tuple(header) == (*form.header, *form.fixed) else 0)
     entered = {name for file, content in files.items() for name in read(form, file, content)}
     out = io.StringIO()
@@ -426,7 +471,7 @@ def changes(form: Form, old: Mapping[str, Values], new: Mapping[str, Values]) ->
             found[name] = (*form.never[:-1], NEW)
             continue
         renewed = before is None or before[:-1] != after[:-1]
-        left = "" if before is None or (renewed and ran and form.good(after)) else before[-1]
+        left = "" if before is None or (renewed and ran and form.takes_back(name, after)) else before[-1]
         found[name] = (*after[:-1], after[-1] or (TAKEN_BACK if left else ""))
     return found
 
@@ -525,11 +570,52 @@ def _named(
     """The texts of new entries by their names, each later than every one before it, so that of two calls in one second
     the second one decides."""
     at = max([now.astimezone(UTC).replace(microsecond=0), *(_entered(name) + timedelta(seconds=1) for name in files)])
-    marks = ((number, secrets.token_hex(4), rows) for number, rows in enumerate(filter(None, entries)))
-    return {
-        f"{(at + timedelta(seconds=number)).strftime(STAMP)}-{mark}.csv": text_of(form, mark, rows, tasks)
-        for number, mark, rows in marks
-    }
+    marks = ((number, secrets.token_hex(MARK // 2), rows) for number, rows in enumerate(filter(None, entries)))
+    texts = ((number, mark, salted(mark, text_of(form, mark, rows, tasks))) for number, mark, rows in marks)
+    return {f"{(at + timedelta(seconds=number)).strftime(STAMP)}-{mark}.csv": text for number, mark, text in texts}
+
+
+def _mark(file: str) -> str:
+    """The mark in the name of an entry. It is read without `FILE`, which is a rule of the hub's reader: a change of
+    it would have every hub read each list once more (`READER` of `agent_hub.pulls.lists`)."""
+    _entered(file)
+    return file.rpartition("-")[2].removesuffix(".csv")
+
+
+def apart(mark: str, text: str) -> bool:
+    """Whether git takes the entry `text` of the file with this mark for another file only when three of its pieces
+    meet the hash of a piece of that file at once (module docstring). A piece is one of this entry alone when it has
+    `MARK` of the random characters its line starts with, the mark first; every other piece may stand in another entry
+    as well. What such pieces and the two largest of its own hold is less than half of the entry."""
+    start_of, data = mark.encode(), text.encode()
+    same, own = 0, [0, 0]
+    for line in re.findall(rb"[^\n]*\n|[^\n]+", data):  # as git ends a piece: with a line feed alone
+        start = end = int(line.startswith(b'"'))
+        if line.startswith(start_of, start):
+            while end < len(line) and line[end] in HEX:
+                end += 1
+        for at in range(0, len(line), PIECE):
+            size = min(PIECE, len(line) - at)
+            if min(end, at + size) - max(start, at) < MARK:
+                same += size
+            else:
+                own.append(size)
+    return 2 * (same + sum(sorted(own)[-2:])) < len(data)
+
+
+def salted(mark: str, text: str) -> str:
+    """The text of a new entry with random characters behind the mark of its first line: as many pieces of them as it
+    takes until the entry is apart (`apart`), none for one that is so by its lines."""
+    found, at, pieces = text, text.index(mark) + len(mark), 0
+    while not apart(mark, found):
+        pieces += 1
+        found = text[:at] + secrets.token_hex(PIECE * pieces // 2)[len(mark) :] + text[at:]
+    return found
+
+
+def _plain(mark: str, text: str) -> str:
+    """The entry without the random characters behind the mark of its first line."""
+    return re.sub(rf'^("?{re.escape(mark)})[0-9a-f]*', r"\1", text, count=1)
 
 
 def _short(text: str) -> bool:
@@ -553,4 +639,5 @@ def superseded(
 ) -> list[str]:
     """The oldest entries that decide nothing any more, at most `TIDIED`, none with a long line (module docstring)."""
     unused = sorted(files.keys() - merged(form, base, files, production).used)
-    return [file for file in unused if _short(files[file]) or _over(form, file, files[file], now)][:TIDIED]
+    plain = {file: _plain(_mark(file), files[file]) for file in unused}
+    return [file for file in unused if _short(plain[file]) or _over(form, file, files[file], now)][:TIDIED]

@@ -14,7 +14,9 @@
 //   there are more. The search stays on the sub-page; the setting is reached from the navigation of the
 //   organization.
 // - The sub-page `/o/:org/pulls/repos` is the one place of the whole table (C4): every repository in the shared
-//   sub-page shell, with its search, each row with the same three parts.
+//   sub-page shell, with its search, each row with the same three parts. With `?show=uncounted` it holds only the
+//   repositories without a current count, which the hub names (`show=uncounted` of `open-counts`): as many as its
+//   figure, with the way to all of them; the page selects none.
 //
 // The hub counts the repositories of the setting first and in its order, then the core repositories it does not name and
 // every other repository of a GitHub owner with an active webhook into the hub, all alike. One of such an owner that it
@@ -52,7 +54,13 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
 import { addressWith } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
-import { loadOpenCounts, type OpenCount, type OpenCounts } from '../../../core/repos/openCounts';
+import {
+  loadOpenCounts,
+  type OpenCount,
+  type OpenCounts,
+  SHOW_KEY,
+  SHOW_UNCOUNTED,
+} from '../../../core/repos/openCounts';
 import { selectDirectory } from '../../../core/tasks/directory';
 import type { TasksContext } from '../../../core/tasks/pull';
 import { sendErrorCode } from '../../../core/tasks/send';
@@ -74,16 +82,16 @@ import { PEOPLE_KEY } from '../pulls/StalePeople';
 import { useChanges } from '../repos/hooks';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { OpenPullHistory } from './OpenPullHistory';
+import { useOpenView } from './openView';
 import { usePeople } from '../tasks/tickets';
 import { useQueryParam } from '../../calm/useQuery';
 import { personName } from '../../names/names';
 import { AGE_KEY } from '../../../core/pulls/age';
-import { ALL, MINE, PERSON_KEY } from '../../../core/pulls/filters';
+import { ALL, HIDDEN, MINE, NOBODY, PERSON_KEY } from '../../../core/pulls/filters';
 import { pullsOnePageOn } from '../../../core/work/features';
 import { AgeFilter } from './age';
-import { useAgeChoice, useNamedChoices, usePersonChoice, useWgChoice } from './filters';
+import { useAgeChoice, useNamedChoices, usePersonChoice } from './filters';
 import { REPO_KEY, WG_KEY } from './onePage';
-import { PersonWorkgroup } from './PersonWorkgroup';
 
 /** `path` with the chosen person's query, the chosen age (ADR-1516 section 11) and the chosen workgroup as
  *  `useNamedChoices` names them, so a link keeps the choices ('' adds nothing). */
@@ -102,6 +110,10 @@ export const openPullsPath = (org: string, person = '', age = '', wg = ''): stri
 /** The address of the sub-page of every repository the overview counts. */
 export const allReposPath = (org: string, person = '', age = '', wg = ''): string =>
   withPerson(`/o/${encodeURIComponent(org)}/pulls/repos`, person, age, wg);
+
+/** The address of that sub-page with only the repositories the hub holds no current count of (`SHOW_KEY`), the ones its
+ *  figure `uncounted` counts; `to` is the sub-page's address with the choices a link keeps. */
+export const uncountedReposPath = (to: string): string => addressWith(to, { [SHOW_KEY]: SHOW_UNCOUNTED });
 
 /** The address of the open pull requests of one counted repository (`owner/name` as the hub answers it): with the
  *  one page on the list of every open pull request with the repository as its filter (`listed`), else the repository's
@@ -132,28 +144,42 @@ export function repoPullsPath(
  *  no read of its own); a person in the address who is no option is named as well, never shown as an ID. The choice
  *  stands in the address under `PERSON_KEY`, so a link, the back button and the live reads keep it; the bar shows it as
  *  a chip with "Reset". With the one page on, "All" is written as `all`, because an address without a person means
- *  "Mine" there (`filters.ts`). */
-export function usePersonFilter(org: string): FilterDef {
+ *  "Mine" there (`filters.ts`). After the people stand the two choices that are no person (`isGroup`, ADR-1516 section
+ *  16); a list of one workgroup's links (`groups` false) offers them only while the address names one. */
+export function usePersonFilter(org: string, groups = true): FilterDef {
   const { t } = useI18n();
   const { app } = useAppEnv();
   const onePage = useStore(pullsOnePageOn, app.store);
   const { choice } = usePersonChoice();
   const people = usePeople(org);
-  const { state } = useOrgView(org);
-  const directory = useDirectory(org, state !== null);
+  const label = usePersonLabel(org);
   return useMemo(() => {
-    const known = choice === '' || choice === MINE || people.some((person) => person.id === choice);
+    const offered = [MINE, ...people.map((person) => person.id), ...(groups ? [NOBODY, HIDDEN] : [])];
+    const values = choice === '' || offered.includes(choice) ? offered : [...offered, choice];
     return {
       key: PERSON_KEY,
       label: t('repos.open.person'),
-      options: [
-        { value: MINE, label: t('repos.open.person.mine') },
-        ...people.map((person) => ({ value: person.id, label: person.name })),
-        ...(known ? [] : [{ value: choice, label: personName(t, directory, choice) }]),
-      ],
+      options: values.map((value) => ({ value, label: label(value) })),
       ...(onePage && { all: ALL }),
     };
-  }, [t, choice, people, directory, onePage]);
+  }, [t, choice, people, label, groups, onePage]);
+}
+
+/** The name of a choice of the filter "Responsible person" and of a bar of the one page: the same word in both places,
+ *  so a click on a bar shows what it chose. */
+export function usePersonLabel(org: string): (choice: string) => string {
+  const { t } = useI18n();
+  const { state } = useOrgView(org);
+  const directory = useDirectory(org, state !== null);
+  return useCallback(
+    (choice) => {
+      if (choice === MINE) return t('repos.open.person.mine');
+      if (choice === NOBODY) return t('repos.open.person.none');
+      if (choice === HIDDEN) return t('repos.open.person.hidden');
+      return personName(t, directory, choice);
+    },
+    [t, directory],
+  );
 }
 
 /** The filter bar of the landing page with the one filter "Responsible person" (`usePersonFilter`), which shows the
@@ -248,20 +274,18 @@ interface ReadControl<T> {
 /** The counts of `org`, read again on every live frame, on "Reload" and as the visible-only fallback, one read at a
  *  time with at most one follow-up (module comment). A failed read drops the rows it replaced, so no figure looks
  *  current that is not; the time of the newest answer stays. With `ready` false (the chosen person is not known yet,
- *  `usePersonChoice`) nothing is read; with `limit` only the first repositories are. The counts of a
- *  person are those in the workgroup of the address (`useWgChoice`). */
+ *  `usePersonChoice`) nothing is read; with `limit` only the first repositories are, and with `uncounted` only the ones
+ *  the hub holds no current count of. */
 export function useOpenCounts(
   org: string,
   person: string | null,
   age: string | null = null,
   ready = true,
   limit: number | null = null,
+  uncounted = false,
 ): OpenCountsRead {
-  const chosen = useWgChoice();
-  // without a person the workgroup changes nothing, so another one reads nothing anew
-  const wg = person === null ? null : chosen;
-  const load = (tasks: TasksContext) => loadOpenCounts(tasks, org, person, age, limit, wg);
-  return useOrgRead(org, `${person ?? ''} ${age ?? ''} ${limit ?? ''} ${wg ?? ''}`, ready ? load : null);
+  const load = (tasks: TasksContext) => loadOpenCounts(tasks, org, person, age, limit, uncounted);
+  return useOrgRead(org, `${person ?? ''} ${age ?? ''} ${limit ?? ''} ${String(uncounted)}`, ready ? load : null);
 }
 
 /** A read of `org` under `key` (what else it depends on, for example a repository and a page), run as the module
@@ -447,6 +471,19 @@ export function Empty() {
   );
 }
 
+/** The sentence of the repositories without a current count (`?show=uncounted`) when the hub's answer holds no row:
+ *  that every repository has a current count, or, while the hub's stored state does not name these repositories yet
+ *  (`named` false, `OpenCounts.uncountedNamed`), that they follow. Never the sentence of an overview without a
+ *  repository (`Empty`), which is not what an empty answer says here. */
+export function UncountedEmpty({ named }: { readonly named: boolean }) {
+  const { t } = useI18n();
+  return (
+    <p className="text-sm text-gray-600" data-testid="open-pulls.uncounted.empty" data-named={String(named)}>
+      {t(named ? 'repos.open.uncounted.empty' : 'repos.open.uncounted.unnamed')}
+    </p>
+  );
+}
+
 /** How many repositories stand outside every figure because the hub cannot read them or they are archived; nothing
  *  without one. An admin of the organization, whom the hub tells their names, gets the way to the page that lists each
  *  with its reason (`to`); any other member reads the number alone. A second sentence says how many the hub has not read
@@ -570,9 +607,9 @@ export function useColumns(org: string): Column<OpenCount>[] {
  *  line, and the card of the first ten repositories with "Show all {n}". */
 function Landing({ org }: { readonly org: string }) {
   const { t, locale } = useI18n();
-  const { choice, person } = usePersonChoice();
+  const { choice, person, ready } = usePersonChoice();
   const { wg } = useNamedChoices();
-  const read = useOpenCounts(org, person, null, true, OVERVIEW_LIMIT);
+  const { counts: read, course } = useOpenView(org, person, null, ready, OVERVIEW_LIMIT);
   const answer = read.answer;
   const columns = useColumns(org);
   // the summary (C14): the hub's two figures as they are (E-58)
@@ -599,9 +636,10 @@ function Landing({ org }: { readonly org: string }) {
           <ReadAt at={read.readAt} />
         </header>
         {/* the open pull requests over time, at the very top of the page directly below its heading, the summary
-            directly after it (`OpenPullHistory`, ADR-1516 section 8, ADR-796 section 10); the filter "Responsible
-            person" stands above the table and the chart reads its choice from the address as well */}
-        <OpenPullHistory org={org} />
+            directly after it (`OpenPullHistory`, ADR-1516 section 17, ADR-796 section 10); the filter "Responsible
+            person" stands above the table and the chart reads its choice from the address as well; the total of this
+            page is of every age, so the chart is too */}
+        <OpenPullHistory org={org} age={null} read={course} />
       </div>
       <div className="mx-auto flex w-full min-w-0 max-w-[680px] flex-col gap-3">
         <Read read={read} />
@@ -781,27 +819,55 @@ function All({ org }: { readonly org: string }) {
   const { person, ready } = usePersonChoice();
   const { age } = useAgeChoice();
   const named = useNamedChoices();
-  const read = useOpenCounts(org, person, age, ready);
+  // only the repositories without a current count: the hub names exactly these, and the page filters none
+  const [show] = useQueryParam(SHOW_KEY);
+  const only = show === SHOW_UNCOUNTED;
+  const read = useOpenCounts(org, person, age, ready, null, only);
   const filter = usePersonFilter(org);
   const filters = useMemo(() => [filter], [filter]);
   const answer = read.answer;
   const total = answer?.total ?? null;
-  const items = useMemo(() => (answer === null ? [] : repoLines(answer)), [answer]);
+  const items = useMemo(
+    () => (answer === null ? [] : only ? answer.repos.map((item) => ({ ...item, reason: null })) : repoLines(answer)),
+    [answer, only],
+  );
   return (
     <FullListPage<RepoLine>
-      title={t('repos.open.all.title')}
+      title={t(only ? 'repos.open.uncounted.title' : 'repos.open.all.title')}
       back={{ to: openPullsPath(org, named.person, named.age, named.wg), label: t('repos.open.back') }}
       intro={
         <>
-          {/* the hub counts a person within one workgroup, which the page names (ADR-1516 section 15) */}
-          {person !== null && <PersonWorkgroup wg={named.wg} />}
           <AgeFilter />
-          {total !== null && (
-            <p className="text-sm text-gray-700" data-testid="open-pulls.all.total" data-total={total}>
-              {t('repos.open.figure.total')}: <span className="tabular-nums">{formatNumber(total, locale)}</span>
-            </p>
+          {only ? (
+            <>
+              {answer !== null && (
+                <p
+                  className="text-sm text-gray-700"
+                  data-testid="open-pulls.all.uncounted"
+                  data-count={answer.uncounted}
+                >
+                  {t('repos.open.figure.uncounted')}:{' '}
+                  <span className="tabular-nums">{formatNumber(answer.uncounted, locale)}</span>
+                </p>
+              )}
+              <Link
+                className="inline-flex min-h-11 items-center text-sm text-blue-800 underline md:min-h-6"
+                to={allReposPath(org, named.person, named.age, named.wg)}
+                data-testid="open-pulls.all.every"
+              >
+                {t('repos.open.uncounted.every')}
+              </Link>
+            </>
+          ) : (
+            <>
+              {total !== null && (
+                <p className="text-sm text-gray-700" data-testid="open-pulls.all.total" data-total={total}>
+                  {t('repos.open.figure.total')}: <span className="tabular-nums">{formatNumber(total, locale)}</span>
+                </p>
+              )}
+              {answer !== null && <Unreadable counts={answer} />}
+            </>
           )}
-          {answer !== null && <Unreadable counts={answer} />}
         </>
       }
       filters={filters}
@@ -817,7 +883,15 @@ function All({ org }: { readonly org: string }) {
       text={countKey}
       searchLabel={t('repos.open.all.search')}
       ready={answer !== null}
-      empty={answer === null ? <Read read={read} /> : <Empty />}
+      empty={
+        answer === null ? (
+          <Read read={read} />
+        ) : only ? (
+          <UncountedEmpty named={answer.uncountedNamed !== false} />
+        ) : (
+          <Empty />
+        )
+      }
       testId="open-pulls.all"
     />
   );

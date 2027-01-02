@@ -17,6 +17,8 @@ export const COVERS = [
   'list:repos.measuring',
   'route:/o/:org/repos/measuring/nights/all',
   'list:repos.measuring.nights',
+  'route:/o/:org/repos/measuring/given/all',
+  'list:repos.measuring.given',
   'route:/o/:org/repos/:owner/:name',
   'route:/o/:org/repos/:owner/:name/pulls',
   'list:repos.pulls',
@@ -77,6 +79,16 @@ test('route:/o/:org/repos/measuring/nights/all', async ({ volume }, info) => {
   });
 });
 
+test('route:/o/:org/repos/measuring/given/all', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/repos/measuring/given/all',
+    path: orgPath(volume.data, '/repos/measuring/given/all'),
+    ready: (page) => page.getByTestId('measuring.given').first(),
+    primary: (page) => page.getByTestId('measuring.given.all.back'),
+    also: ['list:repos.measuring.given'],
+  });
+});
+
 test('route:/o/:org/repos/:owner/:name', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org/repos/:owner/:name',
@@ -101,8 +113,8 @@ test('route:/o/:org/repos/:owner/:name/branches', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org/repos/:owner/:name/branches',
     path: orgPath(volume.data, `/repos/${REPO}/branches`),
-    // the seed writes no red branch: the list says that nothing stands behind one
-    ready: (page) => page.getByTestId('repos.evidence.empty').or(page.getByTestId('repos.evidence').first()),
+    // what stands behind the red `main` of the seed (`red_branch`): the list must show rows
+    ready: (page) => page.getByTestId('repos.evidence').first(),
     primary: (page) => page.getByTestId('repos.evidence.all.back'),
     also: ['list:repos.branches'],
   });

@@ -33,21 +33,24 @@ lock after it, so with `FOR UPDATE` a writer that held the audit lock first and 
 insert while the insert waited for it (`tests/platform/hub/contexts/test_row_locks.py` keeps the rule).
 Both `refresh_task` and `close_task` end with the refresh of the task's attention record (`agent_hub.attention.store`,
 ADR-076), which takes the audit lock before the attention row. A task that `refresh_task` leaves `idle` is then booked
-as done when its agent reported so in the turn that ended (`agent_hub.tasks.completion.agent_done`, HOT-53); that
-close locks the task's session rows after the attention refresh took the audit lock, like a person's close and the
-system's (`complete_if_done`): the global audit lock serialises these writers, so the order adds no deadlock.
+as done when its agent reported so in the turn that ended (`agent_hub.tasks.completion.agent_done`, HOT-53); only the
+refresh of that turn's own end transition (`turns_ended`) books it without the device's proof that the close loses
+nothing, every other refresh asks for it (ADR-4681 section 8). That close locks the task's session rows after the
+attention refresh took the audit lock, like a person's close and the system's (`complete_if_done`): the global audit
+lock serialises these writers, so the order adds no deadlock.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 from agent_hub.attention import store as attention
 from agent_hub.audit.chain import AuditRow, append_audit, try_audit_lock, wait_audit_lock
@@ -55,20 +58,25 @@ from agent_hub.sessions import rows
 from agent_hub.sessions.derive import (
     CLOSED,
     FAILED,
+    FINAL,
     IDLE,
-    INTERRUPTED_SQL,
     RESTS,
     SCHEDULING,
-    WORKING,
     MainSession,
-    model_stop_sql,
+    TaskState,
+    derivation_sql,
     task_state,
-    works_sql,
 )
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.work import Meaning, changed_meanings, live_sql, parts, stored
 
 Connection = psycopg.Connection[Any]
 SIGNAL = "task.state"
+LINKS_SIGNAL = "task.links"
+"""A task changed in what the stored rows of its pull request links are worked out from (`agent_hub.contexts.signals`,
+`task_id`): it closed or opened again (`_write_states`), another person is responsible for it
+(`agent_hub.tasks.fields.update`), an obligation of it opened or moved on (`agent_hub.tasks.completion.report`), or a
+device's replay of its link marked links same (`agent_hub.contexts.store.link_pr`)."""
 RULE_RUN: ContextVar[tuple[UUID, UUID] | None] = ContextVar("taskstate_rule_run", default=None)
 """The rule and the run whose actions the job `automation.rules` carries out (`agent_hub.automation.engine`), None
 outside them."""
@@ -147,6 +155,12 @@ def read_task(connection: Connection, task_id: UUID | str) -> TaskRow | None:
     takes the row (`agent_hub.autofix.wake`), never to write from."""
     row = connection.execute(f"SELECT {_COLUMNS} FROM hub.task WHERE id = %s", (UUID(str(task_id)),)).fetchone()
     return None if row is None else _task(row)
+
+
+def read_tasks(connection: Connection, task_ids: Collection[UUID]) -> dict[UUID, TaskRow]:
+    """`read_task` of several tasks in one statement, by ID; an unknown task is left out."""
+    found = connection.execute(f"SELECT {_COLUMNS} FROM hub.task WHERE id = ANY(%b::uuid[])", (list(task_ids),))
+    return {row[0]: _task(row) for row in found.fetchall()}
 
 
 def try_lock_task(connection: Connection, task_id: UUID | str) -> TaskRow | None:
@@ -298,16 +312,18 @@ def _write_states(
     since: datetime | None = None,
 ) -> list[TaskRow]:
     """Write one state of several locked tasks (each once) with their transitions, in one statement each (ADR-1191),
-    and record the signal `task.state` of each in their order. `activity` also sets their `last_activity_at` to `now` in
-    the same statement (`close_tasks`): a second update of the same rows would run the triggers of `hub.task` (its row
-    history) once more for every task. `since` is the `state_at` of a state that began before this write (the stop by
-    the model provider of an `idle` task, ADR-4581); the transition keeps `now`."""
+    and record the signal `task.state` of each in their order, with `LINKS_SIGNAL` for one that closes or opens again
+    (never for a change between two open states, which no link depends on). `activity` also sets their
+    `last_activity_at` to `now` in the same statement (`close_tasks`): a second update of the same rows would run the
+    triggers of `hub.task` (its row history) once more for every task. `since` is the `state_at` of a state that began
+    before this write (`derive.TaskState.since`); the transition keeps `now`. The waits are emptied: `refresh_task`
+    stores those of the new state next, and a closed task has none."""
     closed = state == CLOSED
     ids = [task.id for task in tasks]
     touched = ", last_activity_at = %s" if activity else ""
     connection.execute(
-        "UPDATE hub.task SET state = %s, state_reason = %s, state_at = %s, closed_at = %s, completed_by = %s"
-        f"{touched} WHERE id = ANY(%b::uuid[])",
+        "UPDATE hub.task SET state = %s, state_reason = %s, state_at = %s, closed_at = %s, completed_by = %s,"
+        f" waits = '[]'{touched} WHERE id = ANY(%b::uuid[])",
         (
             state,
             reason,
@@ -326,6 +342,8 @@ def _write_states(
     )
     for task in tasks:
         effects.signal(SIGNAL, task_id=task.id, state=state)
+        if (task.state == CLOSED) != closed:
+            effects.signal(LINKS_SIGNAL, task_id=task.id)
     return [TaskRow(task.id, task.org_id, task.wg_id, task.owner_id, state, reason) for task in tasks]
 
 
@@ -333,12 +351,8 @@ write_state = _write_state
 """Write a task state with its transition (a captured task reopened by its status, ADR-107 section 5)."""
 
 
-def _main_session(connection: Connection, task_id: UUID) -> MainSession | None:
-    row = connection.execute(
-        f"SELECT state, state_reason, device_id IS NOT NULL, {INTERRUPTED_SQL}, id FROM hub.session"
-        " WHERE task_id = %s AND depth = 0 ORDER BY created_at DESC, id DESC LIMIT 1",
-        (task_id,),
-    ).fetchone()
+def _main_session(connection: Connection, task_id: UUID, row: Sequence[Any] | None) -> MainSession | None:
+    """The main session of the first column of `derive.derivation_sql`."""
     if row is None:
         return None
     state, reason = row[0], row[1]
@@ -347,8 +361,41 @@ def _main_session(connection: Connection, task_id: UUID) -> MainSession | None:
         state_reason=reason,
         placed=bool(row[2]),
         interrupted=bool(row[3]),
-        rests=state == FAILED and reason in RESTING_FAILURES and _rests(connection, task_id, row[4]),
+        rests=state == FAILED and reason in RESTING_FAILURES and _rests(connection, task_id, UUID(row[4])),
     )
+
+
+@dataclass(frozen=True)
+class Derived:
+    """What a task is now: its state, the parts of it that wait or are unknown (`hub.task.waits`), and its sessions
+    whose stored meaning (`hub.session.meaning`) is another one now, by ID."""
+
+    state: TaskState
+    waits: list[dict[str, Any]]
+    sessions: dict[str, Meaning]
+
+
+def _derived(
+    connection: Connection, task: TaskRow, row: Sequence[Any], now: datetime, scheduling_reason: str | None = None
+) -> Derived:
+    """The derivation of `task` from the four columns of `derive.derivation_sql` and the one of `work.live_sql`. Without
+    a `scheduling_reason` a task that stays `scheduling` keeps its reason."""
+    main_row, sessions, operations, stop_row, live = row
+    if scheduling_reason is None and task.state == SCHEDULING:
+        scheduling_reason = task.state_reason
+    main = _main_session(connection, task.id, main_row)
+    stop = None if stop_row is None else (stop_row[0], datetime.fromisoformat(stop_row[1]))
+    found = parts(
+        sessions,
+        operations,
+        now,
+        main_interrupted=main is not None and main.interrupted and main.state not in FINAL,
+        stop=stop,
+        stopped=None if stop_row is None else UUID(stop_row[3] or stop_row[2]),
+        subagent_login=stop_row is not None and stop_row[3] is not None,
+    )
+    state = task_state(closed=False, parts=found, main=main, scheduling_reason=scheduling_reason, model_stop=stop)
+    return Derived(state, stored(found), changed_meanings(live, found))
 
 
 RESTING_FAILURES = (RESTS, "stalled")
@@ -374,61 +421,146 @@ def refresh_task(
     *,
     scheduling_reason: str | None = None,
     reopen: bool = False,
+    turns_ended: Collection[UUID] = (),
 ) -> TaskRow:
-    """Derive and store the task state, touch `last_activity_at`, record the `task` frame (module docstring).
+    """Derive and store the task state with its waits and the meaning of its sessions, touch `last_activity_at`, record
+    the `task` frame (module docstring).
 
     `scheduling_reason` is the scheduler's reason while the main session waits for a device; without it a task that
     stays `scheduling` keeps its reason. A closed task is left alone unless `reopen` (a follow-up prompt).
+    `turns_ended`: the sessions whose turn ends with the very transition this refresh follows
+    (`agent_hub.sessions.transitions.record_all` alone names them here, a push to `settle_all`).
     """
     if task.state == CLOSED and not reopen:
         attention.refresh(connection, task.id, now, effects)
         return task
-    works = connection.execute(_WORKS, {"task": task.id}).fetchone()
-    reason = scheduling_reason
-    if reason is None and task.state == SCHEDULING:
-        reason = task.state_reason
-    state, state_reason = task_state(
-        closed=False,
-        any_working=bool(works and works[0]),
-        main=_main_session(connection, task.id),
-        scheduling_reason=reason,
-        model_stop=None if works is None else works[1],
-    )
-    if (state, state_reason) != (task.state, task.state_reason):
-        # a stop by the model provider began when the hub received it, also when the task comes back to it later
-        since = works[2] if works is not None and state == IDLE and state_reason is not None else None
-        task = _write_state(connection, task, state, state_reason, now, actor=actor, effects=effects, since=since)
-    elif works is not None and state == IDLE and state_reason is not None and works[2] is not None:
-        # the same class of stop, but of another session: the stop that held before ended (its session worked again or
-        # ended) and an older one still holds, whose time the task names
-        connection.execute(
-            "UPDATE hub.task SET state_at = %s WHERE id = %s AND state_at <> %s", (works[2], task.id, works[2])
-        )
-    connection.execute(
-        "UPDATE hub.task SET last_activity_at = GREATEST(last_activity_at, %s) WHERE id = %s", (now, task.id)
-    )
+    row = connection.execute(_DERIVE, {"task": task.id}).fetchone()
+    assert row is not None  # scalar subqueries: always one row
+    derived = _derived(connection, task, row, now, scheduling_reason)
+    task, meant = _store_sent(connection, task, derived, now, actor=actor, effects=effects)
+    _session_frames(connection, task, meant(), effects)
     effects.org_frame(task.org_id, "task", rows.task_json(connection, task.id) or {})
     attention.refresh(connection, task.id, now, effects)
-    if task.state == IDLE:
-        # the turn ended: the agent may have booked its task as done in it (HOT-53, `agent_hub.tasks.completion`)
-        from agent_hub.tasks.completion import agent_done  # noqa: PLC0415 - the tasks area builds on this module
-
-        return agent_done(connection, task, now, effects) or task
-    return task
+    return _booked(connection, task, now, effects, turns_ended)
 
 
-_WORKS = (
-    f"SELECT w.works, s.reason, s.received_at FROM (SELECT {works_sql('%(task)s')} AS works) w"
-    f" LEFT JOIN LATERAL {model_stop_sql('%(task)s')} s ON true"
+def _store_sent(
+    connection: Connection, task: TaskRow, derived: Derived, now: datetime, *, actor: Actor, effects: Effects
+) -> tuple[TaskRow, Callable[[], dict[str, Meaning]]]:
+    """Write a derivation of the locked task: its state with a transition when it changed, its waits, its last activity
+    and the meaning of its sessions. The task as it is now, and the sessions whose meaning was written, whose answer
+    the returned call reads: in a pipeline the writes of several tasks cost one wait."""
+    found = derived.state
+    # a wait, a silent device and a stop by the model provider began before this write; while the state and its reason
+    # stay, the oldest one may still have ended, and the task names the time of the one that holds now
+    since = None if found.since is None else min(found.since, now)
+    if (found.state, found.reason) != (task.state, task.state_reason):
+        task = _write_state(connection, task, found.state, found.reason, now, actor=actor, effects=effects, since=since)
+    values = (now, Jsonb(derived.waits), since, task.id)
+    if not derived.sessions:
+        connection.execute(_KEEP, values)
+        return task, dict
+    written = connection.execute(_KEEP_ALL, (Jsonb(derived.sessions), list(derived.sessions), *values))
+    return task, lambda: {str(row[0]): row[1] for row in written.fetchall()}
+
+
+def _booked(
+    connection: Connection, task: TaskRow, now: datetime, effects: Effects, turns_ended: Collection[UUID]
+) -> TaskRow:
+    """The last step of a derivation, after the attention record: an `idle` task rests, and its agent may have booked
+    it as done in its last turn (HOT-53, `agent_hub.tasks.completion`); `turns_ended` as in `refresh_task`."""
+    if task.state != IDLE:
+        return task
+    from agent_hub.tasks.completion import agent_done  # noqa: PLC0415 - the tasks area builds on this module
+
+    return agent_done(connection, task, now, effects, turns_ended=turns_ended) or task
+
+
+def _session_frames(
+    connection: Connection,
+    task: TaskRow,
+    changed: dict[str, Meaning],
+    effects: Effects,
+    recorded: Sequence[Effects] = (),
+) -> None:
+    """The `session` frames of the sessions whose stored meaning changed: a frame the caller recorded before, in
+    `effects` or `recorded` (a transition records it ahead of the derivation), takes the new meaning; only a session
+    without one is read."""
+    rest = dict(changed)
+    for _audience, frame, data, _wg in [found for each in (*recorded, effects) for found in each.frames]:
+        row = data.get("session") if frame == "session" else None
+        if row is not None and row["session_id"] in changed:
+            row["meaning"] = changed[row["session_id"]]
+            rest.pop(row["session_id"], None)
+    if rest:
+        for data in rows.session_frames(connection, [UUID(session) for session in rest]).values():
+            effects.org_frame(task.org_id, "session", data)
+
+
+_KEEP = (
+    "UPDATE hub.task SET last_activity_at = GREATEST(last_activity_at, %s), waits = %s,"
+    " state_at = COALESCE(%s, state_at) WHERE id = %s"
 )
-"""Whether a task works, and the stop by the model provider that holds it with the time the hub received it
-(`agent_hub.sessions.derive`), in one statement however many sessions the task has."""
-_SETTLE = (
-    f"SELECT {_COLUMNS}, {works_sql('hub.task.id')} FROM hub.task WHERE id = ANY(%b::uuid[]) ORDER BY id {ROW_LOCK}"
+_KEEP_ALL = (
+    "WITH meant AS (UPDATE hub.session s SET meaning = k.value FROM jsonb_each(%s::jsonb) k JOIN (SELECT id"
+    f" FROM hub.session WHERE id = ANY(%s::uuid[]) ORDER BY id {ROW_LOCK} SKIP LOCKED) h ON h.id = k.key::uuid"
+    f" WHERE s.id = h.id RETURNING s.id, s.meaning), kept AS ({_KEEP}) SELECT id, meaning FROM meant"
 )
-"""The task rows `settle_all` holds, each with whether its task works: the lock and the read in one statement."""
-SETTLED_BY_OPERATIONS = frozenset({IDLE, WORKING})
-"""The task states a running operation decides between (`settle_all`): every other state is the main session's."""
+"""What `refresh_task` keeps of a derivation, one statement: the waits of the task, and with them the meaning of the
+sessions where it changed, by their primary key. A session another transaction holds is left out instead of waited for,
+so the lock order stays as it is. Its row then still holds the outdated meaning, or the wait nobody derived, which keeps
+its task in the comparison of the operations' job, whatever the state of the task, until the meaning is written
+(`agent_hub.sessions.work.UNSETTLED_SQL`, `outdated`)."""
+_DERIVE = f"SELECT {derivation_sql('%(task)s')}, {live_sql('%(task)s')}"
+"""What the state of a task and the meaning of its sessions are derived from
+(`agent_hub.sessions.derive.derivation_sql`, `agent_hub.sessions.work.live_sql`), in one statement however many
+sessions the task has."""
+_COMPARE = (
+    f"SELECT {_COLUMNS}, state_at, waits, {derivation_sql('hub.task.id')}, {live_sql('hub.task.id')} FROM hub.task"
+)
+_SETTLE = f"{_COMPARE} WHERE id = ANY(%b::uuid[]) ORDER BY id {ROW_LOCK}"
+"""The task rows `settle_all` holds, each with what its state is derived from: the lock and the read in one
+statement."""
+
+
+def _outdated(
+    connection: Connection, row: Sequence[Any], now: datetime, at: datetime | None = None
+) -> tuple[TaskRow, Derived | None]:
+    """The task of a row of `_COMPARE`, with its derivation when the stored state, reason, beginning, waits or the
+    meaning of a session differ from it. A closed task and a task without a main session (a captured one) are never
+    outdated: a person set their state. `at`: the time the derivation compares the ends of waits with, else `now`."""
+    task = _task(tuple(row[:6]))
+    if task.state == CLOSED or row[8] is None:
+        return task, None
+    derived = _derived(connection, task, row[8:], at or now)
+    return task, None if _stored(row, task, derived, now) and not derived.sessions else derived
+
+
+def _stored(row: Sequence[Any], task: TaskRow, derived: Derived, now: datetime) -> bool:
+    """Whether the task row of a row of `_COMPARE` already holds the state, reason, beginning and waits of `derived`;
+    the meanings of the sessions stand in their own rows."""
+    found = derived.state
+    return (
+        (found.state, found.reason) == (task.state, task.state_reason)
+        and (found.since is None or row[6] == min(found.since, now))
+        and bool(row[7] == derived.waits)
+    )
+
+
+def outdated(connection: Connection, task_ids: Sequence[UUID], now: datetime) -> dict[UUID, bool]:
+    """The tasks of `task_ids` whose stored state differs from the derivation, read without a lock, in the order of
+    their IDs: True where the end of a stored wait passed (`until`: no writer runs at that time) and explains the whole
+    difference - the same rows give what is stored for the moment before that end -, False where a writer should have
+    stored a change (`agent_hub.operations.jobs.settle_lagging`), also beside such an end."""
+    found = {}
+    for row in connection.execute(f"{_COMPARE} WHERE id = ANY(%b::uuid[]) ORDER BY id", (list(task_ids),)).fetchall():
+        task, derived = _outdated(connection, row, now)
+        if derived is not None:
+            ends = [datetime.fromisoformat(wait["until"]) for wait in row[7] if wait["until"] is not None]
+            passed = [end for end in ends if end <= now]
+            before = min(passed) - timedelta(milliseconds=1) if passed else None  # the stored ends name milliseconds
+            found[task.id] = before is not None and _outdated(connection, row, now, before)[1] is None
+    return found
 
 
 def settle(connection: Connection, task_id: UUID | str, now: datetime, actor: Actor, effects: Effects) -> None:
@@ -437,33 +569,65 @@ def settle(connection: Connection, task_id: UUID | str, now: datetime, actor: Ac
 
 
 def settle_all(
-    connection: Connection, task_ids: Sequence[UUID], now: datetime, actor: Actor, effects: Effects
+    connection: Connection,
+    task_ids: Sequence[UUID],
+    now: datetime,
+    actor: Actor,
+    effects: Effects,
+    *,
+    touched: Collection[UUID] = (),
+    recorded: Sequence[Effects] = (),
+    turns_ended: Collection[UUID] = (),
 ) -> list[UUID]:
-    """After an operation of each task began or ended (ADR-4581): the task state follows, then the attention record.
-    The tasks whose stored state disagreed and was derived again, in the order of their IDs: what a caller that
-    compares names as corrected (`agent_hub.operations.jobs.settle_lagging`), read under the lock of the rows.
+    """After something a task's state is derived from changed - an operation of each task began or ended, a test took
+    or lost its place, a device went away -: the task state follows, then the attention record (ADR-4759). The tasks
+    whose stored state, beginning or waits disagreed, or of which the meaning of a session was written, in the order of
+    their IDs: what a caller that compares names as corrected (`agent_hub.operations.jobs.settle_lagging`), read under
+    the lock of the rows. A task of which only the meaning of a session another transaction holds is outdated
+    (`_KEEP_ALL`) is not among them: it is corrected once that meaning is written.
 
-    A running operation of a live session makes its task `working`, and its end leaves the task to its sessions
-    (`agent_hub.sessions.derive`). The writers of an operation's state hold the global audit lock when they call this
-    (a registration, a reported step and the expiry job, which tried it), so the task rows are taken without asking
-    for it again, in the order of their IDs and after the operation rows, as a push that reports a step and then a
-    session's wait takes them. One statement locks the rows and reads whether each task works; only a task whose
-    stored state disagrees is derived again (`refresh_task`, which refreshes its attention record), the records of the
-    others are refreshed together as before."""
+    The caller holds the global audit lock (a registration, a reported step and the expiry job, which tried it), so
+    the task rows are taken without asking for it again, in the order of their IDs and after the operation rows, as a
+    push that reports a step and then a session's wait takes them. One statement locks the rows and reads what each
+    state is derived from; only a task whose stored state, beginning or waits disagree is written, as `refresh_task`
+    writes it, and the records of all of them are refreshed together: a push waits a few times for all its tasks, not
+    for each of them, while the whole hub waits for the audit lock (ADR-1191).
+
+    `touched`: those of the tasks of which a session made a transition (`agent_hub.sessions.transitions.apply`,
+    `later`): such a task is written in any case, since its last activity and its `task` frame follow every transition.
+    `recorded`: what these transitions have to send, whose `session` frames take the new meanings. `turns_ended`: the
+    sessions whose turn ended with the last of these transitions of their task (as in `refresh_task`)."""
     tasks = sorted(set(task_ids))
     if not tasks:
         return []
-    rest, derived = [], []
+    found: list[tuple[TaskRow, Derived | None]] = []
+    corrected: set[UUID] = set()
     for row in connection.execute(_SETTLE, (tasks,)).fetchall():
-        task, works = _task(tuple(row[:-1])), bool(row[-1])
-        if task.state in SETTLED_BY_OPERATIONS and works != (task.state == WORKING):
-            refresh_task(connection, task, now, actor, effects)
-            derived.append(task.id)
-        else:
-            rest.append(task.id)
-    if rest:
-        attention.refresh_all(connection, rest, now, effects)
-    return derived
+        task, derived = _outdated(connection, row, now)
+        if derived is not None and not _stored(row, task, derived, now):
+            corrected.add(task.id)
+        if derived is None and task.id in touched and task.state != CLOSED:
+            derived = _derived(connection, task, row[8:], now)
+        found.append((task, derived))
+    if not found:  # only unknown tasks
+        return []
+    with connection.pipeline():
+        sent = [
+            _store_sent(connection, task, derived, now, actor=actor, effects=effects)
+            for task, derived in found
+            if derived is not None
+        ]
+        frames = rows.tasks_json(connection, [task.id for task, _meant in sent]) if sent else {}
+        for task, meant in sent:
+            written = meant()
+            if written:
+                corrected.add(task.id)
+            _session_frames(connection, task, written, effects, recorded)
+            effects.org_frame(task.org_id, "task", frames.get(task.id, {}))
+        attention.refresh_all(connection, [task.id for task, _derived_now in found], now, effects)
+    for task, _meant in sent:
+        _booked(connection, task, now, effects, turns_ended)
+    return sorted(corrected)
 
 
 def close_task(connection: Connection, task: TaskRow, now: datetime, actor: Actor, effects: Effects) -> TaskRow:

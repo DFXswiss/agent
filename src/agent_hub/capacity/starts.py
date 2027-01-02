@@ -14,14 +14,14 @@ lock until its commit; a start that waited for it stood behind all of them (prod
 to 99 of 100 samples, a median of 0.6 to 3.1 s per request).
 
 No request judges a start, whether a lock is held or free (V23 of the hub call inventory, ADR-1191): a judgement reads
-every device of the workgroup and took most of the 100 ms of a request. A request that is to be judged answers that its
-ticket waits, with `poll_after_ms`, takes no placement lock and only tries the rows, and the hub's worker judges the
-ticket right after that answer (`agent_hub.capacity.later`): the same `dispatch` with `leave` false (`judge_start`), in
-a transaction of the hub's own. While another transaction holds the lock or a row (`Held`), its savepoint is rolled back
-and the worker tries again. A refusal that met its ticket's row held is kept with the grant it gives back
-(`Request.refuses`, `later.left`), so no later poll renews that grant and no newer grant is ever given back for it.
-Only a judgement gives a grant. A request opens its ticket by `opened`, which settles first polls that arrive at once
-without waiting. Only a request opens a ticket, never the worker (`there`): a first poll that could not write its
+every device of the workgroup and took most of the 100 ms a request had then. A request that is to be judged answers
+that its ticket waits, with `poll_after_ms`, takes no placement lock and only tries the rows, and the hub's worker
+judges the ticket right after that answer (`agent_hub.capacity.later`): the same `dispatch` with `leave` false
+(`judge_start`), in a transaction of the hub's own. While another transaction holds the lock or a row (`Held`), its
+savepoint is rolled back and the worker tries again. A refusal that met its ticket's row held is kept with the grant it
+gives back (`Request.refuses`, `later.left`), so no later poll renews that grant and no newer grant is ever given back
+for it. Only a judgement gives a grant. A request opens its ticket by `opened`, which settles first polls that arrive at
+once without waiting. Only a request opens a ticket, never the worker (`there`): a first poll that could not write its
 row leaves no ticket, a `close` after it finds none and answers `closed`, and nothing may start then; without a `close`
 the runner's next poll opens the ticket.
 
@@ -37,13 +37,17 @@ placement lock. A `poll` that renews a live grant, waits out its retry time or w
 counts a device and never sets a target (it only voids one). It takes the task, the session and its own ticket's row in
 the order of the judged path, each `SKIP LOCKED`, and keeps them until its commit: a stop of the session, a close of the
 task or a release mark (`capacity.marks`) commits before the poll reads the session, or waits until the poll committed,
-so nothing the runner acts on is ever handed out for a session that was over by then. While another transaction holds
-one of these rows the poll writes nothing, and its unlocked read answers only what is still true and harmless when it
-reaches the runner: a wait, a move, a closed ticket, how a placement ended. Never a grant, because it could not renew
-it: the lease might end during the runner's physical check and another start take the same room. A live placement only
-while the poll holds the task and the session and just the ticket is held (a report), and none that is over and only
-waits to be settled. Every other of those requests answers that the ticket waits (`Ended`), and the worker or the next
-poll renews the grant, answers or settles the placement or ends the ticket under the rows.
+so nothing the runner acts on is ever handed out for a session that was over by then. One `poll` takes no row at all:
+that of a closed ticket of kind `work` whose session and task are not over and whose live placement, if any, stands
+(`agent_hub.workplace.store.unjudged`). It starts nothing: the VM runs already, and the source only reads how it stands.
+So it answers a running placement also while another transaction holds the task or the session, maybe the stop of the
+session, and the next poll after that commit answers the end. While another transaction holds one of these rows any
+other poll writes nothing, and its unlocked read answers only what is still true and harmless when it reaches the
+runner: a wait, a move, a closed ticket, how a placement ended. Never a grant, because it could not renew it: the lease
+might end during the runner's physical check and another start take the same room. A live placement only while the poll
+holds the task and the session and just the ticket is held (a report), and none that is over and only waits to be
+settled. Every other of those requests answers that the ticket waits (`Ended`), and the worker or the next poll renews
+the grant, answers or settles the placement or ends the ticket under the rows.
 A grant is only written under the placement lock, so the grants of a device
 (below, "Several grants per device") and the order of its tickets hold. A new ticket and a ticket the
 unlocked read finds due (no live grant, no release asked, its retry time passed) are left to the worker at once,
@@ -262,8 +266,8 @@ Eligible = tuple[tuple[int, Candidate, Any], ...]
 """The eligible candidates of a judgement in the scheduler's order (`agent_hub.scheduler.core.Judged.eligible`)."""
 WEIGHED = 4
 """The targets of a move one admission weighs with their bookings at most, the least occupied first, among those with
-room by their reported RAM (ADR-1191: each costs a few statements, so the call stays within 100 ms however many devices
-the workgroup has)."""
+room by their reported RAM (ADR-1191: each costs a few statements, so the call stays within its maximum however many
+devices the workgroup has)."""
 
 
 class Declared(BaseModel):
@@ -1915,6 +1919,9 @@ def dispatch(
             raise
         unjudged = later.waits(req)  # the worker ends, renews or settles the ticket, as after `close_or_leave`
     if unjudged is not None:
+        if req.kind == "run" and unjudged.get("placement_state") == "lost":
+            # a started test whose target fell silent: its task no longer works (ADR-4759), after the commit
+            effects.signal(runplace.SIGNAL, task_id=task_id)
         return later.told(db, device, req, unjudged, now) if leave else unjudged
     if leave:
         # a judgement reads every device of the workgroup: never in a request, also while its locks are free (ADR-1191,
@@ -1990,6 +1997,8 @@ def _under_lock(
             # the target learns of its attempt at once, not with its next periodic reconcile: the hint goes out after
             # the commit (`Effects.flush` of the route), as the report and the cancel hint the other device
             effects.hint(answer["device_id"], "reconcile", {})
+            # the test now waits for the VM of this attempt, which a runner of before ADR-4759 never says
+            effects.signal(runplace.SIGNAL, task_id=task_id)
         return answer
     if vm_class is None or vm_class not in CLASSES or req.cpus not in CLASSES[vm_class].cpus:
         ended = _unoffered_placed(db, device, req, now, key)

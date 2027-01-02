@@ -2,23 +2,27 @@
 
 A build that kept the facts of a changed pull request (`agent_hub.automerge.hubfacts`) notes that pull request, and so
 do the end of a merge request (`agent_hub.merging.requests.note_ended`) and a decision that took the outcome of an
-attempt or stopped a link (`agent_hub.automerge.hubdecide.note_end`). The end of a session's turn notes its task
-(`agent_hub.coordinator.signals`). The flow notes a pull request whose start of the light checks is lost for good, once
-it recorded the question `ci_lost` (`agent_hub.prflow.jobs`): no build follows that record. A note is one entry in
-memory: it reads and decides nothing, so the few workers that build the facts wait for no step. The first note after a
-pass took them wakes the job `SETTLE_S` later; every further one until then joins the same pass, so the pull requests
-of a task whose facts one push to the base changes within that time are one decision of that task.
+attempt or stopped a link (`agent_hub.automerge.hubdecide.note_end`). The end of a session's turn, of a task's last
+operation and of the task note the task (`agent_hub.coordinator.signals`), and so does whoever switches its mode
+`coordinator` off (`agent_hub.coordinator.withdraw`, `agent_hub.modes`). The flow notes a pull request whose start of
+the light checks is lost for good, once it recorded the question `ci_lost` (`agent_hub.prflow.jobs`): no build follows
+that record. A note is one entry in memory: it reads and decides nothing, so the few workers that build the facts wait
+for no step. The first note after a pass took them wakes the job `SETTLE_S` later; every further one until then joins
+the same pass, so the pull requests of a task whose facts one push to the base changes within that time are one decision
+of that task.
 
 The notes live in the hub process only. One lost with a restart, or dropped at the bound, costs the time until
 `coordinator.sweep` reaches its task: a pass of it decides at most `jobs.SWEEP_LIMIT` tasks, the first of a new process
-the first ones, and each further pass goes on after the last. Every function is called on any thread, after the commit
-of what the step is to read.
+the first ones, and each further pass goes on after the last. A pull request the hub no longer leads waits until
+`openpulls.sweep` reaches it, which goes through the open pull requests in the same way. Every function is called on
+any thread, after the commit of what the step is to read.
 """
 
 from __future__ import annotations
 
 import threading
 from collections.abc import Iterable
+from typing import Final
 from uuid import UUID
 
 from agent_hub.jobs import wake
@@ -41,13 +45,22 @@ def _bounded[T](kept: dict[T, None]) -> None:
         del kept[next(iter(kept))]
 
 
+def _put_back[T](kept: dict[T, None], older: Iterable[T]) -> None:
+    """Put `older` in front of the entries of `kept`, which it changes in place."""
+    whole = dict.fromkeys(item for item in older if item not in kept) | kept
+    kept.clear()
+    kept.update(whole)
+    _bounded(kept)
+
+
 class Noted:
-    """The notes since the last pass (module docstring)."""
+    """The notes since the last pass (module docstring). Its two dictionaries are changed under the lock and never
+    replaced: a note names its one before it holds the lock (`_put`), and one replaced meanwhile would lose the note."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._pulls: dict[Key, None] = {}
-        self._tasks: dict[UUID, None] = {}
+        self._pulls: Final[dict[Key, None]] = {}
+        self._tasks: Final[dict[UUID, None]] = {}
         self._called = False
         """A note since the last `take` woke the job; notes put back (`back`) do not count."""
 
@@ -82,10 +95,8 @@ class Noted:
         again since keeps the place of that newer note. The pass wakes the job for them itself, and the next new note
         still wakes it as the first one."""
         with self._lock:
-            self._pulls = dict.fromkeys(key for key in pulls if key not in self._pulls) | self._pulls
-            self._tasks = dict.fromkeys(key for key in tasks if key not in self._tasks) | self._tasks
-            _bounded(self._pulls)
-            _bounded(self._tasks)
+            _put_back(self._pulls, pulls)
+            _put_back(self._tasks, tasks)
 
 
 NOTED = Noted()
@@ -100,6 +111,6 @@ def note_pull(key: Key) -> None:
 
 
 def note_task(task_id: UUID) -> None:
-    """The task is due: the turn of one of its sessions ended."""
+    """The task is due: the turn of one of its sessions ended, nobody of it works any more, or its mode went off."""
     if NOTED.task(task_id):
         wake(JOB, after=SETTLE_S)

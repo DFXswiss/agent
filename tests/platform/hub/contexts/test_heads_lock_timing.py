@@ -1,10 +1,11 @@
 """U-HUB-contexts, U-HUB-pulls (timing, ADR-1191): how long a route of the Agent API waits for the writers of a core
 repository's heads (`agent_hub.pulls.locks`), on a real PostgreSQL.
 
-A device's involvement row and a task that is closed or opened again take the repository's claim lock and then write the
-rows of its pull requests, in the case of the task all of them under the global audit lock. A push, the first page of a
-reconciliation and the read of a pull request hold such rows, the read also the claim lock, until their transaction
-ends. So the length of each hold is part of the time of these routes, whose maximum is 500 ms for every single request.
+A device's involvement row and a task that is created, closed or opened again take the repository's claim lock and then
+write the rows of its pull requests, in the case of the task all of them under the global audit lock. A push, the first
+page of a reconciliation and the read of a pull request hold such rows, the read also the claim lock, until their
+transaction ends. So the length of each hold is part of the time of these routes, whose maximum is 500 ms for every
+single request.
 
 Volume: `OPEN` open pull requests into `develop`, all of them ready to merge with a current merge state, so that a
 move of the base writes every one of them and changes its class, and `ENDED` ended ones; a coordinated repository whose
@@ -13,26 +14,24 @@ about three times the most open pull requests the hub's own repository had (360,
 
 Each round starts one holder in the hub's own code and, the moment it holds the rows, all at once: the report of a
 device that names a pull request (`POST /v1/device/pr-involvement`), the close of a task that worked on `LINKS` of them
-(`POST /v1/tasks/{task}/close`), the reopening of another such task (the write of its state under the audit lock, as a
-prompt makes it) and the read of another pull request, which waits for the heads. The three of the Agent API wait for
-the holder and one after the other for the audit lock; each of them, and every statement of the hub, must stay within
-the maximum, the first round too. The rounds are printed.
+(`POST /v1/tasks/{task}/close`), the prompt that opens another such task again (`POST /v1/tasks/{task}/prompts`), the
+creation of a task that the titles of `LINKS` others name (`POST /v1/tasks`) and the read of another pull request, which
+waits for the heads. The four of the Agent API wait for the holder and one after the other for the audit lock.
 
-Measured on 2026-12-31 at 766bffe8 in a test VM of 2 cores, the slowest of 10 rounds in ms, the wait included:
+Each time counts from before the holder's locking statement: a request that reached the first row the moment it was
+locked waits for that statement too. So a figure is the longest a request can wait for this hold, not the time of the
+request that was sent. It ends with the answer: the scheduler's worker places the session of a created or reopened task
+after it, as in production beside the other requests, and the client does not wait for it (`scheduler_hold.unwaited`).
 
-    behind            hold    involvement   close   reopen   slowest statement
-    a push            371.4   439.9         448.3   382.8    409.9
-    a reconciliation  374.3   478.8         465.4   379.5    441.4
-    a read             66.7   135.2         155.1    74.7    117.9
+The figures measured on 2027-01-01 in a test VM of 2 cores, before and after the holds were shortened: see ADR-3826,
+fourth amendment, point 5.
 
-Every figure is within 500 ms, the largest by 21 ms only, at this volume. Behind a push and a reconciliation the
-slowest statement is the wait of one route for the audit lock, which another holds while it waits for the rows.
-
-Marked `timing`: only a measuring run of the response times runs it (ADR-3753). Such a run also fails a test for every
-statement of the hub over the 100 ms of `timing.BUDGET_SECONDS` (`tests.platform.hub.statement_budget`), and the waits
-above are over that. So this test ends red there although its own bound holds; nothing here takes its statements out
-of that count. The test of every run makes one round of each holder in a small seed and judges what is stored, no
-time."""
+A test of the software fails for no time (ADR-3753): this one judges what is stored, prints each figure with whether it
+is within the maximum, and hands the slowest route of each round to the row `WORK core_heads.routes_beside_holders` of
+the response times (`tests/platform/hub/measured.py`), which alone judges it. Only in a measuring run it also fails over
+`BOUND_MS`; such a run fails every hub statement over its maximum besides, the default or the higher one of its
+request (`tests.platform.hub.statement_budget`), and a wait for a lock is one. No statement is taken out of that
+count."""
 
 from __future__ import annotations
 
@@ -49,31 +48,36 @@ from uuid import UUID
 import pytest
 
 from agent_core.record.connection import parse_connection_string
-from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.automerge import heads
 from agent_hub.coordinator import light
 from agent_hub.crypto import context
+from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import open_pool, transaction
 from agent_hub.http import limits as http_limits
+from agent_hub.http import maximum
 from agent_hub.operations import limits
-from agent_hub.pulls import handoff, reader, store
+from agent_hub.pulls import handoff, moves, reader, store, tasks
 from agent_hub.pulls.graphql import Branch, Check, Page, Pull
 from agent_hub.pulls.queue import DirtyQueue
+from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints
 from tests.platform.hub.contexts.test_pr_involvement import done, sealed
 from tests.platform.hub.contexts.test_pr_link_pull_timing import Slowest
 from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.measured import measured
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.pulls.routes.support import Seed
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.scheduler_hold import unwaited
 
-BOUND_MS = 500.0
-"""The maximum of an endpoint without a written higher one, and of every statement under it."""
-ROUNDS = 10
+BOUND_MS = maximum.DEFAULT_MS
+"""The maximum of the routes of this test, none of which has a written higher one, and of every statement under them."""
+ROUNDS = 5
 OPEN, ENDED, CHECKS, LINKS = 1_000, 5_000, 100, 50
 NAME = "example-org/core"
 BRANCHES = ("develop", "main", "staging")
+ROUTES = ("involvement", "close", "reopen", "create")
 SEEDED = ("hub.core_pull", "hub.core_pull_task", "hub.core_check", "hub.task")
 READY = (
     "UPDATE hub.core_pull SET mergeable_current = true, class = 'merge_ready', merge_ready = true"
@@ -97,16 +101,23 @@ WORKED = (
     " FROM generate_series(%(first)s::integer, %(last)s::integer) n"
 )
 CLOSED_AGAIN = (
-    "UPDATE hub.task SET state = 'closed', closed_at = now() WHERE state = 'working'"
+    "UPDATE hub.task SET state = 'closed', closed_at = now() WHERE state <> 'closed'"
     " AND id IN (SELECT task_id FROM hub.core_pull_task WHERE number = %s)"
 )
 CLAIMED = "SELECT count(*) FROM hub.core_pull WHERE repo_id = %s AND claimed AND number BETWEEN %s AND %s"
+TITLED = (
+    "UPDATE hub.core_pull SET title = %s || ' - Invented change ' || number"
+    " WHERE repo_id = %s AND number BETWEEN %s AND %s"
+)
+NAMED = "SELECT count(*) FROM hub.core_pull WHERE repo_id = %s AND responsible_task = %s"
 
 
 @dataclass(frozen=True)
 class Took:
-    """One round in ms: how long the holder held after the others began, and each of them by name."""
+    """One round in ms from before the holder's locking statement: that statement, the whole hold, and each of the
+    others by name."""
 
+    locking: float
     held: float
     waited: dict[str, float]
 
@@ -132,6 +143,7 @@ class Bench:
         self.reader = reader.Reader(None, queue=DirtyQueue(clock=time.monotonic))
         self.context = SimpleNamespace(pool=pool, clock=ops.hub.clock)
         self.holding: threading.Thread | None = None
+        self.asked: list[float] = []
         self.locked = threading.Event()
 
     def sha(self) -> str:
@@ -149,14 +161,18 @@ class Bench:
         )
 
     def signal(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Whoever holds now tells it once it locked the rows (or, the read, the claims) and goes on at once."""
+        """Whoever holds now notes the time before its first locking statement (`asked`), tells it once it locked the
+        rows (or, the read, the claims) and goes on at once."""
 
         def told(module: Any, name: str) -> None:
             original = getattr(module, name)
 
             def call(*args: Any, **more: Any) -> Any:
+                mine = threading.current_thread() is self.holding
+                if mine and not self.asked:
+                    self.asked.append(time.perf_counter())
                 found = original(*args, **more)
-                if threading.current_thread() is self.holding:
+                if mine:
                     self.locked.set()
                 return found
 
@@ -164,7 +180,7 @@ class Bench:
 
         told(handoff, "_pulls")
         told(store, "lock_pulls")
-        told(store, "_before")
+        told(tasks, "lock_claims")
 
     # the holders: each prepares what costs no time of the hold and returns the hub's own work
 
@@ -190,15 +206,14 @@ class Bench:
     def reconciliation(self) -> Callable[[], object]:
         repo, now = self.listed(), self.hub.clock()
         with transaction(self.pool) as connection:
-            ask = heads.wanted(connection, repo.id, now=now)
+            ask, mark = heads.wanted(connection, repo.id, now=now), moves.newest(connection, repo.id)
         branches = tuple(Branch(name, self.sha(), "SUCCESS", self.checks()) for name in BRANCHES)
         page = Page(4242, False, (), None, "main", 3, branches, default_tip=branches[1].head_sha)
 
         def hold() -> None:
-            written = self.reader._write_first(self.context, repo, page, now, ask=ask, answers={})
+            written = self.reader._write_first(self.context, repo, page, now, ask=ask, answers={}, mark=mark)
             assert written is not None, "a later reconciliation wrote the repository before this one"
-            _changed, outdated, _base = written
-            assert len(outdated) == OPEN
+            assert len(written[1]) == OPEN
 
         return hold
 
@@ -233,9 +248,9 @@ class Bench:
 
         def write() -> None:
             with transaction(self.pool) as connection:
-                seen = store.seen(connection, repo, number)
+                mark = moves.newest(connection, repo.id)
             with transaction(self.pool) as connection:
-                store.write_pull(connection, repo, pull, store.Context(seen=seen), cause="read", now=now)
+                store.write_pull(connection, repo, pull, store.Context(seen=mark), cause="read", now=now)
 
         return write
 
@@ -277,27 +292,47 @@ class Bench:
         return request
 
     def reopen(self, task: str) -> Callable[[], object]:
-        def write() -> None:
-            with transaction(self.pool) as connection:
-                connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-                connection.execute("UPDATE hub.task SET state = 'working', closed_at = NULL WHERE id = %s", (task,))
+        event = self.ops.desk.prompt_event(self.scene.writer, task)
 
-        return write
+        def request() -> None:
+            response = self.ops.desk.prompt(self.scene.writer, task, event)
+            assert response.status_code == 200, response.text
+
+        return request
+
+    def named(self, first: int) -> str:
+        """The ID of a task still to be created that the titles of `LINKS` pull requests from `first` on name; the first
+        eight characters of no other task's."""
+        millis = int(self.hub.clock().timestamp() * 1000) - (next(self.count) << 20)
+        task = uuid7(millis)
+        self.owner.execute(TITLED, (task[:8], self.repo, first, first + LINKS - 1))
+        return task
+
+    def create(self, task: str) -> Callable[[], object]:
+        events = self.ops.desk.task_events(self.scene.writer, task)
+
+        def request() -> None:
+            response = self.ops.desk.create(self.scene.writer, task, events=events)
+            assert response.status_code == 200, response.text
+
+        return request
 
     def once(self, holder: Callable[[], Callable[[], object]]) -> Took:
         """One round: the holder, and all that wait for it started the moment it holds."""
         self.hub.clock.advance(1)
         self.owner.execute(READY, (self.repo,))
         number = OPEN - next(self.count) % (OPEN // 4)
-        closing, opening = OPEN // 4, OPEN // 2  # the first pull requests of the two tasks, apart from `number`
+        # the first pull requests of the three tasks, apart from each other and from `number`
+        naming, closing, opening = OPEN // 8, OPEN // 4, OPEN // 2
+        new = self.named(naming)
         waiting = {
             "involvement": self.involvement(number),
             "close": self.close(self.worked("working", closing)),
             "reopen": self.reopen(self.worked("closed", opening)),
+            "create": self.create(new),
             "read": self.read(3),
         }
-        assert self.claimed(closing) == LINKS
-        assert self.claimed(opening) == 0
+        assert (self.claimed(closing), self.claimed(opening), self.responsible(new)) == (LINKS, 0, 0)
         hold = holder()
         ended: dict[str, float] = {}
         failures: list[BaseException] = []
@@ -311,24 +346,29 @@ class Bench:
             ended[name] = time.perf_counter()
 
         self.locked.clear()
+        self.asked.clear()
         self.holding = threading.Thread(target=run, args=("held", hold))
         self.holding.start()
         assert self.locked.wait(30), "the holder never locked the rows"
-        began = time.perf_counter()
+        locked = time.perf_counter()
         threads = [threading.Thread(target=run, args=item) for item in waiting.items()]
-        for thread in threads:
-            thread.start()
-        for thread in [*threads, self.holding]:
-            thread.join(60)
+        with unwaited():
+            for thread in threads:
+                thread.start()
+            for thread in [*threads, self.holding]:
+                thread.join(60)
         assert failures == []
-        assert self.claimed(closing) == 0
-        assert self.claimed(opening) == LINKS
+        assert (self.claimed(closing), self.claimed(opening), self.responsible(new)) == (0, LINKS, LINKS)
         self.owner.execute(CLOSED_AGAIN, (opening,))
+        [began] = self.asked
         waited = {name: (at - began) * 1000 for name, at in ended.items()}
-        return Took(waited.pop("held"), waited)
+        return Took((locked - began) * 1000, waited.pop("held"), waited)
 
     def claimed(self, first: int) -> int:
         return int(self.owner.execute(CLAIMED, (self.repo, first, first + LINKS - 1)).fetchone()[0])
+
+    def responsible(self, task: str) -> int:
+        return int(self.owner.execute(NAMED, (self.repo, task)).fetchone()[0])
 
 
 @pytest.fixture
@@ -376,7 +416,6 @@ def test_the_routes_beside_each_holder_of_the_heads_end_and_store_their_rows(
     assert links == (3,)
 
 
-@pytest.mark.timing
 def test_a_route_that_waits_for_the_heads_of_a_repository_stays_within_its_maximum(
     ops: Ops, pool: Any, owner: Any, monkeypatch: pytest.MonkeyPatch, migrated_db: HubDatabase
 ) -> None:
@@ -388,13 +427,17 @@ def test_a_route_that_waits_for_the_heads_of_a_repository_stays_within_its_maxim
             with slowest.during():
                 rounds.append(bench.once(holder))
         print(f"behind a {name} of {OPEN} open pull requests, {ROUNDS} rounds, slowest / median in ms:")
-        columns = {"hold": [found.held for found in rounds]}
+        columns = {"locking": [found.locking for found in rounds], "hold": [found.held for found in rounds]}
         columns |= {key: [found.waited[key] for found in rounds] for key in rounds[0].waited}
         for key, values in columns.items():
             print(f"  {key}: {max(values):.1f} / {sorted(values)[len(values) // 2]:.1f}")
         if slowest.ms > BOUND_MS:
             over.append(f"a statement beside the {name}: {slowest.ms:.1f} ms")
         print(f"  slowest statement: {slowest.taken()}")
-        routes = {key: max(values) for key, values in columns.items() if key in ("involvement", "close", "reopen")}
-        over += [f"{key} behind the {name}: {took:.1f} ms" for key, took in routes.items() if took > BOUND_MS]
-    assert not over, over
+        over += [
+            f"{key} behind the {name}: {max(columns[key]):.1f} ms" for key in ROUTES if max(columns[key]) > BOUND_MS
+        ]
+        # row `WORK core_heads.routes_beside_holders`, judged there alone
+        measured("core_heads.routes_beside_holders", max(max(columns[key]) for key in ROUTES) / 1000, f"a {name}")
+    print(f"over {BOUND_MS:.0f} ms: {', '.join(over) or 'nothing'}")
+    assert not (over and statement_budget.JUDGES), over

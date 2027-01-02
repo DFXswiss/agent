@@ -25,12 +25,13 @@ A text, a platform job or a check that still asks for one does not change that.
 
 A repository may keep one row per test run
 (`test,last_run,duration_seconds,cpu_cores,result,ignored_until`) and one per endpoint
-(`endpoint,duration_ms,measured_at,ignored_until`), times in UTC.
+(`endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason`), times in UTC.
 
 - Values come only from a real run, entered with the repository's script and never by hand.
-  Enter a red run as red and a value over 100 ms as it is, and name both in the pull request.
-- A time of 0, or none, means never run, and the row is due.
-  What did not run keeps its row.
+  Enter a red run as red and a value over its maximum as it is, and name both in the pull request.
+- `max_ms` is the endpoint's maximum for every single request, 500 ms by default; a higher one without a reason in
+  `max_reason` is red, also on an ignored row, and reviews judge the reason: being slow today is none.
+- A time of 0, or none, means never run, and the row is due; what did not run keeps its row.
 - A repository without such lists names each run, its result and its time in the pull request's text.
 
 ## What your pull request owes
@@ -49,11 +50,12 @@ A repository may keep one row per test run
 
 ## A failure your change did not cause
 
-A red run or a value over 100 ms for a reason outside your change does not hold your pull request, and neither does a
-row you cannot renew for such a reason.
+A red run or a value over its maximum for a reason outside your change does not hold your pull request, and neither
+does a row you cannot renew for such a reason.
 
 1. Enter what the real run gave.
 2. Assign who repairs it with `task.capture`: a task or pull request that already works on it, else a new task.
+   The hub starts the new task at once, and a named one without a session after an hour; nobody else has to.
    When the operation is refused, name the missing task in your last answer.
 3. Ignore the row with its list's script: `--ignore "<name>" <time>`, at most 30 days ahead (`2027-01-10T00:00:00Z`).
    A new or longer time of a test run of DFXswiss/agent is `--ignore "<name>" <time> <task ID>`, at most 3 days ahead.

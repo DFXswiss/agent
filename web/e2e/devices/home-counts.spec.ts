@@ -54,10 +54,37 @@ async function counts(
   await openMoreTiles(page);
   for (const [name, count] of Object.entries(numbers))
     await expect(tile(page, name)).toHaveAttribute('data-count', String(count), wait);
-  for (const name of ['person', 'merge', 'decision', 'paused', 'pull', 'todo'])
+  for (const name of ['person', 'merge', 'decision', 'paused', 'pull', 'todo', 'unknown', 'pending'])
     await expect(tile(page, name)).toHaveAttribute('data-count', '0');
   await expect(tile(page, 'done')).toHaveAttribute('data-count', String(today), wait);
 }
+
+/**
+ * Every tile of "More situations" in its order: the situations that need a person first, then the others with the wait
+ * that ends by itself and the device that does not answer (ADR-4759), and "Finished today".
+ */
+const ALL_TILES = [
+  'answer',
+  'person',
+  'merge',
+  'decision',
+  'stuck',
+  'result',
+  'paused',
+  'pull',
+  'todo',
+  'unknown',
+  'pending',
+  'working',
+  'done',
+];
+
+/** The names of the tiles "More situations" shows. */
+const shownTiles = (page: Page) =>
+  page
+    .getByTestId('overview.more.panel')
+    .locator('button[data-count]')
+    .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-testid')!.replace('overview.count.', '')));
 
 const titles = (page: Page, list: string) =>
   page.getByTestId(`attention.group.${list}`).getByTestId('attention.item').getByTestId('tasks.row.title');
@@ -140,7 +167,7 @@ test('the situations show one overview of all tasks, each counted once, a tile l
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/situation$`));
   await counts(page, { answer: 1, stuck: 1, result: 1, working: 1 }, 1);
   await expect(page.getByTestId('attention.counters')).toHaveCount(0);
-  await expect(page.getByTestId('overview.more.panel').locator('button[data-count]')).toHaveCount(11);
+  expect(await shownTiles(page)).toEqual(ALL_TILES);
   await expect(tile(page, 'answer')).toHaveAttribute('aria-pressed', 'true');
   await expect(titles(page, 'situation:answer')).toHaveText([ASK]);
   expect(await layoutProblems(page)).toEqual([]);
@@ -153,7 +180,16 @@ test('the situations show one overview of all tasks, each counted once, a tile l
   await expect(tile(page, 'stuck')).toHaveAttribute('aria-label', 'Stuck: 1');
   await expect(line(page, 'result')).toContainText('Result ready');
   await expect(line(page, 'working')).toContainText('Running');
-  await explains(page, 'overview.more.info', 'Running: An agent is starting or working');
+  await explains(page, 'overview.more.info', 'Running: An agent is working or a machine is running its action');
+  // a wait is never counted as running (ADR-4759): it has a situation of its own, and so has a device that is silent
+  await expect(line(page, 'pending')).toContainText('Goes on by itself');
+  await explains(
+    page,
+    'overview.more.info',
+    'Goes on by itself: Nothing of it works now: it waits for something other than a person',
+  );
+  await expect(line(page, 'unknown')).toContainText('Not known');
+  await explains(page, 'overview.more.info', 'Not known: Its computer does not say whether it works');
   await expect(line(page, 'done')).toContainText('Finished today');
   await explains(page, 'overview.more.info', 'Finished today: Since midnight – not among the open ones');
 
@@ -161,7 +197,7 @@ test('the situations show one overview of all tasks, each counted once, a tile l
   await showTile(page, 'stuck');
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/situation\\?show=stuck$`));
   await expect(titles(page, 'situation:stuck')).toHaveText([CRASH]);
-  await explains(page, 'home.situation.info', 'Failed – somebody has to give it a push');
+  await explains(page, 'home.situation.info', 'Failed, or not known to be finished – somebody has to look at it');
   await expect(page.getByTestId('attention.group.situation:answer')).toHaveCount(0);
   expect(await layoutProblems(page)).toEqual([]);
   await showTile(page, 'result');
@@ -272,9 +308,12 @@ test('every card of the situations shows exactly one state in plain words, "Agen
   await showTile(page, 'result');
   await oneState(page, 'situation:result', 'Run the nightly build', 'result', 'Result ready – waiting for you');
 
-  // a new task whose agent is still starting reads "Starting", not "Agent is working"
+  // a new task whose agent is still starting reads "Starting", not "Agent is working": a start is a wait that ends by
+  // itself (ADR-4759 section 2), so its card stands under "Goes on by itself" and "Running" counts nothing
   const starting = await mainSession(await task('Start the deployment'));
   await walk(starting.session_id, START_STEPS);
-  await showTile(page, 'working');
-  await oneState(page, 'situation:working', 'Start the deployment', 'starting', 'Starting');
+  await showTile(page, 'pending');
+  await oneState(page, 'situation:pending', 'Start the deployment', 'starting', 'Starting');
+  await expect(tile(page, 'pending')).toHaveAttribute('data-count', '1', { timeout: 20_000 });
+  await expect(tile(page, 'working')).toHaveAttribute('data-count', '0');
 });

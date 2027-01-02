@@ -13,7 +13,9 @@
 //   ADR-1027) and the list also holds the models of the relayed families (`openai`, `google`, from the hub's table);
 //   the composer's agent field, the workgroup default and the task's model offer only the models of the chosen family
 //   (`core/tasks/combination.ts`). A malformed model or withheld row is left out; an answer without the three parts is `unavailable` (a
-//   hub of an older release has no such route and answers `not_found`).
+//   hub of an older release has no such route and answers `not_found`). The hub stores the list before it is asked for
+//   and names the time of its computation (`computed_at`, ADR-5092): null while it has stored none for the person yet,
+//   absent from a hub of an older release; a value that is no time makes the answer `unavailable`.
 // - `modelState` and `selectable`: what the pickers say of a model and whether it may be chosen, as the hub names them
 //   (KONZEPT E-58: the client computes none of it) - `available`; `quota_used_up` with the earliest release, which may
 //   be chosen because the task waits for the release (ADR-641 section 2, ADR-081 section 3); `dfx_setting`,
@@ -89,6 +91,9 @@ export interface OrgModels {
   readonly default: { readonly access: string; readonly modelId: string | null };
   readonly models: readonly OfferedModel[];
   readonly withheld: readonly WithheldModel[];
+  /** When the hub computed the list (`computed_at`, Unix ms, ADR-5092): null while it has stored none for the person
+   *  yet - the list is then empty -, absent from a hub of an older release. */
+  readonly computedAt?: number | null;
 }
 
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== '';
@@ -113,10 +118,12 @@ function modelAccess(value: unknown): ModelAccess | null {
   return { kind: value.kind, available: value.available, reason, until };
 }
 
-/** The `unpinned` of a model: undefined for none, null when it is malformed. */
+/** The `unpinned` of a model: undefined for none, null when it is malformed. The contract requires all three of its
+ *  fields, so one without `until` is malformed too (a null `until` names no release). */
 function unpinnedResult(value: unknown): UnpinnedResult | null | undefined {
   if (value === undefined) return undefined;
   if (!isRecord(value) || !isOneOf(MODEL_STATES, value.state) || typeof value.selectable !== 'boolean') return null;
+  if (value.until === undefined) return null;
   const until = moment(value.until);
   return until === undefined ? null : { state: value.state, until, selectable: value.selectable };
 }
@@ -163,10 +170,13 @@ export function parseOrgModels(body: unknown): OrgModels {
   }
   const { model_access: access, model_id: modelId } = body.default;
   if (!isText(access) || (modelId !== null && !isText(modelId))) throw new HubError('unavailable', 200);
+  const computedAt = body.computed_at === undefined ? undefined : moment(body.computed_at);
+  if (body.computed_at !== undefined && computedAt === undefined) throw new HubError('unavailable', 200);
   return {
     default: { access, modelId },
     models: body.models.map(offeredModel).filter((row) => row !== null),
     withheld: body.withheld.map(withheldModel).filter((row) => row !== null),
+    ...(computedAt !== undefined && { computedAt }),
   };
 }
 

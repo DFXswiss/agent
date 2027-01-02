@@ -27,7 +27,7 @@ the controller began) and one decision for each of them:
 
 | `decision` | The controller |
 |---|---|
-| `adopt` | takes `run` as the check run of that creation |
+| `adopt` | takes `run`, which shows what the newest attempt said, as the check run of that creation |
 | `wait` | creates nothing and asks again |
 | `create` | may send it once more; `reason` `absent`: the record proves that it made none; `unproven`: it does not |
 | `stop` | creates nothing and asks again; the report it names had its creation without a proof |
@@ -172,7 +172,7 @@ GRANT = (
     " FROM unnest(%(ids)s::uuid[], %(reasons)s::text[], %(unproven)s::text[]) AS g (id, reason, unproven)"
     " WHERE c.id = g.id"
 )
-"""Keep a grant (`_grant`); `unproven` is one text per creation, its `REPORTS` joined by commas."""
+"""Keep a grant (`grant`); `unproven` is one text per creation, its `REPORTS` joined by commas."""
 STATEMENTS = (READ, SERVED, HEAR, HEARD, GRANT)
 """`tests/platform/hub/contexts/test_mirror_ci_reports_timing.py` times them."""
 
@@ -329,21 +329,31 @@ def decide(asked: Asked, heard: Heard, found: Record, now: datetime) -> tuple[st
     does not grant yet is a new authorization, which the caller keeps.
 
     An older file is told so before anything else: what it says of the newest attempt is not what was sent. A run that
-    ended otherwise than that attempt said is not taken up: it is one from before a lost file, or somebody else ended
-    it. The record names it, so it stands against no proof that the report is not there. Where nobody knows what was
-    sent, the run counts that ended as the controller would say now."""
+    shows something else than that attempt said (`_answers`) is not taken up: it is one of an earlier attempt, whose
+    delivery came first, or from before a lost file, or somebody else ended it. The record names it, so it stands
+    against no proof that the report is not there."""
     waited = now - heard.attempted_at
     proven = missing(found.current, found.lost_at, sent_at=heard.sent_at, waited=waited)
     if asked.given_up:
         return ("done" if proven or waited >= LATE else "wait"), None, None
     if asked.attempts < heard.attempts:
         return "wait", None, None
-    since, sent = heard.sent_at - SKEW, asked.sent or heard.sent or asked.report
+    since = heard.sent_at - SKEW
     for number, name, status, conclusion, as_of in found.runs:  # newest first
-        said = status != "completed" or conclusion == sent
-        if name == asked.name and number > asked.known and as_of >= since and said:
+        newer = name == asked.name and number > asked.known and as_of >= since
+        if newer and _answers(asked, heard, status, conclusion):
             return "adopt", number, None
     return _again(asked, heard, waited, proven=proven)
+
+
+def _answers(asked: Asked, heard: Heard, status: str, conclusion: str | None) -> bool:
+    """Whether a run that shows `status` and `conclusion` may be the one of the newest attempt: it shows what that one
+    said, its phase too, as nobody changes a run the controller does not know. Where nobody knows what was sent, every
+    unfinished run counts, and the one that ended as the controller would say now."""
+    sent = asked.sent or heard.sent
+    if sent is None:
+        return status != "completed" or conclusion == asked.report
+    return sent == (conclusion if status == "completed" else status)
 
 
 def _again(asked: Asked, heard: Heard, waited: timedelta, *, proven: bool) -> tuple[str, None, str | None]:

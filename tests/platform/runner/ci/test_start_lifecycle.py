@@ -9,6 +9,7 @@ counts distinct keys would not see a second execution of the same key."""
 from __future__ import annotations
 
 import asyncio
+import json
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -27,6 +28,7 @@ from .test_controller import DEFINITION, NEW, _statuses
 from .test_controller_elsewhere import URL, LinkingGitHub
 from .test_starts_controller import (
     DRAFT,
+    FIFTH,
     FOURTH,
     KEY,
     MIXED,
@@ -609,6 +611,81 @@ def test_an_admins_start_outside_the_core_repositories_counts_only_for_the_workg
         assert (link.hub.ended[OTHER][0], _started(link)) == ("taken", [(7, SHA, "lint")])
     else:
         assert (link.hub.ended[OTHER][:2], _started(link)) == (("refused", "other_workgroup"), [])
+
+
+OLDER = {"repo": KEY[0], "number": 7, "sha": SHA}
+"""What a ledger names of the head."""
+
+
+@pytest.mark.parametrize(
+    ("mark", "bearers", "starts"),
+    [({}, [], False), ({}, [["lint", WG]], True), ({"scoped": True}, [], True)],
+    ids=["an older controller's", "with its workgroup", "this controller's"],
+)
+def test_an_order_the_ledger_keeps_of_a_start_without_a_workgroup_waits_only_with_one(
+    tmp_path: Path, mark: dict[str, Any], bearers: list[list[str]], starts: bool
+) -> None:
+    """Review 1 of #4503, a security defect, one step after the start itself: the hub had confirmed the start of a
+    controller from before the hub's word `outside`, and its order waited in the ledger without a workgroup. Only this
+    controller's own entry (`scoped`) or a named workgroup lets it start; the poll follows the draft for an ordinary
+    start that orders nothing."""
+    control, link, _github, clock, logs = _setup(tmp_path)
+    ledger: dict[str, Any] = {
+        "heads": [],
+        "cancels": {},
+        "orders": [],
+        "pending": [{**OLDER, "names": ["lint"]}],
+        "poll_only": [{**OLDER, "orders": ["lint"], "runs": [], **mark}],
+        "bearers": [[KEY[0], 7, SHA, bearers]] if bearers else [],
+    }
+    (tmp_path / "spool" / LEDGER).write_text(json.dumps(ledger), encoding="utf-8")
+    link.hub.starts[FIFTH] = start(FIFTH, checks=("gone",))
+    _ticks(control, clock, 6)
+    assert _started(link) == ([(7, SHA, "lint")] if starts else [])
+    assert ("ci.order_unproven number=7 checks=1" in logs) is (not starts)
+
+
+def test_of_an_older_ledger_s_orders_only_those_without_a_workgroup_are_dropped(tmp_path: Path) -> None:
+    """Review 2 of #5085: one entry of an older controller with an order a workgroup is named for and one without. Only
+    the second goes, from the pending orders as well, and its check is borne by nobody until a new start."""
+    control, link, _github, clock, logs = _setup(tmp_path)
+    ledger: dict[str, Any] = {
+        "heads": [],
+        "cancels": {},
+        "orders": [],
+        "pending": [{**OLDER, "names": ["lint", "unit"]}],
+        "poll_only": [{**OLDER, "orders": ["lint", "unit"], "runs": []}],
+        "bearers": [[KEY[0], 7, SHA, [["lint", WG]]]],
+    }
+    (tmp_path / "spool" / LEDGER).write_text(json.dumps(ledger), encoding="utf-8")
+    link.hub.starts[FIFTH] = start(FIFTH, checks=("gone",))
+    _ticks(control, clock, 6)
+    assert _started(link) == [(7, SHA, "lint")]
+    assert "ci.order_unproven number=7 checks=1" in logs
+    assert control.bearers == {KEY: (SHA, {"lint": WG, "unit": controller_module.NOBODY})}
+    kept = control.poll_only.get(KEY)
+    assert kept is None or "unit" not in kept.orders
+
+
+def test_an_older_ledger_s_none_for_the_check_without_a_workgroup_lifts_nothing(tmp_path: Path) -> None:
+    """Review 1 of #5414: where the older ledger named a workgroup for another check of the head, that controller wrote
+    the check of the start without a workgroup as None. It was read as lifted and the check started; it is borne by
+    nobody like every other such check."""
+    control, link, _github, clock, logs = _setup(tmp_path)
+    ledger: dict[str, Any] = {
+        "heads": [],
+        "cancels": {},
+        "orders": [],
+        "pending": [{**OLDER, "names": ["lint"]}],
+        "poll_only": [{**OLDER, "orders": ["lint"], "runs": []}],
+        "bearers": [[KEY[0], 7, SHA, [["unit", WG], ["lint", None]]]],
+    }
+    (tmp_path / "spool" / LEDGER).write_text(json.dumps(ledger), encoding="utf-8")
+    link.hub.starts[FIFTH] = start(FIFTH, checks=("gone",))
+    _ticks(control, clock, 6)
+    assert _started(link) == []
+    assert "ci.order_unproven number=7 checks=1" in logs
+    assert control.bearers == {KEY: (SHA, {"unit": WG, "lint": controller_module.NOBODY})}
 
 
 def test_the_ledger_drops_a_mark_that_does_not_fit() -> None:

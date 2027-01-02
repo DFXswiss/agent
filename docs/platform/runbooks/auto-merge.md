@@ -191,6 +191,7 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
   Without that row the next push of the owner's task heals it as well.
   A request without a link stops `link_conditions` while a link of the pull request still has conditions of its own, also after its task ended, and `link_opened` when a link auto-merge would take is open again: that link then decides.
   A request whose assessment lifted the exemption goes back to `queued` with `owner_changed` when the owner's row ends, the person is no admin any more or the present head lost its proof before the write, also from GitHub's merge queue; it is assessed again under the rules of everybody else.
+  A request assessed to merge before its Review 2 goes back the same way with `review_rule_changed` when an admin takes the release back or sets the merge setting to `both` before the merge is sent; nothing is to be repaired, and it merges once Review 2 is there.
   Outside the core repositories the exemption never holds: the hub keeps no record of the heads a branch had there, so the owner's pull requests follow the rules of everybody else.
   Read and change the owners with `agent-platform repo merge-owner list --org <org_id>` and `repo merge-owner set --org <org_id> --person <person_id> --merges on|off` (admins only; each change is the audit row `org.merge_owner`); a name whose person is no active admin counts nothing (`counts` false).
   To hold one of their pull requests, set it `off` or use the draft hold or the freeze; a fork and a release base stay with a person.
@@ -200,7 +201,10 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
   A merge request whose head got a merge blocker after its assessment ends `assessment_failed` with the blocker `merge_blockers`.
   An admin of the organization reads and changes the setting on the page "When the hub merges" (`/o/:org/settings/merge-rules`) or with `agent-platform repo merge-rule list --org <org_id>` and `repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both [--pulls all|admins] [--repair-ignores on|off] [--verified-rows on|off] [--database-notice on|off]`.
   It counts with the hub's next decision, needs no deploy, and each change is the audit row `org.merge_rule` with the values before and after.
-  With `--repair-ignores on` a pull request that ignores a test run merges only when the entry names the repair task or the overrun of 100 ms ([ADR-3374](../adr/3374-a-new-ignore-of-a-test-row-names-its-repair-task.md)); that value counts with the next build of the pull request's facts.
+  For one pull request or one task an admin releases the same with `agent-platform pr merge-after --pr <owner/name>#<n> review1` or `agent-platform task merge-after --task <task_id> review1`, and takes it back with `inherit` (ADR-1153, amendment of 2026-12-30).
+  Without a value both show what holds, on which level, who set it and when; the audit rows are `pr.merge_release` and `task.merge_release`.
+  A release is refused with `not_core`, `release_pull` or `release_base` where it cannot hold.
+  With `--repair-ignores on` a pull request that ignores a test run merges only when the entry names the repair task or the overrun of a time bound ([ADR-3374](../adr/3374-a-new-ignore-of-a-test-row-names-its-repair-task.md)); that value counts with the next build of the pull request's facts.
   With `--verified-rows on` no head of the repository, whatever its base, is Ready or merged until its light workflow named a green verdict on its heavy test rows ([ADR-3478](../adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)); that value counts with the next build too.
   Set it only for a repository whose light workflow names that verdict in an annotation, as `platform-pr-check.yml` of DFXswiss/agent does; elsewhere every head would wait for it without an end.
   Where a head stays unjudged after several re-runs, only one new run of that workflow ends it: a person with write access starts it on GitHub (Actions, the workflow, "Run workflow" at the branch).
@@ -240,7 +244,11 @@ The hub's answer tells the device what to tell the task's live session, and the 
 
 - `merged`: "The hub merged pull request <repo>#<n> at head <sha>", once the hub took the merge;
 - `refused` with GitHub's code, and `stopped` after three refusals of one head (a refusal for the missing permission `workflows` counts none: the head is ordered again once a newer verification shows the grant);
-- the reason that holds a head whose needed reviews are clean: a red check, a red guard (named by its source: the guard's status `A38 / report`, or the gate's `agent/approval` where the guard is removed), the migration status, a conflict, a review requesting changes, the pull request text, the merge criteria, a protected path, mixed or unreleased rules documents, or no allowed merge method.
+- the reason that holds a head whose needed reviews are clean: a red check, a red guard (named by its source: the guard's status `A38 / report`, or the gate's `agent/approval` where the guard is removed), the migration status, a conflict, a review requesting changes, the pull request text, the merge criteria, a protected path, mixed or unreleased rules documents, or no allowed merge method;
+- `checks_unread` in place of a red check or the gate's red verdict while the hub could not read all checks or workflow runs of the head and nothing it did read is a failure: it does not know whether a check is red, reads again by itself, and the session looks at the checks.
+  It is told at most once per head and never after a red check or guard was told for it; a failure found later is still told.
+  A gate verdict whose own text names a reason no check explains, such as a head two open pull requests share, is told as the red guard.
+  The link shows `checks` or `guard` meanwhile, and a runner without `notice.checks_unread` is told these;
 - `readied` once the hub had a finished draft marked ready - since WP-29b (ADR-1939) with its own writer, only where
   it cannot write for the organization by the order of before to a runner of version 7 or later without `ready.hub`
   (a runner below 7 or of an unknown version gets no `ready` order, ADR-1932 amendment of 2026-12-22 point 3) -, and
@@ -313,11 +321,16 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
   - Meaning: never automatic
   - Remedy: a person merges
 - Shown: `rules_mixed`
-  - Meaning: the pull request changes rules documents (`rules/`, `CONTRIBUTING.md`, `REVIEW.md`, `AGENTS.md`) and other files, or the hub could not read its files ([ADR-4767](../adr/4767-rules-documents-change-alone-and-with-an-admins-release.md))
+  - Meaning: the pull request changes rules documents (`rules/`, `CONTRIBUTING.md`, `REVIEW.md`, `AGENTS.md`) and other files ([ADR-4767](../adr/4767-rules-documents-change-alone-and-with-an-admins-release.md))
   - Remedy: put the rules documents into a pull request of their own; nothing lifts this
+- Shown: `files_unread`
+  - Meaning: the hub does not know every changed file of the head, so it can rule out neither a protected path nor a rules document: GitHub's list did not read, or may be cut because it holds 3,000 files or more (ADR-4767)
+  - Remedy: none for a list that did not read, the hub reads it again with the next facts of the head; split a pull request of 3,000 files or more
 - Shown: `rules_release`
-  - Meaning: the pull request changes rules documents alone, and no admin of the repository on GitHub released exactly this head
-  - Remedy: an admin of the repository has their agent run `agent-platform pr release-rules --repo <owner>/<name> --pr <n>`, or merges it with their own account; every new head needs a new release
+  - Meaning: the pull request changes rules documents alone, and nobody whose release counts released exactly this head: neither an admin of the organization the repository belongs to nor an admin of the repository on GitHub
+  - Remedy: an admin of the organization the repository belongs to, or an admin of the repository on GitHub, has their agent run `agent-platform pr release-rules --repo <owner>/<name> --pr <n>`; every new head needs a new release.
+    A person whom GitHub lets merge can also merge it with their own GitHub account, past this condition; the merge of an admin with one of the two roles is their release by that act.
+    The role in the organization gives no right on GitHub, which such a merge needs
 - Shown: `not_eligible: no_class`
   - Meaning: the head is in no class of ADR-1276 the hub merges: it is not tests only, and its text declares no bug fix and no switched feature
   - Remedy: a bug fix or a switched feature adds its declaration to the text (section ADR-1276 above), or an admin sets a merge order that covers it (section "Merge orders of a person"); otherwise a person merges it
@@ -435,7 +448,12 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
   - Remedy: an admin adds the repository to the organization's coordinated repositories; otherwise a person merges it
 - Shown: `constraints_unjudged`
   - Meaning: every condition holds, but the executor cannot pass the workgroup's own merge constraints (ADR-1316 D-7): no kept constraints for the newest settings event, disputed ones, or constraints that ask for passed verdicts or separate duties
-  - Remedy: a person with `wg:write` saves the workgroup's settings again so the hub keeps them (or resolves the dispute); constraints the executor never passes leave the merge to a person
+  - Cause: the link's `detail`, the `state` of `GET /v1/workgroups/{wg}/merge-constraints` and the notification `workgroup.merge_constraints` to the organization's admins name it: `stale` or `unpublished` (nothing published for the newest settings), `disputed` (two publications differ); without a `detail` the settings themselves leave the merge to a person
+  - Remedy for `stale` and `unpublished`: the person who saved the settings, or their connected agent, runs `agent-platform wg settings publish --wg <wg_id>` or publishes them on the workgroup's settings page
+  - Remedy for `disputed`, and for `stale` when that person is not there: a person with `wg:write` saves the workgroup's settings again
+  - The hub then takes the waiting merges up again by itself, and with them every merge a person ordered that was refused only for this since the constraints stopped being current; nobody orders it again
+  - One is left refused when its head or base moved, the pull request closed, another rule refused it as well, or a newer request of the pull request exists: order that merge again
+  - The admins are told once per settings event and cause, also when no merge waits: 60 seconds after a save whose publication did not come, and at once of a dispute
 - Shown: `merging` for a round or longer
   - Meaning: the hub's executor holds the request (queued, running, or in a base's merge queue), or a device still holds an attempt an older hub ordered before WP-29a whose outcome it has not reported
   - Remedy: nothing to do; the executor's end or the device's report settles it; an attempt a device holds without an outcome is settled from the pull request with the merge account, so it stays `merging` only while the merge account cannot read the pull request (step 1)

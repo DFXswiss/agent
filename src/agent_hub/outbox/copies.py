@@ -11,7 +11,12 @@ the database. When the first push committed, the copy finds its receipts and is 
 waits here, and a copy that reaches another process of the hub finds no running push: the `device_stream` row serialises
 them as before.
 
-A push that carries reports waits for its turn here as well (`agent_hub.audit.turns`), for the same reason.
+A push whose items may take the audit lock (`agent_hub.outbox.process.audits`) waits for its turn here as well
+(`agent_hub.audit.turns`), for the same reason, and so does one that came to a refused item while another transaction
+held that lock (`_in_turn`). A copy whose first push answered every item waits for no turn: its items are acknowledged,
+so it reads their receipts and takes no lock. It waited for a second turn before, behind the pushes that store
+something, and held one of the two while it answered (production, 2027-01-02: one push in nine was such a copy, about
+three seconds each).
 """
 
 from __future__ import annotations
@@ -22,8 +27,9 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from agent_hub.audit import turns
+from agent_hub.outbox.base import TurnFirst
 from agent_hub.outbox.bodies import RawItem
-from agent_hub.outbox.process import REPORTS, Outcome
+from agent_hub.outbox.process import Outcome, audits
 
 
 @dataclass(frozen=True, eq=False)
@@ -45,14 +51,39 @@ async def run_push(device: UUID, items: Sequence[RawItem], work: Callable[[], Ou
     the transaction's real end. `asyncio.wait` neither cancels that task with the copy nor raises its failure here."""
     loop = asyncio.get_running_loop()
     key = (id(loop), device)
+    acknowledged = False
     while (original := _same(key, items)) is not None:
         await asyncio.wait({original.work})
-    # a push with reports takes the audit lock: no thread and no connection before its turn (`agent_hub.audit.turns`)
-    reports = any(item.item_kind in REPORTS for item in items)
-    push = _Push(items, loop.create_task(turns.PUSHES.run(work) if reports else asyncio.to_thread(work)))
+        acknowledged = _answers(original)
+    push = _Push(items, loop.create_task(asyncio.to_thread(work) if acknowledged else _in_turn(items, work)))
     _RUNNING.setdefault(key, []).append(push)
     push.work.add_done_callback(lambda _done: _ended(key, push))  # the first callback: before any waiting copy goes on
     return await asyncio.shield(push.work)
+
+
+def _answers(push: _Push) -> bool:
+    """The push ended with an answer for every one of its items, each committed with its receipt. One that failed, that
+    stopped at its limit of parts or that asks for a reseal leaves items its copy may have to store."""
+    if push.work.cancelled() or push.work.exception() is not None:
+        return False
+    return len(push.work.result().results) == len(push.items)
+
+
+def announced(items: Sequence[RawItem]) -> bool:
+    """The push may take the audit lock, as its items say before it runs: it waits for its turn first."""
+    return any(audits(item) for item in items)
+
+
+async def _in_turn(items: Sequence[RawItem], work: Callable[[], Outcome]) -> Outcome:
+    """`work()` in a worker thread; while it waits for the audit lock it has a turn (`agent_hub.audit.turns`): from the
+    start when its items say that it may take the lock, else once it came to a refused item while another transaction
+    held the lock (`TurnFirst`): then `work` goes on with the part that was rolled back."""
+    if not announced(items):
+        try:
+            return await asyncio.to_thread(work)
+        except TurnFirst:
+            pass
+    return await turns.PUSHES.run(work)
 
 
 def _same(key: tuple[int, UUID], items: Sequence[RawItem]) -> _Push | None:

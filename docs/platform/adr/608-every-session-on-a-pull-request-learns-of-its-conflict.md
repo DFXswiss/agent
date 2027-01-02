@@ -297,6 +297,7 @@ A third job, `contexts.link_states`, writes the end of a closed task's link that
 where the first two do not reach it, with the same columns, no outcome and no notice.
 It works the end out anew under the locks of the link, its name and its watch row, so a link renamed since its look keeps
 no end of the pull request it named before.
+It also sets an end back to `checking` that a member's corrected name had to leave because another transaction held the watch row, while the row is unchanged and the link has no tie (`agent_hub.pulls.linked.take_back`).
 
 ### 5. Visibility
 
@@ -540,6 +541,14 @@ The decision is now:
    (`session.pr_linked`).
    The watch then assigns it like any link.
    A tag already linked to any task stays as it is.
+   An `adopted` row comes at once (ADR-650), often before the creator's, and its link is the watch's from then on.
+   Since the follow-up of #5101 the place of that link is still the creator's: a `created` row of another session takes
+   it over in its transaction, with the task, the session and the body, audited `pr.linked {epoch, replaced: true}`, and
+   both tasks get their attention record and their `task` frame (`agent_hub.contexts.store.take_adopted`).
+   A person's link, and one of a session that created the pull request or worked on it without adopting it, stays.
+   The link of an adopter is the creator's also where the adopter worked on the pull request, before or after, and
+   where the adopter registered its link under a newer key than its row.
+   (From the follow-up of #5050 to that one an `adopted` row linked nothing, so the adopting task waited 30 minutes.)
    No device reports the outcome of a link made from a `github.merge_base` row to `POST /v1/device/pr-outcomes` (a
    device reports only the links of its own `github.create_pull_request`), so its task would wait for its merge
    without end.

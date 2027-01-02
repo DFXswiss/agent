@@ -14,7 +14,10 @@ that work VM, never the whole item). Two pushes that report the first samples of
 not both win: the second one ends before the item that names it while the first one holds its lock
 (`agent_hub.outbox.process.claim_workvms`), and on its next push reads the first one's samples and drops its own; the
 upsert of the newest row stays the claim behind that lock (`LATEST`), so a push that read the row before another
-push changed it drops that work VM's samples, newest row and test VM row.
+push changed it drops that work VM's samples, newest row and test VM row. A work VM the push did not lock, because
+its newest row was recent when the push began, and that the item then finds without a stored sample that settles its
+owner (the rollup pruned it meanwhile) is locked by the item itself before its first write, without waiting; while
+another push holds it the item drops that work VM's samples (`hold`).
 A sample whose key (`entity_kind`, `entity_id`, `ts`) is already stored is ignored (the same sample reported twice).
 The optional `cpus` of a VM or work VM sample (the configured vCPUs) is stored with it for the platform overview
 (`agent_hub.platform.fleet`), and so is the optional memory inside the VM with its light (`MEMORY_COLUMNS`,
@@ -40,22 +43,29 @@ Its time `ts` moves with every newer sample (the readers judge freshness by it),
 are when the newer sample reports the same requests in the same order and each `since` less than `SINCE_JITTER` from
 the stored one (`steady_entries`): a runner before task 01a2699c derived `since` anew at every sample from two clocks,
 a few milliseconds off each time, and every such sample kept a new version of the whole queue in `hub.row_history`.
+
+When the newest sample of the device itself says for the first time that the device is not reachable, or that it is
+again, the signal `device.reachable` (`REACHABLE`) announces it after the commit (`turned`): the state of the device
+follows from that sample (`agent_hub.platform.fleet_state`), and the operations page shows it at once (ADR-4753).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import timedelta
+from functools import partial
 from typing import Any
 from uuid import UUID
 
 from psycopg import Cursor
 from psycopg.types.json import Jsonb
 
+from agent_hub import signals
 from agent_hub.capacity.room import _readable_time
 from agent_hub.errors import HubError
 from agent_hub.monitoring.read import DISK_COLUMNS, MEMORY_COLUMNS
-from agent_hub.outbox.base import ItemContext, moment, on_device
+from agent_hub.monitoring.rollup import RAW_RETENTION
+from agent_hub.outbox.base import CLAIM, ItemContext, moment, on_device
 from agent_hub.outbox.bodies import MetricSample, MetricsBody
 
 COLUMNS = (
@@ -338,14 +348,20 @@ SESSIONS = (
 """Device, workgroup and pull-request link of each session the item names (`Owners`), as `session_on_device` and
 `session_of_workvm` read them one by one: one read by the primary key and `pr_link_session` for at most 1000 IDs."""
 NEWEST_WORKVM = (
-    "SELECT e.id, n.device_id, n.session_id, l.xmin::text FROM unnest(%s::text[]) AS e(id)"
-    " LEFT JOIN LATERAL (SELECT m.device_id, m.session_id FROM hub.metric_sample m"
+    "SELECT e.id, n.device_id, n.session_id, l.xmin::text, n.ts FROM unnest(%s::text[]) AS e(id)"
+    " LEFT JOIN LATERAL (SELECT m.device_id, m.session_id, m.ts FROM hub.metric_sample m"
     " WHERE m.entity_kind = 'workvm' AND m.entity_id = e.id ORDER BY m.ts DESC LIMIT 1) n ON true"
     " LEFT JOIN hub.metric_latest l ON l.entity_kind = 'workvm' AND l.entity_id = e.id"
 )
-"""Per work VM the item samples (`Owners`): device and session of its newest stored sample (per ID a backward primary
-key probe with `LIMIT 1`), and the version (`xmin`) of its `metric_latest` row (by its primary key), which the claim of
-a work VM without a stored sample compares against (`LATEST`); one statement for at most 256 IDs (WORKVM-CAP)."""
+"""Per work VM the item samples (`Owners`): device, session and time of its newest stored sample (per ID a backward
+primary key probe with `LIMIT 1`), and the version (`xmin`) of its `metric_latest` row (by its primary key), which the
+claim of a work VM without a stored sample compares against (`LATEST`); one statement for at most 256 IDs
+(WORKVM-CAP)."""
+SETTLED = RAW_RETENTION - timedelta(hours=1)
+"""How old the newest stored sample of a work VM may be and still settle its owner for a push (`hold`): the rollup
+prunes a raw sample no earlier than `RAW_RETENTION` after its time (`agent_hub.monitoring.rollup.prune_bound`), so a
+sample younger than this stays for an hour more, far longer than a part of a push lives, and every other push reads
+it while this one runs."""
 PLACED_MANY = "SELECT e.id FROM unnest(%(sessions)s::uuid[]) AS e(id) WHERE " + _PLACED.format("e.id")
 """`PLACED_ON` for every session of the item's work VM samples the rule of `session_of_workvm` would refuse (`Owners`,
 ADR-1776, ML-18), each once: at most two index probes per session (`_PLACED`) for at most 1000 IDs, none when no session
@@ -372,6 +388,10 @@ class Owners:
     placed: frozenset[UUID] = frozenset()
     """The sessions of work VM samples the rule would refuse whose test run or work VM the hub placed on the pushing
     device."""
+    unsettled: frozenset[str] = frozenset()
+    """The work VMs of the item whose owner no stored sample settles (`SETTLED`): one without a stored sample, and one
+    whose newest stored sample the rollup may prune while the push runs. Another device's push may claim such an ID at
+    the same time, so the item writes its rows only behind the lock of the work VM (`hold`)."""
 
 
 def owners(item: ItemContext, body: MetricsBody) -> Owners:
@@ -406,12 +426,18 @@ def owners(item: ItemContext, body: MetricsBody) -> Owners:
     )
     newest: dict[str, tuple[UUID, UUID | None]] = {}
     latest: dict[str, Seen] = {}
+    unsettled: set[str] = set()
     if workvms:
-        for vm, device, session, version in connection.execute(NEWEST_WORKVM, (sorted(workvms),)):
+        # the hub's clock where the push has one: `now` is from before the push waited for a lock
+        edge = (item.now if item.push.clock is None else item.push.clock()) - SETTLED
+        for vm, device, session, version, ts in connection.execute(NEWEST_WORKVM, (sorted(workvms),)):
             if device is not None:
                 newest[vm] = (device, session)
+                if ts < edge:
+                    unsettled.add(vm)
             else:
                 latest[vm] = version
+                unsettled.add(vm)
     refused = sorted(
         session
         for session in workvm_sessions
@@ -421,7 +447,39 @@ def owners(item: ItemContext, body: MetricsBody) -> Owners:
     if refused:
         rows = connection.execute(PLACED_MANY, {"sessions": refused, "device": item.device})
         placed = frozenset(row[0] for row in rows)
-    return Owners(found_vms, found_sessions, newest, latest, placed)
+    return Owners(found_vms, found_sessions, newest, latest, placed, frozenset(unsettled))
+
+
+def hold(
+    item: ItemContext, known: Owners, checked: dict[CheckKey, bool], rows: list[tuple[Any, ...]]
+) -> list[tuple[Any, ...]]:
+    """Before the item's first write: take the lock of every work VM it keeps whose owner no stored sample settles
+    (`Owners.unsettled`) and that its push did not lock before its first item (`PushContext.claimed`), without
+    waiting, in one statement (`CLAIM`). Of a work VM another push holds now the item drops its samples, as it drops
+    those of a claim it lost (`LATEST`) - that push stores its own first, or the runner reports the work VM again with
+    its next samples: such a work VM is no longer kept in `checked`, and the `rows` without its samples are returned.
+
+    The push locks the work VMs it may claim before its first item, judged by their newest rows at the time of the
+    request (`agent_hub.outbox.process.claim_workvms`). The rollup may prune the last raw sample behind such a row
+    before the item reads (`agent_hub.monitoring.rollup.prune_bound`): the ID is then open to every device with a
+    session of its own, and none of them holds its lock. Without the lock here two such pushes wait for each other's
+    uncommitted newest row, one of them while it holds the audit lock the other one asks for next (a part with events
+    takes that lock only before its first report, `PushContext.before_report`): a deadlock. Behind the lock no push
+    of another device waits for a row of a work VM: either the stored samples settle the owner for every push that
+    reads them, or exactly one push holds the ID until its commit. The ordinary item - work VMs with a recent sample
+    of the pushing device, or new ones its push locked - runs no statement here."""
+    open_ = {
+        entity
+        for (kind, entity, _session), kept in checked.items()
+        if kept and kind == "workvm" and entity in known.unsettled and entity not in item.push.claimed
+    }
+    if not open_:
+        return rows
+    held = {row[0] for row in item.connection.execute(CLAIM, (sorted(open_),))}
+    for decided in checked:
+        if decided[0] == "workvm" and decided[1] in held:
+            checked[decided] = False  # another push holds the work VM: nothing of the item under it
+    return [row for row in rows if not (row[0] == "workvm" and row[1] in held)]
 
 
 def check_entity(item: ItemContext, sample: MetricSample, known: Owners, claims: dict[str, tuple[UUID, str]]) -> bool:
@@ -458,8 +516,35 @@ def check_entity(item: ItemContext, sample: MetricSample, known: Owners, claims:
     return True
 
 
+REACHABLE = "device.reachable"
+"""The internal signal of a device whose newest sample changed whether it is reachable (module docstring)."""
+NEWEST_DEVICE = (
+    "SELECT ts, reachable FROM hub.metric_sample WHERE entity_kind = 'device' AND entity_id = %s"
+    " ORDER BY ts DESC LIMIT 1"
+)
+"""The newest stored sample of the device: one backward probe of the primary key."""
+
+
+def turned(item: ItemContext, row: tuple[Any, ...] | None) -> bool:
+    """Whether `row`, the item's newest sample of the pushing device (None: it has none), becomes the newest one and
+    changes whether the device is reachable; read before the samples are stored. Without a stored sample the device
+    counted as reachable, as in its state."""
+    if row is None:
+        return False
+    stored = item.connection.execute(NEWEST_DEVICE, (str(item.device),)).fetchone()
+    now = bool(row[5 + COLUMNS.index("reachable")])
+    if stored is None:
+        return not now
+    return bool(row[2] > stored[0]) and now != (stored[1] is not False)
+
+
+def _tell_reachable(device: UUID) -> None:
+    signals.emit(REACHABLE, device_id=device)
+
+
 def handle(item: ItemContext, body: MetricsBody) -> None:
     """Insert the samples."""
+    item.unwritten = True  # the checks of `owners` and `check_entity` only read
     known = owners(item, body)
     claims: dict[str, tuple[UUID, str]] = {}
     checked: dict[CheckKey, bool] = {}
@@ -480,11 +565,15 @@ def handle(item: ItemContext, body: MetricsBody) -> None:
                 *(getattr(sample, name) for name in COLUMNS),
             )
         )
+    item.unwritten = False
+    rows = hold(item, known, checked, rows)
     newest: dict[tuple[str, str], tuple[Any, ...]] = {}
     for row in rows:
         key = (row[0], row[1])
         if key not in newest or row[2] > newest[key][2]:
             newest[key] = row
+    if turned(item, newest.get(("device", str(item.device)))):
+        item.after.append(partial(_tell_reachable, item.device))
     kept = [5 + COLUMNS.index(name) for name in ("state", *LATEST_VALUES)]
     # a fresh work VM the item keeps: its claim is the upsert of its newest row (`LATEST`)
     fresh = {entity: known.seen[entity] for kind, entity in newest if kind == "workvm" and entity in known.seen}

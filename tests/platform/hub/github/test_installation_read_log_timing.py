@@ -1,7 +1,7 @@
 """U-HUB-github-read-log (timing, ADR-1191 sections 2, 3 and 6): `PUT /v1/github-identities/{id}/installation`, a
 write that takes the global audit lock (`append_audit`, the statement `42389f250fe9` of the hub's figures), answers
-every single call within 100 ms while the read log's sweeper appends its waiting first rows and its `audit.repeat`
-rows beside it, and every statement of the route stays within 100 ms.
+every single call within the maximum while the read log's sweeper appends its waiting first rows and its `audit.repeat`
+rows beside it, and every statement of the route stays within the maximum.
 
 In production on 2026-12-19 two calls of this route waited 964.4 ms and 358.7 ms in that lock statement; which
 transaction held the lock then is not known, and this test does not claim it. It holds the read log, one of the
@@ -69,7 +69,7 @@ def _drained(log: ReadLog, pool: Any) -> None:
 
 
 @pytest.mark.timing
-def test_the_installation_write_answers_within_100_ms_beside_the_read_log_sweep(
+def test_the_installation_write_answers_within_the_maximum_beside_the_read_log_sweep(
     seeded: tuple[Studio, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     studio, record = seeded
@@ -120,8 +120,8 @@ def test_the_installation_write_answers_within_100_ms_beside_the_read_log_sweep(
     sweep = _read_log_statements(measured)
     lines = [
         f"{len(clients)} PUT {ROUTE} beside {rounds[0]} sweep rounds of {WINDOWS} repeat and {WINDOWS} waiting rows:"
-        f" hub slowest {route.largest * 1000:.1f} ms, {route.over} over 100 ms; client slowest"
-        f" {max(clients) * 1000:.1f} ms, {sum(value > BOUND for value in clients)} over 100 ms",
+        f" hub slowest {route.largest * 1000:.1f} ms, {route.over} over the maximum; client slowest"
+        f" {max(clients) * 1000:.1f} ms, {sum(value > BOUND for value in clients)} over the maximum",
         *(f"route statement {text!r} x{count}, {over} over, slowest {ms:.1f} ms" for text, count, over, ms in own),
         *(f"read log statement {text!r} x{count}, {over} over, slowest {ms:.1f} ms" for text, count, over, ms in sweep),
     ]

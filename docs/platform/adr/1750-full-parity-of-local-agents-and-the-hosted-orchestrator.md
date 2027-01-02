@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-12-19); sets the target that [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) moved towards, and turns every remaining difference between a locally connected agent and the hosted orchestrator of the same user into an implementation gap (section 4).
 It changes no permission, no runtime behaviour, no secret and no security control by itself.
+Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): both kinds of agent are also equal to their person.
+Section 5 and gap G1 are superseded where they ask an agent with full access for the person's confirmation, and so is the sentence that personal confirmations stay required of both; the agent's own signature takes that place, for both kinds alike.
+Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, groups A to D).
 
 - [KONZEPT](../KONZEPT.md): [E-49](../KONZEPT.md#e-49), [E-55](../KONZEPT.md#e-55), [E-74](../KONZEPT.md#e-74), [E-91](../KONZEPT.md#e-91)
 - Deviates from DESIGN.md: no
@@ -76,6 +79,8 @@ Each item is a known difference between the two sides at `develop` d5b9c6c; it s
 - G8 (added on 2026-12-27), [ADR-2925](2925-notes-about-a-pull-request-stay-on-the-platform.md): the hosted orchestrator writes a note about a pull request with `pull.note`, while a locally connected agent has no command and no route for it, because a note belongs to a session and its task.
   A local agent reads the notes through the Agent API and reaches the responsible task with `agent-platform task prompt`.
   Target: a note of a person's agent without a session, written by the same rules and shown on the same page.
+- G9 (added on 2027-01-01), [ADR-5285](5285-a-persons-agent-operates-a-sandbox-browser.md) (`relay.OPERATE_COMMANDS`): a locally connected agent operates a sandbox browser with `agent-platform browser`, while the agent tool of the hosted orchestrator refuses these commands, because the relay of a session carries no live connection.
+  Target: the relay carries the tunnel of such a conversation, and both sides use the same commands.
 
 ### 5. Implementation status (2026-12-19)
 
@@ -89,7 +94,7 @@ Each item is a known difference between the two sides at `develop` d5b9c6c; it s
 - Merge controls: the hub already decided the merge requests, grants, managers and the freeze for the hosted orchestrator as for its user (ADR-1528), while the agent tool in a session refused them; the tool now leaves them to the hub, which still refuses an agent acting as a session.
 - G1: closed behind the feature switch `step_confirmation` of `src/agent_hub/features.json` (below).
 - G4: closed: section 11a of `11-agent-access.md` and the rows `telegram-unlink` and `telegram-disconnect` of `agent-parity.md` describe the built code.
-- Open: the rest of G1 named below (`recovery new`, `vnc`, the commands of the organization's KAS login and the subscription options `--vnc`, `--click`, `--from-kas`), G2 (narrowed by the staged file transport: a path of the hosted orchestrator's workspace and outputs as files of it, section 4), G5, G7 and, since 2026-12-27, G8.
+- Open: the rest of G1 named below (`recovery new`, `vnc`, the commands of the organization's KAS login and the subscription options `--vnc`, `--click`, `--from-kas`), G2 (narrowed by the staged file transport: a path of the hosted orchestrator's workspace and outputs as files of it, section 4), G5, G7, since 2026-12-27 G8 and since 2027-01-01 G9.
 
 #### Decision of 2026-12-19 on G1
 

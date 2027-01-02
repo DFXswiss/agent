@@ -1,11 +1,11 @@
 """The duration of every hub request and statement (`agent_hub.http.timing`, owner rule of 2026-12-14: every API
-call answers within 100 ms; 08-monitoring.md section 3.1): the clock of a plain route, an error answer, an unmatched
-path, a stream, a long poll and a WebSocket; statements attributed to their route, job, signal worker, thread or task,
-and named apart after the answer; what remains unattributed; the slow-statement line; the histogram, the textfile and
-its interval maximum; that no value, path ID or secret reaches a line or a figure; and that a failure of the
-measurement never breaks a request or a statement. An assertion that a duration is over the budget rests on a
-server-side sleep longer than it or on a duration the test gives, and one that a duration is at or under it on a
-duration the test gives; no assertion requires another statement to be faster than the budget."""
+call answers within the maximum of its endpoint; 08-monitoring.md section 3.1): the clock of a plain route, an error
+answer, an unmatched path, a stream, a long poll and a WebSocket; statements attributed to their route, job, signal
+worker, thread or task, and named apart after the answer; what remains unattributed; the slow-statement line; the
+histogram, the textfile and its interval maximum; that no value, path ID or secret reaches a line or a figure; and that
+a failure of the measurement never breaks a request or a statement. An assertion that a duration is over the budget
+rests on a server-side sleep longer than it or on a duration the test gives, and one that a duration is at or under it
+on a duration the test gives; no assertion requires another statement to be faster than the budget."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import threading
 import time
 import uuid
@@ -44,7 +45,7 @@ from agent_hub.db.pool import POOL_OWNER, SESSION, configure, open_pool
 from agent_hub.device import signals as device_signals
 from agent_hub.errors import HubError
 from agent_hub.hostbridge import routes as hostbridge_routes
-from agent_hub.http import headers, timing
+from agent_hub.http import headers, maximum, timing
 from agent_hub.http.context import Context
 from agent_hub.http.pipeline import route_kind
 from agent_hub.http.readlog import ReadLog
@@ -63,7 +64,7 @@ from agent_hub.stream.bus import Bus, encode
 from agent_hub.stream.publish import Audience, Published
 from agent_hub.stream.service import StreamService
 from agent_hub.subscriptions import checks as subscription_checks
-from tests.platform.hub import statement_budget
+from tests.platform.hub import driver_waits, statement_budget
 from tests.platform.hub.conftest import FixedClock, HubDatabase, HubHarness, start_hub
 
 SECRET = "sk-live-7f3a9c2e5b1d4a8f"
@@ -142,7 +143,7 @@ async def finished(tasks: list[asyncio.Task[None]]) -> None:
 
 
 COMMIT_TABLE = "public.timing_commit"
-"""A table whose deferred constraint trigger runs at `COMMIT` (`commits` fixture): it sleeps 0.12 s on the server, or
+"""A table whose deferred constraint trigger runs at `COMMIT` (`commits` fixture): it sleeps 0.52 s on the server, or
 raises for a row marked `fail` - a slow or failing commit without a race against the clock."""
 
 
@@ -227,7 +228,7 @@ def commits(migrated_db: HubDatabase) -> HubDatabase:
             f"CREATE TABLE {COMMIT_TABLE} (id bigint GENERATED ALWAYS AS IDENTITY, fail boolean NOT NULL)"
             ";\nCREATE FUNCTION public.timing_commit_check() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN"
             " IF NEW.fail THEN RAISE EXCEPTION 'deferred check failed'; END IF;"
-            " PERFORM pg_sleep(0.12); RETURN NULL; END $$"
+            " PERFORM pg_sleep(0.52); RETURN NULL; END $$"
             f";\nCREATE CONSTRAINT TRIGGER timing_commit_check AFTER INSERT ON {COMMIT_TABLE}"
             " DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.timing_commit_check()"
             f";\nGRANT USAGE ON SCHEMA public TO {migrated_db.writer_role}"
@@ -364,7 +365,7 @@ def test_a_long_poll_is_timed_with_its_kind(
     assert (found["route"], found["kind"], found["status"]) == ("/v1/test/timing/poll", "long_poll", "200")
     assert float(found["ms"]) >= 50
     assert route_of(figures, "/v1/test/timing/poll").kind == "long_poll"
-    # a deterministic clock: 50 ms to the response start, 200 ms more to the last body message
+    # a deterministic clock: 50 ms to the response start, 500 ms more to the last body message
     lines.clear()
     now = [0.0]
     monkeypatch.setattr(timing, "time", SimpleNamespace(perf_counter=lambda: now[0]))
@@ -373,12 +374,13 @@ def test_a_long_poll_is_timed_with_its_kind(
     now[0] = 0.05
     clock.started(200)
     assert (clock.recorded, request_lines(lines)) == (False, [])
-    now[0] = 0.25
+    now[0] = 0.55
     clock.sent()
     clock.finish()
     [line] = request_lines(lines)
     found = fields(line)
-    assert (found["kind"], found["status"], found["ms"], found["budget"]) == ("long_poll", "200", "250.0", "over")
+    assert (found["kind"], found["status"], found["ms"], found["budget"]) == ("long_poll", "200", "550.0", "over")
+    assert found["max_ms"] == "500"
 
 
 def test_a_websocket_is_timed_until_it_is_accepted_or_closed(
@@ -523,7 +525,7 @@ def test_a_client_that_leaves_after_its_body_is_recorded_with_the_answer(
     async def app(scope: Scope, receive: Receive, send: Send) -> None:
         assert (await receive())["type"] == "http.request"
         assert (await receive())["type"] == "http.disconnect"
-        now[0] += 0.5  # the hub still works on the request to its end
+        now[0] += 0.6  # the hub still works on the request to its end
         await send({"type": "http.response.start", "status": 200, "headers": []})
         await send({"type": "http.response.body", "body": b"{}"})
 
@@ -531,9 +533,10 @@ def test_a_client_that_leaves_after_its_body_is_recorded_with_the_answer(
     asyncio.run(headers.SecurityHeaders(app)(scope, receive, send))
     assert [message["type"] for message in sent] == ["http.response.start", "http.response.body"]
     [line] = request_lines(lines)
-    assert (fields(line)["status"], fields(line)["ms"], fields(line)["budget"]) == ("200", "500.0", "over")
+    assert (fields(line)["status"], fields(line)["ms"], fields(line)["budget"]) == ("200", "600.0", "over")
     [found] = figures.snapshot().routes
-    assert (found.count, found.over, found.seconds) == (1, 1, 0.5)
+    assert (found.count, found.over) == (1, 1)
+    assert found.seconds == pytest.approx(0.6)
 
 
 # --- slow requests and where their time went -------------------------------------------------------------------------
@@ -584,8 +587,11 @@ def test_the_waits_of_a_slow_request_add_up(
     timing.route_found("/v1/test/timing/{item}", "plain")
     timing.pool_waited(0.25)
     timing.waited(clock.owner, "thread", 0.125)
+    turn = timing.turn_waiting()
     with timing.outbound_call():
         now[0] = 0.5
+    now[0] = 0.75
+    turn.ended()
     now[0] = 2.0
     clock.started(503)
     clock.sent()
@@ -593,7 +599,7 @@ def test_the_waits_of_a_slow_request_add_up(
     [line] = slow_lines(lines)
     assert line == (
         "hub.slow method=POST route=/v1/test/timing/{item} kind=plain status=503 ms=2000.0 db_ms=0.0 statements=0"
-        " pool_wait_ms=250.0 thread_wait_ms=125.0 outbound_ms=500.0 outbound=1 in_flight=1"
+        " pool_wait_ms=250.0 thread_wait_ms=125.0 turn_wait_ms=750.0 outbound_ms=500.0 outbound=1 in_flight=1"
     )
     # a stream counts at its response start, so a slow start writes the line too
     lines.clear()
@@ -603,6 +609,115 @@ def test_the_waits_of_a_slow_request_add_up(
     stream.started(200)
     stream.finish()
     assert fields(slow_lines(lines)[0])["kind"] == "stream"
+
+
+def test_a_wait_for_a_turn_that_still_runs_is_in_the_line_and_counts_once(
+    figures: timing.Timings, lines: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, slow_bound: None
+) -> None:
+    """A request that ends, also cancelled, while its kept work still waits for its turn names the wait it had so far;
+    the turn it gets later adds only the rest, and a wait ends once."""
+    now = [0.0]
+    monkeypatch.setattr(timing, "time", SimpleNamespace(perf_counter=lambda: now[0]))
+    clock = timing.begin({"type": "http", "method": "POST"}, 0.0)
+    timing.route_found("/v1/test/timing/{item}", "plain")
+    first, second = timing.turn_waiting(), timing.turn_waiting()  # a push may wait for a turn again
+    now[0] = 0.5
+    first.ended()
+    now[0] = 2.0
+    clock.finish()  # no response start: the client is gone
+    [line] = slow_lines(lines)
+    found = fields(line)
+    assert (found["status"], found["ms"], found["turn_wait_ms"]) == ("499", "2000.0", "2500.0")
+    clock.owner.turn_waits_so_far(2.0)  # counted up to there: nothing is added
+    assert clock.owner.turn_wait_seconds == 2.5
+    now[0] = 3.0
+    second.ended()
+    assert clock.owner.turn_wait_seconds == 3.5  # 0.5 of the first, 3.0 of the second
+    first.ended()
+    second.ended()
+    clock.owner.turn_waits_so_far(9.0)
+    assert clock.owner.turn_wait_seconds == 3.5
+    assert figures.failures == 0
+
+
+def test_a_wait_for_a_turn_whose_end_cannot_be_measured_is_dropped(
+    figures: timing.Timings, lines: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, slow_bound: None
+) -> None:
+    """The clock fails once, at the end of the wait: the failure is counted and the wait runs no more, so the request's
+    line does not count the work behind the turn as waiting. What the line counted before stays."""
+    now = [0.0]
+    broken: list[None] = []
+
+    def read() -> float:
+        if broken:
+            broken.clear()
+            raise RuntimeError("measurement bug")
+        return now[0]
+
+    monkeypatch.setattr(timing, "time", SimpleNamespace(perf_counter=read))
+    clock = timing.begin({"type": "http", "method": "POST"}, 0.0)
+    timing.route_found("/v1/test/timing/{item}", "plain")
+    turn = timing.turn_waiting()
+    now[0] = 0.25
+    clock.owner.turn_waits_so_far(now[0])
+    now[0] = 0.5
+    broken.append(None)
+    turn.ended()  # it has its turn, and the clock fails
+    assert (figures.failures, clock.owner._turn_waits, clock.owner.turn_wait_seconds) == (1, [], 0.25)
+    now[0] = 2.0  # the work behind the turn
+    clock.started(200)
+    clock.sent()
+    clock.finish()
+    [line] = slow_lines(lines)
+    assert (fields(line)["ms"], fields(line)["turn_wait_ms"]) == ("2000.0", "250.0")
+    turn.ended()  # the end of its task: nothing is left to count
+    assert (figures.failures, clock.owner.turn_wait_seconds) == (1, 0.25)
+
+
+def test_a_failing_end_and_a_failing_cleanup_of_a_wait_for_a_turn_stay_inside(
+    figures: timing.Timings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The clock fails at the end of the wait and dropping the wait fails too: neither reaches the work that ended the
+    wait, and each is counted as a failure of the measurement."""
+    owner = timing.Owner("POST", "/v1/test/timing/{item}")
+    turn = timing.TurnWait(owner, 0.0)
+    owner.turn_wait_begun(turn)
+    asked: list[str] = []
+
+    def broken_clock() -> float:
+        asked.append("clock")
+        raise RuntimeError("measurement bug")
+
+    def broken_drop(wait: timing.TurnWait) -> None:
+        asked.append("drop")
+        raise RuntimeError("cleanup bug")
+
+    monkeypatch.setattr(timing, "time", SimpleNamespace(perf_counter=broken_clock))
+    monkeypatch.setattr(owner, "turn_wait_dropped", broken_drop)
+    turn.ended()  # raises nothing
+    assert asked == ["clock", "drop"]
+    assert figures.failures == 2
+    assert owner.turn_wait_seconds == 0.0  # nothing was counted by a clock that failed
+
+
+def test_an_owner_keeps_no_list_of_waits_until_it_waits_for_a_turn(figures: timing.Timings) -> None:
+    """Nearly no owner waits for a turn: the list is made with the first wait, and every reader does without it."""
+    owner = timing.Owner("POST", "/v1/test/timing/{item}")
+
+    def waits() -> list[timing.TurnWait] | None:
+        return owner._turn_waits
+
+    assert waits() is None
+    stray = timing.TurnWait(owner, 0.0)
+    owner.turn_waits_so_far(1.0)
+    owner.turn_wait_ended(stray, 1.0)
+    owner.turn_wait_dropped(stray)
+    stray.ended()
+    assert (waits(), owner.turn_wait_seconds, figures.failures) == (None, 0.0, 0)
+    owner.turn_wait_begun(stray)
+    assert waits() == [stray]
+    owner.turn_wait_dropped(stray)
+    assert (waits(), owner.turn_wait_seconds) == ([], 0.0)
 
 
 def test_the_bound_of_a_slow_request_is_above_zero(slow_bound: None) -> None:
@@ -618,6 +733,7 @@ def test_a_wait_outside_a_request_and_a_failing_wait(figures: timing.Timings, mo
     """A wait without an owner counts nowhere; an unknown wait and a failing context are counted as failures of the
     measurement and never stop the work."""
     timing.pool_waited(1.0)
+    timing.turn_waiting().ended()
     timing.waited(None, "pool", 1.0)
     with timing.outbound_call():
         pass
@@ -629,11 +745,13 @@ def test_a_wait_outside_a_request_and_a_failing_wait(figures: timing.Timings, mo
     assert figures.failures == 1
     monkeypatch.setattr(timing, "CURRENT", Broken())
     timing.pool_waited(1.0)
+    timing.turn_waiting().ended()
     ran = []
     with timing.outbound_call():
         ran.append(True)
-    assert (ran, figures.failures) == ([True], 3)
+    assert (ran, figures.failures) == ([True], 4)
     assert (owner.pool_wait_seconds, owner.thread_wait_seconds, owner.outbound_seconds) == (0.0, 0.0, 0.0)
+    assert owner.turn_wait_seconds == 0.0
 
 
 def test_the_requests_in_flight(figures: timing.Timings) -> None:
@@ -704,9 +822,10 @@ def _named(names: list[str]) -> int:
 
 
 def test_device_calls_cannot_take_the_threads_of_other_work(figures: timing.Timings) -> None:
-    """ADR-1191: every call answers within 100 ms, also while device calls are busy, so the work of the device calls
-    runs on a lane of its own. While it holds every device thread and more device work waits, the work of a browser
-    read and of a job starts at once on the general lane; the device lane keeps as many threads as the one lane had."""
+    """ADR-1191: every call answers within its maximum, also while device calls are busy, so the work of the device
+    calls runs on a lane of its own. While it holds every device thread and more device work waits, the work of a
+    browser read and of a job starts at once on the general lane; the device lane keeps as many threads as the one lane
+    had."""
     executor = timing.TimedExecutor(1)
     assert (executor.max_workers, executor.device_workers, executor.report_workers) == (1, 1, 1)
     assert executor.start_workers == 1
@@ -763,7 +882,12 @@ def test_which_work_is_device_work() -> None:
 def test_which_work_is_report_work() -> None:
     assert timing.report_work(timing.Owner("POST", "/v1/device/outbox"))
     assert timing.report_work(timing.Owner("POST", "/v1/device/outbox", answered=True))  # its work after the answer
+    assert timing.report_work(timing.Owner("POST", "/v1/device/operations"))
+    for route in timing.WRITER_ROUTES:  # the other writers behind the audit lock; the reads of these routes are none
+        assert timing.report_work(timing.Owner("POST", route))
+        assert not timing.report_work(timing.Owner("GET", route))
     assert not timing.report_work(timing.Owner("POST", "/v1/device/work-start"))
+    assert not timing.report_work(timing.Owner("GET", "/v1/device/workgroups/{wg}/operations"))
     assert not timing.report_work(timing.Owner("GET", "/v1/device/outbox-state"))  # the route itself, no prefix
     assert not timing.report_work(timing.Owner("", "/v1/device/outbox", "job"))  # never a job of that name
     assert not timing.report_work(None)
@@ -1295,8 +1419,8 @@ def test_a_slow_statement_writes_one_line(
     none. No other statement is required to be fast."""
     with timing.attributed("test.slow"):
         with hub_pool.connection() as connection:
-            connection.execute("SELECT pg_sleep(0.12), %s::text", (SECRET,))
-        timing.statement_done("SELECT timing_at_budget", timing.BUDGET_SECONDS)
+            connection.execute("SELECT pg_sleep(0.52), %s::text", (SECRET,))
+        timing.statement_done("SELECT timing_at_budget", maximum.DEFAULT_SECONDS)
         timing.statement_done("SELECT timing_under_budget", 0.0)
     slow = [record for record in lines.records if record.getMessage().startswith("hub.statement ")]
     mine = [record for record in slow if record.getMessage().endswith('sql="SELECT pg_sleep(?), %s::text"')]
@@ -1307,7 +1431,7 @@ def test_a_slow_statement_writes_one_line(
     assert not [record for record in slow if "timing_under_budget" in record.getMessage()]
     [found] = [item for item in figures.snapshot().statements if item.shape.text.startswith("SELECT pg_sleep")]
     assert (found.count, found.over) == (1, 1)
-    assert found.largest >= 0.12
+    assert found.largest >= 0.52
     _take(slow_statements, "job test.slow", "SELECT pg_sleep(?), %s::text")  # made slow on purpose, every other fails
 
 
@@ -1336,13 +1460,13 @@ def test_a_slow_statement_in_a_pipeline_counts_under_the_pipeline_wait(
     nested: bool,
 ) -> None:
     """Pins that psycopg waits for a pipeline through `Connection.wait` (`TimedConnection.wait`): the statement is only
-    queued and counts its send under its own shape; the server's 0.12 s is in the wait of the pipeline's exit, one
+    queued and counts its send under its own shape; the server's 0.52 s is in the wait of the pipeline's exit, one
     figure of `PIPELINE WAIT` over the budget with its one line, in the owner's database time. The sum of what is
     counted is not more than the time that passed, so nothing is counted twice."""
     with timing.attributed("pipe", "task") as owner, hub_pool.connection() as connection:
         before, begun = owner.statement_seconds, time.perf_counter()
         with connection.pipeline(), connection.pipeline() if nested else contextlib.nullcontext():
-            connection.execute("SELECT pg_sleep(0.12), %s::text", (SECRET,))
+            connection.execute("SELECT pg_sleep(0.52), %s::text", (SECRET,))
         counted_in, passed = owner.statement_seconds - before, time.perf_counter() - begun
     found = of_owner(figures, "task pipe")
     assert found["SELECT pg_sleep(?), %s::text"].count == 1
@@ -1350,7 +1474,7 @@ def test_a_slow_statement_in_a_pipeline_counts_under_the_pipeline_wait(
     assert wait.shape is timing.PIPELINE_SHAPE
     assert wait.over == 1
     assert wait.count == 1 or nested  # a nested pipeline also waits at its own enter and exit
-    assert wait.largest >= 0.12
+    assert wait.largest >= 0.52
     assert "BEGIN" not in found  # queued inside the statement
     slow = [record.getMessage() for record in lines.records if record.getMessage().startswith("hub.statement ")]
     mine = [text for text in slow if text.endswith(f'sql="{timing.PIPELINE_WAIT}"')]
@@ -1358,7 +1482,7 @@ def test_a_slow_statement_in_a_pipeline_counts_under_the_pipeline_wait(
     assert mine[0].startswith('hub.statement owner="task pipe" ms=')
     assert SECRET not in "\n".join(slow)
     piped = sum(found[text].seconds for text in ("SELECT pg_sleep(?), %s::text", timing.PIPELINE_WAIT))
-    assert 0.12 <= piped <= counted_in + 1e-9
+    assert 0.52 <= piped <= counted_in + 1e-9
     assert counted_in <= passed
     _take(slow_statements, "task pipe", timing.PIPELINE_WAIT)
 
@@ -1370,7 +1494,7 @@ def test_begin_and_commit_in_a_pipeline_are_part_of_its_wait(
     slow_statements: statement_budget.SlowStatements,
 ) -> None:
     """A transaction in a pipeline: psycopg queues its `BEGIN` and `COMMIT` and sends them in a wait of the pipeline,
-    so they count as part of that wait, not as commands of their own; the deferred trigger's 0.12 s in the `COMMIT` is
+    so they count as part of that wait, not as commands of their own; the deferred trigger's 0.52 s in the `COMMIT` is
     in a `PIPELINE WAIT` over the budget, and nothing is counted twice."""
     with timing.attributed("pipe tx", "task") as owner, hub_pool.connection() as connection:
         before, begun = owner.statement_seconds, time.perf_counter()
@@ -1382,8 +1506,8 @@ def test_begin_and_commit_in_a_pipeline_are_part_of_its_wait(
     assert not {"BEGIN", "COMMIT", "SAVEPOINT", "RELEASE"} & set(found)
     wait = found[timing.PIPELINE_WAIT]
     assert wait.over == 1
-    assert wait.largest >= 0.12
-    assert 0.12 <= counted_in <= passed
+    assert wait.largest >= 0.52
+    assert 0.52 <= counted_in <= passed
     with hub_pool.connection() as connection:
         assert connection.execute(f"SELECT count(*) FROM {COMMIT_TABLE}").fetchone() == (1,)
     _take(slow_statements, "task pipe tx", timing.PIPELINE_WAIT)
@@ -1407,11 +1531,11 @@ def test_the_results_fetched_in_a_pipeline_wait_for_the_server(
 ) -> None:
     """A result read inside the pipeline (`fetchone` flushes and fetches) is a wait of the pipeline as well."""
     with timing.attributed("pipe fetch", "task"), hub_pool.connection() as connection, connection.pipeline():
-        cursor = connection.execute("SELECT 7 FROM pg_sleep(0.12)")
+        cursor = connection.execute("SELECT 7 FROM pg_sleep(0.52)")
         assert cursor.fetchone() == (7,)
     wait = of_owner(figures, "task pipe fetch")[timing.PIPELINE_WAIT]
     assert wait.over == 1
-    assert wait.largest >= 0.12
+    assert wait.largest >= 0.52
     _take(slow_statements, "task pipe fetch", timing.PIPELINE_WAIT)
 
 
@@ -1429,11 +1553,11 @@ def test_executemany_is_one_statement_with_or_without_pipeline_support(
         monkeypatch.setattr(psycopg.Pipeline, "is_supported", classmethod(lambda _cls: False))
     assert psycopg.Pipeline.is_supported() is pipelined
     with timing.attributed("many", "task"), hub_pool.connection() as connection:
-        connection.cursor().executemany("SELECT pg_sleep(%s)", [(0.06,), (0.06,)])
+        connection.cursor().executemany("SELECT pg_sleep(%s)", [(0.26,), (0.26,)])
     found = of_owner(figures, "task many")
     many = found["SELECT pg_sleep(%s)"]
     assert (many.count, many.over) == (1, 1)
-    assert many.largest >= 0.12
+    assert many.largest >= 0.52
     assert timing.PIPELINE_WAIT not in found
     _take(slow_statements, "task many", "SELECT pg_sleep(%s)")
 
@@ -1446,16 +1570,38 @@ def test_executemany_in_an_explicit_pipeline_rides_it(
     with timing.attributed("many piped", "task") as owner, hub_pool.connection() as connection:
         before, begun = owner.statement_seconds, time.perf_counter()
         with connection.pipeline():
-            connection.cursor().executemany("SELECT pg_sleep(%s)", [(0.06,), (0.06,)])
+            connection.cursor().executemany("SELECT pg_sleep(%s)", [(0.26,), (0.26,)])
         counted_in, passed = owner.statement_seconds - before, time.perf_counter() - begun
     found = of_owner(figures, "task many piped")
     assert found["SELECT pg_sleep(%s)"].count == 1
     assert "BEGIN" not in found
-    assert 0.12 <= counted_in <= passed
-    # the server's 0.12 s is in the statement or in the pipeline's wait (above): exactly one of the two lines
+    assert 0.52 <= counted_in <= passed
+    # the server's 0.52 s is in the statement or in the pipeline's wait (above): exactly one of the two lines
     head = 'hub.statement owner="task many piped" ms='
     tails = (f" sql={json.dumps('SELECT pg_sleep(%s)')}", f" sql={json.dumps(timing.PIPELINE_WAIT)}")
     slow_statements.take(lambda text: text.startswith(head) and text.endswith(tails))
+
+
+def test_a_pipeline_waits_for_its_results_only(hub_pool: ConnectionPool[Any]) -> None:
+    """psycopg waited twice for every statement of a pipeline, more often than without one; each wait gives up the
+    interpreter. Red on develop d25a3a67: 20 statements took more than 40 waits."""
+    with hub_pool.connection() as connection:
+        connection.execute("SELECT 1")
+        with driver_waits.counted() as waits:
+            with connection.pipeline():
+                cursors = [connection.execute("SELECT %s::int", (number,), prepare=False) for number in range(20)]
+            assert [cursor.fetchone() for cursor in cursors] == [(number,) for number in range(20)]
+    assert 1 <= len(waits) <= 5, waits
+
+
+def test_a_pipeline_that_sends_and_gets_more_than_the_connection_holds_ends(hub_pool: ConnectionPool[Any]) -> None:
+    """24 MB in each direction: once the connection takes no more, the results are read in between, so neither side
+    waits for the other for ever."""
+    text = "x" * 400_000
+    with hub_pool.connection() as connection:
+        with connection.pipeline():
+            cursors = [connection.execute("SELECT %s::text", (text,)) for _ in range(60)]
+        assert all(cursor.fetchone() == (text,) for cursor in cursors)
 
 
 def test_a_pipeline_status_that_cannot_be_read_is_counted_and_waits_untimed(figures: timing.Timings) -> None:
@@ -1474,18 +1620,18 @@ def test_a_slow_commit_counts_under_the_request_and_writes_its_line(
     lines: pytest.LogCaptureFixture,
     slow_statements: statement_budget.SlowStatements,
 ) -> None:
-    """The deferred trigger sleeps 0.12 s in the `COMMIT`: the commit is a statement of the request, in its `db_ms`,
+    """The deferred trigger sleeps 0.52 s in the `COMMIT`: the commit is a statement of the request, in its `db_ms`,
     and writes its `hub.statement` line; the sleep on the server makes it slow on any runner, and no other statement is
     required to be fast."""
     assert timed.anon.get("/v1/test/timing/commit").json() == {"ok": True}
     [line] = request_lines(lines)
     found = fields(line)
-    assert float(found["db_ms"]) >= 120
+    assert float(found["db_ms"]) >= 520
     owner = "GET /v1/test/timing/commit"
     counts = counted(figures, owner)
     assert (counts["BEGIN"], counts["COMMIT"]) == (1, 1)
     [commit] = [item for item in figures.snapshot().statements if item.owner == owner and item.shape.text == "COMMIT"]
-    assert (commit.over, commit.largest >= 0.12) == (1, True)
+    assert (commit.over, commit.largest >= 0.52) == (1, True)
     slow = [record.getMessage() for record in lines.records if record.getMessage().startswith("hub.statement ")]
     mine = [text for text in slow if text.endswith('sql="COMMIT"')]
     assert len(mine) == 1
@@ -1686,7 +1832,6 @@ SIGNAL_SHAPE = "SELECT %s::text AS signal"
         ("scheduler", "signal scheduler"),
         ("scheduler.retired", "signal scheduler"),
         ("notifications", "signal notifications"),
-        ("access-children", "signal access-children"),
         ("access-decisions", "signal access-decisions"),
         ("device", "signal device"),
         ("modes", "signal modes"),
@@ -1860,12 +2005,17 @@ def test_no_statement_of_a_running_hub_is_unattributed(
     hub_config: HubConfig, hub_pool: ConnectionPool[Any], clock: FixedClock, figures: timing.Timings
 ) -> None:
     """A hub from its start to its stop, with a request: the start and the shutdown count under `task lifespan`, the
-    pool's own work - the settings of the connections it opens and the reset after every borrower, both in its own
-    threads - under `thread pool`, and no statement is left without an owner."""
+    pool's own work - the settings of the connections it opens and the reset after a borrower that changed them,
+    both in its own threads - under `thread pool`, and no statement is left without an owner."""
     for hub in start_hub(hub_config, hub_pool, clock, routers=[("test", router)]):
         assert hub.anon.get(f"/v1/test/timing/item/{PATH_ID}").status_code == 200
-        with timing.attributed("probe", "task"), hub_pool.connection(), hub_pool.connection(), hub_pool.connection():
-            pass  # the pool opens further connections in its own threads
+        with (
+            timing.attributed("probe", "task"),
+            hub_pool.connection(),
+            hub_pool.connection(),
+            hub_pool.connection() as last,
+        ):
+            last.execute("SET jit = off")  # the pool opens further connections in its own threads and resets this one
     expected = {timing.shape_of(SESSION).text, timing.shape_of("RESET ALL; " + SESSION).text}
     deadline = time.monotonic() + 10  # the returned connections are reset in the pool's threads, after the return
     while time.monotonic() < deadline:
@@ -1877,6 +2027,45 @@ def test_no_statement_of_a_running_hub_is_unattributed(
     assert pool == expected
     assert "task lifespan" in {item.owner for item in found}
     assert [item.shape.text for item in found if item.owner == timing.UNATTRIBUTED] == []
+
+
+@pytest.mark.parametrize(
+    ("text", "changes"),
+    [
+        ("SELECT 1", False),
+        ("UPDATE hub.task SET state = %s", False),
+        ("INSERT INTO t VALUES (1) ON CONFLICT (id) DO UPDATE SET a = 1", False),
+        ("SET LOCAL jit = off", False),
+        ("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ; SET LOCAL jit = off", False),
+        ("SET CONSTRAINTS hub.x DEFERRED", False),
+        ("SELECT pg_catalog.set_config('jit', 'off', true), set_config('a', current_setting('b'), true)", False),
+        ("SET jit = off", True),
+        ("set role none", True),
+        ("SET LOCAL jit = off; SET work_mem = '1MB'", True),
+        ("/* why */ SET jit = off", True),
+        ("-- why\nSET jit = off", True),
+        ("SET/**/jit = off", True),
+        ("RESET ALL", True),
+        ("DO $$ BEGIN PERFORM 1; END $$", True),
+        ("SELECT set_config('jit', 'off', %s)", True),
+        ("SELECT set_config('jit', 'off', false)", True),
+        ("SELECT set_config('jit', 'off', true), set_config('jit', 'off', false)", True),
+    ],
+)
+def test_a_statement_that_may_outlive_its_transaction_in_the_session_is_known(text: str, changes: bool) -> None:
+    assert timing.changes_session(text) is changes
+    assert timing.shape_of(text).session is changes
+
+
+def test_a_query_of_an_unknown_type_counts_as_a_change_of_the_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    """And so does one whose shape could not be read."""
+    assert timing.shape_of(object()).session
+    connection: Any = SimpleNamespace(altered=False)
+    timing._note_session(connection, "SELECT 1")
+    assert not connection.altered
+    monkeypatch.setattr(timing, "shape_of", lambda _query: 1 / 0)
+    timing._note_session(connection, "SELECT 1")
+    assert connection.altered
 
 
 def test_owners_of_other_work() -> None:
@@ -2122,7 +2311,7 @@ def test_statement_figures_are_bounded() -> None:
     found = timing.Timings(max_statements=1)
     one, two = timing.Shape("a", "A"), timing.Shape("b", "B")
     found.statement("job x", one, 0.01)
-    found.statement("job x", two, 0.2)
+    found.statement("job x", two, 0.6)
     found.statement("job x", one, 0.02)
     figures = {item.shape: item for item in found.snapshot().statements}
     assert figures[one].count == 2
@@ -2132,6 +2321,60 @@ def test_statement_figures_are_bounded() -> None:
 # --- figures and textfile --------------------------------------------------------------------------------------------
 
 
+def _spent(monkeypatch: pytest.MonkeyPatch, route: str, seconds: float, *statements: float) -> None:
+    """A request of `GET <route>` that takes `seconds` by a clock the test holds, with statements of these durations."""
+    now = [0.0]
+    with monkeypatch.context() as patched:
+        patched.setattr(timing, "time", SimpleNamespace(perf_counter=lambda: now[0]))
+        clock = timing.begin({"type": "http", "method": "GET"}, 0.0)
+        timing.route_found(route, "plain")
+        for duration in statements:
+            timing.statement_done("SELECT spent", duration)
+        now[0] = seconds
+        clock.started(200)
+        clock.sent()
+        clock.finish()
+
+
+def test_a_request_and_its_statements_are_judged_by_the_maximum_of_their_endpoint(
+    figures: timing.Timings,
+    lines: pytest.LogCaptureFixture,
+    slow_statements: statement_budget.SlowStatements,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Three routes: one with the default, one with a justified higher maximum, one with a stricter one. A statement has
+    the higher of the default and the maximum of its request (owner's rule of 2026-12-30)."""
+    monkeypatch.setattr(maximum, "_SECONDS", {("GET", "/slow"): 20.5, ("GET", "/fast"): 0.05})
+    for route in ("/any", "/slow", "/fast"):
+        _spent(monkeypatch, route, 0.4, 0.3)
+        _spent(monkeypatch, route, 0.7, 0.6)
+    _spent(monkeypatch, "/slow", 20.6, 20.55)
+    _spent(monkeypatch, "/fast", 0.05)
+    said = [fields(line) for line in request_lines(lines)]
+    assert [(line["route"], line["max_ms"], line["budget"]) for line in said] == [
+        *(("/any", "500", "ok"), ("/any", "500", "over")),
+        *(("/slow", "20500", "ok"), ("/slow", "20500", "ok")),
+        *(("/fast", "50", "over"), ("/fast", "50", "over")),
+        *(("/slow", "20500", "over"), ("/fast", "50", "ok")),
+    ]
+    taken = figures.snapshot()
+    assert {item.route: (item.over, item.limit) for item in taken.routes} == {
+        "/any": (1, 0.5),
+        "/slow": (1, 20.5),
+        "/fast": (2, 0.05),
+    }
+    assert {item.owner: (item.over, item.limit) for item in taken.statements} == {
+        "GET /any": (1, 0.5),
+        "GET /slow": (1, 20.5),
+        "GET /fast": (1, 0.5),
+    }
+    text = "\n".join(timing.prom_lines(taken))
+    assert 'agent_hub_request_limit_seconds{method="GET",route="/slow",kind="plain"} 20.500000\n' in text
+    assert re.search(r'agent_hub_statement_limit_seconds\{owner="GET /slow",statement="\w+"\} 20\.500000\n', text)
+    for route in ("/any", "/slow", "/fast"):
+        _take(slow_statements, f"GET {route}", "SELECT spent")
+
+
 def test_the_histogram_buckets_and_the_budget() -> None:
     assert timing.bucket_index(0.0) == 0
     assert timing.bucket_index(0.1) == timing.BUCKETS.index(0.1)
@@ -2139,13 +2382,13 @@ def test_the_histogram_buckets_and_the_budget() -> None:
     assert timing.bucket_index(11.0) == len(timing.BUCKETS)
     assert timing.cumulative([1, 0, 2]) == (1, 1, 3)
     found = timing.Timings()
-    for seconds in (0.004, 0.1, 0.1001, 20.0):
+    for seconds in (0.004, 0.5, 0.5001, 20.0):
         found.request("GET", "/v1/x", "plain", seconds)
     taken = found.snapshot()
     [route] = taken.routes
-    assert route.buckets == (1, 1, 1, 1, 1, 2, 3, 3, 3, 3, 3, 3, 4)
+    assert route.buckets == (1, 1, 1, 1, 1, 1, 1, 2, 3, 3, 3, 3, 4)
     assert (route.count, route.over, route.largest) == (4, 2, 20.0)
-    assert route.seconds == pytest.approx(20.2041)
+    assert route.seconds == pytest.approx(21.0041)
     assert found.snapshot().routes[0].largest == 20.0  # a plain copy starts no new interval
     found.snapshot(interval=True)
     found.written()
@@ -2198,10 +2441,10 @@ def test_the_snapshot_is_sorted_outside_the_lock(monkeypatch: pytest.MonkeyPatch
     found.request("POST", "/v1/z", "plain", 0.3)
     found.request("GET", "/v1/z", "long_poll", 0.002)
     found.request("GET", "/v1/a", "plain", 0.05)
-    found.request("GET", "/v1/a", "plain", 0.2)
+    found.request("GET", "/v1/a", "plain", 0.6)
     found.statement("job y", later, 0.01)
     found.statement("job y", earlier, 0.02)
-    found.statement("job x", later, 0.15)
+    found.statement("job x", later, 0.55)
     held: list[bool] = []
     route_order, statement_order = timing._route_order, timing._statement_order
 
@@ -2223,13 +2466,13 @@ def test_the_snapshot_is_sorted_outside_the_lock(monkeypatch: pytest.MonkeyPatch
         ("POST", "/v1/z", "plain"),
     ]
     first = taken.routes[0]
-    assert (first.count, first.over, first.largest) == (2, 1, 0.2)
-    assert first.seconds == pytest.approx(0.25)
+    assert (first.count, first.over, first.largest) == (2, 1, 0.6)
+    assert first.seconds == pytest.approx(0.65)
     assert first.buckets[timing.bucket_index(0.05)] == 1
     assert first.buckets[-1] == 2
     assert list(first.buckets) == sorted(first.buckets)
     assert taken.statements == (
-        timing.StatementFigures("job x", later, 1, 1, 0.15, 0.15),
+        timing.StatementFigures("job x", later, 1, 1, 0.55, 0.55),
         timing.StatementFigures("job y", earlier, 1, 0, 0.02, 0.02),
         timing.StatementFigures("job y", later, 1, 0, 0.01, 0.01),
     )
@@ -2285,24 +2528,26 @@ def test_a_failed_textfile_write_keeps_the_interval_maximum(
 
 
 def test_the_figures_in_the_textfile(tmp_path: Path, figures: timing.Timings, writer: psycopg.Connection[Any]) -> None:
-    figures.request("GET", "/v1/a/{b}", "plain", 0.15)
+    figures.request("GET", "/v1/a/{b}", "plain", 0.55)
     figures.request("POST", '/v1/odd"route\\', "long_poll", 0.01)
-    figures.statement("GET /v1/a/{b}", timing.Shape("0123456789ab", 'SELECT "x" FROM t'), 0.2)
+    figures.statement("GET /v1/a/{b}", timing.Shape("0123456789ab", 'SELECT "x" FROM t'), 0.6)
     text = (textfile.write(writer, tmp_path, 1.0)).read_text(encoding="utf-8")
     named = 'method="GET",route="/v1/a/{b}",kind="plain"'
-    assert f'agent_hub_request_duration_seconds_bucket{{{named},le="0.1"}} 0\n' in text
-    assert f'agent_hub_request_duration_seconds_bucket{{{named},le="0.25"}} 1\n' in text
+    assert f'agent_hub_request_duration_seconds_bucket{{{named},le="0.5"}} 0\n' in text
+    assert f'agent_hub_request_duration_seconds_bucket{{{named},le="1"}} 1\n' in text
     assert f'agent_hub_request_duration_seconds_bucket{{{named},le="+Inf"}} 1\n' in text
-    assert f"agent_hub_request_duration_seconds_sum{{{named}}} 0.150000\n" in text
+    assert f"agent_hub_request_duration_seconds_sum{{{named}}} 0.550000\n" in text
     assert f"agent_hub_request_duration_seconds_count{{{named}}} 1\n" in text
     assert f"agent_hub_requests_over_budget_total{{{named}}} 1\n" in text
-    assert f"agent_hub_request_duration_seconds_max{{{named}}} 0.150000\n" in text
+    assert f"agent_hub_request_duration_seconds_max{{{named}}} 0.550000\n" in text
+    assert f"agent_hub_request_limit_seconds{{{named}}} 0.500000\n" in text
     assert 'route="/v1/odd\\"route\\\\",kind="long_poll"' in text
     statement = 'owner="GET /v1/a/{b}",statement="0123456789ab"'
     assert f"agent_hub_statements_total{{{statement}}} 1\n" in text
-    assert f"agent_hub_statement_seconds_total{{{statement}}} 0.200000\n" in text
+    assert f"agent_hub_statement_seconds_total{{{statement}}} 0.600000\n" in text
     assert f"agent_hub_statements_over_budget_total{{{statement}}} 1\n" in text
-    assert f"agent_hub_statement_duration_seconds_max{{{statement}}} 0.200000\n" in text
+    assert f"agent_hub_statement_duration_seconds_max{{{statement}}} 0.600000\n" in text
+    assert f"agent_hub_statement_limit_seconds{{{statement}}} 0.500000\n" in text
     assert 'agent_hub_statement_info{statement="0123456789ab",sql="SELECT \\"x\\" FROM t"} 1\n' in text
     assert "agent_hub_timing_failures_total 0\n" in text
     # the file was written: the next one starts the maxima of a new interval
@@ -2326,7 +2571,7 @@ def test_no_value_path_id_or_secret_reaches_a_line_or_a_figure(
     timed.anon.get(f"/v1/test/timing/item/{PATH_ID}", headers={"Authorization": f"Bearer {SECRET}"})
     timed.anon.post(f"/v1/nothing/{PATH_ID}?{QUERY_NAME}={SECRET}", content=SECRET.encode())
     with timing.attributed("test.privacy"), hub_pool.connection() as connection:
-        connection.execute(f"SELECT pg_sleep(0.11), '{SECRET}'")
+        connection.execute(f"SELECT pg_sleep(0.51), '{SECRET}'")
     written = lines.text + "\n".join(timing.prom_lines(figures.snapshot()))
     assert "hub.request" in written
     assert "hub.statement" in written

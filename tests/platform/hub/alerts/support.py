@@ -56,8 +56,9 @@ def expand(values: str) -> list[float | None]:
 
 
 @cache
-def tests() -> list[dict[str, Any]]:
-    """The tests of the operator's file."""
+def rule_tests() -> list[dict[str, Any]]:
+    """The tests of the operator's file. Its name does not start with `test`: pytest would collect it where it is
+    imported."""
     document = yaml.safe_load((ALERTING / "agent-platform.test.yaml").read_text(encoding="utf-8"))
     return list(document["tests"])
 
@@ -67,7 +68,7 @@ def cases() -> dict[str, tuple[int, str]]:
     evaluated = {item.id for item in rules.RULES if item.measure is not None}
     return {
         f"{name}-{index}": (index, name)
-        for index, test in enumerate(tests())
+        for index, test in enumerate(rule_tests())
         for name in sorted({case["alertname"] for case in test["alert_rule_test"]} & evaluated)
     }
 
@@ -85,7 +86,7 @@ class Hub:
         now = EPOCH + timedelta(minutes=minute)
         figures = Figures(now.timestamp(), frozenset(series), series)
         for kept in rules.KEPT:
-            for labels, value in kept.pick(figures.of(kept.metric)).items():
+            for labels, value in kept.values(figures).items():
                 self.past.setdefault(kept.metric, {}).setdefault(labels, []).append((figures.at, value))
         self.judge(now, rules.Inputs(figures, self.past, devices or rules.Devices()))
 
@@ -119,19 +120,22 @@ def _series(test: Mapping[str, Any]) -> list[tuple[str, dict[str, str], list[flo
 
 def replay(index: int, item: rules.Rule, minutes: Collection[int]) -> dict[int, list[dict[str, str]]]:
     """The firing series of `item` at each of `minutes` in the test `index`, each with its `server`."""
-    test = tests()[index]
+    test = rule_tests()[index]
     assert test["interval"] == f"{INTERVAL}s"
     series = _series(test)
     of_devices = item.id.startswith("agent-runner-")
     servers = ["hub"] if of_devices else sorted({labels["server"] for _, labels, _ in series})
     hubs = {server: Hub(item) for server in servers}
     found: dict[int, list[dict[str, str]]] = {minute: [] for minute in minutes}
+    lost: dict[str, datetime | None] = {}
     for minute in range(max(minutes) + 1):
         at = minute * 60 // INTERVAL
         now = [(name, labels, values[at]) for name, labels, values in series if at < len(values)]
         for server, hub in hubs.items():
             if of_devices:
-                hub.measure(minute, {}, _devices([(n, labels, v) for n, labels, v in now if v is not None]))
+                found_now = _devices([(n, labels, v) for n, labels, v in now if v is not None], minute, lost)
+                lost = dict(found_now.connected)
+                hub.measure(minute, {}, found_now)
             else:
                 measured: dict[str, dict[Labels, float]] = {}
                 for name, labels, value in now:
@@ -147,14 +151,17 @@ def replay(index: int, item: rules.Rule, minutes: Collection[int]) -> dict[int, 
     return found
 
 
-def _devices(now: list[tuple[str, dict[str, str], float]]) -> rules.Devices:
-    connected: dict[str, bool] = {}
+def _devices(
+    now: list[tuple[str, dict[str, str], float]], minute: int, before: Mapping[str, datetime | None]
+) -> rules.Devices:
+    """The inputs of a minute; a device is lost since the first minute it is, which the minute `before` tells."""
+    connected: dict[str, datetime | None] = {}
     set_aside: dict[str, int] = {}
     memory: dict[tuple[str, str, str], bool] = {}
     for name, labels, value in now:
         kind, device = DEVICE_SERIES[name], labels["server"]
         if kind == "connected":
-            connected[device] = value == 1
+            connected[device] = None if value == 1 else before.get(device) or EPOCH + timedelta(minutes=minute)
         elif kind == "set_aside":
             set_aside[device] = int(value)
         else:

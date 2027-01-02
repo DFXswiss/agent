@@ -179,6 +179,25 @@ def test_a_push_while_the_writer_fetches_its_token_sends_nothing(
     assert state(checkpoints, ident) == WAITING
 
 
+def test_a_push_that_restores_a_workflow_holds_a_merge_outside_the_platform_s_repositories(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The facts left out a run of a workflow the base had deleted, so they name the tip (ADR-695, addendum of
+    2026-12-31). Red before: where the platform runs no light checks no tip was compared, so a push that brought the
+    workflow back while the merge state was not current left them decidable until they aged."""
+    monkeypatch.setattr(light, "platform_runs", lambda _repo: False)
+    engine, ident = scened(checkpoints)
+    tip(checkpoints, MOVED)
+    writer = Sending()
+    run(checkpoints, engine, writer)
+    assert writer.calls == []
+    assert state(checkpoints, ident)[0] == "queued"
+    judged(checkpoints, MOVED)
+    again(checkpoints, engine, writer)
+    assert writer.sent == [ident]
+    assert state(checkpoints, ident) == MERGED
+
+
 def test_unchanged_facts_are_sent_once(checkpoints: Checkpoints) -> None:
     engine, ident = scened(checkpoints)
     writer = Sending()
@@ -208,6 +227,25 @@ def test_a_claim_taken_over_before_the_send_is_left_alone(checkpoints: Checkpoin
     run(checkpoints, engine, writer)
     assert writer.sent == []
     assert state(checkpoints, ident) == ("running", None, 0, None)
+
+
+def test_a_lost_claim_alone_stops_the_send(checkpoints: Checkpoints) -> None:
+    """Follow-up of #5562: everything the write rests on still holds, only another claim runs the request now. The
+    check right before the send stops it, and neither the new claim nor the time of its last write changes."""
+    engine, ident = scened(checkpoints)
+    desk = checkpoints.outbox.desk
+    columns = "state, claim_id, lease_until, written_at, updated_at"
+    taken: list[Any] = []
+
+    def lost() -> None:
+        running(checkpoints, ident, timedelta(hours=1))
+        desk.execute("UPDATE hub.merge_request SET written_at = NULL WHERE id = %s", ident)
+        taken.extend(desk.rows(f"SELECT {columns} FROM hub.merge_request WHERE id = %s", ident))
+
+    writer = Sending(during=lost)
+    run(checkpoints, engine, writer)
+    assert (len(writer.calls), writer.sent) == (1, [])
+    assert desk.rows(f"SELECT {columns} FROM hub.merge_request WHERE id = %s", ident) == taken
 
 
 def test_facts_of_another_tip_than_the_hub_keeps_wait_until_both_agree(checkpoints: Checkpoints) -> None:

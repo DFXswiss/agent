@@ -27,10 +27,12 @@ Rules for every package:
 3. A repository a caller does not reach is answered exactly like a name that does not exist: same status, same code, same text, same steps.
 4. An organization admin is never refused for good: every refusal an admin meets can be lifted by that admin in one step.
 5. Every session has the reach of the workgroup of its task, also when the task owner is an organization admin.
-   A request of a principal that `session_paired` (`src/agent_hub/agents/scope.py`) recognizes is judged for the workgroup, never for the person.
+   A request of a principal that `session_agent` (`src/agent_hub/modes/choice.py`) recognizes is judged for the workgroup, never for the person.
+   An agent with full access, connected by the person or the hosted orchestrator, is judged like its person in every rule of this specification ([E-107](../KONZEPT.md#e-107), [ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md)).
+   So "in person" means the person or their agent with full access, and "never a session" means an agent that acts as a session without it.
 6. There is no feature switch.
    Each package is active wherever it is deployed.
-7. Nothing is deleted: a removed assignment, a decided request and a changed rule stay readable (E-66, ADR-111).
+7. Nothing is deleted: a removed assignment, a decided request and a changed rule stay readable (ADR-111; a choice of this design where a person removes something, not a demand of E-66).
 8. A removed assignment, a removed membership and a removed admin role end the access from the commit of the removal; no prepared row can prolong it (section 3.5).
 9. No figure, total, count, chart or state a page shows is computed while a request is answered (E-101); section 2.17 says where each one is stored.
 
@@ -1000,7 +1002,7 @@ A set no reach row has named for 31 days is removed with its figures.
 - It runs after a rebuild of the reach, on the signal of a change of a counted row (pull request, link, task, milestone, snapshot), and every minute, because the state of a milestone also changes with time.
 - It works on the sets that a row of `hub.repository_reach` names, and after a change of one repository only on those that hold it.
 - One transaction in `REPEATABLE READ` computes one family of figures of one set and writes only values that changed.
-- Its statements read at most 1,000 repositories or 500 milestones each and stay within 100 ms like every other statement (ADR-1191).
+- Its statements read at most 1,000 repositories or 500 milestones each and stay within the default maximum like every other statement (ADR-4525).
 - For a new set it builds the chart from the snapshots of the last 30 days, one day per transaction.
 
 **What a request reads.**
@@ -1071,7 +1073,7 @@ Module `src/agent_hub/repoaccess/decision.py` (new area `repoaccess`):
 | `not_released` | everything else: unknown, gone, unreachable, not assigned, wrong organization, archived workgroup for a write |
 
 - `read_public` is a read that may be satisfied by public content (section 4.3); the decision for it is `allowed` or `public`, never a statement about a record.
-- `admin` (assign, set rules, decide) is allowed to an organization admin acting in person only.
+- `admin` (assign, set rules, decide) is allowed to an organization admin acting in person only (section 1, rule 5: their agent with full access counts as that admin, an agent that acts as a session does not).
 - The visibility of a record is never part of a `not_released` answer.
 - The decision is an additional condition: the right of the route (`wg:write`, `task:read`, …) is checked as today.
 
@@ -1196,7 +1198,7 @@ That also serves a support person (ADR-096): while the release lasts, they see t
   A removal that commits meanwhile raises the revision, so the row it writes carries the older one and is not trusted.
 - **What was allowed before** and is already at GitHub is described in section 4.6.
 
-### 3.6 How it stays within 100 ms
+### 3.6 How it stays within its maximum
 
 S1 is a read by key of live rows, and S2 one of prepared rows, both in the transaction of the request; nothing waits for GitHub, for a device or for the rebuild.
 A stored figure is one read by key per number shown (section 2.17).
@@ -1544,6 +1546,7 @@ The groups in short; the numbers in brackets are the notes below the table:
    An admin sees every record, and `missing.repos` goes to admins only.
 3. An owner without a repository is no `404` here, so an admin can map a new owner; section 5.7 says what the answer holds.
 4. Below `/v1/orgs/{org}`: `/pull-overview`, `/pulls/ignores`, `/measuring-runs`, `/merge-rules`, `/pr-intents`, `/workflow-runs`, `/repairs/…`, `/records/{record}/findings` and `/release-reviews`.
+   `/v1/me/release-reviews` takes the same filter in each organization.
    `/deploy-attention` follows with RA-09, by the releases of its targets, because a deploy target has no repository before.
    The routes `/merge-freeze` and `/merge-managers` need no filter: they hold for the whole organization and name no repository (`contracts/api/org-merge-freeze.response.json`, `org-merge-managers.response.json`).
 5. `/v1/device/github-mirror/…`, which always names an operation, and `/v1/device/core-pulls/…` with `operation`.
@@ -1707,7 +1710,7 @@ An organization admin reading the task sees the button "Release to this workgrou
 ### 8.1 New routes
 
 All answers are JSON; lists take `limit` (1 to 100, default 50) and `after`, and answer `next`.
-"Admin in person" means `org:admin` and no session (`403 human_only`).
+"Admin in person" means `org:admin`, asked by the admin or by their agent with full access; an agent that acts as a session gets `403 mode_needs_instruction` (section 1, rule 5).
 Every write is audited in its transaction.
 
 | No. | Method and path | Right | Request | Answer | Errors | Package |
@@ -1806,7 +1809,7 @@ Every route and body gets its entry in `contracts/` (changed in the source the c
 
 - No route calls GitHub, waits for a device or builds a derived row (E-101).
 - No statement of a route counts, adds up or groups: a test reads the statements of the routes of section 6.2 and fails on an aggregate function that is not entered with its reason.
-- R4, R16 and R18 end every request concerned with all its holds in their own transaction; the bounds of the workgroup, 50 open requests and 500 open holds, keep it within 100 ms.
+- R4, R16 and R18 end every request concerned with all its holds in their own transaction; the bounds of the workgroup, 50 open requests and 500 open holds, keep it within its maximum.
   RA-08 and RA-05 measure it at both bounds.
 - The figures are measured at the hub per single request (ADR-1191) before each package leaves its pull request.
 
@@ -1967,8 +1970,8 @@ No transaction holds locks of two workgroups, and none works on more than one wo
    **The bound.**
    - A freeze reads the entries of one workgroup, at most 1,000 repositories; every other transaction writes at most 50 assignments or 50 rules.
      A freeze after the first batch of rules also raises `generation` of those repositories, in one statement.
-   - Each statement stays within 100 ms, and each whole transaction, from its first lock to its commit, within 50 ms, at the size of section 10.4.
-     So a route that meets the job waits for one such transaction at most, not for the cutover, and its answer stays within 100 ms.
+   - Each statement stays within the default maximum, and each whole transaction, from its first lock to its commit, within 50 ms, at the size of section 10.4.
+     So a route that meets the job waits for one such transaction at most, not for the cutover, and its answer stays within its maximum.
    - The lock on `hub.repository_revision` (section 2.6) is held by an assigning transaction for the same short time.
    - If the measurement shows more, the batch gets smaller; the limit is never raised, and no route answers with a timeout or an error instead.
    - A workgroup with more than 1,000 confirmed repositories is measured at its own number before RA-05 is released.
@@ -2057,14 +2060,14 @@ Its first use after the cutover is held and can be released in one step.
 - **Test of the states:** the job is stopped after every single transaction and started again.
   In each state R4, R5, R9, R11, R18, R20, R26 and the registration answer as section 10.3 says, and at the end the assignments are those of a run without a stop.
   A workgroup that is not `done` is never enforced and gets no hold; one without a row in `hub.repository_cutover_state` is enforced.
-- **Measurement against 100 ms** (ADR-1191), with 200 workgroups of 1,000 confirmed repositories each and 50 open requests in the workgroup the job works on:
+- **Measurement against the maximum of each endpoint** (ADR-4525), with 200 workgroups of 1,000 confirmed repositories each and 50 open requests in the workgroup the job works on:
   - every statement of every step alone, and every transaction from its first lock to its commit, within the bounds of section 10.3;
-  - R4, R5, R9, R11, R13, R18, R20, R26, a settings save, the publication of constraints and the registration, each single request while the job runs, for the workgroup it works on and for another one: every answer within 100 ms;
-  - R27 for each kind, and R28 with 50 items of each kind, once naming a repository and once with "none of these", each single request, also while the job that fills `repository_id` runs: every answer within 100 ms;
-  - R28 with 50 rows of `hub.pull_record_pull` that hold 10,000 reviews each, then a new review and every read of the head's reviews and blockers there, with five superseded rows on one pull request: every answer within 100 ms;
-  - two requests R28 with 50 records each and "none of these" at the same time, whose claims overlap in opposite order, by tag and without one, while `operations.expire` ends operations of the same claims: every answer within 100 ms;
-  - R28 with 50 items "none of these" while the job `repositories.claims` holds answers, among them those of the same items, each with 100 claims to release: every answer within 100 ms, and every transaction of the job within 20 ms;
-  - the save and every read of the merge rules with 200 active rules, 100 ambiguous and 100 superseded ones, and 100,000 active rows with the default values beside them: every answer within 100 ms.
+  - R4, R5, R9, R11, R13, R18, R20, R26, a settings save, the publication of constraints and the registration, each single request while the job runs, for the workgroup it works on and for another one: every answer within its maximum;
+  - R27 for each kind, and R28 with 50 items of each kind, once naming a repository and once with "none of these", each single request, also while the job that fills `repository_id` runs: every answer within its maximum;
+  - R28 with 50 rows of `hub.pull_record_pull` that hold 10,000 reviews each, then a new review and every read of the head's reviews and blockers there, with five superseded rows on one pull request: every answer within its maximum;
+  - two requests R28 with 50 records each and "none of these" at the same time, whose claims overlap in opposite order, by tag and without one, while `operations.expire` ends operations of the same claims: every answer within its maximum;
+  - R28 with 50 items "none of these" while the job `repositories.claims` holds answers, among them those of the same items, each with 100 claims to release: every answer within its maximum, and every transaction of the job within 20 ms;
+  - the save and every read of the merge rules with 200 active rules, 100 ambiguous and 100 superseded ones, and 100,000 active rows with the default values beside them: every answer within its maximum.
 - **Measurement of the audit lock:** how often `try_audit_lock` succeeds for `done`, with the audit writers of a busy hub at the same time, because a try can find the lock held nearly every time (`src/agent_hub/audit/chain.py`, `brief_audit_lock`).
   - Recorded are tries and successes, and the time from the last assignment to `done` per workgroup.
   - RA-05 leaves its pull request only when every workgroup is `done` within the 10 minutes of section 10.3; otherwise the step is changed, never a limit.
@@ -2140,7 +2143,7 @@ Its first use after the cutover is held and can be released in one step.
   - in an organization made for the check, a member without an assignment gets from every route of the inventory the answer of an empty organization;
   - the figures of the set `everything` equal the totals of before;
   - no set in use is without figures 10 minutes after the deployment;
-  - every route and statement is within 100 ms at the hub.
+  - every route and statement is within its maximum at the hub.
 - The filters are never taken back: a route that shows too much is repaired forward, and until then it answers `404` to everybody but admins.
   A revert takes back the stored figures alone; the pages then show "being updated" in their place, and no figure of the whole organization goes to a member.
 - Nothing people wrote is lost: the package writes derived figures only.
@@ -2196,7 +2199,7 @@ Tables, columns and types are those of section 2, routes those of section 8.
   - for random histories of memberships and assignments the prepared answer equals the one computed from the sources, also between a change and its rebuild;
   - a removed assignment, membership or admin role is refused in the next request while the rebuild is stopped;
   - all pages of the gain together with the reach before equal the reach after the admission, also while the reach row is stale;
-  - the gain is one statement of at most 100 ms with 50 workgroups of 1,000 repositories each, all of them already reached;
+  - the gain is one statement within the default maximum with 50 workgroups of 1,000 repositories each, all of them already reached;
   - a gone or unreachable record is `not_released` for a workgroup and a member by the decision and in no list, and allowed again once the connection is back;
   - a write through a fork is asked after the routing and registered with fork ID, parent ID, owner and account, also for a fork made during the operation, and no fork enters the uses;
   - `github.rebase` without `upstream` asks for the parent with ID and `read` before its first access to it, and the registration holds both entries;

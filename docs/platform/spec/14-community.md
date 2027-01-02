@@ -46,15 +46,22 @@ In the split form of a backup the hub-wide file carries it once.
   - Notes: a user rejected a wrong key of that wrapper
 - Table: `community_member`
   - Columns: `user_id` uuid PK → principal, `joined_at`, `last_read_seq` bigint ≥ 0 (default 0), `muted_at` NULL, `muted_by` uuid NULL
-  - Notes: created by `join`
+  - Notes: created by `join`, one row per ID that joined (the user, or an own-identity agent); the read position of a person is the furthest one of the rows of the user and the user's agents with full access (§4.1)
 - Table: `community_moderator`
   - Columns: `user_id` uuid PK → principal, `granted_at`
   - Notes: maintained by the operator CLI only
 - Table: `community_message`
   - Columns: `seq` bigint PK (gapless, ascending), `id` uuid UNIQUE, `author_id` uuid → principal, `epoch` int, `created_at`, `ct_bytes` int, `header` jsonb NULL, `ct` bytea NULL, `sig` bytea(64) NULL, `deleted_at` NULL, `deleted_as` text NULL (`author`|`moderator`), `deleted_by` uuid NULL
   - Notes: `header`/`ct`/`sig` are NULL exactly when `deleted_at` is set (tombstone)
+- Table: `community_reader` ([KONZEPT E-101](../KONZEPT.md#e-101), ADR-4749, hub migration `20270101140428_community_reader`)
+  - Columns: `reader_id` uuid PK, `joined` boolean, `posted` boolean, `last_read_seq` bigint ≥ 0, `unread` bigint ≥ 0
+  - Notes: the reader's figures of §4.1, one row per reader: a person under the user's ID, or the agent of a session under its own (`hub.community_person` names the reader of an ID).
+    The row of the nil UUID holds the figures of everybody who neither joined nor posted: its `unread` is the number of messages that are not removed.
+    Triggers of `community_member` and `community_message` write the rows in the transaction of a join, a moved read position, a message and a removal, for every writer (enabled always, so also in a restore).
+    What moves many readers runs one after the other under the advisory lock of the `seq`; a moved position locks the reader's row alone.
+    History class `3c`, not exported: a restore's triggers fill it.
 
-Every table is in the backup (`agent_hub.backup.tables`) and in the column map of ADR-046.
+Every table but the derived `community_reader` is in the backup (`agent_hub.backup.tables`), and every one is in the column map of ADR-046.
 
 ### 2.2 Lifecycle
 
@@ -66,14 +73,13 @@ Every table is in the backup (`agent_hub.backup.tables`) and in the column map o
   `wrap` and `wrap_sig`, which the hub sets to NULL and never keeps), a mute and its unmute (`muted_at`, `muted_by`)
   and a removed moderator are kept in `hub.row_history` with selection kind `hub` (`02-data-model.md` §2.10), so every
   export carries them; `community_epoch`, `community_wrap` and `community_reject` are never deleted or changed.
-  The
-  erasure of the header, ciphertext and signature of a deleted message ([ADR-069](../adr/069-community-chat.md) §5) is
-  a recorded exception until the owner decides ([KONZEPT, Offene Abweichungen](../KONZEPT.md#d-offen)); the message
-  row with author, times and who deleted it stays.
+  The erasure of the header, ciphertext and signature of a deleted message ([ADR-069](../adr/069-community-chat.md) §5) is triggered by a person and therefore no breach of E-66 (supplement of 2027-01-01).
+  The message row with author, times and who deleted it stays.
 - Rollback of the hub to a release before the community: the migration is forward-only like every hub migration;
   the runbook step is `DROP TABLE hub.community_message, hub.community_request, hub.community_reject,
   hub.community_wrap, hub.community_member, hub.community_moderator, hub.community_epoch; DELETE FROM
   hub.schema_version WHERE version = 18;` (as the owner role) after a backup.
+  `hub.community_reader` stays: without the two tables nothing writes or reads it.
 
 ### 2.3 What the hub sees (addition to `04-crypto.md` §7)
 
@@ -125,10 +131,14 @@ Vectors:
   - Right: `user`
   - Request → response: → `{epoch, wrap, request, member, moderator, unread, head_seq, limits}`: `epoch` `{epoch, key_check}` of the current epoch or `null`; `wrap` my self-wrap `{epoch, wrap, sig}` or `null`; `request` my open request `{id, wrapped}` with `wrapped` = `{epoch, wrap, sig, wrapped_by, wrapper_sig}` or `null`, or `null` without request;
     `member` `{joined, muted, posted, last_read_seq}`; `moderator` the caller's role (for an own-identity agent: its user's); `unread` messages of others after `last_read_seq` that are not deleted; `head_seq` the newest `seq` or 0; `limits {text_chars, name_chars, burst, refill_seconds}`.
-    `unread`, `head_seq`, `last_read_seq` and `posted` are the *reader's figures*, which the hub also serves with the messages, the read position and a deletion
+    `unread`, `head_seq`, `last_read_seq` and `posted` are the *reader's figures*, which the hub also serves with the messages, the read position and a deletion.
+    They lie stored in `community_reader` (§2.1) and move with the change itself; an answer reads one row by its key and counts nothing.
+    The reader is the person (ADR-4749): the user and each of the user's agents with full access (connected by the user, or the hosted orchestrator) share `joined`, the read position and the reader's figures, and a message of one of them is unread for none of them.
+    `wrap` and `request` stay the caller's own, because an own-identity agent has its own key.
+    The agent of a session reads alone: its membership, position and figures are its own, and its messages are unread for its person
 - Method and path: `POST /v1/community/join`
   - Right: `user`
-  - Request → response: `{}` → `{joined:true}`; idempotent
+  - Request → response: `{}` → `{joined:true}`; idempotent; the right *member* below holds for the person once the user or one of the user's agents with full access joined
 - Method and path: `POST /v1/community/epochs`
   - Right: member
   - Request → response: `{epoch:1, key_check, wrap, sig}` (self-wrap) → `{epoch}`; only while no epoch exists (`409 community_epoch_exists`)
@@ -160,7 +170,7 @@ Vectors:
   - Request → response: → `{deleted:"author"|"moderator", unread, head_seq, last_read_seq, posted}` (the reader's figures after the deletion); an already deleted message answers the same (idempotent)
 - Method and path: `PUT /v1/community/read`
   - Right: member
-  - Request → response: `{seq}` → `{unread, head_seq, last_read_seq, posted}` (the reader's figures after the move); the position never moves back nor beyond the newest message
+  - Request → response: `{seq}` → `{unread, head_seq, last_read_seq, posted}` (the reader's figures after the move); the position never moves back nor beyond the newest message; a move by the person or by an agent of the person with full access publishes `community {change:"read"}` to the person
 - Method and path: `GET /v1/community/mutes`
   - Right: `community:moderator`
   - Request → response: → `{mutes:[{user, muted_at}]}`: the stored mutes that bind; `user` is the ID the mute is stored on: the ID it was named through, or the person's member row with the lowest ID when that ID did not join; a stored mute of a moderator's person is left out while the role lasts; once the role is revoked it binds and is listed again.
@@ -237,7 +247,8 @@ Frame (`03-api.md` §5):
 
 - Frame: `community`
   - Data: `{change, seq}`: `message` (`seq` of the new message, to all; the readers' figures and the actions come with the pull it starts), `delete` (`seq` of the removed message, to all; likewise), `request` (newest `seq`, to all; at most one per 5 s per hub process;
-    repeated when a requester with an open, unwrapped and unleased request reads `GET /v1/community` after that window, so a request made inside the window waits at most for the requester's next one-minute read), `key` (to the requester), `mute` (to the user the muted or unmuted principal acts for; its agents receive on that channel, ADR-082)
+    repeated when a requester with an open, unwrapped and unleased request reads `GET /v1/community` after that window, so a request made inside the window waits at most for the requester's next one-minute read), `key` (to the requester), `mute` (to the user the muted or unmuted principal acts for; its agents receive on that channel, ADR-082);
+    `read` (newest `seq`, to the person whose read position moved, whoever of the person and the person's agents with full access moved it: every open page reads `GET /v1/community` again)
 
 ## 6. Web (`06-web.md` additions)
 
@@ -289,8 +300,8 @@ Output: one line per moderator / the result.
 
 Hub: every endpoint, check and error of §4 with real PostgreSQL, including a wrong-key rejection, a wrap of a
 non-holder, a wrap for a rejecting user, a request that names another user, `author` ≠ caller, re-posting a deleted
-ID, a muted user repeating an earlier post, two concurrent epoch creations, the lease and the frame coalescing, `key`
-and `mute` frames reaching only the affected user (for an agent: its user's channel), two concurrent mutes of one
+ID, a muted user repeating an earlier post, two concurrent epoch creations, the lease and the frame coalescing, the
+stored figures of every reader equal to a count of the messages, `key`, `mute` and `read` frames reaching only the affected user (for an agent: its user's channel), two concurrent mutes of one
 person through different IDs changing it once, the audit rows (no names), the backup tables, the column map
 (ADR-046), the org wrap endpoint refusing the `community` scope, and a zero-knowledge test that writes messages with
 canary text and names and scans every table of the hub database and the published frames for them.

@@ -1,5 +1,5 @@
 """U-HUB-webhooks (rule E-87, ADR-1191 sections 2 and 6, ADR-2032 S2): the hook kinds keep the webhook route's
-statements and time, and every other statement S2 changed stays within 100 ms at production-like rows.
+statements and time, and every other statement S2 changed stays within the maximum at production-like rows.
 
 In every test run, on a few deliveries and without a seed, since a count of statements needs none:
 `test_the_webhook_route_makes_the_same_statements_for_either_hook_kind` and
@@ -84,6 +84,10 @@ HANDED_ON = (
     # the signs of the default branch's ancestry, kept also when the hand-off fails (`handoff.signs`, #4526)
     "savepoint of the signs",
     "read of the listed repositories the signs are for",
+    # whether the pushed branch is there, kept for every push of a branch (`handoff.PLACE`, #4995)
+    "place of the pushed branch",
+    # the repositories listed before whose branch moved, counted for every push of a branch (`handoff.UNLISTED`, #4884)
+    "read of the repositories listed before",
     "release of the signs",
     # the hand-off to the pull reader, rolled back alone when it fails (`handoff.hand_off_safely`)
     "savepoint of the hand-off",

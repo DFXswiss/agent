@@ -1,5 +1,5 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 sections 2 and 6): the requests of a review 2 over an organization's 201
-records of the second program answer within 100 ms for every single call - `subagent.request` of the reviewer, the
+records of the second program answer within the maximum for every single call - `subagent.request` of the reviewer, the
 device state of the reviewer's device, the model picker and "My subscriptions" of a member - on the organization's
 records and the volume of `test_org_program_records_timing` (its fixture `free`). Split from that file so each file
 fits a run of its own. Every statement the hub runs
@@ -17,7 +17,7 @@ from agent_hub.agents import acceptance
 from agent_hub.automerge.rules import policy
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, PROGRAM_RECORDS
 from agent_hub.http import timing
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, stored_models
 from tests.platform.hub.models.test_access import _settings
 from tests.platform.hub.models.test_org_program_records_timing import _own_used_up, _report, free
 from tests.platform.hub.models.test_pinned import CLAUDE_LOGIN, _desk, _obeying, _pooled
@@ -37,7 +37,7 @@ __all__ = ["bound", "estate", "free"]
 pytestmark = [pytest.mark.timing, pytest.mark.usefixtures("estate")]
 
 
-def test_the_requests_of_a_review_2_over_201_program_records_answer_within_100_ms(
+def test_the_requests_of_a_review_2_over_201_program_records_answer_within_the_maximum(
     keys: Keys, free: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """`subagent.request` of the reviewer - on the one free record, and falling back once that is used up as well -, the
@@ -78,6 +78,8 @@ def test_the_requests_of_a_review_2_over_201_program_records_answer_within_100_m
     )
     assert children == [(free,)] * TRIES
     figures["GET /v1/device/state (201 records)"] = _slowest(lambda: keys.bill.meter.state(keys.issuer))
+    # the row the job `models.lists` keeps, which the request reads (ADR-5092)
+    assert stored_models(keys.hub, keys.bill.scene.reader, desk.org).status_code == 200
     figures["GET /v1/orgs/{org}/models (201 records)"] = _slowest(lambda: read(f"/v1/orgs/{desk.org}/models"))
     listed: list[Any] = []
     figures["GET /v1/me/subscriptions (201 records)"] = _slowest(lambda: listed.append(read("/v1/me/subscriptions")))

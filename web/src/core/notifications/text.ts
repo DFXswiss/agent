@@ -47,11 +47,17 @@
 //   outage; without a known release: "… for an unknown time") | `{until}` |
 // | `deploy.attention` | "A production deploy in workgroup X waits for your approval" (ADR-849 section 7; the target is
 //   the approval page `/deploy/<target>/<request ID>`) | `{target, request}` |
+// | `workgroup.merge_constraints` | "The hub merges nothing for workgroup X in Y: the merge rules of its newest settings
+//   are not published – publish them on its settings page" / "… are disputed – save its settings again" (ADR-1316 D-7,
+//   to the admins; the target is that page; without a known cause the sentence without it) | `{cause, scope_seq}` |
 // | `measuring.standstill` | "A measuring run of X makes no progress – its page says since when and why" (ADR-2852; the
 //   target is the page of the measuring runs) | `{run}` |
+// | `measuring.standstill_over` | "The standstill of a measuring run of X is over – its page shows how it goes on" (the
+//   same target) | `{run}` |
 // | the kinds of the hub's registry of notification kinds (`task.assigned`, `task.status`, `task.changed`,
-//   `task.mentioned`, `task.due`, `sprint.state`, `pr.conflict_unfixable`; ADR-906 section 9) | the sentence of the
-//   kind's entry in `core/notifications/work-kinds.ts`, the extension point a later package adds its kind to | |
+//   `task.mentioned`, `task.due`, `sprint.state`, `pr.conflict_unfixable`; ADR-906 section 9; `branch.red`,
+//   `branch.green`, whose target is the page of the repository's branches; ADR-4979) | the sentence of the kind's entry
+//   in `core/notifications/work-kinds.ts`, the extension point a later package adds its kind to | |
 //
 // A detail of a row the hub could not split is null: the text falls back to the kind's generic sentence. Names that
 // are not (yet) decrypted are replaced by neutral fallbacks, never by IDs of confidential objects; unknown kinds get a
@@ -116,6 +122,7 @@ export const AGENT_ACTIONS = [
   'device_request',
   'agent_paired_remote',
   'passkey_added',
+  'agent_act',
 ];
 
 /** Action, acting agent and target of an `agent.account_change` row (its detail; '' for what the hub did not send). */
@@ -133,7 +140,8 @@ export interface Message {
   readonly switched?: ModelSwitched;
   /** Unix ms of the release a `model.access_none` names, which the UI formats as `time`. */
   readonly until?: number;
-  /** Message keys of the changed fields of a `task.changed`, which the UI translates and joins as `fields`. */
+  /** Message keys of the changed fields of a `task.changed` or the causes of a red branch, which the UI translates and
+   *  joins as `fields`. */
   readonly fields?: readonly string[];
 }
 
@@ -145,9 +153,17 @@ export const ACCESS_NONE_KIND = 'model.access_none';
  *  `{target, request}` and its target the approval page (`deploy`). */
 export const DEPLOY_ATTENTION_KIND = 'deploy.attention';
 
-/** A measuring run under way stands still (ADR-2852); the hub's detail is `{run}` and its target the page of the runs
- *  (`measuring`). */
+/** The hub cannot merge for a workgroup, because it keeps no current merge rules of its newest settings (ADR-1316 D-7);
+ *  the hub's detail is `{cause, scope_seq}` and its target the workgroup's settings, where the page offers the repair. */
+export const MERGE_CONSTRAINTS_KIND = 'workgroup.merge_constraints';
+
+/** The causes of a `workgroup.merge_constraints` (`agent_hub.notifications.view.CONSTRAINTS_RE`). */
+export const CONSTRAINTS_CAUSES = ['stale', 'disputed'];
+
+/** A measuring run under way stands still, and its standstill is over (ADR-2852); the hub's detail is `{run}` and its
+ *  target the page of the runs (`measuring`). */
 export const MEASURING_STANDSTILL_KIND = 'measuring.standstill';
+export const MEASURING_STANDSTILL_OVER_KIND = 'measuring.standstill_over';
 
 /** The release a `model.access_none` row names (its detail), null without one. */
 export function accessNoneUntil(row: Pick<NotificationRow, 'detail'>): number | null {
@@ -310,8 +326,15 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
     }
     case DEPLOY_ATTENTION_KIND:
       return { key: 'notifications.text.deploy.attention', params: { org, wg } };
+    case MERGE_CONSTRAINTS_KIND: {
+      const cause = detailText(row, 'cause');
+      const known = CONSTRAINTS_CAUSES.includes(cause) ? cause : 'unknown';
+      return { key: `notifications.text.workgroup.merge_constraints.${known}`, params: { wg, org } };
+    }
     case MEASURING_STANDSTILL_KIND:
       return { key: 'notifications.text.measuring.standstill', params: { org } };
+    case MEASURING_STANDSTILL_OVER_KIND:
+      return { key: 'notifications.text.measuring.standstill_over', params: { org } };
     case ACCESS_NONE_KIND: {
       const until = accessNoneUntil(row);
       if (until === null) return { key: 'notifications.text.model.access_none', params: { org } };
@@ -399,6 +422,11 @@ export function notificationTarget(row: NotificationRow, member = true): string 
     case 'measuring':
       // the page of the measuring runs (ADR-2852); no quote inside the template, so the one-place check reads the path
       return `/o/${encodeURIComponent(target.org!)}/repos/measuring`;
+    case 'repo_branches': {
+      // everything behind the red branches of a repository (ADR-4979); no quote inside the template, as above
+      const repo = `${encodeURIComponent(target.owner!)}/${encodeURIComponent(target.name!)}`;
+      return `/o/${encodeURIComponent(target.org!)}/repos/${repo}/branches`;
+    }
     default:
       return `/o/${id('org')}`;
   }

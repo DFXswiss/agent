@@ -194,6 +194,10 @@ const VIEWS: Readonly<Record<string, string>> = {
   MergeRulesAllScreen: 'src/ui/screens/merge-rules/routes.tsx',
   // ADR-3800 (amendment of 2026-12-29): the release branches of the organization, on the landing page of that page only
   ReleaseBranchesCard: 'src/ui/screens/merge-rules/MergeRulesScreen.tsx',
+  // ADR-1153 (amendment of 2026-12-30): whether an admin released one pull request, or one task with its pull requests,
+  // to merge after Review 1: each on its own page only, the pull request's page and the tab "Details" of the task
+  PullMergeAfter: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
+  TaskMergeAfter: 'src/ui/task-tabs/details/DetailsTab.tsx',
   // ADR-1811: the accounts and access of the members (`screens/members/AccessParts.tsx`), on the members page only - the
   // summary above the member card and a person's details in the dialog of its row's menu, no second list
   AccessSummary: 'src/ui/screens/members/MembersScreen.tsx',
@@ -434,7 +438,7 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'src/ui/screens/monitoring/JobMemoryPanel.tsx',
       // the used device capacity per hour (ADR-1291)
       'src/ui/screens/monitoring/RunnerHoursChart.tsx',
-      // the open pull requests over time at the top of the Pull Requests page (ADR-1516 section 8)
+      // the open pull requests over time on the Pull Requests page (ADR-1516 section 17)
       'src/ui/screens/open-pulls/OpenPullHistory.tsx',
       // the load of the platform and of one device over time on the platform overview (06-web.md section 7.6)
       'src/ui/screens/platform-fleet/FleetCharts.tsx',
@@ -775,11 +779,12 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/open-pulls/EveryOpenPull.tsx',
     'src/ui/screens/open-pulls/OpenPullsScreen.tsx',
   ],
-  // the measuring runs (ADR-2852): from the head of the repository overview, and the way back of their two list pages;
+  // the measuring runs (ADR-2852): from the head of the repository overview, and the way back of their three list pages;
   // the page itself builds the addresses of these lists from its own, and `parts.tsx` holds the address; the notice of
   // a run that stands still opens it as well
   '/o/:org/repos/measuring': [
     'src/ui/screens/notifications/useOpen.ts',
+    'src/ui/screens/repos/AllGivenUpScreen.tsx',
     'src/ui/screens/repos/AllMeasuringScreen.tsx',
     'src/ui/screens/repos/AllNightsScreen.tsx',
     'src/ui/screens/repos/MeasuringScreen.tsx',
@@ -1082,6 +1087,16 @@ const SUB_PAGES: Readonly<
   '/o/:org/members/:member/access/:kind': {
     landing: '/o/:org/members',
     module: 'src/ui/screens/members/MemberAccessScreen.tsx',
+  },
+  // every item of the operations page (06-web.md section 7.8). The state of a runner device stands on that page and on
+  // the platform overview, the exception to E-61 of ADR-4753: the operations page shows one line of state per item of
+  // every kind with the age of its value (an offline device: its last contact), and the line of a device links to its
+  // page `/platform/fleet/:device`, the one place of its other values. The line of a registered operations source links
+  // to `/platform/operations/sources` in the same way, the one place of its results, and the line of a firing alert to
+  // `/platform/alerts`, the one place of every rule
+  '/platform/operations/all': {
+    landing: '/platform/operations',
+    module: 'src/ui/screens/platform-operations/PlatformOperationsAllScreen.tsx',
   },
   '/platform/invites/all': {
     landing: '/platform/invites',
@@ -1579,6 +1594,11 @@ const SUB_PAGES: Readonly<
   '/o/:org/repos/measuring/nights/all': {
     landing: '/o/:org/repos/measuring',
     module: 'src/ui/screens/repos/AllNightsScreen.tsx',
+  },
+  // every row of develop that needs a person before it is too old (ADR-2852)
+  '/o/:org/repos/measuring/given/all': {
+    landing: '/o/:org/repos/measuring',
+    module: 'src/ui/screens/repos/AllGivenUpScreen.tsx',
   },
   '/o/:org/repos/:owner/:name': {
     landing: '/o/:org/repos',

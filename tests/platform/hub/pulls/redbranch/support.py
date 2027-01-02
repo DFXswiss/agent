@@ -12,6 +12,7 @@ import psycopg
 
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import CheckRun, CommitStatus
+from agent_hub.pulls.lists import mark
 from agent_hub.pulls.redbranch import store
 from agent_hub.pulls.sync import new_id
 from tests.platform.hub.conftest import FIXED_NOW, FixedClock
@@ -28,6 +29,10 @@ TESTS, TIMES = "heavy results", "times"
 
 def sha(letter: str) -> str:
     return letter * 40
+
+
+class Stopped(BaseException):
+    """The process ends here: nothing after it runs, and no handler of an error either."""
 
 
 class World:
@@ -93,15 +98,26 @@ class World:
         tests: str = "success",
         runs: str = "success",
         web: str = "success",
+        first: str = "success",
+        second: str = "success",
         by_hand: bool = False,
     ) -> None:
         """The light checks of `head` as `.github/workflows/platform-pr-check.yml` reports a push to develop: the job
-        `platform tests` runs the static checks, then the consistency tests, then judges the lists, whose statuses are
-        posted only when the static checks passed. `check` and `light checks of develop` repeat its result and the one
-        of the web part. A run started `by_hand` posts two statuses more."""
+        `platform tests` runs the static checks, then the guards, then judges the lists, whose statuses are posted only
+        when the static checks passed. `tests` is the guards; `first` and `second` are the two jobs of the consistency
+        tests beside it (ADR-1998). `check` and `light checks of develop` are green only when every part is. A run
+        started `by_hand` posts two statuses more."""
         result = "success" if static == tests == runs == "success" else "failure"
-        both = result if web == "success" else "failure"
-        self.check(head, static="success", web_checks_and_release_build=web, platform_tests=result, check=both)
+        both = "success" if result == web == first == second == "success" else "failure"
+        self.check(
+            head,
+            static="success",
+            platform_consistency_tests_1_of_2=first,
+            platform_consistency_tests_2_of_2=second,
+            web_checks_and_release_build=web,
+            platform_tests=result,
+            check=both,
+        )
         if static == "success":
             self.status(head, "heavy results check", runs)
             self.status(head, "response times check", "success")
@@ -197,7 +213,7 @@ class World:
             "INSERT INTO hub.core_list (org_id, repo_id, branch, list, path, seen_sha, seen_at, blob_sha, written_at)"
             " VALUES (%s, %s, %s, %s, 'list.csv', %s, %s, %s, %s)"
             " ON CONFLICT (repo_id, branch, list) DO UPDATE SET failed_at = NULL",
-            (ORG, self.repo, self.branch, name, "7" * 40, now, "7" * 40, now),
+            (ORG, self.repo, self.branch, name, "7" * 40, now, mark("7" * 40), now),
         )
         for entry, age in ages.items():
             self.writer.execute(
@@ -260,6 +276,13 @@ class World:
         """The state of every row of the judge: a row written again has another `xmin`."""
         return [
             row
-            for table in ("core_branch", "core_branch_head", "core_branch_red", "core_branch_red_cause", "audit")
+            for table in (
+                "core_branch",
+                "core_branch_head",
+                "core_branch_red",
+                "core_branch_red_cause",
+                "core_branch_notice",
+                "audit",
+            )
             for row in self.rows(f"SELECT '{table}', ctid::text, xmin::text FROM hub.{table} ORDER BY 2")
         ]

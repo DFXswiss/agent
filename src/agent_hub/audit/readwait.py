@@ -60,6 +60,10 @@ the same instant may differ from their commit order. Each row carries its own re
 attributed to another. The route then declares its audit deferred (`agent_hub.audit.recorder.deferred`), so the write
 log adds no row of its own.
 
+So do the two routes that release one pull request or one task to merge after Review 1 (`MERGE_RELEASE_ROUTES`, the
+check widened in migration `20261231233800_merge_after_stored`, ADR-1153, amendment of 2026-12-30) with
+`pr.merge_release` and `task.merge_release`; the lock that orders them is the row of the one pull request or task.
+
 The write log's first row of a key (`request.write` of an unchanged save, `request.refused` of a refused one) of the
 same routes takes the way of a read's first row (`deferrable_write`): exactly the method and route template of one of
 `ROUTES` as the request pipeline writes them into the row's detail from the route it matched, never a path a client
@@ -128,7 +132,8 @@ So do the write log's first rows of the reads with a body, which write nothing e
 (LISTS-TOOK-PART-MADE; `PR_INVOLVEMENT_ROUTE`: `POST /v1/me/pr-involvement`, the check widened in migration
 `20261229040300_audit_wait_pr_involvement`) and the searches of a list (LISTS-VIEWS; `SEARCH_ROUTES`: `POST
 /v1/workgroups/{wg}/logs/search`, `POST /v1/me/step-confirmations/search` and `POST /v1/platform/invites/search`, the
-check widened in migration `20261230061049_audit_wait_list_search`).
+check widened in migration `20261230061049_audit_wait_list_search`, and `POST /v1/platform/operations/search`, widened
+in migration `20270101103000_audit_wait_operations_search`).
 
 So do those of the question of a device's CI controller for its check runs (ADR-4550; `CI_REPORTS_ROUTE`, the check
 widened in migration `20261231083000_ci_creation`); the route writes no audit row of its own (the record of what it
@@ -182,6 +187,8 @@ ORDERED = (
     "org.merge_rule",
     "org.merge_owner",
     "org.release_branches",
+    "pr.merge_release",
+    "task.merge_release",
 )
 """The actions of the write routes that write their row with `record` (module docstring)."""
 WRITE_LOG = ("request.write", "request.refused")
@@ -204,6 +211,12 @@ takes the same way as `ROUTE`."""
 RELEASE_BRANCHES_ROUTE = ("PUT", "/v1/orgs/{org}/release-branches")
 """The route of `org.release_branches` (ADR-3800, migration `20261229000500_org_release_branches`), which takes the same
 way as `ROUTE`."""
+MERGE_RELEASE_ROUTES = (
+    ("PUT", "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release"),
+    ("PUT", "/v1/tasks/{task}/merge-release"),
+)
+"""The routes of `pr.merge_release` and `task.merge_release` (ADR-1153, amendment of 2026-12-30, migration
+`20261231233800_merge_after_stored`), which take the same way as `ROUTE`."""
 TARGETED = ("device.launcher_order", "pr.release_approval")
 """The actions whose rows are written with `record_targeted`, ordered per target (module docstring, ML-03; of the
 release approvals only the rows of `agent_hub.release.update`, ADR-1821 section 14)."""
@@ -263,9 +276,10 @@ SEARCH_ROUTES = (
     ("POST", "/v1/workgroups/{wg}/logs/search"),
     ("POST", "/v1/me/step-confirmations/search"),
     ("POST", "/v1/platform/invites/search"),
+    ("POST", "/v1/platform/operations/search"),
 )
 """The searches of a list by a text in the body, whose write log rows wait here (LISTS-VIEWS, `agent_hub.events.views`,
-migration `20261230061049_audit_wait_list_search`)."""
+migrations `20261230061049_audit_wait_list_search` and `20270101103000_audit_wait_operations_search`)."""
 CI_REPORTS_ROUTE = ("POST", "/v1/device/github-mirror/{owner}/{name}/ci-reports")
 """The question of a device's CI controller for its check runs, whose write log rows wait here (ADR-4550,
 `agent_hub.ghmirror.cireports`, migration `20261231083000_ci_creation`)."""
@@ -277,6 +291,7 @@ ROUTES = (
     MERGE_RULE_ROUTE,
     MERGE_OWNER_ROUTE,
     RELEASE_BRANCHES_ROUTE,
+    *MERGE_RELEASE_ROUTES,
     *LAUNCHER_ROUTES,
     *CI_PLACEMENT_ROUTES,
     *WORK_PLACEMENT_ROUTES,

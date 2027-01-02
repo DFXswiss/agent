@@ -3,8 +3,8 @@
 Every database test gets its own database `t_hub_<hex>` on the server of AGENT_HUB_TEST_POSTGRES (a superuser
 connection string of a throwaway PostgreSQL >= 16), owned by a fresh owner role, with a fresh writer role; both are
 dropped at the end. A missing variable fails the test, it never skips (pattern of the legacy tests/conftest.py). A
-migrated database (`migrated_db`) is a copy of a template that `run_migrate` migrated once per test process, handed to
-the test's roles (`copy_template`).
+migrated database (`migrated_db`) is a copy of a template that `run_migrate` migrated once per test process, with the
+owner and writer roles of that template (`template_copy`).
 The app, key and client fixtures (HUB-02) follow the database fixtures.
 """
 
@@ -13,6 +13,7 @@ from __future__ import annotations
 import atexit
 import contextlib
 import dataclasses
+import itertools
 import json
 import os
 import re
@@ -77,7 +78,7 @@ from agent_hub.scheduler import occupancy as scheduler_occupancy
 from agent_hub.scheduler import reach
 from tests.platform.conftest import hard_limit
 from tests.platform.contracts.harness import CONTRACTS, Contracts
-from tests.platform.hub import io_figures, statement_budget, subscription_addresses
+from tests.platform.hub import io_figures, resting_sessions, statement_budget, subscription_addresses
 from tests.platform.hub.contract_checks import held
 from tests.platform.hub.scheduler_hold import SCHEDULER_HELD
 from tests.platform.hub.seeding import storing
@@ -88,11 +89,11 @@ with warnings.catch_warnings():
     from starlette.testclient import TestClient
 
 TEST_POSTGRES = "AGENT_HUB_TEST_POSTGRES"
-CURRENT_RUNNER_FEATURES = ["log.trust", "log.agents_alongside", "capacity.move", "log.capacity"]
+CURRENT_RUNNER_FEATURES = ["log.trust", "log.agents_alongside", "log.agent_access", "capacity.move", "log.capacity"]
 """What a device of the tests announces unless a test says otherwise: the runner of this release verifies `trust`
-(ADR-082 section 9.1 as amended) and agents added `alongside` (ADR-432), so an organization with devices accepts
-them, takes part in the moves of ADR-631 (`capacity.move`, ADR-1284 decision 6) and verifies a certification with
-three counters (`log.capacity`, contracts/changes/VM-SLOTS.md)."""
+(ADR-082 section 9.1 as amended), agents added `alongside` (ADR-432) and their kind of access (ADR-4880), so an
+organization with devices accepts them, takes part in the moves of ADR-631 (`capacity.move`, ADR-1284 decision 6) and
+verifies a certification with three counters (`log.capacity`, contracts/changes/VM-SLOTS.md)."""
 CURRENT_RUNNER_VERSION = max(runner_version.MINIMUM, policy.GATE_WORK_MINIMUM)
 """The runner version a device of the tests runs unless a test says otherwise: one that meets the minimum of the hub
 (KONZEPT E-89) and gets gate work (`policy.GATE_WORK_MINIMUM`, ADR-1932 amendment of 2026-12-22); a test of either rule
@@ -120,7 +121,8 @@ def admin_params() -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class HubDatabase:
-    """A fresh database of one test with its own owner and writer roles."""
+    """A fresh database of one test with its owner and writer roles: its own (`own_database`) or those of the process's
+    shared template (`template_copy`)."""
 
     admin_params: dict[str, Any] = field(repr=False)
     name: str
@@ -205,13 +207,14 @@ def echo_of_own_writes() -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def owners_cursor_at_the_start() -> Iterator[None]:
     """The cursors of the hub's own passes over the finished pull requests (`hubdecide._FINISHED_AFTER`) and over the
-    pull requests of its merge owners (`hubdecide._UNLINKED_AFTER`) are memory of the process: every test starts and
-    ends with them at the start, so no window of one test hides a pull request of another. The waiting list of the
-    link path (`hubdecide.WAITING`), the pull requests whose links wait to be named (`hubdecide._UNNAMED`) and the
-    marks of pull requests without an entry (`hubdecide._GONE`) are such memory too: every test starts and ends with
-    them empty."""
+    pull requests of its merge owners (`hubdecide._UNLINKED_AFTER`, `_UNLINKED_FIRST`) are memory of the process: every
+    test starts and ends with them at the start, so no window of one test hides a pull request of another. The waiting
+    list of the link path (`hubdecide.WAITING`), the pull requests whose links wait to be named (`hubdecide._UNNAMED`)
+    and the marks of pull requests without an entry (`hubdecide._GONE`) are such memory too: every test starts and ends
+    with them empty."""
     hubdecide._FINISHED_AFTER.clear()
     hubdecide._UNLINKED_AFTER.clear()
+    hubdecide._UNLINKED_FIRST.clear()
     hubdecide.WAITING.clear()
     hubdecide._UNNAMED.clear()
     hubdecide._GONE.clear()
@@ -219,6 +222,7 @@ def owners_cursor_at_the_start() -> Iterator[None]:
     yield
     hubdecide._FINISHED_AFTER.clear()
     hubdecide._UNLINKED_AFTER.clear()
+    hubdecide._UNLINKED_FIRST.clear()
     hubdecide.WAITING.clear()
     hubdecide._UNNAMED.clear()
     hubdecide._GONE.clear()
@@ -246,7 +250,7 @@ def work_starts_judged_in_their_request() -> Iterator[None]:
     """The hub suites read the judgement of a work start in the answer to its request. The hub itself never judges there
     (V23 of the hub call inventory): its worker makes the judgement after the answer, by the same `starts.judge_start`,
     and the next poll tells it. Here that call stands in the request, in place of `later.left`, and waits for the
-    placement lock (`occupancy.TRY_WAIT_MS`, within the 100 ms of every statement), so a background writer of the test
+    placement lock (`occupancy.TRY_WAIT_MS`, within the maximum of every statement), so a background writer of the test
     hub that holds the lock for a moment leaves no judgement to the worker. The tests of a held lock use
     `work_start_tries`, those of the hub's own answers and of their time `work_starts_left`."""
     asked = thread_state()
@@ -371,7 +375,7 @@ def unsigned_records(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def slow_statements(request: pytest.FixtureRequest) -> statement_budget.SlowStatements:
     """The collector of the running test (`statement_budget.Plugin`, registered by `tests/platform/conftest.py` for
-    every platform test: a hub statement over 100 ms in a test is named, and fails it in a measuring run of the
+    every platform test: a hub statement over the maximum in a test is named, and fails it in a measuring run of the
     response times), for a test of the timing machinery that
     makes a statement slow on purpose and takes exactly that record (`SlowStatements.take`); refused in every other
     test file (`statement_budget.TAKERS`)."""
@@ -435,6 +439,8 @@ class MigratedTemplate:
     grants: sql.SQL
     """The writer's privileges on the template's objects as one script of GRANT statements whose grantee is the
     placeholder `{writer}` (`writer_grants`)."""
+    database: HubDatabase
+    """The template's own database with the passwords of its roles (`template_copy`)."""
 
 
 # The privileges of a writer on the objects of the database, one row per privilege: the privilege (a column privilege
@@ -522,17 +528,21 @@ def make_template(params: dict[str, Any]) -> tuple[HubDatabase, MigratedTemplate
         with psycopg.connect(**params, autocommit=True) as admin:
             drop_database(admin, database.name, (database.writer_role, database.owner_role))
         raise
-    return database, MigratedTemplate(database.name, database.owner_role, database.writer_role, grants)
+    return database, MigratedTemplate(database.name, database.owner_role, database.writer_role, grants, database)
 
 
 _TEMPLATES: dict[str, MigratedTemplate] = {}
 
 
-def migrated_template(params: dict[str, Any]) -> MigratedTemplate:
+def migrated_template(params: dict[str, Any], *, shared: bool = False) -> MigratedTemplate:
     """The migrated template of this test process on the server of `params` (each xdist worker has its own, so no
     other session reads it while it is copied), made on first use and dropped when the process ends. A function, not
-    a fixture: the conftests that reuse `migrated_db` by importing it need nothing more."""
-    key = json.dumps(params, sort_keys=True, default=str)
+    a fixture: the conftests that reuse `migrated_db` by importing it need nothing more.
+
+    `shared` names the template whose roles its copies keep (`template_copy`), a second one beside the template of
+    `copy_template`: REASSIGN OWNED and DROP OWNED also reach the databases of a role on the whole server, so a
+    `copy_template` from the shared one would take every living copy from its owner and its writer."""
+    key = json.dumps([params, shared], sort_keys=True, default=str)
     found = _TEMPLATES.get(key)
     if found is None:
         database, found = make_template(params)
@@ -580,13 +590,71 @@ def copy_template(database: HubDatabase, template: MigratedTemplate) -> None:
         admin.execute(script)  # one round trip, one transaction
 
 
+_COPY_NUMBERS = itertools.count(1)
+"""The numbers of this process's copies (`template_copy`), each given once."""
+
+
+@contextmanager
+def template_copy() -> Iterator[HubDatabase]:
+    """A database of its own that is a copy of the process's migrated template, with the template's two roles: its
+    objects and privileges are theirs already, so nothing is handed over (`copy_template` does that for other roles,
+    which cost as much as the copy itself). Its name is the template's, which is there once on the server and belongs to
+    this process, with a number given once. Dropped at the end over a connection of its own, also when making it failed
+    or the server's answer was lost, but only when the name was seen free before: else the database is another's. The
+    roles stay for the next test of the process, so a test that changes a role puts it back."""
+    template = migrated_template(admin_params(), shared=True)
+    database = dataclasses.replace(template.database, name=f"{template.name}_{next(_COPY_NUMBERS)}")
+    name, owner, writer = map(sql.Identifier, (database.name, database.owner_role, database.writer_role))
+    ours = False
+    try:
+        with psycopg.connect(**database.admin_params, autocommit=True) as admin:
+            there = admin.execute("SELECT 1 FROM pg_catalog.pg_database WHERE datname = %s", (database.name,))
+            ours = there.fetchone() is None
+            admin.execute(
+                sql.SQL("CREATE DATABASE {} TEMPLATE {} OWNER {}").format(name, sql.Identifier(template.name), owner)
+            )
+            admin.execute(
+                sql.SQL("REVOKE ALL ON DATABASE {0} FROM PUBLIC; GRANT CONNECT ON DATABASE {0} TO {1}").format(
+                    name, writer
+                )
+            )
+        yield database
+    finally:
+        if ours:
+            with psycopg.connect(**database.admin_params, autocommit=True) as admin:
+                drop_database(admin, database.name, ())
+
+
+def forget_access_decisions() -> None:
+    """Empty what the process keeps of the rows of one database between two passes: the parts of the open access
+    decisions and the rows a lock left over (`agent_hub.models.pending`), and the positions, the pause after a failed
+    pass and the left-over steps of the hub's continuations (`agent_hub.sessions.model_wake`). Not the counts of the
+    notification worker (`agent_hub.notifications.signals`): each piece it took still runs and is counted, so they agree
+    by themselves, and emptying them under a waiting piece would put them out of step. Nor the counts of the look at the
+    logins (`_Look.changes`, `_Look.moves`): a pass only compares them with what it found when it began."""
+    from agent_hub.jobs import turns  # noqa: PLC0415 - imported with the app's areas
+    from agent_hub.models import pending  # noqa: PLC0415 - imported with the app's areas
+    from agent_hub.sessions import model_wake  # noqa: PLC0415 - imported with the app's areas
+
+    pending._PART.clear()
+    pending.LEFT.clear()
+    for tasks in (model_wake.WOKEN, model_wake.KEPT, model_wake.LOGINS):
+        tasks.clear()
+    model_wake.CHILDREN.clear()
+    model_wake._Cursor.last = model_wake._Look.after = model_wake._FIRST
+    model_wake._Look.again = False
+    model_wake._Look.pause = turns.AGAIN_S
+
+
 @pytest.fixture
 def migrated_db() -> Iterator[HubDatabase]:
-    """A database as `hub_db` with every migration applied: a copy of the process's migrated template (applying the
-    migrations for each test cost about 0.3 s of every hub test)."""
-    with own_database(empty=False) as database:
-        copy_template(database, migrated_template(database.admin_params))
+    """A migrated database of the test's own: a copy of the process's migrated template (`template_copy`; applying the
+    migrations for each test cost about 0.3 s of every hub test). What the process keeps of the rows of a database
+    lives no longer than the database (`forget_access_decisions`)."""
+    with template_copy() as database:
+        forget_access_decisions()
         yield database
+        forget_access_decisions()
 
 
 @pytest.fixture
@@ -738,9 +806,10 @@ def switches() -> Switches | None:
 @pytest.fixture
 def scene_db(migrated_db: HubDatabase) -> HubDatabase:
     """The migrated test database that completes the addresses of the subscriptions a test writes itself
-    (`subscription_addresses`); every `hub_config` is built on it, also one a suite defines itself."""
+    (`subscription_addresses`) and what the devices report of the sessions a test lets rest (`resting_sessions`);
+    every `hub_config` is built on it, also one a suite defines itself."""
     with migrated_db.connect(migrated_db.owner_role, autocommit=True) as connection:
-        connection.execute(subscription_addresses.FIXTURES)  # one round trip
+        connection.execute(subscription_addresses.FIXTURES + resting_sessions.FIXTURES)  # one round trip
     return migrated_db
 
 

@@ -5,10 +5,10 @@ repository and the base (`agent_hub.automerge.mergerules.repairing`). An admin c
 the facts follows it.
 
 Such a time lies at most `AHEAD` ahead, and its entry names the task that repairs the row
-(`agent_hub.pulls.list_entries.repairs`). A row that is red only because something took over 100 ms needs no task: its
-entry names the measured value with its statement or call, and its time lies at most `OVERRUN_AHEAD` ahead. The
-check `heavy test rows` of the repository judges the time and the form of the reason (`unrepaired` of
-`scripts/due_tests.py`). Only the hub knows the task itself, so the build of the facts judges all of it
+(`agent_hub.pulls.list_entries.repairs`). A row that is red only because something took over its maximum needs no task:
+its entry names the measured value over the default maximum with its statement or call, and its time lies at most
+`OVERRUN_AHEAD` ahead. The check `heavy test rows` of the repository judges the time and the form of the reason
+(`unrepaired` of `scripts/due_tests.py`). Only the hub knows the task itself, so the build of the facts judges all of it
 (`with_ignores`):
 
 - It reads the entries the pull request changes, each blob once (`READ`), and puts them on top of the rows of the base
@@ -254,7 +254,7 @@ def judge(
         over = list_entries.overrun(task)
         if at is None or at > now + (OVERRUN_AHEAD if over else AHEAD):
             found.append([name, TOO_FAR])
-        elif over and list_entries.TESTS.bad(values):
+        elif list_entries.over_maximum(task) and list_entries.TESTS.bad(values):
             continue
         elif over or not task:
             found.append([name, UNNAMED])
@@ -289,12 +289,14 @@ def with_reasons(built: Built, found: Sequence[Sequence[str]]) -> Built:
         )
     if found:
         red = any(reason != UNREAD for _name, reason in found)
-        facts["checks"] = "failure"
-        facts["red_checks"] = facts.get("red_checks") is True or red
+        facts["checks"], facts["red_checks"] = "failure", facts.get("red_checks") is True
+        if red:
+            checks.add_failure(facts)
         if isinstance(facts.get("triage"), dict):
             facts["triage"] = {**facts["triage"], "checks": "failure"}
             if red:  # no run of GitHub is behind it, so none can be started again
                 facts["triage"].update(red=True, rerun=[], going=False)
+                facts["triage"].pop("unread", None)  # whatever did not read, the head needs its fix
         alone = facts.get(checks.LIGHT_ALONE)
         if isinstance(alone, dict):  # while the rows are open the light checks are read there alone (ADR-3478)
             facts[checks.LIGHT_ALONE] = {**alone, "red": alone.get("red") is True or red, "checks": "failure"}

@@ -8,21 +8,26 @@ them together (`agent_hub.outbox.process`, rule 2a): the audit lock before the f
 from __future__ import annotations
 
 import threading
+from datetime import timedelta
 from typing import Any
 
 import psycopg
 import pytest
 
+from agent_hub import signals
+from agent_hub.attention import store as attention
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.events.store import send_events
 from agent_hub.outbox import parts, process, routes
 from agent_hub.sessions.taskstate import settle_all
+from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.outbox.support import Outbox, item
+from tests.platform.hub.tasks.support import frames
 
 ALERT = {"alert": "vm_budget_exceeded", "value": 2}
 SEQS = "SELECT id::text, scope_seq FROM hub.event WHERE scope_id = %s ORDER BY scope_seq"
@@ -83,9 +88,9 @@ def test_the_tasks_of_the_steps_of_a_part_are_settled_once_after_the_last(
     name it, before the scope heads; a refused step settles nothing, and the task ends in the state its rows give."""
     order: list[Any] = []
 
-    def settled(connection: Any, tasks: Any, *args: Any) -> None:
+    def settled(connection: Any, tasks: Any, *args: Any, **options: Any) -> None:
         order.append([str(task) for task in tasks])
-        settle_all(connection, tasks, *args)
+        settle_all(connection, tasks, *args, **options)
 
     def sent(*args: Any, **kwargs: Any) -> Any:
         order.append("heads")
@@ -106,6 +111,211 @@ def test_the_tasks_of_the_steps_of_a_part_are_settled_once_after_the_last(
     refused = step(ops, 11, done[0], "executing")  # it ended already
     assert ops.outbox.statuses(refused) == [(11, "rejected", "request_invalid")]
     assert order == [[]]
+
+
+@pytest.fixture
+def derived(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """The tasks of every derivation of attention records, in the order of the calls."""
+    found: list[list[str]] = []
+    real = attention.refresh_all
+
+    def noted(connection: Any, tasks: Any, *args: Any, **options: Any) -> Any:
+        found.append(sorted(str(task) for task in tasks))
+        return real(connection, tasks, *args, **options)
+
+    monkeypatch.setattr(attention, "refresh_all", noted)
+    return found
+
+
+def states(ops: Ops, task: str) -> list[str]:
+    rows = ops.desk.rows("SELECT state FROM hub.task_transition WHERE task_id = %s ORDER BY seq", task)
+    return [row[0] for row in rows]
+
+
+def records(ops: Ops, *tasks: str) -> list[tuple[Any, ...]]:
+    found: list[tuple[Any, ...]] = ops.desk.rows(
+        "SELECT t.state, a.category, a.reason FROM hub.task t JOIN hub.task_attention a ON a.task_id = t.id"
+        " WHERE t.id = ANY(%s::uuid[])",
+        list(tasks),
+    )
+    return found
+
+
+@pytest.mark.parametrize("events", [True, False])
+def test_the_tasks_of_the_transitions_of_a_part_are_derived_together(
+    ops: Ops, derived: list[list[str]], published: MemoryPublisher, events: bool
+) -> None:
+    """Derived after every transition, the tasks were two thirds of the time a push held the audit lock the whole hub
+    waits for. Each step keeps its frame, which carries the meaning the derivation stored, without a second one."""
+    begun = [ops.session() for _ in range(6)]
+    tasks, sessions = [task for task, _session in begun], [session for _task, session in begun]
+    steps = [ops.outbox.transition(seq, session, "idle") for seq, session in enumerate(sessions, 1)]
+    if events:
+        steps.append(ops.outbox.output(7, sessions[0]))
+    published.clear()
+    assert {found[1] for found in ops.outbox.statuses(*steps)} == {"ok"}
+    assert derived == [sorted(tasks)]
+    assert {row[0] for row in records(ops, *tasks)} == {"idle"}
+    sent = [frame["session"] for frame in frames(published, "session")]
+    assert [(row["session_id"], row["state"], row["meaning"]["kind"]) for row in sent] == [
+        (session, "idle", "rest") for session in sessions
+    ]
+    assert sorted(frame["task_id"] for frame in frames(published, "task")) == sorted(tasks)
+
+
+def test_a_turn_that_begins_and_ends_in_one_part_is_not_skipped(ops: Ops, derived: list[list[str]]) -> None:
+    """Who waits for the end of a turn learns it also when the device reports its beginning in the same push: every
+    state a session of the task took is derived, with the tasks left until then."""
+    (task, session), (other, beside) = ops.session(), ops.session()
+    assert ops.outbox.statuses(ops.outbox.transition(1, session, "idle")) == [(1, "ok", None)]
+    [(before,)] = ops.desk.rows("SELECT seq FROM hub.task_attention WHERE task_id = %s", task)
+    derived.clear()
+    steps = [
+        ops.outbox.transition(2, session, "working"),
+        ops.outbox.transition(3, beside, "idle"),
+        ops.outbox.transition(4, session, "idle"),
+    ]
+    assert {found[1] for found in ops.outbox.statuses(*steps)} == {"ok"}
+    assert derived == [sorted([task, other]), [task]]
+    assert states(ops, task)[-3:] == ["idle", "working", "idle"]
+    [(after,)] = ops.desk.rows("SELECT seq FROM hub.task_attention WHERE task_id = %s", task)
+    assert after > before
+
+
+def test_a_refused_transition_leaves_no_task(ops: Ops, derived: list[list[str]]) -> None:
+    (task, session), (_other, beside) = ops.session(), ops.session()
+    steps = [
+        ops.outbox.transition(1, session, "idle"),
+        ops.outbox.transition(2, beside, "vm_ready"),  # no step back into the start
+        ops.outbox.transition(3, new_id(), "idle"),
+    ]
+    assert [found[1] for found in ops.outbox.statuses(*steps)] == ["ok", "rejected", "rejected"]
+    assert derived == [[task]]
+
+
+def test_an_item_that_reads_the_derived_task_finds_it(ops: Ops, derived: list[list[str]]) -> None:
+    """The tasks left so far are settled before an item whose handler may read them; a read of the platform reads none
+    of them, and neither does a step of an operation of another task."""
+    (task, session), (other, beside) = ops.session(), ops.session()
+    operation = ops.decide(beside)[0]
+    derived.clear()
+    steps = [
+        ops.outbox.transition(1, session, "idle"),
+        step(ops, 2, operation, "executing"),
+        ops.outbox.audit(3, "runner.alert", ALERT, target_kind="device"),
+        ops.outbox.transition(4, beside, "idle"),
+    ]
+    assert {found[1] for found in ops.outbox.statuses(*steps)} == {"ok"}
+    assert derived == [[task], [other]]
+
+
+@pytest.fixture
+def signalled(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """The task and the state of every signal `task.state`, in the order they were sent."""
+    found: list[tuple[str, str]] = []
+    real = signals.emit
+
+    def noted(name: str, **ids: Any) -> Any:
+        if name == "task.state":
+            found.append((str(ids["task_id"]), str(ids["state"])))
+        return real(name, **ids)
+
+    monkeypatch.setattr(signals, "emit", noted)
+    return found
+
+
+def test_a_step_that_puts_a_rested_task_to_work_again_skips_no_state(
+    ops: Ops, derived: list[list[str]], signalled: list[tuple[str, str]]
+) -> None:
+    """The only working session of a task ends its turn while an accepted operation of it still waits, and the same push
+    reports that the operation executes: the task waits in between, and who waits for the end of the turn learns it."""
+    (task, session), (other, beside) = ops.session(), ops.session()
+    operation = ops.decide(session, "workvm.release")[0]
+    before = states(ops, task)
+    assert ops.desk.rows("SELECT state FROM hub.task WHERE id = %s", task) == [("working",)]
+    derived.clear()
+    signalled.clear()
+    steps = [
+        ops.outbox.transition(1, session, "idle"),
+        ops.outbox.transition(2, beside, "idle"),
+        step(ops, 3, operation, "executing"),
+    ]
+    assert {found[1] for found in ops.outbox.statuses(*steps)} == {"ok"}
+    assert states(ops, task) == [*before, "pending", "working"]
+    assert sorted(signalled) == sorted([(task, "pending"), (other, "idle"), (task, "working")])
+    assert [state for name, state in signalled if name == task] == ["pending", "working"]
+    assert derived == [sorted([task, other]), [task]]
+
+
+def test_a_step_behind_a_held_session_that_works_skips_no_state(
+    ops: Ops, derived: list[list[str]], signalled: list[tuple[str, str]]
+) -> None:
+    """Review 2 of #5604: a session whose model requests are held waits also while it is `working`. Its resume ends in
+    that state, and the same push reports that an operation of its resting subagent executes: the task waits in
+    between, and who follows it learns it."""
+    task, session = ops.session()
+    child = new_id()
+    ops.desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+        " created_at) SELECT %s, task_id, org_id, wg_id, owner_id, device_id, id, 1, 'working', created_at"
+        " FROM hub.session WHERE id = %s",
+        child,
+        session,
+    )
+    ops.scene.sessions[child] = (task, ops.desk.wg)
+    operation = ops.decide(child, "workvm.release")[0]
+    rests = [
+        ops.outbox.transition(1, child, "idle"),
+        ops.outbox.transition(2, session, "idle"),
+        ops.outbox.transition(3, session, "suspended", "device_restart"),
+        ops.outbox.transition(4, session, "resuming"),
+    ]
+    assert {found[1] for found in ops.outbox.statuses(*rests)} == {"ok"}
+    before = states(ops, task)
+    assert before[-1] == "starting"
+    at = ops.hub.clock()
+    ops.desk.execute(
+        "UPDATE hub.session SET wait_until = %s, wait_at = %s WHERE id = %s", at + timedelta(hours=1), at, session
+    )
+    derived.clear()
+    signalled.clear()
+    steps = [ops.outbox.transition(5, session, "working"), step(ops, 6, operation, "executing")]
+    assert {found[1] for found in ops.outbox.statuses(*steps)} == {"ok"}
+    assert states(ops, task) == [*before, "pending", "working"]
+    assert signalled == [(task, "pending"), (task, "working")]
+    assert derived == [[task], [task]]
+
+
+def test_the_steps_behind_the_beginning_of_a_turn_derive_its_task_once_more(ops: Ops, derived: list[list[str]]) -> None:
+    """The part derives the task of a session that works again before the first step of an operation of it, and once
+    more for all of its steps; the task's states stay those of before."""
+    task, session = ops.session()
+    operation, other = (ops.decide(session, "workvm.release")[0] for _ in range(2))
+    assert ops.outbox.statuses(ops.outbox.transition(1, session, "idle")) == [(1, "ok", None)]
+    before = states(ops, task)
+    derived.clear()
+    steps = [
+        ops.outbox.transition(2, session, "working"),
+        step(ops, 3, operation, "executing"),
+        step(ops, 4, other, "executing"),
+    ]
+    assert {found[1] for found in ops.outbox.statuses(*steps)} == {"ok"}
+    assert derived == [[task], [task]]
+    assert states(ops, task) == [*before, "working"]
+
+
+def test_the_end_of_a_session_derives_its_task_at_once(ops: Ops, derived: list[list[str]]) -> None:
+    """What follows an end - the next main session, the carry-over of its prompts - reads the derived task."""
+    (task, session), (other, beside) = ops.session(), ops.session()
+    steps = [
+        ops.outbox.transition(1, beside, "idle"),
+        ops.outbox.transition(2, session, "stopping"),
+        ops.outbox.transition(3, session, "stopped"),
+    ]
+    assert {found[1] for found in ops.outbox.statuses(*steps)} == {"ok"}
+    assert derived[0] == sorted([task, other])
+    assert [task] in derived[1:]
+    assert ops.desk.session(session)["state"] == "stopped"
 
 
 def test_an_event_with_an_audit_row_names_its_seq_beside_a_step(ops: Ops, pushes: parts.Pushes) -> None:
@@ -164,6 +374,45 @@ def test_a_refused_event_leaves_its_step_to_a_part_of_its_own(ops: Ops) -> None:
     ]
     assert [found[1] for found in ops.outbox.statuses(*items)] == ["ok", "reseal"]
     assert (ops.outbox.position(), ops.state(operation)) == (1, "executing")
+
+
+@pytest.mark.parametrize("reason", ["device_failed", "runner_not_updated"])
+def test_an_event_behind_the_end_of_its_session_is_judged_by_the_ended_session(
+    ops: Ops, pushes: parts.Pushes, reason: str
+) -> None:
+    """E7: what a device stamped after its session was moved never reaches the task, also when the end of the session
+    stands before it in the same push; what it stamped before the end does, and so does another session's event."""
+    session, other = ops.session()[1], ops.session()[1]
+    early = [ops.outbox.output(seq, session) for seq in (1, 4)]
+    ops.hub.clock.advance(20)
+    late = ops.outbox.output(6, session)
+    ops.hub.clock.advance(-20)
+    items = [
+        early[0],
+        ops.outbox.transition(2, session, "stopping", reason),
+        ops.outbox.transition(3, session, "stopped", reason),
+        early[1],
+        ops.outbox.output(5, other),
+        late,
+    ]
+    expected = [(seq, "ok", None) for seq in range(1, 6)] + [(6, "rejected", "author_not_writer")]
+    assert ops.outbox.statuses(*items) == expected
+    assert ops.desk.session(session)["state_reason"] == reason
+    [(count,)] = ops.desk.rows("SELECT count(*) FROM hub.event WHERE id = %s", late["body"]["event"]["header"]["id"])
+    assert count == 0
+    assert counted(pushes) == {2: 1}
+
+
+def test_an_event_of_another_session_shares_the_part_with_the_end_of_a_session(ops: Ops, pushes: parts.Pushes) -> None:
+    session, other = ops.session()[1], ops.session()[1]
+    items = [
+        ops.outbox.output(1, session),
+        ops.outbox.transition(2, session, "stopping"),
+        ops.outbox.transition(3, session, "stopped"),
+        ops.outbox.output(4, other),
+    ]
+    assert {found[1] for found in ops.outbox.statuses(*items)} == {"ok"}
+    assert counted(pushes) == {1: 1}
 
 
 def test_a_part_with_events_takes_a_bounded_number_of_reports(outbox: Outbox, pushes: parts.Pushes) -> None:

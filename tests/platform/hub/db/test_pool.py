@@ -10,9 +10,11 @@ import pytest
 from psycopg_pool import PoolTimeout
 
 from agent_core.record.connection import parse_connection_string
+from agent_hub.db import holders
 from agent_hub.db import pool as pool_module
+from agent_hub.db.advisory import unlock
 from agent_hub.db.opener import Opener
-from agent_hub.db.pool import GENERAL_POOL_MAX, HubPool, left_unchanged, open_pool, single, transaction
+from agent_hub.db.pool import GENERAL_POOL_MAX, HubPool, open_pool, single, transaction
 from agent_hub.http import timing
 from tests.platform.hub.conftest import HubDatabase
 
@@ -24,11 +26,12 @@ def test_pooled_connections_act_as_the_writer_in_utc(migrated_db: HubDatabase) -
     try:
         with transaction(pool) as connection:
             row = connection.execute(
-                "SELECT current_user, session_user, current_setting('search_path'), current_setting('TimeZone')"
+                "SELECT current_user, session_user, current_setting('search_path'), current_setting('TimeZone'),"
+                " current_setting('jit')"
             ).fetchone()
             # Unqualified names resolve in schema hub.
             assert connection.execute("SELECT count(*) FROM principal").fetchone() == (0,)
-        assert row == (migrated_db.writer_role, migrated_db.writer_role, "pg_catalog, hub, pg_temp", "UTC")
+        assert row == (migrated_db.writer_role, migrated_db.writer_role, "pg_catalog, hub, pg_temp", "UTC", "off")
     finally:
         pool.close()
 
@@ -79,10 +82,15 @@ def test_a_returned_connection_is_reset(migrated_db: HubDatabase) -> None:
         with pool.connection() as connection:
             connection.execute("SET search_path = public")
             connection.execute("SET TIME ZONE 'Europe/Zurich'")
+            connection.execute("SET jit = on")
             connection.commit()
         with pool.connection() as connection:
-            row = connection.execute("SELECT current_setting('search_path'), current_setting('TimeZone')").fetchone()
-        assert row == ("pg_catalog, hub, pg_temp", "UTC")
+            row = connection.execute(
+                "SELECT current_setting('search_path'), current_setting('TimeZone'), current_setting('jit')"
+            ).fetchone()
+            default = connection.execute("SELECT reset_val FROM pg_settings WHERE name = 'jit'").fetchone()
+        assert row == ("pg_catalog, hub, pg_temp", "UTC", "off")
+        assert default == ("off",)  # what `SET ... TO DEFAULT` leads to
     finally:
         pool.close()
 
@@ -125,13 +133,20 @@ def test_a_connection_left_unchanged_is_lent_again_at_once_without_a_reset(
         pool.close()
 
 
-def test_left_unchanged_holds_for_one_lending_only(migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_only_a_borrower_that_changed_the_session_costs_a_reset(
+    migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
     pool = open_pool(parse_connection_string(migrated_db.writer_url), max_size=1)
     try:
         sent = _count_resets(monkeypatch)
         with pool.connection() as connection:
-            connection.execute("SELECT 1")
-            left_unchanged(connection)
+            connection.execute("SET LOCAL search_path = public")
+            connection.execute("SELECT set_config('jit', 'off', true)")
+        with transaction(pool) as connection:
+            assert connection.execute("SELECT current_setting('search_path')").fetchone() == (
+                "pg_catalog, hub, pg_temp",
+            )
+        assert sent == []
         with pool.connection() as connection:
             connection.execute("SET search_path = public")
         with pool.connection() as connection:
@@ -143,7 +158,27 @@ def test_left_unchanged_holds_for_one_lending_only(migrated_db: HubDatabase, mon
         pool.close()
 
 
-def test_a_failed_single_statement_is_reset_and_a_broken_connection_replaced(
+@pytest.mark.parametrize("prepare", ["SET work_mem = '1MB'", "SELECT set_config('work_mem', '1MB', false)"])
+def test_a_setting_of_a_pipeline_or_an_autocommit_borrower_is_undone(
+    migrated_db: HubDatabase, prepare: LiteralString
+) -> None:
+    pool = open_pool(parse_connection_string(migrated_db.writer_url), max_size=1)
+    try:
+        with pool.connection() as connection:
+            before = connection.execute("SELECT current_setting('work_mem')").fetchone()
+        with pool.connection() as connection, connection.pipeline():
+            connection.execute(prepare)
+        with pool.connection() as connection:
+            assert connection.execute("SELECT current_setting('work_mem')").fetchone() == before
+        with single(pool) as connection:
+            connection.execute(prepare)
+        with pool.connection() as connection:
+            assert connection.execute("SELECT current_setting('work_mem')").fetchone() == before
+    finally:
+        pool.close()
+
+
+def test_a_failed_single_statement_leaves_the_session_and_a_broken_connection_is_replaced(
     migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     pool = open_pool(parse_connection_string(migrated_db.writer_url), max_size=1)
@@ -153,11 +188,40 @@ def test_a_failed_single_statement_is_reset_and_a_broken_connection_replaced(
             connection.execute("SELECT 1 / 0")
         with pool.connection() as connection:
             assert not connection.autocommit
-        assert sent  # the failed borrower said nothing of the session, so it is set up again
+            row = connection.execute("SELECT current_setting('search_path'), current_setting('TimeZone')").fetchone()
+        assert row == ("pg_catalog, hub, pg_temp", "UTC")
+        assert sent == []
         with pytest.raises(psycopg.OperationalError), single(pool) as connection:
             connection.execute("SELECT pg_terminate_backend(pg_backend_pid())")
         with single(pool) as connection:
             assert connection.execute("SELECT 1").fetchone() == (1,)
+    finally:
+        pool.close()
+
+
+def test_a_connection_closed_while_it_is_lent_is_replaced_and_its_holder_forgotten(migrated_db: HubDatabase) -> None:
+    """`advisory.unlock` closes the connection when the unlock answers false: the return raises nothing, the pool opens
+    another one in its place, and the work no longer counts as the holder of the ended backend (`holders`)."""
+    pool = open_pool(parse_connection_string(migrated_db.writer_url), min_size=2, max_size=2, timeout=5)
+    assert isinstance(pool, HubPool)
+    try:
+        for _ in range(2):  # as often as the pool has places: a lost one each time would leave none
+            with timing.attributed("test.job"), pool.connection() as connection:
+                backend = connection.info.backend_pid
+                holder = holders.holding(backend)
+                assert holder is not None
+                assert holder.name == "job test.job"
+                assert not unlock(connection, "SELECT pg_advisory_unlock(%s)", (4724,), key=4724, owner="test.job")
+                assert connection.closed
+            assert holders.holding(backend) is None
+        until = time.monotonic() + 10
+        while pool.get_stats()["pool_available"] < 2 and time.monotonic() < until:
+            time.sleep(0.01)
+        assert pool.get_stats()["pool_available"] == 2
+        with pool.connection() as first, pool.connection() as second:
+            assert first.execute("SELECT 1").fetchone() == second.execute("SELECT 1").fetchone() == (1,)
+        with pool.lane(10) as connections:
+            assert len(connections) == 2
     finally:
         pool.close()
 
@@ -279,9 +343,9 @@ def test_the_warm_up_passes_a_locked_table_without_waiting(
 
 def test_the_general_pool_of_the_served_hub_is_bounded() -> None:
     """At most 10 connections beyond the device pool per hub deployment (owner decision of 2026-12-18): one hub
-    process, its pool of 10 and its general pool of `GENERAL_POOL_MAX`."""
+    process, its device pool of 18 (ADR-048) and its general pool of `GENERAL_POOL_MAX`."""
     assert GENERAL_POOL_MAX == 10
-    assert pool_module.DEVICE_POOL_MAX == 10
+    assert pool_module.DEVICE_POOL_MAX == 18
 
 
 def test_both_served_lanes_open_all_their_connections_warm(

@@ -32,12 +32,15 @@ minute of a six-hour step reads as 0. Four rules keep it honest:
 has a live word, and from the reset of that window on. `scarcest` names the identity with the smallest current share of
 all identities, before its rounding.
 
-**The free share** (`free`) is the headline of the section: what is left of the live windows of all identities together,
-the sum of their remaining by the sum of their limits, from the same current figures as `now` and `scarcest`, so the
-headline, the rows and the newest point of the chart tell one story. An identity without a live word counts neither as
-free nor as used. Beside it stand how many identities have a live word (`live`), how many of them are usable now
-(`usable`: something is left and the hub's floor of the read lane lets a read go, below which an executor holds it,
-`view.floors`; what background work alone waits for makes no identity unusable) and when the scarcest one is full again.
+**The free share** (`free`) is the headline of the section: the product of the free shares of all identities with a live
+word, as the one figure of a subscription is the product of what is left of its windows (ADR-091 section 3). Its factors
+are the shares of the same current figures as `now` and `scarcest`, each before its rounding, and only the product is
+rounded (`percent`), so the headline follows from the rows. Every identity counts alike, whatever its limit: one that is
+used up makes the figure 0, and nothing else does (`product`). An identity without a live word is no factor. Beside it
+stand the limits and what is left of them added up (`limit`, `remaining`), for information alone and never the source of
+the share, how many identities have a live word (`live`), how many of them are usable now (`usable`: something is left
+and the hub's floor of the read lane lets a read go, below which an executor holds it, `view.floors`; what background
+work alone waits for makes no identity unusable) and when the scarcest one is full again.
 
 **Held requests** (`held`) are the requests the platform kept back for the quota in the window, all lanes; over the
 hours the first and the last one count whole. The minutes know only the executors' holds; what an hour holds beyond its
@@ -97,13 +100,15 @@ hub cannot name stays null and the client writes the kind with the ID. Nothing i
 with the current figures, no request does.
 
 Every statement reaches its rows through a primary key, so the read of 90 days costs the hours of `core` and not those
-of every resource (ADR-1191: the request and each statement within 100 ms). The job's statements name at most `CHUNK`
-identities or `SLICES` slices each, so more identities make a pass longer and no statement of it.
+of every resource (ADR-1191: the request and each statement within its maximum). The job's statements name at most
+`CHUNK` identities or `SLICES` slices each, so more identities make a pass longer and no statement of it.
 """
 
 from __future__ import annotations
 
 import hashlib
+import math
+import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -127,8 +132,8 @@ RANGES = {
 minutes, the others the hours; at most `MAX_STEPS` steps."""
 MAX_STEPS = 360
 PAGE = 16
-"""The identities of one page: the read of a day costs up to 1,440 minutes each, and every request holds 100 ms with as
-many (ADR-1191, `test_github_quota_read_timing`)."""
+"""The identities of one page: the read of a day costs up to 1,440 minutes each, and every request holds its maximum
+with as many (ADR-1191, `test_github_quota_read_timing`)."""
 OVERVIEW = 10
 """The identities of the overview: a list on a page of the organization shows ten and leads to the full one (E-39)."""
 ROWS = 100
@@ -378,8 +383,9 @@ class Word(Now):
 
 @dataclass(frozen=True)
 class Free:
-    """What is left of the live windows of all identities together (module docstring): the sums, their share in percent,
-    how many identities are usable of how many with a live word, and the reset of the scarcest one."""
+    """The free share of all identities with a live word (module docstring): `percent` is the product of their shares,
+    `limit` and `remaining` are plain sums for information and not its source; how many identities are usable of how
+    many with a live word, and the reset of the scarcest one."""
 
     limit: int
     remaining: int
@@ -491,6 +497,13 @@ def percent(share: float) -> float:
     """A share in percent with one decimal; one that is not used up never reads as 0, so 0 always means none left."""
     found = round(share * 100, 1)
     return 0.1 if found == 0 and share > 0 else found
+
+
+def product(shares: Iterable[float]) -> float:
+    """The product of shares from 0 to 1, 0 exactly when one of them is: with very many of them it is smaller than a
+    float can hold, and then it is the smallest one instead."""
+    factors = list(shares)
+    return max(math.prod(factors), sys.float_info.min) if all(factors) else 0.0
 
 
 def names(connection: Any, identities: Iterable[str]) -> dict[str, Name]:
@@ -675,9 +688,9 @@ class _Member:
 def keep_scarcest(connection: Any, now: datetime) -> str | None:
     """One pass of the job `github_budgets.quota`: the current figure and the name of every identity a range shows
     (`hub.github_quota_row`), of all of them together the one with the smallest current share, before its rounding and
-    the first of equal ones, and the free share (`hub.github_quota_scarcest`), how long these are the current ones
-    (`hub.github_quota_phase`) and the order of the identities (`_keep_order`); returns that identity, none while no
-    identity has a live word."""
+    the first of equal ones, and the free share, the product of all shares (`hub.github_quota_scarcest`), how long these
+    are the current ones (`hub.github_quota_phase`) and the order of the identities (`_keep_order`); returns that
+    identity, none while no identity has a live word."""
     starts = {range_id: range_window(range_id, now, RANGES)[0] for range_id in RANGES}
     active = _hour(now - timedelta(hours=1))
     current: dict[str, Word] = {}
@@ -701,7 +714,8 @@ def keep_scarcest(connection: Any, now: datetime) -> str | None:
         reset = current[scarcest].reset
         limit = sum(one.limit for one in current.values())
         left = sum(one.left for one in current.values())
-        free = (limit, left, percent(left / limit), sum(one.usable for one in current.values()), len(current))
+        share = percent(product(one.share for one in current.values()))
+        free = (limit, left, share, sum(one.usable for one in current.values()), len(current))
         first = min(one.reset for one in current.values())
         phases = [("current", first), ("renewing", overdue)] if first < overdue else [("current", overdue)]
     phases.append(("behind", None))

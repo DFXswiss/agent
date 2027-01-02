@@ -123,6 +123,7 @@ from agent_runner.prompts.resume import RESUMED, RETRY, desired_of, vm_running
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.records import LocalSession, time_text
+from agent_runner.subscription_kinds import BY_FAMILY
 from agent_runner.sync.outbox import order_lock
 
 TICK_S = 5.0
@@ -132,12 +133,6 @@ SUSPENDABLE = RUNNING
 that is still in the start chain (`prompt_delivering` without its first prompt) only holds its prompts."""
 RESUMABLE = frozenset({"suspended", "resuming"})
 SWITCH_REASON = "model_switched"
-NAMES = {
-    "subscription": "the own Claude subscription",
-    "api_key": "the own Anthropic API key",
-    "operator": "the organization's Claude subscription",
-    "platform": "DFX model access",
-}
 SWITCHED = (
     "The platform switched this session's model access from {source} to {target} because {source} is used up until"
     " {time}. Continue the interrupted work."
@@ -165,16 +160,30 @@ RENEWED_CAUSE = "renewed"
 LOCK = "_model_fallback_lock"
 
 
-def sentence(source: str, target: str, until: datetime | None, *, removed: bool = False) -> str:
-    """The continuation prompt of a pause (ADR-081 section 5), rendered from what the hub's order says and nothing
-    else (ADR-818 section 6): `SWITCHED` with the release time `until` the order names for the former access; without
-    one the removal sentence when the order says the former access was `removed`, else the neutral `ORDERED`."""
+def names(family: str) -> dict[str, str]:
+    """How the sentences name each access kind to a session of the provider `family`: the kinds are the same for every
+    family, the subscription and the API key behind them are its own (`subscription_kinds`)."""
+    entry = BY_FAMILY[family]
+    return {
+        "subscription": f"the own {entry.name} subscription",
+        "api_key": f"the own {entry.company} API key",
+        "operator": f"the organization's {entry.name} subscription",
+        "platform": "DFX model access",
+    }
+
+
+def sentence(source: str, target: str, until: datetime | None, *, family: str, removed: bool = False) -> str:
+    """The continuation prompt of a pause (ADR-081 section 5), rendered from what the hub's order says, in the `names`
+    of the session's provider `family`, and nothing else (ADR-818 section 6): `SWITCHED` with the release time `until`
+    the order names for the former access; without one the removal sentence when the order says the former access was
+    `removed`, else the neutral `ORDERED`."""
     if source == target:
         return AVAILABLE
+    named = names(family)
     if until is None:
-        return (REMOVED if removed else ORDERED).format(source=NAMES[source], target=NAMES[target])
+        return (REMOVED if removed else ORDERED).format(source=named[source], target=named[target])
     when = until.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
-    return SWITCHED.format(source=NAMES[source], target=NAMES[target], time=when)
+    return SWITCHED.format(source=named[source], target=named[target], time=when)
 
 
 def prompt_id(session_id: str, paused_at: datetime) -> str:
@@ -241,10 +250,10 @@ def _order(env: SessionEnv, session: LocalSession) -> orders.Order | None:
 async def _align_child(env: SessionEnv, session_id: str, order: orders.Order | None) -> None:
     """A subagent is never paused: its turn ends on the provider's refusal and is continued (`model.retry`), not
     before the end of the wait its order names."""
+    until, seq = (None, None) if order is None else (order.until, order.seq)
+    missing = order is not None and order.missing
     async with env.transaction() as conn:
-        await retry.align(
-            env, conn, session_id, None if order is None else order.until, None if order is None else order.seq
-        )
+        await retry.align(env, conn, session_id, until, seq, missing=missing)
 
 
 async def _align_suspended(env: SessionEnv, session: LocalSession) -> None:
@@ -348,7 +357,8 @@ async def _continue(deliverer: Any, session_id: str, pause: pauses.Pause) -> boo
             # a pause recorded without a time (a withdrawn access) takes the release the order names
             until = pause.until if pause.until is not None or order is None else pauses.stamp(order.former_until)
             removed = order is not None and order.why == orders.REMOVED
-            text = sentence(pause.from_access, target, until, removed=removed)
+            family = await gateways.family_of_session(env, current)
+            text = sentence(pause.from_access, target, until, family=family, removed=removed)
             continued = prompt_id(session_id, pause.paused_at)
             async with env.transaction() as conn:
                 actor = await acting.still_acting(env.context, conn, session_id, pause.actor_id)
@@ -417,6 +427,12 @@ async def carry_on(deliverer: Any, session: LocalSession, pause: pauses.Pause) -
                     return waiting
     if waiting and not isinstance(outcome, (Resolved, ordered.Unserved)):
         return True
+    if waiting and pause.interrupted and isinstance(outcome, Resolved):
+        # the wait of many sessions ended at the same moment: the first answer on the access tells it for the others
+        until = await retry.held(env, session.id, outcome.key)
+        if until is not None:
+            await retry.report_hold(env, session.id, until)
+            return True
     # the order names an access: the resume provisions it, or - when the runner's check refuses it - reports that
     return await _continue(deliverer, session.id, pause)
 
@@ -567,7 +583,8 @@ async def _run(deliverer: Any, env: SessionEnv, context: Any) -> None:
                 held = await carry_on(deliverer, session, found)
             elif session.id in refused and not _ordered_first(env, session):
                 held = await renew(deliverer, session)
-            elif session.state in RUNNING:
+            elif session.state in RUNNING or (session.depth > 0 and session.state == "suspended"):
+                # a suspended subagent may wait for its continuation, whose time follows its order as well (`check`)
                 held = await check(deliverer, session)
             else:
                 if session.state in RESUMABLE:

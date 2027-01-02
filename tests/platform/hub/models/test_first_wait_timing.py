@@ -1,7 +1,7 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 sections 2 and 6): a placement whose first order waits on an access that
 refuses the session's model writes the task's event `model_unavailable` (`access._first_wait`: the read
 `NEWEST_SWITCH`, the audit row `session.model_switched` and the notification of the task's owner) inside two requests,
-and each of them answers within 100 ms, every statement as well (`tests/platform/hub/statement_budget.py`):
+and each of them answers within the maximum, every statement as well (`tests/platform/hub/statement_budget.py`):
 
 - `POST /v1/device/outbox` with a device's refusal of a main session for lack of capacity: the hub places the next
   attempt in the same transaction (`agent_hub.sessions.transitions` -> `agent_hub.sessions.retry.start`), on the volume
@@ -31,7 +31,7 @@ import pytest
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.device.features import AGENT_CODEX, CAPACITY_MOVE, MODEL_ACCESS_ORDER, PROGRAM_RECORDS, TASK_MODEL
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.models import limits, moves
 from agent_hub.notifications import signals as notifications
 from agent_hub.scheduler import settings
@@ -52,8 +52,8 @@ __all__ = ["estate"]
 
 pytestmark = pytest.mark.timing
 
-BOUND_MS = 100.0
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+BOUND_MS = maximum.DEFAULT_MS
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 TRIES = 10
 """Measured requests of each route."""
 HISTORY = 20_000
@@ -62,10 +62,10 @@ index `audit_task_rare` the read `NEWEST_SWITCH` uses, so they count by the tabl
 SWITCHES = 200_000
 """Model switches of other tasks (`session.model_switched`, the rows of `audit_task_rare`)."""
 HUB_LINE = re.compile(
-    r"hub\.request method=(\w+) route=(\S+) kind=\w+ status=(\d+) ms=([0-9.]+) budget=\w+ statements=(\d+)"
-    r" db_ms=([0-9.]+)"
+    r"hub\.request method=(\w+) route=(\S+) kind=\w+ status=(\d+) ms=([0-9.]+) max_ms=[0-9.]+"
+    r" budget=(?P<budget>\w+) statements=(\d+) db_ms=([0-9.]+)"
 )
-"""The hub's line of one request (`agent_hub.http.timing.RequestClock`)."""
+"""The hub's line of one request (`agent_hub.http.timing.RequestClock`); `budget` is `ok` or `over`."""
 CODEX = {"agent_program": "codex-app-server", "provider_family": "openai", "access_kind": "subscription"}
 MEASURED = "monitor"
 """The first transition reason the reset gives an orchestrator session a measured request placed, as
@@ -103,12 +103,14 @@ def _history(owner: psycopg.Connection[Any], keys: Keys, task: str, n: int, *, s
 
 
 def _at_hub(caplog: pytest.LogCaptureFixture, route: str) -> list[tuple[float, int, float]]:
-    """Every answered request of `route` (`POST /v1/...`) as the hub timed it: `(ms, statements, db ms)`."""
+    """Every answered request of `route` (`POST /v1/...`) as the hub timed it: `(ms, statements, db ms)`; none of them
+    over its budget by the hub's own judgement."""
     found = []
     for record in caplog.records:
         line = HUB_LINE.search(record.getMessage())
         if line is not None and f"{line.group(1)} {line.group(2)}" == route and line.group(3).startswith("2"):
-            found.append((float(line.group(4)), int(line.group(5)), float(line.group(6))))
+            assert line["budget"] == "ok", line.group(0)
+            found.append((float(line.group(4)), int(line.group(6)), float(line.group(7))))
     return found
 
 
@@ -199,7 +201,7 @@ def _heartbeats(keys: Keys) -> None:
 
 
 @pytest.mark.usefixtures("estate")
-def test_the_refusal_whose_attempt_waits_on_a_refused_model_answers_within_100_ms(
+def test_the_refusal_whose_attempt_waits_on_a_refused_model_answers_within_the_maximum(
     keys: Keys,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,
@@ -269,7 +271,7 @@ def test_the_refusal_whose_attempt_waits_on_a_refused_model_answers_within_100_m
     _measured(caplog, "POST /v1/device/outbox", cold, statements)
 
 
-def test_the_test_message_whose_orchestrator_waits_on_a_refused_model_answers_within_100_ms(
+def test_the_test_message_whose_orchestrator_waits_on_a_refused_model_answers_within_the_maximum(
     keys: Keys,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,

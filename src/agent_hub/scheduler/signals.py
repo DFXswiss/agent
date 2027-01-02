@@ -25,11 +25,17 @@ and send nothing before one is bound - the job's sweep places those sessions at 
 the work on a background thread (the emitter may run on the event loop or in a request); failures there are logged.
 `wait` drains the queues (tests, shutdown).
 
-There are two such threads, each with its own queue (`_Lane`, ADR-2964). `_PLACING` runs only `run`, the placement of
-waiting sessions, which waits for no audit lock (`agent_hub.scheduler.reschedule`, "Locks"). `_WRITING` runs the work
-that appends audit rows and waits for the audit lock - the device-failure sweep of `retired`, the attempts of
-`model_retry` and `catch_up` -, so a busy audit lock holds up no placement; what that work leaves waiting it queues on
-`_PLACING`.
+There are four such threads, each with its own queue (`_Lane`, ADR-2964). `_STARTING` and `_PLACING` run only `run`,
+the placement of waiting sessions, which waits for no audit lock (`agent_hub.scheduler.reschedule`, "Locks"):
+`_STARTING` for the workgroups a request left a session for (`on_workgroup`), `_PLACING` for the signals of devices and
+logs. Every device of the platform signals its capacity again and again, and each of those passes goes through all
+waiting sessions of the device's workgroups, so a start somebody asked for just now does not stand behind them (#4724).
+Two passes may meet at one session, as the job's pass always could: each takes the placement lock first and reads the
+session under its row lock, and whoever comes second finds it placed. The other two run the work that appends audit rows
+and waits for the audit lock, so a busy audit lock holds up no placement; what that work leaves waiting it queues on one
+of the first two. `_WRITING` creates the attempts after a stored model credential (`model_retry`, `catch_up`),
+`_RETIRING` runs the device-failure sweep of `retired`: it goes through every failed device of the platform, and those
+attempts do not stand behind it (#4724).
 
 Each queue is bounded by what it names, not by how often it is named (Review 2 of #2046 at eb162196, finding 3): the
 emitter adds one entry `(work, restriction, parameters)` to the lane's `pending` under `_lock` - an entry already
@@ -79,8 +85,14 @@ class _Lane:
 
 _placer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="scheduler")
 _writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="scheduler-writes")
+_starter = ThreadPoolExecutor(max_workers=1, thread_name_prefix="scheduler-starts")
+_sweeper = ThreadPoolExecutor(max_workers=1, thread_name_prefix="scheduler-retired")
 _PLACING = _Lane(_placer)
 _WRITING = _Lane(_writer)
+_STARTING = _Lane(_starter)
+_RETIRING = _Lane(_sweeper)
+LANES = (_RETIRING, _WRITING, _PLACING, _STARTING)
+"""All of them, those first whose work queues more on the others."""
 
 
 def bind(context: Any) -> None:
@@ -147,7 +159,7 @@ def retired(where: str, params: tuple[Any, ...]) -> None:
 def on_retired(_name: str, ids: Mapping[str, Any]) -> None:
     """`device.retired` (ADR-1006): the device-failure sweep at once (a retired device has failed), then the
     device's workgroups, in this order."""
-    _queue(retired, BY_DEVICE, (ids["device_id"],), lane=_WRITING)
+    _queue(retired, BY_DEVICE, (ids["device_id"],), lane=_RETIRING)
 
 
 def on_log(_name: str, ids: Mapping[str, Any]) -> None:
@@ -157,12 +169,13 @@ def on_log(_name: str, ids: Mapping[str, Any]) -> None:
 
 def on_workgroup(wg_id: UUID) -> None:
     """One workgroup's waiting sessions, for a request that must not re-run the scheduler itself (ADR-2431; rule E-92
-    while the hub switch `child_anywhere` is on): only queued on the placements' thread, like a signal, one pending
-    entry per workgroup; nothing before a hub context is bound (the job's sweep places them at its next run). The
-    request does not wait for the pass. Called by `on_waiting`, the subscriber of `sessions.waiting`, which such a
-    request records (`core.after_answer`: `PUT /v1/tasks/{task}/placement`, the attempts after a model credential, the
-    starts of `POST /v1/device/pr-watch`), so the pass runs after the request's commit."""
-    _queue(run, BY_WG, (wg_id,))
+    while the hub switch `child_anywhere` is on): only queued, like a signal, on the thread of the starts requests ask
+    for (`_STARTING`), one pending entry per workgroup; nothing before a hub context is bound (the job's sweep places
+    them at its next run). The request does not wait for the pass. Called by `on_waiting`, the subscriber of
+    `sessions.waiting`, which such a request records (`core.after_answer`: `PUT /v1/tasks/{task}/placement`, the
+    attempts after a model credential, the starts of `POST /v1/device/pr-watch`), as does an automatic attempt whose
+    time is now (`agent_hub.sessions.recovery`), so the pass runs after the commit."""
+    _queue(run, BY_WG, (wg_id,), lane=_STARTING)
 
 
 def on_waiting(_name: str, ids: Mapping[str, Any]) -> None:
@@ -173,9 +186,9 @@ def on_waiting(_name: str, ids: Mapping[str, Any]) -> None:
 
 def model_retry(_where: str, params: tuple[Any, ...]) -> None:
     """The attempts a credential write left for after its answer for the owner `params[0]`
-    (`sessions.model_retry.continue_later`), logged on failure; their placements follow on the placements'
-    thread (their `sessions.waiting`). `_where` is unused: an entry of the queue names its work, a restriction and
-    its parameters."""
+    (`sessions.model_retry.continue_later`), logged on failure; their placements follow on the thread of the starts
+    requests ask for (`_STARTING`, by their `sessions.waiting`). `_where` is unused: an entry of the queue names its
+    work, a restriction and its parameters."""
     from agent_hub.sessions import model_retry as retry  # noqa: PLC0415 - the sessions area imports the scheduler
 
     context = _context.get("hub")
@@ -195,7 +208,8 @@ def on_model_retry(_name: str, ids: Mapping[str, Any]) -> None:
 
 def catch_up(_where: str = "", _params: tuple[Any, ...] = ()) -> None:
     """The attempts after a stored model credential that no path created (`sessions.model_retry.catch_up`), logged on
-    failure; their placements follow on the placements' thread (their `sessions.waiting`)."""
+    failure; their placements follow on the thread of the starts requests ask for (`_STARTING`, by their
+    `sessions.waiting`)."""
     from agent_hub.sessions import model_retry as retry  # noqa: PLC0415 - the sessions area imports the scheduler
 
     context = _context.get("hub")
@@ -214,8 +228,8 @@ def catch_up_later() -> None:
 
 
 def wait() -> None:
-    """Wait until every queued work has run, also what was queued meanwhile, on either thread."""
-    while (drain := _WRITING.drain.get("drain") or _PLACING.drain.get("drain")) is not None:
+    """Wait until every queued work has run, also what was queued meanwhile, on every thread."""
+    while (drain := next((found for lane in LANES if (found := lane.drain.get("drain"))), None)) is not None:
         drain.result()
 
 

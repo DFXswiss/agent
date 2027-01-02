@@ -452,6 +452,53 @@ def test_a_build_whose_base_moved_on_is_remembered_by_the_definition_at_the_prov
     assert hubfacts._seen(lane.stored.context, read, job, built, (at_tip, at_recorded), **named) is None
 
 
+def test_a_build_is_remembered_only_when_each_branch_was_listed_at_its_own_tip(
+    lane: Lane, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The base is `develop`, the default branch `main`, each listed at the commit GitHub names as its tip. Red before
+    for the two exchanged: both commits were a proven tip of some branch, so the build was remembered although neither
+    branch was judged at its own."""
+    lane.ready()
+    lane.branch("main", NEXT)
+    held, clock = lane.scene.held(), lane.scene.clock
+    read = hubfacts.AppRead(lane.github, clock, settled=hubfacts.SETTLED)  # type: ignore[arg-type]
+    asyncio.run(read.get(f"/repos/{STORED}/pulls/{NUMBER}"))
+    pull = SimpleNamespace(full_name=STORED, number=NUMBER, coordinated=False, conflicted=False)
+    ruled: dict[str, Any] = {"gated": (), "repairing": (), "noticing": (), "verified_rows": False}
+    tips = {"develop": BASE, "main": NEXT}
+    job: Any = SimpleNamespace(held=held, pull=pull, tips=tips, at=clock(), fell_back=False, visual=(), **ruled)
+    built = hubfacts.Built(HEAD, "develop", {}, hubfacts.Checked(True))
+    monkeypatch.setattr(hubfacts.Used, "settled", lambda *_: True)
+    monkeypatch.setattr(hubfacts.Used, "current", lambda *_: True)
+    path = f"/repos/{held.repo}/contents/.github/workflows"
+
+    async def listing(named: dict[str, str]) -> list[hubfacts.Ask]:
+        """The listings of a build to which GitHub names these tips."""
+
+        async def get(at: str) -> dict[str, Any]:
+            return {"object": {"sha": named[at.rpartition("/")[2]]}}
+
+        tips = [await hubfacts._tip(SimpleNamespace(get=get), held.repo, branch) for branch in named]
+        return [hubfacts.Ask("one", path, (("ref", tip),)) for tip in tips]
+
+    def seen(**named: str) -> Any:
+        used = hubfacts.Used()
+        using = hubfacts.USED.set(used)
+        try:
+            asks = asyncio.run(listing(named))
+        finally:
+            hubfacts.USED.reset(using)
+        return hubfacts._seen(lane.stored.context, read, job, built, asks, finished=False, used=used)
+
+    both = seen(develop=BASE, main=NEXT)
+    assert both is not None
+    assert both.tips == (("develop", BASE), ("main", NEXT))
+    assert seen(develop=BASE).tips == (("develop", BASE),)
+    assert seen(develop=NEXT, main=BASE) is None
+    assert seen(develop=NEXT) is None  # the base was judged at another commit, which is the tip of `main`
+    assert seen(develop=BASE, main=OWN) is None
+
+
 def test_the_memory_is_bounded(lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
     lane.ready()
     seen = unchanged.UNCHANGED.of((lane.stored.repo, NUMBER))
@@ -535,6 +582,28 @@ def test_facts_with_the_state_of_the_base_are_renewed_without_a_request(
     lane.branch("develop", NEXT)  # the base moved: what it changed is read again
     lane.due()
     assert lane.build() > 0
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_facts_from_before_the_base_rule_covered_the_pull_request_are_built_once_more(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, *, on: bool
+) -> None:
+    """Red before: every renewal kept the facts without the state of the base, so a merge request waited 30 minutes for
+    it and ended `base_unknown`. Without the merge executor no build reads the state, so none is asked for."""
+    lane = covered(stored, monkeypatch, verified=True, reason="valid")
+    monkeypatch.setattr(inputs, "enabled", lambda _switches: on)
+    release = "UPDATE hub.org_release_branches SET branches = %s"
+    lane.scene.execute(release, ["develop"])
+    lane.ready()
+    lane.due()
+    assert lane.build() == 0  # its base is a release branch, which the rule leaves out: renewed without the state
+    assert basestate.KEY not in lane.kept()[0]
+    lane.scene.execute(release, ["main"])
+    lane.due()
+    assert (lane.build() > 0) is on
+    assert (basestate.KEY in lane.kept()[0]) is on
+    lane.due()
+    assert lane.build() == 0  # once
 
 
 def test_a_signature_github_could_not_check_is_read_again(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:

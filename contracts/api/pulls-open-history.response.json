@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/pulls-open-history.response.json",
   "title": "GET /v1/orgs/{org}/pulls/open-history response",
-  "description": "ADR-1516 section 8: how many pull requests were open at each slot of slot_seconds, from the hub's own snapshots of the counts of GET /v1/orgs/{org}/pulls/open-counts, taken from the activation on (no rebuilt history). first_at is the first slot of the organization's history and latest_at the hub's time of its newest snapshot, both null without one. points holds one {at, open, state} per slot from the later of the window's start and first_at up to the newest slot the hub settled, oldest first: state complete with the count (of the setting, of the workgroup, or of the person in it, 0 without one), partial (a count of the setting was missing) or missing (no snapshot), both with open null. Empty without a snapshot. With the query age (ADR-1516 section 11, the feature pulls_age_filter) the answer names it (age) and the first slot whose snapshot holds the figures by age (age_since, null while none does); each complete point counts the pull requests that were open and older than the age at that slot, and a complete snapshot written before the figures by age existed is absent with open null, never a zero. counts names what the points count: the workgroup, the person and the age, each null without one. Stored with the window (ADR-1516 section 13): slots its length, complete the slots with a count, gaps those without one, absent those of the gaps that are older than the figures by age, stale whether the newest snapshot is older than two slots, coverage how many repositories the points count: the first entry holds for the start of the window and each later one for the slot from which another number of repositories counts, so a step of the line there comes from the repositories and not from the pull requests; earlier slots are never recomputed (sent by every hub since that change).",
+  "description": "Two forms. With form 3 (ADR-1516 section 17, contracts/changes/PULLS-COURSE.md) the course of exactly what the page's total counts: counts names the filter as the page set it (person a user ID, none or hidden, wg always null), state says whether points hold it (ready), the hub is still working out the past of the repositories that count now (building) or the page counts no repository (none), points is empty in the two other states, else one {at, open} per slot of the window, oldest first, and as the last one the page's total, last checked at counted_at (also while the hub is behind with one repository); failed_since is the time since which the hub's read of GitHub fails and held_since the time since which its budget of requests to GitHub holds one, each null while none does: while state is building of a past the course waits for, while it is ready of any repository the points count, whose newest check is missing then; both null while it is none. Without it (ADR-1516 section 8): how many pull requests were open at each slot of slot_seconds, from the hub's own snapshots of the counts of GET /v1/orgs/{org}/pulls/open-counts, taken from the activation on (no rebuilt history). first_at is the first slot of the organization's history and latest_at the hub's time of its newest snapshot, both null without one. points holds one {at, open, state} per slot from the later of the window's start and first_at up to the newest slot the hub settled, oldest first: state complete with the count (of the setting, of the workgroup, or of the person in it, 0 without one), partial (a count of the setting was missing) or missing (no snapshot), both with open null. Empty without a snapshot. With the query age (ADR-1516 section 11, the feature pulls_age_filter) the answer names it (age) and the first slot whose snapshot holds the figures by age (age_since, null while none does); each complete point counts the pull requests that were open and older than the age at that slot, and a complete snapshot written before the figures by age existed is absent with open null, never a zero. counts names what the points count: the workgroup, the person and the age, each null without one. Stored with the window (ADR-1516 section 13): slots its length, complete the slots with a count, gaps those without one, absent those of the gaps that are older than the figures by age, stale whether the newest snapshot is older than two slots, coverage how many repositories the points count: the first entry holds for the start of the window and each later one for the slot from which another number of repositories counts, so a step of the line there comes from the repositories and not from the pull requests; earlier slots are never recomputed (sent by every hub since that change).",
   "type": "object",
   "properties": {
     "slot_seconds": { "type": "integer", "const": 1800 },
@@ -14,7 +14,9 @@
       "type": "object",
       "properties": {
         "wg": { "anyOf": [{ "$ref": "../common.json#/$defs/uuid" }, { "type": "null" }] },
-        "person": { "anyOf": [{ "$ref": "../common.json#/$defs/uuid" }, { "type": "null" }] },
+        "person": {
+          "anyOf": [{ "$ref": "../common.json#/$defs/uuid" }, { "type": "string", "enum": ["none", "hidden"] }, { "type": "null" }]
+        },
         "age": { "enum": ["24h", "3d", "7d", null] }
       },
       "required": ["wg", "person", "age"],
@@ -48,9 +50,19 @@
         "additionalProperties": false
       }
     },
+    "state": { "type": "string", "enum": ["ready", "building", "none"] },
+    "counted_at": {
+      "anyOf": [{ "$ref": "../common.json#/$defs/time" }, { "type": "null" }]
+    },
+    "failed_since": {
+      "anyOf": [{ "$ref": "../common.json#/$defs/time" }, { "type": "null" }]
+    },
+    "held_since": {
+      "anyOf": [{ "$ref": "../common.json#/$defs/time" }, { "type": "null" }]
+    },
     "points": {
       "type": "array",
-      "maxItems": 1440,
+      "maxItems": 1441,
       "items": {
         "type": "object",
         "properties": {
@@ -58,24 +70,84 @@
           "open": { "anyOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }] },
           "state": { "type": "string", "enum": ["complete", "partial", "missing", "absent"] }
         },
-        "required": ["at", "open", "state"],
+        "required": ["at", "open"],
         "additionalProperties": false
       }
     }
   },
-  "required": [
-    "slot_seconds",
-    "days",
-    "person",
-    "counts",
-    "first_at",
-    "latest_at",
-    "slots",
-    "complete",
-    "gaps",
-    "absent",
-    "stale",
-    "points"
+  "anyOf": [
+    {
+      "type": "object",
+      "description": "form 3; each field is checked by the properties above",
+      "properties": {
+        "slot_seconds": {},
+        "days": {},
+        "counts": {
+          "type": "object",
+          "properties": { "wg": { "type": "null" }, "person": {}, "age": {} },
+          "additionalProperties": false
+        },
+        "state": {},
+        "counted_at": {},
+        "failed_since": {},
+        "held_since": {},
+        "points": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": { "at": {}, "open": { "type": "integer" } },
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["slot_seconds", "days", "counts", "state", "counted_at", "failed_since", "held_since", "points"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "form 2, or no form without a person; each field is checked by the properties above",
+      "properties": {
+        "slot_seconds": {},
+        "days": {},
+        "person": {},
+        "counts": {},
+        "slots": {},
+        "complete": {},
+        "gaps": {},
+        "absent": {},
+        "stale": {},
+        "first_at": {},
+        "latest_at": {},
+        "age": {},
+        "age_since": {},
+        "coverage": {},
+        "points": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": { "at": {}, "open": {}, "state": {} },
+            "required": ["state"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "slot_seconds",
+        "days",
+        "person",
+        "counts",
+        "first_at",
+        "latest_at",
+        "slots",
+        "complete",
+        "gaps",
+        "absent",
+        "stale",
+        "points"
+      ],
+      "additionalProperties": false
+    }
   ],
+  "required": ["slot_seconds", "days", "counts", "points"],
   "additionalProperties": false
 }

@@ -1,5 +1,5 @@
-"""The new hub work of PR-LINK-PULLS (ADR-1316 D-2) within 100 ms (KONZEPT E-87, ADR-1191 section 6), at the volume of
-`test_pr_stale_people_timing` - 1000 tasks, 620 open links and 6000 that ended - with every link named in the clear
+"""The new hub work of PR-LINK-PULLS (ADR-1316 D-2) within the maximum (KONZEPT E-87, ADR-1191 section 6), at the volume
+of `test_pr_stale_people_timing` - 1000 tasks, 620 open links and 6000 that ended - with every link named in the clear
 (`hub.pr_link_pull`), half of the tasks closed, `INVOLVED` involvement rows per link and every `ADOPTED_EVERY`-th
 open link adopted by an open task (every test, the job's statements too: they read the involvement rows of every closed
 task's link). Each case prints its median, p95, slowest call and slowest statement (`report`):
@@ -44,7 +44,7 @@ from agent_hub import github_access
 from agent_hub.contexts import jobs, watch
 from agent_hub.crypto import context
 from agent_hub.db.pool import transaction
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.pulls import handoff, linked
 from agent_hub.pulls.github_app import GitHubApp, RateGuard
 from agent_hub.sessions.effects import Effects
@@ -60,7 +60,7 @@ from tests.platform.hub.quiet import quiet
 TASKS, OPEN, ENDED = 1000, 620, 6000
 REPOS = 20
 WARMUP, RUNS = 5, 40
-BUDGET_MS = 100.0
+BUDGET_MS = maximum.DEFAULT_MS
 TAG = "substr(md5(i::text) || md5((i + 7)::text), 1, 42) || 'A'"
 """The tag of the `i`-th link of `seed` (of the form of `hub.pr_link_pull.tag`)."""
 SEEDED = ("hub.task", "hub.pr_link", "hub.pr_link_watch", "hub.pr_link_pull", "hub.pr_involvement")
@@ -159,11 +159,11 @@ class Slowest:
     def during(self) -> Iterator[None]:
         original = timing.TIMINGS.statement
 
-        def statement(owner: str, shape: timing.Shape, seconds: float) -> None:
+        def statement(owner: str, shape: timing.Shape, seconds: float, *limit: float) -> None:
             with self.lock:
                 if seconds * 1000 > self.ms:
                     self.ms, self.sql = seconds * 1000, shape.text
-            original(owner, shape, seconds)
+            original(owner, shape, seconds, *limit)
 
         vars(timing.TIMINGS)["statement"] = statement
         try:
@@ -216,7 +216,7 @@ def seeded(checkpoints: Checkpoints, migrated_db: HubDatabase) -> str:
 
 
 @pytest.mark.timing
-def test_the_jobs_statements_within_100_ms(checkpoints: Checkpoints, seeded: str) -> None:
+def test_the_jobs_statements_within_the_maximum(checkpoints: Checkpoints, seeded: str) -> None:
     hub, desk, scene = checkpoints.outbox.hub, checkpoints.outbox.desk, checkpoints.scene
     later = timedelta(seconds=linked.RECHECK_OPEN_S + 1)
 
@@ -293,7 +293,7 @@ def groups(
 
 
 @pytest.mark.timing
-def test_spread_within_100_ms(checkpoints: Checkpoints, seeded: str, migrated_db: HubDatabase) -> None:
+def test_spread_within_the_maximum(checkpoints: Checkpoints, seeded: str, migrated_db: HubDatabase) -> None:
     """`linked.spread` (Review 1 of cfcaa94e): a pass that names `SETTLE_MAX` links of groups marked same (the read of
     its candidates without a lock, then the insert under the names lock), and the steady state with nothing to name
     (the read alone), each in its own transaction, begin to the end of its commit."""
@@ -321,7 +321,7 @@ def test_spread_within_100_ms(checkpoints: Checkpoints, seeded: str, migrated_db
 
 
 @pytest.mark.timing
-def test_the_routes_within_100_ms(checkpoints: Checkpoints, seeded: str) -> None:
+def test_the_routes_within_the_maximum(checkpoints: Checkpoints, seeded: str) -> None:
     scene = checkpoints.scene
     numbers = itertools.count(1)
     # links of the request's own form, made through the route of a person's link
@@ -425,8 +425,8 @@ def foreign(checkpoints: Checkpoints, seeded: str, migrated_db: HubDatabase) -> 
 
 
 class Job:
-    """The job's transactions of `test_the_jobs_other_transactions_within_100_ms` on the seed, each in a transaction
-    of its own as `pulls.linked` runs them; `fresh` makes every row due again and claims it (untimed)."""
+    """The job's transactions of `test_the_jobs_other_transactions_within_the_maximum` on the seed, each in a
+    transaction of its own as `pulls.linked` runs them; `fresh` makes every row due again and claims it (untimed)."""
 
     def __init__(self, checkpoints: Checkpoints) -> None:
         self.hub, self.desk, self.org = checkpoints.outbox.hub, checkpoints.outbox.desk, str(checkpoints.scene.org)
@@ -485,7 +485,7 @@ class Job:
 
 
 @pytest.mark.timing
-def test_the_jobs_other_transactions_within_100_ms(checkpoints: Checkpoints, reach: str) -> None:
+def test_the_jobs_other_transactions_within_the_maximum(checkpoints: Checkpoints, reach: str) -> None:
     job = Job(checkpoints)
     for name, call, before in (
         ("claim (5 repositories of 50)", job.claim, job.due_again),
@@ -503,7 +503,7 @@ def test_the_jobs_other_transactions_within_100_ms(checkpoints: Checkpoints, rea
     def keep() -> None:
         linked.STATE.kept = (0, 0)
         with transaction(job.hub.pool) as connection:
-            linked.keep_installed(connection, scope)
+            linked.keep_installed(connection, scope.org_id, scope.answered())
 
     took = measured(keep)
     report("keep_installed (1000 repositories)", took)
@@ -526,7 +526,7 @@ def test_the_jobs_other_transactions_within_100_ms(checkpoints: Checkpoints, rea
 
 
 @pytest.mark.timing
-def test_unreadable_for_every_other_organization_within_100_ms(checkpoints: Checkpoints, foreign: str) -> None:
+def test_unreadable_for_every_other_organization_within_the_maximum(checkpoints: Checkpoints, foreign: str) -> None:
     job = Job(checkpoints)
     took = measured(job.unreadable(own=False), job.unread_again)
     report("unreadable, every other organization (250)", took)
@@ -534,7 +534,7 @@ def test_unreadable_for_every_other_organization_within_100_ms(checkpoints: Chec
 
 
 @pytest.mark.timing
-def test_the_reads_of_unread_links_within_100_ms(checkpoints: Checkpoints, unread: str) -> None:
+def test_the_reads_of_unread_links_within_the_maximum(checkpoints: Checkpoints, unread: str) -> None:
     hub, scene, desk = checkpoints.outbox.hub, checkpoints.scene, checkpoints.outbox.desk
     keys = [
         (UUID(str(row[0])), int(row[1]), str(row[2]))
@@ -605,38 +605,50 @@ def ops(checkpoints: Checkpoints, fleet: Fleet) -> Iterator[Ops]:
 
 
 @pytest.mark.timing
-def test_the_involvement_route_naming_a_pull_request_within_100_ms(seeded: str, ops: Ops) -> None:
-    task, session = ops.session()
+@pytest.mark.parametrize("adopted", [False, True], ids=["new-link", "adoption-taken-over"])
+def test_the_involvement_route_naming_a_pull_request_within_the_maximum(
+    seeded: str, ops: Ops, *, adopted: bool
+) -> None:
+    """A creation with a new link, and one that takes over the link another task's adoption made before."""
+    _task, session = ops.session()
+    _other, adopter = ops.session()
     numbers = itertools.count(1)
-    operations: list[str] = []
+    asked: list[tuple[int, str]] = []
 
-    def operation() -> None:
-        operations.append(done(ops, session, "github.create_pull_request"))
-
-    def involve() -> None:
-        number = next(numbers)
+    def send(one: str, role: str, number: int, operation: str) -> None:
         tag = context.pr_link_tag(context.pr_link_key(WK), "example-org/repo-1", number)
-        _task, wg = ops.scene.sessions[session]
+        task, wg = ops.scene.sessions[one]
         body: dict[str, Any] = {
-            "session_id": session,
-            "operation_id": operations[-1],
+            "session_id": one,
+            "operation_id": operation,
             "epoch": 1,
             "tag": tag,
-            "role": "created",
-            "sealed": sealed(task, f"device:{session}", tag=tag, wg=wg),
+            "role": role,
+            "sealed": sealed(task, f"device:{one}", tag=tag, wg=wg),
             "pull": {"repo": "example-org/repo-1", "number": number},
         }
         response = ops.fleet.client(ops.device).post("/v1/device/pr-involvement", json=body, extensions=NOT_CONTRACT)
         assert response.status_code == 200, response.text
 
-    took = measured(involve, operation)
-    report("POST device/pr-involvement with pull", took)
+    def before() -> None:
+        number = next(numbers)
+        if adopted:
+            send(adopter, "adopted", number, done(ops, adopter, "github.create_pull_request"))
+        asked.append((number, done(ops, session, "github.create_pull_request")))
+
+    def involve() -> None:
+        send(session, "created", *asked[-1])
+
+    took = measured(involve, before)
+    report(f"POST device/pr-involvement with pull{', an adoption taken over' if adopted else ''}", took)
     assert took[-1] <= BUDGET_MS
+    links = ops.desk.rows("SELECT count(*) FROM hub.pr_link WHERE session_id = ANY(%s::uuid[])", [adopter])
+    assert links == [(0,)]
 
 
 HELD_BY_MEMBERS = 100
 """The open links (numbers 1 to 100 of the seed) a member named in the fixture `members`: the first 50 the holder of
-`test_every_names_lock_waiter_behind_its_longest_holder_within_100_ms` renames, the other 50 a waiting member's
+`test_every_names_lock_waiter_behind_its_longest_holder_within_the_maximum` renames, the other 50 a waiting member's
 request."""
 
 
@@ -736,8 +748,9 @@ class Contention:
 
 
 class Writers:
-    """Every writer of the naming rows of `test_every_names_lock_waiter_behind_its_longest_holder_within_100_ms`, as
-    the hub runs it: the holders take a connection of their transaction (`Contention.once`), the waiters run whole."""
+    """Every writer of the naming rows of `test_every_names_lock_waiter_behind_its_longest_holder_within_the_maximum`,
+    as the hub runs it: the holders take a connection of their transaction (`Contention.once`), the waiters run
+    whole."""
 
     def __init__(self, checkpoints: Checkpoints, ops: Ops, database: HubDatabase) -> None:
         self.scene, self.hub, self.ops, self.database = checkpoints.scene, checkpoints.outbox.hub, ops, database
@@ -886,7 +899,7 @@ class Writers:
 
 
 @pytest.mark.timing
-def test_every_names_lock_waiter_behind_its_longest_holder_within_100_ms(
+def test_every_names_lock_waiter_behind_its_longest_holder_within_the_maximum(
     checkpoints: Checkpoints, members: str, ops: Ops, monkeypatch: pytest.MonkeyPatch, migrated_db: HubDatabase
 ) -> None:
     """ADR-1191 section 2 (every wait inside the hub counts): every request and job transaction that takes the names

@@ -9,6 +9,8 @@ import logging
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
@@ -51,7 +53,8 @@ def repository(root: Path, setup: str = "echo prepared > ran", **runs: str) -> P
 
 def order(kind: str, *rows: str, name: str = "test-results", **more: Any) -> dict[str, Any]:
     entries = [{"list": name, "entry": entry} for entry in rows]
-    return {"kind": kind, "timeout_seconds": 5280, "head": "a" * 40, "rows": entries, "results": []} | more
+    work = {"kind": kind, "timeout_seconds": 5280, "head": "a" * 40, "rows": entries, "results": []}
+    return {**work, "maximum_ms": 500.0, **more}
 
 
 def start(tmp_path: Path, root: Path, given: dict[str, Any]) -> dict[str, Any]:
@@ -82,14 +85,40 @@ def test_every_row_is_run_once_and_its_last_line_is_its_result(tmp_path: Path) -
     assert (root / "ran").read_text(encoding="utf-8") == "prepared\ntest green\ntest red\ntest silent\n"
 
 
-def test_a_duration_over_the_bound_is_bad(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    runs = {"fast": "echo '1 took ms=100.0'", "slow": "echo '1 took ms=100.1'", "odd": "echo '1 took x'"}
+def test_a_duration_over_the_default_is_bad_whatever_the_definition_bounds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The list names no maxima, and its definition still has the one bound of 100 ms (`over`)."""
+    runs = {"fast": "echo '1 took ms=500.0'", "slow": "echo '1 took ms=500.1'", "odd": "echo '1 took x'"}
     root = repository(tmp_path / "repo", **runs)
     monkeypatch.setattr(program, "own_work", lambda _root: 1.0)
     found = program.work(order("time", "fast", "slow", "odd", name="response-times"), root)
     read = [(row["entry"], row["verdict"], row["milliseconds"]) for row in found["rows"]]
-    assert read == [("fast", "pass", 100.0), ("slow", "fail", 100.1)]
+    assert read == [("fast", "pass", 500.0), ("slow", "fail", 500.1)]
     assert found["outcome"] == "done"
+
+
+def test_an_endpoint_is_judged_by_the_maximum_its_row_names(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Of a repository whose lines name none; a row without a readable one has the default."""
+    limits = {"waits": "900,It waits.", "strict": "50,", "plain": "500,", "none": ",", "text": "fast,"}
+    root = repository(tmp_path / "repo", **dict.fromkeys((*limits, "short"), "echo '1 took ms=700.0'"))
+    rows = [f"{name},1,2026-12-20T00:00:00.000Z,,{limit}\n" for name, limit in limits.items()]
+    header = "endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason\n"
+    (root / "times.csv").write_text(header + "".join(rows) + "\nshort,0,0\n", encoding="utf-8")
+    monkeypatch.setattr(program, "own_work", lambda _root: 1.0)
+    found = program.work(order("time", *limits, "short", name="response-times"), root)
+    verdicts = {row["entry"]: row["verdict"] for row in found["rows"]}
+    assert verdicts == {**dict.fromkeys((*limits, "short"), "fail"), "waits": "pass"}
+    assert program.maxima(root / "times.csv") == {"waits": 900.0, "strict": 50.0, "plain": 500.0}
+    assert program.maxima(root / "results.csv") == {}
+
+
+def test_the_row_goes_before_the_line_and_the_line_before_the_default() -> None:
+    part = {"line": "took ", "milliseconds": " ms=([0-9.]+)", "maximum": " max=([0-9.]+)"}
+    for own, line, verdict in ((900.0, " max=600", "pass"), (None, " max=600", "fail"), (None, "", "fail")):
+        found = program.result(part, f"took ms=700.0{line}", 500.0, own)
+        assert found == {"line": f"took ms=700.0{line}", "verdict": verdict, "milliseconds": 700.0}
+    assert program.verdict(part, "took ms=550.0 max=600", 500.0) == {"verdict": "pass", "milliseconds": 550.0}
 
 
 def test_a_value_beside_a_disturbance_is_left_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -101,11 +130,23 @@ def test_a_value_beside_a_disturbance_is_left_out(tmp_path: Path, monkeypatch: p
     assert (found["outcome"], found["reason"]) == ("lost", "disturbed")
 
 
+LEFT_RUNNING = "(touch begun; until [ -e over ]; do sleep 0.1; done; touch late) & sleep 30"
+"""A command with a descendant in the background that leaves `late` once the test says that the command is over."""
+
+
+def ended_with_its_descendant(root: Path) -> bool:
+    """Whether the descendant of `LEFT_RUNNING` began and did not outlive the command."""
+    (root / "over").touch()
+    time.sleep(1.0)  # ten times what the descendant would need
+    return (root / "begun").exists() and not (root / "late").exists()
+
+
 def test_the_time_limit_ends_a_command_with_what_it_started(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    root = repository(tmp_path / "repo", long="(sleep 30; touch late) & sleep 30", after="echo 'ran 1 green'")
-    monkeypatch.setenv("AGENT_CI_SECONDS", str(program.RESERVE_S + 1.5))  # below the order's limit
+    root = repository(tmp_path / "repo", long=LEFT_RUNNING, after="echo 'ran 1 green'")
+    monkeypatch.setenv("AGENT_CI_SECONDS", str(program.RESERVE_S + 3.0))  # below the order's limit
     found = program.work(order("test", "long", "after"), root)
     assert found == {"outcome": "lost", "reason": "time_up", "rows": []}
+    assert ended_with_its_descendant(root)
     # also when it was the last row, whatever it printed until then
     root = repository(tmp_path / "last", long="echo 'ran 1 green'; sleep 30")
     assert program.work(order("test", "long"), root) == {"outcome": "lost", "reason": "time_up", "rows": []}
@@ -123,6 +164,106 @@ def test_without_a_prepared_vm_nothing_is_measured(
         (root / ".agent/measuring.json").write_text(definition, encoding="utf-8")
     assert start(tmp_path, root, order("test", "green")) == {"outcome": "lost", "reason": reason, "rows": []}
     assert not (root / "ran").exists()
+
+
+def asking(root: Path, ready: str, **runs: str) -> Path:
+    """A repository whose command `ready` says whether the VM itself still works."""
+    repository(root, **runs)
+    file = root / ".agent/measuring.json"
+    given = json.loads(file.read_text(encoding="utf-8"))
+    file.write_text(json.dumps(given | {"ready": ready}), encoding="utf-8")
+    return root
+
+
+GREEN, RED = "echo 'ran 1 green'", "echo 'ran 2 red'; exit 1"
+GREEN_ROW = {"list": "test-results", "entry": "green", "line": "ran 1 green", "verdict": "pass"}
+RED_ROW = {"list": "test-results", "entry": "red", "line": "ran 2 red", "verdict": "fail"}
+
+
+def test_a_red_run_in_a_vm_that_failed_has_no_result(tmp_path: Path) -> None:
+    root = asking(tmp_path / "repo", "echo asked >> ran; exit 1", green=GREEN, red=RED, after=GREEN)
+    found = start(tmp_path, root, order("test", "green", "red", "after"))
+    assert found == {"outcome": "lost", "reason": "setup_failed", "rows": [GREEN_ROW]}
+    assert (root / "ran").read_text(encoding="utf-8") == "prepared\ntest green\ntest red\nasked\n"
+
+
+def test_a_red_run_in_a_vm_that_works_is_a_result(tmp_path: Path) -> None:
+    root = asking(tmp_path / "repo", "echo asked >> ran", red=RED, green=GREEN)
+    found = start(tmp_path, root, order("test", "red", "green"))
+    assert found == {"outcome": "done", "reason": None, "rows": [RED_ROW, GREEN_ROW]}
+    assert (root / "ran").read_text(encoding="utf-8") == "prepared\ntest red\nasked\ntest green\n"
+
+
+def test_only_a_red_test_run_asks_whether_the_vm_works(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = asking(tmp_path / "repo", "touch asked; exit 1", green=GREEN, slow="echo '1 took ms=500.1'")
+    assert program.work(order("test", "green"), root) == {"outcome": "done", "reason": None, "rows": [GREEN_ROW]}
+    monkeypatch.setattr(program, "own_work", lambda _root: 1.0)
+    found = program.work(order("time", "slow", name="response-times"), root)
+    assert (found["outcome"], [row["verdict"] for row in found["rows"]]) == ("done", ["fail"])
+    assert not (root / "asked").exists()
+
+
+def test_without_the_command_a_red_run_is_a_result(tmp_path: Path) -> None:
+    root = repository(tmp_path / "repo", red=RED)
+    assert start(tmp_path, root, order("test", "red")) == {"outcome": "done", "reason": None, "rows": [RED_ROW]}
+
+
+def test_a_vm_that_does_not_answer_in_time_failed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert program.READY_LIMIT_S <= program.RESERVE_S / 2  # the report keeps its time, also after a run at the limit
+    monkeypatch.setattr(program, "READY_LIMIT_S", 3.0)
+    root = asking(tmp_path / "repo", LEFT_RUNNING, red=RED)
+    assert program.work(order("test", "red"), root) == {"outcome": "lost", "reason": "setup_failed", "rows": []}
+    assert ended_with_its_descendant(root)
+
+
+@pytest.mark.parametrize(
+    ("module", "name", "before"),
+    [(tempfile, "TemporaryFile", 6), (subprocess, "Popen", 3)],  # of the setup and the two rows
+)
+def test_a_vm_that_cannot_start_the_command_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, module: ModuleType, name: str, before: int
+) -> None:
+    """The rows finished before it stay."""
+    root = asking(tmp_path / "repo", "touch asked", green=GREEN, red=RED, after=GREEN)
+    original, calls = getattr(module, name), iter(range(before))
+
+    def failing(*args: Any, **more: Any) -> Any:
+        if next(calls, None) is None:
+            raise OSError(28, "No space left on device")
+        return original(*args, **more)
+
+    monkeypatch.setattr(module, name, failing)
+    found = program.work(order("test", "green", "red", "after"), root)
+    assert found == {"outcome": "lost", "reason": "setup_failed", "rows": [GREEN_ROW]}
+    assert not (root / "asked").exists()
+    assert (root / "ran").read_text(encoding="utf-8") == "prepared\ntest green\ntest red\n"
+
+
+def test_a_command_too_long_to_start_is_a_wrong_definition(tmp_path: Path) -> None:
+    """Another VM could not start it either."""
+    root = asking(tmp_path / "repo", "touch asked #" + "x" * 2**22, green=GREEN, red=RED)
+    found = start(tmp_path, root, order("test", "green", "red"))
+    assert found == {"outcome": "lost", "reason": "definition_invalid", "rows": []}
+    assert not (root / "asked").exists()
+
+
+def test_a_vm_that_works_needs_no_readable_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = asking(tmp_path / "repo", "touch asked; echo fine", green=GREEN, red=RED)
+    original, calls = tempfile.TemporaryFile, iter(range(6))  # of the setup and the two rows
+
+    def unreadable(*_args: Any) -> bytes:
+        raise OSError(5, "Input/output error")
+
+    def opened(*args: Any, **more: Any) -> Any:
+        file: Any = original(*args, **more)
+        if next(calls, None) is None:
+            file.read = unreadable
+        return file
+
+    monkeypatch.setattr(tempfile, "TemporaryFile", opened)
+    found = program.work(order("test", "green", "red"), root)
+    assert found == {"outcome": "done", "reason": None, "rows": [GREEN_ROW, RED_ROW]}
+    assert (root / "asked").exists()
 
 
 RESULTS = [{"list": "test-results", "line": "ran 1 green"}, {"list": "test-results", "line": "ran 2 red"}]
@@ -205,15 +346,16 @@ def test_agents_own_command_reports_the_rows_it_entered_alone(tmp_path: Path) ->
     for route in (*measured, *others):
         (routes / f"GET{route.replace('/', '_')}.md").write_text(ROUTE.format(route=route), encoding="utf-8")
     old, new = "2026-12-20T00:00:00.000Z", "2026-12-21T00:00:00.000Z"
-    rows = [f"GET {route},5.0,{old},\n" for route in sorted((*measured[1:], *others))]
+    rows = [f"GET {route},5.0,{old},,500,\n" for route in sorted((*measured[1:], *others))]
     file = folder.with_suffix(".csv")
-    file.write_text("endpoint,duration_ms,measured_at,ignored_until\n" + "".join(rows), encoding="utf-8")
+    header = "endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason\n"
+    file.write_text(header + "".join(rows), encoding="utf-8")
     until = f"{datetime.now(UTC) + timedelta(days=20):%Y-%m-%dT%H:%M:%SZ}"  # it stays only while it is ignored
-    slow = f"00000000,{new},150.0,{until},GET {measured[1]}\n"
+    slow = f"00000000,{new},650.0,{until},GET {measured[1]}\n"
     lines = [f"00000000,{new},6.0,,GET {route}\n" for route in (*others, measured[0])]
     (folder / "20261221T000100Z-00000000.csv").write_text("".join([*lines, slow]), encoding="utf-8")
     (file.parent / "production-values.csv").write_text(
-        f"endpoint,duration_ms,measured_at\nGET {measured[1]},150.0,{new}\n", encoding="utf-8"
+        f"endpoint,duration_ms,measured_at\nGET {measured[1]},650.0,{new}\n", encoding="utf-8"
     )
     line = "2026-12-22T00:00:00.000Z hub.request method=GET route={} kind=plain status=200 ms=7.0 budget=ok"
     results = [{"list": "response-times", "line": line.format(route)} for route in measured]
@@ -221,15 +363,15 @@ def test_agents_own_command_reports_the_rows_it_entered_alone(tmp_path: Path) ->
     assert found["outcome"] == "done"
     assert {one["entry"] for one in found["changes"]} == {f"GET {route}" for route in (measured[0], *measured[2:])}
     changes = {one["entry"]: (one["was"], one["becomes"]) for one in found["changes"]}
-    becomes = "7.0,2026-12-22T00:00:00.000Z,"
-    assert changes[f"GET {measured[0]}"] == (f"GET {measured[0]},0,0,", f"GET {measured[0]},{becomes}")
-    assert changes[f"GET {measured[2]}"] == (f"GET {measured[2]},5.0,{old},", f"GET {measured[2]},{becomes}")
+    becomes = "7.0,2026-12-22T00:00:00.000Z,,500,"
+    assert changes[f"GET {measured[0]}"] == (f"GET {measured[0]},0,0,,500,", f"GET {measured[0]},{becomes}")
+    assert changes[f"GET {measured[2]}"] == (f"GET {measured[2]},5.0,{old},,500,", f"GET {measured[2]},{becomes}")
 
 
 def test_an_oversized_line_is_no_result() -> None:
     part = {"line": "ran ", "fail": "red"}
-    assert program.result(part, "ran " + "x" * program.LINE_MAX) is None
-    assert program.result(part, "ran red") == {"line": "ran red", "verdict": "fail"}
+    assert program.result(part, "ran " + "x" * program.LINE_MAX, 500.0) is None
+    assert program.result(part, "ran red", 500.0) == {"line": "ran red", "verdict": "fail"}
 
 
 def script(name: str) -> ModuleType:
@@ -242,18 +384,32 @@ def script(name: str) -> ModuleType:
     return module
 
 
-@pytest.mark.parametrize(("ms", "verdict"), [("99.9", "pass"), ("128.4", "fail")])
+@pytest.mark.parametrize(("ms", "verdict"), [("499.9", "pass"), ("528.4", "fail")])
 def test_agents_own_definition_reads_the_line_of_a_measured_endpoint(tmp_path: Path, ms: str, verdict: str) -> None:
     log = tmp_path / "log"
     text = f"hub.request method=GET route=/v1/a kind=plain status=200 ms={ms} budget=ok statements=2 db_ms=101.0"
     script("response_times_recorder").Recorder(str(log)).emit(logging.makeLogRecord({"msg": text}))
     line = log.read_text(encoding="utf-8").strip()
     part = json.loads((ROOT / ".agent/measuring.json").read_text(encoding="utf-8"))["lists"]["response-times"]
-    assert program.result(part, f"GET /v1/a: {ms} ms\n{line}\n") == {
+    assert program.result(part, f"GET /v1/a: {ms} ms\n{line}\n", 500.0) == {
         "line": line,
         "verdict": verdict,
         "milliseconds": float(ms),
     }
+
+
+@pytest.mark.parametrize(
+    ("ms", "limit", "verdict"),
+    [("499.9", "500", "pass"), ("700.0", "20500", "pass"), ("20500.1", "20500", "fail"), ("60.0", "50", "fail")],
+)
+def test_agents_own_definition_judges_a_line_by_the_maximum_it_names(ms: str, limit: str, verdict: str) -> None:
+    """`max_ms=` of the line holds; `over` is the default, for a runner from before the maxima."""
+    part = json.loads((ROOT / ".agent/measuring.json").read_text(encoding="utf-8"))["lists"]["response-times"]
+    assert part["over"] == script("list_entries").DEFAULT_MAX_MS
+    line = "2026-12-30T00:00:00.000Z hub.request method=GET route=/v1/a kind=plain status=200 ms={} max_ms={} budget=ok"
+    found = program.result(part, line.format(ms, limit), 500.0)
+    assert found is not None
+    assert (found["milliseconds"], found["verdict"]) == (float(ms), verdict)
 
 
 @pytest.mark.parametrize("verdict", ["pass", "fail"])
@@ -262,4 +418,4 @@ def test_agents_own_definition_reads_the_line_of_a_test_run(verdict: str) -> Non
     values = (due.SCHEMA, "hub/tasks", "2026-12-27T00:00:00Z", "1.0", "4", verdict, "a" * 64)
     line = json.dumps(dict(zip(due.FIELDS, values, strict=True)))
     part = json.loads((ROOT / ".agent/measuring.json").read_text(encoding="utf-8"))["lists"]["test-results"]
-    assert program.result(part, f"some output\n{line}\n") == {"line": line, "verdict": verdict}
+    assert program.result(part, f"some output\n{line}\n", 500.0) == {"line": line, "verdict": verdict}

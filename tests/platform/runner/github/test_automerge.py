@@ -1581,6 +1581,22 @@ def test_a_red_guard_is_named_by_its_source(source: Any, words: str) -> None:
     assert f"merge it: {words}." in text
 
 
+def test_a_head_whose_checks_did_not_read_is_not_called_red() -> None:
+    """The notice says what the hub knows and what the session does, and names no red check or gate."""
+    tell = {"event": "waiting", "reason": "checks_unread", "code": None, "head_key": HEAD_KEY, "head_sha": HEAD}
+    text = automerge.tell_text(tell, REPO, 5)
+    assert text is not None
+    assert text.startswith(f"Pull request {REPO}#5 is finished at head {HEAD} ")
+    for words in (
+        "could not read all checks or workflow runs of the head, so it does not know whether one is red",
+        "the merge stays held, and the hub reads them again by itself",
+        "Look at the checks of the head yourself (github.get_checks) and repair one that is red",
+    ):
+        assert words in text
+    assert automerge.REASON_TEXTS["checks"] not in text
+    assert automerge.GUARD_TEXTS["approval"] not in text
+
+
 @pytest.mark.parametrize("sha", [None, "not a sha", 5])
 def test_an_outcome_whose_tell_names_no_head_is_told_without_it(sha: Any) -> None:
     tell = {"event": "merged", "reason": None, "code": None, "head_key": HEAD_KEY, "head_sha": sha}
@@ -1619,6 +1635,7 @@ def test_every_reason_the_hub_tells_has_a_text() -> None:
         "not_admin",
         "guard",
         "checks",
+        "checks_unread",  # `agent_hub.automerge.store.UNREAD`, in place of the two before it
         "migrations",
         "not_mergeable",
         "changes_requested",
@@ -1627,6 +1644,7 @@ def test_every_reason_the_hub_tells_has_a_text() -> None:
         "protected_path",
         "rules_mixed",
         "rules_release",
+        "files_unread",
         "merge_method",
     }
     assert set(automerge.REASON_TEXTS) == told

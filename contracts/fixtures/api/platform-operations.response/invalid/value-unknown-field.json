@@ -1,0 +1,22 @@
+{
+  "as_of": "2026-12-31T10:00:05.000Z",
+  "summary": null,
+  "items": [
+    {
+      "key": "volume",
+      "kind": "volume",
+      "ref": null,
+      "name": null,
+      "state": "ok",
+      "colour": "green",
+      "value": {
+        "used_percent": 41,
+        "free_bytes": 1024
+      },
+      "measured_at": "2026-12-31T10:00:00.000Z",
+      "stale_at": "2026-12-31T10:01:00.000Z",
+      "changed_at": "2026-12-31T08:00:00.000Z"
+    }
+  ],
+  "truncated": false
+}

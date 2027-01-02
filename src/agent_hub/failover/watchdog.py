@@ -112,11 +112,14 @@ every hub process) ends a session that stays longer:
   a session it names `working` works and is never ended here; one it names in another state than the hub reads has
   moved on (`moved_on`), and its limit runs out `HELD_SECONDS` later at the earliest, so a device whose outbox never
   empties again still loses the start in the end; one it names in the very state the hub reads really is in it and is
-  judged as above. A waiting session the device names waiting again may have taken its prompt and ended the turn
-  meanwhile: the hub keeps when a heartbeat last named it `working` (`device_presence.worked_at`), and a time after the
-  prompt came and after its last known turn ended, by the device's clock (`ENDED_SQL`), holds its limit back as long
-  (`Judged.prompt_behind`). A turn between two heartbeats, under 15 s, stays
-  unseen there and only the delay above covers it. `stopping` is judged as before. What a frame named of a session
+  judged as above. A subagent the hub reads in its start chain and the device names `idle` or `suspended` is past its
+  start - its first turn ended or waits for the model -, and the reports of that still wait in the outbox: it is never
+  ended here, as the hub watches no resting subagent (`rests`, seventh addendum of 2027-01-02). A
+  waiting session the device names waiting again may have taken its prompt
+  and ended the turn meanwhile: the hub keeps when a heartbeat last named it `working` (`device_presence.worked_at`),
+  and a time after the prompt came and after its last known turn ended, by the device's clock (`ENDED_SQL`), holds its
+  limit back as long (`Judged.prompt_behind`). A turn between two heartbeats, under 15 s, stays unseen there
+  and only the delay above covers it. `stopping` is judged as before. What a frame named of a session
   holds until a later frame names it again or a complete heartbeat left it out, because a heartbeat may be split into
   several frames and break off with its connection: only the next one with a load measurement over the same connection
   proves it complete (`agent_hub.stream.presence.WHOLE`), and one of a device that could not read its sessions never
@@ -157,7 +160,7 @@ from agent_hub.device.features import START_CONFIRMED, announced
 from agent_hub.monitor import store as monitors
 from agent_hub.scheduler import load, reschedule, sessionvms
 from agent_hub.sessions import child_retry, prompts, recovery, retry
-from agent_hub.sessions.derive import FAILED, INTERRUPTED_SQL, STOPPED, STOPPING
+from agent_hub.sessions.derive import FAILED, INTERRUPTED_SQL, STARTUP, STOPPED, STOPPING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow
 from agent_hub.sessions.transitions import SessionRow, record
@@ -308,15 +311,35 @@ def proved_at(state: str, since: datetime, newest: datetime | None, now: datetim
     return min(newest, max(now, since))
 
 
-LAG_SQL = (
-    "SELECT t.received_at - t.at FROM hub.session s CROSS JOIN LATERAL (SELECT r.at, r.received_at"
-    " FROM hub.session_transition r WHERE r.session_id = s.id AND r.reported_by = s.device_id"
-    " ORDER BY r.seq DESC LIMIT 1) t WHERE s.device_id = %s AND s.state NOT IN ('stopped', 'failed')"
-    " AND t.received_at > %s ORDER BY t.received_at DESC LIMIT 1"
-)
+def _lag_sql(device: str) -> str:
+    """The statement of `LAG_SQL` for a device, named by an SQL expression. `COALESCE` changes no result, only
+    what the planner expects. For a plain `r.reported_by = s.device_id` it takes the two columns as independent, expects
+    one step of the device among hundreds and may read and sort the whole history of every session. With `COALESCE` it
+    expects many, so a backward read of the primary key that ends at the first match costs less. That is its choice and
+    no guarantee, and newer steps the device did not report are read on the way to the first match."""
+    return (
+        "SELECT t.received_at - t.at FROM hub.session s CROSS JOIN LATERAL (SELECT r.at, r.received_at"
+        " FROM hub.session_transition r WHERE r.session_id = s.id AND COALESCE(r.reported_by = s.device_id, false)"
+        " AND NOT r.ahead ORDER BY r.seq DESC LIMIT 1) t"
+        f" WHERE s.device_id = {device} AND s.state NOT IN ('stopped', 'failed')"
+        " AND t.received_at > %s ORDER BY t.received_at DESC LIMIT 1"
+    )
+
+
+LAG_SQL = _lag_sql("%s")
 """How late the newest transition the device reported for one of its open sessions reached the hub, when it came after
 a moment: its hub time less its device time. The open sessions of the device by the index `session_device_open`, the
-newest report of each by the primary key of its transitions."""
+newest report of each by the primary key of its transitions. The steps of a start that came ahead of the device's outbox
+(`agent_hub.outbox.ahead`) are on time whatever waits there, so they say nothing of it and are left out."""
+CONNECTED_LAGS_SQL = (
+    f"SELECT p.device_id, ({_lag_sql('p.device_id')}) FROM hub.device_presence p"
+    " WHERE p.disconnected_at IS NULL AND p.last_heartbeat_at > %s ORDER BY p.device_id"
+)
+"""`LAG_SQL` for every device with a heartbeat after a moment whose connection has not ended, in one statement."""
+NO_JIT = "SELECT pg_catalog.set_config('jit', 'off', true)"
+"""JIT off for the rest of the transaction of `report_lags`, as `agent_hub.automerge.hubdecide.NO_JIT` for its
+statements: with hundreds of devices the planner counts `CONNECTED_LAGS_SQL` as expensive, and the first call of a
+connection then took up to 140 ms, the later ones 64 to 79 ms."""
 
 
 ON_TIME_SECONDS = 10
@@ -351,8 +374,23 @@ def report_lag(connection: Connection, device_id: UUID, now: datetime) -> timede
     newest transition it reported, `LAG_CAP_SECONDS` at most; none without a report of an open session within
     `LAG_FRESH_SECONDS`, and none for a device whose clock runs ahead."""
     found = connection.execute(LAG_SQL, (device_id, now - timedelta(seconds=LAG_FRESH_SECONDS))).fetchone()
-    lag = timedelta(0) if found is None else cast(timedelta, found[0])
-    return min(lag, timedelta(seconds=LAG_CAP_SECONDS)) if lag > timedelta(seconds=ON_TIME_SECONDS) else timedelta(0)
+    return _bounded(None if found is None else cast(timedelta, found[0]))
+
+
+def report_lags(connection: Connection, now: datetime, online_after: datetime) -> dict[str, timedelta]:
+    """`report_lag` of every device with a heartbeat after `online_after` whose connection has not ended, read with one
+    statement however many devices are connected."""
+    fresh = now - timedelta(seconds=LAG_FRESH_SECONDS)
+    connection.execute(NO_JIT)
+    rows = connection.execute(CONNECTED_LAGS_SQL, (fresh, online_after)).fetchall()
+    return {str(device): _bounded(cast("timedelta | None", lag)) for device, lag in rows}
+
+
+def _bounded(lag: timedelta | None) -> timedelta:
+    """The delay a device's newest report shows, within the bounds of `report_lag`; None: it reported nothing."""
+    if lag is None or lag <= timedelta(seconds=ON_TIME_SECONDS):
+        return timedelta(0)
+    return min(lag, timedelta(seconds=LAG_CAP_SECONDS))
 
 
 def judged_since(state: str, since: datetime, worked: datetime, lag: timedelta) -> datetime:
@@ -471,13 +509,21 @@ def moved_on(state: str, named: str | None) -> bool:
     return named != state
 
 
+def rests(state: str, depth: int, named: str | None) -> bool:
+    """The device names a subagent waiting (`named`) which the hub still reads in its start chain (`state`): it is past
+    its start - its first turn ended or waits for the model -, and the reports of that are late. The hub watches no
+    resting subagent, so this one is left alone too."""
+    return depth > 0 and state in STARTUP and named in WAITING
+
+
 @dataclass(frozen=True)
 class Judged:
     """How the watchdog judges a session it reads in a state (module docstring): the moment the age of the state counts
-    from, how far the hub's knowledge of a waiting session's prompts runs behind, whether the device shows the
-    session at work, which ends the judgment (`Heard.works`), when it last named a waiting session so, how much later
-    the limit of a session that moved on or that no frame names runs out (`held`, `Heard.late`), the state the heartbeat
-    named (`named`), and when the last turn of a waiting session ended by its device's clock (`ended`, `ENDED_SQL`)."""
+    from, how far the hub's knowledge of a waiting session's prompts runs behind, whether the device shows the session
+    at work (`Heard.works`) or a subagent at rest (`rests`), which ends the judgment, when it last named a waiting
+    session at work, how much later the limit of a session that moved on or that no frame names runs out (`held`,
+    `Heard.late`), the state the heartbeat named (`named`), and when the last turn of a waiting session ended by its
+    device's clock (`ended`, `ENDED_SQL`)."""
 
     since: datetime
     behind: timedelta = timedelta(0)
@@ -513,6 +559,7 @@ def judged(
     state: str,
     since: datetime,
     *,
+    depth: int = 0,
     now: datetime,
     lags: dict[UUID, timedelta] | None = None,
 ) -> Judged:
@@ -521,7 +568,7 @@ def judged(
     if state == STOPPING or (state not in MAX_SECONDS and state not in WAITING):
         return Judged(since)
     said = heard(connection, device_id, session_id, now)
-    if said.works:
+    if said.works or rests(state, depth, said.named):
         return Judged(since, works=True, named=said.named)
     lags = {} if lags is None else lags
     if device_id not in lags:
@@ -549,7 +596,7 @@ def _evidence(
     if row is None or row[0] is None:
         return None
     device, state, since = cast(UUID, row[0]), cast(str, row[1]), cast(datetime, row[2])
-    return (device, state, since), judged(connection, session_id, device, state, since, now=now)
+    return (device, state, since), judged(connection, session_id, device, state, since, depth=row[3], now=now)
 
 
 def _locked(connection: Connection, task_id: UUID, session_id: UUID, now: datetime) -> tuple[TaskRow, Watched] | None:
@@ -851,7 +898,7 @@ def run(context: Any) -> int:
             # before any lock: a session its device names at work or that requested an operation works, and a device
             # whose reports run behind is judged only as far as they reach
             with transaction(context.pool) as connection:
-                judgment = judged(connection, session_id, device_id, state, since, now=now, lags=lags)
+                judgment = judged(connection, session_id, device_id, state, since, depth=depth, now=now, lags=lags)
             waited = waits.get(session_id)
             if judgment.works:
                 due = False

@@ -74,8 +74,9 @@ KOR-75 (ADR-098 section 3): `task create --mode NAME` (repeatable) chooses worki
 `modes.view`).
 
 The web's tab "Details" (06-web.md section 5.2b): `task show` names the state of the task's agent as the hub derives
-it (`agent_state` of the `attention` record of `GET /v1/tasks/{task}`: `working`, `result`, `question`, `merge`,
-`pull`, `assigned`, `starting`, `failed`, `paused`, `unknown`, `closed`, `none`; null without a record), the record's
+it (`agent_state` of the `attention` record of `GET /v1/tasks/{task}`: `working`, `waits`, `unknown`, `result`,
+`question`, `merge`, `pull`, `assigned`, `starting`, `failed`, `paused`, `closed`, `none`; null without a record), since
+when the task is in its state (`state_at`), every part of it that waits or is unknown (`waits`, ADR-4759), the record's
 next step (`next_action`), the step of a task waiting for a place to run (`waiting_action` of the row) and its
 `last_change` (the hub's `last_change_at`: the later of the last activity and the last state change; contracts/changes/
 TASK-SESSION-FACTS.md). The runtime (`runtime_s`, `agent_platform.sessions.runtime_seconds`) is the hub's as well.
@@ -118,11 +119,21 @@ from dataclasses import dataclass
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import attachments, autofix, customfields, ordertodos, removed, stalled, tickets, urgencyhold
+from agent_platform import (
+    attachments,
+    autofix,
+    customfields,
+    ordertodos,
+    refusals,
+    removed,
+    stalled,
+    tickets,
+    urgencyhold,
+)
 from agent_platform.account import Account, KeyRing
 from agent_platform.agentnames import agent_fields, read_names, task_names
 from agent_platform.deviceretire import retired_devices
-from agent_platform.diagnose import WAITING, chosen_access, task_next
+from agent_platform.diagnose import WAITING, chosen_access, hub_next, task_next, unfinished_beside, waits_of
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, seal
 from agent_platform.handling import Shown
@@ -131,7 +142,7 @@ from agent_platform.hub import segment
 from agent_platform.modelaccess import model_choice, model_of, model_refusal
 from agent_platform.modes import mode_names, refusal
 from agent_platform.modes import view as mode_view
-from agent_platform.orgs import VM_ID, device_assign, find_org
+from agent_platform.orgs import VM_ID, assign_candidate, device_candidate, find_org
 from agent_platform.reader import newest_events, scope_events, scope_pages, scope_seq
 from agent_platform.sessions import binding_of, runtime_seconds, search_text
 from agent_platform.taskkeys import Keys
@@ -169,8 +180,24 @@ MODEL_STOPS = (
 `agent_hub.sessions.derive.MODEL_STOP_REASONS`, a test holds the two together)."""
 MODEL_ACCESS_STOP = "model_access_unavailable"
 """`state_reason` of a `failed` task whose session got no model access at its start (`provider_stop`)."""
+GITHUB_WAIT = "github_wait"
+"""The attention reason of a task whose operation waits for the GitHub quota and is checked again by itself."""
 MODEL_RETRY = "model_retry"
 """The attention reason of a task whose refused turn the platform continues by itself at the record's `wait_until`."""
+MODEL_REFUSED = "model_refused"
+"""The attention reason of a task of whose refused turn no continuation is known (`diagnose`)."""
+QUOTA_WAIT = "quota_wait"
+"""The attention reason of a task whose session waits for model quota until the record's `wait_until`
+(`provider_stop`)."""
+QUOTA_CHOICE = "quota_choice"
+"""The same wait while the task's owner may choose another access before its end; it ends by itself all the same."""
+PULLS_UNHEARD = "pulls_unheard"
+"""The attention reason of a task whose computer takes no notice of the hub: nobody knows whether its agent goes on."""
+CREDIT_STOP = "model_billing_error"
+"""The one of `MODEL_STOPS` no wait for quota ends: a person adds credit."""
+ACCESS_MISSING = "model_access_missing"
+"""The attention reason of an `idle` task of which a subagent waits for a model access that does not exist
+(`provider_stop`, `diagnose`)."""
 ANSWER_GRACE_S = 300
 """`task wait`: how long a task that waits after a turn is waited for its main session's output of that turn, which can
 reach the hub after the session's state (`turn_ended`)."""
@@ -272,7 +299,9 @@ def ensure_device(account: Account, org: str, wg: str) -> str | None:
     """Rule E-05 (ADR-079 section 4): an admin's task in a workgroup without an assigned device first assigns the first
     certified platform candidate, as the web client does before sending (`ensureDevice`); the device, or None when one
     is assigned already, the user is no admin or none can be assigned (the task then waits and the admins are asked).
-    A device the hub marks retired (ADR-1006) counts as none: it never takes a session again."""
+    A device the hub marks retired (ADR-1006) counts as none: it never takes a session again. Why none can be assigned
+    stands in `not_read` of the answer: no write was refused, and the task waits for a device by design. A refused
+    assignment is a refused write and raises."""
     state = account.org_log(org).state
     if not state.is_admin(account.user_id):
         return None
@@ -280,14 +309,15 @@ def ensure_device(account: Account, org: str, wg: str) -> str | None:
     if assigned and assigned - retired_devices(account, org):
         return None
     try:
-        return str(device_assign(account, wg)["device_id"])
+        found = device_candidate(account, wg)
     except PlatformError as error:
         # nothing to assign: no candidate, no platform access, or no platform log yet (the hub has none: `not_found`)
-        if error.code == "no_device" or error.fields.get("reason") == "platform_access_denied":
-            return None
-        if error.fields.get("hub_error") == "not_found":
-            return None
-        raise
+        denied = error.code == "no_device" or error.fields.get("reason") == "platform_access_denied"
+        if not denied and error.fields.get("hub_error") != "not_found":
+            raise
+        refusals.not_read("assigned_device", error, wg_id=wg)
+        return None
+    return str(assign_candidate(account, wg, *found)["device_id"])
 
 
 def task_create(
@@ -308,6 +338,7 @@ def task_create(
     handling: str | None = None,
     optional_mode: str | None = None,
     todos: list[str] | None = None,
+    release_review: dict[str, object] | None = None,
 ) -> dict[str, Any]:
     """A new task with its first prompt in workgroup `wg` (with the files in memory `blobs` attached to that prompt -
     `attached`, ADR-908: the files the user sent the hosted orchestrator; sealed first, uploaded and committed before
@@ -331,7 +362,8 @@ def task_create(
     committed once before it - is sent once more without that mode, and the answer names the modes sent. `todos` (the
     texts `ordertodos.chosen` checked, with the hub's switch `task_todos`) are sealed once as the task's first to-dos
     and sent as `todos` with the task, so every send of the body names the same events (`agent_platform.ordertodos`);
-    the answer names each to-do with its text's event."""
+    the answer names each to-do with its text's event. `release_review` makes the task a review of a release: the
+    values the hub answered for it, sent as they are (`agent_platform.release_reviews`)."""
     org = find_org(account, _id(wg))
     prompt = None if text is None else checked_prompt(text)
     if prompt is not None:
@@ -365,6 +397,7 @@ def task_create(
         body["placement"] = placement
     if analysis is not None:
         body["analysis"] = analysis
+    body.update({} if release_review is None else {"release_review": release_review})
     try:
         answer = _posted(account, body, chosen, optional_mode)
     except PlatformError as error:
@@ -450,6 +483,9 @@ def main_session(answer: dict[str, Any]) -> dict[str, Any] | None:
     keys = ("session_id", "state", "running", "device_id", "vm_id")
     found = {key: session.get(key) for key in keys}
     shown = {**found, "model_id": model_of(session.get("model_id")), "binding": binding_of(session)}
+    # ADR-4759: what the session does, as the hub stored it (an older hub sends none)
+    if isinstance(session.get("meaning"), dict):
+        shown["meaning"] = session["meaning"]
     # ADR-1027 section 6: the missing part of the task's combination, as the hub names it (only while it is missing)
     detail = session.get("combination_detail")
     if isinstance(detail, str):
@@ -513,22 +549,77 @@ def record_field(row: dict[str, Any], record: object, name: str) -> str | None:
     return None
 
 
+def standstill(row: dict[str, Any], record: object) -> dict[str, str | None]:
+    """Since when the task is in the state its record names, since when nothing of it has worked, when it goes on by
+    itself and what the hub does next (ADR-4783), as the hub stores them; the tool computes none of them."""
+    return {
+        "agent_since": record_field(row, record, "since"),
+        "stands_since": record_field(row, record, "stands_since"),
+        "wait_until": record_field(row, record, "wait_until"),
+        "hub_next": record_field(row, record, "hub_next"),
+    }
+
+
+def _stop_unknown(answer: dict[str, Any], reason: object, *, continues: bool) -> bool:
+    """Whether nobody knows if the turn refused for `reason` goes on (KONZEPT E-106 point 4): the computer it depends on
+    is silent (`hub_next` `unknown`, `PULLS_UNHEARD` from a hub before that field). Two stops are known to stand all the
+    same: one for want of credit that nothing else continues, and a wait for an access that does not exist."""
+    named = record_field(answer["task"], answer.get("attention"), "reason")
+    if named == ACCESS_MISSING or (reason == CREDIT_STOP and not continues):
+        return False
+    return hub_next(answer) == "unknown" or named == PULLS_UNHEARD
+
+
+def _subagent_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
+    """The stop of an open task whose own row names none although its record says that a turn was refused, which is a
+    subagent's: `reason` the class of `_stop_class` (null when no session or not one alone names it), `at` the record's
+    `since`, else the task's `state_at`, the times as in `provider_stop`. None without such a record."""
+    row, record = answer["task"], answer.get("attention")
+    named = record_field(row, record, "reason")
+    if row.get("state") in ("closed", "failed") or named not in (MODEL_RETRY, MODEL_REFUSED):
+        return None
+    until = record_field(row, record, "wait_until") if named == MODEL_RETRY else None
+    due = answer.get("retry_at")
+    retry = until if until is not None else due if isinstance(due, str) else None
+    refusal = _stop_class(answer, continued=named == MODEL_RETRY)
+    unknown = _stop_unknown(answer, refusal, continues=retry is not None)
+    return {
+        "reason": refusal,
+        "at": record_field(row, record, "since") or row.get("state_at"),
+        "retry_at": None if unknown else retry,
+        "continues": None if unknown else retry is not None,
+    }
+
+
 def provider_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
     """The stop of a task whose model provider refused the request (ADR-4581), None for every other task: `reason` (one
-    of `MODEL_STOPS` on an `idle` task, `MODEL_ACCESS_STOP` on a `failed` one), `at` (the time of the stop, the task's
-    `state_at`), `retry_at` (when the platform continues the turn by itself: the `wait_until` of the attention record
-    `model_retry`, and else the task's `retry_at`, which the hub serves whichever record wins; null when nothing
-    continues it) and `continues` (whether something of the task still goes on by itself, the continuation or a wait
-    of the category `working`).
+    of `MODEL_STOPS` on an `idle` task or one that is `pending` for its continuation alone, `MODEL_ACCESS_STOP` on a
+    `failed` one; null when the row of the task names none and no class is clear, `_stop_class`), `at` (the time of the
+    stop, the task's `state_at`; of a subagent's the record's `since` first, `_subagent_stop`), `retry_at` (when the
+    platform continues the turn by itself: the `wait_until` of the attention record `model_retry`, and else the task's
+    `retry_at`, which the hub serves whichever record wins; null when nothing continues it) and `continues`
+    (whether something of the task still goes on by itself, the continuation or a wait of the category `pending`). A
+    task that waits for nothing but the continuation is `pending` with the reason `model_retry` (ADR-4759), from an
+    older hub `idle` with the class of its stop; one of which another part waits is `pending` for that part and names
+    no stop.
 
-    A record that outranks `working/model_retry` in the hub's rules (a quota wait of an operation in `blocked`, an
-    operation that waits for a person) carries no time of the continuation, so the record alone said `continues` false
-    while the runner still continued the turn: the answer's `retry_at` is that time, apart from the record."""
+    A record that outranks `blocked/model_retry` in the hub's rules (a quota wait of an operation in `blocked`, an
+    operation that waits for a person) carries no time of the continuation: the answer's `retry_at` is that time,
+    apart from the record. Without one, as from a hub before that field, a quota wait with a known end goes on then: the
+    session got an access that waits for quota, and the turn goes on with it (never after `CREDIT_STOP`), also while its
+    owner may choose another access before that (`QUOTA_CHOICE`).
+
+    `continues` is None, without a time, while nobody knows whether the turn goes on (`_stop_unknown`): that is neither
+    a continuation nor a standstill, so `task wait` goes on and `diagnose` names the silent computer.
+
+    `task show`, `task wait` and `diagnose` all take their answer from here, so none of them decides it again."""
     row = answer["task"]
     state, reason = row.get("state"), row.get("state_reason")
     refused = state == "idle" and reason in MODEL_STOPS
+    if state == "pending" and reason == MODEL_RETRY:
+        refused, reason = True, _stop_class(answer, continued=True)
     if not refused and not (state == "failed" and reason == MODEL_ACCESS_STOP):
-        return None
+        return _subagent_stop(answer)
     record = answer.get("attention")
     retry, continues = None, False
     if refused:
@@ -536,15 +627,43 @@ def provider_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
         retry = due if isinstance(due, str) else None
         continues = retry is not None
     if refused and isinstance(record, dict) and record.get("task_id") == row.get("task_id"):
-        # the hub's record of a stopped task is in the category `working` while something goes on by itself: the
-        # continuation of the turn (`model_retry`, with its time) or another wait of that category
-        if record_field(row, record, "reason") == MODEL_RETRY:
+        # the record of a stopped task names a wait while something goes on by itself: the continuation of the turn
+        # (`model_retry`, with its time) or, from a hub before ADR-4759, which left such a task `idle`, a wait that
+        # comes before it, such as a GitHub quota wait of an operation, in the category `working`
+        waits = record_field(row, record, "reason")
+        if waits == MODEL_RETRY:
             until = record.get("wait_until")
             retry = until if isinstance(until, str) else retry
             continues = retry is not None
-        elif record.get("category") == "working":
+        elif record.get("category") in ("pending", "working"):
             continues = True
+        elif waits in (QUOTA_WAIT, QUOTA_CHOICE) and not continues and reason != CREDIT_STOP:
+            retry = record_field(row, record, "wait_until")
+            continues = retry is not None
+        elif waits == ACCESS_MISSING:  # no try is made before an access exists, whatever time was named before
+            retry, continues = None, False
+    if refused and _stop_unknown(answer, reason, continues=continues):
+        return {"reason": reason, "at": row.get("state_at"), "retry_at": None, "continues": None}
     return {"reason": reason, "at": row.get("state_at"), "retry_at": retry, "continues": continues}
+
+
+def _stop_class(answer: dict[str, Any], *, continued: bool) -> str | None:
+    """The class of a stop the row of the task does not name, null when it is not clear. A session's class is the one
+    its row carries, and the main session's also `main_stop`. Behind a continuation (`continued`) it is the class of the
+    sessions the task's waits name for `MODEL_RETRY`, never that of a sibling; without such a wait, as from an older
+    hub, of every session whose stop the platform continues, so never `CREDIT_STOP`. Sessions of different classes
+    leave it open which one the one time of the task belongs to."""
+    row, rows = answer["task"], [item.get("session") for item in _objects(answer.get("sessions"))]
+    named = [(session.get("session_id"), session.get("state_reason")) for session in rows if isinstance(session, dict)]
+    named.append((row.get("main_session_id"), answer.get("main_stop")))
+    stops = [(session, reason) for session, reason in named if reason in MODEL_STOPS]
+    waits = _objects(row.get("waits")) if continued else []
+    waiting = {wait.get("session_id") for wait in waits if wait.get("cause") == MODEL_RETRY}
+    if waiting:
+        classes = {dict(stops).get(session) for session in waiting}
+    else:
+        classes = {reason for _session, reason in stops if not (continued and reason == CREDIT_STOP)}
+    return classes.pop() if len(classes) == 1 else None
 
 
 def main_refused(answer: dict[str, Any]) -> bool:
@@ -599,13 +718,14 @@ MODE_REFUSED = "mode_needs_instruction"
 def _posted(account: Account, body: dict[str, object], chosen: dict[str, object], optional: str | None) -> Any:
     """`POST /v1/tasks` with `body`; on the hub's `mode_needs_instruction` once more without `optional`, a mode only
     a default named (`task_create`): the same request, nothing sealed or uploaded again. `chosen` follows the modes
-    sent, for the answer."""
+    sent, for the answer; the mode left out is named in `refused`, the task then exists without it."""
     try:
         return account.call("POST", "/v1/tasks", body)
     except PlatformError as error:
         named = cast(list[str], chosen.get("modes") or [])
         if optional is None or optional not in named or error.fields.get("hub_error") != MODE_REFUSED:
             raise
+        refusals.refuse("mode", error, mode=optional)
     rest = [name for name in named if name != optional]
     for holder in (body, chosen):
         if rest:
@@ -891,6 +1011,9 @@ GLANCE_KEYS = (
 )
 """The fields of the hub's glance `task show` passes on (contracts/changes/TASK-GLANCE.md); the task row, its attention
 record and usage are in `task show` already."""
+GLANCE_WAIT = ("state_word", "wait")
+"""What a hub of ADR-4759 names beside `state`: the word that tells a wait (`pending`) and an unknown task (`unknown`)
+from a wait for a person, with the cause and the beginning; an older hub sends neither."""
 
 
 def glance_of(account: Account, task: str) -> dict[str, Any] | None:
@@ -910,7 +1033,7 @@ def glance_of(account: Account, task: str) -> dict[str, Any] | None:
         raise PlatformError("hub_refused", reason="response_invalid")
     if not isinstance(found["pulls"], list):
         raise PlatformError("hub_refused", reason="response_invalid")
-    return {key: found[key] for key in GLANCE_KEYS}
+    return {key: found[key] for key in GLANCE_KEYS} | {key: found[key] for key in GLANCE_WAIT if key in found}
 
 
 def task_show(account: Account, task: str, limit: int | None = None, before: int | None = None) -> dict[str, Any]:
@@ -962,9 +1085,13 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
         **urgencyhold.task_hold(answer),
         "agent_state": record_field(row, answer.get("attention"), "agent_state"),
         "agent_reason": record_field(row, answer.get("attention"), "reason"),
+        **({"pulls_unfinished": True} if unfinished_beside(answer) else {}),
         "next_action": record_field(row, answer.get("attention"), "next_action"),
+        **standstill(row, answer.get("attention")),
         "stop": provider_stop(answer),
         "last_change": _time(row.get("last_change_at")),
+        "state_at": _time(row.get("state_at")),
+        "waits": waits_of(row),
         "waiting": waiting_reason(row),
         "waiting_action": row.get("waiting_action"),
         "pr_links": row.get("pr_links"),
@@ -1277,13 +1404,14 @@ def asks_person(answer: dict[str, Any]) -> bool:
     return row.get("state") in SETTLED and record_field(row, answer.get("attention"), "next_action") in ASKED_ACTIONS
 
 
-WAKES = frozenset({"wake_pending", "wake_unknown"})
-"""The reasons of the hub's attention record while it wakes the task's agent for the end of a step (ADR-4685)."""
+WAKES = frozenset({"wake_pending", "wake_unknown", "repair_place"})
+"""The reasons of the hub's attention record while it wakes the task's agent for the end of a step (ADR-4685), and while
+the task waits for a free place to be started for the repair of an ignored row (ADR-5456)."""
 
 
 def being_woken(answer: dict[str, Any]) -> bool:
     """Whether the hub is waking the agent of the task of `answer` (its `GET /v1/tasks/{task}`) for the end of a step it
-    waited for (`WAKES`)."""
+    waited for, or is to start its first one (`WAKES`)."""
     return record_field(answer["task"], answer.get("attention"), "reason") in WAKES
 
 
@@ -1322,17 +1450,20 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
     While its session works on in a turn the platform started, the question stays open but the task works: the wait
     goes on as for every task and names the two fields when it ends.
 
-    The task's state is the hub's one derivation (ADR-4581): a task whose main session ended its turn still works while
-    a subagent works or starts or an operation of it runs, so the wait goes on for it. `stop` names a turn the model
+    The task's state is the hub's one derivation (ADR-4759): a task whose main session ended its turn still works while
+    a subagent works or a machine is busy with an operation of it, and it is `pending` or `unknown` while something of
+    it waits or its device is silent. None of these is settled, so the wait goes on; `waits` names what the task waits
+    for, each with its beginning, also when the time ran out. `stop` names a turn the model
     provider refused (`provider_stop`): while the platform continues it by itself (`continues`) the task has not
-    settled and the wait goes on, `timed_out` true when the time runs out first; a stop nothing continues settles the
+    settled and the wait goes on, `timed_out` true when the time runs out first, and so it does while nobody knows
+    whether the turn goes on (`continues` null); a stop nothing continues settles the
     wait at once when the main session's own turn was refused, without waiting for a final message that never comes;
     after a stop of a subagent the final message of the main turn is waited for as for every turn.
 
     A task whose agent the hub is waking for the end of a step (`being_woken`, ADR-4685) has not settled either: its
     session rests, but its next turn follows by itself. The wait goes on until that turn ended or the hub gave the wake
     up (`agent_reason` `wake_undelivered`); when the time runs out first, `timed_out` is true and `agent_reason` names
-    the wait.
+    the wait. So does one that waits for a free place to be started (`agent_reason` `repair_place`, ADR-5456).
     """
     if not 0 <= timeout <= WAIT_MAX_S:
         raise PlatformError("invalid_argument")
@@ -1362,8 +1493,9 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
         # a prompt still in the queue holds the wait also for a task that asks a person: its answer is yet to come
         stop = provider_stop(found)
         # a turn the model provider refused that the platform continues by itself has not settled (ADR-4581), nor has a
-        # task whose agent is being woken for the end of a step (ADR-4685): the next turn follows by itself
-        goes_on = (stop is not None and stop["continues"]) or being_woken(found)
+        # task whose agent is being woken for the end of a step (ADR-4685): the next turn follows by itself; nor has one
+        # of which nobody knows whether it goes on (`continues` None)
+        goes_on = (stop is not None and stop["continues"] is not False) or being_woken(found)
         settled = row.get("state") in SETTLED and not pending and not goes_on
         # the turn has ended, but its final message of the main session has not reached the hub yet; each new hold
         # starts the grace anew - never for a task that waits for a person's answer, and never for a turn of the main
@@ -1391,7 +1523,10 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
         "next_after": after,
         "agent_state": record_field(row, found.get("attention"), "agent_state"),
         "agent_reason": record_field(row, found.get("attention"), "reason"),
+        **({"pulls_unfinished": True} if unfinished_beside(found) else {}),
         "next_action": record_field(row, found.get("attention"), "next_action"),
+        **standstill(row, found.get("attention")),
+        "waits": waits_of(row),
         "stop": stop,
     }
 

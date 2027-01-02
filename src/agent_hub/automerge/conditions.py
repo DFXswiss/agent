@@ -62,8 +62,8 @@ the condition's reason.
 - `pr_text`: the title and text keep CONTRIBUTING.md "Pull request text" (`wording` exactly `True`; the device folds a
   broken text into `criteria` as well, so a device that does not report `wording` still never passes).
 - `rules_mixed` (ADR-4767, `agent_hub.automerge.rules.paths.rules_files`): the head changes rules documents of its
-  repository together with other files; a list of files the hub did not read whole counts as such a one. Nothing lifts
-  it: no owner, order, switch, setting or class.
+  repository together with other files; a list of files the hub did not read whole holds as such a one does, shown as
+  `files_unread`. Nothing lifts it: no owner, order, switch, setting or class.
 - `rules_release` (ADR-4767, `agent_hub.automerge.rulesrelease`): the head changes rules documents alone and no admin of
   the repository released exactly this pull request at exactly this head. Nothing else counts as that release. With it
   the head also meets `not_admin` and `not_eligible` (`released`, `rulesrelease.LIFTED`), as under a merge order, and
@@ -98,10 +98,15 @@ Every decision - Ready, the start of the light checks, what the task is told, th
 
 With the switch `hub_self_merge` (`agent_hub.automerge.selfmerge`) no head needs a class (`Conditions.self_merge`): the
 hub merges every finished pull request of an admin into an allowed base once every condition after `not_eligible` holds,
-as under a merge order; the class stays recorded information. Where the organization's setting of the repository and
-base names Review 1 (`agent_hub.automerge.mergerules`) Review 2 then follows the merge (`Conditions.review2_after`):
-Review 1 and the checks decide as long as no Review 2 of the head reported a defect, and a draft leaves draft only once
-its checks passed (`ready_wanted`), since nothing but them is left to wait for.
+as under a merge order; the class stays recorded information. Where an admin's release of the pull request or of its
+task, or the organization's setting of the repository and base, names Review 1 (`agent_hub.automerge.mergerules`)
+Review 2 then follows the merge (`Conditions.review2_after`): Review 1 and the checks decide as long as no Review 2 of
+the head reported a defect, and a draft leaves draft only once its checks passed (`ready_wanted`), since nothing but
+them is left to wait for.
+
+**What a head with unknown files shows** (`FILES_UNREAD`, ADR-4767): while the hub does not know every changed file of
+the head, `protected_path` and `rules_mixed` both hold it, since either could be true, and neither is known to be. The
+reason stored and shown is then `files_unread`, the true one; what holds the head stays exactly the same.
 
 `dispatch_wanted` is the hub's decision to have the light checks of ADR-902 started for a head that has none: the
 first missing condition is `guard`, `review2` or `checks` (`DISPATCH_AFTER`), Review 1 of the head is clean, no check
@@ -118,7 +123,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
-from agent_hub.automerge.rules.paths import RULES_NONE, RULES_ONLY
+from agent_hub.automerge.rules.paths import RULES_MIXED, RULES_NONE, RULES_ONLY
 
 REASONS = (
     "workgroup_off",
@@ -160,6 +165,11 @@ REASONS = (
 """The conditions in the order they are checked (contracts/changes/ADR-695.md, "Reasons"). Without facts of the head
 the reason is one of `agent_hub.automerge.reads.READ_REASONS`, which name why (ADR-1316 P5); `unread`, the silent
 reason before them, is never decided any more and stays only on rows a previous hub wrote."""
+FILES_UNREAD = "files_unread"
+"""The hub does not know every changed file of the head: its list at GitHub did not read or may be cut, or the kept
+facts name no `rules_files` yet. It is no condition of its own but the name of `BY_FILES` while it is so (`_named`)."""
+BY_FILES = ("protected_path", "rules_mixed")
+"""The conditions on the changed files that hold a head whose files are not known (module docstring)."""
 HEAVY_ROWS = "heavy_rows"
 """The rows of the heavy runs hold the hub's Ready of a draft: one is open or red (`Facts.rows_open` without
 `Facts.rows_unread`)."""
@@ -194,6 +204,7 @@ DRAFT_NAMED = frozenset(
         "changes_requested",
         "pr_text",
         "protected_path",
+        FILES_UNREAD,
         "merge_method",
         *DRAFT_HOLDS,
     }
@@ -320,7 +331,8 @@ class Facts:
     knows of an open or red run: shown only, as `READY_UNREAD` in place of `HEAVY_ROWS` (`draft_reason`)."""
     rules_files: str | None = None
     """What the changed files are of the repository's rules documents (`rules.paths.rules_files`): `none`, `only` or
-    `mixed`; None while the hub has not read them whole, which holds the merge as `mixed` does."""
+    `mixed`; None while the hub has not read them whole, which holds the merge as `mixed` does and is shown as
+    `FILES_UNREAD`."""
     rules_released: bool = False
     """An admin of the repository released exactly this pull request at exactly this head (`rulesrelease.CORE`),
     read by the deciding statement; false wherever nobody read it. With `rules_files` `only` it lifts `rules_release`,
@@ -328,9 +340,39 @@ class Facts:
     light_open: bool = False
     """A check beside the rows of the heavy runs is red, runs or is missing (`hubfacts.light_open`): shown only, as the
     reason `checks` of a draft (`draft_reason`), and asked by no decision."""
+    checks_running: bool = False
+    """A check of the head has no result yet (`rules.checks.RUNNING`): asked only by whether the task is told of a
+    reason (`store._told`), by no condition; false in the facts of a build that does not name it."""
+    workflow_red: bool | None = None
+    """A required workflow or a check run really ended without success (`rules.checks.WORKFLOW_RED`), also without a
+    check `red_checks` counts: asked only by whether the task is told of a reason (`store._told`), by no condition; None
+    in the facts of a build that does not name it, which counts as red there."""
+    checks_unread: bool = False
+    """Checks or workflow runs did not read, and nothing that did is a failure (`rules.checks.UNREAD`): asked only by
+    what the task is told (`store._told`, `store._blind`), by no condition; false in the facts of a build that does not
+    name it."""
+    guard_refused: bool = False
+    """Beside `checks_unread`, the gate's verdict is red for a reason of its own (`rules.checks.REFUSED`): asked only by
+    what the task is told (`store._blind`), by no condition; false where nobody knows why the verdict is red."""
     conflict: bool = False
     """The reader's row shows a conflict with the base (`reads.Read.conflict`): shown only, as the reason `CONFLICT` of
     a held draft (`draft_reason`), and asked by no decision - a draft's `mergeable` is never true, conflict or not."""
+    rows_only: bool = False
+    """The whole change of the head is result rows of test runs (`agent_hub.pulls.result_rows`, the kept fact of the
+    build); false wherever no build said so. Such a head needs no review (`without_review`)."""
+
+
+def without_review(facts: Facts) -> Facts:
+    """`facts` as every decision reads them: of a head whose whole change is result rows (`Facts.rows_only` exactly
+    `True`; CONTRIBUTING.md, "A merge never waives Review 2 or any fix") a review nobody recorded holds nothing, so
+    Review 1 and Review 2 count as `clean` - neither is ordered, and neither Ready, the light checks nor the merge wait
+    for one. A review recorded at the head all the same that names a defect stays `defects` and holds as for any head.
+    Every other head is answered as it came."""
+    if getattr(facts, "rows_only", False) is not True:
+        return facts
+    first = facts.review1 if facts.review1 == "defects" else "clean"
+    second = facts.review2 if facts.review2 == "defects" else "clean"
+    return replace(facts, review1=first, review2=second)
 
 
 def classed(facts: Facts) -> bool:
@@ -387,9 +429,10 @@ class Conditions:
     `agent_hub.automerge.selfmerge`): the head needs no class, every other condition holds. Never stored with the
     link's conditions; the hub sets it from the switch when it reads the link or the request."""
     review2_after: bool = False
-    """Review 2 follows the merge of this pull request by the setting of its repository and base: a missing one does not
-    hold it, one with a defect does (`review2_holds`, `selfmerge.review2_after`, ADR-1153 amendments of 2026-12-26 and
-    2026-12-27). Never stored with the link's conditions, as `self_merge`."""
+    """Review 2 follows the merge of this pull request by an admin's release of it or of its task, or by the setting of
+    its repository and base: a missing one does not hold it, one with a defect does (`review2_holds`,
+    `selfmerge.review2_after`, ADR-1153 amendments of 2026-12-26, 2026-12-27 and 2026-12-30). Never stored with the
+    link's conditions, as `self_merge`."""
 
 
 NOT_YET = ("missing", "waived")
@@ -505,6 +548,13 @@ CHECKS: tuple[tuple[str, Missing], ...] = (
 predicate is true while its condition is missing."""
 
 
+def _named(facts: Facts, reason: str | None) -> str | None:
+    """The reason as it is stored and shown: `FILES_UNREAD` for one of `BY_FILES` while the changed files of the head
+    are not known (module docstring), else `reason` itself."""
+    known = facts.rules_files in (RULES_NONE, RULES_ONLY, RULES_MIXED)
+    return FILES_UNREAD if reason in BY_FILES and not known else reason
+
+
 def waits(facts: Facts) -> str | None:
     """What the pull request waits for: `waits_for`, `earlier_open` or a first change, `no_change_yet` (module
     docstring); None without any."""
@@ -527,7 +577,7 @@ def first_missing(
         return "no_merge_account"
     if facts is None:
         return "not_read_yet"
-    return next((reason for reason, missing in CHECKS if missing(facts, conditions, now)), None)
+    return _named(facts, next((reason for reason, missing in CHECKS if missing(facts, conditions, now)), None))
 
 
 def beside_author(facts: Facts, conditions: Conditions, now: datetime, missing: str | None) -> str | None:
@@ -535,7 +585,8 @@ def beside_author(facts: Facts, conditions: Conditions, now: datetime, missing: 
     one: the start of its light checks (`dispatch_wanted`) and what its task is told do not depend on who wrote it."""
     if missing != NOT_ADMIN:
         return missing
-    return next((reason for reason, test in CHECKS if reason != NOT_ADMIN and test(facts, conditions, now)), None)
+    beside = (reason for reason, test in CHECKS if reason != NOT_ADMIN and test(facts, conditions, now))
+    return _named(facts, next(beside, None))
 
 
 DISPATCH_AFTER = ("guard", "review2", "checks")
@@ -620,7 +671,8 @@ def draft_reason(facts: Facts, conditions: Conditions, now: datetime) -> str:
     never on this."""
     if ready_wanted(facts, conditions, now, "draft"):
         return "draft"
-    return next((reason for reason, holds in _draft_waits(facts, conditions, now) if holds), "draft")
+    shown = next((reason for reason, holds in _draft_waits(facts, conditions, now) if holds), "draft")
+    return _named(facts, shown) or shown
 
 
 def author_alone(facts: Facts, conditions: Conditions, now: datetime) -> bool:
@@ -646,7 +698,7 @@ def holding(facts: Facts, conditions: Conditions, now: datetime) -> str | None:
     left = [reason for reason in missing if not (draft and reason in READY_WAITS)]
     if draft and facts.summary_both is not True:
         left.append(SUMMARY_MISSING)
-    return next((reason for reason in SESSION_ENDS if reason in left), left[0] if left else None)
+    return _named(facts, next((reason for reason in SESSION_ENDS if reason in left), left[0] if left else None))
 
 
 def dispatch_wanted(facts: Facts, missing: str | None) -> bool:

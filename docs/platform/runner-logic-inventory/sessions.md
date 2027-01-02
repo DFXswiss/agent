@@ -645,7 +645,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - where: `src/agent_runner/terminal/requests.py` `ready`, `wake`, `_attach` (145-187, 410); `src/agent_runner/prompts/deliver.py` `wake_session` (972)
 - names: agent_runner.terminal.requests:ready, agent_runner.terminal.requests:wake, agent_runner.terminal.requests:WAKE_SECONDS, agent_runner.terminal.requests:PANE_STATES, agent_runner.terminal.requests:HOST_KEY_SECONDS, agent_runner.prompts.deliver:Deliverer.wake_session, agent_runner.prompts.resume:Resumer.wake
 - kind: schedule, threshold, choose
-- decides: that a suspended session is resumed (with the VM choice of SE-35) when a person's window asks for it, how long its pane is awaited (180 s), and that it goes back to `suspended` when the wake could not be sent.
+- decides: that a suspended session is resumed (with the VM choice of SE-35) when a person's window asks for it, how long its pane is awaited (180 s from the start of the request, the resume included), and that it goes back to `suspended` when the wake could not be sent.
 - inputs: the device request (the hub cannot read its body), local session state.
 - hub knows today: the request's header and, later, the `resuming` transition with `terminal_wake`; the hub checks the person's right only at the pairing, after the wake.
 - two devices differ: none in policy; the resume uses capacity the hub did not place.
@@ -904,6 +904,8 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - names: agent_runner.subagents.turns:Turns.parent_ended, agent_runner.subagents.turns:Turns.rests, agent_runner.subagents.turns:Turns._rests, agent_runner.subagents.turns:Turns.release, agent_runner.subagents.turns:Turns._release, agent_runner.subagents.turns:kept_parents, agent_runner.subagents.turns:continued, agent_runner.subagents.store:parents_ended
 - kind: policy-check, schedule
 - decides: that a child is stopped once its parent ended, and that a suspended child of a resting parent is ended for good when its VM is switched to a new golden (it has no checkpoint and cannot move).
+  For a parent without a session row on the device the hub decides whether it rests (`parent_rests` of the device state, ADR-093 addendum PR-4761).
+  A job running in a work VM the child's end would delete keeps the child (ADR-093 addendum PR-5102), and so does one below it on any device (addendum PR-5503).
 - inputs: local session rows of the whole line of ancestors, open prompts and pauses on this device, locks.
 - hub knows today: the outcome (`stopped`); it does not order either end.
 - two devices differ: none in policy; but a subagent is ended because of a maintenance step of the device, which the hub learns only afterwards.
@@ -993,6 +995,54 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - verdict: moves
 - why: the hub should arbitrate with the slot as request metadata, so one rule holds for all devices; for the credential kinds this arrives with the routing to the central executor.
 - adr538: P1, P2 (the login kinds)
+- risk: low
+
+### SE-65  When a child that waits for the next try of a refused turn is suspended
+- where: `src/agent_runner/subagents/turns.py` `Turns.expires`, `rest_waiting`, `_waits`; `src/agent_runner/subagents/controller.py` `Subagents._full`
+- names: agent_runner.subagents.turns:RESTS_AHEAD_S, agent_runner.subagents.turns:RESTS_AT, agent_runner.subagents.turns:Turns.expires, agent_runner.subagents.turns:Turns.rest_waiting
+- kind: schedule, threshold
+- decides: that an idle child whose refused turn waits for its next try is suspended once its unit has used 7 of 8 parts of its runtime, and that it is not suspended when that try is due within 120 s.
+- inputs: the runtime limit of the child's unit (`rules.child_limits` of the hub's subagent limits), the time of the newest resume this daemon made or of the child's creation, the host clock, the due time of the try in `runner.turn_retry`, an attached terminal.
+- hub knows today: the try and its time, which it orders (`model.retry`), and the suspension once it is reported; not when the unit on the device started.
+- two devices differ: no outcome differs; a restarted daemon counts from the child's creation and suspends a waiting child at most once too early.
+- verdict: stays
+- why: the limit is the runtime of the device's own unit, which ends the child with every queued instruction whatever the hub ordered; the device keeps its own process from doing that and changes nothing the hub decided: the turn stays open, and the hub's try resumes the child.
+- adr538: none
+- risk: low
+
+### SE-66  When the end of a resting child for a move is held back for a job
+- where: `src/agent_runner/subagents/turns.py` `Turns._ends_with`, asked in `rests` and `_release`, and `Turns._end`; `src/agent_runner/workvm/manager.py` `WorkVms.under_way`, `end_begins`, `_held_for_jobs`, `_settle_unsure`, `_forget_ended`, `older_job`, `OLDER_AGAIN_SECONDS`
+- names: agent_runner.subagents.turns:JOBS_S, agent_runner.subagents.turns:Turns._ends_with, agent_runner.workvm.manager:OLDER_AGAIN_SECONDS, agent_runner.workvm.manager:WorkVms.older_job
+- kind: local-state, threshold
+- decides: that a resting child is not ended for the move of its VM while a job runs or starts for it or for a session below it, and that no answer of the work VMs within 5 s, or an unreadable one, counts as a running job.
+  It also decides that no job starts any more for a session whose end for the move has begun, and that the task VM stays after such an end while a job runs in it.
+  After a restart of the daemon it asks the work VMs every 5 s for the jobs of the daemon before, for the report to the hub (ADR-093 addendum PR-5608).
+- inputs:
+  - the sessions below the child on this device (`store.below`), which end with it;
+  - the state of the task's other sessions on this device: one that is `stopping` or has ended does not stay, so the task VM goes with the child (`records.staying`, which locks the row of the session that stays);
+  - the jobs of this daemon with the session and the VM of each (`WorkVms.runs`), the calls under way that may start one (`WorkVms.job_calls`, `calls`) and the starts and requests in flight (`WorkVms.under_way`);
+  - the work VMs the child's end would delete (`WorkVms.ending_with`) and their answer to the question for running jobs (`WorkVms.jobs_running`);
+  - the hub's word that a job runs below the child on any device (`jobs_below` of the device state, ADR-093 addendum PR-5503).
+- hub knows today: the jobs the device reports for a child whose parent runs elsewhere and for the sessions below that child, also over a restart of the daemon; not which work VMs an end deletes.
+- two devices differ: no outcome differs; a child stays only on the device whose work VM runs the job.
+- verdict: stays
+- why: the fact is the state of the device's own work VMs directly before the end, which the hub's word is older than; the device only holds back an end that would destroy running work, and the decision to end the child for the move (SE-58) moves.
+- adr538: none
+- risk: low
+
+### SE-67  Until when the answer about a child whose refused turn waits names the time of its next try
+- where: `src/agent_runner/subagents/retries.py` `STARTS_S` (96), `turn_refused` (269-296)
+- names: agent_runner.subagents.retries:STARTS_S
+- kind: threshold
+- decides: that the answer of `get_subagent_result` about a local child whose refused turn waits names the time of the next try only until 60 s after that time, and none afterwards.
+- inputs: the time of the next try and of a hold behind another session's answer in `runner.turn_retry`, the host clock.
+- hub knows today: the time of the try, which the device reports (`session_wait` with the cause `model_retry`); it applies the same bound itself for a parent on another device (`agent_hub.sessions.child_wait.wait_of` with `derive.RETRY_STARTS_S`).
+  `STARTS_S` copies that value.
+- two devices differ: the copied bound can drift from the hub's, so a parent on the child's device and one on another device are told different things about the same wait.
+- verdict: moves
+- why: the bound is a rule about what a session is told, not a property of the device, and the hub already holds it; the hub should name the wait of a local child as it names the one of a child on another device.
+  The decision exists on `develop` since 9bf092c5 (#5063), and the inventory had missed it.
+- adr538: none
 - risk: low
 
 ## Notes

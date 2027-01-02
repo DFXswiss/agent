@@ -1,0 +1,20 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["repos", "uuid"],
+    ["wgs", "ARRAY"],
+    ["reaches", "ARRAY"],
+    ["ends_at", "timestamp with time zone"],
+    ["ready", "boolean"],
+    ["built_at", "timestamp with time zone"],
+    ["reads", "uuid"]
+  ],
+  "primary_key": ["org_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "what the stored course of the open pull requests counts (ADR-1516 section 17, KONZEPT E-101, migration",
+      "20261231104300_pull_course)"
+    ]
+  }
+}

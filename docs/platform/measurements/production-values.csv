@@ -1,36 +1,20 @@
 endpoint,duration_ms,measured_at
-GET /v1/device/contexts/{object},185.5,2026-12-24T08:58:08.098Z
-
-GET /v1/device/contexts/{object}/chunks/{index},163.1,2026-12-24T08:58:08.308Z
+POST /v1/community/join,526.9,2026-12-24T08:57:49.294Z
 
 GET /v1/device/core-repos,159.9,2026-12-27T04:27:03.826Z
-
-GET /v1/device/credentials/{owner}/{kind},175.3,2026-12-24T08:58:08.707Z
-
-GET /v1/device/fix-orders,155.9,2026-12-24T08:58:08.089Z
 
 POST /v1/device/github-budgets,402.6,2026-12-27T04:27:04.610Z
 
 GET /v1/device/github-events,188.1,2026-12-24T08:58:01.462Z
 
+GET /v1/device/github-mirror/{owner}/{name}/actions/runs,580.8,2026-12-27T04:26:13.983Z
+
 POST /v1/device/notices/{id},337.3,2026-12-24T08:58:05.583Z
 
 POST /v1/device/pr-involvement,362.3,2026-12-27T04:27:02.311Z
 
-POST /v1/device/pr-links,110.4,2026-12-27T04:26:25.893Z
-
-GET /v1/device/pr-links/{wg}/{epoch}/{tag},299.5,2026-12-24T08:55:31.953Z
-
-POST /v1/device/pr-watch,482.6,2026-12-24T08:58:08.170Z
-
-GET /v1/device/tasks/{task}/monitor/check/{version},111.8,2026-12-27T04:22:59.839Z
-
-PUT /v1/device/tasks/{task}/monitor/runs/{run},171.5,2026-12-24T08:53:37.144Z
-
-GET /v1/device/tasks/{task}/monitor/runs/{run}/sealed,192.9,2026-12-24T08:53:17.521Z
-
 PUT /v1/device/telegram/{owner},177.1,2026-12-27T04:27:04.148Z
 
-GET /v1/device/workgroups/{wg}/audit,135.1,2026-12-24T08:57:27.408Z
-
 GET /v1/device/workgroups/{wg}/operations,616.8,2026-12-24T08:57:47.378Z
+
+GET /v1/device/workgroups/{wg}/usage,583.8,2026-12-24T08:57:28.530Z

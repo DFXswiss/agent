@@ -8,6 +8,8 @@ amended by [ADR-993](993-orchestrator-questions-as-telegram-polls.md) (2026-12-1
 Amended 2026-12-15 (pull request #1320, [ADR-538](538-a-runner-is-only-hardware.md) §2 and §7 step 5): the decision on the deviation from E-62 / ADR-538 is taken - variant A, decided by the orchestrator under the owner's mandate of 2026-12-15; the bridge stays a named, open deviation until the central executor runs it, at the latest until P6, and its package step is in ADR-538.
 Amended by [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) (2026-12-17, the owner's decision): the hosted orchestrator's agent may do what its user may, so it runs `telegram connect`, `status`, `link`, `unlink` and `disconnect` for its user and reaches `POST /v1/device-requests`.
 The statements of §3, §7 and §8 that it never reaches that route or runs none of these commands no longer hold; a link it sends is stored as its user's, in its user's slot.
+Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): section 1 is superseded where it gives the messages of the linked Telegram account to the hosted orchestrator and never to a locally connected agent of the same person.
+Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, D12).
 
 - [KONZEPT](../KONZEPT.md): [E-69](../KONZEPT.md#e-69), [Idee 34](../KONZEPT.md#k-idee-34), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11), [E-46](../KONZEPT.md#e-46), [E-50](../KONZEPT.md#e-50), [E-57](../KONZEPT.md#e-57), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: none beyond ADR-001; deviates from E-62 / ADR-538 - a named, open deviation, decided as variant A on 2026-12-15 (see "Deviation from E-62 / ADR-538 (open owner decision)");
@@ -112,7 +114,7 @@ The legacy
   Whoever names another person's bot without its token never blocks the owner.
   A device's write of the
   record (the link, §3) keeps the stored `bot_id`.
-  The hub never deletes a row and never overwrites a row's bot (E-66):
+  The hub never deletes a row and never overwrites a row's bot (a choice of this design, also where a person deletes the record; E-66 does not demand that):
   each row has its own ID; deleting the record sets `removed_at` and clears `claimed`, and a record with another bot
   (or a removed record's ID written again) marks the old row `removed_at` and unclaimed and gets a new row - the old
   row keeps the state it had.

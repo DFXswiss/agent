@@ -13,21 +13,24 @@ import pytest
 
 from agent_runner.ci import area as ci_area
 from agent_runner.ci.area import (
+    BASE_DIR,
     BESIDE_SCRIPT,
+    FETCH_SCRIPT,
     MEASURING_COMMAND,
     MEASURING_DIR,
     MEASURING_PROGRAM,
     SECONDS_ENV,
     Area,
+    Base,
     Check,
     Source,
+    Spec,
     owner_of,
 )
-from agent_runner.store.migrate import migrate
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.manager import WORKSPACE, WorkVms
 
-from ..workvm.kit import FakeHelper, World
+from ..workvm.kit import FakeBrowser, FakeHelper, World
 from .kit import ORG, PR_SESSION, PR_TASK, WG
 from .test_placed_area import FILES, URL, head_archive
 
@@ -62,9 +65,8 @@ class Vm(FakeHelper):
 
 
 @pytest.fixture
-def world(runner_dsn: str, tmp_path: Path) -> World:
-    assert migrate(runner_dsn).status == "applied"
-    found = World(dsn=runner_dsn, tmp=tmp_path)
+def world(migrated_dsn: str, tmp_path: Path) -> World:
+    found = World(dsn=migrated_dsn, tmp=tmp_path)
     found.scripts[MEASURING_COMMAND] = (b"", "exited", 0)
     found.browser.codeload[URL] = found.browser.codeload[BESIDE] = head_archive()
     return found
@@ -169,6 +171,71 @@ def test_a_directory_the_vm_has_already_takes_no_repository(world: World) -> Non
     assert (found.state, found.reason) == ("error", "transfer_failed")
     assert world.browser.uploads == [(WORKSPACE, FILES)]
     assert world.started == []
+
+
+def _placed(world: World) -> tuple[Check, Vm]:
+    """A check of the hub's own queue with the merge base of its head (`Area.placed_check` with `base`), to its end."""
+    vm = Vm(world, ShellResult(0, b"", False))
+    world.helper = vm
+    world.scripts["make checks"] = (b"", "exited", 0)
+    head = {"repo": "invented-org/core", "number": 7, "sha": "a" * 40, "base_ref": "develop"}
+
+    async def main(workvms: WorkVms) -> Check:
+        area = Area(workvms, _no_audit, world.logs.append, poll_s=0.0)
+        owner = owner_of({"org_id": ORG, "wg_id": WG, "task_id": PR_TASK, "session_id": PR_SESSION})
+        spec = Spec("checks", "make checks", ".", 1, 600)
+        found = area.placed_check(owner, "k", spec, URL, head, base=Base("d" * 40, BESIDE))
+        assert found.task is not None
+        await found.task
+        return found
+
+    return world.run(main), vm
+
+
+def test_the_two_downloads_of_a_check_begin_together(world: World) -> None:
+    """GitHub ends a link after five minutes, so none waits until the other archive is unpacked. Red before: the base
+    was asked for only after the head."""
+
+    class Together(FakeBrowser):
+        begun = 0
+
+        async def __call__(self, vm: Any, argv: Sequence[str], **kwargs: Any) -> ShellResult:
+            if FETCH_SCRIPT in argv:
+                self.begun += 1
+                async with asyncio.timeout(20):
+                    while self.begun < 2:
+                        await asyncio.sleep(0.01)
+            return await super().__call__(vm, argv, **kwargs)
+
+    codeload, world.browser = world.browser.codeload, Together(world)
+    world.browser.codeload = codeload
+    found, _vm = _placed(world)
+    assert found.state == "passed"
+    assert sorted(world.browser.uploads) == sorted([(WORKSPACE, FILES), (BASE_DIR, FILES)])
+
+
+@pytest.mark.parametrize("there", [True, False])
+def test_a_check_finds_the_merge_base_of_its_head_beside_it(world: World, there: bool) -> None:
+    """It gets a directory beside the head as a measuring run does; without it nothing of the command runs."""
+    if not there:
+        del world.browser.codeload[BESIDE]
+    found, vm = _placed(world)
+    assert vm.made == [BASE_DIR]
+    assert not any("token=" in line for line in world.logs)
+    if not there:
+        assert (found.state, found.reason, world.started) == ("error", "transfer_failed", [])
+        return
+    assert found.state == "passed"
+    assert world.browser.uploads == [(WORKSPACE, FILES), (BASE_DIR, FILES)]
+    [started] = world.started
+    assert started["env"] == {
+        "AGENT_CI_REPOSITORY": "invented-org/core",
+        "AGENT_CI_PULL_REQUEST": "7",
+        "AGENT_CI_HEAD_SHA": "a" * 40,
+        "AGENT_CI_BASE_REF": "develop",
+        "AGENT_CI_BASE_DIR": "/base",
+        "AGENT_CI_BASE_SHA": "d" * 40,
+    }
 
 
 def test_a_vm_without_a_source_starts_nothing(world: World) -> None:

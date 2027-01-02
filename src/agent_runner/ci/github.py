@@ -11,7 +11,9 @@ written anywhere and never leave the controller.
   the merge gate;
 - `open_pulls`: one GraphQL query per hundred open pull requests (`open_pulls_query`, `query CiOpenPulls`, on the
   `graphql` budget; ADR-1052 section 5), else `GET /repos/{repo}/pulls?state=open` -> `Pull(number, head_sha,
-  base_ref, draft, created_at, head_ref, same_repository, title, labels)`; `same_repository` compares GitHub's
+  base_ref, draft, created_at, head_ref, same_repository, title, labels, pull_id)`; `pull_id` is GitHub's immutable
+  ID of the pull request (REST `id`, GraphQL `fullDatabaseId`), which the runner compares with the ID its creation
+  recorded (`area.Area.pull`); `same_repository` compares GitHub's
   numeric repository IDs of head and base (a release rule serves no fork, `repos.Repository.release`); `title` and
   the label names order the checks that wait for room (`controller.priority_of`, ADR-817), `draft` and the label
   `ci` decide whether light checks start (`controller.light_allowed`, ADR-889);
@@ -36,8 +38,9 @@ written anywhere and never leave the controller.
   runs are the controller's own is kept over a restart (`runs`, `ci.check_runs`). GitHub is never asked what stands
   there (KONZEPT E-93): on a creation without an answer the hub decides from its record of GitHub's deliveries
   (`ci.reports`, `_find_asked`; E-76), and nothing is created for that name without its word. Where GitHub refuses
-  check runs (`forbidden`, `ci.check_run_forbidden`) the hub is asked as well. A report goes out as a commit status in
-  place of its check run only where the hub answers `status` (`ci.check_run_as_status`); until then it is made again;
+  check runs (`forbidden`, `ci.check_run_forbidden`) the hub is asked as well, and until it answers no check run of that
+  name is written again, also after a restart (`_after_refusal`). A report goes out as a commit status in place of its
+  check run only where the hub answers `status` (`ci.check_run_as_status`);
 - `retire_run` (ADR-4550): the newest check run of a check the definition no longer names becomes `neutral`;
 - `tidy_runs` (ADR-4550): once per poll and repository, what is left to do at its check runs; from the same record it
   takes once per new head the statuses of the app that already stand there, since such a one has to be kept up to date
@@ -122,6 +125,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import contextlib
 import os
 import re
 import time
@@ -139,7 +143,7 @@ from agent_cli.a38_review import ReviewError, check_comment, parse_review_block
 from agent_cli.pr_guard_config import CONFIG_PATH as GUARD_CONFIG
 from agent_cli.pr_guard_config import PrGuardConfigError, load_pr_guard_config
 from agent_runner.ci import aggregate, light
-from agent_runner.ci.check_runs import Book, Commit, Creation, Key, Place, Word
+from agent_runner.ci.check_runs import OLDER_END, Book, Commit, Creation, Key, Place, Word
 from agent_runner.ci.definition import PATH, STAMP, stamped, version_in
 from agent_runner.ci.reports import CREATIONS_MAX, Decision, OwnRun, Reports, reports_of
 from agent_runner.ci.repos import DEFAULT_API, CiConfig, Repository
@@ -190,8 +194,8 @@ RUN_LOST = frozenset({"not_found", "gone", "unprocessable"})
 """The refusals of a check run's update that no later one changes: GitHub does not know the run any more, or holds it
 ended."""
 AWAITED = "hub_awaited"
-"""The kind of a report that waits for the hub's decision on an earlier creation (`AppGitHub._find_asked`): nothing was
-sent, and it is made again later."""
+"""The kind of a report that waits for the hub's decision on an earlier creation (`AppGitHub._find_asked`) or for room
+in the book (`Book.place`): nothing was sent, and it is made again later."""
 AS_STATUS = "hub_status"
 """The kind of a report for which the hub answered `status`: no check run is created, and it goes out as a commit status
 (`AppGitHub.status`)."""
@@ -288,6 +292,9 @@ class Pull:
     labels: tuple[str, ...] = ()
     """The names of the pull request's labels: they order waiting checks (ADR-817), and the label `ci` lets the light
     checks of a draft start (`controller.light_allowed`, ADR-889)."""
+    pull_id: int | None = None
+    """GitHub's immutable ID of the pull request (REST `id`, GraphQL `fullDatabaseId`), None when the answer names
+    none: the runner's `pull` counts no creation that names another ID (`area.Area.pull`)."""
 
 
 @dataclass(frozen=True)
@@ -516,6 +523,12 @@ def web_url(api_url: str) -> str:
     return "https://github.com" if api_url == DEFAULT_API else api_url
 
 
+def _discard(target: Path) -> None:
+    """Remove what a failed download left; a spool that refuses that too keeps it for the controller's sweep."""
+    with contextlib.suppress(OSError):
+        target.unlink(missing_ok=True)
+
+
 def _pull(item: object) -> Pull | None:
     if not isinstance(item, dict):
         return None
@@ -544,7 +557,13 @@ def _pull(item: object) -> Pull | None:
         _same_repository(head, base),
         title if isinstance(title, str) else "",
         _labels(item.get("labels")),
+        _pull_id(item.get("id")),
     )
+
+
+def _pull_id(value: object) -> int | None:
+    """GitHub's ID of a pull request: a positive integer within `bigint`, None for anything else."""
+    return value if type(value) is int and 0 < value < 2**63 else None
 
 
 def _same_repository(head: object, base: object) -> bool:
@@ -569,9 +588,12 @@ OPEN_PULLS = "CiOpenPulls"
 OPEN_PULLS_QUERY = (
     f"query {OPEN_PULLS}($owner: String!, $name: String!, $after: String) {{ repository(owner: $owner, name: $name) {{"
     " databaseId pullRequests(states: OPEN, first: 100, after: $after, orderBy: {field: CREATED_AT, direction: DESC})"
-    " { pageInfo { hasNextPage endCursor } nodes { number title isDraft createdAt headRefName headRefOid baseRefName"
-    " headRepository { databaseId } labels(first: 100) { pageInfo { hasNextPage } nodes { name } } } } } }"
+    " { pageInfo { hasNextPage endCursor } nodes { number fullDatabaseId title isDraft createdAt headRefName"
+    " headRefOid baseRefName headRepository { databaseId }"
+    " labels(first: 100) { pageInfo { hasNextPage } nodes { name } } } } } }"
 )
+DECIMAL = re.compile(r"[1-9][0-9]{0,18}")
+"""GraphQL's `BigInt` of `fullDatabaseId`, a decimal text."""
 
 
 def _node_pull(node: object, base_id: object) -> dict[str, Any] | None:
@@ -586,8 +608,10 @@ def _node_pull(node: object, base_id: object) -> dict[str, Any] | None:
         return None  # more labels than one page: REST lists them all
     head_repo = node.get("headRepository")
     head_id = head_repo.get("databaseId") if isinstance(head_repo, dict) else None
+    full = node.get("fullDatabaseId")
     return {
         "number": node.get("number"),
+        "id": int(full) if isinstance(full, str) and DECIMAL.fullmatch(full) else None,
         "title": node.get("title"),
         "draft": node.get("isDraft"),
         "created_at": node.get("createdAt"),
@@ -692,7 +716,7 @@ class AppGitHub:
     """Asks the hub what the App reported on a commit (repository, SHA, the seconds this controller runs, its creations
     without an answer, the report GitHub refused as a check run) and what becomes of these; None while it cannot be
     asked (`ci.reports`, `Controller.mirrored`)."""
-    heard: dict[Commit, tuple[float, dict[str, Any], Reports | None]] = field(default_factory=dict)
+    heard: dict[tuple[Commit, str | None], tuple[float, dict[str, Any], Reports | None]] = field(default_factory=dict)
     """The answers of the last `ASK_S` with the time each was asked for and what was asked (`_reported`)."""
     partly: dict[Commit, dict[str, Word]] = field(default_factory=dict)
     """The statuses known on a commit whose record is not whole yet (`_read_commit`); then they are `Book.standing`."""
@@ -836,21 +860,27 @@ class AppGitHub:
         return found
 
     async def archive(self, repository: Repository, sha: str, target: Path) -> int:
-        """The tarball of `sha` into `target` (module docstring); the bytes written."""
+        """The tarball of `sha` into `target` (module docstring); the bytes written. A spool that cannot be written -
+        a full disk, a missing directory - is `GitHubUnavailable` `spool_unwritable` like an archive GitHub did not
+        give: the caller asks again on its next poll and goes on with every other head, and no partial file stays."""
 
         async def fetch(client: GitHubClient) -> int:
-            descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
-            with os.fdopen(descriptor, "wb") as handle:
+            path = f"/repos/{repository.repo}/tarball/{sha}"
+            try:  # the file alone raises `OSError` here: the client answers a failed transfer with its own error
+                descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
+                with os.fdopen(descriptor, "wb") as handle:
 
-                def write(chunk: bytes) -> None:
-                    handle.write(chunk)
+                    def write(chunk: bytes) -> None:
+                        handle.write(chunk)
 
-                return await client.download(f"/repos/{repository.repo}/tarball/{sha}", write, max_bytes=ARCHIVE_MAX)
+                    return await client.download(path, write, max_bytes=ARCHIVE_MAX)
+            except OSError as error:
+                raise GitHubUnavailable("spool_unwritable") from error
 
         try:
             written: int = await self._call(repository, fetch)
         except GitHubUnavailable:
-            target.unlink(missing_ok=True)
+            _discard(target)
             raise
         return written
 
@@ -894,11 +924,14 @@ class AppGitHub:
                 self.failed("check_run")
                 self.log(f"ci.check_run_forbidden context={context} state={state}")
             if repository.as_statuses:
-                return  # the status says it already; the check run follows with a poll (`tidy_runs`)
-            if refused.kind == AWAITED or (
-                refused.kind == "forbidden" and not await self._without_check_run(repository, key, word)
-            ):
-                raise GitHubUnavailable(AWAITED) from None
+                self.runs.save()
+                # the status says it already; the check run follows with a poll (`Place.owed`, `tidy_runs`), or with the
+                # next report where the book had no room for the name
+                return
+            if refused.kind == AWAITED:
+                raise
+            if refused.kind == "forbidden":
+                await self._after_refusal(repository, key, self.runs.places[key])
             # the hub's decision: a commit status can be sent any number of times, and the next report on this commit
             # takes it along (`_beside`)
             self.log(f"ci.check_run_as_status context={context} state={state}")
@@ -907,11 +940,28 @@ class AppGitHub:
         if not repository.as_statuses:
             await self._beside(repository, key, word)
 
-    async def _without_check_run(self, repository: Repository, key: Key, word: Word) -> bool:
-        """Whether the hub lets `word` go out as a commit status after GitHub refused it as a check run (E-76)."""
-        report = self._report(key, word)
+    async def _after_refusal(self, repository: Repository, key: Key, place: Place) -> str | None:
+        """Ask the hub about the report GitHub refused as a check run (`Place.refused`, E-76): the report it lets go out
+        as a commit status, None where GitHub refused none or the end of an earlier run (`OLDER_END`, for the hub a
+        `cancelled`). After its answer a check run of the name may be written again. While it does not say, the report
+        stays refused and nothing of the name goes to GitHub (`AWAITED`)."""
+        refused = place.refused
+        if refused is None:
+            return None
+        report = "cancelled" if refused == OLDER_END else refused
         found = await self._reported(repository, key[1], refused={"name": key[2], "report": report})
-        return found is not None and found.as_status == (key[2], report)
+        if found is None or found.as_status != (key[2], report):
+            raise GitHubUnavailable(AWAITED)
+        place.refused = None
+        self.runs.save()
+        return None if refused == OLDER_END else report
+
+    def _refused(self, key: Key, place: Place, report: str) -> None:
+        """GitHub answered a write of a check run that says `report` with `403`: no further one of the name before the
+        hub answered (`_after_refusal`). An answer from before this refusal says nothing about it, so none is kept."""
+        place.refused = report
+        self.heard = {asked: found for asked, found in self.heard.items() if asked[0] != key[:2]}
+        self.runs.save()
 
     async def _post_status(self, repository: Repository, key: Key, word: Word) -> None:
         """`word` as a commit status; it stands on the commit from now on (`Book.standing`), also when the statuses of
@@ -965,27 +1015,56 @@ class AppGitHub:
         if context == APPROVAL:
             raise ValueError(context)  # the approval gate's name: agent CI never reports under it (ADR-871 section 2)
         key = (repository.key, sha, context)
+        if not repository.as_statuses and key[:2] not in self.runs.standing:
+            self.runs.unread.add(key[:2])  # the place may have made room for another one before the next poll
         place = self.runs.place(key)
-        place.word = Word(state, description, target_url)
+        if place is None:
+            raise GitHubUnavailable(AWAITED)  # the book has no room to note it: made again later
+        place.word, place.owed = Word(state, description, target_url), repository.as_statuses
+        answered = await self._after_refusal(repository, key, place)
+        if answered == self._report(key, place.word) and not repository.as_statuses:
+            raise GitHubUnavailable(AS_STATUS)  # the hub's answer to the report GitHub refused before
         return await self._show(repository, key, place, place.word)
 
     async def _show(self, repository: Repository, key: Key, place: Place, word: Word) -> int:
-        """Bring the newest check run of `key` to what `word` says.
+        """Bring the newest check run of `key` to what `word` says (`_write`). A report GitHub refuses is kept
+        (`Place.refused`): the hub is asked about it before the next check run of the name is written. Written or
+        refused it is owed no more (`Place.owed`), or a right that stays away would cost a write with every poll."""
+        await self._after_refusal(repository, key, place)
+        try:
+            number = await self._write(repository, key, place, word)
+        except GitHubUnavailable as error:
+            if error.kind == "forbidden" and place.refused is None:  # a creation noted it already (`_create_run`)
+                place.owed = False
+                self._refused(key, place, self._report(key, word))
+            raise
+        place.owed = False
+        self.runs.save()
+        return number
+
+    async def _write(self, repository: Repository, key: Key, place: Place, word: Word) -> int:
+        """The writes of `_show`.
 
         An unfinished run is updated while its phase stays and when it ends. Every other change of the phase creates a
         run: GitHub never moves a completed one back, and it tells the hub of a creation and an end only, so the run
         that says "running" is created `in_progress` (ADR-3794 point 4). The run before it, still `queued` (or
         `in_progress`, of a check that waits again), is ended right after as `cancelled`, no result - after, so the
-        newest run of the name is never an ended one that says nothing. The same report again writes nothing."""
+        newest run of the name is never an ended one that says nothing. The same report again writes nothing.
+
+        After an adopted run the earlier ones are ended first; where GitHub refuses that (`403`), the report waits for
+        the hub. A creation that is sent again goes before those ends, or a right that stays away would hold it back."""
         again: Creation | None = None
         if place.asked is not None:
             again = await self._find_asked(repository, key, place, place.asked, word=word)
-            await self._end_older(repository, key, place)
+            if again is None:
+                await self._end_older(repository, key, place)
         phase, conclusion = self._phase(key, place, word)
         same = place.shown == word or (conclusion is not None and word.says(place.shown))
         if place.run is not None and place.phase == phase and same:
             self._answered(place, again)
             return place.run
+        if place.refused is not None:
+            raise GitHubUnavailable(AWAITED)
         if place.run is not None and place.phase != "completed" and phase in (place.phase, "completed"):
             try:
                 await self._update_run(repository, place.run, self._run_body(key[2], word, phase, conclusion))
@@ -1059,9 +1138,11 @@ class AppGitHub:
         (`Place.asked`), and stays so when no answer came: the next report asks the hub about it first
         (`_find_asked`).
 
-        `again` is the creation the hub lets be sent once more. The hub counts the attempts, so this one is sent only
-        when the book says it, or a restart would send it another time. Refused by GitHub it made no run: an
-        authorization without a proof stays the only one then."""
+        Without that note on the disk nothing is sent, the first time as little as later (`AWAITED`, the report is made
+        again): a restart would know of no creation and send another one without asking. `again` is the creation the hub
+        lets be sent once more. Refused by GitHub it made no run: an authorization without a proof stays the only one
+        then. After a `403` the end of the creation and the refusal are one write of the file (`_refused`): a stop
+        before it leaves the creation, one after it the refusal, and the hub is asked about either."""
 
         async def create(client: GitHubClient) -> int:
             answer = await client.request(
@@ -1072,11 +1153,12 @@ class AppGitHub:
                 raise GitHubError("invalid_response", status=answer.status)
             return found
 
+        report = str(body.get("conclusion") or body["status"])
         if again is None:
-            place.asked = Creation(uuid7(), self.wall(), known=place.known, sent=word)
+            place.asked = Creation(uuid7(), self.wall(), known=place.known, sent=word, report=report)
         else:
-            place.asked = replace(again, attempts=again.attempts + 1, sent=word)
-        if not self.runs.save() and again is not None:
+            place.asked = replace(again, attempts=again.attempts + 1, sent=word, report=report)
+        if not self.runs.save():
             place.asked = again
             raise GitHubUnavailable(AWAITED)
         if again is not None and again.unproven:
@@ -1086,7 +1168,11 @@ class AppGitHub:
         except GitHubUnavailable as error:
             if error.kind not in UNANSWERED:
                 place.asked = again if again is not None and again.unproven else None
-                self.runs.save()
+                if error.kind == "forbidden":
+                    place.owed = False
+                    self._refused(key, place, self._report(key, word))
+                else:
+                    self.runs.save()
             raise
         if body["status"] == "completed":
             self.ended.append(number)
@@ -1118,22 +1204,25 @@ class AppGitHub:
         never reads GitHub for it (KONZEPT E-93).
 
         An answer holds for `ASK_S`, and only for what was asked: one for another attempt or another report of the
-        creation `about`, or for another refused report, decides nothing, so the hub is asked anew at once."""
+        creation `about`, or for another refused report, decides nothing, so the hub is asked anew at once. One is
+        kept for each refused name, and none from before a refusal (`_refused`); without `refused` the newest one that
+        fits is taken."""
         commit, now = (repository.key, sha), self.wall()
         self.heard = {one: found for one, found in self.heard.items() if 0 <= now - found[0] < ASK_S}
         asked = self._creations(commit, now)
         content = {str(one["id"]): {**one, "age": None} for one in asked}
-        if commit in self.heard:
-            _at, before, found = self.heard[commit]
-            of = None if about is None else about.id
-            same = of is None or before.get(of) == content.get(of)
-            if same and (refused is None or before.get("refused") == refused):
+        of = None if about is None else about.id
+        for (of_commit, _name), (_at, before, found) in reversed(self.heard.items()):
+            same = of_commit == commit and (of is None or before.get(of) == content.get(of))
+            if same and (refused is None or before["refused"] == refused):
                 return found
         answer: object = None
         if self.reports is not None:
             answer = await self.reports(repository.repo, sha, max(0, int(now - self.began)), asked, refused)
         found = reports_of(answer)
-        self.heard[commit] = (now, {**content, "refused": refused}, found)
+        question = (commit, None if refused is None else refused["name"])
+        self.heard.pop(question, None)  # the newest answer goes last
+        self.heard[question] = (now, {**content, "refused": refused}, found)
         return found
 
     def _creations(self, commit: Commit, now: float) -> list[dict[str, Any]]:
@@ -1154,7 +1243,7 @@ class AppGitHub:
                 "attempts": one.attempts,
                 "known": max(one.known, known),
                 "given_up": given_up,
-                "sent": said(name, one.sent),
+                "sent": one.report or said(name, one.sent),
                 "report": said(name, self.runs.places[(*commit, name)].word or one.sent) or "queued",
             }
             for name, one, known, given_up in asked[:CREATIONS_MAX]
@@ -1177,6 +1266,19 @@ class AppGitHub:
             run.number for run in runs if run.name == key[2] and run.phase != "completed" and run.number not in known
         ]
 
+    def _take_up(self, runs: Sequence[OwnRun], key: Key, place: Place) -> None:
+        """Take up the unfinished runs of the name in the hub's record (`runs`) that the place does not know, as of an
+        earlier attempt: the newest one where it is newer than the place's, which a later write brings to the report, so
+        the newest run of the name says what holds; the others are ended."""
+        unknown = self._unfinished(runs, key, place)
+        newest = max(unknown, default=0)
+        if newest > (place.run or 0):
+            if place.run is not None and place.phase != "completed":
+                place.older.append(place.run)
+            place.run, place.shown = newest, None
+            place.phase = next(run.phase for run in runs if run.number == newest)
+        place.older += [number for number in unknown if number != place.run]
+
     async def _find_asked(
         self, repository: Repository, key: Key, place: Place, asked: Creation, *, word: Word
     ) -> Creation | None:
@@ -1191,18 +1293,21 @@ class AppGitHub:
         - `status`: nothing is created, the unfinished run of the name says `word` as far as GitHub takes it (`_bring`),
           and the report goes out as a commit status (`AS_STATUS`); then as after `done`.
 
-        The creation stays the place's until one of the first two: a new report never gets one of its own beside it."""
+        The creation stays the place's until one of the first two: a new report never gets one of its own beside it.
+        With `create`, `done` and `status` no run the record names is the one of the newest attempt, so the unfinished
+        ones are of earlier ones and are taken up (`_take_up`); while the hub waits they stay as they are."""
         found, decision = await self._told(repository, key[1], asked)
         if decision.attempts > asked.attempts:  # the file is an older one: the hub's number holds
-            asked = place.asked = replace(asked, attempts=decision.attempts, sent=None, unproven=True)
-        taken = next((run for run in (() if found is None else found.runs) if run.number == decision.run), None)
-        if decision.what == "adopt" and found is not None and taken is not None:
+            asked = place.asked = replace(asked, attempts=decision.attempts, sent=None, report=None, unproven=True)
+        runs = () if found is None else found.runs
+        taken = next((run for run in runs if run.number == decision.run), None)
+        if decision.what == "adopt" and taken is not None:
             if place.run is not None and place.phase != "completed":
                 place.older.append(place.run)
             place.run, place.phase, sent = taken.number, taken.phase, asked.sent
             if sent is None and taken.phase == "completed":  # an older file: the hub took it for what is said now
                 sent = word
-            place.older += self._unfinished(found.runs, key, place)
+            place.older += self._unfinished(runs, key, place)
             # an ended one shows what was sent only with the same result: another one never stands for it
             says = sent is not None and (
                 taken.phase != "completed" or taken.conclusion == run_phase(sent.state, sent.description)[1]
@@ -1210,27 +1315,22 @@ class AppGitHub:
             place.shown = sent if says else None
             self._answered(place, asked)
             return None
+        if decision.what in ("create", "done", "status"):
+            self._take_up(runs, key, place)
         if decision.what == "create" and decision.report == self._report(key, word):
             return replace(asked, unproven=decision.reason != "absent", over=False)
         as_status = decision.what == "status"
         place.asked = replace(asked, over=as_status or decision.what == "done")
         self.runs.save()
         if as_status:
-            await self._bring(repository, key, place, word, left=[] if found is None else found.runs)
+            await self._bring(repository, key, place, word)
         raise GitHubUnavailable(AS_STATUS if as_status else AWAITED)
 
-    async def _bring(
-        self, repository: Repository, key: Key, place: Place, word: Word, *, left: Sequence[OwnRun]
-    ) -> None:
-        """Bring the unfinished check run of the name to `word` where none may be created: one the place knows, else the
-        newest one the hub's record names (`left`). It says every phase then, and ends with the result. What GitHub
-        does not take now the next poll sends again; a run it does not know any more is forgotten."""
-        unknown = self._unfinished(left, key, place)
-        if unknown:
-            if place.run is not None and place.phase != "completed":
-                unknown.append(place.run)
-            place.run, place.phase, place.shown = unknown[0], "queued", None
-            place.older += unknown[1:]
+    async def _bring(self, repository: Repository, key: Key, place: Place, word: Word) -> None:
+        """Bring the unfinished check run of the name to `word` where none may be created: the newest one the place
+        knows, also from the hub's record (`_take_up`). It says every phase then, and ends with the result. What GitHub
+        does not take now the next poll sends again, after a `403` once the hub answered (`_refused`). A run it does not
+        know any more, or holds ended, is given up like in `_write`."""
         phase, conclusion = self._phase(key, place, word)
         if place.run is None or place.phase == "completed" or (place.phase == phase and place.shown == word):
             return
@@ -1242,7 +1342,11 @@ class AppGitHub:
         except GitHubUnavailable as error:
             if error.kind not in RUN_LOST:
                 self._not_done(error)
+                if error.kind == "forbidden":
+                    self._refused(key, place, conclusion or phase)
                 return
+            # the hub's record may name it for a while: known, it is not taken up again
+            place.older.append(place.run)
             place.run = place.phase = place.shown = None
         else:
             place.phase, place.shown = phase, word
@@ -1250,13 +1354,14 @@ class AppGitHub:
 
     async def _late(self, repository: Repository, key: Key, place: Place, *, followed: bool) -> None:
         """Look for the run of a creation another one followed without a proof (`Place.unsure`): one the hub's record
-        names after all is ended. Over once the hub says so: `done`, or `status` on a commit nobody follows any more.
-        While a creation waits the runs of the name may be its own."""
+        names after all is ended, or brought to the last report where it is the newest of the name (`_take_up`), since
+        ended without one it would stand over the result. Over once the hub says so: `done`, or `status` on a commit
+        nobody follows any more. While a creation waits the runs of the name may be its own."""
         if place.unsure is None or (place.asked is not None and (followed or not place.asked.over)):
             return
         found, decision = await self._told(repository, key[1], place.unsure)
         if found is not None:
-            place.older += self._unfinished(found.runs, key, place)
+            self._take_up(found.runs, key, place)
         if decision.attempts > place.unsure.attempts:
             place.unsure = replace(place.unsure, attempts=decision.attempts)
         if decision.what == "done" or (decision.what == "status" and not followed):
@@ -1266,7 +1371,9 @@ class AppGitHub:
     async def _end_older(self, repository: Repository, key: Key, place: Place) -> None:
         """End the earlier runs of the name (`Place.older`) as `cancelled`: no result, which no gate takes for a
         success and none for a failure. One GitHub does not take now stays for the next poll (`tidy_runs`); one it does
-        not know any more is forgotten."""
+        not know any more is forgotten. After a `403` the hub is asked first (`Place.refused`)."""
+        if place.refused is not None:
+            return
         version = None if place.word is None else version_in(place.word.description)
         text = REPLACED if version is None else stamped(version, REPLACED)
         for number in list(place.older):
@@ -1278,6 +1385,9 @@ class AppGitHub:
                 if error.kind not in RUN_LOST:
                     self.failed("check_run")
                     self.log(f"ci.github_failed call=check_run error={error.kind}")
+                    if error.kind == "forbidden":
+                        self._refused(key, place, OLDER_END)
+                        break
                     continue
                 self.ended.append(number)
             place.older.remove(number)
@@ -1314,6 +1424,18 @@ class AppGitHub:
             if place.open
         ]
 
+    def owed_end(self, repository: Repository, sha: str, context: str) -> Awaitable[None] | None:
+        """Bring the check run of a name to its last report, where that one is an end already; None where it is none.
+        The commit status, if any, says it since that report."""
+        key = (repository.key, sha, context)
+        place = self.runs.places.get(key)
+        if place is None or place.word is None or place.word.state == "pending":
+            return None
+        return self._show_end(repository, key, place, place.word)
+
+    async def _show_end(self, repository: Repository, key: Key, place: Place, word: Word) -> None:
+        await self._show(repository, key, place, word)
+
     def forget_run(self, repository: Repository, sha: str, context: str) -> None:
         """GitHub refuses the end of a check run for good, as on a commit it no longer has: ask no more."""
         self.runs.places.pop((repository.key, sha, context), None)
@@ -1323,10 +1445,13 @@ class AppGitHub:
         """What a poll owes the check runs of a repository, with the heads of its open pull requests (`shas`):
 
         - what the hub's record names on a commit reported on for the first time is taken up, statuses and unfinished
-          check runs (`Book.standing`, `_read_commit`);
+          check runs (`Book.standing`, `_read_commit`), again with every poll until that is done, also once no name of
+          the commit has a place any more (`Book.unread`);
         - an earlier run GitHub did not let end is ended, an unfinished run behind its last report is brought up to it
-          (GitHub had refused it, `forbidden`, or its creation got no answer), and a status that stands beside it as
-          well (`_beside`);
+          (GitHub had refused it, `forbidden`, and the hub answered since, or its creation got no answer), and a status
+          that stands beside it as well (`_beside`);
+        - a last report that went out as a status alone while the hub was awaited is written as a check run
+          (`Place.owed`);
         - commits with nothing left to do are forgotten.
 
         A failed call is counted and logged; the next poll does the rest."""
@@ -1340,8 +1465,12 @@ class AppGitHub:
         if repository.as_statuses:  # every report is a status: read again once it reports check runs only
             for commit in [commit for commit in self.runs.standing if commit[0] == repository.key]:
                 del self.runs.standing[commit]
+            self.runs.unread = {commit for commit in self.runs.unread if commit[0] != repository.key}
+        for repo, sha in sorted(self.runs.unread):  # one a place had read just now gets the same answer (`_reported`)
+            if repo == repository.key and sha in shas:
+                await self._read_commit(repository, sha)
         self.runs.forget(repository.key, shas)
-        known = {key[:2] for key in self.runs.places}
+        known = {key[:2] for key in self.runs.places} | self.runs.unread
         self.partly = {commit: words for commit, words in self.partly.items() if commit in known}
         self.runs.save()
 
@@ -1355,11 +1484,13 @@ class AppGitHub:
             place.older.append(place.run)
             place.run = place.phase = place.shown = None
         if place.older:
+            await self._after_refusal(repository, key, place)
             await self._end_older(repository, key, place)
         word = place.word
         if word is None or given_up:
             return  # taken up from the hub's record, and no report of this controller names it; or nobody follows it
-        if place.asked is not None or (place.open and place.shown != word):  # the run asked for may turn up yet
+        owed = (place.owed and followed) or (place.open and place.shown != word)
+        if owed or place.asked is not None:  # the run asked for may turn up yet
             await self._show(repository, key, place, word)
         if repository.as_statuses or key[1] not in shas or word.state == NEUTRAL:
             return
@@ -1372,7 +1503,8 @@ class AppGitHub:
         """Take up what the hub's record names on a commit and this controller does not know: the App's statuses
         (`partly`) and its unfinished check runs, as after a lost file. What it names is taken at once; the commit is
         done (`Book.standing`) once the hub says that nothing an earlier controller wrote is still under way
-        (`Reports.settled`). Until then, and while the hub cannot tell, a later poll asks again."""
+        (`Reports.settled`). Until then, and while the hub cannot tell, a later poll asks again (`Book.unread`)."""
+        self.runs.unread.add((repository.key, sha))
         found = await self._reported(repository, sha)
         if found is None or not found.kept:
             return
@@ -1384,12 +1516,15 @@ class AppGitHub:
                 whole = False  # the run of that creation is no earlier one (`_find_asked`)
                 continue
             left = self._unfinished(found.runs, key, place or Place())
-            if left:
-                self.runs.place(key).older += left
+            if left and (place := self.runs.place(key)) is not None:
+                place.older += left
+            elif left:
+                whole = False  # the book has no room to note them
         words = {context: Word(state, "") for context, state in found.statuses.items()}
         self.partly[(repository.key, sha)] = {**words, **self.partly.get((repository.key, sha), {})}
         if whole:
             self.runs.standing[(repository.key, sha)] = self.partly.pop((repository.key, sha))
+            self.runs.unread.discard((repository.key, sha))
         self.runs.save()
 
     async def first_review(self, repository: Repository, number: int, sha: str) -> bool:

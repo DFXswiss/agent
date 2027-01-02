@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import timedelta
+from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -1767,15 +1768,34 @@ def test_every_login_of_a_persons_further_subscription_marks_its_owner_while_a_t
 
 LOGIN_STATE = f"SELECT c.version, c.ended_version, {records.LOGGED_IN} FROM hub.credential c WHERE c.id = %s"
 """The version of a record, the one that ended its login, and whether it holds a login."""
+LOGIN_TIME = f"SELECT {records.LOGIN_AT} FROM hub.credential c WHERE c.id = %s"
+
+
+class LoginTimes:
+    """The time of a record's login after each of its writes, which are a second apart (ADR-4686)."""
+
+    def __init__(self, desk: Any, studio: Studio, record_id: str) -> None:
+        self.desk, self.studio, self.record_id = desk, studio, record_id
+        self.found: list[Any] = []
+
+    def noted(self) -> None:
+        self.found.extend(row[0] for row in self.studio.rows(LOGIN_TIME, self.record_id))
+        self.desk.hub.clock.advance(1)
+
+    def moved(self) -> list[bool]:
+        """Per write after the first one: it moved the time, so it counts as a login."""
+        return [now != before for before, now in pairwise(self.found)]
 
 
 @pytest.mark.parametrize("kind", [first_program.KIND, KIND])
 @pytest.mark.parametrize("owner", ["organization", "person"])
 def test_a_further_record_stays_logged_out_until_a_login(desk: Any, owner: str, kind: str) -> None:
     """The version a logout by ID stored is kept (`hub.credential.ended_version`), also over a new name and the write of
-    a device that made no login; a login of the owner's client or of the platform itself ends it."""
+    a device that made no login; a login of the owner's client or of the platform itself ends it. The time of the login
+    moves with the same writes."""
     studio = _studio(desk)
     org, record_id, device = owner == "organization", str(uuid7()), studio.scene.device
+    times = LoginTimes(desk, studio, record_id)
     author = studio.scene.admin if org else studio.scene.writer
     _online(studio, device)
 
@@ -1790,6 +1810,7 @@ def test_a_further_record_stays_logged_out_until_a_login(desk: Any, owner: str, 
     def after(answer: Any, version: int) -> tuple[Any, ...]:
         assert (answer.status_code, answer.json()) == (200, {"version": version}), answer.text
         [found] = studio.rows(LOGIN_STATE, record_id)
+        times.noted()
         return tuple(found)
 
     def by_owner(version: int, **said: Any) -> tuple[Any, ...]:
@@ -1810,14 +1831,16 @@ def test_a_further_record_stays_logged_out_until_a_login(desk: Any, owner: str, 
     # the platform's own login names the account's address without a request
     named: Json = {"address": own_address(studio.org_epoch()), "addresses": [org_address(studio.org)]} if org else {}
     assert by_device(8, **(named or {"address": own_address()})) == (8, None, True)
+    assert times.moved() == [True, False, False, True, False, True, True]
 
 
 @pytest.mark.parametrize("kind", [first_program.KIND, KIND])
 def test_a_logged_out_record_stays_so_at_its_new_owner(desk: Any, kind: str) -> None:
     """A move writes the same login under another key (`orgowned.put_item`), so one that ended is none there either, and
-    one that is there stays one."""
+    one that is there stays one, since the same time."""
     studio = _studio(desk)
     person, record_id = studio.promote(studio.scene.writer), str(uuid7())
+    times = LoginTimes(desk, studio, record_id)
     login = PROGRAM_LOGIN if kind == KIND else first_program._body()
 
     def own(version: int) -> Json:
@@ -1835,15 +1858,19 @@ def test_a_logged_out_record_stays_so_at_its_new_owner(desk: Any, kind: str) -> 
         answer = _item(studio, person, job, record, version - 1, use={"pool": False, "orgs": []})
         assert (answer.status_code, answer.json()["version"]) == (200, version), answer.text
         [found] = studio.rows(LOGIN_STATE, record_id)
+        times.noted()
         return tuple(found)
 
     assert desk.put(person, own(1), 0).status_code == 200
+    times.noted()
     assert moved("to_org", 2) == (2, None, True)
     assert moved("to_user", 3) == (3, None, True)
     ended = _put(person, own(4), 3, logout=True, use={"pool": False, "orgs": []})
     assert ended.status_code == 200, ended.text
+    times.noted()
     assert moved("to_org", 5) == (5, 5, False)
     assert moved("to_user", 6) == (6, 6, False)
+    assert times.moved() == [False, False, True, False, False]
 
 
 @pytest.mark.parametrize("kind", [first_program.KIND, KIND])

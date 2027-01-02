@@ -2,10 +2,11 @@
 
 | Task | Loop |
 |---|---|
-| `vm-pool` | reconciliation (once), on-demand pass, refill, golden switch and clean-up, test VMs, replace, rebuild |
+| `vm-pool` | reconciliation (once), on-demand, refill, missing, golden switch, clean-up, test VMs, replace, rebuild |
 | `vm-idle` | health probe of the running VMs every 5 s, idle stop every 60 s (after the reconciliation) |
 
 `vm-pool` runs its steps after every assignment and every 60 s; the clean-up (`vm.golden_cleanup`) at most every 10 min.
+Before the golden switch it finds the stopped workgroup VMs whose Lima instance is gone (`VmManager.missing_pass`).
 Its last steps delete the VMs of finished test tasks (ADR-112), carry out the operators' `agent-runner vm replace`
 requests and make the fresh VM of every workgroup VM whose instance was found missing and whose sessions wait to
 continue (HOT-38).
@@ -284,6 +285,7 @@ async def run_pool(context: Any) -> None:
         if manager.on_demand is not None:
             await guard("on_demand_clean", manager.on_demand.clean_pass())
         await guard("refill", manager.refill())
+        await guard("missing_pass", manager.missing_pass())
         await guard("golden_switch", manager.golden_switch.run_pass())
         await guard("golden_cleanup", manager.golden_cleanup.run_pass())
         await guard("dedicated_pass", manager.dedicated_pass())

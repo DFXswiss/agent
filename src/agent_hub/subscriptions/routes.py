@@ -130,7 +130,7 @@ from agent_hub.features import (
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.readlog import DEFERRED_KEY, Deferred
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
-from agent_hub.models import candidate_rows, pending
+from agent_hub.models import candidate_rows, listnames, pending
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
@@ -312,7 +312,7 @@ def _json(body: dict[str, Any]) -> bytes:
 async def _encoded(body: dict[str, Any]) -> Response:
     """`body` (plain JSON values only) as the JSON response FastAPI would write for it, encoded off the event loop: the
     list and the figures of a user with hundreds of subscriptions are answers of hundreds of KB, and their encoding on
-    the loop held every other request of the page (owner rule 2026-12-12: the page loads within 100 ms)."""
+    the loop held every other request of the page (rule E-87: the page loads within its maximum)."""
     return Response(await asyncio.to_thread(_json, body), media_type="application/json")
 
 
@@ -1267,7 +1267,7 @@ async def list_device_subscriptions(
             raise HubError("not_found")
         notices.clear(connection, device, owner, kind, now)
         found = store.owner_records(connection, owner, kind) if served else []
-        return {"subscriptions": [store.subscription_meta(item) for item in found]}
+        return {"subscriptions": [store.device_row(item) for item in found]}
 
     return await _in_transaction(context, work)
 
@@ -1965,5 +1965,8 @@ async def post_org_rotation_finish(
         )
 
     rotated, count = await _in_transaction(context, work, once_more=True)
+    # committed: the organization's key has a new epoch and its records are sealed anew, so the stored model lists that
+    # show them are computed again, as after a rotation in one request (ADR-5092; memory only, no statement)
+    listnames.named(orgs=(found,), everyone=True)
     notices.hint_devices(rotated.devices, found)
     return {"epoch": body.epoch, "records": count}

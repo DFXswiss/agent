@@ -12,14 +12,14 @@ without a conflict; a file without these lines is read as well and stays without
 column is read as one that is not ignored.
 
     python3 scripts/last_test_results.py --ignore "<run>" <time> <task>
-    python3 scripts/last_test_results.py --ignore "<run>" <time> "106.2 ms: <statement or call>"
+    python3 scripts/last_test_results.py --ignore "<run>" <time> "506.2 ms: <statement or call>"
     python3 scripts/last_test_results.py --unignore "<run>"
 
 set and take back `ignored_until`. Until that time (`2027-01-10T00:00:00Z`) the row holds nothing back, whatever it
 says. The entry of a time that is set says why (`refused`, ADR-3374), so a list without a folder of entries takes none:
 it names the agent.dfx.swiss task that repairs the row, at most `IGNORE_DAYS` days ahead, or, for a run that is red only
-because something took over 100 ms, the measured value with its statement or call, at most 30 days ahead. A time from
-before that rule stays until it comes, at most 30 days ahead at every moment a check reads it (`ignored` of
+because something took over the default maximum, the measured value with its statement or call, at most 30 days ahead. A
+time from before that rule stays until it comes, at most 30 days ahead at every moment a check reads it (`ignored` of
 `scripts/response_times.py`). When it may be used says `images/harness/topics/tests.md`. A pass that is entered takes
 the time back by itself. A failure leaves it, but takes back one with an overrun: nobody has said yet that the new run
 is red for that alone (`renewed`). Nothing here changes a result.
@@ -70,8 +70,9 @@ that failed in any report of a call has failed, whatever the others say; else it
 the future is refused, and a row of the file with such a start or with a start in another form loses its values, so the
 next real run fills it. The clocks of two machines may lie five minutes apart; a row of the file that lies ahead by less
 gives way to every real run, also an earlier one, unless it failed. A Vitest file that failed without a failed test, or
-with an error of its own (a hook, an import), has no passed test: they are entered as failed. A report that names no
-test, or a Vitest file without one, is refused. With `--leave-out` a refused report is named and left out in place of
+with an error of its own (a hook, an import), has no passed test: they are entered as failed. Of a pytest report with a
+file that was not collected only the failures count; without one it is refused (`junit`). A report that names no test,
+or a Vitest file without one, is refused. With `--leave-out` a refused report is named and left out in place of
 refusing the call, also one with a run of the future, and a test whose list is missing passes nothing. `vitest list`
 reads the source, so it names the cases of `it.each` by their template (`reads %s`): a name of a report that only a
 template of the same file fits is a case of that test. No value is guessed.
@@ -229,7 +230,10 @@ def skip_result(skipped: ET.Element | None) -> str | None:
 
 
 def junit(text: str, cores: str, root: Path) -> Cases:
+    """The cases of a JUnit report. Of one with a file pytest could not collect only the failures count, so they are
+    never lost with it; without one it is refused, because the tests of that file are missing."""
     cases: Cases = {}
+    uncollected = ""
     for suite in ET.fromstring(text).iter("testsuite"):
         for case in suite.findall("testcase"):
             bad = case.find("failure") is not None or case.find("error") is not None
@@ -242,13 +246,19 @@ def junit(text: str, cores: str, root: Path) -> Cases:
             seconds = float(case.get("time", "0"))
             classname, name = case.get("classname", ""), case.get("name", "")
             if not classname:
-                raise ReportError(f"{name}: not collected, so the report names no test")
+                uncollected = uncollected or name
+                continue
             key = pytest_junit(classname, name, root)
             # a failed test with an error in its teardown has two test cases, the second with the teardown's time alone
             if earlier := cases.get(key):
                 seconds += float(earlier.seconds)
                 result = "fail" if result == "fail" else earlier.result
             cases[key] = ran(suite.get("timestamp", ""), seconds, cores, result)
+    if uncollected:
+        cases = {key: run for key, run in cases.items() if run.result == "fail"}
+        if not cases:
+            raise ReportError(f"{uncollected}: not collected, so the report names no test")
+        print(f"{uncollected}: not collected, so only the failures of its report count")
     return some(cases)
 
 
@@ -681,7 +691,9 @@ def refused(until: str, why: str, result: str, now: datetime) -> str:
     if over and result != "fail":
         return f"ignored until {until} for an overrun, but its last run is not red"
     if not over and not entries.TASK.fullmatch(why):
-        return f"ignored until {until} without the ID of the task that repairs it or an overrun of 100 ms"
+        return f"ignored until {until} without the ID of the task that repairs it or an overrun"
+    if over and not entries.over_maximum(why):
+        return f"ignored until {until} for a value within the default maximum of {entries.DEFAULT_MAX_MS:g} ms"
     return ""
 
 

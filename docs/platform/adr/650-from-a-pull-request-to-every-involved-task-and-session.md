@@ -221,7 +221,7 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
 - The order of the pull requests of a number and their recorded outcomes stay develop's rule: only the next pull
   request ends or delays one, and a recorded merge or closing counts only for the group of its creation.
   This pull request tried two extensions and the reviews found, in three rounds, histories where each did worse than
-  develop; at da68f602 both were taken out, not refined.
+  develop; after the reviews at da68f602, aa886eec took both out, not refined.
   The first let a pull request that is not the neighbour end or delay an older one whose facts it contradicts; a read
   of the old pull request from the response cache, after the new one of its number began, then ended or delayed the
   new one, and the push went to a later pull request instead of the open #1.
@@ -273,6 +273,9 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   `pull_of_branch` judges by develop's rule unchanged (`_spans`, `_pulls`, `_joined`, `_judged`, `_fits`); what this
   addendum changes there is how the rows are read: the bounded reads of a number below, in statements of at most
   `store._BATCH` pairs, and one snapshot of the store per push or rebase (`store.snapshot`).
+  Since #5626 equal times have one order.
+  Pull requests of one number that began at the same moment follow each other by what identifies them, then by their last proof, then by their facts: first those known by a creation or an adoption alone, then those an observation names with an ID, last those known by their branch alone (`store._known_by`).
+  In the same place the lower number comes first, then the one that began first.
   Outside `pull_of_branch` it changes the comparison of IDs for a session's own creations (`OWN_CREATION`,
   `settle_own_adoptions`) and `store.read_before`, which tell the new #1 of a repository made anew from the old #1.
 - The bound of the reads of a number with more than `store.ENOUGH` closings, reads and merge preparations (Review 2 of
@@ -314,11 +317,34 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   such a read, lost the push to the task's #2 opened after it; so that repair is taken out.
 - The session's own creation (`OWN_CREATION`, CI-02 D-12) requires equal immutable IDs where both rows name one: the
   ID of the pull request and the ID of its head's repository.
-  The read a session made before (`read_before`) compares only the ID of the head's repository and the head branch,
-  each where both rows name one.
+  The read a session made before (`read_before`) compares the ID of the head's repository and the head branch, each
+  where both rows name one, and not the ID of the pull request: no read it compares names that ID
+  (`github.get_pull_request`, `github.list_commits` and `github.list_reviews` answer without it), so the comparison
+  could never apply; the follow-up of #4598 left it out rather than widen three answers of the API.
+  Where the session read one of another ID or branch before, a read that does not name that fact (a list of commits or
+  reviews names none) may be of that other pull request, so it does not count as a read of this one; only one that
+  names the same ID or branch does.
   Name and number alone took the new #1 of a repository made anew under the same name for the session's own old #1:
   its adoption was settled without a registration, its link stayed sealed as created, and the merge owner's exemption
   lost the adoption that should deny it.
+  The CI controller's question which session created a pull request (`ci.area.Area.pull`) compares the ID of the pull
+  request in the same way since the follow-up of #4598: the controller names GitHub's ID of each open pull request
+  (`pull_id`) and a creation whose result names another ID does not count.
+  The hub's links (`ci.links.HubPulls`) name repository and number only: a link of a session whose creation on this
+  device names another ID does not count either, and a link of a session on another device is taken as before.
   A creation found again after a lost answer is the session's own only by the author and time window of
-  `github.pulls._own`; another session of the same GitHub account that opened the pull request inside that window
-  can still be taken for it, which this addendum does not close.
+  `github.pulls._own`, and since the follow-up of #4598 only while no other session of this device may have opened it
+  for the same repository, head and base.
+  Since the follow-up of #5010 both are answered by what was sent (`operations.creations`, `runner.creation_post`): the
+  device keeps every `POST` before it leaves and how it ended, so the final result of an operation is no evidence about
+  an earlier `POST` of it, and an operation without a `POST` claims and excludes nothing.
+  A find another session's `POST` may have opened is undecided: it names those rows, is registered as `adopted` at once
+  (the hub links it with that row, ADR-608; the device's own registration of the link waits for the decision as long as
+  that of every adopted link, `store.ADOPTED_WAIT_S`), and becomes the session's
+  creation as soon as each of them is known to have opened nothing or another pull request.
+  The same operation is then registered again as `created`; the hub takes that one change of a role (03-api.md,
+  `POST /v1/device/pr-involvement`), so nobody waits for the decision to know that the session works on it.
+  Otherwise two sessions racing on one head could both end as adopters, or one could claim the creation of the other.
+  A session of the same GitHub account on another device is not seen there.
+  Of several finds of one session one alone is its creation, whether it was decided at once or later: the result is
+  stored and compared under one lock (`operations.creations.keep_one`, follow-up of #5101).

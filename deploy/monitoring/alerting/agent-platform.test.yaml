@@ -711,22 +711,96 @@ tests:
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: hub-host, device: late-device }
 
-  # The backlog of a device: operations over 2 minutes without a reported start fire once they last 5 minutes; a backlog
-  # that ends before does not.
+  # A start without a decision: the hub names the worst of 4 minutes itself, so the rule has no `for`; a start that is
+  # repaired within its first seconds does not fire.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_start_undecided_seconds{server="hub-host", kind="order"}'
+        values: '840x40'
+      - series: 'agent_hub_start_undecided_seconds{server="hub-host", kind="placement"}'
+        values: '6x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-hub-start-undecided
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: hub-host, kind: order }
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_start_undecided_seconds{server="hub-host", kind="order"}'
+        values: '6x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-hub-start-undecided
+        exp_alerts: []
+
+  # A hub whose job no longer measures: the hub names the age itself, so the rule has no `for`; the age between two
+  # writes of a hub that measures does not fire.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_start_measured_age_seconds{server="hub-host"}'
+        values: '180x40'
+      - series: 'agent_hub_start_measured_age_seconds{server="busy-hub"}'
+        values: '9x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-hub-start-unmeasured
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host }
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_start_measured_age_seconds{server="busy-hub"}'
+        values: '9x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-hub-start-unmeasured
+        exp_alerts: []
+
+  # The queue of the access decisions: the hub counts how long nothing was closed; a busy queue that moves does not fire.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_access_pending_still_seconds{server="hub-host"}'
+        values: '240x40'
+      - series: 'agent_hub_access_pending_still_seconds{server="busy-hub"}'
+        values: '60x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-hub-access-queue-still
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host }
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_access_pending_still_seconds{server="busy-hub"}'
+        values: '60x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-hub-access-queue-still
+        exp_alerts: []
+
+  # The backlog of a device: operations over 2 minutes without a reported start fire once they last 5 minutes and
+  # until the backlog ends; one that ends before does not fire.
   - interval: 15s
     input_series:
       - series: 'agent_hub_device_operations_waiting{server="hub-host", device="late-device"}'
-        values: '40x60'
+        values: '40x32 stale'
       - series: 'agent_hub_device_operations_waiting{server="hub-host", device="short-device"}'
         values: '40x8 stale'
     alert_rule_test:
       - eval_time: 4m
         alertname: agent-hub-device-operations-waiting
         exp_alerts: []
-      - eval_time: 6m
+      # the first evaluation at which the backlog lasted 5 minutes
+      - eval_time: 5m
         alertname: agent-hub-device-operations-waiting
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: hub-host, device: late-device }
+      - eval_time: 8m
+        alertname: agent-hub-device-operations-waiting
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host, device: late-device }
+      # the device reported the starts: its series ended and the alert with it
+      - eval_time: 9m
+        alertname: agent-hub-device-operations-waiting
+        exp_alerts: []
 
   # The hub's unclean starts (task 01a29f27): the hub counts the 24 hours itself, so the rule has no `for`. Two unclean
   # starts within the day fire at once; one (a host reboot) does not.
@@ -765,7 +839,7 @@ tests:
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: hub-host }
 
-  # Reads of the core pull requests (ADR-1137 section 7): every summary read of slow-hub takes 0.1 to 0.25 s (p95
+  # Reads of the core pull requests (ADR-1137 section 7): every summary read of slow-hub takes 0.5 to 1 s (p95
   # about 0.24 s), so the rate is defined from minute 1 and the rule fires at minute 11; fast-hub answers within 5 ms
   # and never fires.
   - interval: 15s
@@ -781,9 +855,9 @@ tests:
       - series: 'agent_hub_pulls_read_seconds_bucket{server="slow-hub", route="summary", le="0.1"}'
         values: '0x160'
       - series: 'agent_hub_pulls_read_seconds_bucket{server="slow-hub", route="summary", le="0.25"}'
-        values: '0+10x160'
+        values: '0x160'
       - series: 'agent_hub_pulls_read_seconds_bucket{server="slow-hub", route="summary", le="0.5"}'
-        values: '0+10x160'
+        values: '0x160'
       - series: 'agent_hub_pulls_read_seconds_bucket{server="slow-hub", route="summary", le="1.0"}'
         values: '0+10x160'
       - series: 'agent_hub_pulls_read_seconds_bucket{server="slow-hub", route="summary", le="2.5"}'
@@ -1466,42 +1540,48 @@ tests:
         alertname: agent-hub-github-handoff-failed
         exp_alerts: []
 
-  # Requests over 100 ms (ADR-1191 section 7). The hub writes its file every minute, so a request's maximum stands in
-  # four samples. /v1/tasks/{task} has one request of 150 ms at minute 2: it fires from the next evaluation and clears
-  # once the request left the 15-minute window. /v1/example/new is a route whose first request after a hub start is the
-  # slow one (its series begins with it): the maximum fires although increase() of the new counter counts nothing.
-  # /v1/example/stream is a stream that is no open call: the kind decides nothing, it fires. The outbox, an open call of
-  # section 5, has one request of 500 ms at minute 2: it fires agent-hub-open-call-over-budget and not the rule of the
-  # other calls (open is not exempt, it is alarmed apart); so does the long poll of the laptop bridge, which holds 20 s
-  # on purpose (measured to its answer). A request of exactly 100 ms is within the bound.
+  # Requests over the maximum of their endpoint (ADR-1191 section 7). The hub writes its file every minute, so a
+  # request's longest duration stands in four samples, and the maximum of its route beside it. /v1/tasks/{task} has one
+  # request of 600 ms at minute 2: it fires from the next evaluation and clears once the request left the 15-minute
+  # window. /v1/example/new is a route whose first request after a hub start is the slow one (its series begins with it):
+  # the longest duration fires although increase() of the new counter counts nothing. /v1/example/stream is a stream: the
+  # kind decides nothing, it fires. /v1/example/poll holds 20 s on purpose within its maximum of 20.5 s and never fires,
+  # /v1/example/held held 21 s and does. /v1/example/low has a maximum of 50 ms: 60 ms fire. A request of exactly its
+  # maximum is within it.
   - interval: 15s
     input_series:
       - series: 'agent_hub_request_duration_seconds_max{server="hub-host", method="GET", route="/v1/tasks/{task}", kind="plain"}'
-        values: '0.02x7 0.15x3 0.02x100'
+        values: '0.02x7 0.6x3 0.02x100'
+      - series: 'agent_hub_request_limit_seconds{server="hub-host", method="GET", route="/v1/tasks/{task}", kind="plain"}'
+        values: '0.5x110'
       - series: 'agent_hub_requests_over_budget_total{server="hub-host", method="GET", route="/v1/tasks/{task}", kind="plain"}'
         values: '0x7 1x103'
       - series: 'agent_hub_request_duration_seconds_max{server="hub-host", method="POST", route="/v1/example/new", kind="plain"}'
-        values: '_x7 0.15x3 0.02x100'
+        values: '_x7 0.6x3 0.02x100'
+      - series: 'agent_hub_request_limit_seconds{server="hub-host", method="POST", route="/v1/example/new", kind="plain"}'
+        values: '_x7 0.5x103'
       - series: 'agent_hub_requests_over_budget_total{server="hub-host", method="POST", route="/v1/example/new", kind="plain"}'
         values: '_x7 1x103'
       - series: 'agent_hub_request_duration_seconds_max{server="hub-host", method="GET", route="/v1/example/stream", kind="stream"}'
-        values: '0.02x7 0.2x3 0.02x100'
-      - series: 'agent_hub_request_duration_seconds_max{server="hub-host", method="POST", route="/v1/device/outbox", kind="plain"}'
-        values: '0.02x7 0.5x3 0.02x100'
-      - series: 'agent_hub_requests_over_budget_total{server="hub-host", method="POST", route="/v1/device/outbox", kind="plain"}'
-        values: '0x7 1x103'
-      - series: 'agent_hub_request_open_call{server="hub-host", method="POST", route="/v1/device/outbox"}'
-        values: '1x110'
-      - series: 'agent_hub_request_duration_seconds_max{server="hub-host", method="POST", route="/v1/me/host/poll", kind="long_poll"}'
+        values: '0.02x7 0.7x3 0.02x100'
+      - series: 'agent_hub_request_limit_seconds{server="hub-host", method="GET", route="/v1/example/stream", kind="stream"}'
+        values: '0.5x110'
+      - series: 'agent_hub_request_duration_seconds_max{server="hub-host", method="POST", route="/v1/example/poll", kind="long_poll"}'
         values: '0.02x7 20x3 0.02x100'
-      - series: 'agent_hub_request_open_call{server="hub-host", method="POST", route="/v1/me/host/poll"}'
-        values: '1x110'
-      - series: 'agent_hub_request_duration_seconds_max{server="hub-host", method="GET", route="/v1/stream", kind="stream"}'
-        values: '0.01x110'
-      - series: 'agent_hub_request_open_call{server="hub-host", method="GET", route="/v1/stream"}'
-        values: '1x110'
+      - series: 'agent_hub_request_limit_seconds{server="hub-host", method="POST", route="/v1/example/poll", kind="long_poll"}'
+        values: '20.5x110'
+      - series: 'agent_hub_request_duration_seconds_max{server="hub-host", method="POST", route="/v1/example/held", kind="long_poll"}'
+        values: '0.02x7 21x3 0.02x100'
+      - series: 'agent_hub_request_limit_seconds{server="hub-host", method="POST", route="/v1/example/held", kind="long_poll"}'
+        values: '20.5x110'
+      - series: 'agent_hub_request_duration_seconds_max{server="hub-host", method="GET", route="/v1/example/low", kind="plain"}'
+        values: '0.02x7 0.06x3 0.02x100'
+      - series: 'agent_hub_request_limit_seconds{server="hub-host", method="GET", route="/v1/example/low", kind="plain"}'
+        values: '0.05x110'
       - series: 'agent_hub_request_duration_seconds_max{server="hub-host", method="GET", route="/v1/example/bound", kind="plain"}'
-        values: '0.1x110'
+        values: '0.5x110'
+      - series: 'agent_hub_request_limit_seconds{server="hub-host", method="GET", route="/v1/example/bound", kind="plain"}'
+        values: '0.5x110'
     alert_rule_test:
       - eval_time: 1m
         alertname: agent-hub-request-over-budget
@@ -1512,33 +1592,15 @@ tests:
           - exp_labels: { severity: warning, component: agent-platform, server: hub-host, method: GET, route: "/v1/tasks/{task}", kind: plain }
           - exp_labels: { severity: warning, component: agent-platform, server: hub-host, method: POST, route: /v1/example/new, kind: plain }
           - exp_labels: { severity: warning, component: agent-platform, server: hub-host, method: GET, route: /v1/example/stream, kind: stream }
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host, method: POST, route: /v1/example/held, kind: long_poll }
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host, method: GET, route: /v1/example/low, kind: plain }
       - eval_time: 18m
         alertname: agent-hub-request-over-budget
         exp_alerts: []
-      - eval_time: 1m
-        alertname: agent-hub-open-call-over-budget
-        exp_alerts: []
-      - eval_time: 3m
-        alertname: agent-hub-open-call-over-budget
-        exp_alerts:
-          - exp_labels: { severity: warning, component: agent-platform, server: hub-host, method: POST, route: /v1/device/outbox, kind: plain }
-          - exp_labels: { severity: warning, component: agent-platform, server: hub-host, method: POST, route: /v1/me/host/poll, kind: long_poll }
-      - eval_time: 18m
-        alertname: agent-hub-open-call-over-budget
-        exp_alerts: []
     promql_expr_test:
-      # the count the open-call alert shows (D): only the open calls with a counter
+      # the count the alert shows (D): the new series counts nothing at first
       - expr: >-
           sum by (server, method, route, kind) (increase(agent_hub_requests_over_budget_total[15m]))
-          and on (server, method, route) agent_hub_request_open_call
-        eval_time: 16m
-        exp_samples:
-          - labels: '{server="hub-host", method="POST", route="/v1/device/outbox", kind="plain"}'
-            value: 1
-      # the count the alert shows (D): the outbox is left out, the new series counts nothing at first
-      - expr: >-
-          sum by (server, method, route, kind) (increase(agent_hub_requests_over_budget_total[15m]))
-          unless on (server, method, route) agent_hub_request_open_call
         eval_time: 16m
         exp_samples:
           - labels: '{server="hub-host", method="GET", route="/v1/tasks/{task}", kind="plain"}'
@@ -1546,15 +1608,29 @@ tests:
           - labels: '{server="hub-host", method="POST", route="/v1/example/new", kind="plain"}'
             value: 0
 
-  # Statements over 100 ms (ADR-1191 section 3): a statement of a request of 120 ms at minute 2 fires with the start of
-  # its text and clears after the window; a statement of a job of 500 ms is no call and never fires.
+  # Statements over their maximum (ADR-1191 section 3): a statement of a request of 600 ms at minute 2 fires with the
+  # start of its text and clears after the window. The same shape behind a request that may hold 20.5 s ran 600 ms and is
+  # within, and so is one of 60 ms behind a request with a maximum of 50 ms: a statement has at least the default. A
+  # statement of a job of 700 ms is no call and never fires.
   - interval: 15s
     input_series:
       - series: 'agent_hub_statement_duration_seconds_max{server="hub-host", owner="GET /v1/tasks/{task}", statement="0123456789ab"}'
-        values: '0.01x7 0.12x3 0.01x100'
+        values: '0.01x7 0.6x3 0.01x100'
+      - series: 'agent_hub_statement_limit_seconds{server="hub-host", owner="GET /v1/tasks/{task}", statement="0123456789ab"}'
+        values: '0.5x110'
       - series: 'agent_hub_statements_over_budget_total{server="hub-host", owner="GET /v1/tasks/{task}", statement="0123456789ab"}'
         values: '0x7 1x103'
+      - series: 'agent_hub_statement_duration_seconds_max{server="hub-host", owner="POST /v1/example/poll", statement="0123456789ab"}'
+        values: '0.6x110'
+      - series: 'agent_hub_statement_limit_seconds{server="hub-host", owner="POST /v1/example/poll", statement="0123456789ab"}'
+        values: '20.5x110'
+      - series: 'agent_hub_statement_duration_seconds_max{server="hub-host", owner="GET /v1/example/low", statement="0123456789ab"}'
+        values: '0.06x110'
+      - series: 'agent_hub_statement_limit_seconds{server="hub-host", owner="GET /v1/example/low", statement="0123456789ab"}'
+        values: '0.5x110'
       - series: 'agent_hub_statement_duration_seconds_max{server="hub-host", owner="job storage.textfile", statement="ba9876543210"}'
+        values: '0.7x110'
+      - series: 'agent_hub_statement_limit_seconds{server="hub-host", owner="job storage.textfile", statement="ba9876543210"}'
         values: '0.5x110'
       - series: 'agent_hub_statements_over_budget_total{server="hub-host", owner="job storage.textfile", statement="ba9876543210"}'
         values: '0+1x110'

@@ -5,17 +5,17 @@ import { applyFrame } from '../../../src/core/net/frames';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { loadQuery, type QueryRead } from '../../../src/core/pulls/links';
 import {
-  END_REREAD_MAX_MS,
-  END_REREAD_MS,
   LINK_SORTS,
   linkSearch,
   linkSort,
   queryKey,
+  READS_AT_ONCE,
   rereadQueries,
-  watchList,
+  rereadShown,
   watchQuery,
 } from '../../../src/core/pulls/queries';
-import type { Store } from '../../../src/core/store/store';
+import { linkId } from '../../../src/core/pulls/state';
+import { createStore } from '../../../src/core/store/store';
 import { taskWorld } from '../tasks/world';
 import { sealedRow } from './rows';
 
@@ -102,15 +102,281 @@ describe('the query of a list of linked pull requests', () => {
 
 describe('the lists on the screen', () => {
   it('reads those of the workgroup again, and none that left the screen', async () => {
-    const store = {} as Store;
-    const [mine, other, gone] = [vi.fn(), vi.fn(), vi.fn()].map((read) => read.mockResolvedValue(undefined));
+    const store = createStore();
+    const reads = [vi.fn(), vi.fn(), vi.fn(), vi.fn()].map((read) => read.mockResolvedValue(undefined));
+    const [mine, other, gone, own] = reads;
     watchQuery(store, 'wg', mine!);
     watchQuery(store, 'other', other!);
     watchQuery(store, 'wg', gone!)();
+    watchQuery(store, 'wg', own!, true);
+    const counts = () => reads.map((read) => read.mock.calls.length);
+    // a change the page made itself: a list that took it over already is left out
     await rereadQueries(store, 'wg');
-    expect(mine).toHaveBeenCalledTimes(1);
-    expect(other).not.toHaveBeenCalled();
-    expect(gone).not.toHaveBeenCalled();
+    expect(counts()).toEqual([1, 0, 0, 0]);
+    // a change the hub told of is none the page made
+    await rereadShown(store, 'wg');
+    expect(counts()).toEqual([2, 0, 0, 1]);
+  });
+
+  it('reads them at each frame of the workgroup and each new connection, at once and what arrives meanwhile once', async () => {
+    const store = createStore();
+    const order: string[] = [];
+    const waiting: (() => void)[] = [];
+    const read = (name: string) => () => {
+      order.push(name);
+      return new Promise<void>((resolve) => waiting.push(resolve));
+    };
+    /** Lets the read that runs end, and what follows it begin. */
+    const next = async () => {
+      waiting.shift()!();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    const frame = (data: unknown) => applyFrame(store, 'pr_links', data, 0);
+    const changed = (wg = 'wg') => frame({ org_id: 'org', wg_id: wg });
+    const connect = () => store.update('connection', (now) => ({ ...now, round: now.round + 1 }));
+    const forget = [watchQuery(store, 'wg', read('list')), watchQuery(store, 'wg', read('beside'), true)];
+    // the reads begin with the frame itself, with no timer before them
+    changed();
+    expect(order.splice(0)).toEqual(['list', 'beside']);
+    changed();
+    connect();
+    changed();
+    // one more read of them all, once the one that runs has ended
+    await next();
+    expect(order).toEqual([]);
+    await next();
+    expect(order.splice(0)).toEqual(['list', 'beside']);
+    await next();
+    await next();
+    expect(order).toEqual([]);
+    // a new connection alone
+    connect();
+    expect(order.splice(0)).toEqual(['list', 'beside']);
+    await next();
+    await next();
+    expect(order).toEqual([]);
+    // another workgroup, a frame of another form and a sign-out ask for nothing
+    changed('other');
+    for (const bad of [null, {}, { wg_id: 5 }]) frame(bad);
+    store.reset();
+    expect(order).toEqual([]);
+    // nor does anything once no list is on the screen, until one is again
+    forget.forEach((leave) => leave());
+    forget[0]!();
+    changed();
+    await rereadShown(store, 'wg');
+    expect(order).toEqual([]);
+    watchQuery(store, 'wg', read('later'));
+    changed();
+    expect(order).toEqual(['later']);
+  });
+
+  /** As many lists as are read at the same time, whose reads wait for `end`, then one that leaves the screen and one
+   *  that stays: the two begin only once a read before them has ended. */
+  function behind() {
+    const store = createStore();
+    const waiting: (() => void)[] = [];
+    const first = vi.fn(() => new Promise<void>((resolve) => waiting.push(resolve)));
+    const [gone, kept] = [vi.fn(() => Promise.resolve()), vi.fn(() => Promise.resolve())];
+    for (let list = 0; list < READS_AT_ONCE; list += 1) watchQuery(store, 'wg', first);
+    const leave = watchQuery(store, 'wg', gone);
+    watchQuery(store, 'wg', kept);
+    return {
+      store,
+      waiting,
+      leave,
+      /** How often the first lists, the one that left and the one that stays were read. */
+      counts: () => [first, gone, kept].map((read) => read.mock.calls.length),
+      /** Lets every read that waits end. */
+      end: () => waiting.splice(0).forEach((resolve) => resolve()),
+    };
+  }
+
+  it('reads no list that left the screen, and none after a sign-out, while the ones before it were read', async () => {
+    const { store, waiting, leave, counts, end } = behind();
+    const reads = rereadShown(store, 'wg');
+    expect(counts()).toEqual([READS_AT_ONCE, 0, 0]);
+    leave();
+    end();
+    await reads;
+    expect(counts()).toEqual([READS_AT_ONCE, 0, 1]);
+    const last = rereadShown(store, 'wg');
+    // what asks for one more read before the sign-out asks for none after it
+    void rereadShown(store, 'wg');
+    store.reset();
+    end();
+    await last;
+    expect(counts()).toEqual([2 * READS_AT_ONCE, 0, 1]);
+    // what asks after it, while a read of before still runs, gets its read
+    const before = rereadShown(store, 'wg');
+    store.reset();
+    void rereadShown(store, 'wg');
+    end();
+    await vi.waitFor(() => expect(waiting).toHaveLength(READS_AT_ONCE));
+    end();
+    await before;
+    expect(counts()).toEqual([4 * READS_AT_ONCE, 0, 2]);
+  });
+
+  it('reads none of them either after a change the page made itself', async () => {
+    const { store, leave, counts, end } = behind();
+    const reads = rereadQueries(store, 'wg');
+    expect(counts()).toEqual([READS_AT_ONCE, 0, 0]);
+    leave();
+    end();
+    await reads;
+    expect(counts()).toEqual([READS_AT_ONCE, 0, 1]);
+    const last = rereadQueries(store, 'wg');
+    store.reset();
+    end();
+    await last;
+    expect(counts()).toEqual([2 * READS_AT_ONCE, 0, 1]);
+  });
+
+  it('reads a bounded number of lists at the same time, so the last one follows after the longest reads', async () => {
+    // review 1 of DFXswiss/agent#4630: Home holds one list per task line, and each was read after the one before it
+    vi.useFakeTimers();
+    try {
+      const store = createStore();
+      const [lists, took] = [3 * READS_AT_ONCE, 100];
+      const began: number[] = [];
+      let [running, most, ended] = [0, 0, 0];
+      for (let list = 0; list < lists; list += 1) {
+        watchQuery(store, 'wg', async () => {
+          began.push(list);
+          running += 1;
+          most = Math.max(most, running);
+          await new Promise((resolve) => setTimeout(resolve, took));
+          running -= 1;
+          ended = Date.now();
+        });
+      }
+      const start = Date.now();
+      const reads = rereadShown(store, 'wg');
+      await vi.advanceTimersByTimeAsync(lists * took);
+      await reads;
+      expect(most).toBe(READS_AT_ONCE);
+      expect(began).toEqual([...Array(lists).keys()]);
+      // the time to the last list: three rounds of reads (300 ms), not the sum of all twelve (1,200 ms)
+      expect(ended - start).toBe((lists / READS_AT_ONCE) * took);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  /** A list on the screen with the link `a`, whose reason the hub stored as `unread`, and the hub's side of it. */
+  async function reasons() {
+    const t = await taskWorld();
+    const since = '2026-12-05T08:00:00.000Z';
+    const untold = (value: string) => ({ since, basis: 'read', reason: value });
+    const watch = { state: 'clean', checked_at: since, conflict_since: null, told_at: null, current: true };
+    const [a, b] = await Promise.all(
+      [1, 2].map((number) => sealedRow(t, { task: TASK, ref: { repo: 'acme/app', number } })),
+    );
+    const answer = (reason: string) => ({ items: [{ ...a!, watch, untold: untold(reason) }, b], next_cursor: null });
+    const waiting: ((value: unknown) => void)[] = [];
+    let first = true;
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => {
+      if (!first) return new Promise((resolve) => waiting.push(resolve));
+      first = false;
+      return answer('unread');
+    });
+    const search = linkSearch({ limit: 10 });
+    const read = (mode: QueryRead) => loadQuery(t.context, t.org, t.wg, search, mode);
+    await read('first');
+    const leave = watchQuery(t.store, t.wg, () => read('again'));
+    return {
+      leave,
+      reason: () =>
+        t.store.getState().pulls.links[linkId(t.wg, a!.epoch as number, a!.tag as string)]!.untold?.reason ?? null,
+      /** The hub's answer of the read that waits longest. */
+      answers: async (reason: string) => {
+        await vi.waitFor(() => expect(waiting).not.toHaveLength(0));
+        waiting.shift()!(answer(reason));
+        const list = () => t.store.getState().pulls.lists[queryKey(t.wg, search)]!;
+        await vi.waitFor(() => expect(list().status).toBe('ready'));
+      },
+      /** The frame after a commit that stored something of the workgroup's links. */
+      stored: () => applyFrame(t.store, 'pr_links', { org_id: t.org, wg_id: t.wg }, 0),
+      frame: (reason: string | null, checked = true) => {
+        const says = { watch: checked ? watch : null, untold: reason === null ? null : untold(reason) };
+        applyFrame(t.store, 'pr_watch', { wg_id: t.wg, epoch: a!.epoch, tag: a!.tag, ...says }, 0);
+      },
+    };
+  }
+
+  it('shows the stored reason in the end when a read another link began still answers the one before', async () => {
+    const { leave, reason, answers, stored, frame } = await reasons();
+    frame('pending');
+    expect(reason()).toBe('pending');
+    // the other link's change is stored first: its read answers this one as it was
+    stored();
+    await answers('unread');
+    expect(reason()).toBe('unread');
+    // the commit that stores the new reason sends the frame as well
+    stored();
+    await answers('pending');
+    expect(reason()).toBe('pending');
+    leave();
+  });
+
+  it.each([
+    ['of the same check', 'reader', true],
+    ['of no check', 'reader', false],
+    ['that clears the check and its reason', null, false],
+  ] as const)('shows the stored reason over a late frame %s during the read', async (_what, late, same) => {
+    const { leave, reason, answers, stored, frame } = await reasons();
+    stored();
+    frame(late, same);
+    expect(reason()).toBe(late);
+    await answers('pending');
+    expect(reason()).toBe('pending');
+    leave();
+  });
+
+  it('keeps the row of the read that began later when a read of another list answers after it', async () => {
+    // review 2 of DFXswiss/agent#4630: the newest read was known per list alone, so the slow first read of one list
+    // put its older answer over the row that the read of another list, begun at the frame `pr_links`, had brought
+    const t = await taskWorld();
+    const since = '2026-12-05T08:00:00.000Z';
+    const watch = { state: 'clean', checked_at: since, conflict_since: null, told_at: null, current: true };
+    const row = await sealedRow(t, { task: TASK, ref: { repo: 'acme/app', number: 1 } });
+    const id = linkId(t.wg, row.epoch as number, row.tag as string);
+    const answer = (reason: string) => ({
+      items: [{ ...row, watch, untold: { since, basis: 'read', reason } }],
+      next_cursor: null,
+    });
+    // the hub's answers wait, each under the person its list asks for ('' for the list of everyone)
+    const waiting = new Map<string, (value: unknown) => void>();
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_body, target) => {
+      const person = new URLSearchParams(target.split('?')[1]).get('person') ?? '';
+      return new Promise((resolve) => waiting.set(person, resolve));
+    });
+    const [everyone, mine] = [linkSearch({ limit: 10 }), linkSearch({ person: 'p', limit: 10 })];
+    const reason = () => t.store.getState().pulls.links[id]?.untold?.reason ?? null;
+    const list = (search: string) => t.store.getState().pulls.lists[queryKey(t.wg, search)]!;
+    const answers = async (person: string, says: string) => {
+      await vi.waitFor(() => expect(waiting.has(person)).toBe(true));
+      waiting.get(person)!(answer(says));
+      waiting.delete(person);
+    };
+    // the list of everyone is read first and answers last, with the row as it was before the other read began
+    const slow = loadQuery(t.context, t.org, t.wg, everyone);
+    const later = loadQuery(t.context, t.org, t.wg, mine);
+    await answers('p', 'pending');
+    await later;
+    expect(reason()).toBe('pending');
+    await answers('', 'unread');
+    await slow;
+    expect(reason()).toBe('pending');
+    // the slow list is the one its own read answered, with the shared row in it
+    expect(list(everyone)).toMatchObject({ status: 'ready', ids: [id] });
+    expect(list(mine)).toMatchObject({ status: 'ready', ids: [id] });
+    // a read that begins after both is the newest word again, of whichever list
+    const again = loadQuery(t.context, t.org, t.wg, everyone, 'again');
+    await answers('', 'reader');
+    await again;
+    expect(reason()).toBe('reader');
   });
 
   it('keeps the total of the hub as it answers it, also against the rows, and none where the hub stores none', async () => {
@@ -217,74 +483,8 @@ describe('the lists on the screen', () => {
     expect(t.client.of(route)).toHaveLength(1);
   });
 
-  it('reads the lists that hold a link again once after the last live end of it, one at a time', async () => {
-    const t = await taskWorld();
-    const row = await sealedRow(t, { task: TASK, ref: { repo: 'acme/app', number: 1 } });
-    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [row], next_cursor: null, total: 1 }));
-    const search = linkSearch({ limit: 10 });
-    const key = queryKey(t.wg, search);
-    await loadQuery(t.context, t.org, t.wg, search);
-    const order: string[] = [];
-    const read = (name: string) => async () => {
-      order.push(`${name} begins`);
-      await Promise.resolve();
-      order.push(`${name} ends`);
-    };
-    const forget = [
-      watchList(t.store, t.wg, key, read('list')),
-      watchList(t.store, t.wg, 'not loaded', read('beside')),
-      watchList(t.store, 'own', key, read('own')),
-      watchList(t.store, 'else', 'not loaded', read('else')),
-    ];
-    const frame = (state: string, at: string) => {
-      const watch = { state, checked_at: at, current: true };
-      applyFrame(t.store, 'pr_watch', { wg_id: t.wg, epoch: row.epoch, tag: row.tag, watch }, 0);
-    };
-    vi.useFakeTimers();
-    try {
-      frame('clean', '2026-12-12T08:00:00.000Z'); // no end: nothing is read for it
-      await vi.advanceTimersByTimeAsync(END_REREAD_MS);
-      expect(order).toEqual([]);
-      frame('closed', '2026-12-12T09:00:00.000Z');
-      await vi.advanceTimersByTimeAsync(END_REREAD_MS - 1);
-      frame('merged', '2026-12-12T10:00:00.000Z');
-      await vi.advanceTimersByTimeAsync(END_REREAD_MS - 1);
-      expect(order).toEqual([]);
-      await vi.advanceTimersByTimeAsync(1);
-      const each = ['list', 'beside', 'own'].flatMap((name) => [`${name} begins`, `${name} ends`]);
-      expect(order.splice(0)).toEqual(each);
-      // a list that left the screen is not read, and a sign-out asks for nothing
-      frame('closed', '2026-12-12T11:00:00.000Z');
-      forget[0]!();
-      forget[1]!();
-      await vi.advanceTimersByTimeAsync(END_REREAD_MS);
-      expect(order.splice(0)).toEqual(['own begins', 'own ends']);
-      // ends that keep arriving do not postpone the read without limit, and the last of them gets its own
-      const step = END_REREAD_MS - 2000;
-      const rounds = END_REREAD_MAX_MS / step;
-      for (let round = 0; round < rounds; round += 1) {
-        expect(order).toEqual([]);
-        frame(round % 2 === 0 ? 'merged' : 'closed', '2026-12-12T12:00:00.000Z');
-        await vi.advanceTimersByTimeAsync(round < rounds - 1 ? step : step - 1);
-      }
-      expect(order).toEqual([]);
-      await vi.advanceTimersByTimeAsync(1);
-      expect(order.splice(0)).toEqual(['own begins', 'own ends']);
-      await vi.advanceTimersByTimeAsync(END_REREAD_MS - step - 1);
-      expect(order).toEqual([]);
-      await vi.advanceTimersByTimeAsync(1);
-      expect(order.splice(0)).toEqual(['own begins', 'own ends']);
-      await vi.advanceTimersByTimeAsync(END_REREAD_MAX_MS);
-      expect(order).toEqual([]);
-      t.store.reset();
-      await vi.advanceTimersByTimeAsync(END_REREAD_MS);
-      expect(order).toEqual([]);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it('reads nothing for a store without a list on the screen', async () => {
-    await expect(rereadQueries({} as Store, 'wg')).resolves.toBeUndefined();
+    await expect(rereadQueries(createStore(), 'wg')).resolves.toBeUndefined();
+    await expect(rereadShown(createStore(), 'wg')).resolves.toBeUndefined();
   });
 });

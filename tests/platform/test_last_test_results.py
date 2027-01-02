@@ -56,6 +56,12 @@ PYTEST = """<?xml version="1.0" encoding="utf-8"?>
 <testcase classname="hub.test_a" name="test_late" time="3"><error message="teardown"/></testcase>
 </testsuite></testsuites>
 """
+UNCOLLECTED = (
+    '<testsuites><testsuite name="pytest" timestamp="2026-12-24T10:00:00.5+01:00">'
+    '<testcase classname="" name="hub.test_gone" time="0"><error message="collection failure"/></testcase>'
+    "{}</testsuite></testsuites>"
+)
+"""The report of a run with a test file that did not load, as pytest writes it, with the cases of the others."""
 VITEST_ROW = "web/tests/core/a.test.ts > group > same"
 PAGE_ROW = "web/e2e/a.spec.ts > page > opens"
 OLD, HUB, UNITS, PAGES, BUILD = "legacy", "hub", "web units", "web pages", "web build"
@@ -320,7 +326,8 @@ def test_the_list_of_pytest(root: Path) -> None:
         ("no report", "no report or list"),
         ("hub/test_gone.py::test_a\n", "no such test file"),
         (PYTEST.replace("hub.test_a", "hub.test_gone"), "no such test file"),
-        (PYTEST.replace("tests.test_old", ""), "not collected"),
+        (UNCOLLECTED.format('<testcase classname="hub.test_a" name="test_c" time="1"/>'), "not collected"),
+        (UNCOLLECTED.format(""), "not collected"),
         # `gh api --paginate` without `--slurp` writes one page behind the other
         ('{"jobs": []}{"jobs": []}', "several pages one behind the other"),
         ('{"suites": []}{"suites": []}', "several pages one behind the other"),
@@ -335,6 +342,17 @@ def test_the_list_of_pytest(root: Path) -> None:
 def test_what_it_cannot_place_is_refused(root: Path, text: str, message: str) -> None:
     with pytest.raises(results.ReportError, match=message):
         results.read(text, "1", root)
+
+
+def test_a_file_that_was_not_collected_hides_no_failure(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Of such a report only the failures count: no pass, because the tests of that file are missing."""
+    cases = (
+        '<testcase classname="hub.test_a" name="test_c" time="2"/>'
+        '<testcase classname="tests.test_old" name="test_c" time="3"><failure message="no"/></testcase>'
+    )
+    found = results.read(UNCOLLECTED.format(cases), "4", root)
+    assert found == {("tests/test_old.py::test_c", ""): Run(AT, "3.000", "4", "fail")}
+    assert capsys.readouterr().out == "hub.test_gone: not collected, so only the failures of its report count\n"
 
 
 def test_a_report_of_runs_needs_the_cores(root: Path) -> None:
@@ -815,7 +833,7 @@ def test_no_time_is_set_without_the_task_that_repairs_the_row(
     assert results.entries.held(file) == {}
 
 
-OVER = "106.2 ms: SELECT 1, 'pulls'"
+OVER = "506.2 ms: SELECT 1, 'pulls'"
 
 
 @pytest.mark.parametrize(
@@ -823,12 +841,13 @@ OVER = "106.2 ms: SELECT 1, 'pulls'"
     [
         ("2027-01-23T12:00:00Z", OVER, "fail", ""),  # exactly 30 days
         ("2027-01-23T12:00:01Z", OVER, "fail", "at most 30 days ahead"),
-        (SOON, "100.001 ms: COMMIT", "fail", ""),
-        (SOON, "100 ms: COMMIT", "fail", "or an overrun of 100 ms"),
-        (SOON, "106.2 ms: ", "fail", "or an overrun of 100 ms"),
-        (SOON, "106.2 ms", "fail", "or an overrun of 100 ms"),
-        (SOON, "106.2 ms: a\nb", "fail", "or an overrun of 100 ms"),
-        (SOON, "too slow", "fail", "or an overrun of 100 ms"),
+        (SOON, "500.001 ms: COMMIT", "fail", ""),
+        (SOON, "500 ms: COMMIT", "fail", "within the default maximum of 500 ms"),
+        (SOON, "106.2 ms: COMMIT", "fail", "within the default maximum of 500 ms"),
+        (SOON, "506.2 ms: ", "fail", "or an overrun"),
+        (SOON, "506.2 ms", "fail", "or an overrun"),
+        (SOON, "506.2 ms: a\nb", "fail", "or an overrun"),
+        (SOON, "too slow", "fail", "or an overrun"),
         (SOON, OVER, "pass", "its last run is not red"),
         (SOON, OVER, "", "its last run is not red"),
     ],

@@ -25,12 +25,18 @@ the model for a failure that is no failure of the head nor before a red run was 
   `[[run id, attempt], ...]`, only when every red check left is a `plain` check run of the head whose workflow run of
   the head (`GET /repos/{repo}/actions/runs?head_sha=`, by its check suite) has finished below its third attempt (the
   bound of ADR-692: a run at its third attempt is left failed); a red status, a red run of the merge commit, a `gate`
-  or `unread` run, or a run without its workflow run leaves it empty - the model has to look at it anyway.
+  or `unread` run, or a run without its workflow run leaves it empty - the model has to look at it anyway. So does a
+  value out of form (`checks.github_id`): the ID or the check suite of a red check run, the ID or the attempt of its
+  workflow run, or the check suite of any workflow run of the head, which may be a second run of any suite.
 - **Going** (`going`): true when the red runs would be re-run but a workflow run of them is still going - a job failed
   early while other jobs of its workflow run (DFXswiss/app's light workflow has several), or the build came between the
   end of the check run and the end of its workflow run. ADR-692 never re-runs a run still going, so `rerun` stays empty
   and the coordinator reads the head as pending (`store.checks_of`): it waits, at most `CHECKS_WAIT`, and orders the
   re-run once the run has finished.
+- **Unread** (`unread`, only when it is so): `rerun` is empty because a read failed - the annotations of a red run, or
+  the workflow runs of the head - with nothing else red beside the red runs. Without it an empty `rerun` of a red head
+  says that no run of it is re-run any more. Nobody knows then which attempt is red, so a job `rerun` that was lost
+  waits for the next build (`machine._rerun_left`).
 - **Stale** (`stale`): the number of `stale` runs left out, for the measurement of ADR-1467.
 
 A read that fails for any cause but the budget gives the fail-safe value (`unread`, no re-run): the coordinator then
@@ -124,16 +130,23 @@ def _retry_kind(annotations: object, head: str) -> str:
 
 async def kinds(
     read: Any, repo: str, head: str, runs: Sequence[Mapping[str, Any]], verdicts: frozenset[str]
-) -> dict[int, str]:
-    """The kind of every failed check run of the head by its GitHub ID (module docstring, "Kind of a failed run"); a
-    run without an ID is not listed (it stays red and is never re-run)."""
+) -> tuple[dict[int, str], bool]:
+    """The kind of every failed check run of the head by its GitHub ID (module docstring, "Kind of a failed run"), and
+    whether the annotations of one did not read; a run without an ID is not listed (it stays red and is never
+    re-run)."""
     found: dict[int, str] = {}
+    unread = False
     for run in runs:
-        ident = run.get("id")
-        if not failed(run) or run.get("name") in verdicts or not isinstance(ident, int):
+        ident = checks.github_id(run.get("id"))
+        if not failed(run) or run.get("name") in verdicts or ident is None:
             continue
-        found[ident] = UNREAD if len(found) >= READS else _retry_kind(await annotations_of(read, repo, ident), head)
-    return found
+        if len(found) >= READS:
+            found[ident] = UNREAD
+            continue
+        notes = await annotations_of(read, repo, ident)
+        unread = unread or notes is None
+        found[ident] = _retry_kind(notes, head)
+    return found, unread
 
 
 TIME_LIMIT = re.compile(r"exceeded the maximum execution time", re.IGNORECASE)
@@ -174,14 +187,15 @@ async def ended_outside(
     """GitHub's IDs of the check runs no check of the change ended, by the annotations of at most `READS` cancelled or
     failed ones: `time_limit`, those the time limit of their job stopped, and `runner`, only when there is one, those a
     proven failure of their runner or of GitHub ended (`outside`). One whose annotations do not read is not named, nor
-    is one whose annotations fill the page (`full`): a later one may say that a person cancelled it or that a step
-    failed, and a named run is started again by itself (`prflow.facts.time_limited`)."""
+    is one somebody or a newer run cancelled (`BY_SOMEBODY`), whatever else they say, nor one whose annotations fill the
+    page (`full`): a later one may say that a person cancelled it or that a step failed, and a named run is started
+    again by itself (`prflow.facts.time_limited`)."""
     ended = [
         run
         for run in runs
         if run.get("conclusion") in ("cancelled", "failure", "startup_failure")
         and run.get("name") not in verdicts
-        and isinstance(run.get("id"), int)
+        and checks.github_id(run.get("id")) is not None
     ]
     limited: list[int] = []
     lost: list[int] = []
@@ -191,6 +205,8 @@ async def ended_outside(
             continue
         said = [item.get("message") for item in notes if isinstance(item, dict)]
         messages = [message for message in said if isinstance(message, str)]
+        if any(BY_SOMEBODY.search(message) for message in messages):
+            continue  # also beside a time limit or a lost runner: no start undoes what somebody cancelled
         if any(TIME_LIMIT.search(message) for message in messages):
             limited.append(run["id"])
         elif outside(run["conclusion"], messages):
@@ -210,39 +226,45 @@ async def _workflow_runs(read: Any, repo: str, head: str) -> list[dict[str, Any]
     return [item for item in found if isinstance(item, dict)]
 
 
-def _attempt(value: object) -> int | None:
-    return value if type(value) is int and value > 0 else None
+def _number(value: object) -> int | None:
+    """An ID or the number of an attempt as GitHub names it (`checks.github_id`); None for any other value, also for the
+    suite of a check run that names one out of form (`hubfacts.ODD_SUITE`), which belongs to no workflow run."""
+    return checks.github_id(value)
 
 
 async def rerun(
     read: Any, repo: str, head: str, red_runs: Sequence[Mapping[str, Any]], kinds_found: Mapping[int, str]
-) -> tuple[list[list[int]], bool]:
-    """The workflow runs to re-run and whether the re-run waits for a run still going (module docstring, "Re-run" and
-    "Going"); `red_runs` the red check runs of the head left after the `stale` ones, when nothing else is red."""
+) -> tuple[list[list[int]], bool, bool]:
+    """The workflow runs to re-run, whether the re-run waits for a run still going, and whether the workflow runs did
+    not read (module docstring, "Re-run", "Going" and "Unread"); `red_runs` the red check runs of the head left after
+    the `stale` ones, when nothing else is red."""
     suites: set[int] = set()
     for run in red_runs:
-        ident, suite = run.get("id"), run.get("suite")
-        if not isinstance(ident, int) or kinds_found.get(ident) != PLAIN or not isinstance(suite, int):
-            return [], False
+        ident, suite = _number(run.get("id")), _number(run.get("suite"))
+        if ident is None or kinds_found.get(ident) != PLAIN or suite is None:
+            return [], False, False
         suites.add(suite)
     workflow = await _workflow_runs(read, repo, head)
     if workflow is None:
-        return [], False
+        return [], False, True
+    named = [item["check_suite_id"] for item in workflow if item.get("check_suite_id") is not None]
+    if any(_number(suite) is None for suite in named):  # such a run may be a second one of any suite
+        return [], False, False
     found: dict[int, int] = {}
     going = False
     for suite in suites:
         owned = [item for item in workflow if item.get("check_suite_id") == suite]
-        ident = owned[0].get("id") if len(owned) == 1 else None
-        attempt = _attempt(owned[0].get("run_attempt")) if len(owned) == 1 else None
-        if not isinstance(ident, int) or attempt is None or attempt >= MAX_ATTEMPT:
-            return [], False
+        ident = _number(owned[0].get("id")) if len(owned) == 1 else None
+        attempt = _number(owned[0].get("run_attempt")) if len(owned) == 1 else None
+        if ident is None or attempt is None or attempt >= MAX_ATTEMPT:
+            return [], False, False
         if owned[0].get("status") != "completed":
             going = True  # ADR-692: a run still going is never re-run; the coordinator waits for its end
             continue
         found[ident] = attempt
     if going:
-        return [], True
-    return [[ident, attempt] for ident, attempt in sorted(found.items())], False
+        return [], True, False
+    return [[ident, attempt] for ident, attempt in sorted(found.items())], False, False
 
 
 async def triage(
@@ -251,12 +273,12 @@ async def triage(
     statuses: Sequence[Mapping[str, Any]], verdicts: frozenset[str], ran: frozenset[str],
     ignored: frozenset[int] | None, lifecycle: str | None, names: tuple[str, ...],
 ) -> dict[str, Any]:  # fmt: skip
-    """`stale`, `red`, `checks`, `rerun` and `going` of the head (module docstring); `ran` the names `ran_state` leaves
-    out, `ignored` the suites of the ignored workflows (None: they did not read), `lifecycle` the state of the
-    lifecycle's required workflows (None: it requires none; `failure` when their runs did not read) and `names` its
-    required checks, as auto-merge's `checks` fact takes them - the required checks over the runs without the `stale`
-    ones."""
-    kinds_found = await kinds(read, repo, head, head_runs, verdicts)
+    """`stale`, `red`, `checks`, `rerun`, `going` and `unread` of the head (module docstring); `ran` the names
+    `ran_state` leaves out, `ignored` the suites of the ignored workflows (None: they did not read), `lifecycle` the
+    state of the lifecycle's required workflows (None: it requires none; `failure` when their runs did not read) and
+    `names` its required checks, as auto-merge's `checks` fact takes them - the required checks over the runs without
+    the `stale` ones."""
+    kinds_found, missed = await kinds(read, repo, head, head_runs, verdicts)
     stale = {ident for ident, kind in kinds_found.items() if kind == STALE}
     kept = [run for run in head_runs if run.get("id") not in stale]
     runs = [dict(run) for run in (*kept, *merge_runs)]
@@ -273,12 +295,14 @@ async def triage(
         else checks.checks_with(checks.ran_state(runs, found_statuses, ran, ignored), required)
     )
     again: list[list[int]] = []
-    going = False
+    going = unread = False
     red_kept = [run for run in kept if failed(run) and run.get("name") not in verdicts]
     red_other = [run for run in merge_runs if failed(run) and run.get("name") not in verdicts]
     red_statuses = [
         item for item in statuses if item.get("context") not in verdicts and item.get("state") in checks.BAD_STATUSES
     ]
     if red and red_kept and not red_other and not red_statuses:
-        again, going = await rerun(read, repo, head, red_kept, kinds_found)
-    return {"stale": len(stale), "red": red, "checks": state, "rerun": again, "going": going}
+        again, going, unread = await rerun(read, repo, head, red_kept, kinds_found)
+        unread = unread or missed
+    found = {"stale": len(stale), "red": red, "checks": state, "rerun": again, "going": going}
+    return {**found, **({"unread": True} if unread else {})}

@@ -9,6 +9,7 @@ keeps the parts apart is checked here on the source (every `import`, also inside
   through the modules section 5 allows;
 - guest and doubles use the standard library only (they run inside the VM or as separate processes); the one stated
   exception is the guest's boot key module, which imports pyca `cryptography` (key-model.md KM-37, ADR-538 section 3);
+- the Git mirror (ADR-4717) uses the standard library and pyca `cryptography` only, and nothing else imports it;
 - the hub image installs `agent_hub` and `agent_core` only, with the `hub` extra: every module the hub reaches lies in
   these two packages and every third-party import it reaches is covered by that extra.
 """
@@ -21,6 +22,7 @@ import subprocess
 import sys
 import tomllib
 from collections.abc import Iterable, Iterator
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -28,7 +30,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SRC = REPO_ROOT / "src"
 STDLIB = frozenset(sys.stdlib_module_names) | {"__future__"}
-PLATFORM = ("agent_hub", "agent_runner", "agent_guest", "agent_doubles", "agent_platform")
+PLATFORM = ("agent_hub", "agent_runner", "agent_guest", "agent_doubles", "agent_platform", "agent_gitmirror")
 LEGACY = ("agent_cli", "agent_core")
 
 # 00-overview.md section 5: legacy modules the new code may import read-only (with their parent packages).
@@ -92,6 +94,7 @@ def module_name(path: Path, src: Path = SRC) -> str:
     return ".".join(parts)
 
 
+@cache
 def imports_of(path: Path, src: Path = SRC) -> set[str]:
     """Absolute names of every module imported by the file (relative imports resolved, `from a import b` as `a.b`)."""
     package = module_name(path, src)
@@ -186,13 +189,23 @@ def uncovered(imports: Iterable[str], requirements: Iterable[str]) -> list[str]:
 
 
 def test_hub_imports_neither_runner_nor_guest() -> None:
-    forbidden = ("agent_runner", "agent_guest", "agent_doubles", "agent_platform", "agent_cli")
+    forbidden = ("agent_runner", "agent_guest", "agent_doubles", "agent_platform", "agent_gitmirror", "agent_cli")
     assert violations("agent_hub", forbidden, HUB_LEGACY) == []
 
 
 @pytest.mark.parametrize("package", ["agent_runner", "agent_platform"])
 def test_runner_and_tool_import_nothing_of_the_hub(package: str) -> None:
-    assert violations(package, ("agent_hub", "agent_core"), RUNNER_LEGACY) == []
+    assert violations(package, ("agent_hub", "agent_core", "agent_gitmirror"), RUNNER_LEGACY) == []
+
+
+def test_the_git_mirror_imports_only_itself_the_standard_library_and_cryptography() -> None:
+    """The service runs in a VM of its own (ADR-4717): no part of the platform and no further library belongs there."""
+    paths = list(files_of("agent_gitmirror"))
+    assert paths
+    for path in paths:
+        names = imports_of(path)
+        assert third_party(names) <= {"cryptography"}, path
+        assert {name.split(".")[0] for name in first_party(names)} <= {"agent_gitmirror"}, path
 
 
 @pytest.mark.parametrize("package", ["agent_guest", "agent_doubles"])
@@ -257,6 +270,30 @@ def test_the_agent_tool_imports_inbox_first_without_a_cycle(module: str) -> None
     done = subprocess.run(
         [sys.executable, "-c", f"import {module}"], capture_output=True, text=True, check=False, cwd=REPO_ROOT
     )
+    assert done.returncode == 0, done.stderr
+
+
+HUB_START = (
+    "import agent_hub.cli\n"  # `python -m agent_hub`, the command of the hub image
+    "from agent_hub.app import collect_routes, discovered_routers\n"  # what `create_app` loads first
+    "assert collect_routes(discovered_routers())\n"
+)
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        pytest.param(HUB_START, id="the start of the hub"),
+        pytest.param("import agent_hub.agents.store", id="agents.store"),
+        pytest.param("import agent_hub.agents.proof", id="agents.proof"),
+    ],
+)
+def test_the_hub_starts_without_an_import_cycle(first: str) -> None:
+    """A fresh interpreter loads the hub as its start does: the entry point, then every route module. `agents.store`
+    once took `void` from `agents.proof` and closed the cycle `agents.store` -> `agents.proof` -> `agents.notify` ->
+    `notifications.rules` -> `agents.store`, so no hub could start (ADR-4880). A test process hides such a cycle when
+    another test imported one of these modules first, so each case has a process of its own."""
+    done = subprocess.run([sys.executable, "-c", first], capture_output=True, text=True, check=False, cwd=REPO_ROOT)
     assert done.returncode == 0, done.stderr
 
 

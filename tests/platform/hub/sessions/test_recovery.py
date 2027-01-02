@@ -15,8 +15,9 @@ from uuid import UUID
 import pytest
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.scheduler import jobs
 from agent_hub.scheduler.reschedule import reschedule
-from agent_hub.sessions import prompts, recovery, rows
+from agent_hub.sessions import first_start, prompts, recovery, rows, start_figures
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.failover.test_sweep import context_object
@@ -150,7 +151,7 @@ def test_a_start_the_runner_could_not_make_is_made_again(
     assert attempt["not_before"] - desk.hub.clock() == timedelta(seconds=recovery.BACKOFF_SECONDS[0], microseconds=1)
     assert task_state(desk, task) == ("scheduling", "recovering")
     assert desk.rows("SELECT category, reason FROM hub.task_attention WHERE task_id = %s", task) == [
-        ("working", "starting")
+        ("pending", "starting")
     ]
     assert desk.rows("SELECT state FROM hub.task_transition WHERE task_id = %s ORDER BY seq", task)[-1] == (
         "scheduling",
@@ -181,6 +182,70 @@ def test_a_start_the_runner_could_not_make_is_made_again(
     listed = fleet.client(device).get("/v1/device/state").json()
     assert [item["session_id"] for item in listed["sessions"]] == [attempt["id"]]
     assert [item["event_id"] for item in listed["pending_prompts"]] == prompt_ids(desk, task)
+
+
+def _attempt(world: World, monkeypatch: pytest.MonkeyPatch) -> tuple[Desk, str, list[tuple[str, float]]]:
+    """A desk whose main session failed just now, its next attempt, which waits for its time, and the passes the sweep
+    asks for from now on."""
+    desk = Desk(org_device_scene(world))
+    desk.online(desk.scene.device)
+    task, first = desk.started()
+    desk.walk(first, "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting")
+    desk.transition(first, "failed", "agent_start_failed")
+    asked: list[tuple[str, float]] = []
+    monkeypatch.setattr(jobs, "next_pass", lambda name, seconds: asked.append((name, seconds)))
+    monkeypatch.setattr(start_figures, "STATE", start_figures.State())
+    return desk, mains(desk, task)[-1]["id"], asked
+
+
+def test_the_sweep_places_an_attempt_when_its_time_comes(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#5159: a sweep asks for its next pass at the time of the attempt, so the attempt does not wait for the end of the
+    job's interval after it, and it never counts as a start that waits for a decision."""
+    desk, attempt, asked = _attempt(world, monkeypatch)
+    hub, clock = desk.hub.app.state.hub, desk.hub.clock
+    assert jobs.sweep(hub) == 0
+    wait = recovery.BACKOFF_SECONDS[0] + 1e-6
+    [(name, seconds)] = asked
+    assert name == jobs.SWEEP_JOB
+    assert seconds == pytest.approx(wait)
+    [job] = [found for found in jobs.JOBS if found.name == jobs.SWEEP_JOB]
+    assert (job.wakeable, job.spacing_seconds) == (True, jobs.SWEEP_SPACING_SECONDS)
+    first_start.run(hub)
+    clock.advance(wait)
+    desk.online(desk.scene.device)
+    assert jobs.sweep(hub) == 1
+    assert desk.session(attempt)["device_id"] == desk.scene.device.id
+    first_start.run(hub)
+    assert start_figures.STATE.worst(clock()) == {start_figures.ORDER: 0.0, start_figures.PLACEMENT: 0.0}
+    assert len(asked) == 1  # nothing waits for a time any more
+
+
+@pytest.mark.parametrize("measured", [True, False], ids=["a hub that ran", "a hub that started late"])
+def test_an_attempt_nobody_places_counts_from_its_time_on(
+    world: World, monkeypatch: pytest.MonkeyPatch, measured: bool
+) -> None:
+    """#5159: the scheduler stands still, so the attempt whose time came is a start without a decision: from that time
+    on, but never from before this process measured for the first time, so a deployment raises no alarm. Who decides it
+    at last names the whole wait."""
+    desk, attempt, _asked = _attempt(world, monkeypatch)
+    hub, clock = desk.hub.app.state.hub, desk.hub.clock
+    placement = start_figures.PLACEMENT
+
+    def waited() -> float:
+        first_start.run(hub)
+        return start_figures.STATE.worst(clock())[placement]
+
+    if measured:
+        assert waited() == 0.0
+    clock.advance(recovery.BACKOFF_SECONDS[0] + 20)
+    assert waited() == pytest.approx(20.0 if measured else 0.0, abs=0.001)
+    clock.advance(7)
+    assert waited() == pytest.approx(27.0 if measured else 7.0, abs=0.001)
+    clock.advance(4)
+    desk.online(desk.scene.device)
+    assert jobs.sweep(hub) == 1
+    assert desk.session(attempt)["device_id"] == desk.scene.device.id
+    assert waited() == pytest.approx(31.0 if measured else 11.0, abs=0.001)
 
 
 def test_a_working_session_whose_vm_went_away_repeats_its_instruction(desk: Desk) -> None:
@@ -465,7 +530,9 @@ def test_a_person_who_writes_ends_the_wait(desk: Desk) -> None:
     follow = desk.prompt_event(desk.scene.writer, task)
     assert desk.prompt(desk.scene.writer, task, follow).json()["session_id"] == attempt["id"]
     assert mains(desk, task)[-1]["not_before"] is None
-    assert place(desk) == 1
+    # the scheduler's worker placed it right after the answer (#4724): the job's next run finds nothing to place
+    assert mains(desk, task)[-1]["device_id"] is not None
+    assert place(desk) == 0
     assert pending(desk, task, attempt["id"]) == prompt_ids(desk, task)
 
 

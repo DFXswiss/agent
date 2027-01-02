@@ -88,8 +88,10 @@ from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from itertools import permutations
 from typing import Any, cast
 
+import pytest
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
@@ -1148,12 +1150,19 @@ ASKS = 8
 """The writes asked of each world of random rows."""
 
 
-def _random_world(rng: random.Random, index: int) -> tuple[str, list[tuple[Any, ...]], list[tuple[Any, ...]]]:
+def _seeded_id(ids: random.Random) -> str:
+    """The ID of an operation from a seeded generator: two runs of a test store the same rows."""
+    return str(uuid.UUID(int=ids.getrandbits(128), version=4))
+
+
+def _random_world(
+    rng: random.Random, index: int, ids: random.Random
+) -> tuple[str, list[tuple[Any, ...]], list[tuple[Any, ...]]]:
     """One repository with the rows of many classes (Review 1 of #4532): two numbers, two branches, two IDs of a head's
     repository and three tasks, creations (opening and adopting, with and without IDs, some merged or closed), reads
     with and without branch, ID and state, `github.get_issue`, closings, reopenings and merge preparations, on a grid of
     whole seconds so that many rows share a moment, and of each number two more openings and three more adoptions at
-    random moments. The operations to insert and the outcomes of creations."""
+    random moments; the IDs of the operations from `ids`. The operations to insert and the outcomes of creations."""
     repo = f"owner/same-{index}"
     tasks = [TASK, *(str(uuid.uuid5(uuid.UUID(TASK), f"same/{index}/{who}")) for who in range(2))]
     rows: list[tuple[Any, ...]] = []
@@ -1186,7 +1195,7 @@ def _random_world(rng: random.Random, index: int) -> tuple[str, list[tuple[Any, 
             params = {"repo": repo, "head": branch or "a", "base": "develop"}
             result |= {"number": number, "id": rng.choice((1001, 2001, None)), "existing": rng.random() < 0.5}
             result = {key: value for key, value in result.items() if value is not None}
-        made = str(uuid.uuid4())
+        made = _seeded_id(ids)
         rows.append((made, task, kind, params, result, at))
         if kind == CREATE and rng.random() < 0.25:
             outcomes.append((made, rng.choice(("merged", "closed")), at + rng.randint(0, 20)))
@@ -1194,7 +1203,7 @@ def _random_world(rng: random.Random, index: int) -> tuple[str, list[tuple[Any, 
         for existing in (False, False, True, True, True):
             # several openings and adoptions of each number at random moments, adoptions between openings among them
             # (Review 1 of #4532 at ee9eb262: an adoption is no cut of the reduced read)
-            made = str(uuid.uuid4())
+            made = _seeded_id(ids)
             head = rng.choice((5, 7, None))
             result = {"number": number, "existing": existing, "id": rng.choice((1001, 2001, None))}
             result = {key: value for key, value in (result | {"head_repo_id": head}).items() if value is not None}
@@ -1284,42 +1293,49 @@ def test_the_reduced_read_answers_as_the_full_read(rig: Rig) -> None:
     run(rig, body)
 
 
-def test_the_reduced_read_answers_as_the_full_read_over_random_rows(rig: Rig) -> None:
+async def _random_asks(ck: Any, rng: random.Random, ids: random.Random) -> list[dict[str, Any]]:
+    """`RANDOM_WORLDS` worlds of random rows (`_random_world`) in the store, and `ASKS` writes asked of each."""
+    start = ck.contexts.now() - timedelta(days=1)
+    worlds = [_random_world(rng, index, ids) for index in range(RANDOM_WORLDS)]
+    inserts = [
+        (made, session_id(1), task, WG, ORG, kind, Jsonb(params), Jsonb(result), start + timedelta(seconds=at))
+        for _repo, rows, _outcomes in worlds
+        for made, task, kind, params, result, at in rows
+    ]
+    shut = [
+        (made, outcome, *[start + timedelta(seconds=at)] * 2)
+        for _repo, _rows, outcomes in worlds
+        for made, outcome, at in outcomes
+    ]
+    async with ck.contexts.sessions.transaction() as conn, conn.cursor() as cur:
+        await cur.executemany(INSERT, inserts)
+        await cur.executemany(OUTCOME, shut)
+    return [
+        {
+            "task_id": TASK,
+            "repo": repo,
+            "branch": rng.choice(("a", "b")),
+            "at": start + timedelta(seconds=rng.randint(0, 100) + rng.choice((0, 0.5))),
+            "others": rng.random() < 0.3,
+            "head_repo": rng.choice((repo, FORK)),
+            "head_repo_id": rng.choice((5, 7, None)),
+            "head_repo_kept": rng.random() < 0.3,
+        }
+        for repo, _rows, _outcomes in worlds
+        for _ask in range(ASKS)
+    ]
+
+
+@pytest.mark.parametrize(("seed", "ids"), [(4532, 5626), (9, 1), (16, 1)])
+def test_the_reduced_read_answers_as_the_full_read_over_random_rows(rig: Rig, seed: int, ids: int) -> None:
     """Review 1 of #4532: as `test_the_reduced_read_answers_as_the_full_read`, for writes into worlds of random rows
-    with many classes (`_random_world`), by the task's rows and by those of other tasks."""
+    with many classes (`_random_world`), by the task's rows and by those of other tasks. The seeds 9 and 16 were red
+    before #5626: of two pull requests of one number in the same place the IDs of their rows decided, and the two reads
+    hold different rows of them, so they chose different ones, always of the same number."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
-        start = ck.contexts.now() - timedelta(days=1)
-        rng = random.Random(4532)
-        worlds = [_random_world(rng, index) for index in range(RANDOM_WORLDS)]
-        inserts = [
-            (made, session_id(1), task, WG, ORG, kind, Jsonb(params), Jsonb(result), start + timedelta(seconds=at))
-            for _repo, rows, _outcomes in worlds
-            for made, task, kind, params, result, at in rows
-        ]
-        shut = [
-            (made, outcome, *[start + timedelta(seconds=at)] * 2)
-            for _repo, _rows, outcomes in worlds
-            for made, outcome, at in outcomes
-        ]
-        async with ck.contexts.sessions.transaction() as conn, conn.cursor() as cur:
-            await cur.executemany(INSERT, inserts)
-            await cur.executemany(OUTCOME, shut)
-        asks = [
-            {
-                "task_id": TASK,
-                "repo": repo,
-                "branch": rng.choice(("a", "b")),
-                "at": start + timedelta(seconds=rng.randint(0, 100) + rng.choice((0, 0.5))),
-                "others": rng.random() < 0.3,
-                "head_repo": rng.choice((repo, FORK)),
-                "head_repo_id": rng.choice((5, 7, None)),
-                "head_repo_kept": rng.random() < 0.3,
-            }
-            for repo, _rows, _outcomes in worlds
-            for _ask in range(ASKS)
-        ]
+        asks = await _random_asks(ck, random.Random(seed), random.Random(ids))
         async with ck.contexts.sessions.transaction() as conn:
             linked, differ = await _differ(conn, asks)
         print(f"reduced read: {len(asks)} writes into random rows compared, {linked} linked, {len(differ)} differ")
@@ -1329,12 +1345,72 @@ def test_the_reduced_read_answers_as_the_full_read_over_random_rows(rig: Rig) ->
     run(rig, body)
 
 
+def test_the_pull_requests_of_a_number_do_not_depend_on_the_order_of_their_rows() -> None:
+    """#5626: two pull requests of one number begin at the same moment, a third one later. Whether the third one ends
+    the first is the same for every order the store gives the rows in. Red before: in the 8 of 24 orders where the row
+    of the first came after both rows of the second, it stood next to the third and was over at the third one's
+    beginning."""
+    start = datetime(2027, 1, 1, tzinfo=UTC)
+
+    def read(at: int, branch: str, head: str) -> store._Known:
+        moment, name = start + timedelta(seconds=at), f"{branch}-{at}"
+        fields = ("1", branch, "open", head, None, None, False, None, None, name)
+        return store._Known("github.get_pull_request", TASK, moment, *fields)
+
+    rows = [read(10, "a", "5"), read(10, "b", "7"), read(40, "b", "7"), read(30, "c", "9")]
+    found = {
+        tuple((tuple(sorted(row.id for row in pull)), over, after) for pull, over, after in store._pulls(list(order)))
+        for order in permutations(rows)
+    }
+    assert found == {((("a-10",), None, None), (("b-10", "b-40"), None, None), (("c-30",), None, None))}
+
+
+@pytest.mark.parametrize("stale", [None, 5], ids=["a read without IDs", "a read with the ID of a head"])
+def test_a_stale_read_at_the_moment_of_an_adoption_leaves_the_adoption_open(rig: Rig, stale: int | None) -> None:
+    """Review 2 of #5626: the task adopts #1 of branch a (no ID of its head's repository), another task's read of the
+    same moment names #1 with branch b, and a later one names it with a and that ID. The later read ends the stale b
+    next to it, not the adoption, so the push after it belongs to #1, also when its registration comes only after #1
+    closed and the task opened #2 of the same branch."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        start = ck.contexts.now() - timedelta(days=1)
+        other = str(uuid.uuid5(uuid.UUID(TASK), "stale/other"))
+        seen = {"repo": REPO, "number": 1}
+        made = {"repo": REPO, "head": "a", "base": "develop"}
+        old = {"head": {"ref": "b"}, "state": "open"} | ({} if stale is None else {"head_repo_id": stale})
+        new = {"head": {"ref": "a"}, "state": "open", "head_repo_id": 7}
+        rows: list[tuple[str, str, dict[str, Any], dict[str, Any], int]] = [
+            (TASK, CREATE, made, {"number": 1, "existing": True, "id": 2001}, 10),
+            (other, "github.get_pull_request", seen, old, 10),
+            (other, "github.get_pull_request", seen, new, 30),
+            (other, "github.update_issue", seen | {"state": "closed"}, {}, 45),
+            (TASK, CREATE, made, {"number": 2, "existing": False, "id": 2002, "head_repo_id": 7}, 50),
+        ]
+        ids = random.Random(5626)
+        inserts = [
+            (_seeded_id(ids), session_id(1), task, WG, ORG, kind, Jsonb(params), Jsonb(result), _at(start, at))
+            for task, kind, params, result, at in rows
+        ]
+        asked = {"task_id": TASK, "repo": REPO, "branch": "a", "at": _at(start, 40), "others": False}
+        async with ck.contexts.sessions.transaction() as conn, conn.cursor() as cur:
+            await cur.executemany(INSERT, inserts)
+            answers = await _both(conn, asked | {"head_repo": REPO, "head_repo_id": 7, "head_repo_kept": False})
+        assert [answer and answer[0] for answer in answers] == [1, 1]
+
+    run(rig, body)
+
+
+def _at(start: datetime, seconds: int) -> datetime:
+    return start + timedelta(seconds=seconds)
+
+
 HISTORIES = 300
 """The seeds of `test_the_rule_never_does_worse_than_develop_over_generated_histories`, each one history of one
 repository."""
 SKEW = 30
 """The seconds by which pushes are drawn on purpose before and after an opening or a recovery: the allowance of the
-two clocks of `github.pulls.OWN_SKEW_S`."""
+two clocks of `operations.creations.OWN_SKEW_S`."""
 LATE = 2400
 """The seconds of a history; a pull request open at its end has `LATE` as its end."""
 OWN = TASK

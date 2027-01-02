@@ -5,12 +5,15 @@ the scripts enter the rows."""
 from __future__ import annotations
 
 import functools
+import hashlib
 import importlib.util
 import io
 import json
+import re
+import secrets
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
@@ -60,6 +63,8 @@ class List:
 
     form: Any
     rows = ("a", "b", LONGEST)
+    fixed: tuple[str, ...] = ()
+    """What a row of the file has after the values of the form."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -138,14 +143,15 @@ class Tests(List):
 
 class Times(List):
     form = TIMES
+    fixed = ("500", "")
 
     def first(self) -> None:
-        rows = [times.Row(name, "5.0", at(0)) for name in sorted(self.rows)]
+        rows = [times.Row(name, "5.0", at(0), "", *self.fixed) for name in sorted(self.rows)]
         self.file.write_text(times.text_of(rows), encoding="utf-8")
 
     def renew(self, name: str, minutes: float, *, bad: bool = False) -> None:
         rows = times.held_in(self.file)
-        row = times.Row(name, "150.0" if bad else "7.0", at(minutes), rows[name].ignored_until if bad else "")
+        row = times.Row(name, "650.0" if bad else "7.0", at(minutes), rows[name].ignored_until if bad else "")
         times.save(self.file, list((rows | {name: row}).values()), at(minutes + 1))
 
     def ignore(self, name: str, until: str, minutes: float) -> None:
@@ -220,6 +226,131 @@ def test_an_older_good_run_takes_no_ignored_time_from_a_newer_failure(made: List
     made.branch("two", lambda: made.renew("a", 20, bad=True))
     assert made.merged(*order)["a"][-1] == UNTIL
     assert made.time("a") == at(20)
+
+
+# What git takes for a renamed file (module docstring of the script).
+
+
+def pieces(own: str, shared: Collection[int] = ()) -> Callable[[int], str]:
+    """A `secrets.token_hex` for the random characters of the entry `own`, the same run after run. Its characters from
+    64 * n on, the piece `n` of a line that starts with them, are those of every entry for `n` in `shared`."""
+
+    def token(count: int) -> str:
+        parts = (f"{'' if number in shared else own} {number}" for number in range(count // 32))
+        return "".join(hashlib.sha256(part.encode()).hexdigest() for part in parts)
+
+    return token
+
+
+def as_before(name: str, content: str) -> str:
+    """The entry `name` as a writer from before the random characters wrote it."""
+    return re.sub(rf'^("?{name[-12:-4]})[0-9a-f]*', r"\1", content, count=1)
+
+
+COLLIDING = {"Tests": ("a0a0a0a0", "b1b1b1b1", "ea6d94a2"), "Times": ("a0a0a0a0", "b1b1b1b1", "3ac5ae7a")}
+"""Marks of the three entries of the test below with which, before the random characters, the line of the newer
+failure had git's hash of the line its branch removed: one pair in about 108,000 has."""
+
+
+@ORDERS
+def test_a_new_entry_whose_line_had_the_hash_of_a_removed_one_merges(
+    made: List, order: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The test above with such marks, as a light check met them by chance on 2027-01-02. Red on the old state: git took
+    the entry one branch removed for the new one of the other, renamed, and the merge stopped with `CONFLICT
+    (rename/delete)`."""
+    given, last = iter(COLLIDING[type(made).__name__]), [""]
+
+    def token(count: int) -> str:
+        if count != 4:
+            return pieces(last[0])(count)
+        last[0] = next(given)
+        return last[0]
+
+    monkeypatch.setattr(secrets, "token_hex", token)
+    made.ignore("a", UNTIL, 1)
+    made.commit()
+    made.branch("one", lambda: made.renew("a", 10))
+    made.branch("two", lambda: made.renew("a", 20, bad=True))
+    assert next(given, None) is None  # each of the three entries got its mark
+    assert made.merged(*order)["a"][-1] == UNTIL
+    assert made.time("a") == at(20)
+
+
+def merge_of(root: Path, old: str, new: str) -> str:
+    """What git says when a branch that removed the entry `old` takes one in that removed it too and added `new`;
+    nothing for a merge without a conflict."""
+    folder = root / "docs" / "list"
+    folder.mkdir(parents=True)
+    (folder / file(1)).write_text(old, encoding="utf-8")
+    git(root, "init", "-q", "--template=", "-b", "develop")
+    for name, content in (("develop", old), ("one", ""), ("two", new)):
+        if name != "develop":
+            git(root, "checkout", "-q", "-b", name, "develop")
+            (folder / file(1)).unlink()
+        if name == "two":
+            (folder / file(2, "1" * 8)).write_text(content, encoding="utf-8")
+        git(root, "add", "--all")
+        git(root, "commit", "-q", "-m", "state")
+    git(root, "checkout", "-q", "one")
+    who = ("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false")
+    done = subprocess.run(
+        ["git", "-C", str(root), *who, "merge", "-q", "--squash", "two"], check=False, capture_output=True, text=True
+    )
+    return done.stdout + done.stderr if done.returncode else ""
+
+
+LONG_STATEMENT = "506.2 ms: SELECT " + ", ".join(f"column_{number}" for number in range(22))
+SAME: dict[str, tuple[Any, dict[str, tuple[str, ...]], str]] = {
+    "a test run": (TESTS, {"a": ran(5, "fail", UNTIL)}, ""),
+    "the longest name": (TIMES, {LONGEST: ("650.0", "2026-12-24T08:05:00.000Z", UNTIL)}, ""),
+    "a long statement": (TESTS, {"a": ran(5, "fail", UNTIL)}, LONG_STATEMENT),
+    "three rows": (TESTS, dict.fromkeys("abc", ran(5, "fail", UNTIL)), ""),
+}
+
+
+@pytest.mark.parametrize("case", SAME)
+def test_git_takes_no_new_entry_for_a_removed_one_with_two_pieces_and_every_value_the_same(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """Two pieces that git counts as equal by their hash are here equal, and so is every value of every row: the most
+    that two such chances at once and the same rows can give, and still less than half of the entry."""
+    form, rows, why = SAME[case]
+
+    def entry(mark: str, shared: Collection[int]) -> str:
+        monkeypatch.setattr(secrets, "token_hex", pieces(mark, shared))
+        found: str = entries.salted(mark, entries.text_of(form, mark, rows, dict.fromkeys(rows, why)))
+        return found
+
+    old, new = entry("0" * 8, (1, 2)), entry("1" * 8, (1, 2))
+    assert old != new
+    assert entries.read(form, file(1), old) == entries.read(form, file(2), new) == rows
+    assert merge_of(tmp_path / "two pieces", old, new) == ""
+    if len(rows) == 1 and not why:
+        # the test sees a rename: with every piece but the first one the same, git does take the new entry for the old
+        every = range(1, 99)
+        found = merge_of(tmp_path / "every piece", entry("0" * 8, every), entry("1" * 8, every))
+        assert "CONFLICT (rename/delete)" in found
+
+
+def test_a_new_entry_is_apart_from_every_other_file(made: List) -> None:
+    """What another entry can repeat and its two largest pieces with random characters are less than half of it, and
+    an entry of one line from before them is less than half as large, so git never takes the two for one file."""
+    made.renew("a", 10)
+    made.renew(LONGEST, 11, bad=True)
+    made.ignore("b", UNTIL, 12)
+    found = entries.held(made.file)
+    assert len(found) == 3
+    for name, content in found.items():
+        mark, old = name[-12:-4], as_before(name, content)
+        assert content.startswith(mark)
+        assert entries.apart(mark, content)
+        assert not entries.apart(mark, old)
+        assert 2 * len(old) < len(content)
+        assert entries.read(made.form, name, old) == entries.read(made.form, name, content)
+    many = text(TESTS, **dict.fromkeys("abcdefg", ran(5)))
+    assert entries.apart(MARK, many)  # seven pieces with the mark
+    assert entries.salted(MARK, many) == many
 
 
 def test_an_ignored_time_stays_until_it_is_taken_back(made: List) -> None:
@@ -512,8 +643,10 @@ def test_an_overrun_holds_its_own_run_alone_however_its_times_are_written(form: 
 def test_a_time_of_the_list_file_in_another_form_is_written_anew(made: List) -> None:
     """The checks read the form with `Z` alone, so the entry that writes it stays, also after another call."""
     content = made.file.read_text(encoding="utf-8")
-    lines = [line + other_form(UNTIL) if line.startswith("a,") else line for line in content.splitlines()]
-    made.file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    [row] = [line for line in content.splitlines() if line.startswith("a,")]
+    cells = row.split(",")
+    cells[len(made.form.never)] = other_form(UNTIL)
+    made.file.write_text(content.replace(row, ",".join(cells)), encoding="utf-8")
     assert made.held()["a"][-1] == other_form(UNTIL)
     made.ignore("a", UNTIL, 10)
     assert made.held()["a"][-1] == UNTIL
@@ -543,8 +676,8 @@ def test_an_overrun_the_list_file_repeats_keeps_its_entry_and_holds_no_newer_fai
     assert made.held()["a"] == ran(30 if not newer else 20, "fail")
 
 
-OVER = "106.2 ms: SELECT 1"
-LONG_OVER = "106.2 ms: SELECT " + ", ".join(f"column_{number}" for number in range(22))
+OVER = "506.2 ms: SELECT 1"
+LONG_OVER = "506.2 ms: SELECT " + ", ".join(f"column_{number}" for number in range(22))
 
 
 @ORDERS
@@ -680,7 +813,7 @@ def test_two_branches_that_set_an_ignored_time_again_merge(made: List, order: tu
 
 def test_a_row_that_came_back_takes_a_later_run_from_the_list_file(made: List) -> None:
     """The measuring run writes its runs into the CSV file, and only that file reaches develop (ADR-3245 point 7)."""
-    form, bad = made.form, {"tests": ran(60, "fail"), "times": ("150.0", ran(60)[0], "")}
+    form, bad = made.form, {"tests": ran(60, "fail"), "times": ("650.0", ran(60)[0], "")}
     kind = "tests" if form is TESTS else "times"
     base = made.held()
     entries.write(form, made.file, base, {name: row for name, row in base.items() if name != "a"}, at(5))
@@ -869,12 +1002,13 @@ def test_the_csv_text_of_a_list_keeps_the_columns_no_entry_has() -> None:
 
 
 def test_an_entry_and_a_row_from_before_the_columns_below_the_header_with_them() -> None:
-    """The row is one of the list: its newer run and its ignored time stay, as in a list without the columns."""
+    """The row is one of the list: its newer run and its ignored time stay, as in a list without the columns. Its runs
+    are over the default maximum, which judges a row without one, so none of them takes the ignored time back."""
     header = ",".join((*TIMES.header, *TIMES.fixed)) + "\n"
     newer, until = "2026-12-24T11:00:00.000Z", "2027-01-02T00:00:00Z"
-    entry = {file(120): text(TIMES, **dict.fromkeys("ab", ("150.0", "2026-12-24T09:00:00.000Z", "")))}
-    old = f"a,170.0,{newer},{until}\nb,170.0,2026-12-23T09:00:00.000Z,{until}\nc,0,0\nd,0,0,,500\n"
-    rows = f"c,0,0,,,\na,170.0,{newer},{until},,\nb,150.0,2026-12-24T09:00:00.000Z,{until},,\nd,0,0,,500\n"
+    entry = {file(120): text(TIMES, **dict.fromkeys("ab", ("650.0", "2026-12-24T09:00:00.000Z", "")))}
+    old = f"a,670.0,{newer},{until}\nb,670.0,2026-12-23T09:00:00.000Z,{until}\nc,0,0\nd,0,0,,500\n"
+    rows = f"c,0,0,,,\na,670.0,{newer},{until},,\nb,650.0,2026-12-24T09:00:00.000Z,{until},,\nd,0,0,,500\n"
     assert entries.merged_text(TIMES, header + old, entry) == header + rows  # five fields are none of a row
 
 
@@ -908,7 +1042,7 @@ def test_the_list_is_shown_folded_and_given_its_new_rows(tmp_path: Path, capsys:
         assert made.file.read_text(encoding="utf-8") == before
         assert call("--new") == 0
         added = set(made.file.read_text(encoding="utf-8").splitlines()) - set(before.splitlines())
-        assert added == {",".join(("new", *made.form.never))}
+        assert added == {",".join(("new", *made.form.never, *made.fixed))}
         with_new = made.file.read_text(encoding="utf-8")
         earlier = tmp_path / "before.csv"
         earlier.write_text(shown, encoding="utf-8")
@@ -942,7 +1076,7 @@ def test_a_log_is_entered_as_one_entry(tmp_path: Path, monkeypatch: pytest.Monke
     line = "2026-12-24T09:00:00.000Z hub.request method=GET route=/a status=200 ms=3.0"
     before = made.file.read_bytes()
     counts = {"a": times.Count("a", 1, 0, at(60))}
-    monkeypatch.setattr(times, "fed", lambda _lines: ({"a": times.Row("a", "3.0", at(60))}, counts, 0))
+    monkeypatch.setattr(times, "fed", lambda _lines, _limits: ({"a": times.Row("a", "3.0", at(60))}, counts, 0))
     assert times.main(["--file", str(made.file)], stdin=io.StringIO(line)) == 0
     assert made.file.read_bytes() == before
     assert [entries.read(TIMES, name, content) for name, content in entries.held(made.file).items()] == [

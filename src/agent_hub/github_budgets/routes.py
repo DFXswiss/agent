@@ -42,9 +42,9 @@ to send them. The agent tool's `github capacity --identity <id>` prints it.
 
 **The quota over time** (`GET /v1/platform/github-quota?range=<1h|5h|24h|7d|30d|90d>`, default `24h`): per identity with
 its name the lowest share of the hourly `core` quota left in each step, the current figure and the held requests, and
-for all identities together the free share now, the ten scarcest identities (`overview`) and whether these figures are
-the current ones (`kept`, `quota` module docstring). The section "GitHub quota" of the organization's page and the agent
-tool's `github quota` show it.
+for all identities the product of their free shares now, the ten scarcest identities (`overview`) and whether these
+figures are the current ones (`kept`, `quota` module docstring). The section "GitHub quota" of the organization's page
+and the agent tool's `github quota` show it.
 
 **Its identities** (`GET /v1/platform/github-quota/identities?range=<as above>&sort=<scarcest|name>&after=<next_after>`,
 defaults `24h` and `scarcest`): every identity of the period with its name and its current figure, in pages of
@@ -106,7 +106,7 @@ class Lanes(BaseModel):
 
 MAX_CALLS = 400
 """The breakdown items a report may carry in all its budgets together, and so in one (`agent_runner.github.budgets.
-MAX_CALLS`): the fold writes them in one statement (`store.CALL_UPSERT`), which stays within 100 ms at this number
+MAX_CALLS`): the fold writes them in one statement (`store.CALL_UPSERT`), which took less than 100 ms at this number
 (ADR-1191; 3,200 took 126 ms on a work VM). Production reports about a dozen budgets with a few dozen labels each."""
 MAX_SESSION_CALLS = 200
 """The session counts a report may carry in all its budgets together (`agent_runner.github.budgets.MAX_SESSION_CALLS`),

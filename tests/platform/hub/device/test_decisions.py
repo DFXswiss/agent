@@ -1,6 +1,6 @@
 """The device state's `decisions` (ADR-820, rule E-76, work package WP-00; `agent_hub.device.decisions`): the former
 device settings, stored per field as the platform default, a default per device kind and an override per device, sent in
-the form of the contract; the 100 ms per request (ADR-1191) is judged by the measurement of the response times, no test
+the form of the contract; the maximum per request (ADR-1191) is judged by the measurement of the response times, no test
 (ADR-3753)."""
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from agent_hub.config import parse_model_catalog
 from agent_hub.device import decisions
 from agent_hub.models import decisions as model_decisions
 from agent_hub.registry import DECISION_FIELDS, OPERATION_DECISION_FIELDS, SESSION_DECISION_FIELDS, RegistryError
+from agent_hub.vmswitch import decisions as vmswitch_decisions
 from tests.platform.hub.conftest import HubDatabase, contracts_registry
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.device.test_state import PLATFORM_DECISIONS
@@ -377,10 +378,11 @@ def test_the_registries_of_the_later_packages(fleet: Fleet) -> None:
         for point in (DECISION_FIELDS, SESSION_DECISION_FIELDS, OPERATION_DECISION_FIELDS):
             decisions.configure(point)
     # as discovered: the fields of WP-00, the first program's default models (decisions/CLI-355.md decision 9) and the
-    # guest changes of the models (its amendment of 2026-12-23), the guest change of a window (ADR-544) as the one
-    # session field, and no operation field yet
+    # guest changes of the models (its amendment of 2026-12-23), the bound of a held VM (ADR-093), the guest change of a
+    # window (ADR-544) as the one session field, and no operation field yet
     found = sorted(decisions.providers(DECISION_FIELDS))
-    assert found == sorted([*decisions.FIELDS, model_decisions.FIELD, model_decisions.GUEST_CHANGES])
+    later = [model_decisions.FIELD, model_decisions.GUEST_CHANGES, vmswitch_decisions.FIELD]
+    assert found == sorted([*decisions.FIELDS, *later])
     assert dict(decisions.providers(SESSION_DECISION_FIELDS)) == session_decisions.FIELDS
     assert dict(decisions.providers(OPERATION_DECISION_FIELDS)) == {}
 

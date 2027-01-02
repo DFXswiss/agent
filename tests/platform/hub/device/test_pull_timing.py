@@ -1,4 +1,4 @@
-"""ADR-1191 for `GET /v1/device/pull` at a volume like production's: every single pull within 100 ms at the hub.
+"""ADR-1191 for `GET /v1/device/pull` at a volume like production's: every single pull within the maximum at the hub.
 
 Production measured the pull at almost 70 statements per request and over 100 ms for nearly every one of them, most
 pulls of the platform devices finding nothing new. The estate here: one device that reads `SCOPES` scopes (the org
@@ -29,7 +29,7 @@ import pytest
 
 from agent_hub.device import pull
 from agent_hub.events.notify import HINTED_KINDS
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet
@@ -44,9 +44,9 @@ PER_SCOPE = 50_000
 RUNS = 100
 NEWS = 20
 BACKLOG = 40_000
-BOUND_MS = 100.0
+BOUND_MS = maximum.of_ms("GET /v1/device/pull")
 HUB_LINE = re.compile(
-    r"hub\.request method=GET route=/v1/device/pull kind=plain status=200 ms=([0-9.]+) budget=\w+"
+    r"hub\.request method=GET route=/v1/device/pull kind=plain status=200 ms=([0-9.]+) max_ms=[0-9.]+ budget=\w+"
     r" statements=(\d+) db_ms=([0-9.]+)"
 )
 """The hub's line of one pull (`agent_hub.http.timing.RequestClock`)."""
@@ -149,7 +149,7 @@ def _case(
     print(
         f"\n{OWNER} {name}: scopes={SCOPES} events={(SCOPES - 1) * PER_SCOPE} runs={RUNS}"
         f" statements={found[0][1]} p50_ms={statistics.median(ordered):.2f} max_ms={ordered[-1]:.2f}"
-        f" db_ms_max={max(item[2] for item in found):.2f} over_100_ms={over}"
+        f" db_ms_max={max(item[2] for item in found):.2f} over_maximum={over}"
     )
     for text, count in sorted(listed.items(), key=lambda item: -item[1]):
         print(f"  {count} x {text[:110]}")

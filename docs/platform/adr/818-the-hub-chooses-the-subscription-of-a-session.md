@@ -80,6 +80,8 @@ decides
 *Amended 2026-12-27 by #3318: the second point holds for a child on its parent's device.
 For a child its registration places on another device the hub decides right after the answer, and for one that waits without a device in the transaction that places it (section 5).*
 
+*Amended 2026-12-31 by #4724: the second point holds again for a child on any device, since a start waits behind no other work of the hub (section 5).*
+
 **A resume and a continuation make no decision of their own.**
 The runner provisions the order that is current when
 the session resumes or continues (section 14, steps 3 to 5); the hub is not asked at that moment.
@@ -352,13 +354,42 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   For a child that waits without a device it decides in the transaction that places it (`agent_hub.sessions.child_retry.place`).
   The first answer names `child_access: null` for either, a repeated registration the order as it stands then, and the state of its device lists the child only once the order exists.*
 
-  *Amended 2026-12-31 by #4719: this first decision waits for no decision made again for a live session.
-  The open rows of `hub.access_pending` are decided in two lanes, each with a thread and a job of its own: the first decisions of subagents, and all others.
-  Within a lane the rows keep the order in which they were opened, and the lock order of a decision is unchanged.
-  An own login stored until the first decision counts for it, also one stored after the child was requested.
-  A decision made again first looks without a lock whether the session's order would change, as the periodic review does, and only then takes the locks.
+  *Amended 2026-12-31 by #4719: a decision made again first looks without a lock whether the session's order would change, as the periodic review does, and only then takes the locks.
+  An own login stored until a child's first decision counts for it, also one stored after the child was requested.
   A session looked at for one row is not looked at again for a later row of the same read whose fact that look already saw.
-  While a child's first decision is open the hub names it: in `access_decisions` of `GET /v1/me`, and as the reason `access_pending` of the child for its parent's device.*
+  The decisions made again have a thread of their own beside the notifications.
+  While a child's first decision is open the hub names it: in `access_decisions` of `GET /v1/me`, and as the reason `access_pending` of the child for its parent's device.
+  The lane, the signal and the job this amendment gave the first decisions of subagents ended with #4724 (below): no such decision is left for after an answer any more, and the two names show only a row an older hub left.*
+
+  *Amended 2026-12-31 by #4724: the step after the answer shared one queue and one worker with every other decision, and children waited 14 to 24 minutes behind them in production.
+  The registration therefore decides the access of a child on another device in its own transaction again, as for one on its parent's device, and its first answer names that order.
+  The job `sessions.first_start` (`agent_hub.sessions.first_start`) finds a placed child without an order at the hub's start and every five seconds, starts it and logs it as a defect; it also carries out the starts an older hub left open.
+  A child that waits without a device keeps its named reason and is decided where it is placed.
+  The queue of the other decisions keeps up (`agent_hub.models.pending`): a drain reads its list once and decides each row at the version the row has when its turn comes, claimed so that no second drain decides it as well;
+  it looks at a session without a lock first and takes the lock of the audit chain only when the order would change; it judges a session once for all rows of its list; and every wait for a lock is bounded.
+  The thread of these decisions tries a row up to three times, with waits of 80, 320 and 2,000 ms: PostgreSQL grants a lock in the order of the waits, and a wait took about a second in production, so brief waits alone would decide nothing under that load.
+  Once a holder stopped three decisions in a row, the rest of that try takes only locks that are free.
+  A row takes its turn for at most a second; what is left of its sessions goes on in the next drain, behind the rows not begun yet.
+  Without that bound a subscription stored again, which names every live session of its owner, held up the whole queue three times on 2026-12-31, for 11 to 18 minutes each, although it changed no order.
+  Its sessions are found once.
+  A renewed own subscription still ends the blocks of the one before under the lock of the audit chain and the task rows, in the order of before, but whether there is one to end is read without a lock first, so a login that ends none takes neither.
+  A login stored before a child counts for the child's first decision also while its row is open (below, #5159).
+  What a drain read of the hub's state holds for the rows that were open before it read it; a row opened later is decided by a new reading.
+  The job `models.access_pending` keeps the shorter bounds of [ADR-4716](4716-the-mirror-runs-in-a-process-of-its-own.md) section 7.
+  Until then a drain worked through a list whose rows the devices' reports had opened again meanwhile, so it decided the sessions and closed none of the rows.
+  The claim is an advisory lock and no row lock: a report writes the rows of the queue while it holds the lock of the audit chain, so a decision that held a row and waited for that lock would close a circle.
+  The hub's textfile names how long a start is without a decision and how long the queue closes nothing, and an alert fires on each (`08-monitoring.md` section 3); `diagnose` names both.*
+
+  *Amended 2027-01-01 by #5159: the blocks a stored own login ends hold no more from the commit of the login on.
+  The one read of the limits that hold leaves them out while the row of the login is open (`agent_hub.models.limits`), so every decision sees it, whoever makes it and on whichever path: the registration of a child, its next attempt, its later placement and the net.
+  Until then the registration of a child ended the blocks itself: it locked the task row of every live session of the owner and wrote an audit row per session, all under the lock of the audit chain.
+  So the row of an unrelated task that another transaction held could stop the registration, and with it every writer behind it.
+  Only the worker of the queue writes the end of the blocks now, with the rows `session.model_switched` of the cause `renewed`, and it locks only the tasks of the sessions whose refusals made the blocks.
+  A block kept after the login was stored holds, as before.
+  A drain reads every page of its list in one snapshot, so rows opened again meanwhile cannot keep it from its first decision.
+  The hub measures a start without a decision also when it decides it, so none that waited more than 10 seconds is missed between two looks of the job.
+  A hub whose job no longer measures names no 0 but the age of its newest measurement, and an alert of its own fires on that age; `diagnose` names it to a platform admin.
+  An automatic attempt is placed when its time comes, not up to 15 seconds later, and counts as a start without a decision from then on.*
 
   *Amended 2026-12-23 with the Review 2 fallback of [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md):
   the model the hub decides for may differ from the request's - the hub puts the base's `review2_model` in place of
@@ -434,6 +465,7 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   The request that ended the block does not end the probation; a record that really works leaves it with the next answer of the session placed on it.
   While it is on probation the decision places one session at a time on it: a further session finds it deferred until 600 s after the newest order that placed a session on it since the end.
   A block made within 24 hours after an earlier block of the same record version was ended, by a reading or an answered request, is confirmed when the refused session ran on an order the hub made since that end: only a new version ends it.
+  Amended 2027-01-01: the earlier block is one of the same login, so a write that raises the version and keeps the login confirms as well, and it neither ends the proof nor lets a reading end a later block of that login (ADR-4686 section 3).
   A session on an older order may still hold a token a renewal revoked, so its refusal makes an ordinary block that the next reading ends.
   So a version whose model requests the provider really refuses costs, per 24 hours, the sessions refused before its first block moved them, the one session on probation (one more for each further 600 s in which it made no request), and, only when an answered request after the end ends the probation, the sessions placed at once after it.
   The next block of that version by a session placed since the end is confirmed.
@@ -498,7 +530,8 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   This departs from section 2 for this one state: the state `r` of `walk-vectors.json` is no longer answered like a free own subscription, and `test_walk_parity.py` checks those cases against the same walk with the own subscription skipped.
   A block of the own subscription ends with its record's next version (`limits.renewed`, the renewal or the login) or, while it is not confirmed, with a readable reading of its current version taken after the block (`limits.read`), so one wrong `401` keeps the owner's sessions away no longer than until the next reading.
   Amended 2026-12-16 after the Review 2 of #1426: by the rule of a record of the organization ("Bounded flapping" above) the block is confirmed, and only the next version ends it, when a session whose order in effect was made since an earlier end made it within 24 hours after that end.
-  The earlier end is one by a reading of a block of the same version, made since the record's current version was written (`limits._OWN_WORKS`); no answered request ends a block of an own subscription.
+  The earlier end is one by a reading of a block of the same version, made since the login of the record was written (`limits._OWN_WORKS`); no answered request ends a block of an own subscription.
+  Amended 2027-01-01: both blocks are ones of the same record, which a block of an own subscription names in `identity`, so a block of another record of the owner confirms nothing (ADR-4686 section 3).
   The own subscription has no probation as a record of the organization has (`limits.probation` reads records only).
   So an own subscription whose usage endpoint answers while its model requests are refused costs, per version and 24 hours, one round: every session placed on it between the end by a reading and the first refusal of such a session, which confirms the block - not one round after every reading.
   A refusal of the own subscription that names the version its gateway held is judged by that version, as a refusal of a record of the organization (amendment 2026-12-14): a late `401` of a token a rotation replaced blocks nothing.
@@ -525,6 +558,13 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   It is written when a subscription of the organization answers `429` to a session that acted against no subscription within 600 s before and that is past the grace of its order.
   The grace begins with the order that put the session on the subscription; an order that only begins, moves or ends a wait there starts no new one (since 2027-01-01, `limits._ORDERED`).
   Otherwise each refusal of a session that waits for its only subscription and resumes there would fall within the grace of its own newest order, and no streak would ever mark that subscription.
+  *Amended 2027-01-01 by #5193: this holds for a subagent as well, whose waiting order names no access and is stored as not applied.*
+  *Such an order provisions nothing: it begins no grace, and a session that then moves to another subscription has the grace of the order that names it.*
+  *Amended 2027-01-01 by #5388: the hub reads the earlier orders backwards and stops at the first that settles the grace.*
+  *That is an order on another access or one not carried out, or one on the same subscription after which the grace of this observation is over in any case.*
+  *Amended 2027-01-02 by #5570: that is one made at least 60 s (`limits.GRACE`) before the time of the observation, and no longer one made 240 s before the refused order.*
+  *From #5388 until then a refusal dated more than 180 s before the order it names could be taken for that of a session that had moved: a `401`, a `403` or a refused model within the grace marked nothing, although the session had run on no other access.*
+  *Now where the read stops changes no effect, however early a device dates its refusal; one dated before the first order of its session reads the whole history of that session.*
   Within the grace a `429` marks nothing for anybody, also on a first placement: the time of an observation is the device's word, so a session could date its first refusal where it costs it no act and mark a second subscription with its next one.
   A used-up subscription that no reading shows yet therefore refuses each new start once, and each of them leaves it at once; counting a first placement's `429` on the time the hub received it is left to a later change.
   A `429` of a subscription that is marked used up already writes none and is no act of its session: in a wave each session stays able to mark the next subscription it is refused on.
@@ -554,6 +594,10 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   The block is what its owner sees: "My subscriptions" names the need `provider_refused` of the blocked record and its tile "Needs a decision" counts it, as before.
   No further notification is sent, because a renewal or the next readable reading ends many blocks by itself.
   *Amended 2026-12-28 (amendment entry below): a `model_not_in_plan` of such a session counts within the grace as well.*
+  *Amended 2027-01-01 by #5193: only an earlier order that named an access has to have been carried out.*
+  *So the first real placement after orders without an access is a first placement too, and its `401`/`403` blocks a dead token at once.*
+  *Known limit, amended 2027-01-01 by #5388: an order without an access looks the same in the log when it was made for a runner that chose its access itself.*
+  *After such an order the first order that is carried out counts as a first placement as well, although the session may have run on another access before.*
 - **Amendment 2026-12-28: a model refused at the start of a first placement counts within the grace.**
   Review 1 of pull request #3768 found the same gap for a refused model: every observation within the grace but a `401`/`403` of a first placement was graced, also `model_not_in_plan`.
   A model the provider refuses fails the session at its start, within seconds, so no `refused_model` limit was made, the task showed no wait for the model, and the hub's next attempt (`agent_hub.sessions.recovery`) ran the same model on the same access again - for both agent programs, and on 2026-12-28 for every session of the second program on a subscription.

@@ -1,6 +1,7 @@
-"""The runtime charges of one push, read for and written together (ADR-1191, task 01a2cba7).
+"""The charges of one push, read for and written together (ADR-1191, task 01a2cba7).
 
-A runner's meter sends one `runtime` item per holder of every running VM every 5 s, so most items of a device's outbox
+A runner's meter measures every holder of every running VM every 5 s. It sends one `runtime` item per holder and up to
+120 s (`agent_runner.billing.meter`), one of an older version an item every 5 s: then most items of a device's outbox
 are of this kind. On a platform device whose VMs are charged each of them used to run statements of its own: a
 savepoint, the price list with its whole document parsed again, the exchange rate, the person of the item and four
 writes. Such an item could not stand beside an event either, so a push that alternated between the two ended after a few
@@ -14,17 +15,22 @@ items.
   in one statement at the end of the push (`agent_hub.outbox.base.ItemContext.together`). A charge the key refuses
   (`device_id, origin_seq, part`) adds to none of them, as when each item wrote its own rows.
 
+- The tokens of a `usage` item on a platform device are left for `write` as well. What they need - the price list, the
+  exchange rate, the person - is the same for nearly all of them, so `TokenReads` asks for each of it once per part. So
+  such an item writes no row of a charge before the end of the push and may stand beside events
+  (`agent_hub.outbox.process`, rule 2a).
+
 The rules of a charge - what is charged, by which price - are those of `agent_hub.billing.outbox`. The items of a
-dedicated Mac and those of a session unknown when the push read are booked there one by one, as the charged tokens;
-what these add to a person's sum is written here as well (`Share`).
+dedicated Mac and those of a session unknown when the push read are booked there one by one; what these add to a
+person's sum is written here as well (`Share`).
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
-from datetime import date, datetime
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -56,26 +62,28 @@ probe of a task's prompts per pair, never a scan of all prompts."""
 WRITE = (
     "WITH added AS (INSERT INTO hub.charge (id, org_id, wg_id, task_id, session_id, device_id, origin_seq, part, kind,"
     " at, amount_micro_usd, price_version, quantity, fx_n, fx_day, chf_per_usd_e8, amount_micro_chf, triggered_by)"
-    " SELECT r.id, r.org_id, r.wg_id, r.task_id, r.session_id, %s::uuid, r.origin_seq, r.part, 'runtime', r.at,"
+    " SELECT r.id, r.org_id, r.wg_id, r.task_id, r.session_id, %s::uuid, r.origin_seq, r.part, r.kind, r.at,"
     " r.amount, r.price_version, r.quantity::jsonb, r.fx_n, r.fx_day, r.rate, r.chf, r.person"
     " FROM unnest(%s::uuid[], %s::uuid[], %s::uuid[], %s::uuid[], %s::uuid[], %s::bigint[], %s::integer[],"
-    " %s::timestamptz[], %s::bigint[], %s::integer[], %s::text[], %s::integer[], %s::date[], %s::bigint[],"
-    " %s::bigint[], %s::uuid[]) AS r (id, org_id, wg_id, task_id, session_id, origin_seq, part, at, amount,"
+    " %s::text[], %s::timestamptz[], %s::bigint[], %s::integer[], %s::text[], %s::integer[], %s::date[], %s::bigint[],"
+    " %s::bigint[], %s::uuid[]) AS r (id, org_id, wg_id, task_id, session_id, origin_seq, part, kind, at, amount,"
     " price_version, quantity, fx_n, fx_day, rate, chf, person) ORDER BY r.origin_seq, r.part"
     " ON CONFLICT (device_id, origin_seq, part) DO NOTHING"
-    " RETURNING id, org_id, wg_id, device_id, (at AT TIME ZONE 'UTC')::date AS day, amount_micro_usd,"
-    " (quantity->>'runtime_ms')::bigint AS held, triggered_by),"
+    " RETURNING id, org_id, wg_id, device_id, (at AT TIME ZONE 'UTC')::date AS day, kind, amount_micro_usd,"
+    " CASE kind WHEN 'tokens' THEN (quantity->>'input_tokens')::bigint + (quantity->>'output_tokens')::bigint"
+    " + (quantity->>'cache_read_tokens')::bigint + (quantity->>'cache_write_tokens')::bigint"
+    " ELSE (quantity->>'runtime_ms')::bigint END AS held, triggered_by),"
     " pending AS (INSERT INTO hub.charge_pending (charge_id, org_id, amount_micro_usd)"
     " SELECT id, org_id, amount_micro_usd FROM added),"
     " daily AS (INSERT INTO hub.charge_daily (org_id, day, wg_id, device_id, kind, amount_micro_usd, quantity)"
-    " SELECT org_id, day, wg_id, device_id, 'runtime', sum(amount_micro_usd), sum(held) FROM added"
-    " GROUP BY org_id, day, wg_id, device_id ORDER BY org_id, day, wg_id"
+    " SELECT org_id, day, wg_id, device_id, kind, sum(amount_micro_usd), sum(held) FROM added"
+    " GROUP BY org_id, day, wg_id, device_id, kind ORDER BY org_id, day, wg_id, kind"
     " ON CONFLICT (org_id, day, wg_id, device_id, kind) DO UPDATE"
     " SET amount_micro_usd = hub.charge_daily.amount_micro_usd + EXCLUDED.amount_micro_usd,"
     " quantity = hub.charge_daily.quantity + EXCLUDED.quantity)"
     " INSERT INTO hub.charge_person_daily (org_id, day, user_id, kind, amount_micro_usd, quantity)"
     " SELECT org_id, day, person, kind, sum(amount), sum(held) FROM"
-    " (SELECT org_id, day, COALESCE(triggered_by, %s::uuid) AS person, 'runtime'::text AS kind,"
+    " (SELECT org_id, day, COALESCE(triggered_by, %s::uuid) AS person, kind,"
     " amount_micro_usd AS amount, held FROM added UNION ALL"
     " SELECT * FROM unnest(%s::uuid[], %s::date[], %s::uuid[], %s::text[], %s::bigint[], %s::bigint[])) AS p"
     " GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 4 ON CONFLICT (org_id, day, user_id, kind) DO UPDATE"
@@ -85,7 +93,7 @@ WRITE = (
 """The charges and what follows from them (module docstring), with the shares of the charges booked by their items
 (`Share`). Pushes of other devices write the rows of `charge_person_daily` as well: one statement of the push locks them
 all, in the order of their key."""
-CHARGE_COLUMNS = 16
+CHARGE_COLUMNS = 17
 """The arrays of `WRITE` that hold the charges."""
 SHARE_COLUMNS = 6
 """The arrays of `WRITE` that hold the shares."""
@@ -112,7 +120,8 @@ class Known:
 
 @dataclass(frozen=True)
 class Charge:
-    """The charge of one `runtime` item, or of one of its parts, left for the end of its push (`write`)."""
+    """The charge of one `usage` or `runtime` item, or of one part of the latter, left for the end of its push
+    (`write`)."""
 
     ids: tuple[UUID, UUID, UUID, UUID]
     """The organization, the workgroup, the task and the session."""
@@ -125,6 +134,37 @@ class Charge:
     quantity: Mapping[str, Any]
     rate: fx.Rate | None
     person: UUID | None
+    kind: str = "runtime"
+    """`runtime`, or `tokens`, whose `quantity` holds the four counters of `agent_hub.billing.outbox.COUNTS`."""
+
+
+@dataclass
+class TokenReads:
+    """What the charges of tokens in one part of a push need, each asked for once (module docstring). Price lists are
+    append-only and never start in the past, and a charge keeps the exchange rate it was booked at."""
+
+    versions: Sequence[prices.Version] = ()
+    """The price lists in force at any time of `span`, in the order they begin (`prices.between_sent`)."""
+    span: tuple[datetime, datetime] | None = None
+    rates: dict[datetime, fx.Rate | None] = field(default_factory=dict)
+    """By the full hour: the day of a rate (`fx.ZONE`) begins with one."""
+    persons: dict[tuple[UUID, str | None], UUID | None] = field(default_factory=dict)
+    """`agent_hub.billing.outbox.attributed` by the task and the person an item names."""
+
+    def version(self, connection: Connection, at: datetime, now: datetime) -> prices.Version | None:
+        """`agent_hub.billing.prices.in_force` at `at`."""
+        if self.span is None or not self.span[0] <= at <= self.span[1]:
+            first, last = self.span or (at, now)
+            self.span = min(at, first), max(at, last)
+            self.versions = prices.between_sent(connection, *self.span)()
+        return next((found for found in reversed(self.versions) if found.valid_from <= at), None)
+
+    def rate(self, connection: Connection, at: datetime) -> fx.Rate | None:
+        """`agent_hub.billing.fx.rate_for` at `at`."""
+        hour = at.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+        if hour not in self.rates:
+            self.rates[hour] = fx.rate_for(connection, at)
+        return self.rates[hour]
 
 
 @dataclass(frozen=True)
@@ -186,6 +226,7 @@ def write(push: PushContext, rows: list[Charge | Share]) -> None:
             *row.ids,
             row.origin_seq,
             row.part,
+            row.kind,
             row.at,
             row.amount,
             row.version,

@@ -18,8 +18,10 @@ from typing import Any
 
 import pytest
 
+from agent_guest import contexts as guest_contexts
 from agent_runner.contexts import archive, gitpart, gittree, offload, shutdown
 from agent_runner.contexts.checkpoint import Checkpointer
+from agent_runner.crypto.encoding import b64u_encode
 
 from ..prompts.kit import run
 from ..reconcile.rig import Rig
@@ -79,9 +81,22 @@ def test_the_export_body_is_built_once_in_the_worker_or_not_above_the_limits() -
     packed = [("repos/o/a", gittree.encode(files), "sha1"), ("repos/o/b", gittree.encode({"c.py": "3" * 40}), "sha1")]
     limits: dict[str, Any] = {"workspace_max_bytes": 5, "transcript_max_bytes": 7}
 
-    async def build(dirs_max: int, files_max: int) -> bytes | None:
-        return await offload.export_body(packed, **limits, dirs_max=dirs_max, files_max=files_max)
+    async def build(
+        dirs_max: int, files_max: int, executable: dict[str, bytes] | None = None, *, bits: bool = False
+    ) -> bytes | None:
+        return await offload.export_body(
+            packed, **limits, dirs_max=dirs_max, files_max=files_max, executable=executable, bits=bits
+        )
 
+    modes = gittree.encode_executable({"b.py"})
+    assert modes is not None
+    named = asyncio.run(build(2, 3, {"repos/o/a": modes}))  # the other directory's modes are not known
+    assert named is not None
+    assert [tree.get("executable") for tree in json.loads(named)["trees"]] == [["b.py"], None]
+    compact = asyncio.run(build(2, 3, {"repos/o/a": modes}, bits=True))
+    assert compact is not None
+    assert [tree.get("executable_bits") for tree in json.loads(compact)["trees"]] == ["Ag", None]  # the second path
+    assert not any("executable" in tree for tree in json.loads(compact)["trees"])
     body = asyncio.run(build(2, 3))
     assert body is not None
     assert json.loads(body) == {
@@ -94,6 +109,29 @@ def test_the_export_body_is_built_once_in_the_worker_or_not_above_the_limits() -
     assert b" " not in body  # compact, as the guest's limit counts it
     assert asyncio.run(build(1, 3)) is None  # more directories than the guest takes
     assert asyncio.run(build(2, 2)) is None  # more paths than the guest takes
+
+
+def test_the_mode_bits_are_read_by_the_guest_as_the_runner_wrote_them() -> None:
+    """Both sides order the paths by code point, whatever order they came in, and across a byte's end."""
+    paths = ["z", "a/b", "a-b", "a.b", "Z", "\u00e9", "\U0001f600", "b", "c", "\ufb00"]
+    cases: list[set[str]] = [set(), {"a-b", "\ufb00"}, {"\U0001f600"}, set(paths)]
+    for executable in cases:
+        text = b64u_encode(gittree.mode_bits(paths, executable))
+        assert guest_contexts.executable_of(text, reversed(paths)) == executable
+
+
+def test_a_tree_is_recorded_although_a_worker_died(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The commit is at GitHub already: nobody makes it again for a worker process that is gone."""
+
+    class Broken:
+        def submit(self, *_args: Any, **_kwargs: Any) -> Any:
+            raise BrokenProcessPool("a worker died")
+
+    monkeypatch.setattr(offload, "_pool", Broken())
+    files, executable = asyncio.run(offload.pack_tree({"b": "2" * 40, "a": "1" * 40}, {"b"}))
+    assert gittree.decode(files) == {"a": "1" * 40, "b": "2" * 40}
+    assert executable == gittree.encode_executable({"b"})
+    asyncio.run(shutdown.stop_workers(None))
 
 
 def test_a_tip_read_decoded_gives_its_tree_packed_all_the_same() -> None:

@@ -525,7 +525,7 @@ and the agent tool.
 - ID: PERF-03
   - Name: Event latency
   - Pass criterion: runner outbox write → browser frame, 1000 events: p95 < 300 ms (T1 and T2).
-    The chain holds the outbox push and the live channel of the hub; its percentile above 100 ms is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9), and so is PERF-05, which holds PERF-03
+    The chain holds the outbox push and the live channel of the hub; its percentile is no maximum, nor is that of PERF-05, which holds PERF-03: each call in the chain stays within the maximum of its endpoint ([E-87](../KONZEPT.md#e-87), [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md))
 - ID: PERF-04
   - Name: Terminal live latency – retired
   - Pass criterion: Gone with the terminal view (KONZEPT E-46); the live latency of the session's text is PERF-03
@@ -669,8 +669,9 @@ The rows below name the former repositories; the E2E orchestrator and web gates 
 - Repo / package: `agent-core` / E2E orchestrator `orchestrator`, `perf`, `checks`
   - Configuration: `e2e/platform/.coveragerc`: `source_pkgs = orchestrator, perf, checks`, `branch`, `parallel`, `patch = subprocess`, `fail_under = 100`
   - Gate: `make platform-e2e` (lint, types and the orchestrator's own pytest suite)
-- Repo / package: `agent` / `agent_runner`, `agent_guest`, `agent_doubles`
-  - Configuration: separate rc file `.coveragerc-platform`: `source = agent_hub, agent_runner, agent_guest, agent_doubles, agent_platform, scripts/probes/probelib, scripts/release, deploy/monitoring/agent_monitoring`, `branch = true`, `parallel = true`, `patch = subprocess`, `fail_under = 100`, `[paths]` mapping `src/` = `/opt/agent-guest/src/`, `*/agent/src/` (Linux runner and VM paths).
+- Repo / package: `agent` / `agent_runner`, `agent_guest`, `agent_doubles`, `agent_gitmirror`
+  - Configuration: separate rc file `.coveragerc-platform`: `source = agent_hub, agent_runner, agent_guest, agent_doubles, agent_platform, agent_gitmirror, scripts/probes/probelib, scripts/release, deploy/monitoring/agent_monitoring`,
+    `branch = true`, `parallel = true`, `patch = subprocess`, `fail_under = 100`, `[paths]` mapping `src/` = `/opt/agent-guest/src/`, `*/agent/src/` (Linux runner and VM paths).
     The legacy `[tool.coverage]` (`fail_under = 87.7`, `source = agent_cli`) stays untouched.
   - Gate: `make platform-test`: `coverage run --rcfile=.coveragerc-platform -m pytest -n <workers> tests/platform` on macOS + `make platform-ci-linux` (guest-ci VM) producing `.coverage.linux.*`; `coverage combine --rcfile=.coveragerc-platform` then `coverage report --rcfile=.coveragerc-platform`
 - Repo / package: `agent-core` / `web/src/core/**`
@@ -763,7 +764,7 @@ therefore of `make platform-web`/`make platform-ci` of every package.
   `measure(page, info, id, …)` prints
   `KOR-35 <project> <id>: …` with every value and appends the measurement to `web/test-results/.volume/measured.jsonl`.
 - **Page budget** (`web/e2e/volume/page-budget.ts`, 06-web.md section 12.2a): every page in `HELD` is opened a second time inside the app from `/settings` (`/notifications` for a settings page) and timed until it shows its content, with the hub time of every request of the visit (`Server-Timing`).
-  A time over its bound (100 ms, phone 400 ms, 50 ms at the hub) fails no test (ADR-3753): each visit prints a `PAGE-BUDGET …` line and the line `PAGE-TIME` with its times as measured, and the list of the page times ([page-times.csv](../measurements/page-times.csv), `scripts/page_times.py`) judges them at the bounds.
+  A time over its maximum fails no test (ADR-3753): each visit prints a `PAGE-BUDGET …` line and the line `PAGE-TIME` with its time as measured, and the list of the page times ([page-times.csv](../measurements/page-times.csv), `scripts/page_times.py`) judges each visit by the maximum in its row.
   The test fails only when the content did not show, the visit read nothing from the hub or a request has no `Server-Timing`.
 - **Load independence** (ADR-086 §4): before the count, `measure` uses the list's window controls up to five times
   (earlier rows, next page), so a list that is not windowed exceeds the element bound; the time budgets are
@@ -787,12 +788,11 @@ therefore of `make platform-web`/`make platform-ci` of every package.
   as "expected to fail" until its entry is removed.
   The budgets are never relaxed.
 
-**Requirement of rule [E-87](../KONZEPT.md#e-87) that no test meets yet** ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) section 7; open in [part D](../KONZEPT.md#d-offen)).
-The rule requires a test in CI that fails when a single request of a route of the hub, or a statement behind it, takes longer than 100 ms, measured as ADR-1191 section 2 says, at a volume like production's; this test does not exist, and none of the parts of the volume suite above is it.
-The required test measures every route as ADR-1191 section 2 says, for every single request and not as a percentile, and the database statements behind the routes against the same bound.
+**The maximum response time of an endpoint is judged by no test** ([E-87](../KONZEPT.md#e-87), [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md), [ADR-3753](../adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)).
+The measurement of the response times takes the place of the test in CI that [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) section 7 asks for, and none of the parts of the volume suite above is it.
+It measures every route as ADR-1191 section 2 says, for every single request and not as a percentile, against the maximum of its endpoint, and the database statements behind the routes against theirs.
 That measure runs at the hub from the moment its server hands the request (request line and headers) to the application to the last byte of the answer handed to the transport, or, when the client leaves first, to the end of the hub's work on the request, receiving the body and every wait inside the hub included.
-Its volume is a data set like production's in the number of rows of the tables a route reads; a check on an empty or small database does not meet the requirement.
-The page budget above stays as it is and is the stricter bound for the requests of a held page.
+Its volume is a data set like production's in the number of rows of the tables a route reads; a figure of an empty or small database is no proof.
 
 ## 4. Contract tests
 
@@ -922,7 +922,7 @@ Every other spec runs in `ci` only.
 - **The log**: JSON lines on stdout with the types `run`, `test`, `step`, `request`, `console` and `error`.
   Each request has its waiting time (`wait_ms`); values that may be secret are removed.
   The log is all a run keeps: no trace, no screenshot, no page of a failed test and nothing a test prints.
-  The run crosses the internet, so it logs the times and asserts no limit; the limit of 100 ms is measured at the hub (ADR-1191).
+  The run crosses the internet, so it logs the times and asserts no limit; the maximum of an endpoint is measured at the hub (ADR-1191).
 - **Topics**: every shared test names its area, its group and a label with `topic(...)`; `web/live-topics.json` is the ordered catalogue of areas and groups.
   The label says to an operator what works, in English and in plain words, with at most 60 characters.
   An area has at most 10 groups and a group at most 10 tests.
@@ -1036,9 +1036,10 @@ A fork's pull request gets no CI from the gate, and no workflow approves a held 
 
 The organization shares 20 concurrent GitHub-hosted jobs (Free plan) with its other repositories, so a pull request
 starts only the jobs that decide something about it: `platform-static`, which the hub dispatches for every ordinary pull request (a release pull request takes it from the push run of its head on every commit), and
-`platform-pr-check`, two parts on runners of their own and the required job `check` after them, which runs no test and is green only when every part is green.
+`platform-pr-check`, four parts on runners of their own and the required job `check` after them, which runs no test and is green only when every part is green.
 Beside the parts its first job `earlier results` takes an earlier result of the commit off for seconds; it and `check` alone hold a token that writes and run nothing of the branch.
-Its part `platform tests` runs the fast consistency tests of `tests/platform/light-consistency.json`, and its part `web checks and release build`, when the change touches what the release build reads, also the release build checks of the web client (`npm run build:check`, the check of `make platform-web-check`).
+Its part `platform tests` runs the JSON, Markdown and static checks, the guards of what the change touches and the two lists of the release gate.
+Its parts `platform consistency tests 1 of 2` and `platform consistency tests 2 of 2` share the fast consistency tests of `tests/platform/light-consistency.json`, and its part `web checks and release build`, when the change touches what the release build reads, also the release build checks of the web client (`npm run build:check`, the check of `make platform-web-check`).
 For a feature PR that changes what they read, `platform-pr-check` runs the web consistency and UI tests and the static checks of the web client and E2E harness (`make platform-static-web`); for any other it runs only the Python checks of the E2E harness ([ADR-2546](../adr/2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md)).
 A release branch push runs only light checks ([ADR-1998](../adr/1998-only-light-checks-run-automatically-on-a-push.md)): `platform-pr-check` the JSON and Markdown checks, the Python lint and types and the platform consistency checks; the web release build checks run there only on a dispatch and in the merge queue.
 The heavy runs `web/build lint and types`, `web/unit test coverage` and `web/static checks of the end-to-end tests` run those commands as well, outside the CI, and the release into `main` needs their fresh results ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
@@ -1053,10 +1054,12 @@ The selection of `scripts/affected_tests.py` (the tests of the changed packages 
   - Trigger: `merge_group` of the merge queue of `develop` (`branches: [develop]`) where its ruleset requires one, on the queue's branch `gh-readonly-queue/develop/...` that holds the merge result; the first step accepts no other branch ([ADR-1458](../adr/1458-a-merge-queue-checks-every-merge-into-develop.md))
   - Jobs: the parts run on runners of their own ([ADR-1998](../adr/1998-only-light-checks-run-automatically-on-a-push.md), amendment of 2026-12-24 on runners of their own).
     The `timeout-minutes: 10` of every job is a safety net against a hung job, not the budget; the default CI budget of 10 runner-minutes in total per event is held by the measured running time of all automatic jobs (`docs/ci-runner-budget.md`, held by `tests/platform/test_ci_budget.py`).
-    `platform` (`platform tests`) runs the JSON, Markdown and platform consistency checks on every event; `web` (`web checks and release build`) the web consistency, UI and E2E static checks and then the release build checks, on one runner with one setup and one `npm ci`.
+    `platform` (`platform tests`) runs the JSON, Markdown and static checks, the guards and the two lists on every event.
+    `tests1` and `tests2` (`platform consistency tests 1 of 2` and `2 of 2`) share the platform consistency tests by file and by measured seconds, on every event as well (ADR-1998, amendment of 2027-01-02).
+    `web` (`web checks and release build`) the web consistency, UI and E2E static checks and then the release build checks, on one runner with one setup and one `npm ci`.
     `begin` (`earlier results`) starts beside the parts and takes an earlier result of the same commit off within seconds ([ADR-3794](../adr/3794-a-run-that-is-running-shows-as-running.md) point 6).
-    `check`, the required check of the pull-request lifecycle (ADR-863), starts after these three jobs and is green only when each of them is green; one that is missing, skipped, failed or cancelled makes it red.
-    Only `begin` and `check` hold a token that writes, and neither checks out, installs or runs anything of the branch; `platform` and `web` judge, `platform` hands its results to `check` as outputs, and `check` posts every one of them (`tests/platform/test_ci_token_apart.py`).
+    `check`, the required check of the pull-request lifecycle (ADR-863), starts after these five jobs and is green only when each of them is green; one that is missing, skipped, failed or cancelled makes it red.
+    Only `begin` and `check` hold a token that writes, and neither checks out, installs or runs anything of the branch; the four parts judge, `platform` hands its results to `check` as outputs, and `check` posts every one of them (`tests/platform/test_ci_token_apart.py`).
     For a push to `develop` it also posts the result as the commit status `light checks of develop`, which `auto-release-pr.yaml` posts `pending` on a head for which no run goes or has finished.
     So the release pull request shows such a head as not passed ([ADR-957](../adr/957-fewer-ci-runs-per-head.md), addendum "Every head of develop gets its light result", with the exceptions under "Limits").
     No part stands skipped, since the release gate judges every job of a light run: `web` runs on every run and decides in its second step whether the run needs its work.
@@ -1064,16 +1067,16 @@ The selection of `scripts/affected_tests.py` (the tests of the changed packages 
     Its web checks and its release build checks each compare with the merge base with `develop` over their own paths ([ADR-2546](../adr/2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md)), with one merge base for both; the release build checks run `npm run build:check` on the `node_modules` the web checks installed.
     The check of the launcher (`make launcher-check`, ADR-2020: format, vet, its Go tests and its darwin build) runs in no workflow ([ADR-1998](../adr/1998-only-light-checks-run-automatically-on-a-push.md), amendment on runners of their own), so a broken launcher is no longer seen on a pull request.
     The one guard of `tests/platform/launcher` that reads its build is skipped in the platform tests (`LAUNCHER_CHECK=skipped`, `tests/platform/launcher/source.py`), since no light job builds the launcher.
-    A dispatch on `staging` runs what the push run of `staging` runs, the platform consistency tests alone: the release gate counts it as the `check` of that head and requires the fresh rows of the three heavy web runs.
+    A dispatch on `staging` runs what the push run of `staging` runs, the parts of the platform alone: the release gate counts it as the `check` of that head and requires the fresh rows of the three heavy web runs.
     A dispatch on `develop` or `main` runs every part.
     Each part says its time last and warns when it took more than 7 minutes; the part `web` prints the output of each of its two checks in a group of its own and fails unless both passed.
-    `platform` also runs the static checks of `platform-static.yml` with its one setup, on every event, after its install of the platform, platform-test and login extras and before the platform consistency tests ([ADR-2775](../adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
-    `platform` also judges the two lists of the release gate with `scripts/list_checks.py` after its tests, on a feature branch and on `develop`; `check` posts the statuses `heavy results check`, `response times check` and, on a feature branch, a final `heavy test rows` ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early)).
+    `platform` also runs the static checks of `platform-static.yml` with its one setup, on every event, after its install of the platform, platform-test and login extras and before its guards ([ADR-2775](../adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
+    `platform` also judges the two lists of the release gate with `scripts/list_checks.py` after its guards, on a feature branch and on `develop`; `check` posts the statuses `heavy results check`, `response times check` and, on a feature branch, a final `heavy test rows` ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early)).
     On `develop` every row that would hold the release fails it; on a feature branch only what the change itself brings does.
     On a dispatch `check` posts the commit status `platform-static / static (workflow_dispatch)` of the static checks, their result; a failure of them fails `platform` and so `check`.
     When a run repeats an earlier one on the same head, `begin` replaces the earlier result by `pending`, and `check` does so when it is repeated without `begin`.
     `check` warns when the whole event passes 540 s of the 600 s of the budget: the jobs of its run, the run of `platform-static` for the same head and event, and the longest measured other automatic work of the event ([ADR-2775](../adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
-    The parts `platform` and `web` keep the installed Python environment in a cache, which `platform` saves and `web` only reads, and `platform` also keeps mypy's cache, under the scope rule of [ADR-2775](../adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md).
+    The four parts keep the installed Python environment in a cache, which `platform` saves and the others only read, and `platform` also keeps mypy's cache, under the scope rule of [ADR-2775](../adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md).
 - Workflow: `platform-static.yml`
   - Trigger: dispatch by the hub on the Review 1 record of the head, or by the gate `ci after review 1` on its Review 1 comment, only for an open PR of this repository into `develop`, whatever it changes (ADR-1921; inputs `pr`, `head`;
     a moved head fails the first step, ADR-902); push to `develop`, `staging` or `main` (no paths filter), whose run of the head's commit is the release PR's (ADR-957); manual

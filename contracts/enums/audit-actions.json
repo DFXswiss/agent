@@ -70,6 +70,10 @@
       "group": "agent"
     },
     {
+      "action": "agent.proof",
+      "group": "agent"
+    },
+    {
       "action": "agent.register",
       "group": "agent"
     },
@@ -442,8 +446,28 @@
       "group": "read"
     },
     {
+      "action": "branch.notice",
+      "group": "pr"
+    },
+    {
+      "action": "read.platform.operations",
+      "group": "read"
+    },
+    {
+      "action": "ops.log_access",
+      "group": "platform"
+    },
+    {
       "action": "branch.red",
       "group": "pr"
+    },
+    {
+      "action": "branch.repair",
+      "group": "pr"
+    },
+    {
+      "action": "org.repair_owner",
+      "group": "org"
     },
     {
       "action": "github.quota_wait",
@@ -538,6 +562,14 @@
       "group": "runner"
     },
     {
+      "action": "session.turn_checked",
+      "group": "runner"
+    },
+    {
+      "action": "session.rest",
+      "group": "runner"
+    },
+    {
       "action": "runner.task_wiped",
       "group": "runner"
     },
@@ -579,6 +611,10 @@
     },
     {
       "action": "session.early_stop",
+      "group": "session"
+    },
+    {
+      "action": "session.model_wake",
       "group": "session"
     },
     {
@@ -906,11 +942,19 @@
       "group": "read"
     },
     {
+      "action": "read.me.attention.organizations",
+      "group": "read"
+    },
+    {
       "action": "read.me.attention.summary",
       "group": "read"
     },
     {
       "action": "read.me.open_steps",
+      "group": "read"
+    },
+    {
+      "action": "read.me.release_reviews",
       "group": "read"
     },
     {
@@ -2002,6 +2046,10 @@
       "group": "task"
     },
     {
+      "action": "task.standstill",
+      "group": "task"
+    },
+    {
       "action": "read.modes",
       "group": "read"
     },
@@ -2039,6 +2087,10 @@
     },
     {
       "action": "log.trust",
+      "group": "log"
+    },
+    {
+      "action": "log.agent_access",
       "group": "log"
     },
     {
@@ -2123,6 +2175,14 @@
     },
     {
       "action": "vnc.close",
+      "group": "device_request"
+    },
+    {
+      "action": "browser_operate.connect",
+      "group": "device_request"
+    },
+    {
+      "action": "browser_operate.close",
       "group": "device_request"
     },
     {
@@ -2328,6 +2388,22 @@
     {
       "action": "read.org.merge_rules",
       "group": "read"
+    },
+    {
+      "action": "read.org.pull_merge_release",
+      "group": "read"
+    },
+    {
+      "action": "read.task.merge_release",
+      "group": "read"
+    },
+    {
+      "action": "pr.merge_release",
+      "group": "pr"
+    },
+    {
+      "action": "task.merge_release",
+      "group": "task"
     },
     {
       "action": "read.org.merge_owners",

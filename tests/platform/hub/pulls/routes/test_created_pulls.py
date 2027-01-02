@@ -84,6 +84,9 @@ def test_one_the_hub_cannot_read_is_shown_with_the_reason(
     assert row["work"]["step"] == step
     found = get(desk, counts_path(desk))
     assert (found["total"], found["uncounted"]) == (1, 0)
+    # it stands there for the platform's own pull requests alone: none of the repositories without a current count
+    assert [one["repo"] for one in found["repos"]] == [FREE]
+    assert get(desk, counts_path(desk) + "?show=uncounted")["repos"] == []
     answer = ask(desk, "states")
     assert names(answer["pulls"]) == [(FREE, 1)]
     assert [(one["repo"], one["reader"], one["read_error"]) for one in answer["repos"]] == [(FREE, reader, error)]
@@ -103,7 +106,7 @@ def test_the_page_of_one_person_and_an_age_holds_it(desk: Desk, seed: CoveredSee
     rows, total = every_row(desk, **scope)
     assert (names(rows), rows[0]["task"]["id"], total) == ([(FREE, 1)], task, 1)
     assert ask(desk, "open-counts", writer, form=every.FORM, **scope)["total"] == 1
-    chart = ask(desk, "open-history", writer, days="1", form=every.FORM, **{**scope, "person": "mine"})
+    chart = ask(desk, "open-history", writer, days="1", form=every.FORM_WG, **{**scope, "person": "mine"})
     assert chart["person"] == str(writer.id)
 
 
@@ -122,6 +125,27 @@ def test_the_repository_follows_its_webhook(desk: Desk, seed: CoveredSeed) -> No
     seed.run("UPDATE hub.covered_repo SET state = 'covered'", {})
     count(desk)
     assert len(every_row(desk)[0]) == 2
+
+
+@pytest.mark.parametrize("stale", [{"read_failure": "unavailable"}, {"reconciled_at": "old"}])
+def test_a_repository_without_a_current_count_still_counts_what_the_platform_created(
+    desk: Desk, seed: CoveredSeed, *, stale: dict[str, Any]
+) -> None:
+    """Review 2 of #5076: a covered repository the hub once read completely and whose read is no longer current is one
+    of the repositories without a current count (`uncounted`, named by `show=uncounted`). Its pull requests are not all
+    out of the figures: the ones the platform created count by themselves, the others wait for the next read. So the
+    page may not say that no pull request of such a repository is in a figure (`pulls.one.uncounted`)."""
+    old = seed.now - timedelta(days=1)
+    kept = seed.covered(FREE, **{key: old if value == "old" else value for key, value in stale.items()})
+    seed.covered_pull(kept, 1, platform=True)
+    seed.covered_pull(kept, 2)
+    count(desk)
+    found = get(desk, counts_path(desk))
+    assert (found["repos"], found["total"], found["uncounted"]) == ([{"repo": FREE, "open": None}], 1, 1)
+    only = get(desk, counts_path(desk) + "?show=uncounted")
+    assert (only["repos"], only["uncounted_named"]) == ([{"repo": FREE, "open": None}], True)
+    rows, total = every_row(desk)
+    assert (names(rows), total) == ([(FREE, 1)], 1)
 
 
 def test_the_numbers_beside_the_totals_do_not_wait_for_such_a_repository(desk: Desk, seed: CoveredSeed) -> None:

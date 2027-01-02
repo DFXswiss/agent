@@ -15,6 +15,11 @@ ended its turn, does not wait for the next pass: the job `coordinator.step` is w
 the same step for the noted tasks, each once per pass, whatever number of its pull requests changed (`step_noted`,
 ADR-3487). A task it decided less than `REST_S` ago, or whose row another transaction holds, waits until it is due
 (`_waiting`), whatever wakes the job before that. Both jobs record how long their passes take (`passes`).
+
+The same job answers for a pull request the hub no longer leads (ADR-1417, addendum "The way back"). When the mode of a
+noted task is off or the task is closed, the other tasks in the mode that share an open pull request with it are decided
+too, since one of them drives it now. Where nobody in the mode does, the guard of ADR-1517 tells the session that it
+leads the pull request itself (`agent_hub.openpulls.jobs.owed`), before the steps of the pass.
 """
 
 from __future__ import annotations
@@ -26,14 +31,13 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
-import psycopg
-
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job, wake
 from agent_hub.notices.routes import NOTICE_HINT
+from agent_hub.openpulls import jobs as openpulls
 from agent_hub.sessions.effects import Effects
 
-from . import enrol, figurestore, nextstore, noted, passes, store, writes
+from . import enrol, failing, figurestore, nextstore, noted, passes, readers, store, withdraw, writes
 
 LOG = logging.getLogger("agent_hub.coordinator")
 SWEEP_INTERVAL_SECONDS = 60.0
@@ -49,10 +53,18 @@ stays below one second. That holds for these delays alone: a pass decides its ta
 noted at once the last ones also wait for the decisions before them."""
 HELD_S = 0.2
 """When `coordinator.step` tries a task again whose mode another transaction held (it may have read before the event),
-and the notes of a pass that could not read its tasks; each further failed read in a row doubles that wait, at most to
+and the notes of a pass that could not read its tasks; each further retry in a row doubles that wait, at most to
 `SWEEP_INTERVAL_SECONDS`."""
+EARLY_S = 0.002
+"""How long before its time a wait of `coordinator.step` counts as over, and so a retry of `_retry_later` as come: the
+wake asked for it may come early, and a pass that took nothing then would leave the task without a wake (`_due`,
+`_arm`). The event loop of the hub (uvloop) counts its timers in whole milliseconds, so one may end up to about 1.5 ms
+before its time."""
 _unread = [0]
-"""How many passes of `coordinator.step` in a row could not read their tasks; only its one running pass uses it."""
+"""How many retries in a row `coordinator.step` set because it could not read its tasks; only its one running pass uses
+it."""
+_retry = [-math.inf]
+"""When the newest of those retries comes (`_retry_later`); only the job's one running pass uses it."""
 _stepped: dict[UUID, float] = {}
 """When `coordinator.step` decided a task within the last `REST_S`; only its one running pass uses it."""
 _waiting: dict[UUID, float] = {}
@@ -68,15 +80,25 @@ _NOTED_TASKS = (
     " FROM unnest(%(repos)s::uuid[], %(numbers)s::int[]) AS n(repo, number)"
     " JOIN hub.core_pull p ON p.repo_id = n.repo AND p.number = n.number AND p.state = 'open'"
     " JOIN hub.core_pull_task ct ON ct.repo_id = p.repo_id AND ct.number = p.number"
-    " WHERE ct.role = 'created' OR ct.source = 'title') ORDER BY tm.task_id"
+    " WHERE ct.role = 'created' OR ct.source = 'title'"
+    " UNION SELECT ot.task_id FROM hub.task_mode gm JOIN hub.task g ON g.id = gm.task_id"
+    " JOIN hub.core_pull_task gt ON gt.task_id = g.id AND (gt.role = 'created' OR gt.source = 'title')"
+    " JOIN hub.core_pull q ON q.repo_id = gt.repo_id AND q.number = gt.number AND q.state = 'open'"
+    " JOIN hub.core_pull_task ot ON ot.repo_id = q.repo_id AND ot.number = q.number AND ot.task_id <> g.id"
+    " AND (ot.role = 'created' OR ot.source = 'title')"
+    " WHERE gm.task_id = ANY(%(tasks)s::uuid[]) AND gm.mode = %(mode)s AND (gm.state = 'off' OR g.state = 'closed'))"
+    " ORDER BY tm.task_id"
 )
-"""Of the noted tasks and those that drive a noted open pull request the ones in the mode, each once."""
-_FREE = "SELECT 1 FROM hub.task_mode WHERE task_id = %s AND mode = %s FOR UPDATE SKIP LOCKED"
-"""The mode's row of the task for the transaction; none while another one holds it."""
+"""Of the noted tasks, of those that drive a noted open pull request and of those that share an open pull request with a
+noted task that left the mode or is closed the ones in the mode, each once."""
+_FREE = "SELECT 1 FROM hub.task_mode WHERE task_id = %s AND mode = %s AND state = 'on' FOR UPDATE SKIP LOCKED"
+"""The mode's row of the task for the transaction, only while the mode is on: whoever switches it on again waits for no
+row that is off. None while another transaction holds it, or when the mode went off since the pass read its tasks."""
 
 
 class _Held(Exception):
-    """Another transaction holds the mode's row of the task."""
+    """Another transaction holds the mode's row of the task, or the mode went off since the pass read its tasks: the
+    next try finds which (`_NOTED_TASKS` names no task whose mode is off)."""
 
 
 def _step(context: Any, job: str, task_id: UUID, counted: store.Count, *, by_event: bool = False) -> bool:
@@ -118,17 +140,11 @@ def _step(context: Any, job: str, task_id: UUID, counted: store.Count, *, by_eve
     return told
 
 
-def _outage(error: Exception) -> bool:
-    """The database was not there (no connection, or the server ended it), so nothing about the task failed."""
-    state = getattr(error, "sqlstate", None)
-    return isinstance(error, psycopg.OperationalError) and (state is None or state.startswith(("08", "57P")))
-
-
 def _failed(context: Any, job: str, task_id: UUID, error: Exception) -> None:
     """Count the failure of the whole decision on the task (`store.failed`), so it becomes visible there and not only
     in the log. During an outage of the database the log is all there is: no second connection is tried for every
     task. Where the count fails, the pass goes on."""
-    if _outage(error):
+    if failing.outage(error):
         return
     try:
         with transaction(context.pool) as connection:
@@ -151,6 +167,19 @@ def sweep(context: Any) -> int:
     return told
 
 
+def _retry_later() -> None:
+    """Wake the job again after a pass that could not read its tasks, unless a retry set before is still to come and no
+    later than the new one would be: during an outage new notes wake further passes, and one timer is enough."""
+    now = _monotonic()
+    # the exponent has a bound of its own: far beyond the longest wait, and never a number too large for a float
+    wait = min(HELD_S * 2 ** min(_unread[0], 16), SWEEP_INTERVAL_SECONDS)
+    if now + EARLY_S < _retry[0] <= now + wait:
+        return
+    _retry[0] = now + wait
+    _unread[0] += 1
+    wake(noted.JOB, after=wait)
+
+
 def _arm() -> None:
     """Wake the job when the first task of `_waiting` is due, unless the wake asked for before comes no later: so passes
     other events wake add no timer of their own."""
@@ -160,14 +189,14 @@ def _arm() -> None:
         wake(noted.JOB, after=max(0.0, at - _monotonic()))
 
 
-def _due(began: float) -> tuple[list[noted.Key], list[UUID]]:
-    """What a pass that `began` then takes: every note, and of the waiting tasks those that are due, as older than the
-    notes. The others stay in `_waiting` until their time, whatever woke the pass."""
-    if _alarm[0] <= began:
+def _due(until: float) -> tuple[list[noted.Key], list[UUID]]:
+    """What a pass takes: every note, and of the waiting tasks those that are due `until` then (its beginning and
+    `EARLY_S`), as older than the notes. The others stay in `_waiting` until their time, whatever woke the pass."""
+    if _alarm[0] <= until:
         _alarm[0] = math.inf  # its wake has come
     pulls, tasks = noted.NOTED.take()
     fresh = dict.fromkeys(tasks)
-    ripe = [task_id for task_id, at in _waiting.items() if at <= began]
+    ripe = [task_id for task_id, at in _waiting.items() if at <= until]
     for task_id in ripe:
         del _waiting[task_id]
     return pulls, [*(task_id for task_id in ripe if task_id not in fresh), *tasks]
@@ -177,13 +206,15 @@ def step_noted(context: Any) -> int:
     """One pass of `coordinator.step` (module docstring); the number of devices told of a new job. It never raises: a
     task whose step fails is logged and left to the sweep, whose next pass takes it only when it is among its at most
     `SWEEP_LIMIT` tasks (`_after`), and when the tasks cannot be read every note is put back and the job woken again
-    (`HELD_S`)."""
+    (`_retry_later`). A pull request another transaction holds while the guard owes its session a word lets its task
+    wait for `HELD_S`."""
     began = _monotonic()
-    pulls, tasks = _due(began)
+    until = began + EARLY_S
+    pulls, tasks = _due(until)
     if not pulls and not tasks:
         _arm()
         return 0
-    for task_id in [task_id for task_id, at in _stepped.items() if at + REST_S <= began]:
+    for task_id in [task_id for task_id, at in _stepped.items() if at + REST_S <= until]:
         del _stepped[task_id]
     keys = sorted(pulls)
     named: dict[str, Any] = {"mode": store.MODE, "tasks": sorted(tasks)}
@@ -194,9 +225,7 @@ def step_noted(context: Any) -> int:
     except Exception:
         LOG.exception("%s reading the tasks failed", noted.JOB)
         noted.NOTED.back(pulls, tasks)
-        # the exponent has a bound of its own: far beyond the longest wait, and never a number too large for a float
-        wake(noted.JOB, after=min(HELD_S * 2 ** min(_unread[0], 16), SWEEP_INTERVAL_SECONDS))
-        _unread[0] += 1
+        _retry_later()
         _arm()
         return 0
     _unread[0] = 0
@@ -205,6 +234,7 @@ def step_noted(context: Any) -> int:
     # one that waits for its time already is not tried before it, also when it was noted again
     due = [task_id for task_id in found if task_id not in _stepped and task_id not in _waiting]
     _waiting.update({task_id: _stepped[task_id] + REST_S for task_id in found if task_id in _stepped})
+    _waiting.update(dict.fromkeys(openpulls.owed(context, tasks), _monotonic() + HELD_S))
     for task_id in due:
         try:
             told += _step(context, noted.JOB, task_id, counted, by_event=True)
@@ -222,9 +252,14 @@ JOBS = (
     Job(passes.SWEEP, SWEEP_INTERVAL_SECONDS, sweep),
     Job(noted.JOB, SWEEP_INTERVAL_SECONDS, step_noted, wakeable=True),
     nextstore.JOB,
+    nextstore.SAVED_SETTINGS,
+    readers.JOB,
     *writes.JOBS,
+    *withdraw.JOBS,
     figurestore.JOB,
 )
-"""The decisions of the machine, all of them and those an event noted, the next step of every open pull request
-(`nextstore`), the hub's own GitHub writes of the mode (`writes`, owner decision of 2026-12-21) and the figures somebody
-asked for (`figurestore`); the hub discovers jobs only here."""
+"""The decisions of the machine, all of them and those an event noted, the next step of every open pull request and the
+figures of a setting right after its save (`nextstore`), its figures per person after a change of access (`readers`),
+the hub's own GitHub writes of the mode (`writes`, owner decision of 2026-12-21), the way back when the hub stops
+leading a workgroup (`withdraw`), and the figures somebody asked for (`figurestore`); the hub discovers jobs only
+here."""

@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import os
 import stat
 from datetime import UTC, datetime
 from pathlib import Path
@@ -151,6 +152,24 @@ def test_the_query_and_the_rest_pages_list_the_same_pull_requests() -> None:
     assert len(read) == 150
     assert read[3].same_repository
     assert read[4].draft
+
+
+def test_the_query_and_the_rest_pages_read_githubs_id_of_the_pull_request() -> None:
+    """Follow-up of #4598: REST's `id` and the query's `fullDatabaseId` (GraphQL's BigInt, a decimal text) name the
+    same ID of the pull request (`Pull.pull_id`), which the runner compares with its creation's (`area.Area.pull`); a
+    value that is no positive ID within `bigint` names none."""
+    double = _github()
+    double.pulls[REPO] = [pull_item(1, id=6169217407), pull_item(2, id=True), pull_item(3), pull_item(4, id=2**63)]
+    repository = config().repositories[0]
+    queried = asyncio.run(_app(double).open_pulls(repository))
+    double.graphql = False
+    read = asyncio.run(_app(double).open_pulls(repository))
+    assert queried == read
+    assert [pull.pull_id for pull in read] == [6169217407, None, None, None]
+    for value, expected in (("6169217407", 6169217407), ("0", None), ("12a", None), (12, None), (None, None)):
+        app = _answering(_page([{**NODE, "fullDatabaseId": value}]))
+        found = asyncio.run(app.open_pulls(repository))
+        assert [(pull.number, pull.pull_id) for pull in found] == [(9, expected)]  # the query answered
 
 
 def _answering(*answers: Any) -> AppGitHub:
@@ -378,6 +397,29 @@ def test_a_failed_archive_leaves_no_file(tmp_path: Path) -> None:
     target = tmp_path / "head.tar.gz"
     with pytest.raises(GitHubUnavailable, match="not_found"):
         asyncio.run(app.archive(config().repositories[0], "c" * 40, target))
+    assert not target.exists()
+
+
+def test_a_spool_that_takes_no_write_is_an_archive_that_did_not_come(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4463: a full disk raised `OSError` through the controller's poll, so no other head went on, and
+    left a part of the archive in the spool. It is the failure the caller already knows, and nothing stays."""
+    app = _app(_github())
+    with pytest.raises(GitHubUnavailable, match="spool_unwritable"):
+        asyncio.run(app.archive(config().repositories[0], SHA, tmp_path / "gone" / "head.tar.gz"))
+    target = tmp_path / "head.tar.gz"
+    opened = os.fdopen
+
+    def full(descriptor: int, *mode: Any, **how: Any) -> Any:
+        handle = opened(descriptor, *mode, **how)
+        handle.write(b"part")
+        handle.close()
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(os, "fdopen", full)
+    with pytest.raises(GitHubUnavailable, match="spool_unwritable"):
+        asyncio.run(app.archive(config().repositories[0], SHA, target))
     assert not target.exists()
 
 

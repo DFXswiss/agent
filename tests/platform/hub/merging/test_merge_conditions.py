@@ -29,6 +29,7 @@ from agent_hub.evaluation import decide
 from agent_hub.mergepolicy import constraints, engine, tree
 from agent_hub.merging import conditions, policy
 from agent_hub.pulls import leftovers
+from tests.platform.hub.automerge.support import adopted, pull_release, task_release
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import HEAD, open_order, pull, repo_id, set_pull, switch_on
 from tests.platform.hub.sessions.test_question_rule import _registry
@@ -404,6 +405,42 @@ def test_what_rests_on_facts_nothing_is_decided_on_is_shown_with_their_time_and_
     assert entry(found, "fresh_facts")["state"] == "running"
 
 
+@pytest.mark.parametrize(
+    ("setting", "kind", "before"), [("off", "not_set_off", "met"), ("on", "extra_approvals", "not_needed")]
+)
+def test_a_link_known_by_its_watch_row_alone_counts_in_the_tree(
+    checkpoints: Checkpoints, setting: str, kind: str, before: str
+) -> None:
+    """Review 2 of #5264: no involvement row ties the link, only its watch row and the work of its task; its `off` and
+    its conditions stand in the tree as those of every other link (`merging.requests.settings_of`)."""
+    task = pull(checkpoints, NUMBER)
+    desk, link = checkpoints.outbox.desk, (checkpoints.outbox.desk.wg, "w" * 43)
+    desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+        " VALUES (%s, 1, %s, %s, %s, now())",
+        *link,
+        task,
+        uuid7(),
+    )
+    desk.execute(
+        "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+        " VALUES (%s, 1, %s, %s, %s, %s, now())",
+        *link,
+        setting,
+        Jsonb({"github_approvals": 1} if setting == "on" else {}),
+        checkpoints.scene.writer.id,
+    )
+    assert entry(read(checkpoints), kind)["state"] == before
+    desk.execute(
+        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at, repo_id, number)"
+        " VALUES (%s, 1, %s, 'clean', now(), now(), %s, %s)",
+        *link,
+        repo_id(checkpoints),
+        NUMBER,
+    )
+    assert entry(read(checkpoints), kind)["state"] not in ("met", "not_needed")
+
+
 @pytest.mark.parametrize("changes", [{"head": NEW_HEAD}, {"base": "staging"}], ids=["another head", "another base"])
 def test_facts_of_another_head_or_base_are_never_shown(checkpoints: Checkpoints, changes: dict[str, Any]) -> None:
     pull(checkpoints, NUMBER)
@@ -459,6 +496,30 @@ def test_a_pull_request_moved_to_another_base_shows_nothing_of_the_base_before(c
     assert read(checkpoints)["judged"] is True
 
 
+def test_fresh_facts_of_the_old_base_judge_no_constraint_of_the_workgroup(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4664: a pull request retargeted at an unchanged commit, decided anew on the fresh facts of the old
+    base. Red before: the approvals and the checks of these facts met the workgroup's constraints for the new base."""
+    constrained(checkpoints)
+    pull(checkpoints, NUMBER)
+    facts(checkpoints)
+    desk, repo = checkpoints.outbox.desk, repo_id(checkpoints)
+    given = Jsonb({"approvals": 1})
+    desk.execute("UPDATE hub.core_pull_facts SET facts = facts || %s WHERE repo_id = %s", given, repo)
+    decided(checkpoints, rules())
+    store = "UPDATE hub.core_pull_decision SET shown_rules = %s, shown_facts_built_at = %s WHERE number = %s"
+    view = tree.view({**rules(), "approvals": 1}, "develop")
+    desk.execute(store, Jsonb(view), checkpoints.outbox.hub.clock(), NUMBER)
+    assert entry(read(checkpoints), "github_approvals")["state"] == "met"
+    set_pull(checkpoints, NUMBER, base="staging")
+    decided(checkpoints, {**rules(), "base": "staging"})
+    # what the job stores then (`evaluation.decide.view_of`): nothing of the facts of another base
+    desk.execute(store, Jsonb(tree.view(tree.of_branches((), HEAD), "staging")), None, NUMBER)
+    found = read(checkpoints)
+    assert found["facts_built_at"] is None
+    for kind in ("all_checks", "green_checks", "github_approvals"):
+        assert entry(found, kind)["state"] not in ("met", "not_needed"), kind
+
+
 def test_the_same_rows_give_the_same_reviews_whatever_the_time_of_the_request(checkpoints: Checkpoints) -> None:
     """KONZEPT E-101. Red before: the entries of the reviews carried the time of the request."""
     pull(checkpoints, NUMBER)
@@ -489,6 +550,33 @@ def test_the_request_shows_the_stored_flag_and_compares_no_time(checkpoints: Che
     desk.execute(kept, tree.BEFORE, NUMBER)
     fresh = read(checkpoints)
     assert (entry(fresh, "text")["state"], fresh["facts_outdated"], fresh["facts_built_at"]) == ("met", False, built)
+
+
+def test_the_ageing_step_alone_turns_the_answer_and_the_time_of_a_request_never_does(checkpoints: Checkpoints) -> None:
+    """KONZEPT E-101: the same rows give the same answer at any time; what turns it is the row the background stores,
+    without a decision of this pull request."""
+    pull(checkpoints, NUMBER)
+    facts(checkpoints)
+    decided(checkpoints, rules())
+    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+    built = hub.clock()
+    fresh = "UPDATE hub.core_pull_decision SET shown_rules = %s, shown_facts_built_at = %s WHERE number = %s"
+    desk.execute(fresh, Jsonb(tree.view(rules(), "develop")), built, NUMBER)
+
+    def answer() -> tuple[Any, ...]:
+        found = read(checkpoints)
+        text = entry(found, "text")
+        return text["state"], text["refreshing"], text["read_at"], found["facts_outdated"], found["facts_built_at"]
+
+    at = format_time(built)
+    assert answer() == ("met", False, at, False, at)
+    assert decide.age(hub.pool, hub.clock()) == (0, [])
+    hub.clock.advance(hubfacts.MAX_AGE_S + 1)
+    assert answer() == ("met", False, at, False, at), "the request compares no time"
+    assert decide.age(hub.pool, hub.clock()) == (1, [])
+    assert answer() == ("running", True, at, True, at)
+    hub.clock.advance(3600)
+    assert answer() == ("running", True, at, True, at)
 
 
 @pytest.mark.parametrize("key", [tree.BEFORE, tree.BEFORE_FORMER])
@@ -598,6 +686,36 @@ def test_the_tree_shows_the_stored_outcomes_the_records_and_the_checks_of_the_he
     assert entry(found, "check", "report")["found"]["code"] == "not_started_sent"
     assert "cancel older runs" not in {node["name"] for node in entries(found["points"])}
     assert entry(found, "switch")["state"] == "met"
+
+
+def test_the_tree_names_the_release_the_decision_was_taken_with(checkpoints: Checkpoints) -> None:
+    """KONZEPT E-101 and ADR-1153, amendment of 2026-12-30: the entry names the release stored with the decision, its
+    level, its person and its time; what an admin releases or takes back after it shows with the next decision, never
+    beside the outcomes of the old one."""
+    task = pull(checkpoints, NUMBER)
+    desk, admin, before = checkpoints.outbox.desk, str(checkpoints.scene.admin.id), str(uuid7())
+    follows = rules(review2=("not_applicable", "missing"))
+    facts(checkpoints)
+    decided(checkpoints, follows)
+    review(checkpoints, 1)
+
+    def given() -> tuple[str, str | None]:
+        found = entry(read(checkpoints), "review2_given")["found"]
+        return found["code"], found["values"].get("by")
+
+    adopted(desk, repo_id(checkpoints), task, NUMBER)
+    assert given() == ("review_follows", None)  # by the organization's setting
+    task_release(desk, task, admin)
+    pull_release(desk, repo_id(checkpoints), NUMBER, admin)
+    assert given() == ("review_follows", None)  # the decision was taken without a release
+    at = format_time(checkpoints.outbox.hub.clock())
+    decided(checkpoints, {**follows, "release": {"level": "task", "set_by": before, "set_at": at}})
+    assert given() == ("review_released_task", before)  # neither the other person nor the other level of now
+    pull_release(desk, repo_id(checkpoints), NUMBER, admin, released=False)
+    task_release(desk, task, admin, released=False)
+    assert given() == ("review_released_task", before)
+    decided(checkpoints, rules(review2=("fail", "missing")), blockers=("review2",))
+    assert given() == ("review_missing", None)
 
 
 def test_the_tree_names_a_test_run_the_change_may_not_ignore(checkpoints: Checkpoints) -> None:

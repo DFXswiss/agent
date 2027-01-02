@@ -17,17 +17,20 @@ while they waited, and one build read at a time."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import math
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, cast
+from uuid import UUID
 
 import pytest
 
 from agent_hub.automerge import hubfacts, selfmerge
 from agent_hub.automerge.rules import checks
+from agent_hub.crypto.ids import uuid7
 from agent_hub.pulls import metrics
 from tests.platform.hub.automerge import support
 from tests.platform.hub.automerge.test_hubfacts_lifecycle import HEAD, Scene, scene
@@ -428,6 +431,11 @@ def test_a_clean_review_1_alone_is_renewed_where_review_2_follows_the_merge(
     assert order() == waiting
     support.merge_rule(scene.desk, "invented-org/invented-core", "both")
     assert order() == waiting
+    [(repo,)] = scene.desk.rows("SELECT id::text FROM hub.core_repo WHERE full_name = 'invented-org/invented-core'")
+    support.pull_release(scene.desk, repo, expiring, str(uuid7()))  # an admin's release (amendment of 2026-12-30)
+    assert order() == renewed
+    support.pull_release(scene.desk, repo, expiring, str(uuid7()), released=False)
+    assert order() == waiting
     support.merge_rule(scene.desk, "invented-org/invented-core")
     assert order() == renewed
     monkeypatch.setattr(selfmerge, "_BOUND", [False])
@@ -656,10 +664,13 @@ def test_a_head_that_only_now_became_due_is_not_late_for_its_old_change(
 ) -> None:
     """Reviews 1 and 2 of #2576: a pull request without any build whose change is an hour old - it only now became due,
     by a new task link, a merge request or a review record - waits since the reader first found it, not since its old
-    change: neither the measure nor its build calls it late."""
+    change: neither the measure nor its build calls it late. The hub's clock moves on by that hour, since the database
+    never moves the time of a change back."""
     never = support.NUMBER + FINISHED_OPEN
-    replay.change(never, replay.scene.desk.hub.clock() - timedelta(hours=1))
-    replay.changes.pop(never)
+    clock = replay.scene.desk.hub.clock
+    clock.advance(3600)
+    [(changed,)] = replay.scene.desk.rows("SELECT changed_at FROM hub.core_pull WHERE number = %s", never)
+    assert clock() - changed == timedelta(hours=1)
     before = _value(metrics.FACTS.lines(), metrics.FACTS_LATE)
     with caplog.at_level(logging.ERROR, logger="agent_hub.automerge"):
         replay.run()
@@ -690,6 +701,222 @@ def test_a_build_that_keeps_failing_is_counted_as_failing_and_never_as_late(
     assert failing not in replay.started["urgent"]
     assert _value(metrics.FACTS.lines(), metrics.FACTS_FAILING) == 1
     assert not [record for record in caplog.records if f"#{failing}" in record.getMessage()]
+
+
+def test_a_failing_rebuild_of_a_head_that_did_not_move_is_counted_as_failing_at_once(scene: Scene) -> None:
+    """Review 2 of #2617: a rebuild that failed keeps the head it had, so its row is due only once its facts aged; the
+    gauge of failing builds counts it from the failure on, not only after `REBUILD_S`, and never as a waiting change."""
+    hubfacts.reset()
+    now = scene.desk.hub.clock()
+    _row(scene, support.NUMBER, draft=False, ci="success", mergeable="clean")
+    _kept(scene, support.NUMBER, built=now, changed=False)
+    scene.desk.execute(
+        "UPDATE hub.core_pull_facts SET failure = 'config_invalid', built_at = %s WHERE repo_id = %s AND number = %s",
+        now,
+        str(scene.repo.id),
+        support.NUMBER,
+    )
+    with scene.desk.hub.pool.connection() as connection:
+        assert not [pull for pull in hubfacts.due(connection, now, 9) if pull.number == support.NUMBER]
+        found = hubfacts.look(connection, now, [scene.repo.id])
+    assert found is not None
+    assert (found.count, found.failing) == (0, 1)
+
+
+def test_a_change_with_old_facts_waits_only_since_its_pull_request_became_due(scene: Scene) -> None:
+    """Review 2 of #2617: a pull request with kept facts whose change is an hour old - its repository could not be read,
+    or no task named it - waits since it became due, by the measurement and by the build, not since the old change. A
+    change after the last measurement counts from the change itself."""
+    clock = scene.desk.hub.clock
+    # the scene writes the row at the database's own time, and no write takes `changed_at` back before it
+    [(seeded,)] = scene.desk.rows("SELECT max(GREATEST(read_at, changed_at)) FROM hub.core_pull")
+    clock.advance(max(0.0, (seeded - clock()).total_seconds()) + 3660)
+    now = clock()
+    _row(scene, support.NUMBER, draft=False, ci="success", mergeable="clean")
+    scene.desk.execute(
+        "UPDATE hub.core_pull SET changed_at = %s WHERE repo_id = %s AND number = %s",
+        now - timedelta(hours=1),
+        str(scene.repo.id),
+        support.NUMBER,
+    )
+    _kept(scene, support.NUMBER, built=now - timedelta(minutes=1), changed=True)
+
+    def look(seconds: float) -> tuple[int, float, bool]:
+        with scene.desk.hub.pool.connection() as connection:
+            found = hubfacts.look(connection, now + timedelta(seconds=seconds), [scene.repo.id])
+        assert found is not None
+        return found.count, found.oldest_s, bool(found.late)
+
+    def readable(error: str | None) -> None:
+        scene.desk.execute("UPDATE hub.core_repo SET read_error = %s WHERE id = %s", error, str(scene.repo.id))
+
+    hubfacts.reset()
+    readable("forbidden")
+    assert look(0) == (0, 0.0, False)
+    readable(None)
+    assert look(30) == (1, 30.0, False)
+    with scene.desk.hub.pool.connection() as connection:
+        [pull] = [pull for pull in hubfacts.due(connection, now, 9) if pull.number == support.NUMBER]
+    assert pull.changed
+    assert hubfacts._since(pull, now + timedelta(seconds=40)) == now  # the build: since it became due
+    assert look(150) == (1, 150.0, True)
+    changed = replace(pull, changed_at=now + timedelta(seconds=170))
+    assert hubfacts._since(changed, now + timedelta(seconds=175)) == now + timedelta(seconds=170)
+
+
+def test_the_lag_of_a_change_is_measured_when_its_facts_are_kept(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Review 2 of #2617: a build taken 30 seconds after the change that takes 100 seconds keeps the facts 130 seconds
+    after it, so it is late; measured when it was taken it was not."""
+    clock, _start = _changed_now(scene, monkeypatch, build_s=100.0)
+    clock.advance(30.0)
+    before = _value(metrics.FACTS.lines(), metrics.FACTS_LATE)
+    with caplog.at_level(logging.ERROR, logger="agent_hub.automerge"):
+        scene.reader.loop.run_until_complete(scene.reader._pass(scene.context))
+    assert _value(metrics.FACTS.lines(), metrics.FACTS_LATE) - before == 1
+    assert any(f"#{support.NUMBER} kept 130 s after its change" in record.getMessage() for record in caplog.records)
+
+
+@pytest.mark.parametrize("rolled_back", [False, True])
+def test_the_lag_counts_the_storage_of_the_facts_and_nothing_of_a_rollback(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, rolled_back: bool
+) -> None:
+    """Review 2 of #5132: the lag is read after the facts are committed, so a storage of 100 seconds after a build taken
+    30 seconds after the change makes it late, and a transaction that rolls back counts nothing. Red before: the time
+    was read before the write and counted before the commit. The failure comes after the facts were written, at the
+    last statement of the transaction (`requests.facts_kept`, hint of Review 2 of #5222)."""
+    from agent_hub.merging import requests  # noqa: PLC0415 - as `hubfacts` imports it
+
+    clock, start = _changed_now(scene, monkeypatch, build_s=0.0)
+    real, kept = hubfacts.keep, requests.facts_kept
+
+    def keep(*args: Any, **named: Any) -> bool:
+        clock.advance(100.0)
+        return real(*args, **named)
+
+    def facts_kept(*args: Any, **named: Any) -> Any:
+        if rolled_back:
+            raise RuntimeError("the commit of the facts fails")
+        return kept(*args, **named)
+
+    monkeypatch.setattr(hubfacts, "keep", keep)
+    monkeypatch.setattr(requests, "facts_kept", facts_kept)
+    clock.advance(30.0)
+    before = metrics.FACTS.lines()
+    with contextlib.suppress(Exception):
+        scene.reader.loop.run_until_complete(scene.reader._pass(scene.context))
+    after = metrics.FACTS.lines()
+    [(built_at,)] = scene.desk.rows(
+        "SELECT built_at FROM hub.core_pull_facts WHERE repo_id = %s AND number = %s",
+        str(scene.repo.id),
+        support.NUMBER,
+    )
+    counted = f"{metrics.FACTS_LAG}_count"
+    if rolled_back:
+        assert built_at == start - timedelta(minutes=1)  # the facts before the build stay
+        assert (_value(after, counted), _value(after, metrics.FACTS_LATE)) == (
+            _value(before, counted),
+            _value(before, metrics.FACTS_LATE),
+        )
+    else:
+        assert built_at > start
+        assert _value(after, metrics.FACTS_LATE) - _value(before, metrics.FACTS_LATE) == 1
+
+
+def test_facts_kept_without_a_build_count_the_lag_of_their_change() -> None:
+    """Review 2 of #5132: facts a change keeps without a build - its inputs are the same (`_renew`) or a draft's
+    facts carried after its Ready (`_carry`) - count the lag of the change like a build's; facts that merely aged count
+    none."""
+    now = FIXED_NOW
+    changed = now - timedelta(seconds=200)
+    repo = UUID(uuid7())
+    pull = hubfacts.Due(repo, support.NUMBER, "invented-org/invented-core", now, changed_at=changed, changed=True)
+    job = hubfacts._Job(pull, UUID(uuid7()), False, (), now, since=changed)
+    before = metrics.FACTS.lines()
+    hubfacts._renewed(hubfacts._Pass(), job, now, waited=False, finished=False)
+    hubfacts._renewed(hubfacts._Pass(), replace(job, since=None), now, waited=False, finished=False)
+    after = metrics.FACTS.lines()
+    assert _value(after, metrics.FACTS_LATE) - _value(before, metrics.FACTS_LATE) == 1
+    counted = f"{metrics.FACTS_LAG}_count"
+    assert _value(after, counted) - _value(before, counted) == 1
+
+
+def _changed_now(scene: Scene, monkeypatch: pytest.MonkeyPatch, *, build_s: float) -> tuple[Any, datetime]:
+    """The scene's pull request changed now, its facts a minute older and measured at once (`watch`), and a stand-in
+    build that takes `build_s` of the hub's time; the hub's clock and the time of the change."""
+    hubfacts.reset()
+    clock = scene.desk.hub.clock
+    [(seeded,)] = scene.desk.rows("SELECT max(GREATEST(read_at, changed_at)) FROM hub.core_pull")
+    clock.advance(max(0.0, (seeded - clock()).total_seconds()) + 60)
+    _row(scene, support.NUMBER, draft=False, ci="success", mergeable="clean")
+    start = clock()
+    scene.desk.execute(
+        "UPDATE hub.core_pull SET changed_at = %s WHERE repo_id = %s AND number = %s",
+        start,
+        str(scene.repo.id),
+        support.NUMBER,
+    )
+    _kept(scene, support.NUMBER, built=start - timedelta(minutes=1), changed=True)
+    hubfacts.watch(scene.context, [scene.repo.id])
+
+    async def build(_read: Any, _repo: str, _number: int, **_named: Any) -> hubfacts.Built:
+        clock.advance(build_s)
+        return hubfacts.Built(HEAD, "develop", {checks.ROWS: "success"}, hubfacts.Checked(True))
+
+    monkeypatch.setattr(hubfacts, "build", build)
+    monkeypatch.setattr(hubfacts, "_monotonic", lambda: clock().timestamp())
+    return clock, start
+
+
+def _an_hour_after_the_change(scene: Scene) -> datetime:
+    """The hub's time an hour after the newest change of the seeded rows, the scene's pull request changed then: the
+    trigger `hub.core_pull_changed` never moves `changed_at` back, so the clock moves forward instead."""
+    hubfacts.reset()
+    clock = scene.desk.hub.clock
+    _row(scene, support.NUMBER, draft=False, ci="success", mergeable="clean")
+    [(seeded,)] = scene.desk.rows("SELECT max(GREATEST(read_at, changed_at)) FROM hub.core_pull")
+    clock.advance(max(0.0, (seeded - clock()).total_seconds()) + 3600)
+    return cast(datetime, clock())
+
+
+def test_what_was_observed_of_a_repository_that_left_the_scope_is_forgotten(scene: Scene) -> None:
+    """Review 2 of #5132: a repository leaves the reader's scope, also for an empty one, and comes back an hour later:
+    its pull request waits since it is measured again, not since the measurement before it left. Red before: an hour."""
+    now = _an_hour_after_the_change(scene)
+    _kept(scene, support.NUMBER, built=now - timedelta(minutes=1), changed=True)
+
+    def look(seconds: float, repos: list[Any]) -> tuple[int, float]:
+        with scene.desk.hub.pool.connection() as connection:
+            found = hubfacts.look(connection, now + timedelta(seconds=seconds), repos)
+        assert found is not None
+        return found.count, found.oldest_s
+
+    for gone in ([], [UUID(uuid7())]):
+        hubfacts.reset()
+        assert look(0, [scene.repo.id])[0] == 1
+        assert look(30, gone) == (0, 0.0)
+        count, oldest = look(3630, [scene.repo.id])
+        assert count == 1
+        assert oldest < hubfacts.LATE_S, gone
+
+
+def test_a_pass_of_the_reader_without_any_repository_forgets_what_was_observed(scene: Scene) -> None:
+    """Review 2 of #5222: the reader's pass with no repository in scope measures as well (`build_due` with `urgent`
+    runs `watch` before it returns), so the repository that left is forgotten and waits, back an hour later, only since
+    it is measured again. Red before: the pass returned first, and the wait was an hour."""
+    clock = scene.desk.hub.clock
+    now = _an_hour_after_the_change(scene)
+    _kept(scene, support.NUMBER, built=now - timedelta(minutes=1), changed=True)
+    hubfacts.watch(scene.context, [scene.repo.id])
+    clock.advance(30.0)
+    built = scene.reader.loop.run_until_complete(hubfacts.build_due(scene.context, cast(Any, None), {}, urgent=True))
+    assert built == 0
+    clock.advance(3600.0)
+    found = hubfacts.watch(scene.context, [scene.repo.id])
+    assert found is not None
+    assert found.count == 1
+    assert found.oldest_s < hubfacts.LATE_S
 
 
 def test_while_the_guard_holds_the_reader_the_wait_is_measured_and_logged(

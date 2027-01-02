@@ -1,4 +1,4 @@
-"""Every open pull request of the overview repositories answers within 100 ms (KONZEPT E-87, ADR-1191 section 6;
+"""Every open pull request of the overview repositories answers within the maximum (KONZEPT E-87, ADR-1191 section 6;
 ADR-1516 section 10, contracts/changes/PULLS-EVERY-OPEN.md): `GET /v1/orgs/{org}/pulls/open-all` as the one page "Pull
 Requests" reads it, at a production-like volume - 7 repositories of the setting with 50 open pull requests each (350:
 every state, drafts, release pull requests, linked to tasks of three persons, by their title or to no task) and 2,000
@@ -38,17 +38,17 @@ import pytest
 from agent_hub import features
 from agent_hub.coordinator import nextstep, nextstore
 from agent_hub.crypto.encoding import format_time
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from agent_hub.pulls import every, shown
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.measured import measured
-from tests.platform.hub.pulls.decisions import JUDGE, judge
+from tests.platform.hub.pulls.decisions import JUDGE, judge, settle
 from tests.platform.hub.quiet import quiet
 
 REPOS, OPEN, ENDED, HISTORY = 7, 50, 2000, 3000
 ROUNDS = 3
-BOUND_MS = 100.0
+BOUND_MS = maximum.of_ms("GET /v1/orgs/{org}/pulls/open-all")
 ROUTE = "GET /v1/orgs/{org}/pulls/open-all"
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 SEED = f"""
@@ -125,11 +125,12 @@ SELECT {V7}, %(org)s, %(wg)s, {TASK}, {MAIN_TEXT}::uuid, {V7}, %(writer)s, 'test
 FROM generate_series(1, {OPERATIONS}) n CROSS JOIN {OWNED};
 INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, driver_state)
 SELECT {TASK}, 'coordinator', 1, 'on', %(writer)s, 'web', %(now)s, jsonb_build_object('step',
-  CASE WHEN p.number %% 2 = 1 THEN 'fixing' ELSE 'review_1' END, 'repo',
+  CASE WHEN p.number %% 2 = 1 THEN 'fixing' WHEN p.number %% 4 = 0 THEN 'review_2' ELSE 'review_1' END, 'repo',
   (SELECT r.full_name FROM hub.core_repo r WHERE r.id = p.repo_id), 'number', p.number, 'head', p.head_sha, 'since',
   %(at)s::text, 'carry', repeat('c', 2000), 'order', jsonb_build_object('kind',
-  CASE WHEN p.number %% 2 = 1 THEN 'fix_review' ELSE 'review_1' END, 'at', %(at)s::text, 'delivered_at',
-  %(at)s::text, 'session_id', {MAIN_TEXT}), 'others', (SELECT jsonb_object_agg('example-org/old#' || n,
+  CASE WHEN p.number %% 2 = 1 THEN 'fix_review' WHEN p.number %% 4 = 0 THEN 'review_2' ELSE 'review_1' END, 'at',
+  %(at)s::text, 'delivered_at', %(at)s::text, 'session_id', {MAIN_TEXT}),
+  'others', (SELECT jsonb_object_agg('example-org/old#' || n,
   jsonb_build_object('step', 'closed', 'repo', 'example-org/old', 'number', n, 'carry', repeat(md5(n::text), 60)))
   FROM generate_series(1, 20) n)) FROM {OWNED};
 INSERT INTO hub.wg_hub_leads (wg_id, org_id, enabled, set_by, set_at)
@@ -145,7 +146,7 @@ that leads them, with a kept state of 20 further pull requests, links to 40 ende
 with 20 state changes each and 200 operations, one of which ended in each of the last minutes, so nearly each row of a
 page is another task. Every second main session and one subagent of most tasks run. Every second task has a delivered
 fix job, which the machine orders again when nobody works on it, so its ended work and the 60 check runs of its head
-are read too."""
+are read too; every fourth one waits for a delivered Review 2, so the time of the result of Review 1 is read."""
 RESULTS = (
     "CROSS JOIN LATERAL (VALUES (1, p.review1_result), (2, p.review2_result)) v(run, result) WHERE p.org_id = %(org)s"
 )
@@ -197,7 +198,7 @@ SEEDED = (
 ANALYZE = "ANALYZE " + ", ".join(SEEDED)
 """The tables `SEED`, `LED` and `SOURCES` fill, quieted before the first timed call (`tests/platform/hub/quiet.py`,
 CONTRIBUTING)."""
-STORED = ("hub.core_pull_shown", "hub.core_pull_figure", "hub.core_pull_counted")
+STORED = ("hub.core_pull_shown", "hub.core_pull_figure", "hub.core_pull_person_figure", "hub.core_pull_counted")
 """What the job stores and the list reads."""
 SETTING = [f"example-org/repo-{r}" for r in range(1, REPOS + 1)]
 
@@ -223,6 +224,7 @@ def seed(desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, r
         if statement.strip():
             owner.execute(statement, params)
     owner.execute(JUDGE, judge(desk.hub.clock()))  # the hub's merge decision of every pull request
+    settle(owner, desk.hub.clock(), records=records)  # and what then holds each
     owner.execute(ANALYZE)
     assert scene.admin.browser.put(f"/v1/orgs/{scene.org}/pull-overview", json={"repos": SETTING}).status_code == 200
     assert stored(desk) == REPOS * OPEN
@@ -417,7 +419,7 @@ def lists(people: dict[str, str], wg: str) -> list[dict[str, str]]:
 
 @pytest.mark.timing
 @pytest.mark.parametrize("records", [True, False], ids=["records_decide_on", "records_decide_off"])
-def test_every_request_of_every_open_pull_request_stays_below_100_ms(
+def test_every_request_of_every_open_pull_request_stays_below_the_maximum(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, records: bool
 ) -> None:
     monkeypatch.setitem(limits.PER_MINUTE, "session", 100_000)

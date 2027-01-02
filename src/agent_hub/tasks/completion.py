@@ -9,13 +9,14 @@ were long done (their pull request merged or closed) and stayed open until a per
 `open` again (a closed pull request reopened). Repository and number stay on the device; the hub stores only the
 outcome, GitHub's time and its own time (`outcome_seen_at`) with the link. An item whose session is unknown, did not
 run on the calling device or lies in a workgroup the device does not serve, or whose link is unknown, a person's or
-another session's, answers `found: false` and changes nothing. A device named in a valid central certificate (rule
-E-62, ADR-538 section 4, step P1; `agent_hub.central.store`) may also report for a session that ran on a platform
-device - never on a device of an organization (D-538-1) - in a workgroup it serves (the workgroup checked as for the
-own sessions), since the outcome reads move to the central executor. The same outcome again changes nothing; a change is
-audited `pr.outcome {epoch, outcome}` (actor the device, target the link). A task whose outcome changed and that this
-request does not complete gets its `task` frame (`contexts.store.mark_frames`): the row carries the number of the
-task's links without an outcome (`pr_open`, contracts/changes/PR-LINKS.md), and a pull request closed without a
+another session's, answers `found: false` and changes nothing; so does one whose link became another session's while the
+report waited for its locks (`_displaced`, contracts/changes/PR-LINK-CREATOR.md). A device named in a valid central
+certificate (rule E-62, ADR-538 section 4, step P1; `agent_hub.central.store`) may also report for a session that ran
+on a platform device - never on a device of an organization (D-538-1) - in a workgroup it serves (the workgroup checked
+as for the own sessions), since the outcome reads move to the central executor. The same outcome again changes nothing;
+a change is audited `pr.outcome {epoch, outcome}` (actor the device, target the link). A task whose outcome changed and
+that this request does not complete gets its `task` frame (`contexts.store.mark_frames`): the row carries the number of
+the task's links without an outcome (`pr_open`, contracts/changes/PR-LINKS.md), and a pull request closed without a
 merge can bring the "no PR" mark back (contracts/changes/DRAFT-PR.md).
 
 **Outcomes the watch settles** (`watched_outcomes`, `settle_watched`; ADR-608, amendment of 2026-12-12, point 6): a
@@ -38,11 +39,14 @@ pull requests that ended, so a pull request reopened after the read would stay `
 **Reconciliation** (`pulls_ended`, the job `contexts.pulls_done`): the rule is applied when an outcome arrives; a task
 on which an agent still worked then (an agent the merge notice woke) was left `agent` until the device's next report,
 which never came when that device was gone. Every minute the job applies the rule again to each open task whose pull
-requests all ended, on which no session runs or starts, whose attention record is the overview's "No agent", which
+requests all ended, on which no session runs or starts and nothing waits (`agent_hub.tasks.pending`; an undelivered
+prompt is read under the task's lock), whose attention record is the overview's "No agent", which
 nobody reopened since its last outcome arrived, that has no open obligation of a merge and no merge that waits for its
 review facts - each in its own transaction, at most `RECONCILE_MAX` per pass. It complements `attention.recheck`
 (`pending_reports`), which re-checks only the tasks whose agent reported them done (`agent_done`).
 A device that reports the outcome the hub booked from the watch brings GitHub's time of it (`_record`).
+The same pass then closes the tasks this rule never books although their result is delivered: a task without a pull
+request, and one reopened after its last one ended (`agent_hub.tasks.delivered`, ADR-4681).
 
 **The rule** (`complete_if_done`, and `complete_all` for every task of the request after its items, under the task
 locks, with the work every task needs done once for all of them - ADR-1191): the system books a task as completed when
@@ -51,8 +55,14 @@ locks, with the work every task needs done once for all of them - ADR-1191): the
 2. it opened at least one pull request (a link with a session) and every one of them is `merged` or `closed`
    (`pulls_open` otherwise);
 3. no agent works on it: its attention record is `done` or `blocked` - the overview's "No agent"
-   (`agent_hub.attention.derive.OVERVIEW`) -, or a question recorded before ADR-2911, and no session of it is in a
-   running state (`RUNNING`); `agent` otherwise;
+   (`agent_hub.attention.derive.OVERVIEW`), but no wait that ends by itself (`QUIET_WAITS` there) -, or a
+   question recorded before ADR-2911, no session of it is in a running state (`RUNNING`) and no instruction waits
+   for a subagent of it (ADR-4686); and nothing of it waits (`waits_sent`, ADR-4681 section 6): no prompt waits for its
+   delivery, no operation is under way, no session waits for the model provider or for quota, and no device of a live
+   session is silent; nor is an early stop of it unsettled, of its last turn or an earlier one (`EARLY`, ADR-4681
+   section 7), nor did its last turn leave a result its agent has not read (`UNREAD`, section 2), nor may the close
+   lose files or an open terminal's text (`pending.unsaved_sql`, section 8); `agent` otherwise. A task whose refused
+   turn nothing continues (`needs_decision/model_refused`) waits for a person and is not booked either;
 4. nobody reopened it since its last outcome arrived: a task reopened (a transition out of `closed`, by a prompt or its
    status) at or after the newest `outcome_seen_at` stays open until a pull request ends again (`reopened`).
 
@@ -78,17 +88,22 @@ The hub books it at the end of that turn, when the task becomes `idle` (`agent_h
 never in the middle of it (closing stops every live session, also the one still writing its answer). It books when
 
 1. the task is `idle`, its newest `task.complete` of a main session was accepted (`accepted`, `executing` or
-   `succeeded`) after the newest prompt and no prompt waits for delivery (`agent_hub.sessions.prompts.routing`) -
+   `succeeded`) after the newest prompt and nothing of it waits (`waits_sent`), no undelivered prompt above all -
    somebody who wrote into the task, during the turn or after it, is answered first;
 2. no pull request the task opened is open, and none it created lacks its link (an open pull
    request keeps it open - its record names what the pull request lacks, attention rule 6 - and the rule above
    books it when the last one ended);
-3. its attention record is `done/idle`, or shows a question or an approval recorded before ADR-2911 was amended by
-   #3282 (`BOOKED_FROM`), and no session runs or starts. No session waits for a person: neither such a question nor an
-   open step it recorded holds a booking.
+3. its attention record is `done/idle` or a reason of `agent_hub.attention.derive.UNPROVEN` (the report itself
+   says that the work is done), or shows a question or an approval recorded before ADR-2911 was amended by #3282
+   (`BOOKED_FROM`), or it is `blocked/ended_early` and the report was requested after the turn that stopped early
+   (`_books_from`, ADR-4681 section 7): it names the end of the work that stop left open; and no session runs or
+   starts. No session waits for a person: neither such a question nor an open step it recorded holds a booking.
 
 A report that waits (a link) is checked again by `attention.recheck` every minute
-(`pending_reports`, `recheck_reports`), so the task is booked once the wait ends, without another prompt.
+(`pending_reports`, `recheck_reports`), so the task is booked once the wait ends, without another prompt. Only the end
+transition of the reporting turn itself books without more. Every later booking also needs the device's report that the
+close loses nothing (`pending.unsaved_sql`, ADR-4681 section 8), whatever refreshed the task: that job, a suspension of
+the resting session, the end of an operation or of a subagent.
 
 Then it is closed like `POST /v1/tasks/{task}/close` with the requesting session as actor (`completed_by` `agent`) and
 audited `task.close {by: "agent", reason: "agent_done", operation}`.
@@ -98,8 +113,9 @@ audited `task.close {by: "agent", reason: "agent_done", operation}`.
 not complete and clean opens an obligation, whoever merged it, and a later pull request of the task that merged is the
 fix it waits for. The facts are `unread` until the device read them where the hub's answer asked for them
 (`read_reviews`), and `none` for a base without A38 reviews. A task with an open obligation, or with a merged link
-whose facts were never read (`obligations.waits_for_facts`), is not booked by the rule above (step 2 holds, then
-`obligation` or `reviews`) nor by its agent's report (`agent_done`). An item may name the obligation whose
+whose facts were never read (`obligations.waits_for_facts`) - by its device, nor by the hub, whose own clean reviews of
+a core pull request at the merged head end the wait as well (ADR-4681) -, is not booked by the rule above (step 2 holds,
+then `obligation` or `reviews`) nor by its agent's report (`agent_done`). An item may name the obligation whose
 instruction the device handed to the task's session (`instructed`). A merged item of a core repository (ADR-1137)
 names its pull request in the clear (`pull {repo, number}`), so the link and the obligation the hub opened from its
 own state of that pull request are one.
@@ -127,7 +143,7 @@ evaluation repeats at no cost of GitHub.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast
@@ -135,13 +151,15 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import signals
 from agent_hub.agents import review2_fallback
 from agent_hub.attention import store as attention_store
-from agent_hub.attention.derive import NEEDS_DECISION
+from agent_hub.attention.derive import ENDED_EARLY, NEEDS_DECISION, QUIET_WAITS, RESTING, RESULT_UNREAD
 from agent_hub.audit.agents import MAIN_AGENT
 from agent_hub.audit.chain import AuditRow, append_audit, append_audits
 from agent_hub.audit.recorder import unchanged
 from agent_hub.central import store as central
+from agent_hub.contexts import same
 from agent_hub.contexts.store import mark_frame, mark_frames
 from agent_hub.contexts.watch import HUB_OUTCOME
 from agent_hub.crypto.encoding import format_time
@@ -149,10 +167,11 @@ from agent_hub.device.access import DeviceView
 from agent_hub.features import TASK_TODOS, Switches
 from agent_hub.github.identities import is_member
 from agent_hub.sessions import prompts, rows
-from agent_hub.sessions.derive import CLOSED
+from agent_hub.sessions.derive import CLOSED, INSTRUCT
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import (
     HUB,
+    LINKS_SIGNAL,
     Actor,
     TaskRow,
     audit,
@@ -165,6 +184,7 @@ from agent_hub.sessions.taskstate import (
     read_task,
 )
 from agent_hub.tasks import obligations
+from agent_hub.tasks.pending import REPORT, ended_early_sql, stopped_at_sql, unread_sql, unsaved_sql, waits_sql
 
 Connection = psycopg.Connection[Any]
 MAX_ITEMS = 50
@@ -186,14 +206,15 @@ RUNNING = (
 )
 """Session states in which an agent runs or starts."""
 COMPLETED, ALREADY_CLOSED, OPEN = "completed", "closed", "open"
-COMPLETE_TYPE = "task.complete"
+COMPLETE_TYPE = REPORT
 """The operation with which a main session books its own task as done (`agent_done`)."""
 AGENT_REASON = "agent_done"
 REPORTED = ("accepted", "executing", "succeeded")
 """States of a `task.complete` the hub accepted and that was not refused afterwards."""
 IDLE = "idle"
-BOOKED_FROM = frozenset({("done", IDLE), (NEEDS_DECISION, "question"), (NEEDS_DECISION, "approval")})
-"""The attention records the agent's own report closes a task from (`agent_done` step 3)."""
+BOOKED_FROM = frozenset({*(RESTING - {ENDED_EARLY}), (NEEDS_DECISION, "question"), (NEEDS_DECISION, "approval")})
+"""The attention records the agent's own report closes a task from, whenever it was made (`agent_done` step 3); from
+`ENDED_EARLY` only a report made after the stopped turn does (`_books_from`)."""
 PULLS_OPEN, AGENT, REOPENED = "pulls_open", "agent", "reopened"
 """The steps of the rule that did not hold (`waiting`); `obligations.holds` names `obligation` and `reviews`."""
 TODOS_OPEN = "todos_open"
@@ -322,15 +343,17 @@ _STORE_ALL = (
     "WITH locked AS (SELECT l.wg_id, l.epoch, l.tag FROM hub.pr_link l"
     " JOIN unnest(%b::uuid[], %b::int[], %b::text[]) AS k(wg_id, epoch, tag)"
     " ON l.wg_id = k.wg_id AND l.epoch = k.epoch AND l.tag = k.tag"
-    ' ORDER BY l.wg_id, l.epoch, l.tag COLLATE "C" FOR UPDATE OF l)'
+    ' ORDER BY l.wg_id, l.epoch, l.tag COLLATE "C" FOR NO KEY UPDATE OF l)'
     " UPDATE hub.pr_link l SET outcome = k.outcome, outcome_at = k.at, outcome_seen_at = k.seen"
     " FROM unnest(%b::uuid[], %b::int[], %b::text[], %b::text[], %b::timestamptz[], %b::timestamptz[])"
     " AS k(wg_id, epoch, tag, outcome, at, seen), locked WHERE l.wg_id = k.wg_id AND l.epoch = k.epoch"
     " AND l.tag = k.tag AND locked.wg_id = l.wg_id AND locked.epoch = l.epoch AND locked.tag = l.tag"
 )
-"""The outcomes of a page in one statement; its links are locked first in key order (`locked`), the order the writers
-of the links of one pull request lock in (`agent_hub.contexts.same`, contracts/changes/PR-LINK-SAME.md), so the update
-never holds a higher key of a pull request while such a writer holds a lower one."""
+"""The outcomes of a page in one statement. The report holds the rows of its links since before the audit lock
+(`agent_hub.contexts.same.hold_rows`), so this waits for nobody; `locked` takes them in the same key order with the same
+strength. `FOR NO KEY UPDATE`, the lock the update itself takes: the report holds the audit lock by now, and `POST
+/v1/device/pr-watch` waits for that lock while it holds the links `FOR KEY SHARE` (`agent_hub.contexts.watch._lock`),
+so `FOR UPDATE` here would deadlock with it."""
 
 
 KeptOutcomes = dict[tuple[UUID, int, str], tuple[str | None, datetime | None, datetime | None]]
@@ -509,19 +532,37 @@ _REOPENED = (
 task that never did is left out. A transition left `closed` when the one before it (`seq - 1`) was `closed`; both are
 read from the transitions of these tasks alone, in the order of the key (ADR-1191: a join of the table with itself let
 the planner scan every task's `closed` transitions)."""
-_OLD_QUESTION = "reason IN ('question', 'approval')"
-"""The attention record of a question or an approval recorded before ADR-2911: nobody waits for its answer."""
-_NOT_AWAITED = "reason NOT IN ('wake_pending', 'wake_unknown')"
-"""No step of the task ended for which its agent is still being woken (`attention.derive.QUIET_WAITS`, ADR-4685): a wait
-is no end (KONZEPT E-106), and the agent goes on in a moment, so the task is not closed meanwhile."""
+_NOT_ASKED = "reason IN ('question', 'approval', 'model_refused')"
+"""The attention records no answer of a person is needed for to finish the task: a question or an approval recorded
+before ADR-2911, and a turn the model provider refused (ADR-4581), whose pull requests may end all the same."""
+_WAITING_SQL = "('pending', 'unknown')"
+"""The task states of a task that goes on by itself or whose device does not answer (`agent_hub.sessions.derive`)."""
+_QUIET = ", ".join(f"'{reason}'" for _category, reason in sorted(QUIET_WAITS))
+_NOT_AWAITED = f"reason NOT IN ({_QUIET})"
+"""The record is no wait that ends by itself (`attention.derive.QUIET_WAITS`): the agent is being woken for the end of a
+step (ADR-4685) or a continuation of a refused turn is due (ADR-4686); a wait for GitHub's quota is a state of the task
+(`_WAITING_SQL`). A wait is no end (KONZEPT E-106), and the task goes on by itself, so it is not closed meanwhile (the
+rule's step 3)."""
 _CALM = (
     "SELECT task_id FROM hub.task_attention WHERE task_id = ANY(%b::uuid[])"
-    f" AND ((category = ANY(%s) AND {_NOT_AWAITED}) OR {_OLD_QUESTION})"
+    f" AND ((category = ANY(%s) AND {_NOT_AWAITED}) OR {_NOT_ASKED})"
+    f" AND NOT EXISTS (SELECT 1 FROM hub.task w WHERE w.id = task_id AND w.state IN {_WAITING_SQL})"
 )
-"""The tasks whose attention record is one of the overview's \"No agent\" or an old question (`_busy_all`); not one
-whose agent is being woken."""
-_RUNNING = "SELECT DISTINCT task_id FROM hub.session WHERE task_id = ANY(%b::uuid[]) AND state = ANY(%s)"
-"""The tasks with a session in a running state (`_busy_all`)."""
+"""The tasks whose attention record is one of the overview's \"No agent\" or no question (`_busy_all`), and of which
+no part waits: a task that goes on by itself is never finished (ADR-4759); not one whose agent is being woken."""
+_INSTRUCTED = (
+    "(SELECT true FROM hub.operation o WHERE o.task_id = {task} AND o.state IN ('accepted', 'executing')"
+    f" AND o.type = '{INSTRUCT}' AND EXISTS (SELECT 1 FROM hub.session r WHERE r.id = o.session_id"
+    " AND r.state NOT IN ('stopped', 'failed')) ORDER BY o.created_at DESC, o.id DESC LIMIT 1) IS NOT NULL"
+)
+"""An instruction to a subagent of the task is not handed over yet: while the subagent waits for the model provider it
+is no work (`agent_hub.sessions.derive.instruction_waits_sql`), but the task is not finished either (ADR-4686). One row
+of the partial index `operation_task_running`."""
+_RUNNING = (
+    "SELECT k.id FROM unnest(%b::uuid[]) AS k(id) WHERE EXISTS (SELECT 1 FROM hub.session s"
+    f" WHERE s.task_id = k.id AND s.state = ANY(%s)) OR {_INSTRUCTED.format(task='k.id')}"
+)
+"""The tasks with a session in a running state or an instruction that waits (`_busy_all`)."""
 _PULLS = (
     "SELECT task_id, epoch, tag, outcome, outcome_at, outcome_seen_at FROM hub.pr_link"
     " WHERE task_id = ANY(%b::uuid[]) AND session_id IS NOT NULL"
@@ -574,18 +615,72 @@ def _pulls_of(task_ids: Sequence[UUID], rows: Sequence[tuple[Any, ...]]) -> dict
     return found
 
 
+PROMPT = "prompt"
+"""The word of `waits_sent` for a prompt of the task that is not delivered yet: somebody wrote into the task while the
+agent worked or before it starts again, and no result answers that prompt."""
+EARLY = "early_stop"
+"""The word for a task with an early stop nothing settled since (`agent_hub.tasks.pending.ended_early_sql`)."""
+UNREAD = RESULT_UNREAD[1]
+"""The word for a task whose agent has not read what its last turn left at work while the wake for it may still come
+(`agent_hub.tasks.pending.unread_sql`), the reason of its attention record as well."""
+_WAITS = (
+    f"SELECT k.id, {waits_sql('k.id')}, {ended_early_sql('k.id')}, {unread_sql('k.id', 'n.at')},"
+    f" {unsaved_sql('k.id')} FROM unnest(%b::uuid[]) AS k(id) CROSS JOIN (SELECT %s::timestamptz AS at) n"
+)
+"""What each task waits for (`agent_hub.tasks.pending`), NULL for nothing, whether an early stop of it is open, whether
+a wake for what it left may still come at the time given (false without one), and what a close of it may lose, NULL for
+nothing."""
+
+
+def waits_sent(
+    connection: Connection, task_ids: Sequence[UUID], *, early: datetime | None = None, saved: bool = False
+) -> Callable[[], dict[UUID, str]]:
+    """What keeps each of the tasks from being closed although it is stored at rest: an undelivered prompt (`PROMPT`,
+    `prompts.undelivered_sent`), else a wait or a silent device (`agent_hub.tasks.pending`, ADR-4681 section 6); a task
+    nothing waits for is left out. The one check of every rule that closes a task from the hub's own facts - the rule
+    of the ended pull requests (`complete_all`), the agent's own report (`agent_done`) and the delivered result
+    (`agent_hub.tasks.delivered`). With `early`, the time now, a turn that is no end keeps the task as well: one that
+    stopped early and nothing settled since (`EARLY`), or a last one that left an operation or a subagent at work whose
+    result its agent has not read while the wake for it may still come (`UNREAD`); the agent's own report asks neither
+    here, since it names the end - after an early stop only a report made later does (`_books_from`). With `saved` a
+    task whose close may lose files or the text of an open terminal is kept as well, by the word of
+    `pending.unsaved_sql`: every close the hub makes later than the turn's own end asks for it (ADR-4681 section 8).
+    Four statements for one task and for many, sent now and read by the returned function (ADR-1191)."""
+    ids = list(task_ids)
+    sent = connection.execute(_WAITS, (ids, early))
+    undelivered = prompts.undelivered_sent(connection, ids)
+
+    def read() -> dict[UUID, str]:
+        found: dict[UUID, str] = {}
+        for task_id, wait, stopped_early, unread, unsaved in sent.fetchall():
+            no_end = EARLY if stopped_early else UNREAD if unread else None
+            word = wait or (no_end if early is not None else None) or (unsaved if saved else None)
+            if word is not None:
+                found[task_id] = word
+        return found | dict.fromkeys(undelivered(), PROMPT)
+
+    return read
+
+
+def waits(connection: Connection, task_id: UUID, *, saved: bool = False) -> str | None:
+    """`waits_sent` of the one task: the word of what it waits for, None for nothing."""
+    return waits_sent(connection, [task_id], saved=saved)().get(task_id)
+
+
 def _before_close(
-    connection: Connection, task_ids: Sequence[UUID]
+    connection: Connection, task_ids: Sequence[UUID], now: datetime
 ) -> tuple[dict[UUID, list[tuple[Any, ...]]], set[UUID], set[UUID], dict[UUID, datetime], set[UUID]]:
     """What `complete_all` reads of its open tasks after their attention records are refreshed: their pull requests
-    (`_PULLS`), the tasks of the overview's "No agent" (`_CALM`) and those with a running session (`_RUNNING`),
-    when each was reopened (`_REOPENED`) and which keep a to-do open (`_TODOS_OPEN`, only while the switch `task_todos`
-    is on). The statements go out together and are read after the last one is sent: in the pipeline of a report
-    (`report`) that is one wait instead of one each (ADR-1191). They read the open tasks;
-    `complete_all` takes the verdicts of its candidates among them (`_busy_of`, `_reopened`)."""
+    (`_PULLS`), the tasks of the overview's "No agent" (`_CALM`) and those with a running session (`_RUNNING`) or of
+    which something waits, whose work did not end or whose close may lose files (`waits_sent`), when each was
+    reopened (`_REOPENED`) and which keep a to-do open (`_TODOS_OPEN`, only while the switch `task_todos` is on). The
+    statements go out together and are read after the last one is sent: in the pipeline of a report (`report`) that is
+    one wait instead of one each (ADR-1191). They read the open tasks; `complete_all` takes the verdicts of its
+    candidates among them (`_busy_of`, `_reopened`)."""
     ids = list(task_ids)
     if not ids:
         return {}, set(), set(), {}, set()
+    waiting = waits_sent(connection, ids, early=now, saved=True)
     sent = (
         connection.execute(_PULLS, (ids,)),
         connection.execute(_CALM, (ids, list(NO_AGENT))),
@@ -597,7 +692,7 @@ def _before_close(
     return (
         _pulls_of(ids, pulls),
         {cast(UUID, row[0]) for row in calm},
-        {cast(UUID, row[0]) for row in running},
+        {cast(UUID, row[0]) for row in running} | set(waiting()),
         _reopened(reopened),
         set() if todos_sent is None else {cast(UUID, row[0]) for row in todos_sent.fetchall()},
     )
@@ -667,7 +762,8 @@ def complete_all(
     # the record reads the outcomes too: a pull request still open is what the record names (attention rule 6)
     attention_store.refresh_all(connection, unclosed, now, effects)
     # the reads before the close go out together, after the refresh (`_CALM` reads the refreshed records)
-    pulls, calm, running, reopened, todos = _before_close(connection, unclosed)
+    # `running` also names the tasks of which something waits or whose work did not end (E-106, `waits_sent`)
+    pulls, calm, running, reopened, todos = _before_close(connection, unclosed, now)
     verdicts = {task_id: Verdict(ALREADY_CLOSED) for task_id in ids if task_id not in pulls}
     candidates: list[UUID] = []
     for task_id in unclosed:
@@ -773,15 +869,6 @@ def _reported(connection: Connection, task_id: UUID) -> tuple[UUID, UUID, UUID |
     return None if found is None else (cast(UUID, found[0]), cast(UUID, found[1]), cast(UUID | None, found[2]))
 
 
-def _unanswered(connection: Connection, task_id: UUID) -> bool:
-    """A prompt of the task is not delivered yet (`agent_hub.sessions.prompts.routing`): somebody wrote into the task
-    while the agent worked; its report does not answer that prompt, so the task stays open for it (`agent_done` step
-    1)."""
-    routed = list(prompts.routing(connection, [task_id]).values())
-    # an ended session hands its undelivered prompts on: only the newest main session holds what is still open
-    return bool(routed) and bool(routed[-1].pending)
-
-
 def _link_pending(connection: Connection, task_id: UUID) -> bool:
     """A session of the task created a pull request whose link has not reached the hub yet: the runner registers links
     in the background (`agent_runner.contexts.prlinks`), so a link may arrive after the end of the turn. The task waits
@@ -796,10 +883,36 @@ def _link_pending(connection: Connection, task_id: UUID) -> bool:
     return found is not None
 
 
-def agent_done(connection: Connection, task: TaskRow, now: datetime, effects: Effects) -> TaskRow | None:
+def link_pending(connection: Connection, task_id: UUID) -> bool:
+    """`_link_pending` for `agent_hub.tasks.delivered`."""
+    return _link_pending(connection, task_id)
+
+
+def link_ended(wg_id: UUID, epoch: int, tag: str) -> None:
+    """After the commit that stored the end of a pull request with its link: the signal `pr_link.ended`, on which every
+    task that took part in it is looked at (`agent_hub.tasks.signals`)."""
+    signals.emit("pr_link.ended", wg_id=wg_id, epoch=epoch, tag=tag)
+
+
+def outcomes_of(connection: Connection, task_id: UUID) -> list[str | None]:
+    """What became of each pull request the task opened (`_pulls`), None while it is open."""
+    return [cast(str | None, row[2]) for row in _pulls(connection, task_id)]
+
+
+def reopened_at(connection: Connection, task_id: UUID) -> datetime | None:
+    """When the task was last reopened (`_REOPENED`), None when it never was."""
+    return _reopened(connection.execute(_REOPENED, ([task_id],)).fetchall()).get(task_id)
+
+
+def agent_done(
+    connection: Connection, task: TaskRow, now: datetime, effects: Effects, *, turns_ended: Collection[UUID] = ()
+) -> TaskRow | None:
     """Book the locked task as done by its agent when it reported so and the steps hold (module docstring): the closed
-    row, None when it stays open. Called at the end of `refresh_task`, after the task's attention record was derived."""
-    reported = _done_report(connection, task)
+    row, None when it stays open. Called at the end of `refresh_task`, after the task's attention record was derived.
+    `turns_ended`: the sessions whose turn ends with the transition being recorded. Unless the reporting session is one
+    of them, the hub books the task after that turn, so the device must have shown that the close loses nothing
+    (`waits_sent`, `saved`); a caller that names none always asks for that proof."""
+    reported = _done_report(connection, task, turns_ended)
     if reported is None:
         return None
     from agent_hub.tasks.service import stop_sessions  # noqa: PLC0415 - the service is the tasks area's writer
@@ -816,7 +929,9 @@ def agent_done(connection: Connection, task: TaskRow, now: datetime, effects: Ef
     return closed
 
 
-def _done_report(connection: Connection, task: TaskRow) -> tuple[UUID, UUID, UUID | None] | None:
+def _done_report(
+    connection: Connection, task: TaskRow, turns_ended: Collection[UUID] = ()
+) -> tuple[UUID, UUID, UUID | None] | None:
     """The report (`_reported`) that books the task as done now, None while a step of `agent_done` does not hold. Reads
     alone: `agent_done` asks with the task locked, `recheck_reports` first without a lock (ADR-4716 section 7)."""
     if task.state != IDLE:
@@ -824,7 +939,8 @@ def _done_report(connection: Connection, task: TaskRow) -> tuple[UUID, UUID, UUI
     reported = _reported(connection, task.id)
     if reported is None:
         return None
-    if _unanswered(connection, task.id) or _link_pending(connection, task.id):
+    late = reported[1] not in turns_ended
+    if waits(connection, task.id, saved=late) is not None or _link_pending(connection, task.id):
         return None
     pulls = _pulls(connection, task.id)
     # ADR-1153: an open obligation of a merge, or a merge whose review facts were never read, is no done task either
@@ -835,12 +951,29 @@ def _done_report(connection: Connection, task: TaskRow) -> tuple[UUID, UUID, UUI
         or _todos_open(connection, [task.id])
     ):
         return None
-    category = connection.execute(
-        "SELECT category, reason FROM hub.task_attention WHERE task_id = %s", (task.id,)
-    ).fetchone()
-    if category is None or tuple(category) not in BOOKED_FROM or _busy(connection, task):
+    if not _books_from(connection, task.id, reported[0]) or _busy(connection, task):
         return None
     return reported
+
+
+_AFTER_STOP = f"SELECT o.created_at > {stopped_at_sql('o.task_id')} FROM hub.operation o WHERE o.id = %s"
+"""Whether the operation was requested after the turn of its task's newest early stop ended (both times are the
+device's); NULL without an early stop. Read by the primary key and `pending.stopped_at_sql`."""
+
+
+def _books_from(connection: Connection, task_id: UUID, operation: UUID) -> bool:
+    """Whether the task's attention record lets its agent's report `operation` book it (`agent_done` step 3). An early
+    stop nothing settled holds it only against a report made before or in the stopped turn: the case of an earlier turn
+    would hold a task its agent reported done after it for ever, since the answer to a mere question settles none."""
+    record = connection.execute(
+        "SELECT category, reason FROM hub.task_attention WHERE task_id = %s", (task_id,)
+    ).fetchone()
+    if record is None:
+        return False
+    if tuple(record) != ENDED_EARLY:
+        return tuple(record) in BOOKED_FROM
+    later = connection.execute(_AFTER_STOP, (operation,)).fetchone()
+    return later is not None and later[0] is True
 
 
 Reported = dict[UUID, dict[tuple[int, str], bool]]
@@ -865,9 +998,10 @@ def report(
     `agent_hub.tasks.hub_booking`). The statements go out in pipeline mode: a statement whose answer the request does
     not read (a kept row, an audit row, a notice) costs no wait of its own, and the reads that do not depend on one
     another go out together, so the page waits for the database a fixed number of times, whatever the number of its
-    items (ADR-1191: a page of `MAX_ITEMS` items within 100 ms). The links whose outcome changed go into `reported`:
-    the caller stores their states and the figures after the commit (`agent_hub.contexts.linkstates.store_report`), not
-    in this transaction, which holds the global audit lock from its first write on."""
+    items (ADR-1191: a page of `MAX_ITEMS` items within its maximum). The links whose outcome changed go into
+    `reported`: the caller stores their states and the figures after the commit
+    (`agent_hub.contexts.linkstates.store_report`), not in this transaction, which holds the global audit lock from its
+    first write on."""
     with connection.pipeline():
         body, changed = _report(
             connection, view, device, items, now=now, effects=effects, root_key=root_key, booking=booking
@@ -897,15 +1031,21 @@ def _report(
     quiet = _quiet(items, scopes, facts, booking=booking)
     tasks = [task_id for task_id in every if task_id not in quiet]
     ordered = [(item, scope) for task_id in tasks for item, scope in found if scope[2] == task_id]
-    # one lock order for every request: by task ID. What is known of the page - the links of every found item, the
-    # obligations its items can meet, the core pull requests they name and the kept outcomes - is read once for all of
-    # them under their tasks' locks (ADR-1191: set queries, not one per item) and kept current by the writes below; the
-    # lock and these reads go out together, and the server runs the reads after the lock is held, so they cost one wait.
+    # one lock order for every request: the links' rows, the audit lock, the tasks by their IDs. What is known of the
+    # page - the links of every found item, the obligations its items can meet, the core pull requests they name and
+    # the kept outcomes - is read once for all of them under their tasks' locks (ADR-1191: set queries, not one per
+    # item) and kept current by the writes below; the locks and these reads go out together, and the server runs the
+    # reads after the locks are held, so they cost one wait.
     # No task to lock: no lock at all (`lock_tasks_sent`). The main sessions (of every task of the page, quiet ones
     # too) and the core repositories, which only the answer needs, go with them.
     # The core repositories are those of every organization of the device, whatever organizations this page's items are
     # of: every answer names the whole list, so the device may take the newest one
     orgs = {UUID(org.org_id) for org in view.orgs} | {scope[0] for _item, scope in found}
+    # the rows of the links first, before the audit lock of `lock_tasks_sent`: the one order of every writer of them
+    # (`agent_hub.contexts.same`, "Lock order"); sent with the rest, its answer read below (`_displaced`)
+    holding = (
+        same.hold_rows(connection, [(scope[1], item.epoch, item.tag) for item, scope in ordered]) if ordered else None
+    )
     locking = lock_tasks_sent(connection, tasks)
     knowing = obligations.page_sent(
         connection, [(scope[1], item.epoch, item.tag) for item, scope in found], tasks, _named(found)
@@ -917,6 +1057,17 @@ def _report(
     kept = knowing()
     stored, booked = outcomes()
     sessions, core = sessions_read(), core_read()
+    gone = _displaced(items, scopes, quiet, [] if holding is None else holding.fetchall())
+    if gone:
+        scopes = [None if index in gone else scope for index, scope in enumerate(scopes)]
+        ordered = [
+            (item, scope)
+            for task_id in tasks
+            for item, scope in zip(items, scopes, strict=True)
+            if scope is not None and scope[2] == task_id
+        ]
+        left = {scope[2] for _item, scope in ordered}
+        tasks = [task_id for task_id in tasks if task_id in left]
     changed = _record(connection, device, ordered, now, stored, booked=booked)
     moved = {cast(UUID, row.task_id) for row in changed}
     for item, scope in ordered:
@@ -930,6 +1081,8 @@ def _report(
     settling = obligations.settle_page_sent(connection, kept, tasks, now)
     append_audits(connection, changed)  # in the order of the changes, with one lock and one read of the chain's head
     held = settling()
+    for task_id in sorted(cast(obligations.Page, kept.page).moved):
+        effects.signal(LINKS_SIGNAL, task_id=task_id)  # what the lists of the links show of an obligation, its figure
     verdicts = complete_all(connection, tasks, now, effects, held=held, locked=locked, close_at_most=CLOSE_IN_REQUEST)
     verdicts.update({task_id: Verdict(ALREADY_CLOSED) for task_id in quiet})
     # new link counts and maybe the "no PR" mark (PR-LINKS), the rows read once; a completed task was framed
@@ -947,6 +1100,27 @@ def _report(
         if index in fell_back:
             answers[index]["review2_fallback"] = fell_back[index]
     return {"items": answers, **({"core_repos": core} if core else {})}, _changed(changed, ordered)
+
+
+def _displaced(
+    items: Sequence[Item],
+    scopes: Sequence[tuple[UUID, UUID, UUID] | None],
+    quiet: Collection[UUID],
+    held: Sequence[tuple[Any, ...]],
+) -> set[int]:
+    """The positions of the items whose link is not their session's and task's any more: `held` names both of each link
+    as the report locked it (`same.hold_rows`), after the read without a lock (`_links`) that found the item. Another
+    session took the link over in between (`agent_hub.contexts.store.take_adopted`), or it is gone: the item is not
+    found and changes nothing, neither on the link nor on the task it was read with. An item of a `quiet` task is
+    answered from that read alone and writes nothing."""
+    now = {(row[2], int(row[3]), str(row[4])): (row[0], row[1]) for row in held}
+    return {
+        index
+        for index, (item, scope) in enumerate(zip(items, scopes, strict=True))
+        if scope is not None
+        and scope[2] not in quiet
+        and now.get((scope[1], item.epoch, item.tag)) != (scope[2], UUID(item.session_id))
+    }
 
 
 def _changed(audited: Sequence[AuditRow], ordered: Sequence[tuple[Item, tuple[UUID, UUID, UUID]]]) -> Reported:
@@ -1093,13 +1267,17 @@ def settle_watched(
     connection: Connection, link: tuple[UUID, int, str, UUID], now: datetime, effects: Effects
 ) -> Verdict | None:
     """Book the outcome the watch read for one link of `watched_outcomes` (module docstring, "Outcomes the watch
-    settles") in the lock order of `report` - the task row, then the link, then the audit - and apply the rule to its
-    task: the verdict, None when the link no longer needs it (its task closed, or a report changed it meanwhile).
+    settles") in the lock order of `report` - the link, the audit lock, the task - and apply the rule to its task: the
+    verdict, None when the link no longer needs it (its task closed, or it moved to another task or a report changed
+    it meanwhile).
     `merged` or `closed` is booked at the hub's time of the read that saw it (GitHub's time stays on the device),
     `clean` or `conflict` makes it open again; audited `pr.outcome {epoch, outcome}` with the hub as actor. A merged
     link a device reports waits for that device's review facts (`obligations.waits_for_facts`, ADR-1153): the hub
     keeps the first, unread row of its facts."""
     wg_id, epoch, tag, task_id = link
+    held = same.hold_rows(connection, [(wg_id, epoch, tag)]).fetchone()
+    if held is None or held[0] != task_id:
+        return None
     lock_task(connection, task_id)
     scope = "l.wg_id = %s AND l.epoch = %s AND l.tag = %s"
     row = connection.execute(_WATCHED.format(scope=scope), (wg_id, epoch, tag)).fetchone()
@@ -1138,13 +1316,14 @@ def settle_watched(
 RECONCILE_MAX = 200
 """The tasks one pass of `pulls_ended` names at most (the rest in the next pass, `contexts.pulls_done`)."""
 _ENDED = (
-    "SELECT c.id FROM (SELECT t.id FROM hub.task t WHERE t.state <> 'closed'"
+    f"SELECT c.id FROM (SELECT t.id FROM hub.task t WHERE t.state <> 'closed' AND t.state NOT IN {_WAITING_SQL}"
     " AND EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.session_id IS NOT NULL)"
     " AND NOT EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.session_id IS NOT NULL"
     " AND (l.outcome IS NULL OR l.outcome <> ALL(%(final)s)))"
     " AND NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id AND s.state = ANY(%(running)s))"
+    f" AND NOT ({_INSTRUCTED.format(task='t.id')})"
     " AND EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id"
-    f" AND ((a.category = ANY(%(calm)s) AND a.{_NOT_AWAITED}) OR a.{_OLD_QUESTION}))"
+    f" AND ((a.category = ANY(%(calm)s) AND a.{_NOT_AWAITED}) OR a.{_NOT_ASKED}))"
     f" AND NOT EXISTS (SELECT 1 FROM hub.merge_obligation o WHERE o.task_id = t.id AND {obligations.UNMET})"
     f" AND NOT {obligations.facts_pending('t.id')}"
     " ORDER BY t.id OFFSET 0) c"
@@ -1153,30 +1332,83 @@ _ENDED = (
     " AND p.seq = r.seq - 1 WHERE r.task_id = c.id AND p.state = 'closed' AND r.state <> 'closed'"
     " AND r.at >= (SELECT max(m.outcome_seen_at) FROM hub.pr_link m WHERE m.task_id = c.id"
     " AND m.session_id IS NOT NULL) LIMIT 1) IS NULL"
+    f" AND {waits_sql('c.id')} IS NULL AND NOT {ended_early_sql('c.id')}"
+    f" AND NOT {unread_sql('c.id', '%(now)s::timestamptz')} AND {unsaved_sql('c.id')} IS NULL"
     " ORDER BY c.id LIMIT %(limit)s"
 )
 """The open tasks the rule may book now (module docstring, "Reconciliation"): every pull request they opened ended, no
-session runs or starts, their attention record is the overview's "No agent", nobody reopened them since their last
-outcome arrived, no obligation of a merge is open and no merge waits for its review facts (the device's report that
-brings them applies the rule itself) - the steps `complete_all` decides again under the task's lock. So a task the rule
-cannot book now is no candidate, and no such task holds a place of the pass.
+session runs or starts, their attention record is the overview's "No agent" and names no due continuation of a refused
+turn, nobody reopened them since their last outcome arrived, no obligation of a merge is open and no merge waits for its
+review facts (the device's report that brings them applies the rule itself), nothing of them waits, no early stop of any
+turn is unsettled, no wake for a result the last turn left may still come, and a close loses nothing
+(`agent_hub.tasks.pending`) - the steps `complete_all` decides again under the task's lock. So a task the rule cannot
+book now is no candidate, and no such task holds a place of the pass; only an undelivered prompt, which its delivery
+soon ends, is read by `complete_all` alone.
 
-Whether somebody reopened a task is asked last, of the tasks `c` every other condition left (`OFFSET 0` keeps the
-planner from merging the two), by the primary key of `hub.task_transition`: as one more anti join the statement read the
-transitions of every task the hub ever had, 100,000 rows and up to 1,400 pages of the disk per pass at 20,000 tasks, and
-once took 267 ms (ADR-1191; V9 of the hub call inventory)."""
+Whether somebody reopened a task, whether something of it waits and whether an early stop of it is unsettled is asked
+last, of the tasks `c` every other condition left (`OFFSET 0` keeps the planner from merging the two), by the primary
+key of `hub.task_transition`: as one more anti join the statement read the transitions of every task the hub ever had,
+100,000 rows and up to 1,400 pages of the disk per pass at 20,000 tasks, and once took 267 ms (ADR-1191; V9 of the hub
+call inventory)."""
 _ENDED_TODOS = _ENDED.replace(" ORDER BY t.id", " AND t.open_todos = 0 ORDER BY t.id")
 """`_ENDED` while an open to-do keeps a task open (`bind`): a task with one is no candidate either."""
 
 
-def pulls_ended(connection: Connection, limit: int = RECONCILE_MAX) -> list[UUID]:
+CLOSES_LINKS = 50
+"""How many of a task's pull requests `closes_sql` looks at, each time the newest ended and the oldest open ones."""
+
+
+def closes_sql() -> str:
+    """SQL, a boolean over a row `t` of `hub.task` that is idle: the hub books it as finished within its next passes
+    (`agent_hub.attention.derive.Inputs.closes`, ADR-4783) - every pull request the task opened ended or was read as
+    merged (`settle_watched` books that), and no other step of the rule holds it open, as `_ENDED` asks them, at
+    `%(now)s`. The booking decides again; a record is at most one pass behind it. What waits, an early stop, an unread
+    result and what a close may lose (`agent_hub.tasks.pending`) are asked last, of a task everything else lets close.
+
+    Every lookup asks for rows in the order of an index that leads with the task (`pr_link_task_ended`,
+    `pr_link_task_open`), as the other reads of the attention record do (ADR-1191). A report of the task's agent
+    (`agent_done`) needs no look here: it is booked in the transaction that ends its turn."""
+    own = "FROM hub.pr_link l WHERE l.task_id = t.id AND l.session_id IS NOT NULL"
+    ended = f"(SELECT l.outcome_seen_at {own} AND l.outcome IS NOT NULL ORDER BY l.outcome_seen_at DESC LIMIT 1)"
+    opened = f"(SELECT true {own} AND l.outcome IS NULL ORDER BY l.created_at LIMIT 1)"
+    unread = (
+        f"(SELECT true FROM (SELECT l.wg_id, l.epoch, l.tag {own} AND l.outcome IS NULL ORDER BY l.created_at"
+        f" LIMIT {CLOSES_LINKS}) l WHERE NOT EXISTS (SELECT 1 FROM hub.pr_link_watch w WHERE w.wg_id = l.wg_id"
+        " AND w.epoch = l.epoch AND w.tag = l.tag AND w.state = 'merged') LIMIT 1)"
+    )
+    facts = (
+        f"(SELECT true FROM (SELECT l.wg_id, l.epoch, l.tag, l.task_id, l.session_id, l.outcome {own}"
+        f" AND l.outcome IS NOT NULL ORDER BY l.outcome_seen_at DESC LIMIT {CLOSES_LINKS}) l"
+        f" WHERE {obligations.FACTS_PENDING} LIMIT 1)"
+    )
+    reopened = (
+        "(SELECT true FROM hub.task_transition r JOIN hub.task_transition p ON p.task_id = r.task_id"
+        " AND p.seq = r.seq - 1 WHERE r.task_id = t.id AND p.state = 'closed' AND r.state <> 'closed'"
+        f" AND r.at >= {ended} LIMIT 1)"
+    )
+    held = (
+        f"{waits_sql('t.id')} IS NULL AND NOT {ended_early_sql('t.id')}"
+        f" AND NOT {unread_sql('t.id', '%(now)s::timestamptz')} AND {unsaved_sql('t.id')} IS NULL"
+    )
+    todos = "t.open_todos = 0 AND " if todos_held() else ""
+    return (
+        f"CASE WHEN COALESCE({todos}({ended} IS NOT NULL OR {opened}) AND {unread} IS NULL AND {facts} IS NULL"
+        f" AND NOT EXISTS (SELECT 1 FROM hub.merge_obligation o WHERE o.task_id = t.id AND {obligations.UNMET})"
+        f" AND {reopened} IS NULL, false) THEN COALESCE({held}, false) ELSE false END"
+    )
+
+
+def pulls_ended(connection: Connection, now: datetime, limit: int = RECONCILE_MAX) -> list[UUID]:
     """The tasks the job `contexts.pulls_done` applies the rule to, each in its own transaction (`complete_if_done`;
     `_ENDED`), by task ID."""
-    found = connection.execute(
-        _ENDED_TODOS if todos_held() else _ENDED,
-        {"final": list(FINAL_OUTCOMES), "running": list(RUNNING), "calm": list(NO_AGENT), "limit": limit},
-    ).fetchall()
+    found = connection.execute(_ENDED_TODOS if todos_held() else _ENDED, ended_params(now, limit)).fetchall()
     return [cast(UUID, row[0]) for row in found]
+
+
+def ended_params(now: datetime, limit: int = RECONCILE_MAX) -> dict[str, Any]:
+    """The parameters of `_ENDED` and `_ENDED_TODOS` for a pass at `now`."""
+    states = {"final": list(FINAL_OUTCOMES), "running": list(RUNNING), "calm": list(NO_AGENT)}
+    return {**states, "now": now, "limit": limit}
 
 
 def pending_reports(connection: Connection) -> list[UUID]:

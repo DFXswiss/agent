@@ -1,9 +1,11 @@
 """U-HUB-operations-timing (rule E-87, ADR-1191 sections 2 and 6): `remote_children` of `GET /v1/device/state`
-(`agent_hub.operations.remote.listing`, ADR-631 section 7) and the whole request answer within 100 ms each, every single
-call, the cold first one included, for a device that ran `ENDED` sessions before (most of them main sessions, every
-third a child its parent placed on another device, all ended hours ago), while `LIVE_ELSEWHERE` children of other
+(`agent_hub.operations.remote.listing`, ADR-631 section 7) and the whole request answer within the maximum each, every
+single call, the cold first one included, for a device that ran `ENDED` sessions before (most of them main sessions,
+every third a child its parent placed on another device, all ended hours ago), while `LIVE_ELSEWHERE` children of other
 devices' parents run and as many ended within the hour on the whole hub. The device itself lists its one live child
-placed elsewhere and `OWN_RECENT` children that ended within the hour (`remote.RECENT`).
+placed elsewhere and `OWN_RECENT` children that ended within the hour (`remote.RECENT`). It also runs `RESTING`
+`suspended` children with sessions below them on other devices, beside the ended jobs of every child of the history, so
+each device state reads what rests and what runs around them (`agent_hub.operations.resting`).
 
 The statement is measured on one connection of the hub's pool, so psycopg prepares it after its first runs, and once
 more on a connection with `plan_cache_mode = force_generic_plan`: the generic plan a prepared statement may keep. Its
@@ -20,16 +22,16 @@ history). The former statements and the counts of the volume are the test's own 
 so they run without parallel workers and JIT; every statement of the hub runs as the served hub runs it.
 
 `CLIENTS` clients of the device ask for its state at the same time from the hub's first request on, on the pools of the
-served hub (`hub_pool`): every single request within 100 ms, the cold first ones included. Nothing here hides a call.
-Before its first request each test prepares the connections of the device calls with the function the served hub calls
-at its start, before it listens (`_started`): here after the seed, since the served hub starts on a database that has
-its rows. So the first request is the first one after a start of the served hub.
+served hub (`hub_pool`): every single request within the maximum, the cold first ones included. Nothing here hides a
+call. Before its first request each test prepares the connections of the device calls with the function the served hub
+calls at its start, before it listens (`_started`): here after the seed, since the served hub starts on a database that
+has its rows. So the first request is the first one after a start of the served hub.
 
 The "before" figures of ADR-1191 section 6 come from this same file on the base branch's source, run with
 `AGENT_HUB_E87_BEFORE=1` (`BEFORE`): only the check of the plan, which names the index of this change, is left out
 there. CI never sets the variable. The figures are printed (`pytest -s`).
 
-The bound of 100 ms is the measurement's (ADR-3753): the tests marked `timing` hold it. The plans and the rows are
+The maximum is the measurement's (ADR-3753): the tests marked `timing` hold it. The plans and the rows are
 proved in every run beside `PLANNED_ENDED` ended sessions, with the planner's thresholds lowered in proportion
 (`PLANNER`) and every table of the hub analyzed (`_vacuumed`). The plans of the statements of a replaced start are
 read in every run as well, beside all `ENDED` sessions."""
@@ -53,7 +55,8 @@ from agent_hub.db.pool import HubPool, open_served_pool
 from agent_hub.device import rehearsal
 from agent_hub.device.state import LIVE_SQL
 from agent_hub.failover import watchdog
-from agent_hub.operations import remote
+from agent_hub.http import maximum
+from agent_hub.operations import remote, resting
 from agent_hub.sessions import child_retry, device_state
 from tests.platform.hub import statement_budget
 from tests.platform.hub.autofix.test_autofix_timing import Timer
@@ -64,11 +67,12 @@ from tests.platform.hub.operations.test_remote_children import _remote_child, _t
 from tests.platform.hub.quiet import quiet
 
 CLIENTS = 8
-"""Devices' clients that ask for the device state at the same time (`test_the_device_state_answers_within_100_ms_for_
-concurrent_clients`), each with its own connection, signature and nonces."""
+"""Devices' clients that ask for the device state at the same time
+(`test_the_device_state_answers_within_the_maximum_for_concurrent_clients`), each with its own connection,
+signature and nonces."""
 SERVED, LIFETIME = 25.0, 10.0
 """Seconds `CLIENTS` devices ask without a pause, and the age at which the pool replaces a connection meanwhile
-(`test_the_device_state_answers_within_100_ms_while_connections_are_replaced`; the served hub's pool: an hour)."""
+(`test_the_device_state_answers_within_the_maximum_while_connections_are_replaced`; the served hub's pool: an hour)."""
 
 
 @pytest.fixture
@@ -84,8 +88,8 @@ def hub_pool(migrated_db: HubDatabase) -> Iterator[HubPool]:
 
 BEFORE = os.environ.get("AGENT_HUB_E87_BEFORE") == "1"
 """The run on the base branch's source (module docstring); never set in CI."""
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+BOUND = maximum.of_seconds("GET /v1/device/state")
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 TRIES = 20
 ENDED = 300_000
 """Sessions the measured device ran before, all ended two hours ago or earlier (E-66: never deleted); every third one a
@@ -103,6 +107,11 @@ OWN_RECENT = 50
 """Children of the measured device's ended sessions, placed on the other device, that ended within the hour: listed."""
 PLANNED_ENDED, PLANNED_TASKS, PLANNED_ELSEWHERE = 20_000, 2_000, 200
 """`ENDED`, `TASKS` and `LIVE_ELSEWHERE` of the test of every run."""
+RESTING = 40
+"""`suspended` children on the measured device whose parent rests on the other one, each with a chain of two sessions
+below it on two other devices; below every second one a job runs (`_RESTING`, `hub.child_jobs`)."""
+PLANNED_RESTING = 2
+"""`RESTING` of the test of every run."""
 JIT_ABOVE = 3_000
 PLANNER = {
     "max_parallel_workers_per_gather": "2",
@@ -163,6 +172,34 @@ _OWN = {
 }
 """The measured device's recent children: an ended main session on the device and its child on the other device that
 ended within the hour."""
+_RESTING = {
+    "id": _v7("'resting' || i"),
+    "task_id": _v7("'task' || (1 + (%(tasks)s / 2 + (i + 3) / 4) %% %(tasks)s)"),
+    "depth": "(i + 3) %% 4",
+    "parent_session_id": "CASE WHEN i %% 4 <> 1 THEN " + _v7("'resting' || (i - 1)") + " END",
+    "device_id": "CASE i %% 4 WHEN 2 THEN t.device_id WHEN 0 THEN %(third)s::uuid ELSE %(other)s::uuid END",
+    "vm_id": "NULL",
+    "state": "'suspended'",
+    "created_at": "%(now)s - interval '20 minutes' + i * interval '1 millisecond'",
+}
+"""A resting chain of four sessions in a task of its own: the main session on the other device, its child on the
+measured device, and below that one session on the other and one on the third device."""
+_RAN = (
+    "INSERT INTO hub.child_jobs (id, session_id, reported_at, ended_at) SELECT "
+    + _v7("'ran' || i")
+    + ", "
+    + _v7("'ended' || i")
+    + ", %(now)s - interval '3 hours', %(now)s - interval '2 hours' FROM generate_series(3, %(ended)s, 3) i"
+)
+"""A job that ended, of every child of the device's history: the hub keeps its row (E-66)."""
+_RUNS = (
+    "INSERT INTO hub.child_jobs (id, session_id, reported_at) SELECT "
+    + _v7("'runs' || i")
+    + ", "
+    + _v7("'resting' || i")
+    + ", %(now)s FROM generate_series(8, 4 * %(resting)s, 8) i"
+)
+"""A running job of the lowest session of every second resting chain."""
 FORMER = (
     "SELECT c.id::text, c.parent_session_id::text, c.state"
     " FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
@@ -181,10 +218,11 @@ def _vacuumed(database: HubDatabase) -> None:
         admin.execute("ANALYZE")  # the small tables too: a cost with their guessed sizes moves with autovacuum
 
 
-def _seed(ops: Ops, ended: int, tasks: int, elsewhere: int) -> tuple[Ops, str]:
-    """`ended` sessions of the device's history in `tasks` tasks and `elsewhere` running children of other devices
-    (module docstring) around a parent on the measured device whose live child runs on the other device;
-    its bulk inserts are the test's own SQL, reported with the test
+def _seed(ops: Ops, ended: int, tasks: int, elsewhere: int, resting_children: int = 0) -> tuple[Ops, str]:
+    """`ended` sessions of the device's history in `tasks` tasks, `elsewhere` running children of other devices and
+    `resting_children` resting ones of the device, if any beside the ended jobs of the history (module docstring; none
+    for `test_instruction_push_timing.py`), around a parent on the measured device whose live
+    child runs on the other device; its bulk inserts are the test's own SQL, reported with the test
     (`tests/platform/hub/statement_budget.py`). Returns the scene and the live child."""
     with statement_budget.fixture_setup("seeded"):
         task, parent, _request, child = _remote_child(ops)
@@ -200,22 +238,26 @@ def _seed(ops: Ops, ended: int, tasks: int, elsewhere: int) -> tuple[Ops, str]:
             clone(connection, "session", parent, ended, _ENDED, **values)
             clone(connection, "session", parent, 4 * elsewhere, _ELSEWHERE, **values)
             clone(connection, "session", parent, 2 * OWN_RECENT, _OWN, **values)
+            if resting_children:
+                clone(connection, "session", parent, 4 * resting_children, _RESTING, **values)
+                connection.execute(_RAN, {"now": values["now"], "ended": ended})
+                connection.execute(_RUNS, {"now": values["now"], "resting": resting_children})
     return ops, child
 
 
 @pytest.fixture
 def seeded(ops: Ops, migrated_db: HubDatabase) -> tuple[Ops, str]:
     """The volume the bound is measured beside and the plans of a replaced start are read beside."""
-    scene = _seed(ops, ENDED, TASKS, LIVE_ELSEWHERE)
+    scene = _seed(ops, ENDED, TASKS, LIVE_ELSEWHERE, RESTING)
     with statement_budget.fixture_setup("seeded"):
-        quiet(migrated_db, "hub.task", "hub.session")
+        quiet(migrated_db, "hub.task", "hub.session", "hub.child_jobs")
     return scene
 
 
 @pytest.fixture
 def planned(ops: Ops, migrated_db: HubDatabase) -> tuple[Ops, str]:
     """The volume the plans are read beside in every run."""
-    scene = _seed(ops, PLANNED_ENDED, PLANNED_TASKS, PLANNED_ELSEWHERE)
+    scene = _seed(ops, PLANNED_ENDED, PLANNED_TASKS, PLANNED_ELSEWHERE, PLANNED_RESTING)
     with statement_budget.fixture_setup("planned"):
         _vacuumed(migrated_db)
     return scene
@@ -225,7 +267,7 @@ def planned(ops: Ops, migrated_db: HubDatabase) -> tuple[Ops, str]:
 def former_session_list(seeded: tuple[Ops, str]) -> list[float]:
     """For the record, outside the pass condition: the former one statement of the device's session list at the
     hub's normal settings (the plan with parallel workers and JIT it chooses from its estimate), five calls, timed in
-    this fixture's setup, where the statement budget reports a statement over 100 ms instead of failing the test.
+    this fixture's setup, where the statement budget reports a statement over the maximum instead of failing the test.
     Empty on the base branch's source (`BEFORE`), which runs that statement in the route itself."""
     ops, _child = seeded
     if BEFORE:
@@ -269,11 +311,24 @@ def _entered(node: dict[str, Any]) -> str:
 def _reference(ops: Ops, sql: str, *params: Any) -> list[tuple[Any, ...]]:
     """The rows of a statement of the test itself - a count of the volume, or a former statement whose result the
     answers are compared with - never one of the hub's: only its result counts, not its plan, so it runs without
-    parallel workers and compilation (JIT), which made the former statements take over 100 ms on their own."""
+    parallel workers and compilation (JIT), which made the former statements take over the maximum on their own."""
     with ops.hub.pool.connection() as connection, connection.transaction():
         connection.execute("SET LOCAL jit = off")
         connection.execute("SET LOCAL max_parallel_workers_per_gather = 0")
         return [tuple(row) for row in connection.execute(sql, params).fetchall()]
+
+
+def _resting_children(ops: Ops) -> list[str]:
+    """The `suspended` children the measured device runs (`_RESTING`)."""
+    found = _reference(
+        ops, "SELECT id::text FROM hub.session WHERE device_id = %s AND state = 'suspended'", UUID(ops.device.id)
+    )
+    return sorted(str(row[0]) for row in found)
+
+
+def _named(answer: dict[str, Any], field: str) -> list[str]:
+    """The sessions of a device state that carry `field`."""
+    return sorted(item["session_id"] for item in answer["sessions"] if item.get(field) is True)
 
 
 def _analyzed(connection: Any, sql: str, params: tuple[Any, ...]) -> dict[str, Any]:
@@ -343,7 +398,8 @@ def _children(
     single run and in the generic plan, and the device's session list (`_session_list`); the children."""
     device, now = UUID(ops.device.id), ops.hub.clock()
     expected = _reference(ops, FORMER, device, now - remote.RECENT)
-    assert len(expected) == 1 + OWN_RECENT, expected
+    # the session below each resting child runs on the other device, so the device lists it as well
+    assert len(expected) == 1 + OWN_RECENT + len(_resting_children(ops)), expected
     assert child in {row[0] for row in expected}
     with ops.hub.pool.connection() as connection, _planned_with(connection, planner):
         found: list[list[dict[str, Any]]] = []
@@ -399,7 +455,7 @@ def test_the_children_and_the_sessions_of_a_device_are_read_by_their_indexes_and
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_remote_children_and_the_device_state_answer_within_100_ms_beside_a_long_history(
+def test_remote_children_and_the_device_state_answer_within_the_maximum_beside_a_long_history(
     seeded: tuple[Ops, str], hub_pool: HubPool, monkeypatch: pytest.MonkeyPatch, former_session_list: list[float]
 ) -> None:
     ops, child = seeded
@@ -422,11 +478,13 @@ def test_remote_children_and_the_device_state_answer_within_100_ms_beside_a_long
     monkeypatch.setattr(ops.hub.app, "middleware_stack", timer)
     client = ops.fleet.client(ops.device)
     listed: list[Any] = []
+    named: list[tuple[list[str], list[str]]] = []
 
     def state() -> None:
         response = client.get("/v1/device/state")
         assert response.status_code == 200, response.text
         listed.append(response.json()["remote_children"])
+        named.append((_named(response.json(), "jobs_below"), _named(response.json(), "parent_rests")))
 
     _started(ops, hub_pool)
     gc.collect()
@@ -435,6 +493,10 @@ def test_remote_children_and_the_device_state_answer_within_100_ms_beside_a_long
     figures["GET /v1/device/state"] = list(timer.seen)
     assert len(figures["GET /v1/device/state"]) == TRIES, figures  # every call, the cold first one included
     assert all([item["session_id"] for item in answer] == [row[0] for row in expected] for answer in listed)
+    # every answer read what runs below the resting children (`resting.JOBS_BELOW_SQL`) and whose parents rest
+    for busy, rests in named:
+        assert (len(busy), len(rests)) == (RESTING // 2, RESTING // 2)
+        assert sorted([*busy, *rests]) == _resting_children(ops)
     print(
         f"\nV1 remote_children: {sessions} sessions, {on_device} of them on the device or children of its sessions,"
         f" {len(expected)} listed"
@@ -448,12 +510,12 @@ def test_remote_children_and_the_device_state_answer_within_100_ms_beside_a_long
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_device_state_answers_within_100_ms_for_concurrent_clients(
+def test_the_device_state_answers_within_the_maximum_for_concurrent_clients(
     seeded: tuple[Ops, str], hub_pool: HubPool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`CLIENTS` clients of the device ask for its state at the same time, `TRIES` times each, from the hub's first
     request on: every single request at the hub (ADR-1191 section 2: its wait for a worker thread, a pool connection
-    and the database included) within 100 ms, the cold first ones included, and every answer the same."""
+    and the database included) within the maximum, the cold first ones included, and every answer the same."""
     ops, _child = seeded
     timer = Timer(ops.hub.app.middleware_stack)
     monkeypatch.setattr(ops.hub.app, "middleware_stack", timer)
@@ -482,7 +544,7 @@ def test_the_device_state_answers_within_100_ms_for_concurrent_clients(
     seen = list(timer.seen)
     print(
         f"\nE-87 GET /v1/device/state, {CLIENTS} clients at once: worst {max(seen) * 1000:.1f} ms,"
-        f" {sum(value >= BOUND for value in seen)} of {len(seen)} over 100 ms;"
+        f" {sum(value >= BOUND for value in seen)} of {len(seen)} over the maximum;"
         f" every call ms {[round(value * 1000, 1) for value in seen]}"
     )
     assert failures == [], failures
@@ -493,13 +555,13 @@ def test_the_device_state_answers_within_100_ms_for_concurrent_clients(
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_device_state_answers_within_100_ms_for_concurrent_devices(
+def test_the_device_state_answers_within_the_maximum_for_concurrent_devices(
     seeded: tuple[Ops, str], hub_pool: HubPool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`CLIENTS` distinct devices of the workgroup - the measured one with its history and `CLIENTS - 1` enrolled
     devices of their own identity - ask for their state at the same time, `TRIES` times each, from the hub's first
     request on: no two requests share a read (`agent_hub.device.routes._coalesced_state` joins only one device's
-    requests), and every single request at the hub stays within 100 ms, the cold first ones included."""
+    requests), and every single request at the hub stays within the maximum, the cold first ones included."""
     ops, _child = seeded
     devices = [ops.device, *(_third(ops) for _ in range(CLIENTS - 1))]
     assert len({device.id for device in devices}) == CLIENTS
@@ -527,7 +589,7 @@ def test_the_device_state_answers_within_100_ms_for_concurrent_devices(
     seen = list(timer.seen)
     print(
         f"\nE-87 GET /v1/device/state, {CLIENTS} devices at once: worst {max(seen) * 1000:.1f} ms,"
-        f" {sum(value >= BOUND for value in seen)} of {len(seen)} over 100 ms;"
+        f" {sum(value >= BOUND for value in seen)} of {len(seen)} over the maximum;"
         f" every call ms {[round(value * 1000, 1) for value in seen]}"
     )
     assert failures == [], failures
@@ -537,12 +599,12 @@ def test_the_device_state_answers_within_100_ms_for_concurrent_devices(
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_device_state_answers_within_100_ms_while_connections_are_replaced(
+def test_the_device_state_answers_within_the_maximum_while_connections_are_replaced(
     seeded: tuple[Ops, str], hub_pool: HubPool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`CLIENTS` distinct devices ask for their state without a pause for `SERVED` seconds, while the pool replaces
     every connection of the device lane that is `LIFETIME` seconds old by a new one, whose statements are prepared
-    before it is lent (`agent_hub.device.rehearsal.renew`): every single request at the hub within 100 ms."""
+    before it is lent (`agent_hub.device.rehearsal.renew`): every single request at the hub within the maximum."""
     ops, _child = seeded
     clients = [ops.fleet.client(device) for device in (ops.device, *(_third(ops) for _ in range(CLIENTS - 1)))]
     timer = Timer(ops.hub.app.middleware_stack)
@@ -579,7 +641,7 @@ def test_the_device_state_answers_within_100_ms_while_connections_are_replaced(
     print(
         f"\nE-87 GET /v1/device/state, {CLIENTS} devices for {SERVED:.0f} s, connections replaced after"
         f" {LIFETIME:.0f} s: worst {max(seen) * 1000:.1f} ms, {sum(value >= BOUND for value in seen)} of {len(seen)}"
-        " over 100 ms"
+        " over the maximum"
     )
     assert failures == [], failures
     assert len(before) == hub_pool.max_size
@@ -591,9 +653,10 @@ def test_the_device_state_answers_within_100_ms_while_connections_are_replaced(
 def test_the_statements_of_a_replaced_start_read_by_keys(seeded: tuple[Ops, str], hub_pool: HubPool) -> None:
     """ADR-2928: what the watchdog reads before its locks, the reason a waiting child keeps and the children the hub
     placed itself, each by the primary keys of the rows it names, never by a scan of the sessions, beside the hub's
-    whole history."""
+    whole history. The two reads about the resting children of a device state likewise, and by no scan of the jobs."""
     ops, child = seeded
     session = UUID(child)
+    at_rest = [UUID(one) for one in _resting_children(ops)]
     [(task,)] = _reference(ops, "SELECT task_id FROM hub.session WHERE id = %s", session)
     recent = [
         str(row[0]) for row in _reference(ops, "SELECT id FROM hub.session ORDER BY created_at DESC LIMIT %s", 200)
@@ -604,11 +667,16 @@ def test_the_statements_of_a_replaced_start_read_by_keys(seeded: tuple[Ops, str]
         "child_retry.UNJUDGED_SQL": (child_retry.UNJUDGED_SQL, (session,)),
         "child_retry.KEEP_REASON_SQL": (child_retry.KEEP_REASON_SQL, ("load_unknown", session, "load_unknown")),
         "remote.HANDED_SQL": (remote.HANDED_SQL, (recent,)),
+        # of every device state with a suspended child (ADR-093 addendum PR-4761)
+        "resting.RESTING_SQL": (resting.RESTING_SQL, (at_rest,)),
+        # of the same device states (ADR-093 addendum PR-5503)
+        "resting.JOBS_BELOW_SQL": (resting.JOBS_BELOW_SQL, (at_rest,)),
     }
     with hub_pool.connection() as connection:
         for name, (sql, params) in statements.items():
             nodes = _nodes(_analyzed(connection, sql, params)["Plan"])
             scans = [node["Relation Name"] for node in nodes if node["Node Type"] == "Seq Scan"]
-            assert not {"session", "session_transition", "task"} & set(scans), (name, nodes)
+            assert not {"session", "session_transition", "task", "child_jobs"} & set(scans), (name, nodes)
+        assert len(resting.jobs_below(connection, [str(one) for one in at_rest])) == RESTING // 2
         assert remote.handed(connection, [child])[child][0] is True  # its parent runs on another device
         connection.rollback()

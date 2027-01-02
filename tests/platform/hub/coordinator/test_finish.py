@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
@@ -25,6 +25,7 @@ from tests.platform.hub.coordinator.test_coordinator import NUMBER, REPO
 from tests.platform.hub.coordinator.test_coordinator_timing import LINKS, _timed
 from tests.platform.hub.coordinator.test_leads_machine import led, order_of
 from tests.platform.hub.coordinator.test_machine import HEAD, NOW, OTHER, clean, delivered, step
+from tests.platform.hub.measured import measured as measured_work
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.quiet import quiet
 
@@ -455,6 +456,45 @@ def test_a_state_of_before_the_stale_times_were_kept_apart_is_read() -> None:
     assert State.of({**stored, "stale_span": span}) == kept
 
 
+def test_a_merge_request_that_ended_between_two_passes_takes_back_the_job_as_well() -> None:
+    """Review 2 of #4844. Red before: no pass saw the request run, so the job stayed and the hub got no further hour."""
+    late = step(ended(draft=False), step(ended(draft=False), DONE), HOUR + MINUTE)
+    failed = ended(draft=False, merge_ended=NOW + HOUR + 2 * MINUTE, merge_code="unclear")
+    back = step(failed, late, HOUR + 3 * MINUTE)
+    assert (back.step, back.order, back.wait_reason) == ("done", None, "merge_pending")
+    assert (back.hub_since, back.wait_until) == (NOW, NOW + 2 * HOUR + 2 * MINUTE)
+    assert step(failed, back, 2 * HOUR + 2 * MINUTE).order is None
+    again = step(failed, back, 2 * HOUR + 3 * MINUTE)
+    assert (order_of(again).reason, order_of(again).code, order_of(again).hub_since) == ("not_merged", "unclear", NOW)
+    # the end that gave the job takes it back in no later pass, and neither does one whose hour is over
+    assert step(failed, again, 2 * HOUR + 4 * MINUTE).order == again.order
+    assert order_of(step(failed, late, 2 * HOUR + 3 * MINUTE)).id == order_of(late).id
+    # the six hours hold for it too, and a job a session got stays
+    last = ended(draft=False, merge_ended=NOW + machine.CHECKS_WAIT - MINUTE)
+    assert step(last, late, machine.CHECKS_WAIT).order is None
+    assert order_of(step(last, late, machine.CHECKS_WAIT + MINUTE)).id == order_of(late).id
+    given = replace(late, order=replace(order_of(delivered(late)), delivered_at=NOW + HOUR + MINUTE))
+    assert step(failed, given, HOUR + 3 * MINUTE).order == given.order
+
+
+@pytest.mark.parametrize("merge", [{"merging": True}, {"merge_ended": NOW + 6 * HOUR}], ids=["runs", "ended"])
+def test_a_job_stored_before_it_kept_the_hubs_time_is_taken_back(merge: dict[str, Any]) -> None:
+    """Review 2 of #4844. Red before: such a job had no start of the hub's time, so no merge ever took it back."""
+    late = step(ended(draft=False), step(ended(draft=False), DONE), HOUR + MINUTE)
+    old = late.json(NOW)
+    old["order"] = {name: value for name, value in old["order"].items() if name != "hub_since"}
+    stored = State.of(old)
+    assert order_of(stored).hub_since == NOW + MINUTE  # an hour before the job: its time began no later
+    found = ended(draft=False, **merge)
+    end = machine.CHECKS_WAIT + MINUTE
+    back = step(found, stored, end)
+    assert (back.step, back.order, back.hub_since) == ("done", None, NOW + MINUTE)
+    assert order_of(step(found, stored, end + MINUTE)).id == order_of(late).id
+    # a job for another reason has no such time
+    old["order"]["reason"] = "pr_text"
+    assert order_of(State.of(old)).hub_since is None
+
+
 def test_a_merge_request_that_starts_takes_back_the_job_no_session_got() -> None:
     """Review 2 of #4711. Red before: the job stayed, and its session pushed a new head under the running merge."""
     late = step(ended(draft=False), step(ended(draft=False), DONE), HOUR + MINUTE)
@@ -484,6 +524,72 @@ def test_a_merge_request_takes_back_no_job_after_the_six_hours_or_one_a_session_
     assert (order_of(kept).id, order_of(kept).merging) == (order_of(late).id, True)
     given = replace(late, order=replace(order_of(delivered(late)), delivered_at=NOW + HOUR + MINUTE))
     assert step(running, given, HOUR + 2 * MINUTE).order == given.order
+
+
+@pytest.mark.parametrize("got", [False, True], ids=["no session got it", "offered again"])
+def test_stale_facts_use_up_no_time_of_the_job_a_merge_request_takes_back(got: bool) -> None:
+    """Review of #4844. Red before: `Order.hub_since` stood still while the facts were stale, so the six hours were over
+    at minute 401 although only about 71 of these minutes were fresh, and the job stayed beside the running merge."""
+    stale = ended(ci="pending", checks_stale=True, hold=None, hold_read=False, requests=None, wait=("s", None, ()))
+    running = ended(draft=False, merging=True)
+    late = step(ended(draft=False), step(ended(draft=False), DONE), 61 * MINUTE)
+    if got:
+        late = replace(late, order=replace(order_of(late), delivered_at=NOW + 62 * MINUTE))
+    held = step(stale, late, 70 * MINUTE)
+    assert (held.step, order_of(held).id, held.stale_since) == ("asked", order_of(late).id, NOW + 70 * MINUTE)
+    assert State.of(held.json(NOW)) == held
+    fresh = step(ended(draft=False), held, 400 * MINUTE)
+    assert (order_of(fresh).hub_since, fresh.stale_since) == (NOW + 330 * MINUTE, None)
+    assert (order_of(fresh).delivered_at, order_of(fresh).rested) == (None, int(got))
+    back = step(running, fresh, 401 * MINUTE)
+    assert (back.step, back.order, back.wait_reason) == ("done", None, "merge_pending")
+    assert (back.hub_since, back.wait_until) == (NOW + 330 * MINUTE, NOW + 330 * MINUTE + machine.CHECKS_WAIT)
+    # the first fresh pass sees the merge request itself
+    if not got:
+        assert step(running, held, 401 * MINUTE).hub_since == NOW + 331 * MINUTE
+    # six hours of fresh facts are over all the same
+    kept = step(running, fresh, 331 * MINUTE + machine.CHECKS_WAIT)
+    assert (kept.step, order_of(kept).id) == ("asked", order_of(fresh).id)
+
+
+@pytest.mark.parametrize(("end", "until"), [(390, 460), (65, 455)], ids=["ended while stale", "ended before"])
+def test_the_hour_of_a_merge_request_beside_the_job_loses_no_stale_time(end: int, until: int) -> None:
+    """The facts are stale from minute 70 to 400, beside the job no session got. Red before: only `Order.hub_since`
+    moved, so a request that ended at minute 390 left the hub until minute 450, and one of minute 65 nothing."""
+    stale = ended(ci="pending", checks_stale=True, hold=None, hold_read=False, requests=None, wait=("s", None, ()))
+    late = step(ended(draft=False), step(ended(draft=False), DONE), 61 * MINUTE)
+    held = step(stale, late, 70 * MINUTE)
+    failed = ended(draft=False, merge_ended=NOW + end * MINUTE)
+    back = step(failed, held, 400 * MINUTE)
+    assert (back.step, back.order, back.wait_reason) == ("done", None, "merge_pending")
+    assert (back.hub_since, back.wait_until) == (NOW + 330 * MINUTE, NOW + until * MINUTE)
+    assert State.of(back.json(NOW)) == back
+    assert step(failed, back, until * MINUTE).order is None
+    assert order_of(step(failed, back, (until + 1) * MINUTE)).reason == "not_merged"
+    # also where a later pass is the first to see that end, up to the same minute
+    fresh = step(ended(draft=False), held, 400 * MINUTE)
+    assert State.of(fresh.json(NOW)) == fresh
+    assert step(failed, fresh, until * MINUTE).wait_until == NOW + until * MINUTE
+    assert order_of(step(failed, fresh, (until + 1) * MINUTE)).id == order_of(fresh).id
+
+
+def test_an_end_the_job_was_ordered_after_takes_it_back_in_no_pass_after_stale_facts() -> None:
+    """The stale time moves the hour of that end and the job alike."""
+    stale = ended(ci="pending", checks_stale=True, hold=None, hold_read=False, requests=None, wait=("s", None, ()))
+    failed = ended(draft=False, merge_ended=NOW + 30 * MINUTE)
+    late = step(failed, step(ended(draft=False), DONE), 91 * MINUTE)
+    assert order_of(late).reason == "not_merged"
+    fresh = step(failed, step(stale, late, 92 * MINUTE), 200 * MINUTE)
+    assert (fresh.step, order_of(fresh).id) == ("asked", order_of(late).id)
+
+
+def test_a_job_that_ends_while_the_facts_are_stale_leaves_the_head_in_checks() -> None:
+    """The stale time beside the job is not the one of a head in `done`, which would stay in its step."""
+    stale = ended(ci="pending", checks_stale=True, hold=None, hold_read=False, requests=None, wait=("s", None, ()))
+    late = step(ended(draft=False), step(ended(draft=False), DONE), 61 * MINUTE)
+    for state in (late, replace(late, order=replace(order_of(late), delivered_at=NOW + 62 * MINUTE))):
+        over = step(replace(stale, held=True), step(stale, state, 70 * MINUTE), 72 * MINUTE)
+        assert (over.step, over.waiting, over.stale_since) == ("checks", False, None)
 
 
 @pytest.mark.parametrize("hold", sorted(machine.PERSON_HOLDS))
@@ -594,7 +700,8 @@ def test_the_job_of_a_finished_head_names_the_one_step_that_is_left(reason: str,
 def test_the_machine_knows_every_hold_of_auto_merge() -> None:
     assert conditions.SESSION_ENDS == machine.SESSION_HOLDS
     kept = {finish.SET_OFF, finish.NO_ACCOUNT, finish.FROZEN, finish.UNJUDGED, finish.NO_EXECUTOR}
-    assert {*machine.PERSON_HOLDS, machine.QUIET_TIME} - kept <= {reason for reason, _test in conditions.CHECKS}
+    named = {conditions.FILES_UNREAD, *(reason for reason, _test in conditions.CHECKS)}
+    assert {*machine.PERSON_HOLDS, machine.QUIET_TIME} - kept <= named
     assert not machine.PERSON_HOLDS & set(machine.JOB_HOLDS)
 
 
@@ -701,7 +808,7 @@ def test_a_named_check_that_is_green_holds_nothing_among_many_rows(ops: Ops, own
 
 
 @pytest.mark.timing
-def test_the_read_of_a_hold_stays_below_100_ms(
+def test_the_read_of_a_hold_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """`finish.hold_of`, its statements per pass and finished pull request, in every one of `CALLS` calls beside `MANY`
@@ -768,3 +875,43 @@ def test_the_reads_of_a_ring_and_of_the_merge_requests_stay_below_100_ms(
             assert finish.merging_of(connection, UUID(repo), NUMBER) == {"merge_ended": None, "merge_code": None}
 
     _timed((("in_ring", ring, lambda: None), ("merging_of", merging, lambda: None)))
+
+
+FULL_PAGES, READS = 10, 20
+"""Full pages of the measured wide ring, and how often it is read."""
+
+
+@pytest.mark.timing
+def test_the_pages_of_a_wide_ring_are_measured_at_volume(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """Every statement of `finish._named_by` (`finish._NAMED_BY`) for a ring of `FULL_PAGES` full pages, each pull
+    request with task links of its own, beside `LINKS` merged pull requests of the repository: the row
+    `WORK finish.named_page` takes the slowest one (ADR-1191 section 6, `measured-work.csv`)."""
+    size = FULL_PAGES * finish.RING_MAX
+    _task, _session, repo = rows.finished(ops, after_pulls=rows.WIDE)
+    rows.wide_ring(ops, owner, repo, size)
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by)"
+        " SELECT gen_random_uuid(), %s, %s, %s + n, 'Invented change', 'dev-one', false, 'merged', 'develop',"
+        " 'feature', %s, now(), now(), 'draft', false, false, false, now(), 'reconcile' FROM generate_series(1, %s) n",
+        (ops.desk.org, repo, NUMBER + size, "e" * 40, LINKS),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        " SELECT gen_random_uuid(), %s, %s, %s + n %% %s, gen_random_uuid(), 'title', now()"
+        " FROM generate_series(1, %s) n",
+        (ops.desk.org, repo, NUMBER + 1, size - 1, LINKS),
+    )
+    tables = ("core_pull_task", "core_repo", "core_pull", "core_pull_facts", "pr_link", "pr_involvement", "task")
+    quiet(migrated_db, *(f"hub.{table}" for table in (*tables, "task_mode")))
+    took: list[float] = []
+    for _ in range(READS):
+        with transaction(ops.hub.pool) as connection:
+            pages = rows.Pages(connection)
+            assert len(finish._named_by(cast(Any, pages), UUID(repo), NUMBER)) == size
+        assert len(pages.took) >= FULL_PAGES
+        took += pages.took
+    volume = f"{size} open and {LINKS} merged pull requests, {LINKS} task links, slowest of {len(took)} statements"
+    measured_work("finish.named_page", max(took), volume)

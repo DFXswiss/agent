@@ -106,8 +106,17 @@ def test_certification_without_a_stored_enrollment_creates_the_device(plat: Plat
 def test_decertification_refuses_the_device_and_marks_rotation(
     plat: Platform, hub: HubHarness, published: MemoryPublisher
 ) -> None:
+    """Each of the two is announced by its signal as well."""
+    received: list[tuple[str, dict[str, Any]]] = []
+    names = ("device.certified", "device.decertified")
+    signals.configure({name: [lambda name, ids: received.append((name, dict(ids)))] for name in names})
     enrolled = plat.enroll()
-    plat.certify(enrolled)
+    try:
+        plat.certify(enrolled)
+    finally:
+        signals.configure()
+    assert received == [("device.certified", {"device": uuid.UUID(enrolled.device_id)})]
+    received.clear()
     org = new_org(hub)
     other = new_org(hub)
     wgs = assign(hub, org, enrolled.device_id, wgs=2)
@@ -117,8 +126,7 @@ def test_decertification_refuses_the_device_and_marks_rotation(
             "UPDATE hub.org SET rotation_pending = %s WHERE id = %s",
             (psycopg.types.json.Jsonb([{"scope": "wg", "scope_id": wgs[0]}]), org),
         )
-    received: list[tuple[str, dict[str, Any]]] = []
-    signals.configure({"device.decertified": [lambda name, ids: received.append((name, dict(ids)))]})
+    signals.configure({name: [lambda name, ids: received.append((name, dict(ids)))] for name in names})
     try:
         hub.clock.advance(5)
         plat.append("device_decertify", device=enrolled.device_id)
@@ -155,8 +163,9 @@ def test_unassigned_and_removed_rows_and_missing_orgs_are_skipped(plat: Platform
             (enrolled.device_id, ghost),
         )
     with hub.pool.connection() as connection:
-        assert projection.affected_scopes(connection, enrolled.device_id).keys() == {ghost}
-        assert projection.mark_rotation_pending(connection, enrolled.device_id) == [ghost]
+        found = projection.affected_scopes(connection, [enrolled.device_id])
+        assert {device: set(orgs) for device, orgs in found.items()} == {enrolled.device_id: {ghost}}
+        assert projection.mark_rotation_pending(connection, [enrolled.device_id]) == [ghost]
     assert plat.query("SELECT rotation_pending FROM hub.org") == [([],)]
 
 

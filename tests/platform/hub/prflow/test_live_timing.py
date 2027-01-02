@@ -1,5 +1,5 @@
-"""U-HUB-prflow live (timing, ADR-1191): every statement of the steps 3 to 5 of ADR-1661 stays within 100 ms on each
-single call, on a real PostgreSQL, at a volume above the core repositories' real one.
+"""U-HUB-prflow live (timing, ADR-1191): every statement of the steps 3 to 5 of ADR-1661 stays within the maximum on
+each single call, on a real PostgreSQL, at a volume above the core repositories' real one.
 
 The jobs run outside every request, but each of their statements runs in a transaction that holds rows a request may
 need, so each one is bounded like a request's (ADR-1191 section 3). Seeded: `PULLS` open pull requests with the hub's
@@ -17,7 +17,8 @@ starts that may have reached GitHub (`live.TRIED`, `RUN` of them on one head, wi
 newest start of that head (`live.STARTS`),
 the draft changes of a pull request since a Ready (`facts.DRAFT_CHANGES`, `CHANGES` of them among `OLD` changes),
 the node ID (`live.NODE`) and the base's chain of pushes among `BRANCHES` listed branches (`live.LINEAR`) with the write
-of that chain (`agent_hub.pulls.handoff.LINEAR`), the view the revalidation reads (`store.read_pull`), what was
+of that chain (`agent_hub.pulls.handoff.LINEAR`) and what orders the reads of a branch (`_branch_order`), the view the
+revalidation reads (`store.read_pull`), what was
 recorded with the runs (`store._DONE`), the assessor's facts (`facts._FACTS`, and `facts._FACTS_RECORDED` of the
 switch `records_decide`) and the workgroup of the merge handoff
 (`handoff._WORKGROUP`, of a pull request whose oldest link alone is one auto-merge would take, behind `CLOSED` ones).
@@ -42,13 +43,17 @@ import psycopg
 import pytest
 
 from agent_hub.crypto.ids import uuid7
+from agent_hub.http import maximum
 from agent_hub.prflow import dispatch, facts, handoff, live, store
 from agent_hub.pulls import handoff as pulls_handoff
+from agent_hub.pulls import moves as pulls_moves
+from agent_hub.pulls import store as pulls_store
+from agent_hub.pulls.graphql import Branch
 from tests.platform.hub.automerge.test_opt_out_timing import TAG
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.quiet import quiet
 
-BOUND = 0.100
+BOUND = maximum.DEFAULT_SECONDS
 CALLS = 20
 PULLS = 3_000
 LINKS = 3
@@ -82,6 +87,7 @@ SEEDED = (
     "hub.core_pull_intent",
     "hub.core_pull_intent_run",
     "hub.core_branch",
+    "hub.core_base_move",
     "hub.core_pull_change",
     "hub.pr_link",
     "hub.pr_involvement",
@@ -139,6 +145,11 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
         " pushed_sha, linear_since) SELECT gen_random_uuid(), %s, %s, 'release/' || n, %s, lpad(to_hex(n), 40, '0'),"
         " 'none', '{}', %s, lpad(to_hex(n), 40, '0'), %s FROM generate_series(1, %s::integer) AS n",
         (ORG, repo, now, now, now, BRANCHES),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_base_move (repo_id, name, org_id, moved, moved_at)"
+        " SELECT %s, 'release/' || n, %s, n, %s FROM generate_series(1, %s::integer) AS n",
+        (repo, ORG, now, BRANCHES),
     )
     owner.execute(
         "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
@@ -384,12 +395,56 @@ def _named(writer: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
         writer.execute(pulls_handoff.LINEAR, chain)
 
     _each_call("chain of pushes", pushed)
+    _branch_order(writer, repo, now)
 
     pull = store.read_pull(writer, repo, middle)
     assert pull is not None
     # the only link auto-merge would take is the oldest, behind `CLOSED` newer ones of closed tasks: the worst case
     assert handoff.workgroup(writer, pull) == ORG
     _each_call("workgroup", lambda: handoff.workgroup(writer, pull))
+
+
+def _branch_order(writer: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
+    """What orders the reads of a listed branch among `BRANCHES` (follow-up of #5025): a push that leaves the chain as
+    it is and writes its count alone, the number of a move, the newest one noted before a read and the branches that
+    moved since (`pulls.moves`), and the read of the row under its lock that refuses an older answer
+    (`pulls.store.write_branch`)."""
+    kept = pulls_store.Repo(repo, ORG, "invented-org/invented-volume", None, None, None, "ok", 60, None, (BRANCH,))
+    again = {"after": "a" * 40, "before": None, "plain": True, "now": now, "repo": repo, "name": BRANCH}
+    chain = "SELECT pushed_sha, linear_since, delivered_pushes FROM hub.core_branch WHERE repo_id = %s AND name = %s"
+    writer.execute(pulls_handoff.LINEAR, again)
+    counted = writer.execute(chain, (repo, BRANCH)).fetchone()
+    _from_the_first("the same push again", lambda: writer.execute(pulls_handoff.LINEAR, again))
+    known = writer.execute(chain, (repo, BRANCH)).fetchone()
+    assert counted is not None
+    assert known is not None
+    assert known[:2] == counted[:2]
+    assert known[2] > counted[2]
+    names = [f"release/{n}" for n in range(1, BRANCHES + 1)]
+    # the first call of each is the one measured: none before it may warm the statement (Review 2 of #5265)
+    mark = _from_the_first("the newest move", lambda: pulls_moves.newest(writer, repo))
+    assert mark == BRANCHES
+    _from_the_first("the number of a move", lambda: pulls_moves.move(writer, repo, ORG, BRANCH, now))
+    moved = _from_the_first("the branches that moved since", lambda: pulls_moves.since(writer, repo, names, mark))
+    assert moved == {BRANCH}
+    answer = Branch(BRANCH, "b" * 40, None, ())
+
+    def refused() -> None:
+        assert pulls_store.write_branch(writer, kept, answer, now, late=True).older
+
+    _from_the_first("an older answer refused under the row's lock", refused)
+
+
+def _from_the_first[T](label: str, call: Callable[[], T]) -> T:
+    """`_each_call`, whose first call is measured and printed as well (Review 2 of #5195); what that one answered. In
+    the test of every run `_each_call` judges no time, and neither does this (`planned`)."""
+    started = time.perf_counter()
+    found = call()
+    took = time.perf_counter() - started
+    print(f"ms first {label}: {took * 1000:.1f}")
+    assert _each_call is _once or took <= BOUND, f"{label} first call took {took * 1000:.1f} ms (ADR-1191)"
+    _each_call(label, call)
+    return found
 
 
 def _claims(writer: psycopg.Connection[Any], now: datetime) -> None:
@@ -483,7 +538,7 @@ def test_every_statement_of_the_live_job_answers_rightly_and_both_pending_reads_
 
 
 @pytest.mark.timing
-def test_every_statement_of_the_live_job_and_its_assessor_stays_within_100_ms(
+def test_every_statement_of_the_live_job_and_its_assessor_stays_within_the_maximum(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
 ) -> None:
     _statements(writer, owner, clock, migrated_db)

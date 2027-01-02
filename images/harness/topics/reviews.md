@@ -1,9 +1,9 @@
 <!-- when: before you start, give or answer a review of a pull request -->
 # Reviews
 
-A pull request gets Review 1 and Review 2 of its head.
+A pull request gets Review 1 and Review 2 of its head, each without a defect that holds the merge at the current head.
+A pull request of DFXswiss/agent that changes nothing but result rows of test runs gets neither: order and await none.
 Which of them Ready and a merge wait for says `docs/a38.md` of DFXswiss/agent, "Which reviews Ready and a merge need".
-Each must find no defect that holds the merge at the current head.
 A rule of its repository's `CONTRIBUTING.md`, or of a file in `rules/` that applies to the change, wins.
 A pull request stacked on another one (`Depends on`) gets no review, Ready or merge before that one is merged and the
 branch brought over; answer a platform job that asks for one earlier with the stack and what it waits for.
@@ -67,7 +67,7 @@ branch brought over; answer a platform job that asks for one earlier with the st
   - `build`, `regression`: the build, tests or checks fail; something else that works today no longer does.
   - `security`: an access, a secret or a boundary of trust or encryption is weakened.
   - `data`, `money`: stored data is lost, corrupted or changed for good; a booking, balance, price or payout is wrong.
-  - `rule`: running code breaks a binding rule of the platform, such as the limit of 100 ms for every call.
+  - `rule`: running code breaks a binding rule of the platform, such as the maximum response time of an endpoint.
   - `false_rule`: a binding document states something false that others act on.
 - `task_todo`: the merge is a step forward, but the task is not finished with it.
   For example a missing part, test, document or measurement, or a defect of code behind a switch that stays off.

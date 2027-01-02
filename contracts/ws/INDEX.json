@@ -79,6 +79,10 @@
           "data": "ws/sse/pr_watch.json"
         },
         {
+          "type": "pr_links",
+          "data": "ws/sse/pr_links.json"
+        },
+        {
           "type": "direct_message",
           "data": "ws/sse/direct_message.json"
         },
@@ -87,8 +91,16 @@
           "data": "ws/sse/ci_waits.json"
         },
         {
+          "type": "platform_operations",
+          "data": "ws/sse/platform_operations.json"
+        },
+        {
           "type": "org",
           "data": "ws/sse/org.json"
+        },
+        {
+          "type": "merge_constraints",
+          "data": "ws/sse/merge_constraints.json"
         },
         {
           "type": "platform_alerts",
@@ -97,6 +109,18 @@
         {
           "type": "platform_ops_sources",
           "data": "ws/sse/platform_ops_sources.json"
+        },
+        {
+          "type": "attention_orgs",
+          "data": "ws/sse/attention_orgs.json"
+        },
+        {
+          "type": "device_waiting",
+          "data": "ws/sse/device_waiting.json"
+        },
+        {
+          "type": "org_models",
+          "data": "ws/sse/org_models.json"
         }
       ],
       "from_client": []

@@ -1,5 +1,5 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 section 6): the calls the ADR-1882 amendment of 2026-12-23 changes answer
-within 100 ms each at a volume like production's.
+within the maximum each at a volume like production's.
 
 The changed calls, each with its fallback path active:
 
@@ -22,7 +22,7 @@ Every call is also measured at the hub (ADR-1191 section 2): the hub's line of e
 The volume is the one of `test_review_child_timing` (`estate`: sessions of many owners, a long log of decisions,
 limits and observations, 20,000 review children of their own combination, 50,000 production-log queries) with
 `FALLBACKS` fallbacks of other tasks added. The calls of `POST /v1/device/pr-outcomes` with `review2_fallback` are
-`test_merge_obligations_timing.test_a_page_of_pull_requests_of_tasks_that_fell_back_answers_within_100_ms`.
+`test_merge_obligations_timing.test_a_page_of_pull_requests_of_tasks_that_fell_back_answers_within_the_maximum`.
 Marked `timing`: it runs only in a measuring run.
 """
 
@@ -74,9 +74,10 @@ CROSS JOIN generate_series(1, 2) k
 HUB_LINE = re.compile(
     r"hub\.request method=(GET|POST) route=(/v1/device/state|/v1/device/operations|/v1/device/outbox) kind=\w+"
     r" status=\d+"
-    r" ms=([0-9.]+) budget=\w+ statements=(\d+) db_ms=([0-9.]+)"
+    r" ms=([0-9.]+) max_ms=[0-9.]+ budget=(?P<budget>\w+) statements=(\d+) db_ms=([0-9.]+)"
 )
-"""The hub's line of one request (`agent_hub.http.timing.RequestClock`): its time at the hub (ADR-1191 section 2)."""
+"""The hub's line of one request (`agent_hub.http.timing.RequestClock`): its time at the hub (ADR-1191 section 2);
+`budget` is `ok` or `over`."""
 
 
 @pytest.fixture
@@ -91,13 +92,15 @@ def fallbacks(request: pytest.FixtureRequest, keys: Keys, migrated_db: HubDataba
 
 
 def _at_hub(caplog: pytest.LogCaptureFixture) -> dict[str, list[tuple[float, int, float]]]:
-    """Per route, every request as the hub timed it: `(ms, statements, db ms)`."""
+    """Per route, every request as the hub timed it: `(ms, statements, db ms)`; none of them over its budget by the
+    hub's own judgement."""
     found: dict[str, list[tuple[float, int, float]]] = {}
     for record in caplog.records:
         line = HUB_LINE.search(record.getMessage())
         if line is not None:
+            assert line["budget"] == "ok", line.group(0)
             found.setdefault(f"{line.group(1)} {line.group(2)}", []).append(
-                (float(line.group(3)), int(line.group(4)), float(line.group(5)))
+                (float(line.group(3)), int(line.group(5)), float(line.group(6)))
             )
     return found
 
@@ -117,7 +120,7 @@ def _print(figures: dict[str, list[float]]) -> None:
 
 
 @pytest.mark.usefixtures("fallbacks")
-def test_a_reviewer_that_falls_back_and_the_device_state_answer_within_100_ms(
+def test_a_reviewer_that_falls_back_and_the_device_state_answer_within_the_maximum(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.INFO, logger=timing.LOGGER)

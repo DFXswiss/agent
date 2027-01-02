@@ -4,14 +4,22 @@ unlinked pull request, the refusals, the rights (also of the user's agent, ADR-0
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import asyncio
+import threading
+import time
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import pytest
 
 from agent_hub.agents.pinning import family_of
-from agent_hub.contexts import involvement
+from agent_hub.audit import turns
+from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.contexts import involvement, routes
 from agent_hub.crypto import context
 from agent_hub.crypto.encoding import format_time
 from agent_hub.operations import limits
@@ -19,8 +27,9 @@ from agent_hub.pulls.covered import created as created_pulls
 from agent_hub.subscription_kinds import BY_KIND
 from tests.platform.hub.agents.support import agent_client
 from tests.platform.hub.autofix.support import without_auto_fix
-from tests.platform.hub.contexts.support import DEFAULT_AUTO_MERGE, NOT_CONTRACT, WK, Checkpoints, error
+from tests.platform.hub.contexts.support import DEFAULT_AUTO_MERGE, NOT_CONTRACT, WK, Checkpoints, error, link_pass
 from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.lock_waits import LIMIT, STEP, look
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
@@ -146,6 +155,9 @@ def test_a_pull_request_leads_to_every_task_and_session(checkpoints: Checkpoints
     # the same registration again changes nothing
     assert involve(ops, other, later[-1][0], "commented") == (200, {"replayed": True})
     status, found = error(scene.reader.browser.get(path(ops)))
+    assert (status, "auto_merge" in found["link"]) == (200, False)  # no pass stored it yet, and the read works none out
+    link_pass(checkpoints)
+    status, found = error(scene.reader.browser.get(path(ops)))
     assert status == 200
     assert found["link"] == {
         "task_id": first,
@@ -260,6 +272,26 @@ def test_a_pull_request_a_task_works_on_without_any_link_is_linked_to_it(ops: Op
     assert desk.rows("SELECT task_id::text FROM hub.pr_link") == [(task,)]
     assert len(audit_rows(desk, "session.pr_linked")) == 1
     del second
+
+
+def test_an_adopted_pull_request_is_its_task_s_with_the_registration_itself(ops: Ops) -> None:
+    """A task took over a pull request nobody else registered. With that one request, and without the device's own
+    registration of the link (30 minutes later), the task counts it and the conflict watch assigns it."""
+    task, session = ops.session()
+    shown = f"/v1/tasks/{task}"
+
+    def counts() -> tuple[int, int]:
+        status, found = error(ops.scene.reader.browser.get(shown))
+        assert status == 200
+        row = found.get("task", found)
+        return row["pr_links"], row["pr_open"]
+
+    assert counts() == (0, 0)
+    adoption = done(ops, session, "github.create_pull_request")
+    assert involve(ops, session, adoption, "adopted") == (200, {"replayed": False})
+    assert counts() == (1, 1)
+    status, assigned = error(ops.fleet.client(ops.device).get("/v1/device/pr-watch"))
+    assert (status, [(item["tag"], item["task_id"]) for item in assigned["items"]]) == (200, [(TAG, task)])
 
 
 @pytest.mark.parametrize(("epoch", "tag"), [("0", TAG), ("2147483648", TAG), ("x", TAG), ("1", "short")])
@@ -452,3 +484,74 @@ def test_the_sessions_of_a_pull_request_name_their_model(ops: Ops, subscription_
         labels = {row["session_id"]: row["model_label"] for row in found["tasks"][0]["sessions"]}
         assert (labels[named], labels[nameless]) == (catalog.models()[model]["label"], None)
         assert labels[named] != model
+
+
+def test_reports_behind_the_audit_lock_leave_connections_to_the_reads(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another writer holds the audit lock and more reports arrive than the pool has connections: only their turns
+    (`agent_hub.audit.turns.WRITERS`) wait in the database, a read of the device is answered meanwhile, and every
+    report is stored once the lock is free."""
+    _task, main = ops.session()
+    operations = [done(ops, main, "github.get_pull_request") for _ in range(ops.hub.pool.max_size + 2)]
+    asked: list[None] = []
+    run = turns.WRITERS.run
+
+    async def counted(work: Callable[[], Any]) -> Any:
+        asked.append(None)
+        return await run(work)
+
+    monkeypatch.setattr(turns.WRITERS, "run", counted)
+    with ThreadPoolExecutor(len(operations)) as callers:
+        with ops.hub.pool.connection() as other, other.transaction():
+            other.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+            assert look(other) == 0  # the pool opens connections after this look: the later ones have to see them
+            answers = [callers.submit(involve, ops, main, operation, "read") for operation in operations]
+            until = time.monotonic() + LIMIT
+            while len(asked) < len(operations) or look(other) < turns.WRITERS.most:
+                assert time.monotonic() < until, f"{len(asked)} reports asked for a turn, {look(other)} wait"
+                time.sleep(STEP)
+            assert ops.fleet.client(ops.device).get("/v1/device/state").status_code == 200
+            assert look(other) == turns.WRITERS.most
+        assert [answer.result() for answer in answers] == [(200, {"replayed": False})] * len(operations)
+
+
+@pytest.mark.usefixtures("switches")  # the mark of the module sets them for every test
+def test_a_report_cancelled_in_the_queue_still_announces_its_commit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A request that is cancelled while it waits for its turn leaves its work in the queue: it commits later, and what
+    follows the commit (frames, wakes) goes out with it."""
+    free, begun = threading.Event(), threading.Event()
+    order: list[str] = []
+    monkeypatch.setattr(routes, "device_id", lambda principal: principal)
+    monkeypatch.setattr(routes, "device_view", lambda *_found: None)
+    context: Any = SimpleNamespace(
+        config=SimpleNamespace(platform_root_key=b""),
+        pool=SimpleNamespace(connection=lambda: nullcontext(SimpleNamespace(transaction=nullcontext))),
+    )
+
+    def holds() -> None:
+        begun.set()
+        free.wait(LIMIT)
+
+    def work(_connection: Any, _view: Any, _device: Any) -> str:
+        order.append("work")
+        return "answer"
+
+    async def scene() -> None:
+        ahead = [asyncio.create_task(turns.WRITERS.run(holds)) for _ in range(turns.WRITERS.most)]
+        await asyncio.to_thread(begun.wait, LIMIT)
+        queued = asyncio.create_task(routes._device_work(context, None, work, audits=True, then=order.append))
+        await asyncio.sleep(STEP)
+        queued.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await queued
+        assert order == []
+        free.set()
+        await asyncio.gather(*ahead)
+        until = time.monotonic() + LIMIT
+        while len(order) < 2:
+            assert time.monotonic() < until, order
+            await asyncio.sleep(STEP)
+
+    asyncio.run(scene())
+    assert order == ["work", "answer"]

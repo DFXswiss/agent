@@ -1541,6 +1541,48 @@ def test_a_sole_pull_request_found_again_near_the_push_keeps_the_push_of_its_tas
     run(rig, body)
 
 
+@pytest.mark.parametrize("number", [1.5, 0])
+def test_a_number_no_pull_request_has_is_no_candidate_of_a_push(rig: Rig, number: float) -> None:
+    """A stored read names the branch and a number that is none: the push finds nothing by it, and the pull request a
+    second read names is found beside it."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        start = ck.contexts.now() - timedelta(days=1)
+        repo = f"owner/case-number-{number}"
+
+        async def read(named: float, second: int) -> None:
+            async with ck.contexts.sessions.transaction() as conn:
+                await conn.execute(
+                    "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result,"
+                    " created_at) VALUES (gen_random_uuid(), %s, %s, %s, %s, 'github.get_pull_request', 'succeeded',"
+                    " %s, %s, %s)",
+                    (
+                        session_id(1),
+                        TASK,
+                        WG,
+                        ORG,
+                        Jsonb({"repo": repo, "number": named}),
+                        Jsonb({"head": {"ref": "a"}, "state": "open"}),
+                        start + timedelta(seconds=second),
+                    ),
+                )
+
+        async def found() -> int | None:
+            async with ck.contexts.sessions.transaction() as conn:
+                proof = await store.proof_of_branch(
+                    conn, TASK, repo, "a", at=start + timedelta(seconds=10), others=False, head_repo=repo
+                )
+            return None if proof is None else proof[0]
+
+        await read(number, 1)
+        assert await found() is None
+        await read(7, 2)
+        assert await found() == 7
+
+    run(rig, body)
+
+
 TaskStep = tuple[str, str, dict[str, Any], dict[str, Any], int | None]
 """A row of `test_a_shared_row_and_a_recovery_count_as_on_develop`: task, type,
 params, result and the ID of the head's repository it names."""
@@ -1742,6 +1784,40 @@ def test_a_read_of_a_new_pull_request_of_an_old_number_is_no_read_before(rig: Ri
         assert roles(ck) == {key: (session_id(1), tag(), "read") for key in (old, new, other)}
         found = await states(ck)
         assert (found[again], found[listed]) == ("skipped", "skipped")
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize(
+    ("branch", "head", "between"),
+    [
+        ("other", UP, "github.list_commits"),
+        (BRANCH, 2002, "github.list_commits"),
+        (BRANCH, 2002, "github.get_pull_request"),
+    ],
+    ids=["another branch", "another repository ID", "a read with the branch of both and no ID"],
+)
+def test_a_read_that_may_be_of_the_old_pull_request_hides_no_first_read_of_the_new_one(
+    rig: Rig, branch: str, head: int, between: str
+) -> None:
+    """Follow-up of #4598: after the session read the old #544, a read that names neither fact (the commits), or not
+    the one the two differ in, counted as a read of the new #544 too, so the first read of the new one was not
+    registered. Now only a read that names that fact counts; the later reads of the new #544 are repetitions, also one
+    that names neither. Red on develop at f0536cc6: the new one's first read was `skipped`."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        old = await op(ck, "github.get_pull_request", pull(), {"head": {"ref": BRANCH, "sha": "a" * 40}})
+        seen = {"head": {"ref": BRANCH, "sha": "a" * 40}} if between == "github.get_pull_request" else None
+        vague = await op(ck, between, pull(), seen, head=None)
+        answer = {"head": {"ref": branch, "sha": "b" * 40}}
+        new = await op(ck, "github.get_pull_request", pull(), answer, head=head)
+        again = await op(ck, "github.get_pull_request", pull(), answer, head=head)
+        listed = await op(ck, "github.list_commits", pull())
+        assert await involvement.round(ck.contexts) == 5
+        assert roles(ck) == {key: (session_id(1), tag(), "read") for key in (old, new)}
+        found = await states(ck)
+        assert [found[key] for key in (vague, again, listed)] == ["skipped"] * 3
 
     run(rig, body)
 
@@ -1956,6 +2032,37 @@ def test_every_read_outside_the_core_repositories_that_showed_a_head_is_register
             assert await records.pull_read(conn, TASK, REPO, 544) == (same, "c" * 40)
         core = {"repo": "Owner/Core", "number": 3}
         assert await rounds(await read(first, **core), await read(second, **core)) == ["done", "skipped"]
+
+    run(rig, body)
+
+
+def test_an_operation_on_a_pull_request_is_unreported_until_its_round(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`store.unreported`: every succeeded operation of the task that names the pull request by its number counts until
+    the hub has its registration, a creation by the number of its result; an operation of another task, one that did
+    not succeed and a push, which names a branch only, do not, nor one beyond the newest `UNREPORTED_ROWS`."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        later = ck.contexts.now() + timedelta(days=36500)
+
+        async def unreported(number: int, task: str = TASK) -> bool:
+            async with ck.contexts.sessions.transaction() as conn:
+                return await store.unreported(conn, task, REPO.upper(), number, since=later)
+
+        await op(ck, "github.push", {"repo": REPO, "branch": BRANCH, "commit_sha": "a" * 40}, {"commits": []})
+        await op(ck, "github.get_pull_request", pull(), {}, state="failed")
+        assert not await unreported(544)
+        await op(ck, "github.list_commits", pull())
+        await op(ck, "github.create_pull_request", {"repo": REPO, "head": BRANCH, "base": "develop"}, {"number": 545})
+        assert [await unreported(number) for number in (544, 545, 546)] == [True, True, False]
+        assert not await unreported(544, OTHER_TASK)
+        with monkeypatch.context() as bound:
+            bound.setattr(store, "UNREPORTED_ROWS", 1)
+            assert [await unreported(number) for number in (544, 545)] == [False, True]
+        await involvement.round(ck.contexts)
+        assert [await unreported(number) for number in (544, 545)] == [False, False]
 
     run(rig, body)
 

@@ -193,7 +193,7 @@ def wiper(rig: Rig) -> Wiper:
 AT = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
 COVERED = [
     *("branch_keeper", "browser_session", "context_blob_use", "context_object", "context_pr_involvement"),
-    *("context_pr_link", "github_archive_use"),
+    *("context_pr_link", "creation_post", "github_archive_use"),
     *("context_session", "credit_pause", "git_tree", "github_selection", "golden_switch_hold", "mac", "mac_erase"),
     *("mac_mirror", "merge_prep", "model_pause", "mode_driver", "moved_target", "operation", "operation_result"),
     *("operator_binding", "operator_origin", "orchestrator", "orchestrator_state", "ping", "platform_prompt"),
@@ -207,6 +207,7 @@ COVERED = [
     "session_question_attempt",  # #2335: a start of a main session prepared and not acknowledged, with its rule
     "test_run_files",  # ADR-2488: the size and times of a run's kept result files
     "placed_result",  # ADR-1776: the sealed result of a run placed on this device, kept until its source took it
+    "orchestrator_session",  # #5641: the mark of a session that is or was the main orchestrator
 ]
 """Every table the artefacts of `store_task` fill."""
 NOT_PER_TASK = {
@@ -386,6 +387,11 @@ async def store_task(rig: Rig, ids: TaskIds, home: Path) -> None:
         ),
         ("INSERT INTO runner.context_pr_link (operation_id, state) VALUES (%s, 'done')", (ids.op_pull,)),
         ("INSERT INTO runner.context_pr_involvement (operation_id, state) VALUES (%s, 'done')", (ids.op_pull,)),
+        (
+            "INSERT INTO runner.creation_post (id, operation_id, session_id, repo, head, base, sent_at)"
+            " VALUES (%s, %s, %s, 'o/r', 'o:h', 'main', %s)",
+            (uuid7(), ids.op_pull, ids.main, AT),
+        ),
         ("INSERT INTO runner.pr_outcome (operation_id, outcome) VALUES (%s, 'open')", (ids.op_pull,)),
         (
             "INSERT INTO runner.workvm (id, lima_name, slot, scope, task_id, session_id, requested_by, org_id, wg_id,"
@@ -578,6 +584,7 @@ async def store_task(rig: Rig, ids: TaskIds, home: Path) -> None:
             " VALUES (%s, %s, 'ended', %s)",
             (ids.main, ids.ping, AT),
         ),
+        ("INSERT INTO runner.orchestrator_session (session_id, marked_at) VALUES (%s, %s)", (ids.main, AT)),
         (
             "INSERT INTO runner.orchestrator_state (session_id, pairing_id, owner_id, epoch, ct, vm_id, saved_at)"
             " VALUES (%s, %s, %s, 1, '\\x00', 'vm-00000001', %s)",
@@ -1183,7 +1190,10 @@ LIVE: dict[str, str] = {
     # the erase after the release failed: its source never confirmed it
     "mac": "UPDATE runner.mac_erase SET outcome = 'failed', confirmed_at = NULL WHERE box_id = 'mb-00000101'",
     "operation": "UPDATE runner.operation SET state = 'executing' WHERE id = %(op_main)s",
-    "checkpoint": "UPDATE runner.context_session SET due_at = now() WHERE session_id = %(main)s",
+    # of a session that never was the main orchestrator: a request of one that was is never taken and holds nothing
+    "checkpoint": "WITH unmarked AS (DELETE FROM runner.orchestrator_session WHERE session_id = %(main)s),"
+    " unregistered AS (DELETE FROM runner.orchestrator WHERE session_id = %(main)s)"
+    " UPDATE runner.context_session SET due_at = now() WHERE session_id = %(main)s",
     "upload": "UPDATE runner.context_object SET state = 'sealed' WHERE object_id = %(checkpoint)s",
     "usage": "INSERT INTO runner.usage_pending (session_id, item, first_wall) VALUES (%(child)s, '{}', 1)",
     "runtime": "INSERT INTO runner.billing_item (body) VALUES (jsonb_build_object('session_id', %(child)s::text))",
@@ -1371,6 +1381,24 @@ def test_a_copy_the_hub_refused_holds_the_wipe_and_fails_loudly_after_the_hold(
             ("refused",)
         ]
         assert rig.stats.failures == 2
+
+    run(store_dsn, home, body)
+
+
+def test_a_request_of_a_session_that_was_the_orchestrator_holds_no_wipe(store_dsn: str, tmp_path: Path) -> None:
+    """Red before: a session whose takeover failed keeps the mark and has no row of an orchestrator, so nothing ever
+    ended a request still due, and the wipe of its closed task waited for it for good."""
+    home = tmp_path / "home"
+    ids = TaskIds()
+
+    async def body(rig: Rig) -> None:
+        await store_task(rig, ids, home)
+        await rig.execute("DELETE FROM runner.orchestrator WHERE session_id = %s", ids.main)
+        marked = await rig.rows("SELECT 1 FROM runner.orchestrator_session WHERE session_id = %s", ids.main)
+        assert marked == [(1,)]
+        await rig.execute("UPDATE runner.context_session SET due_at = now() WHERE session_id = %s", ids.main)
+        await wiper(rig).note([ids.task], [])
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "done"
 
     run(store_dsn, home, body)
 

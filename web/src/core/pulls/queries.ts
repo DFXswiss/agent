@@ -9,16 +9,18 @@
 //   whole filtered list.
 // - `linkSearch`: the query of the request in one fixed order, without the cursor. It is the list's key in the store as
 //   well (`queryKey`), so two lists that ask for different things never share IDs or figures.
-// - `watchQuery` and `rereadQueries`: a list on the screen is read again after a link, an unlink or a change of a link's
-//   person, as many pages as it holds (`loadQuery` `again`). The hub decides which entries it holds then; a list nobody
+// - `watchQuery`: a list on the screen is read again, as many pages as it holds (`loadQuery` `again`), whenever the hub
+//   says that the lists and figures of its workgroup answer something else than before (the live frame `pr_links`,
+//   contracts/changes/PULLS-LINKS-FRAME.md, which follows the commit that stored it) and after every new connection of
+//   the live channel, which may have missed such a frame. The hub decides which entries it holds then; a list nobody
 //   looks at is not read.
-// - `watchList`: the same for a list that shows rows, which is also read again after the live frame `pr_watch` brought
-//   the end of a link it holds (`PullsState.lastEnd`): the frame carries no stored state, and only a new row brings it.
-//   The hub sends the frame at once and works the stored state out in a pass that follows within 10 s
-//   (contracts/changes/PULLS-LINK-STATES.md), so the lists are read `END_REREAD_MS` after the last such frame, once for
-//   all of them and one list at a time; the rows show the end meanwhile (`core/pulls/view.ts`). Ends that keep arriving
-//   postpone the read to `END_REREAD_MAX_MS` after the first of them at most; the newest ones, whose pass that read may
-//   have missed, then get theirs `END_REREAD_MS` after the last frame.
+// - `rereadShown`: the read of all of them, `READS_AT_ONCE` at the same time and in the order they came onto the
+//   screen, so the last list of a view with one list per line (Home) follows after the longest reads and not after the
+//   sum of all. It begins at once; what asks while it runs gets one more read after it, however many ask, so the last
+//   read begins after the last change. A list that left the screen while the ones before it were read is not read, and
+//   none is after a sign-out: both are looked at again right before each read begins.
+// - `rereadQueries`: the same for the lists the hub orders and filters alone, right after a link, an unlink or a change
+//   of a link's person on the page itself; the other lists take that change over by themselves (`addLink`, `removeLink`).
 //
 // The client orders, filters and counts nothing of these lists (CONTRIBUTING "The frontend shows what the database holds").
 import { type Store, subscribe } from '../store/store';
@@ -29,6 +31,10 @@ export type LinkSort = (typeof LINK_SORTS)[number];
 
 /** The most entries one read of a list page asks for. */
 export const LINK_PAGE = 50;
+
+/** The most lists of a workgroup that are read again at the same time (`rereadShown`, `rereadQueries`): below the six
+ *  connections a browser keeps to one host, so a click beside them is not queued behind them. */
+export const READS_AT_ONCE = 4;
 
 export interface LinkQuery {
   /** The links of this task alone, every one of them, by the time of the link: of the filters and orders below the hub
@@ -87,73 +93,98 @@ export const taskPreview = (task: string): string => linkSearch({ task, limit: 1
 /** The key of the list of `wg` that asks with `search` (`linkSearch`). */
 export const queryKey = (wg: string, search: string): string => `${wg} query ${search}`;
 
-/** The lists on the screen of a store: the read of each by its workgroup. */
-const watched = new WeakMap<Store, Set<{ readonly wg: string; readonly read: () => Promise<void> }>>();
-
-/** Reads the list again with `rereadQueries` until the returned function is called. */
-export function watchQuery(store: Store, wg: string, read: () => Promise<void>): () => void {
-  const lists = watched.get(store) ?? new Set();
-  watched.set(store, lists);
-  const entry = { wg, read };
-  lists.add(entry);
-  return () => void lists.delete(entry);
+/** A list on the screen: how it is read again, and whether the page changes it by itself (`rereadQueries`). */
+interface Shown {
+  readonly read: () => Promise<void>;
+  readonly own: boolean;
 }
 
-/** Every list of `wg` on the screen again, one after the other (module comment). */
-export async function rereadQueries(store: Store, wg: string): Promise<void> {
-  for (const entry of [...(watched.get(store) ?? [])]) {
-    if (entry.wg === wg) await entry.read();
+/** The lists of one workgroup on the screen of a store. */
+interface Watched {
+  readonly lists: Set<Shown>;
+  /** Ends the listening to the live channel, null while no list is on the screen. */
+  stop: (() => void) | null;
+  /** Whether a read of them runs, and the store's generation in which something asked for one more, else null. */
+  running: boolean;
+  asked: number | null;
+}
+
+const watched = new WeakMap<Store, Map<string, Watched>>();
+
+function watchedOf(store: Store, wg: string): Watched {
+  const all = watched.get(store) ?? new Map<string, Watched>();
+  watched.set(store, all);
+  const mine = all.get(wg) ?? { lists: new Set(), stop: null, running: false, asked: null };
+  all.set(wg, mine);
+  return mine;
+}
+
+/** Reads the lists of `wg` again at every frame `pr_links` of it and every new connection (module comment). */
+const follow = (store: Store, wg: string): (() => void) =>
+  subscribe(
+    store,
+    ({ pulls, connection }) => [pulls.changes[wg] ?? 0, connection.round] as const,
+    ([change, round], [change0, round0]) => {
+      // a sign-out sets both back and asks for nothing
+      if (change > change0 || round > round0) void rereadShown(store, wg);
+    },
+    (a, b) => a[0] === b[0] && a[1] === b[1],
+  );
+
+/** Keeps the list as the hub holds it (module comment) until the returned function is called. `own`: the page itself
+ *  puts a link it makes or removes into this list, so `rereadQueries` leaves it out. */
+export function watchQuery(store: Store, wg: string, read: () => Promise<void>, own = false): () => void {
+  const mine = watchedOf(store, wg);
+  const entry = { read, own };
+  mine.lists.add(entry);
+  mine.stop ??= follow(store, wg);
+  return () => {
+    mine.lists.delete(entry);
+    if (mine.lists.size > 0) return;
+    mine.stop?.();
+    mine.stop = null;
+  };
+}
+
+/** Reads `entries` of `mine` again, in their order and `READS_AT_ONCE` at the same time (module comment). Right before
+ *  each read begins it is looked at again whether its list is still on the screen and the store is still the one of
+ *  `generation`: a list that left meanwhile is not read, and after a sign-out none is. */
+async function readEach(store: Store, mine: Watched, entries: readonly Shown[], generation: number): Promise<void> {
+  const waiting = [...entries];
+  const reader = async (): Promise<void> => {
+    for (let entry = waiting.shift(); entry !== undefined; entry = waiting.shift()) {
+      if (store.generation !== generation) return;
+      if (mine.lists.has(entry)) await entry.read();
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(READS_AT_ONCE, waiting.length) }, reader));
+}
+
+/** Every list of `wg` on the screen again (module comment), without one that left it meanwhile and none after a sign-out.
+ *  The reads never reject: each keeps its failure in its list. */
+export async function rereadShown(store: Store, wg: string): Promise<void> {
+  const mine = watched.get(store)?.get(wg);
+  if (mine === undefined) return;
+  mine.asked = store.generation;
+  if (mine.running) return;
+  mine.running = true;
+  try {
+    // what asked before a sign-out asks for nothing after it
+    while (mine.asked === store.generation) {
+      const generation = mine.asked;
+      mine.asked = null;
+      await readEach(store, mine, [...mine.lists], generation);
+    }
+  } finally {
+    mine.running = false;
   }
 }
 
-/** How long after the last live end the lists that hold its link are read again: past the hub's pass (module comment). */
-export const END_REREAD_MS = 12_000;
-
-/** How long after the first of them ends that keep arriving postpone that read at most. */
-export const END_REREAD_MAX_MS = 60_000;
-
-/** A read after live ends that waits for its time: `first` is when the first end it waits for arrived. */
-interface Waiting {
-  readonly first: number;
-  readonly timer: ReturnType<typeof setTimeout>;
-}
-
-/** The reads that wait, by what they read again. */
-const waiting = new WeakMap<Store, Map<string, Waiting>>();
-
-function rereadAfterEnd(store: Store, group: string): void {
-  const reads = waiting.get(store) ?? new Map<string, Waiting>();
-  waiting.set(store, reads);
-  const held = reads.get(group);
-  clearTimeout(held?.timer);
-  /** The read for the ends from `first` on, planned at `now`; the hub's pass for the last one is over at `settled`. */
-  const plan = (first: number, now: number, settled: number) => {
-    const at = Math.min(settled, first + END_REREAD_MAX_MS);
-    const run = () => {
-      reads.delete(group);
-      void store.queue('pulls after an end', () => rereadQueries(store, group));
-      if (at < settled) plan(at, at, settled);
-    };
-    reads.set(group, { first, timer: setTimeout(run, at - now) });
-  };
-  const now = Date.now();
-  plan(held?.first ?? now, now, now + END_REREAD_MS);
-}
-
-/** Reads the list `key` again with `rereadQueries` of `group` and after a live end of a link it holds (module comment)
- *  until the returned function is called. `group`: the workgroup for a list the hub orders and filters, whose lists are
- *  read together; the list's own key for one that only its own links concern. */
-export function watchList(store: Store, group: string, key: string, read: () => Promise<void>): () => void {
-  const forget = watchQuery(store, group, read);
-  const quiet = subscribe(
-    store,
-    (state) => state.pulls.lastEnd,
-    (end) => {
-      if (end !== undefined && store.getState().pulls.lists[key]?.ids.includes(end.id)) rereadAfterEnd(store, group);
-    },
-  );
-  return () => {
-    forget();
-    quiet();
-  };
+/** Every list of `wg` on the screen that the hub orders and filters again, as `rereadShown` reads them (module
+ *  comment). */
+export async function rereadQueries(store: Store, wg: string): Promise<void> {
+  const mine = watched.get(store)?.get(wg);
+  if (mine === undefined) return;
+  const entries = [...mine.lists].filter((entry) => !entry.own);
+  await readEach(store, mine, entries, store.generation);
 }

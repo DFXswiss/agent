@@ -4,12 +4,14 @@
 device's words kept, compared with them by `tests/platform/hub/automerge/rules/test_rules_parity.py`.
 
 A run is `{name, status, conclusion, suite}` (`suite` the check suite's ID or None), a status `{context, state}`, a
-workflow run `{path, status, conclusion, order, suite}` (`order` = `(created_at, id)`).
+workflow run `{path, status, conclusion, order, suite}` (`order` = `(created_at, id)`, the time as `time_of` reads it).
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+import re
+from collections.abc import Collection, Iterable, Mapping
+from datetime import datetime
 from typing import Any
 
 from agent_hub.dfx_app import display
@@ -61,6 +63,13 @@ CANCELLER_JOB = "nothing to run"
 Run = Mapping[str, Any]
 
 
+def github_id(value: object) -> int | None:
+    """GitHub's ID of a check run, check suite, workflow run or status, as `hub.core_check.github_id` keeps it: a whole
+    number above zero; None out of form. It is the one judgement of an ID (the hub's own, no copy), so no two entries
+    meet at a value that names none (`hubfacts._left_out`) and none that is too large stands as the newest."""
+    return value if type(value) is int and 0 < value < 2**63 else None
+
+
 def marked(run: Run) -> dict[str, Any]:
     """`DISPLAY` for a check run of GitHub's REST API that is a display, `OWN` for a verdict of the same App, `APART`
     for one that does not prove who posted it, which is never a verdict; nothing for every other check of the head."""
@@ -72,12 +81,13 @@ def marked(run: Run) -> dict[str, Any]:
 
 
 def undisplaced(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Of the runs of one name those no other one replaced: each whose ID is missing or out of form, then the newest by
-    GitHub's ID, if one has any. A run without an ID has no place in that order, so like one of `APART` it neither
-    replaces another one nor is replaced; every one is judged, and the worst result counts (the hub's own, no copy)."""
-    placed = [run for run in runs if type(run.get("id")) is int]
+    """Of the runs of one name those no other one replaced: each whose ID is missing or out of form (`github_id`), then
+    the newest by GitHub's ID, if one has any. A run without an ID has no place in that order, so like one of `APART` it
+    neither replaces another one nor is replaced; every one is judged, and the worst result counts (the hub's own, no
+    copy)."""
+    placed = [run for run in runs if github_id(run.get("id")) is not None]
     newest_placed = [max(placed, key=lambda run: int(run["id"]))] if placed else []
-    return [*(run for run in runs if type(run.get("id")) is not int), *newest_placed]
+    return [*(run for run in runs if github_id(run.get("id")) is None), *newest_placed]
 
 
 def with_own_run(name: str, runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -245,14 +255,32 @@ def newest(runs: list[dict[str, Any]]) -> dict[str, Any] | None:
     return found
 
 
+_TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+
+
+def time_of(value: object) -> str:
+    """The `created_at` of a workflow run for its `order`: GitHub's one form of a time, whose texts sort by time; empty
+    for none, one out of form or one no calendar and clock has (month 13, hour 25), which has no place in that order
+    (`latest`; the hub's own, no copy)."""
+    if not isinstance(value, str) or _TIME_RE.fullmatch(value) is None:
+        return ""
+    try:
+        datetime.strptime(value, "%Y-%m-%dT%H:%M:%S%z")
+    except ValueError:
+        return ""
+    return value
+
+
 def latest(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """`newest` and each other workflow run of the same second whose `id` did not read (None): nothing says which of
-    them is the newest, so none replaces another (`undisplaced`; the hub's own, no copy). Empty without a run."""
-    last = newest(runs)
+    """The workflow runs no other one replaced (`undisplaced`; the hub's own, no copy): the `newest` of those with a
+    time, each other one of the same second whose `id` did not read (None), and each one without a time (`time_of`).
+    Nothing says which of them is the newest, so every one is judged. Empty without a run."""
+    last = newest([run for run in runs if run["order"][0]])
+    undated = [run for run in runs if not run["order"][0]]
     if last is None:
-        return []
+        return undated
     unread = [run for run in runs if run is not last and "id" in run and run["id"] is None]
-    return [last, *(run for run in unread if run["order"][0] == last["order"][0])]
+    return [last, *(run for run in unread if run["order"][0] == last["order"][0]), *undated]
 
 
 def workflows_state(paths: tuple[str, ...], runs: list[dict[str, Any]]) -> str:
@@ -323,7 +351,8 @@ def rows_state(facts: Mapping[str, Any]) -> str:
 RUNNING = "checks_running"
 """The kept fact that a check of the head has no result yet (`running`); absent otherwise. A gate that holds the head
 until its checks are green turns `checks` into `failure` already while they run (`hubfacts._gate_holds`), so only this
-fact tells such a head from one that nothing will turn green (`agent_hub.coordinator.store.wait_of`)."""
+fact tells such a head from one that nothing will turn green (`agent_hub.coordinator.store.wait_of`,
+`agent_hub.automerge.store._told`)."""
 
 
 def checks_with_rows(state: str, rows: str) -> str:
@@ -358,6 +387,69 @@ def running(
         status_state(status) == "pending" for status in without_rows(statuses) if status["context"] not in verdicts
     )
     return {RUNNING: True} if open_workflows or open_runs or open_statuses else {}
+
+
+WORKFLOW_RED = "workflow_red"
+"""The kept fact whether a required workflow or a check run really ended without `success` (`workflow_red`), so `checks`
+stays `failure` whatever the running checks bring. `red_checks` counts neither a workflow without a failed check run nor
+a check run that ended `skipped` or `neutral`, so only this fact tells such a head from one whose checks only run
+(`agent_hub.automerge.store._told`). What did not read is no failure (`UNREAD`). Absent in the facts of a build before
+it: nobody knows."""
+UNREAD = "checks_unread"
+"""The kept fact, only ever `True`, of a build whose lists of checks or workflow runs did not read while no check,
+workflow or judgement of the hub that did read is a failure: `checks` stays `failure`, which holds the merge, and the
+task is told that nobody knows whether a check is red (`agent_hub.automerge.store.UNREAD`). `hubfacts._check_facts` sets
+it once every list is judged, and each failure found later takes it away (`add_failure`). It says nothing of other
+reads: a gate, a verdict of it, migrations or an ignored row that did not read never set it."""
+
+
+def add_failure(facts: dict[str, Any]) -> None:
+    """Write a real failure found after the lists of checks were judged into `facts`: `checks` and `red_checks`, and no
+    `UNREAD` any more. Every later source of a failure goes through here (the hub's own, no copy)."""
+    facts["checks"], facts["red_checks"] = "failure", True
+    facts.pop(UNREAD, None)
+
+
+REFUSED = "guard_refused"
+"""The kept fact, only ever `True` and only beside `UNREAD`, that the gate's verdict is red for a reason of its own
+(`rules.policy.refuses_itself`), which what did not read cannot change: the task is told `guard`, not `UNREAD`."""
+
+
+def add_proven(facts: dict[str, Any], proven: Collection[str]) -> None:
+    """Write what the rules of the gate proved (`proven`: `rules.policy.REFUSED`, `rules.gate.LIGHT_FAILED`) into the
+    `facts` of a head with `UNREAD`, for what its task is told alone: a light check that failed makes the head
+    `WORKFLOW_RED` and no longer `UNREAD`, a refusal of the gate's own is `REFUSED`. Without `UNREAD` every list read
+    and says the same itself (the hub's own, no copy)."""
+    if facts.get(UNREAD) is not True:
+        return
+    if "guard" in proven:
+        facts[REFUSED] = True
+    if "checks" in proven:
+        facts[WORKFLOW_RED] = True
+        del facts[UNREAD]
+
+
+def workflow_red(
+    workflows: tuple[str, ...],
+    names: tuple[str, ...],
+    workflow_runs: list[dict[str, Any]] | None,
+    runs: list[dict[str, Any]],
+    *,
+    verdicts: frozenset[str],
+    ignored: frozenset[int] | None,
+) -> dict[str, bool]:
+    """The fact `WORKFLOW_RED` (the hub's own, no copy). True when a required workflow (`workflows`) ended red, and when
+    a check run of `runs` ended without `success`: one `ran_state` counts, or one of a required check (`names`) as
+    `required_state` counts it, but none of `verdicts`, which the gate posts itself. Workflow runs that did not read
+    (`workflow_runs` None) are no failure. Without them nobody knows which check runs the lifecycle ignores (`ignored`
+    None), so only those of a required check count then."""
+    rest = [run for run in runs if run["name"] not in verdicts]
+    states = (
+        workflows_state(workflows, workflow_runs or []),
+        required_state(names, rest, []),
+        worst(run_state(run) for run in rest if ignored is not None and not documented_skip(run, ignored)),
+    )
+    return {WORKFLOW_RED: "failure" in states}
 
 
 LIFECYCLE_OPEN = "lifecycle_open"

@@ -1062,7 +1062,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Dass die Person die Vorauswahl sieht und abwählen kann, bleibt ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), Nachtrag „The default is a setting“).
 - **Nachtrag (Auftrag des Owners vom 2026-12-28):** Ob der Hub die Pull Requests einer Arbeitsgruppe führt, ist eine Einstellung dieser Arbeitsgruppe statt eines Schalters.
   Das ändert den Nachtrag vom 2026-12-24: Der Schalter `hub_leads_pulls` entfällt, und der Hub schaltet `coordinator` nur für Aufgaben einer Arbeitsgruppe ein, in der ein Admin der Organisation die Einstellung in den Einstellungen der Arbeitsgruppe eingeschaltet hat (`hub_leads`, ohne Einstellung aus).
-  Ist sie aus, schaltet der Hub dort keine Arbeitsweise mehr ein; die schon eingeschalteten bleiben an, bis eine Person sie ausschaltet ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), Nachtrag „Whether the hub leads is a setting of the workgroup“).
+  Ist sie aus, schaltet der Hub dort keine Arbeitsweise mehr ein, und die von ihm selbst eingeschalteten schaltet er wieder aus; eine, die eine Person gewählt hat, bleibt an ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), Nachträge „Whether the hub leads is a setting of the workgroup“ und „The way back“).
 
 <a id="e-33"></a>
 
@@ -1517,6 +1517,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ungleichbehandlung ist ein Fehler und wird behoben.
   Dass ein Eingriff über den Agenten kam, darf angezeigt werden;
   es mindert seine Wirkung nicht.
+- **Changed by [E-107](#e-107)** (2026-12-31): There is no exception any more.
+  The sentence that a written exception allows a difference is lifted, and with it every list of exceptions in this entry.
+  What still lies with the person today is a defect and stands with its group in [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4.
 - **Wortlaut:** „prüfe bitte mit einem eigenen agenten ob es im agent repo nicht unmissverständlich klar geregelt
   ist, dass ein ki agent gleichberechtigt mit einem menschen sein muss, ich bin der meinung das haben wir klar als
   anfgorderung definiert, wenn das nicht klar als regel drinsteht dann muss das ergänzt werden“
@@ -1760,6 +1763,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   wer ein Passwort oder eine Passphrase setzt, liest einen schlichten Hinweis, dass das Konto bei Verlust nicht
   wiederhergestellt werden kann – nichts weiter.
   Die Einladung bleibt Voraussetzung jeder Registrierung.
+- **Changed by [E-107](#e-107)** (2026-12-31): A step on sign-in, keys or agents that asks for a fresh proof of a sign-in method also takes the own signature of an agent with full access.
+  Until that is built, the built state is a defect of [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4, group A.
 - **Wortlaut:** die Anforderungen vollständig (2026-12-04), danach die Entscheide des Auftraggebers vom selben Tag
   (englisch, „[…]“ kürzt die Namen von Repositories anderer Produkte):
   > # DFX Agent – Anforderungen an Authentifizierung und Verschlüsselung
@@ -2100,6 +2105,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Bisher ist das **nur ein Konzept**
   ([ADR-640](adr/640-business-agent.md), Status „Proposed“); gebaut wird erst nach den Entscheiden des Owners dort
   (§10).
+- **Changed by [E-107](#e-107)** (2026-12-31): No step of the platform stays with the owner against their own agent with full access.
+  The limits of this entry are those of the business task, which is a session without full access and keeps them.
 - **Wortlaut:** „Ich brauche einen Agent, der 24/7 in Betrieb ist und der sich ausschließlich um die
   Business-Erfolge von agent.dfx.swiss kümmert.
   Also er ist dafür zuständig, dass wir mit agent.dfx.swiss effektiv
@@ -2522,6 +2529,15 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Geltungsbereich:** Solange der Schalter `start_device_capacity` (`src/agent_hub/features.json`) an ist, stehen das Diagramm „Netto frei im Verlauf“ der Geräte und die zwei Stunden-Diagramme auch auf der Startseite `/o/:org`, offen und je unter einer eigenen Überschrift („Abos: netto frei“, „Geräte: netto frei“).
     Sie kommen aus denselben Antworten des Hubs und aus denselben Komponenten wie auf der Monitoring-Seite; nichts wird ein zweites Mal berechnet.
   - **Umsetzung:** [ADR-1291](adr/1291-device-capacity-on-the-start-page.md); die Prüfung `web/tests/ui/one-place.test.tsx` nennt die beiden Module von `CapacityChart` mit diesem Entscheid als Grund.
+- **Exception of 2026-12-31 – the state of a runner device, of an operations source and of a firing alert on the operations page:**
+  - **Scope:** The operations page `/platform/operations` and its list page show one line of state per item of every kind, runner devices included; the state of a device therefore stands there and on the platform overview `/platform/fleet`.
+    The line shows the name, the state in words with its colour and the age of its value, for an offline device its last contact, and no other value of the device; it links to the page of the device, the one place of its other values.
+    Both states come from the same rule of the hub (`agent_hub.platform.fleet_state`).
+    The same holds for a registered operations source: one line with its worst stored state, which result that is and its age, from the same stored rows as the page `/platform/operations/sources`, to which it links and which alone shows every result with its values.
+    The same holds for a firing alert: one line with its rule, what it is about, since when it fires and the age of the evaluation, from the same stored rows as the page `/platform/alerts`, to which it links and which alone shows every rule.
+    One further line says that no alert fires, that this is not known, or how many of the rules the hub measures have no data and were not judged (`not_judged`), and notes how many further rules the hub does not measure itself.
+  - **Reason:** The page answers at a glance what works and what does not, as its order asks; without the devices, the sources and the alerts it would not.
+  - **Implementation:** [ADR-4753](adr/4753-an-operations-page-of-stored-items.md) decisions 8, 9 and 10; the check `web/tests/ui/one-place.test.tsx` names this exception at the page.
 - **Keine Ausnahme (2026-12-18) – Offene Pull Requests je Repository:**
   - **Wortlaut** (Entscheid des Auftraggebers zum Release #1560, Befund B2, wie der Auftrag ihn weitergab): „NO exceptions for open pull request overview“ · „Apply normal C2 C3 C14 E-61 rules to /o/:org/open-pulls“
   - **Geltungsbereich:** Die Ausnahme vom 2026-12-17 (#1516) ist aufgehoben.
@@ -2686,14 +2702,21 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-66"></a>
 
-### E-66 – Der Hub löscht nicht: vollständiges Löschverbot für erhaltene Daten
+### E-66 – The software deletes no received data of its own accord; people may delete
 
-- **Datum:** 2026-12-07
-- **Regel:** Allgemeine Regel: Der Hub löscht nicht.
-  Alle Daten, die der Hub bekommt und die irgendwie informativ
-  oder nützlich sind, haben ein vollständiges Löschverbot.
-  Die Regel gilt im Agent-Repository allgemein:
-  `CONTRIBUTING.md` und `REVIEW.md` machen ihren Bruch zum Review-Befund.
+- **Datum:** 2026-12-07, made precise on 2027-01-01
+- **Rule:**
+  1. **The software does not delete of its own accord.**
+     The ban binds the software we build and operate: the hub, the runner, jobs, scripts and agents.
+     None of them deletes, of its own accord, data the hub received that is informative or useful in any way.
+  2. **People may delete.**
+     Users may delete their own data, and administrators may delete within their rights.
+     The software carries out such a deletion when a person expressly triggers it, and that is no breach of this rule.
+  3. **The exceptions stay.**
+     The deletions by the software that the supplements below decided, and the recorded exceptions under [Offene Abweichungen](#d-offen), stay as they are.
+  4. **What a review reports.**
+     A breach is a deletion the software makes of its own accord, never one a person triggered.
+     The rule holds for the whole repository, and its text for reviews stands in `CONTRIBUTING.md` and `REVIEW.md`.
 - **Wortlaut:** „der hub darf nicht löschen“ – „der hub darf nicht löschen, das ist eine generelle regel! alle daten
   die der hub bekommt und irgendwie informativ nützlich sind haben ein vollständiges löschverbot!“
 - **Bezug:** Anlass war die Zeit des letzten Kontakts eines Geräts, die der Hub beim Trennen löschte (die Geräteliste
@@ -2841,10 +2864,21 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Warum:** Er enthält keinen Zugang, hat nie eine Session bedient und kann nichts anzeigen; neu entsteht keiner mehr, weil ein Datensatz erst mit seinem Login gespeichert wird.
   - **Bleibt:** seine Zeile ohne den versiegelten Inhalt in `hub.row_history` und die Audit-Zeile `credential.delete` mit dem Hub als Urheber; jeder Datensatz, dessen Login einmal abgeschlossen war, auch ein abgelaufener oder abgewiesener.
   - **Wo:** `agent_hub.subscriptions.unfinished`; erfasst unter [Offene Abweichungen](#d-offen).
+- **Supplement of 2027-01-01 – the ban binds the software, not people:**
+  - **What:** points 1 and 2 of the rule above say whom the ban binds and who may delete.
+    Where an older text of this repository says that the hub does not delete or deletes nothing, it means a deletion the software makes of its own accord.
+    Where an older text cites E-66 for a row that stays after a person removed something, it describes what is built, not a demand of this rule.
+  - **Expressly triggered** means that a person orders the deletion of this data, in the web client, with the agent tool or with a command of the operator.
+    An agent that carries out such an order acts for its person ([E-107](#e-107)); it never infers a deletion from another order.
+    A deletion that a schedule, a limit, an age or a state sets off is one of the software's own accord.
+  - **Unchanged:** every earlier decision under this entry, every cleanup job and every recorded exception.
+  - **Settled by it:** the deletion of a community message by its author or a moderator is triggered by a person, so erasing its content is no deviation ([ADR-069](adr/069-community-chat.md)).
+    The same holds for `agent-hub reports-reset`, which an operator runs by hand ([ADR-906](adr/906-work-management.md) §7).
+  - **Implementation:** open – the built hub keeps a copy of most of what a person deletes; the places stand under [Offene Abweichungen](#d-offen).
 
 <a id="e-67"></a>
 
-### E-67 – Der Hub speichert, was er braucht, nichts doppelt, keine Kopien von Code, und löscht nichts
+### E-67 – The hub stores what it needs, nothing twice and no copies of code, and deletes nothing of its own accord
 
 - **Datum:** 2026-12-08
 - **Regel:** Der Hub speichert alles, was er für seine Arbeit braucht, und nichts, was er dafür nicht braucht: nichts,
@@ -2854,9 +2888,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Protokolle behielten
   ihre eigene Grenze; seit 2026-12-12 speichert der Hub keine vollständige Ausgabe mehr (Schärfung vom 2026-12-14
   unten).
-  Der Hub löscht nichts: [E-66](#e-66) gilt, und von E-66 wird hier nichts entschieden.
-  Code, der
-  Daten löscht, wird nicht gebaut; Müll räumt der Betrieb von Hand auf.
+  The hub deletes nothing of its own accord: [E-66](#e-66) holds, and nothing of E-66 is decided here.
+  No code is built that deletes data of its own accord; the operator clears rubbish by hand.
+  Code that carries out a deletion a person expressly triggers is allowed (E-66, supplement of 2027-01-01).
 - **Wortlaut:** „Alles, was der Hub macht, muss grundsätzlich gespeichert werden … Aber nichts soll doppelt
   gespeichert werden.
   Wenn etwas auf GitHub ist, muss es nicht bei uns in der Datenbank sein.
@@ -2932,6 +2966,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     Ich empfehle Ja, nur für diese beiden Listen (#2784).“
   - **Wortlaut** des Entscheids vom 2026-12-26, auf drei offene Empfehlungen zusammen, darunter diese: „mach alles vollständig!“
   - **Umsetzung:** [ADR-2784](adr/2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md).
+- **See also (2026-12-31):** the Git mirror in the local network is a service outside the hub, its database and its backups; the hub signs its tickets and signals changes, and still stores no code ([ADR-4717](adr/4717-a-git-mirror-in-the-local-network-serves-reads.md)).
 
 <a id="e-68"></a>
 
@@ -3043,6 +3078,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ([ADR-908](adr/908-telegram-pictures-and-files-as-attachments.md); der Auftraggeber entschied D-835-2 am 2026-12-10:
   „ich will bilder und dateien senden können"); angehängte Bilder kann der Orchestrator seit
   [ADR-912](adr/912-orchestrator-reads-code-and-web-pages.md) mit `Read` in seinem Workspace selbst ansehen.
+- **Carried out by [E-107](#e-107)** (2026-12-31): it extends the supplement below to every step of the platform.
 - **Nachtrag 2026-12-10 (Auftraggeber, Regel zum eigenen Agenten):** „everything a user can do on the platform, the
   user's own agent must be able to do as well; a step only a person can do is a bug.“
   Der eigene Agent des Nutzers
@@ -3535,7 +3571,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   entsteht in keinem Fall.
   Bis dahin gelten beide Aussagen unverändert.
   Gilt unter [E-58](#e-58) (der Hub rechnet),
-  [E-61](#e-61) (jede Ansicht an einem Ort), [E-66](#e-66) (der Hub löscht nicht), [E-67](#e-67) (nichts doppelt)
+  [E-61](#e-61) (jede Ansicht an einem Ort), [E-66](#e-66) (the software deletes nothing of its own accord), [E-67](#e-67) (nichts doppelt)
   und [E-70](#e-70) (ruhige Seiten): auch ein Board, ein Backlog und eine Zeitachse sind ruhige Seiten.
 - **Umsetzung:** offen – [ADR-906](adr/906-work-management.md) legt die Entscheide und die Grenzen der Pakete
   WM-01 … WM-26 fest ([work-management-work-packages.md](work-management-work-packages.md)); jedes Paket schreibt
@@ -4202,19 +4238,26 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-87"></a>
 
-### E-87 – Jeder API-Aufruf des Hubs antwortet innerhalb von 100 ms
+### E-87 – Jeder Endpunkt des Hubs hat seine eigene maximale Antwortzeit
 
-- **Datum:** 2026-12-14
-- **Regel:** Kein API-Aufruf des Hubs darf länger als 100 Millisekunden brauchen, für jede einzelne Anfrage jeder Route.
+- **Datum:** 2026-12-14, geändert am 2026-12-30
+- **Regel:** Jeder Endpunkt des Hubs hat seine eigene maximale Antwortzeit; sie steht je Endpunkt in der Liste der Antwortzeiten, und die Voreinstellung ist 500 Millisekunden.
+  Ein Endpunkt bekommt nur mit einer Begründung in derselben Zeile mehr Zeit; dass er heute langsam ist, ist keine.
+  Jede einzelne Anfrage bleibt innerhalb des Maximums ihres Endpunkts; kein Durchschnitt und kein Perzentil entschuldigt eine Überschreitung, und kein Timeout und keine Fehlerantwort verdeckt sie.
+  Eine Datenbankanweisung darf 500 Millisekunden dauern, und hinter einem Endpunkt mit höherem Maximum so lange wie dieser.
   Gemessen wird am Hub von dem Moment, in dem sein Server die Anfrage (Anfragezeile und Kopfzeilen) an die Anwendung übergibt, bis zur Übergabe des letzten Bytes der Antwort an den Transport, oder, wenn der Client vorher geht, bis zum Ende der Arbeit des Hubs an der Anfrage; der Empfang des Körpers und jedes Warten im Hub zählen mit.
-  Das gilt für jede Route (Browser-API, Geräte-API, die Aufrufe des Agent-Werkzeugs, die Synchronisierung, die Live-Kanäle) und für jede Datenbankanweisung dahinter: eine Anweisung, die allein länger braucht, bricht die Regel.
-  Was länger braucht, wird umgebaut, sodass der Aufruf trotzdem innerhalb der Grenze antwortet; die Grenze wird nie angehoben, und eine Ausnahme entscheidet nur der Auftraggeber.
-  Ein Aufruf über der Grenze ist ein Bug und wird in einem eigenen Pull Request mit Zahlen vorher und nachher behoben.
+  Das gilt für jede Route (Browser-API, Geräte-API, die Aufrufe des Agent-Werkzeugs, die Synchronisierung, die Live-Kanäle).
+  Jede Seite hat ebenso ihr eigenes Maximum in der Liste der Seitenzeiten, mit derselben Voreinstellung; eine Anfrage, auf die eine Seite wartet, hält das Maximum ihres Endpunkts.
+  Was länger braucht, wird umgebaut; ein Maximum wird nie ohne schriftliche Begründung angehoben.
+  Ein Aufruf über seinem Maximum ist ein Bug mit Priorität 1 und wird in einem eigenen Pull Request mit Zahlen vorher und nachher behoben.
 - **Wortlaut:** „es ist ganz simple, ein api call bei agent hub darf nie länger brauchen als 100ms, alle api calls oder datenbank sachen die einen längere verarbeitungszeit benötigen müssen umgebaut werden, alles was länger als 100ms zum antworten braucht ist verboten und muss repariert werden, bitte sicherstellen dass das als regel im projekt verankert wird und das es korrekt umgesetzt wird“
+- **Nachtrag (Auftrag des Owners vom 2026-12-30):** Statt der einen Grenze von 100 ms gilt je Endpunkt ein eigenes Maximum, 500 ms als Voreinstellung und mehr nur mit Begründung ([ADR-4525](adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).
+  Die eigene Grenze von 100 ms je Datenbankanweisung und die von 50 ms für die Anfragen einer Seite entfallen.
+  Ältere Texte und Messungen, die 100 ms oder 50 ms als Grenze nennen, stammen aus der Zeit davor.
 - **Bezug:** Anlass: Am 2026-12-14 lief eine Abfrage auf `hub.audit` (etwa 11,8 Millionen Zeilen) in 8 Anfragen gleichzeitig 5 bis 16 s, belegte den ganzen Verbindungspool von 10 Verbindungen, und etwa eine Minute lang endeten Anfragen nach 30 s im Pool-Timeout.
-  Ergänzt die Regel „Jede Seite innert 100 ms“ (`CONTRIBUTING.md`, [06-web.md Abschnitt 12.2a](spec/06-web.md#122a-page-budget-100-ms)), die unverändert bleibt und dort, wo sie gilt, strenger ist (50 ms am Hub für die Anfragen einer gehaltenen Seite); diese Regel gilt für jeden Aufruf des Hubs, auch für die, auf die keine Seite wartet.
+  Ergänzt die Regel „Every page within its maximum“ (`CONTRIBUTING.md`, [06-web.md Abschnitt 12.2a](spec/06-web.md#122a-page-budget)); diese Regel gilt für jeden Aufruf des Hubs, auch für die, auf die keine Seite wartet.
   Daten weglassen, um schneller zu sein, ist kein Umbau ([E-66](#e-66)); ein Fehler wird als Fehlerklasse ausgeschlossen ([E-19](#e-19)).
-- **Umsetzung:** offen – [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) (Regel, Messgrösse, erlaubte Umbauten, Anforderungen an die Durchsetzung); die Aufrufe, die ihrer Art nach nicht in 100 ms antworten, und die Stellen des Stands `fc514f6` (ADR-1191 Abschnitt 6), die widersprechen, stehen unter [Offene Abweichungen](#d-offen).
+- **Umsetzung:** offen – [ADR-4525](adr/4525-every-endpoint-has-its-own-maximum-response-time.md) (Maximum je Endpunkt) und [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) (Messgrösse, erlaubte Umbauten, Anforderungen an die Durchsetzung); die Stellen, die widersprechen, stehen unter [Offene Abweichungen](#d-offen).
 
 <a id="e-88"></a>
 
@@ -4330,6 +4373,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      The person's own steps stay the person's: passkeys, the account's security, personal approvals, merges into production branches and releases.
      This replaces, for the hosted orchestrator, the limit to capturing tasks, managing sessions and looking things up.
      Supplement of 2026-12-27: of the releases only the merge into a production branch stays the person's own step; either orchestrator may have the hub merge the release pull request `develop` -> `staging` under a release grant of the person ([E-60](#e-60), supplement of the same day).
+- **Changed by [E-107](#e-107)** (2026-12-31): Both kinds of agent are also equal to their person.
+  The written exceptions of E-49 and E-55 that the reference below names no longer exist for either.
+  Point 2 and the last sentence of the rule no longer ask an agent with full access for the person's confirmation: the agent's own signature takes that place, for both kinds alike, and no control is dropped for anybody else.
+  Point 4 no longer keeps passkeys, the account's security, approvals and releases for the person; that a person merges into a production branch stays as a working rule.
+  Until each step is opened the built state stays, as a defect of [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4.
 - **Wortlaut:** „Owner decision: full parity on agent.dfx.swiss between a user's locally connected agents (including Codex) and their hosted platform orchestrator.“
   Dazu der normative Text oben und die Grenzen „Scope platform actions only, not unrelated local computer functions“ und „Mark conflicting historical restrictions (including ADR-1528, merge rules if applicable) as implementation gaps against the target, not permanent exceptions or authorization to bypass controls.“
   (Auftrag vom 2026-12-19, über den Agenten erteilt.)
@@ -4364,7 +4412,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Eine VM, die am Arbeitsverzeichnis einer Session arbeitet, sieht es auf einem anderen Gerät genau wie auf demselben, auch mit nicht committeten Änderungen; nichts läuft doppelt, nichts geht verloren, und keine Platzierung verlangt eine Handlung der Person (keinen Push, keinen Commit).
   Es bleibt: Der Hub speichert keine Kopie von Code, auch nicht verschlüsselt ([E-67](#e-67)); Zugangsdaten bleiben, wo ihre Regeln sie halten, und stehen in keinem Log – getrennt nach zwei Regimen:
   die Zugangsdaten der allgemeinen Plattform-Operationen nach den bestehenden Freigaben der Plattform je Task und Job, und die eigenen Zugangsdaten von DFX allein nach dem Verfahren je Gerät (age-Dateien für den YubiKey des Geräts hinter seinem Secrets-Socket); DFX braucht keinen Tresor;
-  das Frontend liest nur die Agent-API; jede Anfrage an den Hub und jede Datenbankanweisung bleibt einzeln innerhalb von 100 ms ([E-87](#e-87)), strengere Grenzen bleiben.
+  das Frontend liest nur die Agent-API; jede Anfrage an den Hub und jede Datenbankanweisung bleibt einzeln innerhalb ihres Maximums ([E-87](#e-87)).
   Keine Lösung sind: die Session oder die Aufgabe umziehen, um einer ihrer VMs Platz zu machen; ein kleineres Disk-Image; die Bindung an das Gerät der Session als Eigenschaft.
   Die Regel wählt keine Technik.
 - **Wortlaut:** „eine vm hat immer in sich selbst geschlossen zu sein, es darf keinen unterschied machen ob zwei vm auf demselben gerät laufen oder auf zwei getrennten geräten, es darf keine elemente geben die dabei einen unterschied machen würde“.
@@ -4421,7 +4469,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Eine ältere Aussage, die einen anderen Lesepfad erlaubt oder verlangt, ist durch diese Regel abgelöst, soweit sie ihr widerspricht (Bezug).
      Keine Ausnahme wird durch einen Text erfunden; sie entscheidet nur der Auftraggeber.
   10. **Es bleibt.**
-      Jeder Aufruf der Agent-API und jede Datenbankanweisung dahinter bleibt einzeln innerhalb von 100 ms ([E-87](#e-87), ADR-1191); strengere Grenzen bleiben.
+      Jeder Aufruf der Agent-API und jede Datenbankanweisung dahinter bleibt einzeln innerhalb ihres Maximums ([E-87](#e-87), ADR-4525).
       Die Synchronisierung läuft ausserhalb des Anfragepfads, und ein Verzug zeigt sich als Synchronisierungsgrund (Punkt 4), nie als Wartezeit eines Aufrufs und nie als angehobene Grenze.
       Zugangsdaten bleiben nach den Regimen von [E-92](#e-92): eigene Zugangsdaten von DFX allein nach dem Verfahren je Gerät (age-Dateien für den YubiKey des Geräts), kein Tresor, kein Geheimnis in einem Text, einem Log oder einem Beispiel.
   11. **Das eigene Update eines Runner-Geräts (Auftraggeber, 2026-12-26).**
@@ -4439,7 +4487,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   und die Aussage in [pull-request-lifecycle.md](../pull-request-lifecycle.md), die Plattform habe einen Merge vollendet, sobald GitHub ihn als gemergt melde, soweit sie eine Lesung bei GitHub verlangt.
   Der erwartete Kopf (`sha`) im Merge-Befehl bleibt: er ist Teil des Schreibbefehls und keine Lesung.
   Bestätigt [E-62](#e-62), [E-76](#e-76) und [E-78](#e-78): Ein Gerät liest GitHub für die Plattform nie, ausser für sein eigenes Update (Punkt 11).
-  Hub-Aufrufe, die innerhalb der Anfrage bei GitHub nachlesen, sind zugleich Lücken von [E-87](#e-87) ([ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) Abschnitt 5), keine Ausnahmen.
+  Hub-Aufrufe, die innerhalb der Anfrage bei GitHub nachlesen, sind zugleich Lücken von [E-87](#e-87) ([ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) Abschnitt 4), keine Ausnahmen.
 - **Umsetzung:** teilweise – [ADR-1869](adr/1869-e93-agent-db-authority-implementation.md) Teil 1 (Pull Request #1869) baut je offenem Pull Request der koordinierten Core-Repositories eine gespeicherte Entscheidung mit geprüftem Commit, Regelversion und allen Blockierungsgründen (`hub.core_pull_decision`).
   Der Job `evaluation.decide` bewertet sie periodisch allein aus der Agent-Datenbank neu (Punkte 5 und 6), nur hinter dem Schalter `e93_agent_db_authority`; seine Umgebungen stehen in `src/agent_hub/features.json`.
   Die Entscheidung umfasst die Regeln des Pull Requests und die hubweiten Sperren des Merge-Executors, noch nicht die Bedingungen eines einzelnen Merge-Auftrags; noch liest kein Verbraucher sie.
@@ -4468,7 +4516,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   4. **Es bleibt.**
      Angenommen wird nur eine Meldung, deren Signatur zu einem aktiven Hook gehört.
      Keine gespeicherte Meldung wird gelöscht ([E-66](#e-66)).
-     Jeder Aufruf der Agent-API und jede Datenbankanweisung dahinter bleibt einzeln innerhalb von 100 ms ([E-87](#e-87)).
+     Jeder Aufruf der Agent-API und jede Datenbankanweisung dahinter bleibt einzeln innerhalb ihres Maximums ([E-87](#e-87)).
   5. **Anforderung und Stand sind getrennt.**
      Die Punkte 1 bis 4 sind die Anforderung.
      Was der gebaute Stand noch anders macht, ist eine Umsetzungslücke und steht unter [Offene Abweichungen](#d-offen), nie als Ausnahme.
@@ -4557,6 +4605,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Offen für den Auftraggeber (ADR-2020 Abschnitt 9): was vom Grundbetrieb des Betreibers nach [A25](#a-25) Punkt 4 auf macOS bleibt (O-2020-1), die Netzgrenze der VMs ohne Slot-Konten ([E-10](#e-10), O-2020-2), die Wiederherstellung ohne Anmeldung (O-2020-3) und die Geräte einer Organisation (O-2020-4).
 - **Umsetzung:** offen – [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (Regel, Starter, harte Grenzen, Entscheide D-2020-1 bis D-2020-17, offene Punkte); Bestandsaufnahme und Arbeitspakete ML-01 bis ML-22 in [runner-host-inventory.md](runner-host-inventory.md); ML-01 ist der Pull Request #2019.
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen) (Zeile „E-78, E-96 Software auf dem macOS der Runner-Geräte“); `AGENTS.md` ergänzt eine Person.
+  What an operation reads from the Git mirror of the local network leaves the device with the operation, as what it reads from GitHub does ([ADR-4717](adr/4717-a-git-mirror-in-the-local-network-serves-reads.md)).
 
 <a id="e-97"></a>
 
@@ -4700,7 +4749,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   stelle sicher dass diese regel im agent repo zentral unmissverständlich klar dokumentiert ist“
 - **Bezug:** Sharpens [E-58](#e-58): the hub no longer computes a shown value while it answers, it computes it beforehand and stores it.
   Extends [E-93](#e-93) from GitHub data to every piece of data a page shows.
-  Keeps [E-87](#e-87) (every call within 100 ms), [E-50](#e-50) (everything is stored centrally) and [E-70](#e-70) (search, filters and a sort on the pages of full lists).
+  Keeps [E-87](#e-87) (every call within its maximum), [E-50](#e-50) (everything is stored centrally) and [E-70](#e-70) (search, filters and a sort on the pages of full lists).
   Changes, as far as they contradict it, [E-84](#e-84) point 8 (the hub computes the result of the public price calculator from the visitor's input) and [E-39](#e-39) (the live picture of the remote control on agent.dfx.swiss); both functions stay ordered, and how they are built today is an open deviation.
   Keeps [E-46](#e-46) (no recording of screen content): how a live picture, also the one of [Idee 28](#k-idee-28), meets both rules is not solved yet and stands in the same row of the open deviations.
   Keeps [E-67](#e-67) (no second copy): a stored result that is derived from other data is none.
@@ -4721,6 +4770,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Where the owner, as an administrator, can bypass or skip a check on GitHub, the owner can do the same on the Agent platform.
   3. **Never stricter.**
      The Agent platform is never stricter than GitHub for carrying out merges and comparable actions.
+- **Changed by [E-107](#e-107)** (2026-12-31): The person's agent with full access gives such an act itself, with its own signature.
+  That the person confirms it with the passkey is the built state and a defect of [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4, entry C1.
 - **Wortlaut:** Anweisung des Auftraggebers vom 2026-12-28: „nimm das als regel auf! alles was ich auf github.com direkt tun kann, muss auch über agnet.dfx.swiss technisch möglich sein.
   wenn ich als admin eine prüfung umgehebn bzw überspringen kann, dann muss ich das auch auf der agent plattform tun können.
   die agent plattform darf niemals strenger sein als die github plattofrm für das ausführen von merges und so.“
@@ -4812,7 +4863,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Changes [A17](#a-17) (the own list of protected branches belongs to the repository) and [A22](#a-22) (repository suggestions of a captured task stay within the reach).
   Narrows [E-60](#e-60) and [E-88](#e-88) in one point: the hub merges and coordinates for a workgroup only in repositories assigned to it.
   Keeps [E-64](#e-64) and [E-72](#e-72): they say which identity acts, and this rule says where.
-  Keeps [E-76](#e-76) (the hub decides), [E-87](#e-87) (100 ms: the decision reads only the hub's own database), [E-93](#e-93) and [E-101](#e-101) (pages read what the hub stored) and [E-94](#e-94) (every webhook delivery is stored).
+  Keeps [E-76](#e-76) (the hub decides), [E-87](#e-87) (the maximum response time: the decision reads only the hub's own database), [E-93](#e-93) and [E-101](#e-101) (pages read what the hub stored) and [E-94](#e-94) (every webhook delivery is stored).
   Keeps [E-102](#e-102): an admin reaches every repository and can make every assignment at once, so nothing GitHub allows the owner is refused for good.
   Within a person's reach nothing is added to what GitHub asks of their own act.
 - **Umsetzung:** offen – [ADR-3765](adr/3765-the-platform-decides-who-reaches-a-repository.md) and the packages RA-01 to RA-12 of [repository-access/specification.md](repository-access/specification.md).
@@ -4829,7 +4880,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Where that program has no access, Review 1 does not run, and no other program takes its place.
   3. Review 2 is not changed by this rule: its model stays the one the platform names ([ADR-1882](adr/1882-review-2-prefers-the-accepted-second-program-model.md)).
 - **Wortlaut:** Anweisung des Auftraggebers vom 2026-12-30: „wenn der implementator codex ist dann muss es auch review 1 sein, implementator und review 1 machen wir immer mit demselben programm“.
-- **Bezug:** Keeps [E-76](#e-76) (the hub decides the program), [E-80](#e-80) (a review comment names the model that really ran) and [E-87](#e-87) (100 ms).
+- **Bezug:** Keeps [E-76](#e-76) (the hub decides the program), [E-80](#e-80) (a review comment names the model that really ran) and [E-87](#e-87) (the maximum response time).
 - **Umsetzung:** built – [ADR-4487](adr/4487-review-1-runs-the-implementers-agent-program.md), pull requests #4487 and #4517.
 
 <a id="e-105"></a>
@@ -4889,9 +4940,52 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Keeps [E-105](#e-105): its time limit and its push hold for a change of this state like for every other event.
   Changes [ADR-076](adr/076-situation-view-and-attention-categories.md) and [ADR-4581](adr/4581-a-task-works-while-anything-of-it-works.md) as far as they count a wait as work.
   Keeps the aim of ADR-4581: nobody may believe a task has ended that the platform is going to resume; what such a task shows from now on is its wait.
-- **Umsetzung:** offen – the rule texts are `CONTRIBUTING.md` and `REVIEW.md` ("Hard rule: a wait is never presented as work").
-  Where the built state differs stands under [Offene Abweichungen](#d-offen).
-  A later pull request brings the code; its ADR gives every state of a session and of an operation one meaning: work, a wait with its cause, rest after an ended turn, an end, or unknown.
+- **Umsetzung:** gebaut bis auf einen Test, dessen Runner eine ältere Version hat, und eine GitHub-Operation, die ihr Gerät zurückhält ([Offene Abweichungen](#d-offen)) – [ADR-4759](adr/4759-a-wait-has-a-state-of-its-own.md) gives every state of a session and of an operation one meaning: work, a wait with its cause, rest after an ended turn, an end, or unknown.
+  The hub stores it with the task and with each of its sessions, and every surface reads it there.
+  The rule texts are `CONTRIBUTING.md` and `REVIEW.md` ("Hard rule: a wait is never presented as work").
+
+<a id="e-107"></a>
+
+### E-107 – An agent with full access is never restricted compared with its person
+
+- **Datum:** 2026-12-31
+- **Rule:**
+  1. **Never less than the person.**
+     When a person gave an agent full access, the platform never refuses, limits, delays or silently ignores an action of that agent that the person may do with the same rights.
+  2. **Being an agent is no reason.**
+     That an agent asks is never by itself a reason for a refusal or for another result.
+  3. **The same effect.**
+     The same action has the same effect, follow-up effects included: what the hub accepts, keeps and applies later counts from the agent wherever it counts from the person.
+  4. **No step back to the person.**
+     A person is never sent to the web page, to a click or to another manual step for something they asked their agent to do.
+  5. **No false success.**
+     A command never reports success when a part of its effect was refused.
+  6. **Limits.**
+     An agent has exactly its person's rights, never more, and never the rights of another person.
+     Full access have the locally connected agent and the hosted orchestrator of the same person ([E-91](#e-91)); a session or a subagent without it keeps its own limits ([E-72](#e-72)), and a revoked or replaced agent has no access.
+     The audit names the agent and the person.
+     The person is informed of security-relevant acts and can revoke the agent at any time; informing never delays or blocks the act.
+  7. **No exceptions.**
+     An agent with full access can do everything on the platform that its person can do.
+     A step that only the person can do is a defect and a merge blocker, whatever an older text says.
+  8. **The agent's own signature.**
+     Where a step is a WebAuthn gesture, the hub and any device that verifies the approval accept the agent's own signature, made with its key under full access.
+     A person's passkey or hardware key is never copied or exported, a gesture is never imitated, and an agent's act is never recorded as the person's own gesture.
+  9. **Able is not told.**
+     The agent acts on its person's order; working rules on when it should act, for example who merges into `main`, stay as they are.
+     What a third party or hardware outside the platform demands is not in the platform's power and is named with the closest possible way.
+  10. **Measured by the effect.**
+     Parity is proven by the same outcome of the same action, never by the existence of a command.
+- **Bezug:** Changes [E-49](#e-49): a written exception no longer allows a difference.
+  Changes [E-91](#e-91) and [E-55](#e-55) where they keep a step for the person, and keeps the equality of the two kinds of agent.
+  Changes [E-102](#e-102): the person's agent with full access gives an act on GitHub as well.
+  Carries out for every step what the supplement of 2026-12-10 to [E-69](#e-69) already says of a user's own agent.
+  Leaves the limits of the business task of [E-57](#e-57), a session without full access, as they are.
+  Sharpens [E-04](#e-04) and [E-27](#e-27), and leaves the working rule of [E-60](#e-60) on who merges into a production branch as it is.
+  Leaves [E-39](#e-39) as it is where a provider asks for a human.
+- **Umsetzung:** offen – [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md).
+  A later pull request, #4876, brings the rule texts of `CONTRIBUTING.md` and `REVIEW.md`, because rules documents change only in a pull request of their own ([E-108](#e-108)); the rule holds from this entry on.
+  The [inventory](agent-parity-inventory/README.md) names what the built state still does differently, see [Offene Abweichungen](#d-offen).
 
 <a id="e-108"></a>
 
@@ -4909,6 +5003,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      A pull request never changes rules documents together with files that are no rules documents.
   4. **One release per pull request.**
      Every pull request that changes a rules document needs the explicit release of an admin of the repository for exactly that pull request.
+     Since 2027-01-02 that is an active admin, on the platform, of the organization the repository belongs to, or a person whose GitHub account is an admin of the repository ([ADR-4767](adr/4767-rules-documents-change-alone-and-with-an-admins-release.md), addendum).
      The admin may give it through an AI agent, which passes it to the hub, and the hub accepts it and merges.
   5. **No general release.**
      No setting, grant or release of a task, a repository, a base or a period covers such a pull request.
@@ -4940,7 +5035,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Der Hub schreibt keinen Status auf GitHub: Schreibrecht auf die Repositories haben nur Admins, alle Mitarbeiter arbeiten und mergen über die Plattform.
   Offene To-dos halten keinen Release auf: Ein Release ist der Entscheid eines Admins in eigener Verantwortung, und die Regeln der Plattform binden ihn dabei nicht.
   Die Einträge zu einem Pull Request sehen nur Mitglieder, auch bei öffentlichen Repositories.
-  Jeder Aufruf der Agent-API bleibt dabei innerhalb von 100 ms.
+  Jeder Aufruf der Agent-API bleibt dabei innerhalb seines Maximums.
   Die Plattform schaltet hart um: Es gibt keine Zeit, in der Einträge und Kommentare nebeneinander laufen und verglichen werden.
   Vor der Umschaltung gelten die Kommentare wie heute; ab ihr gelten nur die Einträge, in allen koordinierten Repositories zugleich.
   Ab dann schreibt die Plattform auf einem koordinierten Pull Request keinen Kommentar mehr für einen Review, einen Bericht, einen visuellen Review, einen Abschluss oder einen Hinweis.
@@ -4960,7 +5055,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ändert für die Einträge die Regel, dass Repository und Nummer eines Pull Requests ausserhalb der Kern-Repositories auf dem Gerät bleiben und die Registrierung ihn nur als versiegeltes Link-Tag nennt ([ADR-1145](adr/1145-one-review-comment-per-head.md)), als letzter Schritt des Konzepts.
   Der Hub hält sie, den Head und den Task im Klartext für jeden Pull Request, den ein Task über die Plattform anlegt oder pusht, aus den Registrierungen dieser Operationen.
   Ändert für die Aufrufe dieses Konzepts Abschnitt 6 von [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) und [E-87](#e-87): Statt Zahlen bei einem Volumen wie dem der Produktion zeigen die normalen Zeittests des Repositories die 100 ms, einmal vor der Umschaltung; die Grenze selbst bleibt.
-  Nach [ADR-3753](adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md) tritt die getrennte Messung der Antwortzeiten an die Stelle dieser Zeittests, und die Grenze selbst bleibt.
+  Nach [ADR-3753](adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md) tritt die getrennte Messung der Antwortzeiten an die Stelle dieser Zeittests.
+  Die Grenze ist seit dem 2026-12-30 das Maximum des Endpunkts ([ADR-4525](adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).
   Hält [E-66](#e-66) und [E-67](#e-67).
   **Geändert durch [E-103](#e-103)** (2026-12-28): Die Einträge zu einem Pull Request sehen nur noch Mitglieder einer Workgroup, der das Repository zugewiesen ist, und Admins der Organisation.
 - **Ergänzt am 2026-12-26:** Ein Review bleibt gültig, wenn ein neuer Head nur den Ziel-Branch aufnimmt und die eigene Änderung des Pull Requests dieselbe bleibt; der Hub beweist das mit einem Vergleich, und nur die Checks müssen am neuen Head grün sein.
@@ -5292,32 +5388,14 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     [spec/03-api.md](spec/03-api.md), [spec/05-runner.md](spec/05-runner.md), [spec/13-work-vm.md](spec/13-work-vm.md) and [spec/16-ci-runners.md](spec/16-ci-runners.md) mark theirs with one sentence near the top and at individual places, `README.md` the poll of `agent knock`.
     `AGENTS.md` does not name the rule yet
   - Schließt: one pull request per area that gives its events a live frame and leaves the interval as a safety net only; a person adds the rule to `AGENTS.md`
-- Regel / Stelle: [E-106](#e-106) Waits shown as work
-  - Gebauter Stand heute (`develop` 29377111): The hub stores `working` for more than work (`agent_hub.sessions.derive.works_sql`, [ADR-4581](adr/4581-a-task-works-while-anything-of-it-works.md) section 1).
-    It is enough that a subagent has not arrived yet, from `requested` to `prompt_delivering` or in `resuming`, or that a live session has an operation in `accepted` or `executing`, unless that session or the main session is interrupted or the session's device is offline or retired.
-    Neither state of an operation proves that a machine is busy: a `test.run` is `executing` already in the queue for its VM, and a `subagent.request` stays open as long as its subagent stands in `requested`.
-    The attention record repeats this: `agent_hub.attention.derive._working` answers `working/operation` for every such operation and `working/subagents` for a subagent that only starts or resumes, from what `src/agent_hub/attention/store.py` reads.
-    The category `working` also holds the reasons `queued`, `starting`, `github_wait` and `model_retry`, which are waits (`agent_hub.attention.derive.CATEGORIES`).
-    The overview `working`, shown as "Running", counts all of them (`OVERVIEW`).
-    The state word is "starting" for `queued` and `starting` and "paused" for `model_retry`, but `working` for a waiting operation, a starting subagent and `github_wait` (`AGENT_STATES`).
-    The stored state of a task whose turn the platform will continue after a refusal of the model provider is `idle`, although it waits.
-    The counter of active helpers takes every subagent that has not ended, a resting one included (`subagents_active` in `src/agent_hub/attention/store.py`).
-    A session that was `working` when its device went offline keeps its task `working` until the device counts as failed, by default after 300 seconds (`agent_hub.failover.sweep`).
-    `diagnose` answers `task_running` ("The task runs; nothing to do."), and `healthy` true when it finds nothing else, for a task that is `working` only because a subagent waits in `requested`, and also for one that is `starting` or `idle` (`agent_platform.diagnose._running`).
-    It names a stuck start only of the newest session, only in `agent_starting` or `prompt_delivering`, and only after ten minutes.
-    The following sections of the specification describe this built state and are corrected together with the code.
-    [spec/02-data-model.md](spec/02-data-model.md) section 2.4 gives a session's GitHub quota wait `working/github_wait` and a pending continuation `working/model_retry`.
-    Its section 2.4.1 lets a task work for a subagent that starts or resumes and for every `accepted` or `executing` operation, a wait for checks included, and keeps a task `idle` that the runner will still continue.
-    [spec/03-api.md](spec/03-api.md) names `working/github_wait` in section 4.6.0, `working/queued` for a session without a device in section 4.6.2, and `working/github_wait` and `working/model_retry` as effects of the outbox item `session_wait` in section 6.1.
-    [spec/05-runner.md](spec/05-runner.md) section 10.7 has the task show `working/model_retry` while a continuation is due.
-    [spec/06-web.md](spec/06-web.md) section 4.0 ("One state per card") gives the state word `working` also to `working/operation`, `working/subagents` and `working/github_wait`, and builds `starting` and `paused` on the records `working/queued`, `working/starting` and `working/model_retry`.
-    The same section describes the reasons `github_wait` and `model_retry` as category `working`.
-    A count in production shows the extent (2026-12-31, around 09:00 UTC).
-    The attention category `working` held 81 tasks, and 49 of them did have a session in the state `working`.
-    For 18 of the other 32, a session still waiting for its start was all there was: the reason read `model_retry` for 4 and `operation` for 14.
-    What the last 14 of the 32 were doing is unexamined.
-    The queue in `requested` was 46 sessions long at that time, and its oldest entry had been there for over 20 minutes
-  - Schließt: the code pull request: the hub stores each wait as a wait with cause and beginning, all code that acts on the state is gone through, `diagnose` reports a task that only waits, and the specification sections above are corrected
+- Regel / Stelle: [E-106](#e-106) A test of an older runner
+  - Gebauter Stand heute: A runner of a version before [ADR-4759](adr/4759-a-wait-has-a-state-of-its-own.md) does not report whether a test it carries out on its own device waits for its VM or runs.
+    While the hub has no live attempt of the test, it therefore shows such a task as unknown with the cause `test_unreported`, neither as waiting nor as working, although the test may run
+  - Schließt: every runner on the version of ADR-4759 or a later one
+- Regel / Stelle: [E-106](#e-106) A GitHub operation held on its device
+  - Gebauter Stand heute: A `github.*` operation that waits for the task owner to connect GitHub or to give access is held by its device for at most 15 minutes and reaches the hub only afterwards ([ADR-4759](adr/4759-a-wait-has-a-state-of-its-own.md) section 3).
+    The hub therefore never shows this operation as work, but it cannot name this wait, its cause or its beginning either; the task shows what the rest of it does
+  - Schließt: the operation is registered before its device holds it, or the device reports the hold and its end to the hub
 - Regel / Stelle: [E-69](#e-69) Token im Gespräch
   - Gebauter Stand heute: Seit 2026-12-10 verbindet der eigene Agent des Nutzers den Bot selbst und nimmt das Token auch aus dem Chat entgegen (Nachtrag zu E-69, Regel des Auftraggebers zum eigenen Agenten); die Plattform bringt es weiterhin in kein Gespräch und kein Log
   - Schließt: Bestätigung des Auftraggebers, dass der Nachtrag den Satz „dürfen nicht in Gesprächskontexten … erscheinen“ für ein Token, das der Nutzer selbst in den Chat schreibt, ersetzt
@@ -5359,7 +5437,11 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Von G1 offen bleiben `recovery new`, `vnc` (öffnet das VNC-Programm auf dem Computer der Person, den eine Session nicht hat), die Befehle des KAS-Zugangs der Organisation
     (`credentials show-kas`, `reveal-kas`, `move-kas`, `delete-kas`, `set-kas`, solange `org_kas` und `org_subscriptions` beide eingeschaltet sind, und `subscriptions org-rotate` einer Organisation mit KAS-Zugang; ADR-418 in der Fassung vom 2026-12-23: nie an eine Session) und die Abo-Optionen `--vnc`, `--click` und `--from-kas` des Werkzeugs.
     Gap G8 is open: the hosted orchestrator writes a note about a pull request with `pull.note`, and a local agent has no command for it ([ADR-2925](adr/2925-notes-about-a-pull-request-stay-on-the-platform.md)).
-  - Schließt: die Lücken G1 bis G8 von [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 4, je mit einer eigenen Änderung, die keine Bestätigung und keinen hardwaregestützten Nachweis abschwächt; `AGENTS.md` ergänzt eine Person
+  - Schließt: die Lücken G1 bis G8 von [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 4, je mit einer eigenen Änderung, die keine Bestätigung und keinen hardwaregestützten Nachweis abschwächt; für einen Agenten mit Vollzugriff tritt seit [E-107](#e-107) seine eigene Signatur an die Stelle der Bestätigung; `AGENTS.md` ergänzt eine Person
+- Regel / Stelle: [E-107](#e-107) An agent with full access is never restricted compared with its person
+  - Gebauter Stand heute: The hub, the agent tool, the web client and the runner still treat such an agent differently from its person in many places; the [inventory](agent-parity-inventory/README.md) lists them as "unintended" or "kept for the person today, to be opened".
+    [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4 names every step still kept for the person with its group.
+  - Schließt: the repair of every place the inventory calls "unintended", the guards of ADR-4749 section 3, and one pull request per group A to D of its section 4
 - Regel / Stelle: [E-92](#e-92) In sich geschlossene VMs und unabhängige Platzierung
   - Gebauter Stand heute (`develop` 0e570ae): Die VMs einer Session hängen an deren Gerät: die Arbeits-VM (ihr Spiegel kommt vom Gerät der Session), die Browser-VM und, solange es nicht stärker belegt ist, der Subagent; eine Arbeits-VM, die dort nicht passt, kommt nur auf ein anderes Gerät, wenn die ganze Session umzieht, sonst bleibt sie auf dem Gerät der Session.
     Den `test.run` platziert der Hub auf dem am wenigsten belasteten geeigneten Gerät ([ADR-1776](adr/1776-placed-test-runs.md)), solange der Schalter `placed_test_runs` an ist (`src/agent_hub/features.json`); solange er aus ist, läuft der `test.run` wie bisher auf dem Gerät der Session.
@@ -5388,8 +5470,15 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Ist der offene Pull Request in Konflikt, liest er dasselbe ohne einen Commit erneut, höchstens alle zehn Minuten und 72 Stunden lang; den Konflikt und den eigenen Head kennt er aus den synchronisierten Daten des Hubs.
     Fehlt nur noch der Text zu einem Commit des Hubs, liest er nichts bei GitHub: Commit und Text hat der Hub behalten, Pull Request und Head synchronisiert.
     `measuring.source` holt je Repository einer Mess-VM den kurzlebigen Link zum Herunterladen des Commits; er ist kein gespeicherter Stand von GitHub, und auf diesem Weg erreicht kein Code den Hub.
+    `cicontrol.links` holt für eine platzierte leichte Prüfung solche Links, den ihres Heads und den seiner Merge-Basis (#5140).
+    Die Merge-Basis selbst liest die zentrale Synchronisierung einmal je Head und erneut nach jedem neuen Start einer Prüfung (`pulls.ready`, `hub.ci_head.base_sha`); `cicontrol.links` nimmt sie aus der Datenbank.
     `pulls.skips` lädt nach einem neuen Commit, höchstens alle drei Stunden, das Archiv eines Core-Repositorys und zählt die im Code übersprungenen Tests ([ADR-3234](adr/3234-ignored-measurements-and-tests-per-repository.md)).
     Der Code geht dabei nur durch den Arbeitsspeicher; gespeichert werden Pfad, Zeile und Art ([E-67](#e-67)).
+    Der Git-Spiegel im lokalen Netz ([ADR-4717](adr/4717-a-git-mirror-in-the-local-network-serves-reads.md)) liest GitHub neben der zentralen Synchronisierung.
+    Er holt die Git-Objekte und Refs der abgedeckten Repositories beim Start, nach einem Signal des Hubs, im regelmässigen Abgleich und für einen fehlenden Commit.
+    Ist eine App konfiguriert, fordert er je abgedecktem Repository ein Installations-Token an.
+    Er liest, solange sein Dienst läuft, auch nachdem der Hub seine Adresse nicht mehr nennt; ohne laufenden Dienst liest er nichts.
+    Die Lesung ganzer Commits durch die Runner bei GitHub bleibt daneben bestehen: als Rückfall, und als einziger Weg für nicht abgedeckte Repositories, für Geräte einer Organisation und für einen Hub ohne Adresse des Spiegels.
     Gebaut ist [ADR-1869](adr/1869-e93-agent-db-authority-implementation.md) Teil 1: die gespeicherte Entscheidung je offenem Pull Request der koordinierten Core-Repositories und ihre periodische Neubewertung aus der Agent-Datenbank, nur hinter dem Schalter `e93_agent_db_authority` (seine Umgebungen stehen in `src/agent_hub/features.json`).
     Sie bewertet die Regeln des Pull Requests und die hubweiten Sperren des Merge-Executors, nicht die Bedingungen eines einzelnen Merge-Auftrags (Herkunft des Auftrags, eigene Merge-Kriterien der Arbeitsgruppe, Berechtigung, Sperre, gebundener Commit).
     Kein Verbraucher liest sie, die Agent-API bietet sie nur hinter dem Schalter `pull_decision_read` an, und die Repositories nur der Übersicht haben keine.
@@ -5426,125 +5515,39 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Mit einem geeigneten zentralen Ausführer misst und erneuert kein anderes Gerät eines der beiden; beide verlassen die Lücke gemeinsam.
     Auf dem Hub-Host läuft noch kein zentraler Ausführer.
   - Schließt: die Pull Requests von Gate 3 aus central-executor.md §13.1, dann die Aktivierung nach §13
-- Regel / Stelle: [E-87](#e-87) Aufrufe, die ihrer Art nach nicht mit einer Antwort in 100 ms enden
-  - Gebauter Stand heute: Der Live-Kanal `GET /v1/stream` und die WebSockets `/v1/device/ws`, `/v1/sessions/{session}/terminal/{request}`, `/v1/device/terminal/{request}`, `/v1/vnc/{request}` und `/v1/device/vnc/{request}` bleiben offen.
-    Der Long Poll `POST /v1/me/host/poll` wartet bis zu 20 s; Terminal und Fernbildschirm warten bis zu 120 s auf ihr anderes Ende (`agent_hub.vnc.relay.PAIR_SECONDS`).
-    `POST /v1/device/host/request` hält die Anfrage des Geräts nach der Zulassung bis zu 20 s, bis die Brücke geantwortet hat (`agent_hub.hostbridge.routes.HOLD`).
-    `POST /v1/device/loki/query` wartet seit #2868 nur noch für einen älteren Runner auf den Log-Speicher, bis zu 20 s (`agent_hub.loki.client.TIMEOUT_SECONDS`); das ist der einzige Aufruf eines anderen Systems innerhalb einer Anfrage des Hubs.
-    Ein Gerät mit `loki.pending` bekommt sofort `pending`, der Hub fragt den Log-Speicher nach der Anfrage, und das Gerät holt die Antwort mit eigenen Aufrufen ab (`agent_hub.loki.pending`).
-    Ganze Dateien in einer Antwort, ohne Grenze ihrer Grösse: `GET /downloads/runner/{name}` und die Auslieferung des Web-Builds (`GET /assets/{name:path}`, `GET /build-manifest.json`, `GET /agents.md`, `GET /manifest.webmanifest`, `GET /sw.js`, `GET /icons/{name}`, die Seite `index.html` für jede Route von `SPA_ROUTES` und die Auffangroute `GET /{rest:path}`).
-    Grosse Körper: die Chunks von Kontexten (bis 2 MiB), Anhängen (bis 1 MiB) und Laufprotokollen (bis 256 KiB), je mit 28 B Versiegelung.
-    Ebenso 17 weitere Routen mit Körpern bis 4 MiB (`EVENT_BATCH_BYTES`), darunter `POST /v1/events`, `POST /v1/device/outbox`, `POST /v1/orgs/{org}/log`, `POST /v1/wraps` und `POST /v1/device/pr-watch`; der Bericht eines Monitor-Laufs (etwa 1,85 MiB).
-    Grosse Antworten: `GET /v1/device/pull` und `GET /v1/scopes/{scope_id}/events` (seit #2704 bis 1 MiB gespeicherter Ereignisbytes je Seite statt 4 MiB, `agent_hub.events.read.PAGE_BYTES`); die Antwort des Log-Speichers an `POST /v1/device/loki/query` (bis 16 MiB gelesen, `agent_hub.loki.client.MAX_BODY_BYTES`).
-    Listen ohne Seite oder mit grosser Seite und Anfragen, die viele Zeilen schreiben, gehören nicht hierher: sie sind gewöhnliche Aufrufe der Regel (ADR-1191 Abschnitt 4).
-    Welche Aufrufe offen sind und was ein Pull Request zeigen muss, der einen Aufruf berührt, steht in ADR-1191 Abschnitt 6.
-    Keine Ausnahme ist erteilt oder angedeutet; jede Route, Grund und Vorschlag stehen in [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) Abschnitt 5
-  - Schließt: Entscheid des Auftraggebers je Aufruf (Ausnahme oder Umbau)
 - Regel / Stelle: [E-87](#e-87) Grenzen und Timeouts des Hubs, die der Regel widersprechen
   - Gebauter Stand heute: Eine Anweisung einer Aufgabenabfrage darf 10 s dauern (`agent_hub.tasks.query.STATEMENT_TIMEOUT_MS`, [03-api.md Abschnitt 4.6](spec/03-api.md#46-tasks-and-sessions), [ADR-906](adr/906-work-management.md) §6).
     Der Pool des Hub-Prozesses hat 10 Verbindungen (die Voreinstellung `max_size` von `agent_hub.db.pool.open_pool`), und eine Anfrage wartet bis zu 30 s auf eine (`agent_hub.app.POOL_OPEN_TIMEOUT_SECONDS`, als `timeout` an `open_pool` übergeben).
     Eine wiederholte Lesung wartet bis zu 30 s, bis die erste Zeile ihres Schlüssels im Leseprotokoll steht (`agent_hub.http.readlog.FIRST_WAIT_SECONDS`); `GET /v1/health` wartet bis zu 2 s auf eine Verbindung (`agent_hub.health.routes.PROBE_TIMEOUT_SECONDS`).
-    `POST /v1/device/loki/query` eines älteren Runners wartet bis zu 20 s auf den Log-Speicher (`agent_hub.loki.client.TIMEOUT_SECONDS`).
     Beratende Sperren (`pg_advisory_xact_lock`, 55 Stellen im Python-Code von `src/agent_hub` und zwei Trigger) warten ohne Grenze, denn kein Anfrageweg setzt einen `lock_timeout`; die Audit-Sperre `AUDIT_LOCK` (`agent_hub.audit.chain.append_audit`) nimmt jede schreibende Anfrage; alle Stellen stehen in ADR-1191 Abschnitt 9.
     Die erste Lesung jedes Schlüssels im Leseprotokoll nimmt sie seit #1653 nur, wenn sie frei ist (`pg_try_advisory_xact_lock`), und wartet sonst nicht (ADR-063 Abschnitt 3, Nachtrag vom 2026-12-18).
     Aus demselben Grund wartet eine Anfrage ohne Grenze auf jede Zeilensperre (`SELECT ... FOR UPDATE`/`FOR SHARE` ohne `NOWAIT` oder `SKIP LOCKED`, ein widersprechendes `UPDATE` oder `DELETE`); nur die Anweisungen einer Aufgabenabfrage enden bei beiden Sperren nach ihrer Zeitgrenze von 10 s.
     Während die Speicherbereinigung des Betreibers (`agent-hub storage-cleanup`, [Runbook](runbooks/hub-storage.md)) einen Stapel löscht, warten die Verschiebungen des Hubs in dieses Archiv und jede aufbewahrte Änderung einer Tabelle mit Verlauf auf die Sperre dieser Tabelle, gemessen bis zu 1,3 s.
     Während `agent-hub storage-reclaim` ohne `--plain` eine Tabelle kopiert ([Runbook](runbooks/hub-storage.md) Abschnitt 4, ACCESS-EXCLUSIVE-Sperre, etwa eine Minute je GB), warten alle Leser und Schreiber dieser Tabelle mit je einer Verbindung des Pools; bei `context_chunk` dauert das 40 Minuten oder mehr, und die wartenden Anfragen können den Pool erschöpfen und den ganzen Hub anhalten.
     Während `agent-hub rebuild-projections`, auch mit `--check`, bei laufendem Hub neu berechnet ([Runbook](runbooks/export-restore.md) Abschnitt 4, `agent_hub.backup.rebuild`), hält es eine EXCLUSIVE-Sperre auf jeder nicht nur anhängenden Tabelle, und jede schreibende Anfrage auf diese Tabellen wartet ohne Grenze.
-    PERF-06 in [07-testing.md](spec/07-testing.md) lässt für die Gesundheitsprüfung des Hubs 1 s als p95 zu; PERF-03 (und PERF-05, das PERF-03 einhält, wiederholt in ADR-048 und ADR-050) setzt vom Outbox-Eintrag bis zum Browser p95 < 300 ms.
-    Ebenso setzen [03-api.md Abschnitt 5](spec/03-api.md#5-browser-live-channel) vom Empfang bis zum Browser p95 < 300 ms und [05-runner.md Abschnitt 7](spec/05-runner.md#7-terminal-recording-adr-016) vom Fenster bis zum Browser p95 < 1 s; das Terminal und der Fernbildschirm warten bis zu 120 s auf ihr anderes Ende (`agent_hub.vnc.relay.PAIR_SECONDS`).
-    [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (vorgeschlagen) nennt in seiner Zusammenfassung eine Antwort unter 100 ms als p95 und für seine Routen einen Test des p95 unter 100 ms und einen Alarm beim p95; beides ist gebaut.
-    Die Alarmregel `agent-hub-pulls-read-slow` ([08-monitoring.md](spec/08-monitoring.md)) meldet erst, wenn das p95 einer der vier Leserouten der Core-Pull-Requests 10 Minuten über 100 ms liegt, gemessen im Histogramm `agent_hub_pulls_read_seconds`, das weniger als die Messgrösse von E-87 erfasst (ADR-1191 Kontext).
-    [ADR-048](adr/048-outbox-push-pacing-start-to-start.md) wählt seinen Abstand der Pushes so, dass PERF-03 als p95 höchstens 240 ms bleibt.
-    Tests mit Zeitgrenzen, die der Regel widersprechen (5 s je Anfrage oder ein Perzentil statt jeder Anfrage): `tests/platform/hub/contexts/test_pr_who_timing.py` und `test_pr_who.py` (100 ms als p95 oder Median).
-    Ebenso `tests/platform/hub/mainagents/test_volume.py` und `tests/platform/hub/starts/test_volume.py` (5 s).
-    Ebenso `tests/platform/hub/pulls/routes/test_pulls_read_timing.py` und `tests/platform/hub/pulls/test_pulls_read_timing.py` (100 ms als p95 von 200 Aufrufen je Leseroute der Core-Pull-Requests oder je Lesung dahinter).
+    PERF-06 in [07-testing.md](spec/07-testing.md) lässt für die Gesundheitsprüfung des Hubs 1 s als p95 zu.
+    Tests mit Zeitgrenzen über dem Maximum der gemessenen Aufrufe: `tests/platform/hub/mainagents/test_volume.py` und `tests/platform/hub/starts/test_volume.py` (5 s).
     Dazu `tests/platform/hub/models/test_subscription_summary_rules.py` (0,5 s, 2 s und 2,5 s für die Berechnung von `GET /v1/me/subscriptions/summary`).
-    `tests/platform/hub/stream/test_terminal_e2e.py` hielt den Median von der Taste bis zum Echo über das Terminal-WebSocket bis ADR-3753 unter 1000 ms; seither gibt er diese Zeit nur aus und beurteilt keine Grenze.
-    `tests/platform/hub/stream/test_latency.py` (nicht als `timing` markiert) hielt ein Ereignis vom Empfang des Hubs bis zum Bild des Browsers bis ADR-3753 an 300 ms als p95; seither gibt er die Latenz nur aus und beurteilt keine Grenze.
-    Ebenso die End-to-End-Prüfungen `e2e/platform/perf/perf-03-event-latency.spec.ts` (300 ms als p95, `EVENT_LIMIT_MS`), `perf-03-reconnect-latency.spec.ts` (Nachholen nach dem Wiederverbinden in 5 s, `CATCH_UP_LIMIT_MS`), `perf-05-parallel-vms.spec.ts` und `perf-06-device-capacity.spec.ts` (`GET /v1/health` in 1 s als p95).
-    Die Prüfung `web/e2e/volume/page-budget.ts` liest die Zeit des Hubs aus `Server-Timing` (bis zum Beginn der Antwort) und skaliert ihre 50 ms mit der gemessenen Verlangsamung; die Liste mit Routen steht in ADR-1191 Abschnitt 9.
+    Ebenso die End-to-End-Prüfungen `perf-05-parallel-vms.spec.ts` und `perf-06-device-capacity.spec.ts` (`GET /v1/health` in 1 s als p95).
+    Die Liste dieser Stellen am Stand `fc514f6` steht in ADR-1191 Abschnitt 9; welche davon seit dem 2026-12-30 noch widersprechen, sagt [ADR-4525](adr/4525-every-endpoint-has-its-own-maximum-response-time.md) Abschnitt 9.
     Diese Zeile führt Stellen, offen als Stellen, bis ihre Reparatur gemergt ist oder der Auftraggeber entscheidet.
-    Welche Aufrufe offen sind und was ein Pull Request zeigen muss, der einen Aufruf berührt, steht in ADR-1191 Abschnitt 6.
+    Was ein Pull Request zeigen muss, der einen Aufruf berührt, steht in ADR-1191 Abschnitt 6.
     Die Dauer jeder Anfrage und jeder Anweisung misst der Hub seit Pull Request #1199 (`agent_hub.http.timing`).
-    Alarm und Ansicht für den Betreiber sind seit Pull Request #1379 die Alarmregeln `agent-hub-request-over-budget`, `agent-hub-open-call-over-budget` und `agent-hub-statement-over-budget` und das Dashboard `agent-platform-hub` ([08-monitoring.md Abschnitt 3.1](spec/08-monitoring.md#31-durations-of-hub-requests-and-statements)).
-    Die offenen Aufrufe von ADR-1191 Abschnitt 5 alarmieren getrennt in `agent-hub-open-call-over-budget`: offen heisst nicht ausgenommen.
+    Alarm und Ansicht für den Betreiber sind seit Pull Request #1379 die Alarmregeln `agent-hub-request-over-budget` und `agent-hub-statement-over-budget` und das Dashboard `agent-platform-hub` ([08-monitoring.md Abschnitt 3.1](spec/08-monitoring.md#31-durations-of-hub-requests-and-statements)).
     Das Verzeichnis der bekannten Verstösse, das ADR-1191 Abschnitt 7 verlangt, ist [hub-call-inventory.md](hub-call-inventory.md): jede Route des Hubs mit ihrem Stand, jeder gemessene Verstoss mit Zahlen, Quelle und reparierendem Pull Request.
-    `tests/platform/hub/volume/test_hub_calls_at_volume.py` (`make platform-volume`, seit Pull Request #1382) meldet seit Pull Request #3763 jede Anfrage und jede Anweisung, die bei einem Volumen wie in Produktion länger als 100 ms braucht, am Ende seiner Ausgabe und schlägt dafür nicht fehl.
-    Sein JSON-Bericht hält je Aufruf und Zelle die Zahl der Überschreitungen und ihr Maximum; die Regel von 100 ms beurteilt nach ADR-3753 allein die Messung der Antwortzeiten.
+    `tests/platform/hub/volume/test_hub_calls_at_volume.py` (`make platform-volume`, seit Pull Request #1382) meldet seit Pull Request #3763 jede Anfrage und jede Anweisung, die bei einem Volumen wie in Produktion länger als ihr Maximum braucht, am Ende seiner Ausgabe und schlägt dafür nicht fehl.
+    Sein JSON-Bericht hält je Aufruf und Zelle die Zahl der Überschreitungen und ihr Maximum; das Maximum beurteilt nach ADR-3753 allein die Messung der Antwortzeiten.
     Ein Lauf dieses Tests in CI auf einem eigenen Runner ist nicht mehr geschuldet: nach ADR-3753 tritt die getrennte Messung der Antwortzeiten an die Stelle des CI-Tests von ADR-1191 Abschnitt 7.
     Die getrennte Messung muss auch die Routen ausserhalb der Testtabelle, die Aufrufe in `KNOWN_OVER`, kalte Zellen mit leerem Seitencache und die Tabellen erfassen, die der Test leer lässt.
     Ebenso fehlt eine Grenze für gleiche teure Arbeit, die gleichzeitig mehrfach läuft.
     Ebenso fehlen ein Statement-Timeout und Pool-Einstellungen, die zur Regel passen (der Pool des Hubs wartet bis 30 s auf eine Verbindung, ein Statement-Timeout setzt nur `agent_hub.tasks.query` mit 10 s), und eine Grenze für jedes Warten auf eine Sperre in einer Anfrage (ein `lock_timeout` setzt nur `agent_hub.autofix.store`).
   - Schließt: je ein Bugfix-Pull-Request mit Zahlen vorher und nachher nach ADR-1191 Abschnitt 6 oder ein Entscheid des Auftraggebers
-- Regel / Stelle: [E-87](#e-87) Die Routen des Routings der Prompts nach Pull Request #1190: der Gerätezustand eines grossen Batches und die kalten Anfragen
-  - Gebauter Stand heute: Pull Request #1190 macht die Lesungen von hub.audit ohne passenden Index im Routing (`MAIN_SESSIONS_SQL` in `agent_hub.sessions.prompts`) und in den Prüfungen um es herum zu Index-Abfragen; den Rest repariert er nicht.
-    Gemessen je Anfrage nach ADR-1191 Abschnitt 2, vom Übergeben der Anfrage an die Anwendung bis zum letzten Byte der Antwort, am echten Hub über HTTP; je Zelle 5 Anfragen kalt (vorher 3) und 50 warm, Median und schlechteste Anfrage, der Wert vor #1190 in Klammern.
-    Volumen: 4'010'959 Audit-Zeilen, 1'864'681 Übergänge, 900'411 Prompt-Ereignisse und 7'756 Sessions in 901 Tasks, dazu ein nicht vakuumierter Rest von 10'000 Übergängen und 10'000 Audit-Zeilen.
-    Ganz kalt heisst: PostgreSQL und der Hub neu gestartet und der Seiten-Cache des Betriebssystems geleert; Audit kalt: ebenso, dann jede Tabelle und jeder Index des Schemas hub ausser hub.audit im Seiten-Cache.
-    `GET /v1/device/state` für ein Gerät mit 30 Tasks (405 Main-Sessions, 108'947 Übergänge, rund 48'000 Prompts) hält 100 ms in keiner Zelle: ganz kalt 4,5 s, schlechteste 5,6 s (29,7 s); Audit kalt 505 ms, schlechteste 676 ms (31,7 s); warm 332 ms, schlechteste 547 ms, alle 50 über 100 ms (965 ms).
-    Ursache warm (Profil einer Anfrage von 335 ms): `prompts.task_prompts` liest und baut bei jeder Anfrage alle Prompts der 30 Tasks (179 ms, davon 64 ms die Anweisung auf hub.event), das Routing braucht dazu 40 ms (`main_sessions` 25 ms, `route` 15 ms), die 30 Einträge der Sessions 41 ms; die 210 Anweisungen der Anfrage zusammen 181 ms.
-    Ursache ganz kalt (Profil einer Anfrage von 5,9 s): die Anweisung von `prompts.task_prompts` braucht 5,37 s, weil sie die Zeilen aller Prompts des Batches aus kalten Seiten von hub.event liest, die in der Reihenfolge des Empfangs über die Tabelle verteilt liegen; `MAIN_SESSIONS_SQL` braucht 153 ms für die Übergänge der 405 Main-Sessions, meist beendeter.
-    Für ein Gerät mit einem Task (15 Main-Sessions, 4'152 Übergänge) hält nur warm: 38 ms, schlechteste 61 ms (64 ms, schlechteste 153 ms); ganz kalt 470 ms (3,0 s), Audit kalt 140 ms (1,5 s).
-    `GET /v1/tasks/{task}/queue` hält nur warm: 18 ms, schlechteste 21 ms (26 ms); ganz kalt 306 ms (2,2 s), Audit kalt 96 ms, schlechteste 119 ms, 2 von 5 über 100 ms (886 ms).
-    Das Zurückziehen eines Prompts (`POST /v1/tasks/{task}/prompts/{event}/withdraw`) hält nur warm: 24 ms, schlechteste 35 ms (47 ms); ganz kalt 309 ms (1,4 s), Audit kalt 100 ms, schlechteste 150 ms, 3 von 5 über 100 ms (822 ms).
-    `POST /v1/device/outbox` mit einem Übergang `idle` hält nur warm: 38 ms, schlechteste 96 ms (36 ms, schlechteste 212 ms); ganz kalt 421 ms, schlechteste 862 ms (385 ms), Audit kalt 100 ms, schlechteste 108 ms, 2 von 5 über 100 ms (87 ms).
-    Zweite Messung (2026-12-15) mit demselben Mass und denselben Zellen: der Kopf 422a84d gegen develop 7a4f964, je auf einer Kopie desselben Bestands, vorher und nachher abwechselnd, je Zelle 5 Anfragen kalt und 50 warm; Median, p95 und schlechteste Anfrage, der Wert vor #1190 in Klammern.
-    Bestand der zweiten Messung: 4'010'980 Audit-Zeilen, 1'966'128 Übergänge, 946'853 Prompt-Ereignisse und 7'824 Sessions in 902 Tasks, dazu ein nicht vakuumierter Rest von 10'000 Übergängen und 10'000 Audit-Zeilen.
-    `POST /v1/device/outbox` mit einem Übergang `idle`, abwechselnd 20 Anfragen ganz kalt, 20 Audit kalt und 200 warm je Seite: warm 29 ms, p95 43 ms, schlechteste 87 ms (30 ms, 44 ms, 71 ms); Audit kalt 66 ms, schlechteste 89 ms (69 ms, 96 ms); ganz kalt 352 ms, schlechteste 491 ms, 20 von 20 über 100 ms (361 ms, 742 ms).
-    Nachher minus vorher im Median, mit dem 95-%-Intervall eines Bootstraps: warm −0,7 ms (−2,3 bis +1,6 ms), Audit kalt −2,9 ms (−10,0 bis +8,6 ms), ganz kalt −8,7 ms (−62,7 bis +11,0 ms); eine Verlangsamung dieser Route durch #1190 zeigt die Messung in keiner Zelle.
-    `POST /v1/device/outbox` mit einem Übergang `stopped`, der eine Main-Session beendet: warm 34 ms, p95 50 ms, schlechteste 110 ms, 1 von 50 über 100 ms (165 ms, p95 365 ms, 33 von 50 über 100 ms); Audit kalt 75 ms, schlechteste 90 ms (249 ms, 565 ms); ganz kalt 258 ms, schlechteste 324 ms, 4 von 5 über 100 ms (618 ms, 1,4 s).
-    `POST /v1/device/outbox` mit der Antwort `busy` (`session_release`) auf eine offene Freigabe: warm 26 ms, p95 34 ms, schlechteste 43 ms (27 ms, 34 ms, 49 ms); Audit kalt 78 ms, schlechteste 79 ms (69 ms, 77 ms); ganz kalt 351 ms, schlechteste 516 ms, 5 von 5 über 100 ms (403 ms, 516 ms).
-    Dieselbe Route Audit kalt nachgemessen, abwechselnd 20 Anfragen je Seite: 67 ms, p95 87 ms, schlechteste 113 ms, 1 von 20 über 100 ms (69 ms, 113 ms, 118 ms, 2 von 20); nachher minus vorher im Median −1,5 ms (95-%-Intervall −8,8 bis +6,3 ms), keine Verlangsamung gezeigt.
-    `POST /v1/device/outbox` mit einem Übergang `idle` einer Session, deren Task `move_after_turn` trägt: warm 32 ms, p95 49 ms, schlechteste 54 ms (33 ms, 49 ms, 62 ms); Audit kalt 77 ms, schlechteste 86 ms (169 ms, 180 ms); ganz kalt 490 ms, schlechteste 660 ms, 5 von 5 über 100 ms (456 ms, 626 ms).
-    Dieselbe Route ganz kalt nachgemessen, abwechselnd 20 Anfragen je Seite: 386 ms, p95 552 ms, schlechteste 769 ms, 20 von 20 über 100 ms (402 ms, 614 ms, 777 ms); nachher minus vorher im Median −16,4 ms (95-%-Intervall −117,0 bis +94,2 ms), keine Verlangsamung gezeigt, bei grosser Streuung der kalten Anfragen.
-    `GET /v1/sessions/{session}` einer Main-Session des Batches: warm 12 ms, p95 18 ms, schlechteste 21 ms (13 ms, 18 ms, 21 ms); Audit kalt 46 ms, schlechteste 53 ms (98 ms, 115 ms); ganz kalt 112 ms, schlechteste 144 ms, 4 von 5 über 100 ms (181 ms, 201 ms).
-    `GET /v1/me/orchestrator` eines Nutzers, dessen gehosteter Orchestrator 16 Main-Sessions hat: warm 24 ms, p95 28 ms, schlechteste 37 ms (32 ms, 36 ms, 41 ms); Audit kalt 56 ms, schlechteste 60 ms (609 ms, 857 ms); ganz kalt 115 ms, schlechteste 259 ms, 4 von 5 über 100 ms (910 ms, 1,0 s).
-    Ursache der kalten Zellen dieser Routen ausser dem Gerätezustand mit 30 Tasks: noch nicht bestimmt, denn keine ihrer kalten Anfragen ist profiliert.
-    Reparatur des Gerätezustands, Pull Request #1341: Der Hub speichert die Starts des Routings (`hub.prompt_route_start`): eine Main-Session, deren Vorgängerin beendet ist (`stopped`/`failed`) und ihr nichts übergibt, aufgezeichnet, wenn jede Main-Session vom neuesten gültigen Start davor (ohne einen solchen: von der ersten Main-Session des Tasks) bis zu ihrer Vorgängerin beendet ist.
-    Ein Start bleibt einer nur, solange nichts vor ihm hinzukommt: kein Prompt mit einer Empfangszeit vor ihm (ein Follow-up liest seine Zeit vor seinem Commit, und eine Main-Session entsteht auch ausserhalb der Prompt-Sperre des Tasks; `POST /v1/events` nimmt gar keine Sperre des Tasks) und keine Main-Session vor ihm.
-    Darum trägt jeder Start seinen Fingerabdruck (`seq_mark`, die höchste `scope_seq` der Prompts des Tasks, und `sessions_before`), und ein Leser nimmt ihn nur, solange kein Prompt über der Marke vor ihm empfangen wurde und die Zahl der Main-Sessions vor ihm gleich ist; Events eines Scopes committen in der Ordnung ihrer `scope_seq` (Review 1 von #1341).
-    Marke und Prüfung zählen nur die Prompts im Scope der Workgroup des Tasks, denn `scope_seq` zählt je Scope und das Routing liest nur diese Prompts; ein Prompt-Ereignis eines anderen Scopes, das den Task nennt, höbe die Marke sonst in eine fremde Zählung (Review 2 von #1341).
-    Er schreibt einen Start in der Transaktion, die die nächste Main-Session anlegt oder die Vorgängerin beendet, und überspringt einen Task, dessen Prompt-Sperre ein Follow-up hält; die Migration füllt die Starts nach einer gescheiterten Session nach, der Job `prompts.route_starts` die übrigen der Geschichte.
-    `prompts.routing_of` routet die Main-Sessions des Geräts vom neuesten gültigen Start vor ihnen an, liest die Prompts eines Tasks seit diesem Start aus dem Index `event_task_prompt_route` allein, und die Felder der Einträge der Sessions (Profil, `orchestrator_kept`, `resume_from`, `overflowed_sessions`) liest er für alle Sessions in einer Lesung statt je Session; die Antwort ist dieselbe.
-    Messung am Endstand von #1341 (2026-12-16, lokal; Kopf 517dbfd mit der Bindung an den Scope der Workgroup gegen develop e7946a8) mit demselben Mass, je auf einer Kopie desselben Bestands, vorher und nachher abwechselnd; Median, p95 und schlechteste Anfrage, der Wert vorher in Klammern.
-    Warm 50 Anfragen (beim Zurückziehen, bei `stopped` und bei der Freigabe 15, weil jede Anfrage eine eigene Session oder einen eigenen Prompt braucht); kalt 20 Anfragen je Seite, wo der Wert nahe 100 ms liegt, sonst 5 oder 10.
-    Bestand: eine Task mit den Test-Helfern des Hubs gebaut (14 Main-Sessions zu je 115 Zügen, 12 `stopped`, 2 `failed`, die letzte `idle` mit einem wartenden Prompt) und in SQL 619-mal kopiert.
-    Das sind 4'072'203 Audit-Zeilen, 2'060'960 Übergänge, 1'007'500 Prompt-Ereignisse, 8'680 Sessions in 620 Tasks, dazu ein nicht vakuumierter Rest von 10'000 Übergängen und 10'000 Audit-Zeilen; das Gerät hat 30 Tasks, 420 Main-Sessions, 99'240 Übergänge und 48'750 Prompts.
-    Für die schreibenden Routen kommen 150 Tasks anderer Geräte hinzu, deren neueste Main-Session beendet ist (ein Follow-up legt dort eine Main-Session an), und ein gehosteter Orchestrator des Schreibers mit den 14 Main-Sessions einer kopierten Task.
-    `GET /v1/device/state` dieses Geräts: warm 54 ms, p95 68 ms, schlechteste 75 ms, 0 von 50 über 100 ms (296 ms, 349 ms, 422 ms, 50 von 50); Audit kalt 123 ms, p95 138 ms, schlechteste 144 ms, 19 von 20 (433 ms, 454 ms, 480 ms, 20 von 20); ganz kalt 218 ms, p95 267 ms, schlechteste 289 ms, 20 von 20 (4,7 s, 6,5 s, 6,7 s).
-    `GET /v1/tasks/{task}/queue`: warm 19 ms, p95 24 ms (20 ms, 24 ms); Audit kalt 41 ms, schlechteste 58 ms (45 ms, 49 ms); ganz kalt 78 ms, p95 110 ms, schlechteste 113 ms, 2 von 20 (213 ms, 337 ms, 344 ms, 19 von 20).
-    `GET /v1/sessions/{session}` einer Main-Session des Geräts: warm 9 ms, p95 16 ms (9 ms, 21 ms); Audit kalt 41 ms, schlechteste 57 ms (37 ms, 46 ms); ganz kalt 102 ms, p95 117 ms, schlechteste 117 ms, 11 von 20 (95 ms, 115 ms, 119 ms, 8 von 20).
-    `GET /v1/me/orchestrator`: warm 11 ms, p95 13 ms (14 ms, 16 ms); Audit kalt 40 ms, schlechteste 43 ms (44 ms, 60 ms); ganz kalt 83 ms, p95 121 ms, schlechteste 133 ms, 4 von 20 (167 ms, 241 ms, 241 ms, 20 von 20).
-    `POST /v1/tasks/{task}/prompts` an eine lebende Main-Session: warm 53 ms, p95 66 ms, schlechteste 77 ms (59 ms, 76 ms, 80 ms); Audit kalt 89 ms, p95 111 ms, schlechteste 115 ms, 5 von 20 (97 ms, 120 ms, 120 ms, 8 von 20); ganz kalt 277 ms, p95 394 ms, 10 von 10 (457 ms, 495 ms, 10 von 10).
-    Dieselbe Route, die eine Main-Session anlegt: warm 70 ms, p95 83 ms, schlechteste 148 ms, 1 von 50 (70 ms, 85 ms, 88 ms, 0 von 50); Audit kalt 109 ms, p95 119 ms, schlechteste 121 ms, 15 von 20 (107 ms, 126 ms, 132 ms, 15 von 20); ganz kalt 380 ms, p95 424 ms, 10 von 10 (505 ms, 561 ms, 10 von 10).
-    `POST /v1/tasks`: warm 46 ms, p95 62 ms, schlechteste 113 ms, 1 von 50 (45 ms, 58 ms, 86 ms, 0 von 50); Audit kalt 94 ms, p95 124 ms, schlechteste 134 ms, 8 von 20 (98 ms, 128 ms, 133 ms, 8 von 20); ganz kalt 147 ms, p95 190 ms, schlechteste 196 ms, 19 von 20 (138 ms, 184 ms, 204 ms, 20 von 20).
-    `POST /v1/tasks/{task}/prompts/{event}/withdraw` eines wartenden Prompts des Geräts: warm 22 ms, p95 25 ms (30 ms, 36 ms); Audit kalt 39 ms, schlechteste 54 ms (47 ms, 53 ms); ganz kalt 98 ms, p95 110 ms, schlechteste 120 ms, 7 von 20 (201 ms, 244 ms, 312 ms, 19 von 20).
-    `POST /v1/device/outbox` mit einem Übergang `idle`: warm 22 ms, p95 32 ms, schlechteste 42 ms (23 ms, 34 ms, 39 ms); Audit kalt 66 ms, schlechteste 76 ms (80 ms, 99 ms); ganz kalt 99 ms, p95 145 ms, schlechteste 157 ms, 9 von 20 (227 ms, 308 ms, 332 ms, 19 von 20).
-    `POST /v1/device/outbox` mit der Antwort auf eine Freigabe (`session_release`): warm 25 ms, p95 34 ms (33 ms, 36 ms); Audit kalt 62 ms, schlechteste 72 ms (57 ms, 78 ms); ganz kalt 96 ms, p95 129 ms, schlechteste 140 ms, 7 von 20 (172 ms, 312 ms, 316 ms, 19 von 20).
-    `POST /v1/device/outbox` mit einem Übergang `stopped`, der eine Main-Session beendet: warm 51 ms, p95 65 ms, schlechteste 70 ms (64 ms, 70 ms, 71 ms); Audit kalt 67 ms, p95 98 ms, schlechteste 114 ms, 1 von 20 (79 ms, 107 ms, 111 ms, 4 von 20); ganz kalt 191 ms, p95 241 ms, 5 von 5 (313 ms, 346 ms, 5 von 5).
-    Keine Zelle wurde langsamer, als das Rauschen erklärt: das 95-%-Intervall (Bootstrap) des Unterschieds der Mediane schliesst in jeder Zelle null ein oder liegt darunter, am höchsten `POST /v1/tasks` ganz kalt mit +9,6 ms (−12,3 bis +34,5 ms) und `GET /v1/sessions/{session}` ganz kalt mit +6,9 ms (−7,4 bis +14,7 ms).
-    Offen über 100 ms bleiben nach #1341: der Gerätezustand Audit kalt und ganz kalt; ganz kalt die Warteschlange (2 von 20), die Session (11 von 20), der Orchestrator (4 von 20), das Zurückziehen (7 von 20), `idle` (9 von 20), die Freigabe (7 von 20) und `stopped` (5 von 5).
-    Ebenso das Follow-up Audit kalt und ganz kalt, mit und ohne neue Main-Session, und mit ihr warm in einer von 50 Anfragen; `POST /v1/tasks` warm in einer von 50, Audit kalt und ganz kalt; `stopped` Audit kalt in einer von 20.
-    Ganz kalt liest eine Anfrage des Gerätezustands die Seiten von rund 85 Anweisungen über viele Tabellen und Indexe und die Einträge des Katalogs für eine frische Verbindung von der Platte.
-    Audit kalt bleiben die Lesungen von hub.audit (die Refusals der Main-Sessions und die Prüfungen der übrigen Abschnitte) aus kalten Indexseiten; die Ursache der übrigen kalten Zellen ist nicht bestimmt, denn keine ihrer Anfragen ist profiliert.
-    Reparatur der übrigen kalten Zellen: je Route ein Profil der kalten Anfrage, das die Ursache bestimmt; die Reparatur folgt aus ihm.
-    Das sind offene Verstösse gegen E-87, keine Ausnahme; sie stehen nicht in ADR-1191 Abschnitt 5 oder 9 (ADR-1191 Abschnitte 5 und 6)
-  - Schließt: je ein eigener Bugfix-Pull-Request mit Zahlen vorher und nachher nach ADR-1191 Abschnitt 6
-- Regel / Stelle: [E-87](#e-87) Vom Pull Request zu seiner Aufgabe: `GET /v1/me/pr-involvement` und `agent-platform pr responsible` (Auftrag des Owners vom 2026-12-16)
-  - Gebauter Stand heute: Pull Request #1370 liest die Rechte aller genannten Workgroups in einer Anweisung (`agent_hub.orgs.rights.readable_wgs`; `rights.can` nur für eine bekannte Workgroup ohne eigenen Zugang, die Freigabe an den Support) und alle genannten Stellen in einer Lesung (`agent_hub.contexts.involvement.read_places`).
-    Das sind je eine Anweisung für die Links, die Beteiligungszeilen, die Tasks und ihre Sessions und die Fakten der Links einmal für alle statt je Workgroup, Stelle und Task; die Antworten bleiben dieselben, ein Test vergleicht sie auf erzeugten Daten mit dem Code davor.
-    Das Werkzeug las die Profilereignisse einer Organisation zweimal (`GET /v1/scopes/{org}/events`, je ein Zwischenspeicher der Namen in `agent_platform.involvement.read` und `agent_platform.prwho.pr_responsible`); jetzt einmal.
-    Gemessen lokal (2026-12-16) nach ADR-1191 Abschnitt 2 vom Senden der Anfrage bis zum letzten Byte, am echten Hub über HTTP: der Kopf von #1370 gegen develop 907b1e0, je auf einer Kopie desselben Bestands, vorher und nachher abwechselnd; Median, p95 und schlechteste Anfrage, der Wert vorher in Klammern.
-    Bestand: eine Organisation mit 8 Workgroups und 48 Tasks, 401 Pull Requests mit 401 Links und 806 Beteiligungszeilen, 4'000'000 Audit-Zeilen; jede Anfrage nennt 10 Stellen, warm jede Anfrage einen anderen Pull Request.
-    `GET /v1/me/pr-involvement`: warm 12,7 ms, p95 16,1 ms, schlechteste 16,7 ms, 0 von 50 über 100 ms (14,9 ms, 19,7 ms, 20,6 ms); Audit kalt 37,6 ms, p95 45,3 ms, 0 von 20 (42,7 ms, 54,4 ms); ganz kalt 43,1 ms, p95 51,6 ms, schlechteste 61,0 ms, 0 von 20 (47,3 ms, 65,4 ms, 66,2 ms).
-    Anweisungen je Anfrage 23 bis 32 (49 bis 58); ganz kalt kostet jede rund 1 ms, weil eine frische Verbindung ihren Plan und den Katalog erst lädt.
-    `agent-platform pr responsible` von Anfang bis Ende gegen den lokalen Hub, je 20 Läufe: 6 Anfragen (7), Wanduhr 236 ms, p95 251 ms (246 ms, 269 ms); die Anfragen 36 ms (43 ms), das Werkzeug 202 ms (204 ms), davon der Import von `agent_platform.cli` 102 ms und der Parser aller Befehle 18 ms.
-    Offen über 100 ms bleibt der Befehl als Ganzes, durch das Werkzeug selbst; jede Anfrage des Hubs darin hält 100 ms.
-    Offen für eigene Pull Requests: die festen Kosten jeder signierten Anfrage, ein Zwischenspeicher der Logs und Wraps im Werkzeug und ein Werkzeug, das nur die Module seines Befehls lädt.
-    Die festen Kosten sind die Nonce (einfügen, alte löschen), die Prüfung der Orchestrator-Session beim Schlüssel und `last_used_at`: drei Transaktionen und 13 der 35 Anweisungen, die die Datenbank für eine Anfrage dieser Route protokolliert.
-    Seit DFXswiss/agent#1499 und #1510 ist die Nonce eine Anweisung im Autocommit, die nicht auf das Schreiben auf die Platte wartet und keine alten Nonces mehr löscht; offen bleiben die Prüfung beim Schlüssel und `last_used_at`.
-  - Schließt: der Befehl in 100 ms, mit den drei offenen Pull Requests und Zahlen vorher und nachher nach ADR-1191 Abschnitt 6
+- Regel / Stelle: [E-87](#e-87) `POST /v1/device/outbox` mit einem Übergang `idle` einer Session, deren Task `move_after_turn` trägt: ganz kalt über dem Maximum
+  - Gebauter Stand heute: Gemessen am 2026-12-15 mit #1190 nach ADR-1191 Abschnitt 2, am echten Hub über HTTP, bei 4'010'980 Audit-Zeilen und 1'966'128 Übergängen; warm und Audit kalt höchstens 86 ms.
+    Ganz kalt (PostgreSQL und der Hub neu gestartet, der Seiten-Cache des Betriebssystems geleert): 386 ms, p95 552 ms, schlechteste 769 ms von 20 Anfragen; das Maximum des Endpunkts ist 500 ms.
+    Seit #1341 (gespeicherte Starts des Routings) ist diese Zelle nicht neu gemessen; der Übergang `idle` ohne `move_after_turn` braucht seither ganz kalt höchstens 157 ms.
+    Die Ursache der kalten Zelle ist nicht bestimmt, denn keine ihrer Anfragen ist profiliert.
+  - Schließt: eine neue Messung der Zelle innerhalb des Maximums oder ein eigener Bugfix-Pull-Request mit Zahlen vorher und nachher nach ADR-1191 Abschnitt 6
 - Regel / Stelle: [E-34](#e-34), [A20](#a-20) CI-Runner
   - Gebauter Stand heute: Kein CI-Dienst; selbst gehostete GitHub-Actions-Läufe laufen nicht über agent.dfx.swiss
   - Schließt: Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions))
@@ -5616,6 +5619,10 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     The picture of a check for humans in a subscription login ([E-39](#e-39), [ADR-100](adr/100-parallel-subscription-logins.md)) reaches the hub only while its login request is active; the relay table `hub.request_picture` holds only the newest one.
     [E-46](#e-46) forbids a recording of either, so their repair needs a way that meets both rules.
     Repaired since 2026-12-29: the open pull requests of the page "Pull Requests" (`open-counts`, `open-all`, `open-list`, `open-history`), whose states, figures and chart the hub stores in the background ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 13).
+    The tasks that took part in a pull request lie stored with their order and number per key epoch of a workgroup (migration `20270102011538_pr_task_part`); a request that names several of these places with tasks still merges their stored rows and counts each task once (`agent_hub.contexts.took_part`).
+    This is an open deviation: the hub cannot see from the tags alone that they are one pull request, but devices and clients already name tags that belong together (`agent_hub.contexts.same`), and no order and number per pull request is stored from that yet.
+    The other organizations with tasks "Finished today" are an open deviation too: they are counted while the hub answers (`of=done` of `GET /v1/me/attention/organizations`, `agent_hub.attention.organizations`), because their day begins at the local midnight of the asking browser, which the hub does not store.
+    The numbers of every other situation are stored (migration `20270102011540_attention_org_total`).
     No complete list of such places exists yet.
     Since #4393 every fact and every figure of the list of a workgroup's linked pull requests is stored ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 14).
   - Schließt: A list of every place that computes or fetches at request time, then one pull request per area
@@ -5694,9 +5701,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     im Hub selbst samt Verlauf erhalten) (`hub` bleibt den Tabellen vorbehalten, die ausdrücklich hubweit sind: Community-Mitglieder, -Moderatoren und -Beitrittsanfragen sowie Plattform-Einladungen und ihre Zeremonien).
     Ergänzt am 2026-12-15: Das Entfernen gespeicherter Ereignis-Inhalte von vor dem 2026-12-14 (`session.tool`, `operation.result`, `workvm.run`, `session.file` über 8192 Byte versiegelt;
     `hub.prune_event_contents`, `agent-hub storage-cleanup --apply --class event-contents-2026-12`, mit Platzhalter in `hub.event_removed`) ist keine offene Abweichung: der Auftraggeber hat es entschieden ([E-66](#e-66), Ergänzung vom 2026-12-15).
-    **Offene Abweichung, wartet auf den Auftraggeber** (vorgeschlagen von WM-12, Pull Request #1834, [ADR-906](adr/906-work-management.md) §7; kein Entscheid des Auftraggebers):
+    **No deviation since 2027-01-01, because a person triggers it with a command** (recorded by WM-12, pull request #1834, [ADR-906](adr/906-work-management.md) §7):
     `agent-hub reports-reset` löscht die Projektionstabellen der Berichte `report_task`, `report_topic`, `report_sprint_series`, `report_sprint`, `report_scope_wg` und `report_worklog` (`reports/projection.py`, abgeleitet aus `audit`, das nur wächst) und setzt ihren Cursor `report_cursor` zurück; der Job berechnet sie danach aus dem Audit neu.
-    Vorgeschlagen ist, sie unter (d) zu führen; bis der Auftraggeber entscheidet, ist dieses Löschen eine offene Abweichung von [E-66](#e-66), und kein Request und kein Job löscht dort.
+    No request and no job deletes there.
     **Speicher:** ohne Löschen wächst die Datenbank (Quellen: ADR-111, `tests/platform/hub/storage/test_measured_sizes.py`); erwartet je Tag (Zeilen = Takt × Anzahl, Bytes = Zeilen × Zeilengrösse aus der Spaltenliste; jede Zahl mit Quelle in ADR-111 §7): `outbox_receipt_removed` etwa 514 000 Zeilen / 98 MB und `metric_sample_removed` etwa 575 000 Zeilen / 242 MB (Messung vom 1. Dezember;
     mit der CPU-Gesundheit von `20261210090918_cpu_health` bis etwa 259 MB), `metric_rollup_removed` ab Tag 90 etwa 28 800 Zeilen / 12 MB, mit der CPU-Gesundheit bis etwa 16 MB (rund 100 Messobjekte × 288 Fünf-Minuten-Fenster), `request_nonce_removed` etwa 0,2 KB je signierte Anfrage, für immer, exportiert mit dem Eigentümer ihres Schlüssels (die Zahl der Anfragen nennt das Repository nicht),
     die Kontext-Archive höchstens etwa 19 GB (0,8 GB/h am 30. November, seither kleiner, ohne Zahl im Repository – das Hauptrisiko); in `row_history` je Session, die den ganzen Tag Anfragen stellt, bis 8 640 Zeilen / 2,9 MB (`usage_counter`, ein Eintrag je 10 s), je Gerät bis 5 760 Zeilen / 2,9 MB (Kapazität, Herzschlag alle 15 s) und bis 115 MB bei voller,
@@ -5704,7 +5711,33 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Ergänzt am 2026-12-14 (Entscheid B, Migration `20261214164822_narrow_archives`, [E-66](#e-66)): `outbox_receipt_removed` und `request_nonce_removed` wachsen nicht mehr, `metric_sample_removed` nur noch um Rohmesswerte ohne Rollup, `context_chunk_removed` nur noch um die Chunks des letzten Checkpoints jeder Session, von Protokollen und Uploads.
     Ergänzt am 2026-12-26 ([E-66](#e-66), [ADR-3022](adr/3022-what-the-hub-stops-keeping.md)): `context_chunk_removed` behält 72 Stunden, die Ereignisse `session.hook` und `platform.read` bleiben 14 Tage; beides ist keine offene Abweichung, sondern in der Ergänzung vom 2026-12-26 geregelt.
     Ergänzt am 2026-12-15 (zweiter Entscheid, [E-66](#e-66)): Fünf Klassen von `agent-hub storage-cleanup` (`checkpoint-oversized` bis `log-archive`) entfernen von Hand Live-Checkpoints über 32 MiB, versiegelt vor dem 2026-12-11, und Protokolle, angenommen vor dem 2026-12-13, beide von Tasks, an denen keine Session arbeitet, mit ihren archivierten Chunks.
-  - Schließt: (a), (d), (e), (f): bleiben mit diesem Grund; (b) und (c): Entscheid des Auftraggebers (bei (c) zwischen E-46 und E-66); Speicher: Messung vor dem Rollout
+    Added on 2027-01-01 ([E-66](#e-66), supplement of that day): (b) is no deviation any more, because a person triggers the deletion of a community message.
+  - Schließt: (a), (d), (e) and (f) stay for the reason given; (b) is settled by the supplement of 2027-01-01; (c) needs a decision between E-46 and E-66; storage needs the measurement before the rollout
+- Regel / Stelle: [E-66](#e-66) point 2 – deletions by a person that the software does not really carry out (as of 2027-01-01)
+  - Gebauter Stand heute: what a person deletes leaves the live tables or the view, and a copy or the original stays stored.
+    The copies in `hub.row_history` never hold the sealed content of a credential, a login or a key; three of the marked rows below do keep their secret.
+    - **Copied into `hub.row_history`:** the trigger `hub.keep_row()` copies the row a person deletes, without its secrets (`agent_hub.storage.history.HISTORY`, migration `20261210092540_row_history`).
+      This concerns, among others, credential records, subscriptions with their readings, mailboxes, GitHub identities, agent profiles, links of tasks, links of pull requests, push subscriptions and an unfinished registration.
+      Records that are a user's own text and no secret - personal rules and the `orchestrator_*` records - stay there as a whole, sealed.
+      No API answers with these rows, but the export of an organization carries those that belong to it, its workgroups, tasks and sessions, its users and its devices.
+      The copies selected by the user (`sel_kind` `user`) of a withdrawn unfinished registration are in no export of an organization when the user was never a member: the withdrawal takes the user from the invitation, so these rows stay in the hub alone.
+      The history of the invitation itself keeps the former `registered_user` and `registered_at` and is exported: with its organization, or with every organization for an invitation of the platform.
+      That withdrawal (`agent_hub.auth.jobs.USER_ROWS`) names neither `hub.vault_item` nor `hub.central_credential`.
+      A personal item of the vault would stay live with its `ct`, and a model credential would stop the withdrawal, because it refers to `hub.principal`; whether an unfinished account can have such a row is not checked.
+    - **Moved into an archive `hub.<table>_removed`:** the classes `checkpoint-oversized`, `checkpoint-oversized-idle` and `log-stored` of `agent-hub storage-cleanup`, which the operator applies by hand, delete live objects.
+      The metadata of each object stays in `hub.context_object_removed` without a limit.
+      The chunks the trigger archives stay in `hub.context_chunk_removed` until 72 hours have passed or the operator applies the matching archive class.
+      The attachment archives get nothing from a person's deletion today, because no function lets a person delete a stored attachment.
+    - **Only marked, and the secret stays:** the row stays in its live table with its secret and gets a mark.
+      - A model credential: `DELETE /v1/me/model-credentials/{kind}` only sets `removed_at` on `hub.central_credential`, and the sealed content `ct` stays (`agent_hub.model_credentials.store.remove`).
+      - An item of the agent vault: a person can only revoke it, which sets `revoked_at` on `hub.vault_item`, and its sealed content `ct` stays ([ADR-101](adr/101-agent-vault.md)).
+      - A GitHub webhook: retiring it sets `retired_at` on `hub.github_hook`, and its `secret` stays.
+    - **Only marked, without a secret:** the row stays in its live table and gets a mark.
+      This concerns, among others, a removed passkey (`removed_at`), a retired approval passkey (`retired_at`), a removed Telegram bot (`removed_at`), a removed checklist item of a milestone (`ended_at`), a voided work log (`voided_at`),
+      an ended task pin (`unpinned_at`), an ended task watch (`ended_at`), a removed repository watch and a removed pull request ignore (both `removed_at`).
+    - **Whiteboard entries:** a deletion adds the event `whiteboard.delete`; the earlier events of the entry stay in `hub.event`, and the hub still lists the entry with `deleted: true`.
+    - **No function to delete:** among others, a direct message ([ADR-1050](adr/1050-direct-messages.md)), a task with its messages, a stored attachment, a finished account (`DELETE /v1/me/registration` takes only an unfinished one) and, as named above, an item of the agent vault.
+  - Schließt: no package yet; what the software does in each of these places needs an order of its own
 - Regel / Stelle: [E-66](#e-66) Der Hub löscht nicht – gefaltete GitHub-Budgetberichte ([ADR-1914](adr/1914-every-github-quota-wait-is-a-defect.md) Lücke G6)
   - Gebauter Stand heute: Der Job `github_budgets.fold` löscht jede Zeile von `hub.github_budget_report` in der Transaktion, die sie in die Stunden, die Limitwechsel, die Aufschlüsselung und das Mangelsignal faltet (`agent_hub.github_budgets.store.FOLDED`); ein gescheiterter Durchlauf löscht nichts.
     Nur diese Zeilen; der Writer darf auf dieser Tabelle löschen (Migration `20261221151506_github_capacity`), `agent_hub.storage.history.EXEMPT` führt sie in der Klasse `owner-exception`.

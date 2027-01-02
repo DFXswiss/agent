@@ -31,9 +31,7 @@ answered from it.
   thread that opens the hub's connections and before it is lent, within `RENEW_SECONDS`: with eight devices asking
   without a pause, the slowest request was the first one on such a connection. One that replaces a broken connection, or
   that a borrower waits for, is lent as it is, and the first request that reads the state on it prepares the statements.
-- A request that rolls its transaction or a savepoint back undoes it for its connection: psycopg then drops every
-  prepared statement of the connection (`psycopg.transaction`), and the next request that reads the state on it prepares
-  them again.
+- A request that rolls its transaction or a savepoint back leaves them (`agent_hub.db.statements`).
 - A hub without an active device that ever connected has nothing to read, so its connections stay unprepared.
 
 At its end it writes one line on the logger `agent_hub.device_connections`:
@@ -78,10 +76,11 @@ RENEW_SECONDS = 1.0
 LANE_SECONDS = 1.0
 """How long it waits for the connections of the lane. All of them are open and free at the start; one that is not (it
 broke, and the pool opens another) is not waited for longer and counts as unprepared."""
-STATEMENT_TIMEOUT: LiteralString = "90ms"
-"""The longest one statement of the preparation runs: it holds the bound of every statement of the hub (100 ms,
-ADR-1191) by itself, and the one that runs when the limit is reached ends soon after. A connection on which one takes
-longer is lent unprepared."""
+STATEMENT_TIMEOUT: LiteralString = "500ms"
+"""The longest one statement of the preparation runs: the maximum of every statement of the hub
+(`agent_hub.http.maximum.DEFAULT_MS`, ADR-1191), and the one that runs when the limit is reached ends within it. A
+connection on which one takes longer is lent unprepared. A shorter stop would leave connections unprepared for
+statements within their maximum: most of the time of the long ones is their planning, which a busy machine draws out."""
 LOCK_TIMEOUT: LiteralString = "10ms"
 """The longest a statement of the preparation waits for a lock (`agent_hub.db.pool.WARM_LOCK_TIMEOUT`)."""
 BEGIN: LiteralString = (

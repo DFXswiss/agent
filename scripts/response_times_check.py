@@ -20,14 +20,18 @@ A row whose `ignored_until` lies ahead, by at most 30 days, holds nothing back, 
 (`scripts/response_times.py`, `ignored`). The first line has the count of these rows, and the report names each one with
 its result and its end. A time further ahead or one that cannot be read does not pass.
 
-A duration over `BUDGET_MS` (rule E-87) does not decide this check, but every report names each one with its count. A
-row holds the slowest request of its last fed log. Every endpoint with a request over the bound in the last log of
+Every row says the maximum of its endpoint (`max_ms`), and one above the default why (`max_reason`): a row without a
+maximum, or without the reason it needs, does not pass, ignored or not. That holds for every row of the file, also one
+without a route, which no measurement is due for.
+
+A duration over the maximum of its own row does not decide this check, but every report names each one with its count. A
+row holds the slowest request of its last fed log. Every endpoint with a request over its maximum in the last log of
 more than one request fed for it (`request-counts.csv` beside the file, when it is there) is named with its counts as
-well, also when a later single measurement was within the bound. So is every endpoint with a value over the bound of
-production (`production-values.csv` beside the file) or of the volume scenes (`volume-values.csv`), whatever its row
-holds: a faster value of a test VM proves nothing about them, also one that is over the bound itself. The first line
-counts both beside the rows over the bound. A row without a route decides nothing either and is named as well;
-`tests/platform/test_response_times.py` refuses it.
+well, also when a later single measurement was within it. So is every endpoint that was over its maximum in production
+(`production-values.csv` beside the file) or in the volume scenes (`volume-values.csv`), whatever its row holds: a
+faster value of a test VM proves nothing about them, also one that is over the maximum itself. The first line counts
+both beside the rows over their maximum. A row without a route decides nothing either, but for its maximum, and is
+named as well; `tests/platform/test_response_times.py` refuses it.
 
 Output: the first line is a message of at most 140 characters, for a commit status; then a summary in Markdown. `--json`
 writes the verdict for programs, with every route of each reason: those are the measurements that are due. Exit code: 0
@@ -78,8 +82,6 @@ def beside(name: str) -> ModuleType:
 
 
 times = beside("response_times")
-BUDGET_MS: float = times.BOUND_MS
-"""The bound of every hub call. It is reported here, not judged."""
 
 MEASURE = 'measure each one alone: `python scripts/measure_response_time.py "<endpoint>"`'
 REASONS = {
@@ -89,6 +91,7 @@ REASONS = {
     "future": ("in future", f"the clock of the measuring machine was wrong: {MEASURE}"),
     "unreadable": ("unreadable", "restore the row as `scripts/response_times.py` wrote it"),
     **times.IGNORE_REASONS,
+    **times.MAXIMUM_REASONS,
 }
 """Why a route does not pass, in the order of the message: the words of the message and what to do."""
 
@@ -97,21 +100,21 @@ class Verdict(NamedTuple):
     now: datetime
     routes: int
     problems: dict[str, list[str]]
-    """The routes of each reason of `REASONS` that holds, sorted."""
+    """The routes of each reason of `REASONS` that holds, sorted; for a maximum the rows without a route after them."""
     oldest: datetime | None
     """The time of the oldest measurement of a route, None when no route has a readable one."""
     over: dict[str, str]
-    """The routes whose measurement is over `BUDGET_MS`, with it."""
+    """The routes whose measurement is over the maximum of their row, with both."""
     others: list[str]
     """The rows without a route."""
     ignored: dict[str, tuple[str, datetime]]
     """The ignored routes, each with its result and the time it counts again."""
     logs: Mapping[str, Any] = MappingProxyType({})
-    """The counts of the routes whose last fed log of more than one request had one over `BUDGET_MS`."""
+    """The counts of the routes whose last fed log of more than one request had one over their maximum."""
     production: Mapping[str, Any] = MappingProxyType({})
-    """The values over `BUDGET_MS` the routes had in production, whatever their own row holds."""
+    """The values of `production-values.csv` of the routes, whatever their own row holds."""
     volume: Mapping[str, Any] = MappingProxyType({})
-    """Those the volume scenes measured, in the same way."""
+    """Those of `volume-values.csv`, which the volume scenes measured, in the same way."""
 
     @property
     def passed(self) -> bool:
@@ -122,7 +125,7 @@ def rows_of(text: str) -> dict[str, Any]:
     """The rows of the file by endpoint, None for a row that has another form or stands twice; blank lines between them
     count as nothing. ValueError when the header is another one."""
     reader = csv.reader(io.StringIO(text), strict=True)
-    if tuple(next(reader, ())) not in (times.HEADER, times.HEADER[:-1]):
+    if tuple(next(reader, ())) not in (times.HEADER, *times.OLDER):
         raise ValueError(f"the header of the response-time file is not {','.join(times.HEADER)}")
     rows: dict[str, Any] = {}
     for fields in filter(None, reader):
@@ -169,15 +172,20 @@ def judge(
             problems[reason].append(name)
         if row is not None and row.measured_at is not None:
             measured.append(row.measured_at)
-            if float(row.duration_ms) > BUDGET_MS:
-                over[name] = row.duration_ms
+            if not times.within(row):
+                over[name] = f"{row.duration_ms} ms, maximum {row.maximum:g} ms"
+    others = sorted(rows.keys() - set(wanted))
+    # the maximum of every row the file holds, whichever of them is due: a row without a route is one as well
+    for name in (*wanted, *others):
+        if rows.get(name) is not None and (unfit := times.maximum_problem(rows[name])):
+            problems[unfit].append(name)
     return Verdict(
         now=now,
         routes=len(wanted),
         problems={reason: names for reason, names in problems.items() if names},
         oldest=min(measured, default=None),
         over=over,
-        others=sorted(rows.keys() - set(wanted)),
+        others=others,
         ignored=ignored,
         logs={name: counts[name] for name in wanted if name in counts and counts[name].over},
         production={name: production[name] for name in wanted if name in production},
@@ -186,13 +194,13 @@ def judge(
 
 
 def message(verdict: Verdict) -> str:
-    """The verdict in one line of at most `MESSAGE` characters: the counts, how many measurements are over the bound,
-    how many routes have a value over it of production and of the volume scenes, when any has, and, while the check does
-    not pass, the oldest measurement. The line is cut at its end, here and behind the words the check of both lists
-    puts before it, so while the check does not pass the overruns stand before the reasons."""
+    """The verdict in one line of at most `MESSAGE` characters: the counts, how many measurements are over their
+    maximum, how many routes have a value over it of production and of the volume scenes, when any has, and, while the
+    check does not pass, the oldest measurement. The line is cut at its end, here and behind the words the check of both
+    lists puts before it, so while the check does not pass the overruns stand before the reasons."""
     kept = ((verdict.production, "in production"), (verdict.volume, "at volume"))
     named = [f"{len(values)} {where}" for values, where in kept if values]
-    over = ", ".join([f"{len(verdict.over)} over {BUDGET_MS:.0f} ms", *named])
+    over = ", ".join([f"{len(verdict.over)} over maximum", *named])
     oldest = f"oldest {verdict.oldest:%Y-%m-%dT%H:%MZ}" if verdict.oldest else "no measurement"
     ignored = f"{len(verdict.ignored)} ignored"
     if verdict.passed:
@@ -221,10 +229,10 @@ def summary(verdict: Verdict) -> str:
         f"- `{name}`: {result}, ignored until {until:{times.UNTIL}}"
         for name, (result, until) in verdict.ignored.items()
     ]
-    lines += ["", f"## {len(verdict.over)} over {BUDGET_MS:.0f} ms", "", "They do not decide this check.", ""]
-    lines += [f"- `{name}`: {ms} ms" for name, ms in verdict.over.items()]
+    lines += ["", f"## {len(verdict.over)} over their maximum", "", "They do not decide this check.", ""]
+    lines += [f"- `{name}`: {said}" for name, said in verdict.over.items()]
     if verdict.logs:
-        words = f"with requests over {BUDGET_MS:.0f} ms in their last fed log of more than one request"
+        words = "with requests over their maximum in their last fed log of more than one request"
         lines += ["", f"## {len(verdict.logs)} {words}", "", "They do not decide this check.", ""]
         lines += [
             f"- `{name}`: {count.over} of {count.requests} requests, the newest of {times.written(count.measured_at)}"
@@ -232,7 +240,7 @@ def summary(verdict: Verdict) -> str:
         ]
     for where, values in (("in production", verdict.production), ("in the volume scenes", verdict.volume)):
         if values:
-            words = f"over {BUDGET_MS:.0f} ms {where}, whatever the row holds"
+            words = f"over their maximum {where}, whatever the row holds"
             lines += ["", f"## {len(values)} {words}", "", "They do not decide this check.", ""]
             lines += [
                 f"- `{name}`: {row.duration_ms} ms {where}, measured {times.written(row.measured_at)}"

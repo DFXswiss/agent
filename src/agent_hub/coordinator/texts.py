@@ -508,7 +508,7 @@ FIX_CHECKS_STEPS = (
     "1. A check of this head failed: read the failed jobs with github.get_job_logs for the pull request. When no check"
     f" on GitHub is red, or {HEAVY_ROWS} alone, look first at the test runs this change ignores: the hub refuses one"
     " whose time lies too far ahead, or whose entry names a task that is closed, missing or this pull request's own."
-    " Name a task that may repair it, or the overrun of 100 ms when the run is red for that alone, as your rules say,"
+    " Name a task that may repair it, or the overrun of a maximum when a run is red for that alone, as your rules say,"
     " or take the ignored time back.",
     BASE_STEP,
     ROWS_STEP,
@@ -971,17 +971,18 @@ def _chosen(order: Order, repo: str, number: int, model: str | None) -> str:
 
 REVIEW_HANGS = machine.REVIEW_WAIT - 2 * DELIVERY_BOUND
 """How long before a review job a review that still runs must have begun to count as one that hangs. The hub orders the
-job that replaces such a review `machine.REVIEW_WAIT` after the head's step began or its last job was delivered, and the
-review begins some minutes after that, at the latest when the session starts it itself after `DELIVERY_BOUND`."""
+job that replaces such a review `machine.REVIEW_WAIT` after that review's own start while it holds the first job of the
+run (`machine._held_from`), or after the run's last job was delivered or its review began to work. After a delivery the
+review begins some minutes later, at the latest when the session starts it itself after `DELIVERY_BOUND`."""
 OWN_REVIEW = (
     "When a review subagent you started for this run of this head at {since} UTC or later still works on it, start no"
     " second one: it is the answer to this job, so skip step 1. Replace only one that failed, stalled or began earlier:"
     " stop that one with subagent.stop and do step 1."
 )
 """The session may have started the review itself (topic `mode-coordinator`), and the hub cannot always tell: one that
-read no pull request holds its head only for `DELIVERY_BOUND` (`store.Working.own_review`), then the job comes while
-it works. Its age alone ends no review before `REVIEW_HANGS`. A job no session got yet is withdrawn instead for a review
-that began at the same moment (`machine._beside`)."""
+read no pull request holds its head only for `DELIVERY_BOUND` after its first turn (`store.Subagent.unread_until`), then
+the job comes while it works. Its age alone ends no review before `REVIEW_HANGS`. A job no session got yet is withdrawn
+instead for a review that began at the same moment (`machine._beside`)."""
 
 
 def _own_review(order: Order) -> str:

@@ -14,13 +14,14 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { loadQuery } from '../../src/core/pulls/links';
 import { taskPreview } from '../../src/core/pulls/queries';
 import { setQueue } from '../../src/core/store/slices/jobs';
-import { type AttentionRow, putAttention } from '../../src/core/store/slices/attention';
+import { type AttentionRow, HUB_NEXT, putAttention } from '../../src/core/store/slices/attention';
 import { putEvents } from '../../src/core/store/slices/events';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { taskTabs } from '../../src/ui/registries/task-tabs';
 import { useDraft } from '../../src/ui/screens/task/TaskFields';
 import { SHOWN_PULLS, TaskSubLine } from '../../src/ui/screens/task/TaskHeadLine';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
+import { durationLabel } from '../../src/ui/screens/tasks/TaskItem';
 import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
 import { tab } from '../../src/ui/task-tabs/details';
 import { DetailsTab } from '../../src/ui/task-tabs/details/DetailsTab';
@@ -489,6 +490,83 @@ describe('the tab Details', () => {
     expect(field('agent')).toHaveTextContent(EN.t('attention.state.none'));
   });
 
+  it('says since when an open task stands still and what the hub does next, as the hub stored it (ADR-4783)', async () => {
+    for (const locale of ['en', 'de'] as const) {
+      const words = createI18n(locale);
+      const { t } = await detailsPage({ attention: record(), locale });
+      await waitFor(() => expect(field('agent')).toHaveAttribute('data-state', 'working'));
+      // an older hub names no next step: nothing is said about it
+      expect(screen.queryByTestId('task.details.agent.next')).toBeNull();
+      let seq = 1;
+      const put = (values: Partial<AttentionRow>) => {
+        seq += 1;
+        const updated_at = `2026-11-21T12:00:${String(seq).padStart(2, '0')}.000Z`;
+        act(() => putAttention(t.store, t.org, record({ seq, updated_at, ...values })));
+      };
+      for (const hub_next of HUB_NEXT.filter((next) => next !== 'works')) {
+        put({ category: 'done', reason: 'pull_checks_red', hub_next });
+        expect(field('agent.next')).toHaveAttribute('data-next', hub_next);
+        expect(field('agent.next').textContent).toBe(words.t(`attention.next.${hub_next}`));
+        expect(field('agent.next').textContent).not.toContain('attention.');
+        // the close of a delivered task stands behind the (i), and only where the hub may close it
+        expect(screen.queryAllByTestId('task.details.agent.next.info')).toHaveLength(hub_next === 'nothing' ? 1 : 0);
+        expect(field('agent.since')).toBeInTheDocument();
+        expect(screen.queryByTestId('task.details.agent.reason-unknown')).toBeNull();
+      }
+      // a reason a later hub adds is said to be unknown, and its next step stands all the same
+      put({ category: 'blocked', reason: 'a_later_reason', hub_next: 'continues' });
+      expect(field('agent.reason-unknown')).toHaveTextContent(words.t('attention.reason.unknown'));
+      expect(field('agent.next')).toHaveAttribute('data-next', 'continues');
+      // a wait for GitHub's quota or a model reads as a wait, never "Running for"
+      const since = '2026-11-21T11:00:00.000Z';
+      for (const [category, reason, state] of [
+        ['pending', 'github_wait', 'waits'],
+        ['blocked', 'model_retry', 'paused'],
+      ] as const) {
+        put({ category, reason, hub_next: 'continues', since, stands_since: since });
+        expect(field('agent')).toHaveAttribute('data-state', state);
+        expect(field('agent.next')).toHaveAttribute('data-next', 'continues');
+        expect(field('agent.since')).toBeInTheDocument();
+        // the reason began with the standstill: one beginning is said once
+        expect(screen.queryByTestId('task.details.agent.stands')).toBeNull();
+      }
+      // the whole standstill began before its present reason: both beginnings are said
+      const stands_since = '2026-11-21T09:00:00.000Z';
+      put({ category: 'blocked', reason: 'model_retry', hub_next: 'continues', since, stands_since });
+      expect(field('agent.since')).toBeInTheDocument();
+      expect(field('agent.stands').textContent).toContain(words.t('attention.stands', { duration: '' }).trim());
+      // the hub still calls it working while nothing of it works: the line never says that it runs
+      const nothingRuns = words.t('attention.stands', { duration: '' }).trim();
+      put({ category: 'working', reason: 'subagents', hub_next: 'continues', since, stands_since });
+      expect(screen.queryByTestId('task.details.agent.since')).toBeNull();
+      expect(field('agent.stands').textContent).toContain(nothingRuns);
+      // its device is silent: nobody knows whether something runs, so the page never says that nothing does, and says
+      // since when no work is known - also where the standstill began with the reason, and where none is stored
+      const long = '2026-06-01T09:00:00.000Z';
+      const [before, after] = words.t('attention.stands.unknown', { duration: '|' }).split('|') as [string, string];
+      const stored: (readonly [Partial<AttentionRow>, string])[] = [
+        [{ category: 'working', reason: 'subagents', stands_since: long }, long],
+        [{ category: 'working', reason: 'operation', stands_since: null }, since],
+        [{ category: 'done', reason: 'pull_checks_red', stands_since: since }, since],
+      ];
+      for (const [values, began] of stored) {
+        put({ hub_next: 'unknown', since, ...values });
+        expect(field('agent.stands').textContent).toBe(
+          `${before}${durationLabel(locale, Date.now() - Date.parse(began))}${after}`,
+        );
+        expect(field('agent.stands').textContent).not.toContain(nothingRuns);
+        expect(field('agent.next')).toHaveAttribute('data-next', 'unknown');
+        if (values.category === 'working') expect(screen.queryByTestId('task.details.agent.since')).toBeNull();
+      }
+      // a task an agent works on stands nowhere, and a closed one has no next step
+      put({ hub_next: 'works' });
+      expect(screen.queryByTestId('task.details.agent.next')).toBeNull();
+      put({ category: 'done', reason: 'closed', hub_next: null });
+      expect(screen.queryByTestId('task.details.agent.since')).toBeNull();
+      cleanup();
+    }
+  });
+
   it('starts the panel of another task afresh: nothing of the task before is kept (a link followed)', async () => {
     const { t, router } = await detailsPage();
     const OTHER_TASK = '0190f000-0000-7000-8000-0000000000b7';
@@ -520,7 +598,7 @@ describe('the tab Details', () => {
     expect(other.t.store.getState().attention.rows).toEqual({});
     expect(screen.queryByTestId('task.details.agent.state')).toBeNull();
     cleanup();
-    const malformed = await detailsPage({ attention: { ...record(), category: 'nope' } });
+    const malformed = await detailsPage({ attention: { ...record(), category: 7 } });
     await waitFor(() => expect(malformed.t.client.of(`GET /v1/tasks/${TASK}`)).toHaveLength(1));
     expect(malformed.t.store.getState().attention.rows).toEqual({});
   });

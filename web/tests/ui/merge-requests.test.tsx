@@ -274,6 +274,149 @@ describe('merge by the hub', () => {
     expect(screen.queryByTestId('merge.conditions.failed')).toBeNull();
   });
 
+  it('reads again at once on the live frame of the organization, after a reconnect and when it is visible again', async () => {
+    const t = await taskWorld();
+    serveEmpty(t);
+    let reads = 0;
+    let settle: () => void = () => undefined;
+    t.client.on(treePath(t), () => {
+      reads += 1;
+      const answer = treeAnswer(reads === 1 || reads === 4 ? pointsWith(mixedChecks()) : metPoints());
+      // the second read is on its way while two more frames arrive
+      return reads === 2 ? new Promise((resolve) => (settle = () => resolve(answer))) : answer;
+    });
+    const frame = (org: string) =>
+      act(() =>
+        t.store.update('repos', (state) => ({
+          ...state,
+          changes: { ...state.changes, [org]: (state.changes[org] ?? 0) + 1 },
+        })),
+      );
+    renderSection(t);
+    await screen.findByTestId('merge.conditions');
+    expect(shownPoints().checks).toBe('open');
+    frame('another organization');
+    expect(reads).toBe(1);
+    // no timer moves here: the change is shown by the frame alone
+    frame(t.org);
+    await waitFor(() => expect(reads).toBe(2));
+    frame(t.org);
+    frame(t.org);
+    expect(reads).toBe(2);
+    await act(async () => settle());
+    await waitFor(() => expect(reads).toBe(3));
+    await waitFor(() => expect(shownPoints().checks).toBe('met'));
+    act(() => t.store.update('connection', (state) => ({ ...state, round: state.round + 1 })));
+    await waitFor(() => expect(shownPoints().checks).toBe('open'));
+    expect(reads).toBe(4);
+    const see = (state: string) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+    };
+    see('hidden');
+    frame(t.org);
+    expect(reads).toBe(4);
+    see('visible');
+    await waitFor(() => expect(shownPoints().checks).toBe('met'));
+    expect(reads).toBe(5);
+    expect(onlyHub(t)).toBe(true);
+  });
+
+  it('shows no condition of another head or base, whether the tree of the new one is on its way or failed', async () => {
+    for (const moved of [{ head_sha: NEW_HEAD }, { base: 'staging' }] as const) {
+      const t = await taskWorld();
+      serveEmpty(t);
+      let now: Record<string, unknown> = {};
+      let answer: () => unknown = () => treeAnswer(metPoints());
+      t.client.on(pullPath(t), () => row(now));
+      t.client.on(treePath(t), () => answer());
+      const frame = () =>
+        act(() =>
+          t.store.update('repos', (state) => ({
+            ...state,
+            changes: { ...state.changes, [t.org]: (state.changes[t.org] ?? 0) + 1 },
+          })),
+        );
+      const view = renderSection(t);
+      expect(await screen.findByTestId('merge.conditions.head')).toHaveTextContent('All 10 points met');
+      // the pull request moved and the tree of the new head or base is still on its way
+      let fail: () => void = () => undefined;
+      now = moved;
+      answer = () => new Promise((_, reject) => (fail = () => reject(new HubError('unavailable', 503))));
+      frame();
+      await screen.findByTestId('merge.conditions.loading');
+      expect(screen.queryByTestId('merge.conditions.head')).toBeNull();
+      expect(screen.queryAllByTestId('merge.condition')).toHaveLength(0);
+      // its read fails: the card says so, and nothing of the old one comes back
+      await act(async () => fail());
+      expect(await screen.findByTestId('merge.conditions.failed')).toHaveAttribute('data-code', 'unavailable');
+      expect(screen.queryByTestId('merge.conditions.head')).toBeNull();
+      // an answer still of the old one says nothing of the new one either
+      answer = () => treeAnswer(metPoints());
+      frame();
+      await screen.findByTestId('merge.conditions.loading');
+      expect(screen.queryByTestId('merge.conditions.head')).toBeNull();
+      // the next frame brings the tree of what is shown
+      answer = () => treeAnswer(pointsWith(mixedChecks()), moved);
+      frame();
+      await waitFor(() => expect(shownPoints().checks).toBe('open'));
+      view.unmount();
+    }
+  });
+
+  it.each([
+    ['failed', new HubError('unavailable', 503)],
+    // whoever looks at this error fails as well, so the read itself ends in an error and not in words on the card
+    [
+      'ended in an error nobody handled',
+      new Proxy(new Error('unreadable'), {
+        getPrototypeOf: () => {
+          throw new Error('unreadable');
+        },
+      }),
+    ],
+  ])('follows the next frame after one whose every read %s', async (_name, failure) => {
+    const t = await taskWorld();
+    serveEmpty(t);
+    let up = true;
+    let reads = 0;
+    const served = (answer: () => unknown) => () => {
+      if (!up) throw failure;
+      return answer();
+    };
+    t.client.on(pullPath(t), () => {
+      reads += 1;
+      return served(() => row())();
+    });
+    t.client.on(
+      treePath(t),
+      served(() => treeAnswer(reads === 1 ? metPoints() : pointsWith(mixedChecks()))),
+    );
+    t.client.on(
+      `GET ${requestsPath(t)}`,
+      served(() => ({ requests: [], cut: false })),
+    );
+    const frame = () =>
+      act(() =>
+        t.store.update('repos', (state) => ({
+          ...state,
+          changes: { ...state.changes, [t.org]: (state.changes[t.org] ?? 0) + 1 },
+        })),
+      );
+    renderSection(t);
+    await screen.findByTestId('merge.conditions.head');
+    up = false;
+    frame();
+    await waitFor(() => expect(reads).toBe(2));
+    await act(async () => undefined);
+    up = true;
+    frame();
+    await waitFor(() => expect(shownPoints().checks).toBe('open'));
+    expect(reads).toBe(3);
+  });
+
   it('shows the merge the hub starts by itself, with its history, and then when it was merged', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const t = await taskWorld();
@@ -350,6 +493,7 @@ describe('merge by the hub', () => {
     const t = await taskWorld();
     serveEmpty(t);
     t.client.on(pullPath(t), () => row({ base: 'staging', head: 'develop' }));
+    t.client.on(treePath(t), () => treeAnswer(metPoints(), { base: 'staging' }));
     const view = renderSection(t);
     await screen.findByTestId('merge.conditions');
     expect(screen.queryByTestId('merge.approve')).toBeNull();

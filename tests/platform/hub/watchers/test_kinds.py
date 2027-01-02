@@ -25,6 +25,7 @@ from agent_hub.features import AUTO_FIX_CONFLICTS, WORK_MANAGEMENT
 from agent_hub.me import routes as me_routes
 from agent_hub.notifications import kinds, preferences, view, work
 from agent_hub.notifications.kinds import NotificationKind
+from agent_hub.pulls.notification_kinds import KINDS as BRANCH_KINDS
 from agent_hub.registry import RegistryError
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
@@ -41,6 +42,7 @@ EVENT = "01930021-0000-7000-8000-000000000021"
 SETTINGS: dict[str, Any] = {"model_access": "auto", "model_id": None, "locale": "en"}
 ALL_ON = {
     "assigned": True,
+    "branches": True,
     "changed": True,
     "conflict_fixes": True,
     "due": True,
@@ -52,10 +54,10 @@ ALL_ON = {
 }
 """Every key of the test hub, where work management and auto-fix (ADR-1088, `pr.conflict_unfixable`) are on; `sprint`
 is the key of `sprint.state` (ADR-906 section 4, WM-07), `offer` and `rule` those of `task.agent_offer` and
-`automation.notice` (section 8, WM-14)."""
-REGISTERED = {**AUTOMATION_KINDS, **DUE_KINDS, **KINDS, **FIX_KINDS, **SPRINT_KINDS}
+`automation.notice` (section 8, WM-14), `branches` the one of `branch.red` and `branch.green` (ADR-4979)."""
+REGISTERED = {**AUTOMATION_KINDS, **BRANCH_KINDS, **DUE_KINDS, **KINDS, **FIX_KINDS, **SPRINT_KINDS}
 """The kinds the app discovers: automation's (WM-14), the dates' (WM-09, `task.due`), the watchers', auto-fix's
-(ADR-1088) and the sprints' (WM-07)."""
+(ADR-1088), the sprints' (WM-07) and those of the red branches (ADR-4979)."""
 LATER = "automation.notice"
 """A kind the check admits (WM-14's): the tests that show how a later package adds its kind take it out of the registry
 first (`kinds.configure(KINDS)`)."""
@@ -83,6 +85,8 @@ def test_the_four_kinds_of_the_watchers_are_registered(
         "sprint.state": ("sprint", False, WORK_MANAGEMENT),
         "task.agent_offer": ("offer", False, WORK_MANAGEMENT),
         "automation.notice": ("rule", False, WORK_MANAGEMENT),
+        "branch.red": ("branches", False, WORK_MANAGEMENT),
+        "branch.green": ("branches", False, WORK_MANAGEMENT),
     }
     kinds._state.clear()
     assert kinds.registered() == REGISTERED

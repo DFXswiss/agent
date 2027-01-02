@@ -57,7 +57,7 @@ Decisions taken where `03-api.md` sections 4.9, 5, 6.1 and 6.2, `02-data-model.m
 ## Notifications (`notifications/rules.py`, `notifications/routes.py`)
 
 8. **Recipients** of a notified entry are computed from the projections inside the storing transaction (the org rows
-   are held `FOR SHARE` by `append_events`, so a concurrent membership change cannot interleave).
+   are held `FOR KEY SHARE` by `append_events`, so a concurrent membership change cannot interleave).
    The creating admin of
    a workgroup has write on it (log rule), so admins are recipients only where they have workgroup access.
 9. **`ref`** of a notification: the entry (`whiteboard.entry`), the accepted subject user/device (`invite.accepted`,
@@ -92,7 +92,8 @@ Decisions taken where `03-api.md` sections 4.9, 5, 6.1 and 6.2, `02-data-model.m
     Sessions without a device yet get their durable row too and receive it with the device state once placed; hints
     go only to devices that run a pinged session, one per device.
 17. **`pings` section** lists the undelivered rows of sessions on the device that have not ended (`stopping` included:
-    it was pinged while active), oldest first, at most 1000 per answer.
+    it was pinged while active), at most 1000 per answer.
+    First come the wakes the hub still tries (ADR-4685), then the whiteboard pings, last the wakes it gave up, each group oldest first, so wakes given up never crowd out new pings.
 18. **`ping.delivered`** marking stays in the outbox area (HUB-10 already marks the row in `handlers_audit`); this
     package adds no `notifications/outbox.py`.
 
