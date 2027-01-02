@@ -11,15 +11,16 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from typing import Any
+from uuid import UUID
 
 from agent_hub import signals
 from agent_hub.contexts import linkstates
 from agent_hub.sessions.taskstate import LINKS_SIGNAL
 
 
-def on_task_links(_name: str, _ids: Mapping[str, Any]) -> None:
-    """`task.links`: the pass that works out every link that goes on, and those with an open obligation the signal
-    changed (`linkstates._owed_sql`)."""
+def on_task_links(_name: str, ids: Mapping[str, Any]) -> None:
+    """`task.links`: the pass that works out every link that goes on, and those of this task that owe an obligation."""
+    linkstates.TASKS.add([UUID(str(ids["task_id"]))])
     linkstates.wake()
 
 

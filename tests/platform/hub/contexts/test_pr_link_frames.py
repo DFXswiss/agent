@@ -546,28 +546,84 @@ def test_another_person_of_a_task_reaches_an_ended_link_with_an_obligation(
     checkpoints: Checkpoints, published: publish.MemoryPublisher, woken: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The pass the change begins stores the new person and sends the frame, without the walk and without a new step of
-    the obligation; a pass after it, with nothing changed, sends none."""
+    the obligation, also for the person of before, and when a pass stored another person meanwhile: the pass of a second
+    process, or this one's, whose reads began before the change. Without a change no frame is sent."""
     task, session = checkpoints.outbox.session()
     assert device_link(checkpoints, session, tag=TAG)[0] == 200
     assert report(checkpoints, owed.merged(session, review2="missing"))[0] == 200
     monkeypatch.setattr(linkstates.LinkStates, "_walks", lambda _job, _now: False)
-    job, context = linkstates.LinkStates(), job_context(checkpoints)
+    job, context, scene = linkstates.LinkStates(), job_context(checkpoints), checkpoints.scene
     for _ in range(2):
         job(context)
-    scene = checkpoints.scene
-    [before] = page(checkpoints, state="obligation")["items"]
-    assert before["person_id"] != scene.reader.id
-    told(published)
-    woken.clear()
-    response = scene.writer.browser.put(f"/v1/tasks/{task}/fields", json={"assignee_id": scene.reader.id})
-    assert (response.status_code, woken) == (200, [linkstates.JOB]), response.text
+
+    def shown() -> str:
+        [row] = page(checkpoints, state="obligation")["items"]
+        return str(row["person_id"])
+
+    def given(person: str) -> None:
+        woken.clear()
+        response = scene.writer.browser.put(f"/v1/tasks/{task}/fields", json={"assignee_id": person})
+        assert (response.status_code, woken) == (200, [linkstates.JOB]), response.text
+
+    def passes() -> None:
+        told(published)
+        job(context)
+
+    first, other = shown(), str(scene.reader.id)
+    assert first != other
+    for person in (other, first):
+        given(person)
+        passes()
+        assert (shown(), told(published)) == (person, one(checkpoints))
+        assert page(checkpoints, state="obligation", person=person, total="true")["total"] == 1
+        passes()
+        assert told(published) == []
+
+    # a second process, which remembers nothing of this one, stores the person in between
+    given(other)
+    waiting = linkstates.TASKS.take()
+    linkstates.LinkStates()(context)
+    assert shown() == other
+    linkstates.TASKS.add(waiting)
+    given(first)
+    passes()
+    assert (shown(), told(published)) == (first, one(checkpoints))
+
+    # this process's own pass: the person changes after it read the obligations and before it works the link out
+    refresh, changes = linkstates.refresh, [first]
+
+    def changed(*args: Any, **more: Any) -> Any:
+        if changes:
+            given(changes.pop())
+        return refresh(*args, **more)
+
+    monkeypatch.setattr(linkstates, "refresh", changed)
+    given(other)
     job(context)
-    assert told(published) == one(checkpoints)
-    [after] = page(checkpoints, state="obligation")["items"]
-    assert after["person_id"] == scene.reader.id
-    assert page(checkpoints, state="obligation", person=scene.reader.id, total="true")["total"] == 1
+    assert (changes, shown()) == ([], first)
+    given(other)
+    passes()
+    assert shown() == other
+
+
+def test_a_failed_look_for_the_links_of_a_task_is_made_again(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tasks stay for the next pass, and a run without the lock asks for one soon."""
+    task, _session = checkpoints.outbox.session()
+    monkeypatch.setattr(linkstates, "TASKS", linkstates.Tasks())
+    linkstates.TASKS.add([UUID(str(task))])
+    job, context = linkstates.LinkStates(), job_context(checkpoints)
+    with monkeypatch.context() as broken:
+        broken.setattr(linkstates, "_OF_TASKS", "SELECT 1 / 0 WHERE %(tasks)s::uuid[] IS NOT NULL")
+        job(context)
+    assert linkstates.TASKS.waiting() == {UUID(str(task))}
+    asked: list[str] = []
+    monkeypatch.setattr(linkstates, "next_pass", lambda name, _seconds: asked.append(name))
+    job._again()
+    assert asked == [linkstates.JOB]
     job(context)
-    assert told(published) == []
+    assert linkstates.TASKS.waiting() == set()
 
 
 def test_an_obligation_the_hub_opens_begins_the_pass(checkpoints: Checkpoints, woken: list[str]) -> None:
