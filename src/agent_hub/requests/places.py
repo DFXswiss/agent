@@ -204,11 +204,11 @@ def report(
     }
     rows = _decided(sign_ins, known, requests, available_mib, now)
     expires = {item: row.expires_at for item, row in requests.items()}
-    started = [
+    started = {
         item
         for item in requests
         if rows[item].admitted_at == now and (item not in known or known[item].place is not None)
-    ]
+    }
     moved = [
         item
         for item in requests
