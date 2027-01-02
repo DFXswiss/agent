@@ -89,6 +89,32 @@ def test_a_pass_ends_after_its_refusals_and_what_is_left_comes_first(woken: list
     assert found.left() == {}
 
 
+def test_a_step_with_a_bound_of_its_own_keeps_it_however_often_it_is_refused(
+    woken: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The refusals still count, so the step waits by them as soon as the bound no longer holds for it. Until then it
+    asks for no place in the line of the device calls."""
+    places: list[int] = []
+
+    @contextmanager
+    def in_line(wait_ms: int) -> Iterator[None]:
+        places.append(wait_ms)
+        yield
+
+    monkeypatch.setattr(turns, "in_line", in_line)
+    found: Turns[int] = Turns("test.turns")
+    waits = []
+    for _ in range(6):
+        with found.round() as pass_, pass_.step(1, most_ms=HOLDING_MS) as wait_ms:
+            waits.append(wait_ms)
+            raise AuditHeld
+    assert waits == [80, 80, 160, 320, 320, 320]
+    assert places == [0] * 6
+    assert found.left() == {1: 6}
+    assert one_pass(found, [1], set()) == [(1, WAITS_MS[-1])]
+    assert places[-1] == PLACES_MS[6]
+
+
 def test_long_waits_end_a_pass_before_its_third_refusal(woken: list[float], monkeypatch: pytest.MonkeyPatch) -> None:
     """Steps that were refused often also wait for a place in the line, so fewer of them fit into a pass: it ends once
     their waits reach `PASS_WAIT_MS` together."""

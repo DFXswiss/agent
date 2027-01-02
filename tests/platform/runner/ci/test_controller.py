@@ -749,6 +749,22 @@ def test_a_young_pull_request_waits_for_the_link_of_its_creating_device(tmp_path
     assert control.unattributed == set()
 
 
+def test_an_undecided_creator_of_an_old_pull_request_is_asked_again_for_the_same_head(tmp_path: Path) -> None:
+    """A lookup that decides nothing (`hub_unavailable`: the hub does not answer, or two versions of it disagree on the
+    creation, `ci.links`) refuses no head, also not of a pull request older than `LINK_WAIT_S`: the same head is
+    attributed once the hub decides."""
+    control, link, github, _clock, _logs = _controller(tmp_path)
+    github.open = [Pull(9, SHA, "develop", created_at=1_000_000.0 - LINK_WAIT_S - 1)]
+    link.fail["pull"] = [LinkRefused("hub_unavailable") for _ask in range(2)]  # the poll's and the same tick's
+    _tick(control)
+    assert (control.refused, link.audits) == ({}, [])
+    assert (REPO, 9) not in control.heads
+    link.pulls[9] = OTHER_OWNER
+    _tick(control)
+    assert (REPO, 9) in control.heads
+    assert [audit["detail"]["stage"] for audit in link.audits] == ["accepted"]
+
+
 def test_a_head_without_checks_gets_no_status(tmp_path: Path) -> None:
     control, link, github, _clock, logs = _controller(tmp_path)
     github.files = {}

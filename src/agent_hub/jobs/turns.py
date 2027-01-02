@@ -181,19 +181,22 @@ class Round[K: Hashable]:
             yield key
 
     @contextmanager
-    def step(self, key: K, *, repeats: bool = False) -> Iterator[int]:
+    def step(self, key: K, *, repeats: bool = False, most_ms: int = WAITS_MS[-1]) -> Iterator[int]:
         """One step: yields the bound of its lock waits in milliseconds, which the step's transaction sets first
         (`bound`). A lock held longer ends the step here, after its transaction was rolled back, and it is left over;
         every other failure is raised, and the step is not left over: the job's next pass finds what is due.
         A step that `repeats` under one key while there is work (the fold's) keeps its longer wait after a success,
-        until `done`: a lock that was busy for one step is busy for the next."""
+        until `done`: a lock that was busy for one step is busy for the next.
+        `most_ms` bounds the wait of a step that need not outlast a queue, because its work is not urgent: refused again
+        and again, it is tried between two such waits until the lock is free. It asks for no place in the line either."""
         tries = self._turns.left().get(key, 0)
-        wait_ms = WAITS_MS[min(tries, len(WAITS_MS) - 1)]
+        wait_ms = min(WAITS_MS[min(tries, len(WAITS_MS) - 1)], most_ms)
+        place_ms = 0 if most_ms < WAITS_MS[-1] else PLACES_MS[min(tries, len(PLACES_MS) - 1)]
         began = monotonic()
         counts = wait_ms > WAITS_MS[0] and not repeats
         self._began = began if counts else None
         try:
-            with in_line(PLACES_MS[min(tries, len(PLACES_MS) - 1)]):
+            with in_line(place_ms):
                 yield wait_ms
         except REFUSED:
             self.refusals += 1
