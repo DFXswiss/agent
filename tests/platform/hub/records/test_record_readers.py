@@ -36,7 +36,10 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
     - The records of a pull request outside the core are written by `records/outside.py`, only while
       `pull_records_all_repositories` is on.
     - The hub's own Ready outside the core reads and marks that row by `records/outside_ready.py`, only while
-      `pull_records_outside_hub` is on (`tests/platform/hub/contexts/test_ready_outside_hub.py`).
+      `pull_records_outside_hub` is on (`tests/platform/hub/contexts/test_ready_outside_hub.py`). Under the same switch
+      `records/outside_own.py` finds the finished drafts by that row and its records
+      (`tests/platform/hub/contexts/test_outside_own.py`), and `records/outside_read.py` reads a reviewed draft sooner
+      (`_REVIEWED`; `tests/platform/hub/contexts/test_outside_read_budget.py`).
     - The hub's own merge outside the core builds and asks for the merge of that row by `records/outside_merge.py`,
       only while `pull_records_outside_hub` and `merge_executor` are on
       (`tests/platform/hub/contexts/test_merge_outside_hub.py`).
@@ -147,6 +150,8 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
         "records/operations.py",
         "records/outside.py",
         "records/outside_merge.py",
+        "records/outside_own.py",
+        "records/outside_read.py",
         "records/outside_ready.py",
         "records/review.py",
         "records/routes.py",

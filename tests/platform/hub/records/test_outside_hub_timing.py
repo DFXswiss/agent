@@ -454,8 +454,8 @@ REQUEST_SEED = (
 
 
 UNCHECKED_SEED = (
-    "UPDATE hub.pull_record_pull SET facts = facts || jsonb_build_object('draft', number %% 2 = 0, 'head_sha', head_sha,"
-    " 'checks', 'none', 'base_ref', 'develop'), merge_head = head_sha, merge_base = 'develop',"
+    "UPDATE hub.pull_record_pull SET facts = facts || jsonb_build_object('draft', number %% 2 = 0,"
+    " 'head_sha', head_sha, 'checks', 'none', 'base_ref', 'develop'), merge_head = head_sha, merge_base = 'develop',"
     " merge_facts = '{}'::jsonb, merge_failure = 'held:no_checks', merge_built_at = %(now)s, merge_by = 'hub'"
     f" WHERE org_id = %(org)s AND state = 'open' AND number %% {MERGE_EVERY} = 1"
 )
