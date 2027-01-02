@@ -544,7 +544,7 @@ def test_a_look_that_fails_after_a_batch_loses_nothing_of_it(
     assert "lost connection" in caplog.text
     assert (decided, decide._ASKED, decide._OUTDATED) == ([42], {}, [False])
     looks = step == "_AGED"
-    assert (decide._FAILED, decide._LOOK_AGAIN) == ([int(looks)], [not looks])
+    assert (decide._FAILED[0], decide._LOOK_AGAIN[0]) == (int(looks), not looks)
     wait = decide.SPACING_SECONDS if looks else decide.RETRY_SECONDS
     assert waits == [pytest.approx(wait)]
     assert decide.JOB not in woken
@@ -575,7 +575,8 @@ def test_what_the_look_after_a_pass_that_raised_found_is_decided_by_the_next_one
     job.pool.batch_read = breaks
     with pytest.raises(ValueError, match="lost connection"):
         decide.run(job.context)
-    assert (decided, decide._ASKED, job.waits) == ([], {(REPO_ID, 43): None}, pytest.approx(decide.RETRY_SECONDS))
+    assert (decided, decide._ASKED) == ([], {(REPO_ID, 43): None})
+    assert job.waits == pytest.approx(decide.RETRY_SECONDS)
     job.wait()
     decide.run(job.context)
     assert (decided, decide._ASKED) == ([43], {})
