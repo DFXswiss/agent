@@ -580,25 +580,35 @@ def test_check_refuses_bad_clicks(tool: Tool, hub: HubFake, account: User) -> No
 
 
 @pytest.mark.parametrize("step", [{"step": "verify", "frame": 1}, {"step": "needs_human", "vnc_available": False}])
-def test_an_agents_click_is_answered_with_the_providers_demand_and_never_sent(
+def test_an_agents_click_is_answered_at_once_and_reaches_the_hub_that_tells_the_person(
     monkeypatch: pytest.MonkeyPatch, step: Json
 ) -> None:
     """ADR-4749 D15 and section 6: the provider's check asks for a human, so an agent's click is not carried out -
     and it is answered, never refused as a wrong argument and never dropped: the answer names the click as not done,
-    why, the closest ways and the state of the login, and nothing is sent to the device."""
+    why, the closest ways and the state of the login, at once and without waiting for the device. The click goes to
+    the hub once as the agent's request - the hub tells the person of every request of an agent to a device
+    (`tests/platform/hub/agents/test_actions.py`) - and a hub that does not take it never replaces the answer."""
     root = uuid7()
     prepared = {"id": root, "kind": "claude.login", "device": uuid7(), "keys": (b"", b""), "org": None}
     response = {"seq": 1, "status": "verified", "final": False, "body": step}
     view = {"state": "accepted", "expires_at": None, "picture": None, "responses": [response]}
     sent: list[Any] = []
+    reads: list[Any] = []
     monkeypatch.setattr(subscriptions, "resume", lambda *_args, **_options: prepared)
-    monkeypatch.setattr(subscriptions, "read", lambda *_args: view)
+
+    def read(*_args: Any) -> Json:
+        reads.append(1)
+        return view
+
+    monkeypatch.setattr(subscriptions, "read", read)
     monkeypatch.setattr(subscriptions, "submit", lambda *args, **_options: sent.append(args))
     agent = SimpleNamespace(actor=uuid7(), user_id=uuid7())
-    args = SimpleNamespace(wait=0, click="0.5,0.5", relay=False, request=root, out=None)
+    args = SimpleNamespace(wait=60, click="0.5,0.5", relay=False, request=root, out=None)
     with refusals.running() as ledger:
         found = subscriptions.check(cast(Any, agent), args, cast(Any, None))
-    assert sent == []
+    # one request of the agent to the hub, a follow-up of the login: the hub records it and tells the person
+    assert [(call[2], call[3], call[4]) for call in sent] == [("claude.login", {"click": {"x": 0.5, "y": 0.5}}, root)]
+    assert len(reads) == 1  # answered at once: the device's answer is not waited for
     assert (found["request_id"], found["step"]) == (root, step["step"])
     assert "next" in found  # the state of the login and what it waits for
     assert ledger.act_missing is True
@@ -607,8 +617,23 @@ def test_an_agents_click_is_answered_with_the_providers_demand_and_never_sent(
     assert (entry["reason"], entry["failure"], entry["request_id"]) == ("provider_asks_human", "human_check", root)
     for way in ("--relay", "--automatic", "API key"):
         assert way in entry["next"], way
+
+    # a hub that does not answer is named as what it is, beside the answer to the agent and never instead of it
+    def down(*_args: Any, **_options: Any) -> None:
+        raise PlatformError("hub_unreachable")
+
+    monkeypatch.setattr(subscriptions, "submit", down)
+    with refusals.running() as ledger:
+        found = subscriptions.check(cast(Any, agent), args, cast(Any, None))
+    assert found["step"] == step["step"]
+    assert [(entry["step"], entry["error"]) for entry in ledger.refused] == [
+        ("notice", "hub_unreachable"),
+        ("click", "device_request_failed"),
+    ]
+    monkeypatch.setattr(subscriptions, "submit", lambda *args, **_options: sent.append(args))
     # the person's own identity sends the click as before
     sent.clear()
+    args = SimpleNamespace(wait=0, click="0.5,0.5", relay=False, request=root, out=None)
     own = uuid7()
     person = SimpleNamespace(actor=own, user_id=own)
     with refusals.running() as ledger:

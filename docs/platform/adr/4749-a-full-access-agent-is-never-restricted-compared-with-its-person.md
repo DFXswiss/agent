@@ -285,15 +285,18 @@ The working rules on who merges into `main` without an order stay as they are (s
   Blocks today: nothing; before, a rule took the change of an agent for the change of nobody.
   Set by: [ADR-906](906-work-management.md), "The actor of a trigger", in its text before 2026-12-31.
 - **D15, the two sign-ins that run on the computer of the tool: not opened yet.**
-  Both are open work, not a rule that stays: each is opened by a pull request of its own.
+  Both are not opened yet and are opened by a following pull request; until then they stay named here as open.
   `mailbox signin` is opened when the listener runs where the platform reaches it and its page is answered to the agent as the other sign-in pages are (`src/agent_platform/signinpage.py`).
   `vault telegram` is opened when the agent gives phone, code and password without a terminal prompt, no plain value in a log, a text or an argument, and the session's image carries the client library.
   Place: `src/agent_platform/mailsignin.py` with `mailboxes.py`, and `telegramlogin.py` with `vault.py`.
   Blocks: `mailbox signin` needs a listener on the computer of the tool and names its page only on the terminal; `vault telegram` reads phone, code and password from the terminal while it runs.
   In the session of the hosted orchestrator the tool refuses both altogether (`src/agent_platform/relay.py`): the guest has neither the listener's browser nor the client library of the Telegram sign-in.
   Opened since: `github connect`, `claude login`, `program login`, `subscriptions add` and `subscriptions login` answer the page's address and code to the agent that asks for them (`--show-page`, `--out`, `src/agent_platform/signinpage.py`), and `claude login` and `program login` run in a session.
-  An agent's click into a check for humans is answered by the tool and by the device instead of being refused as a wrong argument or dropped.
-  That click is never carried out: that the provider asks for a human is section 6.
+  The click into a provider's check for humans stays with a human.
+  That is the provider's condition (section 6), not a limit of the platform: the platform sets no rule of its own against the agent here.
+  The agent learns at once what the login waits for: the tool answers `not_done` with `provider_asks_human`, the state of the login and the closest ways, without waiting for the device.
+  The person is told at once as well, after the fact and never blocking: the click reaches the hub as a request of the agent, and the hub records it with agent and person and sends the person its notice (`agent.account_change`, `device_request`).
+  The device answers that request `needs_human` and does not click.
   Set by: [ADR-904](904-hosted-session-with-the-owners-full-capabilities.md) stages S2b and S2c and ADR-1528 section 3; no decision names the agent.
 
 ### 5. Superseded decisions

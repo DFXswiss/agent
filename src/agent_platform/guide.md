@@ -2931,7 +2931,7 @@ printf '%s' "$PASSWORD" | agent-platform subscriptions add --name "Ada" --mailbo
 agent-platform subscriptions add --name "Ben" --automatic --email ben@example.com --register-name "Ben Example" --birth-date 1990-04-01 --consent terms --consent age   # a new account; only consents the account holder gave
 agent-platform subscriptions add-many --file subscriptions.json --wait 120   # several at once, each in its own sandbox; one result each
 agent-platform subscriptions check --request <request_id> --out frame.jpg   # a check for humans: the picture for a person
-agent-platform subscriptions check --request <request_id> --click 0.31,0.52   # the person's click (signed as the user); an agent's is never carried out: the answer is `not_done` with `provider_asks_human`, the state of the login and the closest ways
+agent-platform subscriptions check --request <request_id> --click 0.31,0.52   # the person's click (signed as the user); an agent's is never carried out: the answer is at once `not_done` with `provider_asks_human`, the state of the login and the closest ways, and the hub tells the person
 agent-platform subscriptions check --request <request_id> --relay   # give the automation up: link and code instead
 agent-platform subscriptions add --name "Ada" --automatic --vnc   # a check for humans opens its screen in your user's VNC viewer by itself
 agent-platform vnc --task <task_id>   # your user is needed: opens the open platform browser in the native viewer on this computer, connected (Screen Sharing on macOS, else vncviewer); or --login <request_id>, --mac <session_id>

@@ -183,9 +183,11 @@ subscriptions do not replace each other:
   into that picture
   (fractions of its width and height; only when the tool signs as the user itself), `--relay` gives the automation up
   (the device answers the link). The check for humans is done by a person; the platform only carries the click. The
-  click of an agent with its own identity is not sent and never dropped without a word (ADR-4749 D15 and section 6):
-  the answer is `not_done` with the entry `click` (`device_request_failed`, `provider_asks_human`), the state of the
-  login and the closest ways; a device that gets such a click all the same answers it `needs_human`.
+  click of an agent with its own identity is never carried out - the provider's condition, ADR-4749 section 6 - and
+  never dropped without a word (D15): the answer is at once `not_done` with the entry `click`
+  (`device_request_failed`, `provider_asks_human`), the state of the login and the closest ways. The click goes to the
+  hub as the agent's request, so the hub records it and tells the person at once; the device answers it `needs_human`
+  and does not click. A hub that does not take it is the second entry `notice` with its own error.
 - `subscriptions add|login [--show-page | --out FILE]`: the page of the sign-in for an agent
   (`agent_platform.signinpage`): its address and code in the answer or a file, never in a browser the tool starts, on
   standard error or in a text of the answer.
@@ -1875,9 +1877,20 @@ def check(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     view = read(account, prepared)
     before = _newest_frame(view)
     if point is not None and account.actor != account.user_id:
-        # the provider's check asks for a human (ADR-4749 section 6): an agent's click is neither sent nor dropped
-        # without a word - the answer names the provider's demand and the closest ways, with the state of the login
+        # the provider's check asks for a human (the provider's condition, ADR-4749 section 6): an agent's click is
+        # never carried out and never dropped without a word. The agent is answered at once, without waiting for the
+        # device: the provider's demand and the closest ways, with the state of the login. The click still goes to
+        # the hub as a request of the agent, which the device answers `needs_human` and never carries out: so the hub
+        # records it with agent and person and tells the person at once, after its commit (`agent.account_change`,
+        # `device_request`). A hub that does not take it is named beside the answer, never instead of it
+        attempt: dict[str, Any] = {"click": point}
+        if org is not None:
+            attempt["owner"] = org
         point = None
+        try:
+            submit(account, (prepared["device"], prepared["keys"]), prepared["kind"], attempt, prepared["id"], org=org)
+        except PlatformError as error:
+            refusals.not_done("notice", error, request_id=prepared["id"])
         refusals.not_done(
             "click",
             PlatformError("device_request_failed", failure="human_check", reason="provider_asks_human"),

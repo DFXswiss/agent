@@ -10,5 +10,7 @@ A description only; no field, type or value changes, so no client or hub reads a
   The device answers once for each picture of the check, so an agent's clicks never use up the responses of a request.
   Every client already reads the step: the web client (`web/src/core/requests/bodies.ts`) and the agent tool
   (`agent_platform.devicereq`) take it from any login, with or without `vnc` in the root.
-  An older device keeps dropping the click; the agent tool answers an agent's click itself and sends none
+  An older device keeps dropping the click; the agent tool answers an agent's click itself, at once
   (`agent_platform.subscriptions.check`), so no agent waits for such a device.
+  The tool sends the click as the agent's request all the same: the hub records it and tells the person at once
+  (`agent.account_change`, `device_request`), as it does for every request of an agent to a device.
