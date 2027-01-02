@@ -264,6 +264,49 @@ describe('the lists on the screen', () => {
     }
   });
 
+  it('shares the bound among the reads of a workgroup that overlap, whatever began them', async () => {
+    // review 2 of DFXswiss/agent#5260: a frame of the hub and a change on the page each began readers of their own, so
+    // twice as many lists and more were read at the same time
+    const store = createStore();
+    const lists = 2 * READS_AT_ONCE;
+    const waiting: (() => void)[] = [];
+    let [running, most, began] = [0, 0, 0];
+    const read = async () => {
+      began += 1;
+      running += 1;
+      most = Math.max(most, running);
+      await new Promise<void>((resolve) => waiting.push(resolve));
+      running -= 1;
+    };
+    for (let list = 0; list < lists; list += 1) watchQuery(store, 'wg', read);
+    const beside = vi.fn(() => Promise.resolve());
+    watchQuery(store, 'other', beside);
+    // a frame, and two changes on the page while its reads run
+    const all = [rereadShown(store, 'wg'), rereadQueries(store, 'wg'), rereadQueries(store, 'wg')];
+    expect(running).toBe(READS_AT_ONCE);
+    // the bound is the workgroup's own: the lists of another one are read beside them
+    await rereadShown(store, 'other');
+    expect(beside).toHaveBeenCalledTimes(1);
+    // each read that ends lets the one that waits longest begin, until every one that was asked for is done
+    for (let next = waiting.shift(); next !== undefined; next = waiting.shift()) {
+      next();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(running).toBeLessThanOrEqual(READS_AT_ONCE);
+    }
+    await Promise.all(all);
+    expect(most).toBe(READS_AT_ONCE);
+    expect(began).toBe(all.length * lists);
+    // nothing of it is left: the next read begins at once again
+    const later = rereadQueries(store, 'wg');
+    expect(running).toBe(READS_AT_ONCE);
+    for (let next = waiting.shift(); next !== undefined; next = waiting.shift()) {
+      next();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    await later;
+    expect(began).toBe((all.length + 1) * lists);
+  });
+
   /** A list on the screen with the link `a`, whose reason the hub stored as `unread`, and the hub's side of it. */
   async function reasons() {
     const t = await taskWorld();

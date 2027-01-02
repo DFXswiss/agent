@@ -367,6 +367,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("installation_reach", ORG_ROWS),
     TableRule("core_branch", ORG_ROWS),
     TableRule("core_base_move", ORG_ROWS),  # ADR-3826: the newest move of a branch
+    TableRule("core_pull_awaited", ORG_ROWS),  # ADR-4716: the check results the pull readers still wait for
     TableRule("core_branch_place", ORG_ROWS),
     # the heads of a branch, its red phases and then their causes (ADR-4679) and notices (ADR-4979)
     TableRule("core_branch_head", ORG_ROWS),

@@ -2709,6 +2709,9 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
 
 ### 6.3 Control, idle, resume, stop
 
+> Target of [ADR-5806](../adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): the hub ends a session once its job is done and its final archive is complete; no session is suspended when idle or resumed, and a follow-up starts a successor from the archive at the hub.
+> This section changes with the pull requests of steps 8 and 9 of ADR-5806 and describes today's state until each of them is merged.
+
 - Interrupt: `tmux send-keys Escape`.
   Stop: `systemctl stop agent-session-<id>` (SIGTERM, 10 s, SIGKILL), close
   window → `stopped`.
@@ -2881,6 +2884,9 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
 > D-538-3 names for the session's events writes the event; the runner sees the type and the IDs.
 
 ### 6.6 Context checkpoints and restore (KOR-33, ADR-072)
+
+> Target of [ADR-5806](../adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): every agent gets a final archive at the hub, a subagent included, kept per conversation, and a device keeps no copy of it once the hub holds it.
+> This section changes with the pull requests of steps 4, 5, 8 and 10 of ADR-5806 and describes today's state until each of them is merged.
 
 - Area `agent_runner/contexts/`.
   A checkpoint of a main session is due when the guest reports `idle`, `suspended`,
@@ -6879,6 +6885,9 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
 > resumes and ends the child and keeps the IDs, states and limits, and no longer builds or reads the prompt or the
 > result.
 > Until then this section describes today's state.
+
+> Target of [ADR-5806](../adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): the hub ends a child once its job is done, nothing of a child is suspended or resumed, its conversation lies in an archive at the hub, and a further instruction starts a successor from that archive.
+> This section changes with the pull requests of steps 2 to 7 and step 9 of ADR-5806 and describes today's state until each of them is merged.
 
 - Created only after hub acceptance of `subagent.request` (the limits depth and total are settings of the hub,
   ADR-088 §2, enforced in check H4; the runner pre-checks them with the values of the device state's `limits`).

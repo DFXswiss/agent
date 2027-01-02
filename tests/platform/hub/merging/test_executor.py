@@ -344,6 +344,28 @@ def test_a_moved_head_a_new_policy_and_a_failed_assessment_stop_the_merge(checkp
     assert writer.calls == []
 
 
+def test_a_request_pinned_to_the_previous_revision_of_the_rules_is_refused(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Revision 10 of the assessment's rules (`merge_engine.ENGINE`: a head of result rows alone without a review record
+    has no unknown count of merge blockers) is another policy version than revision 9, so a request pinned before it
+    is refused instead of merged under the changed rules."""
+    with monkeypatch.context() as earlier:
+        earlier.setattr(merge_engine, "ENGINE", "9")
+        previous = merge_engine._version()
+    assert merge_engine.ENGINE == "10"
+    assert previous != merge_engine.VERSION
+    assert merge_engine._version() == merge_engine.VERSION
+    engine, writer = Engine(version_now=previous), Writer()
+    ident = queued(checkpoints, 4310, engine)
+    [(pinned,)] = checkpoints.outbox.desk.rows("SELECT policy_version FROM hub.merge_request WHERE id = %s", ident)
+    assert pinned == previous
+    engine.version_now = merge_engine.VERSION
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:2] == ("refused", "policy_changed")
+    assert writer.calls == []
+
+
 @pytest.mark.parametrize(
     ("refused", "reason"),
     [
