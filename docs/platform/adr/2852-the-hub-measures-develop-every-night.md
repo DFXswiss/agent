@@ -402,7 +402,8 @@ So each pass of `measuring.renew` ends with a look at every measured repository,
   The reasons are `no_task`, `to_merge`, `tries_spent`, `stopped`, `no_device`, `stands_still`, `lists_refused`, `lists_not_read`, `run_under_way` and `not_started`.
   While a row that ends up to the last moment the notice covers is neither renewed nor too old, nothing more is told; then the next row may begin a new episode.
   So an organization where nothing is renewed hears of it again at most about every 18 hours, and a row nobody ever renews silences no later one.
-- **Nothing new is stored**: the reference of the newest notice carries that last moment, and the rest follows from the lists. Two hubs at once take turns under the lock of the starts.
+- **Nothing new is stored**: the reference of the newest notice carries that last moment, and the rest follows from the lists.
+  Two hubs at once take turns under the lock of the starts.
 - **Its limits**: a pull request that renews a row by hand is known only once it is named as the row's repair, and a task alone named there holds no notice back.
   A row already too old is not told here: the branch is red then, which `branch.red` tells ([ADR-4979](4979-the-responsible-people-hear-once-of-a-red-branch.md)).
   A repository that is not in `measuring/repositories.json` has neither a renewal nor this warning.
