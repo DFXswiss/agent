@@ -348,6 +348,8 @@ def test_a_registration_its_repetition_and_the_net_start_the_child_once(  # noqa
     [child] = {str(answer["child_session_id"]) for answer in answers}
     assert sorted(answer.get("replayed", False) for answer in answers) == [False, not joins]
     assert answers[0]["child_access"] == answers[1]["child_access"] is not None
+    if joins:  # the one answer, whole
+        assert answers[0] == answers[1]
     assert passes == [1]
     late = ops.register(body).json()
     assert (late["replayed"], late["child_session_id"]) == (True, child)

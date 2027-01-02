@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import itertools
 import logging
-import math
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -447,7 +446,6 @@ def test_the_tasks_follow_a_retired_device_and_a_failing_batch_is_logged_and_lef
     tasks with a running operation on the device rest. The second of three batches fails: it is logged with its tasks,
     the batch after it still runs, and the comparison of the job corrects what is left and logs it."""
     monkeypatch.setattr(session_signals, "BATCH", BATCH)
-    monkeypatch.setattr(operation_jobs, "HOLD_SECONDS", math.inf)  # the two tasks are one part, however slow
     tasks = _resting(situation)
     device = situation.scene.device
     unbound()  # the sweep of the scheduler's subscriber would end the sessions: the states follow the device alone here
@@ -476,9 +474,7 @@ def test_the_tasks_follow_a_retired_device_and_a_failing_batch_is_logged_and_lef
         assert operation_jobs.settle_lagging(context) == 2
         assert operation_jobs.settle_lagging(context) == 0
     assert _states(situation, tasks) == [IDLE] * TASKS
-    lines = _lagging_lines(caplog)
-    assert len(lines) == 1
-    assert f"tasks={','.join(tasks[2:4])}:" in lines[0]
+    assert _logged(caplog) == [[tasks[2]], [tasks[3]]]  # the first part has one task, the second what is left
 
 
 def test_a_retired_device_ends_its_resting_sessions_at_once(
@@ -605,15 +601,16 @@ class Clock:
         self.paused()
 
 
-def _timed(monkeypatch: pytest.MonkeyPatch, seconds: float) -> tuple[Clock, list[str]]:
-    """The comparison on a `Clock` by which each task takes `seconds` under the audit lock; the tasks it settled, in
-    their order."""
+def _timed(monkeypatch: pytest.MonkeyPatch, *seconds: float) -> tuple[Clock, list[str]]:
+    """The comparison on a `Clock` by which each task takes `seconds` under the audit lock, one value per part and the
+    last one for all further parts; the tasks it settled, in their order."""
     clock = Clock()
     seen: list[str] = []
+    per_task = itertools.chain(seconds, itertools.repeat(seconds[-1]))
 
     def settled(connection: Any, tasks: Any, now: datetime, actor: Any, effects: Effects) -> list[UUID]:
         seen.extend(str(task) for task in tasks)
-        clock.now += seconds
+        clock.now += next(per_task) * len(tasks)
         return settle_all(connection, tasks, now, actor, effects)
 
     monkeypatch.setattr(operation_jobs, "time", clock)
@@ -629,10 +626,11 @@ def _logged(caplog: pytest.LogCaptureFixture) -> list[list[str]]:
 @pytest.mark.parametrize(
     ("seconds", "batch", "sizes"),
     [
-        (0.001, 10, [5]),  # all fit into one hold
-        (0.001, BATCH, [2, 2, 1]),  # no part has more tasks than a batch
-        (0.02, 10, [2, 2, 1]),  # a third task would end after the bound
-        (0.3, 10, [1, 1, 1, 1, 1]),  # a task longer than the bound is a part of its own
+        ([0.001], 10, [1, 4]),  # after the first task all others fit into one hold
+        ([0.001], BATCH, [1, 2, 2]),  # no part has more tasks than a batch
+        ([0.02], 10, [1, 2, 2]),  # a third task would end after the bound
+        ([0.3], 10, [1, 1, 1, 1, 1]),  # a task longer than the bound is a part of its own
+        ([0.02, 0.06, 0.02], 10, [1, 2, 1, 1]),  # a part that held the lock too long makes the next one smaller
     ],
 )
 def test_the_comparison_holds_the_audit_lock_by_time_and_corrects_every_task_in_one_pass(
@@ -640,17 +638,17 @@ def test_the_comparison_holds_the_audit_lock_by_time_and_corrects_every_task_in_
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     *,
-    seconds: float,
+    seconds: list[float],
     batch: int,
     sizes: list[int],
 ) -> None:
-    """However many tasks lag, a transaction begins no further one once it would hold the lock longer than the bound.
-    Between two parts the lock is free and what the part corrected is committed; each part is logged once."""
+    """However many tasks lag, a part has as many as fit into the bound by the time the part before took. Between two
+    parts the lock is free and what the part corrected is committed; each part is logged once."""
     monkeypatch.setattr(operation_jobs, "BATCH", batch)
     tasks = _resting(situation)
     _offline_unseen(situation)
     context = situation.hub.app.state.hub
-    clock, seen = _timed(monkeypatch, seconds)
+    clock, seen = _timed(monkeypatch, *seconds)
     committed: list[int] = []
 
     def between() -> None:
@@ -669,6 +667,24 @@ def test_the_comparison_holds_the_audit_lock_by_time_and_corrects_every_task_in_
     ends = list(itertools.accumulate(sizes))
     assert committed == ends[:-1]
     assert _logged(caplog) == [tasks[end - size : end] for end, size in zip(ends, sizes, strict=True)]
+
+
+@pytest.mark.parametrize(
+    ("tasks", "held", "size"),
+    [
+        (1, 0.0, 10),  # too short to measure: a whole batch, never more
+        (1, 0.004, 10),
+        (1, 0.01, 5),
+        (4, 0.01, 10),
+        (10, 0.1, 5),
+        (10, 2.0, 1),  # never less than one task
+    ],
+)
+def test_the_size_of_the_next_part_follows_the_time_per_task_of_the_part_before(
+    tasks: int, held: float, size: int
+) -> None:
+    assert operation_jobs.HOLD_SECONDS * 1000 < chain.BRIEF_WAIT_MS
+    assert operation_jobs._size(tasks, held) == size
 
 
 def test_a_held_audit_lock_does_not_end_the_comparison_before_its_retry_time(

@@ -13,16 +13,19 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.attention import store as attention
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.events.store import send_events
 from agent_hub.outbox import parts, process, routes
 from agent_hub.sessions.taskstate import settle_all
+from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.outbox.support import Outbox, item
+from tests.platform.hub.tasks.support import frames
 
 ALERT = {"alert": "vm_budget_exceeded", "value": 2}
 SEQS = "SELECT id::text, scope_seq FROM hub.event WHERE scope_id = %s ORDER BY scope_seq"
@@ -83,9 +86,9 @@ def test_the_tasks_of_the_steps_of_a_part_are_settled_once_after_the_last(
     name it, before the scope heads; a refused step settles nothing, and the task ends in the state its rows give."""
     order: list[Any] = []
 
-    def settled(connection: Any, tasks: Any, *args: Any) -> None:
+    def settled(connection: Any, tasks: Any, *args: Any, **options: Any) -> None:
         order.append([str(task) for task in tasks])
-        settle_all(connection, tasks, *args)
+        settle_all(connection, tasks, *args, **options)
 
     def sent(*args: Any, **kwargs: Any) -> Any:
         order.append("heads")
@@ -106,6 +109,116 @@ def test_the_tasks_of_the_steps_of_a_part_are_settled_once_after_the_last(
     refused = step(ops, 11, done[0], "executing")  # it ended already
     assert ops.outbox.statuses(refused) == [(11, "rejected", "request_invalid")]
     assert order == [[]]
+
+
+@pytest.fixture
+def derived(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """The tasks of every derivation of attention records, in the order of the calls."""
+    found: list[list[str]] = []
+    real = attention.refresh_all
+
+    def noted(connection: Any, tasks: Any, *args: Any, **options: Any) -> Any:
+        found.append(sorted(str(task) for task in tasks))
+        return real(connection, tasks, *args, **options)
+
+    monkeypatch.setattr(attention, "refresh_all", noted)
+    return found
+
+
+def states(ops: Ops, task: str) -> list[str]:
+    rows = ops.desk.rows("SELECT state FROM hub.task_transition WHERE task_id = %s ORDER BY seq", task)
+    return [row[0] for row in rows]
+
+
+def records(ops: Ops, *tasks: str) -> list[tuple[Any, ...]]:
+    found: list[tuple[Any, ...]] = ops.desk.rows(
+        "SELECT t.state, a.category, a.reason FROM hub.task t JOIN hub.task_attention a ON a.task_id = t.id"
+        " WHERE t.id = ANY(%s::uuid[])",
+        list(tasks),
+    )
+    return found
+
+
+@pytest.mark.parametrize("events", [True, False])
+def test_the_tasks_of_the_transitions_of_a_part_are_derived_together(
+    ops: Ops, derived: list[list[str]], published: MemoryPublisher, events: bool
+) -> None:
+    """Derived after every transition, the tasks were two thirds of the time a push held the audit lock the whole hub
+    waits for. Each step keeps its frame, which carries the meaning the derivation stored, without a second one."""
+    begun = [ops.session() for _ in range(6)]
+    tasks, sessions = [task for task, _session in begun], [session for _task, session in begun]
+    steps = [ops.outbox.transition(seq, session, "idle") for seq, session in enumerate(sessions, 1)]
+    if events:
+        steps.append(ops.outbox.output(7, sessions[0]))
+    published.clear()
+    assert {found[1] for found in ops.outbox.statuses(*steps)} == {"ok"}
+    assert derived == [sorted(tasks)]
+    assert {row[0] for row in records(ops, *tasks)} == {"idle"}
+    sent = [frame["session"] for frame in frames(published, "session")]
+    assert [(row["session_id"], row["state"], row["meaning"]["kind"]) for row in sent] == [
+        (session, "idle", "rest") for session in sessions
+    ]
+    assert sorted(frame["task_id"] for frame in frames(published, "task")) == sorted(tasks)
+
+
+def test_a_turn_that_begins_and_ends_in_one_part_is_not_skipped(ops: Ops, derived: list[list[str]]) -> None:
+    """Who waits for the end of a turn learns it also when the device reports its beginning in the same push: every
+    state a session of the task took is derived, with the tasks left until then."""
+    (task, session), (other, beside) = ops.session(), ops.session()
+    assert ops.outbox.statuses(ops.outbox.transition(1, session, "idle")) == [(1, "ok", None)]
+    [(before,)] = ops.desk.rows("SELECT seq FROM hub.task_attention WHERE task_id = %s", task)
+    derived.clear()
+    steps = [
+        ops.outbox.transition(2, session, "working"),
+        ops.outbox.transition(3, beside, "idle"),
+        ops.outbox.transition(4, session, "idle"),
+    ]
+    assert {found[1] for found in ops.outbox.statuses(*steps)} == {"ok"}
+    assert derived == [sorted([task, other]), [task]]
+    assert states(ops, task)[-3:] == ["idle", "working", "idle"]
+    [(after,)] = ops.desk.rows("SELECT seq FROM hub.task_attention WHERE task_id = %s", task)
+    assert after > before
+
+
+def test_a_refused_transition_leaves_no_task(ops: Ops, derived: list[list[str]]) -> None:
+    (task, session), (_other, beside) = ops.session(), ops.session()
+    steps = [
+        ops.outbox.transition(1, session, "idle"),
+        ops.outbox.transition(2, beside, "vm_ready"),  # no step back into the start
+        ops.outbox.transition(3, new_id(), "idle"),
+    ]
+    assert [found[1] for found in ops.outbox.statuses(*steps)] == ["ok", "rejected", "rejected"]
+    assert derived == [[task]]
+
+
+def test_an_item_that_reads_the_derived_task_finds_it(ops: Ops, derived: list[list[str]]) -> None:
+    """The tasks left so far are settled before an item whose handler may read them; a read of the platform reads none
+    of them, and neither does a step of an operation."""
+    (task, session), (other, beside) = ops.session(), ops.session()
+    operation = ops.decide(beside)[0]
+    derived.clear()
+    steps = [
+        ops.outbox.transition(1, session, "idle"),
+        step(ops, 2, operation, "executing"),
+        ops.outbox.audit(3, "runner.alert", ALERT, target_kind="device"),
+        ops.outbox.transition(4, beside, "idle"),
+    ]
+    assert {found[1] for found in ops.outbox.statuses(*steps)} == {"ok"}
+    assert derived == [[task], [other]]
+
+
+def test_the_end_of_a_session_derives_its_task_at_once(ops: Ops, derived: list[list[str]]) -> None:
+    """What follows an end - the next main session, the carry-over of its prompts - reads the derived task."""
+    (task, session), (other, beside) = ops.session(), ops.session()
+    steps = [
+        ops.outbox.transition(1, beside, "idle"),
+        ops.outbox.transition(2, session, "stopping"),
+        ops.outbox.transition(3, session, "stopped"),
+    ]
+    assert {found[1] for found in ops.outbox.statuses(*steps)} == {"ok"}
+    assert derived[0] == sorted([task, other])
+    assert [task] in derived[1:]
+    assert ops.desk.session(session)["state"] == "stopped"
 
 
 def test_an_event_with_an_audit_row_names_its_seq_beside_a_step(ops: Ops, pushes: parts.Pushes) -> None:
