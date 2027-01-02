@@ -12,7 +12,6 @@ from agent_hub.db import pool as pool_module
 from tests.platform.hub.conftest import HubDatabase
 
 READ = "SELECT %s::int + 1"
-TABLE = "CREATE TEMP TABLE shape (value int)"
 
 
 @pytest.fixture
@@ -103,9 +102,11 @@ def test_a_statement_the_server_lost_is_prepared_anew(connection: psycopg.Connec
     assert read(connection) == 2
 
 
-def test_a_changed_object_drops_them(connection: psycopg.Connection[Any]) -> None:
-    connection.execute(TABLE)
-    read(connection)
-    connection.execute("DROP TABLE shape")
-    connection.commit()
-    assert prepared(connection) == set()
+def test_a_changed_object_drops_them(migrated_db: HubDatabase) -> None:
+    with psycopg.connect(migrated_db.owner_url) as owner:
+        pool_module.configure(owner)
+        owner.execute("CREATE TABLE public.shape (value int)")
+        read(owner)
+        owner.execute("DROP TABLE public.shape")
+        owner.commit()
+        assert prepared(owner) == set()

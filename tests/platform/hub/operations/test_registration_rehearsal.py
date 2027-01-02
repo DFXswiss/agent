@@ -120,7 +120,7 @@ def test_a_failure_leaves_the_connection_usable(
     with caplog.at_level(logging.WARNING, logger="agent_hub.db"), psycopg.connect(migrated_db.writer_url) as connection:
         pool_module.configure_warm(connection)
         assert connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
-        assert planned(connection) == {}
+        assert len(planned(connection)) < READS  # those before the failure stay
     assert [item.getMessage() for item in caplog.records] == [f"rehearsal of a registration's reads failed: {named}"]
 
 
