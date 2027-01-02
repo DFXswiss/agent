@@ -138,7 +138,8 @@ def kept(account: Account, pull: dict[str, Any], org: str | None) -> tuple[list[
     found: list[dict[str, Any]] = []
     answer = account.call("GET", f"/v1/me/release-reviews?{query}")
     following = answer.get("reviews_next_before")
-    for _page in range(PAGES_MAX):
+    pages = 0
+    while True:
         listed = answer.get("reviews")
         if not isinstance(listed, list) or not (following is None or isinstance(following, str)):
             raise unverified("response_invalid")
@@ -146,12 +147,12 @@ def kept(account: Account, pull: dict[str, Any], org: str | None) -> tuple[list[
             if not isinstance(item, dict) or not _is_id(item.get("org_id")):
                 raise unverified("response_invalid")
             found.append({"org_id": item["org_id"], **_view(item, pull)})
-        if following is None:
-            break
+        pages += 1
+        if following is None or pages == PAGES_MAX:
+            return found, following is not None
         more = urlencode({"part": "reviews", "before": following}, quote_via=quote)
         answer = account.call("GET", f"/v1/me/release-reviews?{query}&{more}")
         following = answer.get("next_before")
-    return found, following is not None
 
 
 def _refused(reason: str, **fields: object) -> PlatformError:

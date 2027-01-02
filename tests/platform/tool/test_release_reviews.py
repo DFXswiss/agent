@@ -162,14 +162,46 @@ def test_the_state_reads_every_page(scene: Scene) -> None:
         {"reviews": [review(SECURITY_REVIEW), review(RELEASE_REVIEW)]},
         {"reviews": [review(RELEASE_REVIEW), review(SECURITY_REVIEW, can_start="yes")]},
         {"reviews": [review(RELEASE_REVIEW), review(SECURITY_REVIEW, builds_on={"task_id": "x", "head_sha": "a"})]},
+        {"reviews": [review(RELEASE_REVIEW, state=None), review(SECURITY_REVIEW)]},
     ],
-    ids=["number", "repo", "open", "place", "order", "can_start", "earlier"],
+    ids=["number", "repo", "open", "place", "order", "can_start", "earlier", "state"],
 )
 def test_an_answer_out_of_form_is_not_shown_and_starts_nothing(scene: Scene, change: Json) -> None:
     scene.keeps({**view(scene.wg), **change})
     assert scene.tool.run("release", "reviews", *PULL)[1]["reason"] == "response_invalid"
     assert scene.start()[1]["reason"] == "response_invalid"
     assert scene.sent() == []
+
+
+def test_an_answer_without_a_field_or_a_list_out_of_form_is_not_shown(scene: Scene) -> None:
+    part = {name: value for name, value in view(scene.wg).items() if name != "start_in"}
+    scene.keeps(part)
+    assert scene.tool.run("release", "reviews", *PULL)[1]["reason"] == "response_invalid"
+    assert scene.tool.run("release", "reviews", *PULL, "--org", scene.org)[1]["reason"] == "response_invalid"
+    for listed in (None, ["no entry"], [{"org_id": "no id", **view(scene.wg)}]):
+        scene.serve("GET", ME, 200, {"reviews": listed, "reviews_total": 1, "reviews_next_before": None})
+        assert scene.tool.run("release", "reviews", *PULL)[1]["reason"] == "response_invalid"
+    scene.serve("GET", ME, 200, {"reviews": [], "reviews_total": 0, "reviews_next_before": 7})
+    assert scene.tool.run("release", "reviews", *PULL)[1]["reason"] == "response_invalid"
+    assert scene.sent() == []
+
+
+def test_the_state_says_when_more_organizations_follow_than_it_read(scene: Scene) -> None:
+    listed = [{"org_id": scene.org, **view(scene.wg)}]
+    scene.serve("GET", ME, 200, {"reviews": listed, "reviews_next_before": "next", "next_before": "next"})
+    found = scene.tool.run("release", "reviews", *PULL)[1]
+    assert (len(found["orgs"]), found["cut"]) == (release_reviews.PAGES_MAX, True)
+    assert len(scene.sent(ME)) == release_reviews.PAGES_MAX
+
+
+def test_a_release_no_organization_keeps_starts_nothing(scene: Scene) -> None:
+    scene.keeps()
+    code, refused = scene.start()
+    assert (code != 0, refused["error"], refused["reason"]) == (True, "hub_refused", release_reviews.NOT_KEPT)
+    assert scene.sent() == []
+    scene.serve("GET", f"/v1/orgs/{scene.org}/release-reviews", 503, {"error": "unavailable"})
+    failed = scene.start(RELEASE_REVIEW, "--org", scene.org)[1]
+    assert (failed["ok"], "reason" in failed) == (False, False)  # a hub that fails is no release nobody keeps
 
 
 # --- the start ---
@@ -229,7 +261,7 @@ def test_several_organizations_need_a_name(scene: Scene) -> None:
         (("--pull", "0"), "pull"),
         (("--pull", str(2**31)), "pull"),
         (("--pull", "7", "--repo", "no repository"), "repo"),
-        (("--pull", "7", "--repo", "-owner/name"), "repo"),
+        (("--pull", "7", "--repo", "owner/name/more"), "repo"),
         (("--pull", "7", "--type", "review"), "type"),
         (("--pull", "7", "--head", "abc"), "head"),
         (("--pull", "7", "--head", "A" * 40), "head"),
@@ -238,9 +270,7 @@ def test_several_organizations_need_a_name(scene: Scene) -> None:
         (("--pull", "7", "--org", EARLIER_TASK, "--wg", EARLIER_TASK), "org"),
     ],
 )
-def test_a_wrong_option_is_refused_before_anything_is_sent(
-    scene: Scene, options: tuple[str, ...], reason: str
-) -> None:
+def test_a_wrong_option_is_refused_before_anything_is_sent(scene: Scene, options: tuple[str, ...], reason: str) -> None:
     scene.keeps(view(scene.wg))
     given = options if "--type" in options else (*options, "--type", RELEASE_REVIEW)
     code, refused = scene.tool.run("release", "review-start", *given)

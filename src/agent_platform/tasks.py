@@ -397,8 +397,7 @@ def task_create(
         body["placement"] = placement
     if analysis is not None:
         body["analysis"] = analysis
-    if release_review is not None:
-        body["release_review"] = release_review
+    body.update({} if release_review is None else {"release_review": release_review})
     try:
         answer = _posted(account, body, chosen, optional_mode)
     except PlatformError as error:
