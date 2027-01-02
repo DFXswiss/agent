@@ -8,11 +8,12 @@ it its session's creation.
 
 Measured, `ROUNDS` + 1 times each, the first call after the seeding included: `creations.settle` of every repository
 (the rounds of the registrations) and of one (the end of an operation, the CI controller's question),
-`creations.judge` (the find itself) and `creations.keep_one` (the stored result of a creation). No plan reads `runner.operation` or `runner.creation_post` by a `Seq Scan`; the
-undecided finds come from the index `operation_undecided`, the `POST`s of a head from `creation_post_branch` (runner
-migration `20270101094500_creation_post`). The test marked `timing` holds the bound, in a measuring run of the
-response times (`-p response_times_recorder`). The test of every run (ADR-3753) judges the same answers and plans on the
-smaller volume `PLANNED`, no time."""
+`creations.judge` (the find itself) and `creations.keep_one` (the stored result of a creation). No plan reads
+`runner.operation` or `runner.creation_post` by a `Seq Scan`; the undecided finds come from the index
+`operation_undecided`, the `POST`s of a head from `creation_post_branch` (runner migration
+`20270101094500_creation_post`). The test marked `timing` holds the bound, in a measuring run of the response times
+(`-p response_times_recorder`). The test of every run (ADR-3753) judges the same answers and plans on the smaller
+volume `PLANNED`, no time."""
 
 from __future__ import annotations
 
