@@ -13,7 +13,6 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_runner.contexts import env as context_env
 from agent_runner.contexts import gittree
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors
@@ -26,7 +25,7 @@ from agent_runner.sessions.journal import JournalRecordInvalid
 from ..reconcile.rig import Rig, pid, seal
 from ..sessions.kit import ORG, TASK, WG, WG_OTHER, session_id
 from ..sync.fakehub import CONTRACTS
-from .kit import REQUESTED_AT, OKit, Rounds, pull, run, setup
+from .kit import REQUESTED_AT, OKit, pull, run, setup
 
 REPO = "example-org/example-repo"
 TAG = "q2-ZbJp1y8xN0vT4kLm7Wc3sRf5Hd9Ge6Ua2Yo0PiaQ"
@@ -875,59 +874,27 @@ async def unpushed_rest(env: Any, sid: str, commit: str) -> None:
         await conn.execute("UPDATE runner.session SET state = 'stopped' WHERE id = %s", (sid,))
 
 
-@pytest.mark.parametrize(
-    ("task", "vm_state", "after"),
-    [
-        (TASK, "running", (True, True, "git_unsaved")),  # asked again; the answer stays until the new one
-        (TASK, "stopped", (True, False, None)),  # unknown until the VM runs, and no request keeps the VM
-        (OTHER_TASK, "running", (False, False, "git_unsaved")),
-    ],
-)
-def test_a_push_on_another_device_saves_the_commits_made_here(
-    rig: Rig, task: str, vm_state: str, after: tuple[bool, bool, str | None]
-) -> None:
-    """ADR-4681 section 8: the task moved to another device, which went on from the commit made here and pushed. Red
-    before: nobody told this device, so the earlier session held its task until its VM was deleted."""
+def test_the_signed_result_of_another_device_saves_no_commit_made_here(rig: Rig) -> None:
+    """ADR-4681 section 8: a device of the workgroup can sign a result of a push the hub never registered. It is kept
+    like every result and proves nothing: the commit stays unsaved, and the session is not asked again."""
 
     async def body(env: Any) -> None:
         kit_ = await setup(env)
         sid = await kit_.session()
         await unpushed_rest(env, sid, "c" * 40)
-        async with env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.vm SET state = %s", (vm_state,))
         checked = {"verified": True, "reason": "valid"}
         commits = [{"sha": sha * 40, "verification": checked} for sha in "ac"]
-        remote_result(kit_, 1, succeeded(push_result("work", REPO, commits=commits)), task=task)
-        rounds = Rounds(env.pool.conninfo)
-        with pytest.MonkeyPatch.context() as patched:
-            patched.setattr(context_env, "existing", lambda _context: rounds)
-            await pull(env)
-        # the export loop runs once the result is committed, not up to 15 seconds later; it finds what is due by then
-        assert rounds.due == [{sid} if after[1] else set()]
+        remote_result(kit_, 1, succeeded(push_result("work", REPO, commits=commits)))
+        await pull(env)
+        assert await env.rows("SELECT count(*) FROM runner.operation_result") == [(1,)]
         rows = await env.rows(
             "SELECT t.pushed, c.due_at IS NOT NULL, c.workspace_state FROM runner.context_session c"
             " JOIN runner.git_tree t ON t.session_id = c.session_id AND t.commit_sha = %s",
             "c" * 40,
         )
-        assert rows == [after]
+        assert rows == [(False, False, "git_unsaved")]
 
     run(rig, body)
-
-
-def test_only_the_result_of_a_push_names_pushed_commits() -> None:
-    made = push_result("work", REPO, commits=[{"sha": "c" * 40}, "x", {"sha": 7}])
-    ref: dict[str, object] = {"ref": OTHER_TASK, "task": TASK}
-
-    def found(header: dict[str, object], outcome: dict[str, Any]) -> results.Pushed | None:
-        return results.pushed(header, {"operation_id": OTHER_TASK, **outcome})
-
-    assert found(ref, succeeded(made)) == results.Pushed(TASK, "work", frozenset({"a" * 40, "c" * 40}))
-    assert found(ref, succeeded(push_result("work", REPO))) == results.Pushed(TASK, "work", frozenset({"a" * 40}))
-    assert found({"ref": OTHER_TASK}, succeeded(made)) is None  # no task
-    assert found({**ref, "task": ""}, succeeded(made)) is None
-    assert found(ref, succeeded(commit_result("a" * 40))) is None
-    assert found(ref, succeeded({**made, "branch": 7})) is None
-    assert found(ref, {"status": "failed", "error": {"code": "timeout"}}) is None
 
 
 def ended(at: int) -> str:

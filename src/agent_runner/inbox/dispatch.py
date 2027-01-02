@@ -18,10 +18,6 @@ So the order per scope holds within the pull only: a consumer may get a later ev
 takes the last arrival for the latest event (it compares the signed header). One daemon hands an event over once; after
 a restart it may come again, so every consumer keys its effects on the event's ID (at-least-once).
 
-`committed(context, event)` of a consumer runs once that transaction is committed, for an opened event: it wakes a loop
-that reads what `handle` wrote and would find nothing before. It may come for an event `handle` left alone, it is lost
-with the process, and it must not raise.
-
 An event that passed E1-E5 but is sealed with an epoch this device holds no key of and will never get (`key_missing`),
 or whose body opens to something other than an object (else refused `header_invalid`), is skipped, unless a consumer
 of its kind names `unopened`: that handle then gets it with `opened` False and an empty
@@ -85,8 +81,6 @@ class Consumer:
     handle: Handle
     unopened: Handle | None = None
     """Also take the events of its kinds that this device cannot open (module docstring)."""
-    committed: Callable[[Any, VerifiedEvent], None] | None = None
-    """What follows the commit (module docstring)."""
 
 
 def consumers(package: str = registry.ROOT_PACKAGE) -> list[Consumer]:

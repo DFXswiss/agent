@@ -17,7 +17,7 @@ commit the files came from and which blob each path had there:
 - `record_push`: the pushed commit becomes the directory's base, with its branch. A head `github.rebase` moved the
   branch to is none: the directory still holds the files from before it, until a `github.checkout` of that head.
   `record_push_of_task` marks the commit and the ones before it that the push brought as pushed for every session of the
-  task on this device, whichever session or device pushed them.
+  task on this device, whichever session pushed them here.
 - `stands_on`: the commits the directory's workspace state stands on, which a commit's branch head must be
   (`agent_runner.github.commit`).
 - `bases`: the newest base (`_BASE`) of every directory of a session; `tips` adds the newest unpushed commit after it:
@@ -253,9 +253,10 @@ async def record_push(conn: AsyncConnection[Any], session_id: str, branch: str, 
 async def record_push_of_task(
     conn: AsyncConnection[Any], task_id: str, branch: str, commits: Iterable[str], *, wg_id: str, at: datetime
 ) -> list[str]:
-    """`commits` are on `branch` at GitHub since a push of the task: its commit, and the ones before it that the push
-    brought. They are pushed for every session of the task on this device, whichever made them and wherever the push
-    ran: an earlier session must not hold the task for a commit its successor saved, also as the base of an own one.
+    """`commits` are on `branch` at GitHub since a push of the task on this device: its commit, and the ones before it
+    that the push brought. They are pushed for every session of the task here, whichever made them: an earlier session
+    must not hold the task for a commit its successor saved, also as the base of an own one. A push on another device
+    is not recorded here: its signed result alone is no proof (ADR-4681 section 8).
     The directories did not change, so each row keeps its place among those of its session: just after the base it was
     made on, which a checkpoint of an earlier runner may have given the same time, and before any later commit. That
     base can be an unpushed commit checked out by its ID (no branch, `record_checkout`). It is the first row of its

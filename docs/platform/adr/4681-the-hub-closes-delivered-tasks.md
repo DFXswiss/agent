@@ -267,9 +267,10 @@ The first of these that holds keeps the task open and is the reason of its recor
   The pushing device knows these commits from the push itself: the commits the head reaches and the default branch does not.
   For a push to a fork, and where GitHub did not name them, it knows the task's own commits below the head alone.
 - The push may also run on another device, after the task moved there.
-  Its signed result names the pushed commit and the task's commits below it, at most 100, and every device of the workgroup receives that result.
-  A device that made one of them takes the result as the proof and asks GitHub nothing; a result of another workgroup proves nothing.
-- The device then asks each resting session whose commit was saved again, and the pushing session too, whose turn may have ended before its push.
+  That saves nothing on the device that made the commit, although it receives the signed result: a device of the workgroup can sign a result of an operation the hub never registered.
+  The earlier session therefore stays `files_unsaved` until its VM is deleted or a person closes the task, which keeps a task open and loses nothing.
+  Only a result the hub confirms for that operation could count, and the device would have to hear of it at once; neither exists yet.
+- After a push the device asks each resting session whose commit was saved again, and the pushing session too, whose turn may have ended before its push.
   It asks as soon as the push is stored, not at its next poll.
   An export that is under way at the push may have read the commits before it, so its answer does not count and the session is asked once more.
   A session that ended and whose VM does not run is not asked: it is `files_unknown` until the VM is deleted.

@@ -869,10 +869,6 @@ class Inbox:
                         await handle(self.context, conn, result)
             if save is not None:
                 await save(conn, item.scope_id, item.scope_seq)
-        if isinstance(result, VerifiedEvent) and result.opened:
-            for consumer in self.consumers_of(result.kind):
-                if consumer.committed is not None:
-                    consumer.committed(self.context, result)
 
     def remember(self, event_id: str, where: str) -> None:
         """Keep the ID of a handled event with its place (bounded): the same signed event under another `scope_seq` is a
