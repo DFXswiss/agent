@@ -15,6 +15,7 @@ It extends `EARLY-STOP.md`, `EARLY-STOP-TURN.md`, `EARLY-STOP-RULE-3.md` and `QU
   The guest creates nothing for it: it queues the delivery again only while the unused row of exactly that prompt still holds that turn at its count, else `409 state_conflict`, so a registration again that crossed a refusal, a withdrawal or the acceptance never brings the continuation back.
   A registration without `again` behaves as before, so a new hand-over of the same prompt after a refusal is registered anew; no turn and no refusal outlive the row (Review 1 of #2335 at 820195a, finding 2), only the newest attempt (below).
 - `POST /v1/sessions/{id}/prompts` takes `attempt` (optional, a UUID, only with `turn`, else `400 request_invalid`): the runner's identity of this registration.
+  Since the change `COORDINATOR-ATTEMPT` (`COORDINATOR-ATTEMPT.md`) the guest takes `attempt` without `turn` too; a guest without that change still answers `400 request_invalid`.
   The row keeps the one of the newest registration it took (`guest_meta` key `turn_attempt:<session>:<prompt>`), and the guest keeps it after the row went, until the session is forgotten.
   The runner's attempts of one prompt ascend in the time that opens their UUIDv7, and a registration whose attempt is older than the kept one is `409 state_conflict`, creates nothing and journals nothing (`agent_guest.prompts._older`, Review 2 of #2335 at 217e299, point 2).
   The same attempt and a newer one are taken as before, and a registration without an attempt as before this check.

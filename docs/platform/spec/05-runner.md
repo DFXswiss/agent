@@ -1033,8 +1033,14 @@ point 9), or a subagent whose refused turn is still continued: then it waits wit
   per-instance lock (KOR-03).
 - Clone or start failure: delete the half-created instance (`limactl delete -f`), retry once with a new name;
   second failure → the requesting session fails with reason `vm_start_failed`; metrics `agent_runner_vm_start_failures_total`.
-- Guest unhealthy (health probe fails 3 times, 5 s apart) on a running VM: sessions → `failed`
-  (`guest_unreachable`), VM restarted once; repeated failure → VM `stopped` and reported.
+- Guest unhealthy (health probe fails 3 times, 5 s apart) on a running VM: its sessions are handled by the session area (`vm_unreachable`), then the VM is restarted once; repeated failure → VM `stopped` and reported.
+  A suspended session and one being resumed are left alone; every other session of the VM that has not ended fails `guest_unreachable`.
+  An idle one fails too: its agent ends with the VM, and suspended it could leave a turn unanswered whose prompt is reported accepted only afterwards.
+  The VM runs again with its own disk: a session its guest had suspended resumes there at its next prompt or instruction.
+  When the VM stays `stopped` (a second failure, or a restart that fails or finds no room), its sessions are handled once more after the stop, by the same rule: one resumed in between fails too.
+  Until then the reconcile suspends no session of that VM (`device_restart`); a restart of the daemon in between ends this, and the reconcile suspends them as after every device restart.
+  A VM left `stopped` is started again by that prompt or instruction.
+  For one that is set aside (next item) that prompt continues a main session on another VM from its newest checkpoint, and a suspended child fails `vm_start_failed` at its next instruction.
 - Restart of a stopped workgroup VM fails (`limactl start` twice, e.g. `lima_timeout` both times, or a guest that
   never becomes healthy for its workgroup; HOT-34): the VM is **set aside** (`runner.vm_broken`).
   It stays `stopped`
@@ -1887,7 +1893,8 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   - a `running` or `stopped` task VM whose task has no active session on the device, or session VM whose session is
     final or unknown → deleted (`session_ended`; the end was missed).
     After an end for a move of the workgroup VM (§3.6 step 0) it goes only once no job runs in it.
-    Only a session that neither ended nor is ending takes this hold away.
+    The rows of the VMs say so from before the stop on (`delete_reason` `session_ended` while the row is live), so a restart keeps it (ADR-093 addendum PR-5764).
+    Only a session that neither ended nor is ending takes this hold away, and only while no session of the task ends for a move.
     Its row is locked and checked again in the transaction that removes the hold, so an end under way is waited for.
     A session that ended without a report of its guest holds nothing after this pass (ADR-093 addendum PR-5608).
     Its hold stays only while a VM of the task, on this or another device, is neither gone nor marked and no session keeps it.
@@ -7170,8 +7177,8 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   sends no item `child_prompt` and no `jobs` (an instruction or stop of a remote child then fails `upstream_error`),
   starts no child listed with `parent_elsewhere` and keeps no `operation.params` of other devices.
 - **Jobs over a restart** (ADR-093 addendum PR-5608, `WorkVms.older_job`): after a restart of the daemon the child's device asks the work VMs of the child, of the sessions below it there and of their task for jobs of the daemon before.
-  It sends no `jobs` until they answered, counts an unreadable answer as a running job and asks again every 5 s until none runs.
-  A work VM that runs no more is forgotten within the same 5 s, and the questions under way end with the daemon task `subagents`.
+  It sends no `jobs` until they answered, counts an unreadable answer and a job list that may leave a running job out as a running job, and asks again every 5 s until none runs.
+  A work VM that runs no more is forgotten within the same 5 s, also while no child asks for it, and the questions under way end with the daemon task `subagents`.
 - **Beside its parent** (ADR-2928, gap V5 (a) of ADR-1774, `subagents.remote.BESIDE`): the runner announces `subagent.beside`.
   The hub may then place a child that waited since its registration, or an attempt, on the parent's own device; `sessions` lists it with `child_prompts` and without `parent_elsewhere`.
   The runner starts it from the parameters of the request it already holds, exactly as a child its session requested here, and follows it as a local child from then on: its turn marks, its pings and `get_subagent_result` are those of a local one, and an instruction or a stop that waited for it is handed over here.

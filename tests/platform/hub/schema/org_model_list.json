@@ -5,7 +5,9 @@
     ["listed", "jsonb"],
     ["due_at", "timestamp with time zone"],
     ["computed_at", "timestamp with time zone"],
-    ["access_keys", "jsonb"]
+    ["access_keys", "jsonb"],
+    ["joined_seq", "integer"],
+    ["failed_at", "timestamp with time zone"]
   ],
   "unsized": [
     "listed",
@@ -16,7 +18,10 @@
   "notes": {
     "columns": [
       "the model list of an organization for each of its members, computed by the job models.lists",
-      "(KONZEPT E-101, ADR-5092, migration 20270101113202_org_model_list)"
+      "(KONZEPT E-101, ADR-5092, migration 20270101113202_org_model_list);",
+      "joined_seq and failed_at say whether the row is valid for its pair and the current membership,",
+      "and a row without listed and computed_at carries a failure alone",
+      "(ADR-5092 decision 16, migration 20270102073147_org_model_list_valid)"
     ]
   }
 }
