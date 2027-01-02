@@ -784,7 +784,9 @@ def test_the_read_answers_the_stored_statement_on_the_marks_and_every_writer_of_
     assert stored() == [(False,)]
     assert said(only()) == ([], 1, False)
     # and so does its insert, also in the replica role of a restore
-    kept = desk.fleet.rows("SELECT repos, size, uncounted, known FROM hub.core_pull_counted WHERE org_id = %s", seed.org)
+    kept = desk.fleet.rows(
+        "SELECT repos, size, uncounted, known FROM hub.core_pull_counted WHERE org_id = %s", seed.org
+    )
     with migrated_db.admin() as admin:
         admin.execute("DELETE FROM hub.core_pull_counted WHERE org_id = %s", (seed.org,))
         admin.execute("SET session_replication_role = replica")

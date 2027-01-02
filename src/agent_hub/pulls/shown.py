@@ -1173,9 +1173,9 @@ def counted(connection: Connection, org_id: UUID) -> Counted:
     row = connection.execute(COUNTED_OR_SET, (org_id,)).fetchone()
     assert row is not None  # the subquery gives one row
     if row[0] is not None:
-        return Counted(tuple(row[0]), *row[1:5], marked=row[5])
+        return Counted(tuple(row[0]), row[1], row[2], row[3], row[4], row[5])
     size = 0 if row[7] is None else int(row[7])  # no setting: no repository
-    return Counted(tuple(row[6] or ()), size, size, False, None, marked=True)
+    return Counted(tuple(row[6] or ()), size, size, False, None, True)
 
 
 def read_figures(connection: Connection, org_id: UUID, scope: Scope, older: str) -> dict[tuple[str, str, str], int]:
