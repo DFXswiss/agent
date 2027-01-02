@@ -254,9 +254,9 @@ def test_a_markdown_file_with_repeated_lines_is_in_conflict_where_git_says_so(cl
     )
 
 
-def test_a_merge_with_more_than_one_merge_base_proves_nothing(clone: Clone) -> None:
+def test_a_merge_with_two_merge_bases_keeps_it_unless_a_line_is_by_hand(clone: Clone) -> None:
     """Develop took a commit of the pull request itself in, and the pull request develop. The hub reads the same from
-    the numbers of commits its head is ahead by (`Reads.one_base`)."""
+    the numbers of commits its head is ahead by (`Reads.one_base`), and the trees of both bases decide."""
     first, base = clone.reviewed, clone.git("rev-parse", "develop")
     clone.git("switch", "-q", "develop")
     clone.git("merge", "-q", "--no-ff", "--no-commit", first, check=False)
@@ -265,8 +265,13 @@ def test_a_merge_with_more_than_one_merge_base_proves_nothing(clone: Clone) -> N
     assert set(clone.git("merge-base", "--all", "develop", clone.reviewed).split()) == {first, base}
     ahead = [clone.git("rev-list", "--count", f"{place}..{clone.reviewed}") for place in ("develop", first, base)]
     assert ahead[0] not in ahead[1:]
-    code, found = clone.judge(clone.merge())
-    assert (code, found["reason"]) == (1, "unreadable")
+    clone.git("switch", "-q", "develop")
+    clone.commit({"new.py": "x\n"})
+    clone.reviewed = clone.merge({"own.py": "x\n"}, onto=clone.reviewed, other=base)  # the change that is left
+    assert clone.judge(clone.merge())[1]["valid"] is True
+    for files in ({"code.py": MERGED["code.py"] + "by hand\n"}, {"new.py": "by hand\n"}, {"own.py": ""}):
+        code, found = clone.judge(clone.merge(files))
+        assert (code, found["reason"]) == (1, "unreadable")
 
 
 def test_the_script_judges_the_place_by_the_whole_file(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -613,13 +618,26 @@ def other_branch(clone: Clone) -> str:
     return clone.merge(MERGED, other="other")
 
 
-def too_many(clone: Clone) -> str:
+def many(clone: Clone) -> str:
+    """More merges of develop than the commits followed one by one."""
     head = clone.merge(MERGED)
     for number in range(review_carry.MAX_STEPS):
         clone.git("switch", "-q", "develop")
         clone.commit({"develop.py": f"{number}\n"})
         head = clone.merge(onto=head)
     return head
+
+
+def too_many(clone: Clone) -> str:
+    head = many(clone)
+    clone.git("switch", "-q", "develop")
+    clone.commit({"develop.py": "x\n"})
+    return clone.merge({"develop.py": "by hand\n"}, onto=head)
+
+
+def test_any_number_of_merges_of_develop_keeps_it(clone: Clone) -> None:
+    code, found = clone.judge(many(clone))
+    assert (code, found["valid"], found["kept"]) == (0, True, [LIST])
 
 
 @pytest.mark.parametrize("make", [own_commit, other_branch, too_many])
@@ -661,12 +679,14 @@ def test_a_text_over_the_limit_of_the_hub_proves_nothing(clone: Clone) -> None:
     assert (code, found["reason"], found["files"]) == (1, "own_change", ["extra.py"])
 
 
-def test_a_text_that_is_no_utf_8_proves_nothing(clone: Clone) -> None:
-    """The hub reads no such text either, though Git merges the two changes by itself."""
+def test_a_text_that_is_no_utf_8_is_merged_by_its_bytes(clone: Clone) -> None:
     lines = CODE.replace("line 20\n", "line 20 \N{LATIN SMALL LETTER E WITH ACUTE}\n")
 
-    def commit(text: str) -> str:
+    def write(text: str) -> None:
         (clone.root / "old.txt").write_bytes(text.encode("latin-1"))
+
+    def commit(text: str) -> str:
+        write(text)
         return clone.commit({})
 
     clone.git("switch", "-q", "--detach", "pull~1")
@@ -675,5 +695,10 @@ def test_a_text_that_is_no_utf_8_proves_nothing(clone: Clone) -> None:
     clone.git("switch", "-q", "--detach", fork)
     clone.git("switch", "-qC", "develop")
     commit(lines.replace("line 35\n", "line 35 base\n"))
-    code, found = clone.judge(clone.merge())
+    assert clone.judge(clone.merge())[1]["valid"] is True
+    clone.git("switch", "-q", "--detach", clone.reviewed)
+    clone.git("merge", "-q", "--no-commit", "--no-ff", "develop")
+    # another byte in the line that is no UTF-8, made by hand
+    write((clone.root / "old.txt").read_bytes().replace(b"\xe9", b"\xe8").decode("latin-1"))
+    code, found = clone.judge(clone.commit({}))
     assert (code, found["reason"]) == (1, "unreadable")

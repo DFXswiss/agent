@@ -48,6 +48,11 @@ imports only the standard library, so the script runs without an installed hub.
   plain data file as well. One edited beside a merge that conflicts elsewhere, or not in conflict in this very merge, is
   another change.
 - Everything else, a resolved conflict in any other file included, is another change.
+
+Where the two lists of files prove nothing, because GitHub cuts them, because there are two merge bases or because the
+base branch renamed a file, the trees of the same commits decide (`trees`): each entry of the new head is the one of
+the only side that changed it, or the file is the merge of both by its texts, a renamed one under its new name
+(`renames`). That says the same as the rules above: nothing at the new head was made by hand.
 """
 
 from __future__ import annotations
@@ -55,7 +60,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections import Counter
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Generator, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@")
@@ -93,6 +98,10 @@ Entry = tuple[str, str]
 Entries = tuple[Entry | None, ...]
 """A file at the old merge base, the reviewed head, the new merge base and the new head, or at the parent of a commit
 and at the commit; None where it is absent."""
+TREE = "40000"
+"""The mode of a directory in a tree."""
+Tree = Mapping[str, Entry]
+"""The entries of a directory by their names."""
 
 
 @dataclass(frozen=True)
@@ -1065,3 +1074,117 @@ def same_contents(found: Entries) -> bool:
     """Whether a file has the same content at both heads and at both merge bases, by its blob IDs."""
     old_base, reviewed, new_base, head = (None if entry is None else entry[1] for entry in found)
     return reviewed == head and old_base == new_base
+
+
+@dataclass(frozen=True)
+class Open:
+    """A file both sides changed, whose texts decide (`trees`): `entries` are the four Git merged, whatever name each of
+    them had; `file` has its name at the new head, and its earlier one where a side renamed it (`renames`)."""
+
+    file: File
+    entries: Entries
+
+
+@dataclass(frozen=True)
+class Left:
+    """What the trees of a merge leave open (`trees`): the CSV files that are no merge of both sides, which is no
+    change; the files whose texts decide; each file one side changed while the other no longer has it (`gone`), which
+    that side may have renamed to one that is new and holds more at the new head than it gave it (`came`)."""
+
+    lists: tuple[str, ...] = ()
+    files: tuple[Open, ...] = ()
+    gone: tuple[Open, ...] = ()
+    came: tuple[Open, ...] = ()
+
+
+def trees(
+    olds: Sequence[str], reviewed: str, new_base: str, head: str, *, strict: bool = False
+) -> Generator[set[str], Mapping[str, Tree], Left | None]:
+    """Whether the tree of the new head is the merge of that of the new merge base into that of the reviewed head, read
+    from the directories alone: it asks for trees by their IDs and is sent their entries, level by level, and only for
+    the directories whose IDs do not say it. So neither the number of changed files nor a missing patch matters. `olds`
+    is the tree of the merge base, or with two merge bases theirs and that of their own one, because Git merges those
+    first (`_merged_base`). Returns what the texts have to decide, None where an entry is neither side's and no text
+    can say why. `strict` takes a CSV file for what every other file is."""
+    level: list[tuple[str, tuple[Entry | None, ...]]] = [
+        ("", tuple((TREE, tree) for tree in (*olds, reviewed, new_base, head)))
+    ]
+    lists: list[str] = []
+    files: list[Open] = []
+    gone: list[Open] = []
+    came: list[Open] = []
+    while level:
+        held = yield {entry[1] for _place, found in level for entry in found if entry is not None}
+        below: list[tuple[str, tuple[Entry | None, ...]]] = []
+        for place, found in level:
+            sides = [{} if entry is None else held[entry[1]] for entry in found]
+            for name in sorted({name for side in sides for name in side}):
+                entries = tuple(side.get(name) for side in sides)
+                if _one_side(entries):
+                    continue
+                if all(entry is None or entry[0] == TREE for entry in entries):
+                    below.append((f"{place}{name}/", entries))
+                    continue
+                file = File(f"{place}{name}", OPEN)
+                if not strict and is_list(file) and data(entries):
+                    lists.append(file.name)
+                    continue
+                known, old = _merged_base(entries[:-3])
+                if not known or not regular(entries):
+                    return None
+                part = _part((old, *entries[-3:]))
+                {"gone": gone, "came": came, "files": files}[part].append(Open(file, (old, *entries[-3:])))
+        level = below
+    return Left(tuple(lists), tuple(files), tuple(gone), tuple(came))
+
+
+def _part(found: Entries) -> str:
+    """The part of a `Left` a file belongs to that is no side's alone."""
+    old_base, reviewed, new_base, head = found
+    if (reviewed is None) == (new_base is None):
+        return "files"
+    if old_base is not None and head is None:
+        return "gone"
+    return "came" if old_base is None and head is not None else "files"
+
+
+def _one_side(entries: tuple[Entry | None, ...]) -> bool:
+    """Whether the new head holds what Git takes without a look into the file or directory: what both sides hold, or
+    what the only side that changed it made of it."""
+    reviewed, new_base, head = entries[-3:]
+    if reviewed == new_base:
+        return head == reviewed
+    known, old = _merged_base(entries[:-3])
+    if not known or old not in (reviewed, new_base):
+        return False
+    return head == (new_base if old == reviewed else reviewed)
+
+
+def _merged_base(olds: tuple[Entry | None, ...]) -> tuple[bool, Entry | None]:
+    """The entry at the merge base, or at the merge of the two merge bases (`trees`); False where only the merge of
+    their texts would say it."""
+    if len(olds) == 1:
+        return True, olds[0]
+    first, second, common = olds
+    if second in (first, common):
+        return True, first
+    return first == common, second
+
+
+def renames(lost: Open, came: Sequence[Open]) -> list[Open]:
+    """Each file of `came` the side that no longer has the file `lost` may have renamed it to, with the four entries Git
+    merges then; those that kept the name of the file first. Whether one of them is the rename the texts alone say: the
+    new head has to hold the merge of these entries."""
+    by_pull = lost.entries[1] is None
+    old, reviewed, new_base, _head = lost.entries
+    found: list[Open] = []
+    for item in sorted(came, key=lambda item: _last(item.file.name) != _last(lost.file.name)):
+        if by_pull == (item.entries[2] is None):
+            sides = (item.entries[1], new_base) if by_pull else (reviewed, item.entries[2])
+            file = File(item.file.name, "renamed", lost.file.name)
+            found.append(Open(file, (old, *sides, item.entries[3])))
+    return found
+
+
+def _last(name: str) -> str:
+    return name.rpartition("/")[2]

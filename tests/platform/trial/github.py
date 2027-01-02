@@ -100,7 +100,7 @@ OBJECT = re.compile(r"\b(\w+): object\(oid: \$(\w+)\)")
 """A commit a GraphQL query asks for by its ID: the name of the field and the variable with the ID."""
 FILE = re.compile(r"\b(\w+): file\(path: \$(\w+)\)")
 """A file it asks for at that commit."""
-RETARGETED = "timelineItems(first: 1, itemTypes: [BASE_REF_CHANGED_EVENT,"
+RETARGETED = "timelineItems(last: 1, itemTypes: [BASE_REF_CHANGED_EVENT,"
 """The part of a GraphQL query that asks whether the base branch of a pull request was ever another one."""
 FILE_MODE, FOLDER_MODE = 0o100644, 0o040000
 """The modes of a tree's entries, which GraphQL names as numbers."""
@@ -894,6 +894,8 @@ class GitHub:
         if "mergeCommitAllowed" in query:
             allowed = {"mergeCommitAllowed": True, "squashMergeAllowed": False, "rebaseMergeAllowed": False}
             return {"data": {"rateLimit": rate, "repository": allowed}}
+        if not operation and "entries { name mode oid }" in query:
+            return {"data": {"rateLimit": rate, "repository": self._directories(repo, variables)}}
         if not operation and OBJECT.search(query) is not None:  # the named ones ask for objects of their own
             found, errors = self._entries_at(repo, query, variables)
             answer: dict[str, Any] = {"data": {"rateLimit": rate, "repository": found}}
@@ -1075,12 +1077,38 @@ class GitHub:
     def tree(self, repo: Repo, sha: str, path: str) -> str | None:
         """The ID of a folder of a commit; None without a file below it."""
         prefix = f"{path}/" if path else ""
-        files = {name: text for name, text in repo.commits[sha].files.items() if name.startswith(prefix)}
+        return self._tree(repo, repo.commits[sha].files, prefix)
+
+    @staticmethod
+    def _tree(repo: Repo, whole: Mapping[str, str], prefix: str) -> str | None:
+        files = {name: text for name, text in whole.items() if name.startswith(prefix)}
         if not files:
             return None
         found = sha_of("tree", sorted((name, blob_sha(text)) for name, text in files.items()))
         repo.trees[found] = (files, prefix)
         return found
+
+    def _directories(self, repo: Repo, variables: Mapping[str, Any]) -> dict[str, Any]:
+        """Commits with the ID of their tree and folders with their entries, by their IDs
+        (`agent_hub.pulls.review_carry`); null for an ID nothing has."""
+        data: dict[str, Any] = {}
+        for alias, sha in variables.items():
+            if alias in ("owner", "name"):
+                continue
+            if sha in repo.commits:
+                data[alias] = {"oid": sha, "tree": {"oid": self.tree(repo, sha, "")}}
+                continue
+            files, prefix = repo.trees.get(sha, ({}, ""))
+            entries: dict[str, dict[str, Any]] = {}
+            for name, text in files.items():
+                first, _, below = name.removeprefix(prefix).partition("/")
+                if not below:
+                    entries[first] = {"name": first, "mode": FILE_MODE, "oid": blob_sha(text)}
+                elif first not in entries:
+                    oid = self._tree(repo, files, f"{prefix}{first}/")
+                    entries[first] = {"name": first, "mode": FOLDER_MODE, "oid": oid}
+            data[alias] = {"oid": sha, "entries": list(entries.values())} if files else None
+        return data
 
     @staticmethod
     def _lists(repo: Repo, variables: dict[str, Any]) -> dict[str, Any]:
