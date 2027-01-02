@@ -14,13 +14,15 @@ outside the core list: `outside.LISTED`, `outside_ready.READY` and `outside_read
 refused on pending checks (`outside_ready.DUE_NOW`, the review findings of #2549), and the statements of the jobs - the
 reader pass's `outside_read.DUE` and `outside_read.WRITE`, the writer's `outside_write.PENDING`,
 `outside_write.COMPARED`, `outside_ready.HELD`, `outside_write.OUTCOME` and `outside_write.SETTLE` (of the claims every
-`PENDING_EVERY`-th row's 40th and 45th left), and `outside_light.SETTLE`;
+`PENDING_EVERY`-th row's 40th and 45th left), `outside_light.SETTLE`, those of the hub's own Ready
+(`outside_own.CANDIDATES`, `outside_own.ALLOWED`) and the look for a created pull request without a row
+(`outside_missing.MISSING`);
 and the statements of the hub's merge
 (#2558, every `MERGE_EVERY`-th open row ready for it, half of them with a build): the reader pass's
 `outside_merge.BUILD_DUE` and `outside_merge.KEEP`, those of a head without any check after its read
 and of the first check a delivery names there (`outside_merge.UNCHECKED`, `FINISHED_LATER`, `BARE`, `CHECKED` and
-`APPEARED`, `outside_checks.NAMED`) beside about a thousand heads held for that, the job's
-`outside_merge.CANDIDATES`, `outside_merge.HELD`,
+`APPEARED`, `outside_checks.NAMED`) beside about a thousand heads held for that, the order of a read by a check that
+ended (`outside_merge.CHECK_ENDED`), the job's `outside_merge.CANDIDATES`, `outside_merge.HELD`,
 `outside_merge.ROW`, `outside_merge.HOLD` and `outside_merge.ASKED`, and the executor's `requests.OUTSIDE_PULL`; and
 `outside_merge.BUILD_DUE` and `outside_merge.ROW` again while every pull request ready for the merge is one of a person
 whose pull requests the hub merges at once (`owners.OUTSIDE`, `owners.NAMED_SINCE`, #3829), most held for a person;
@@ -61,6 +63,8 @@ from agent_hub.records import (
     outside_hold,
     outside_light,
     outside_merge,
+    outside_missing,
+    outside_own,
     outside_read,
     outside_ready,
     outside_write,
@@ -149,6 +153,12 @@ FROM hub.merge_request q WHERE q.org_id = p.org_id AND q.repo = p.repo AND q.num
 """
 """A merge request that waits for the merge commit of `LIVE` merged rows, which no read named yet, each due for its next
 read (the third part of `outside_read.DUE`)."""
+FINISHED_SEED = (
+    "UPDATE hub.pull_record_pull SET facts = facts || jsonb_build_object('head_sha', head_sha)"
+    " WHERE org_id = %(org)s AND state = 'open' AND number %% 97 = 0"
+)
+"""The few drafts the hub read at their own head, so they lack nothing (`outside_own.CANDIDATES`); the read of every
+other one names another head, so the statement looks past about ten thousand drafts for them."""
 OPERATIONS = "POST /v1/device/operations"
 __all__ = [
     "checkpoints",
@@ -215,6 +225,7 @@ def test_the_hubs_read_and_ready_outside_the_core_repositories_stay_below_the_ma
     )
     for statement in WAITED_FOR.split(";"):
         owner.execute(statement, {"org": ops.desk.org, "wg": ops.desk.wg, "now": now, "live": LIVE})
+    assert owner.execute(FINISHED_SEED, {"org": ops.desk.org}).rowcount > 100
     owner.execute("ANALYZE " + ", ".join((*SEEDED, "hub.merge_request")))
     quiet(migrated_db, *SEEDED, "hub.merge_request")
     figures = timing.Timings()
@@ -312,6 +323,17 @@ def _jobs(ops: Ops, took: dict[str, list[float]]) -> None:
         settled, ms = _timed(partial(connection.execute, outside_write.SETTLE, stuck))
         assert len(settled.fetchall()) == outside_write.LIMIT
         took.setdefault("settle", []).append(ms)
+        drafts = (now - outside_ready.FRESH, UUID(int=0), outside_write.LIMIT)
+        found, ms = _timed(partial(connection.execute, outside_own.CANDIDATES, drafts))
+        candidates = found.fetchall()
+        assert len(candidates) == outside_write.LIMIT
+        took.setdefault("finished drafts", []).append(ms)
+        older, ms = _timed(partial(connection.execute, outside_own.CANDIDATES, page))
+        assert older.fetchone() is not None
+        took.setdefault("finished drafts, older reads", []).append(ms)
+        allowed, ms = _timed(partial(connection.execute, outside_own.ALLOWED, (candidates[0][0],)))
+        assert allowed.fetchone() is not None
+        took.setdefault("allowed", []).append(ms)
 
 
 @pytest.mark.timing
@@ -435,13 +457,13 @@ REQUEST_SEED = (
 
 
 UNCHECKED_SEED = (
-    "UPDATE hub.pull_record_pull SET facts = facts || jsonb_build_object('draft', false, 'head_sha', head_sha,"
-    " 'checks', 'none', 'base_ref', 'develop'), merge_head = head_sha, merge_base = 'develop',"
+    "UPDATE hub.pull_record_pull SET facts = facts || jsonb_build_object('draft', number %% 2 = 0,"
+    " 'head_sha', head_sha, 'checks', 'none', 'base_ref', 'develop'), merge_head = head_sha, merge_base = 'develop',"
     " merge_facts = '{}'::jsonb, merge_failure = 'held:no_checks', merge_built_at = %(now)s, merge_by = 'hub'"
     f" WHERE org_id = %(org)s AND state = 'open' AND number %% {MERGE_EVERY} = 1"
 )
-"""About a thousand finished pull requests held for a head without a check, which stay in both ranges of
-`outside_merge.FINISHED_LATER` for good."""
+"""About a thousand finished pull requests held for a head without a check, half of them drafts, which stay in the
+ranges of `outside_merge.FINISHED_LATER` for good."""
 
 
 @pytest.mark.timing
@@ -529,8 +551,8 @@ def _unchecked(connection: Any, row: Any, now: datetime, took: dict[str, list[fl
     found, ms = _timed(partial(connection.execute, outside_merge.FINISHED_LATER, later))
     assert [one for one, _later in found.fetchall()] == [row[0]]
     took.setdefault("finished later", []).append(ms)
-    names = partial(outside_checks.named, connection, [row[1]], str(row[3]), str(row[5]))
-    told_rows, ms = _timed(names)
+    failed = outside_checks.Said(str(row[5]), ended=True, passed=False)
+    told_rows, ms = _timed(partial(outside_checks.delivered, connection, [row[1]], str(row[3]), failed, now))
     assert told_rows == [(row[0], row[5])]
     took.setdefault("first check named", []).append(ms)
     _cursor, ms = _timed(partial(connection.execute, outside_merge.BARE, {"id": row[0], "now": now}))
@@ -555,6 +577,10 @@ def _unchecked(connection: Any, row: Any, now: datetime, took: dict[str, list[fl
     written, ms = _timed(partial(connection.execute, outside_merge.APPEARED, appeared))
     assert written.rowcount == 1
     took.setdefault("first check written", []).append(ms)
+    ended = {**appeared, "fast": timedelta(seconds=outside_read.READ_SECONDS)}
+    written, ms = _timed(partial(connection.execute, outside_merge.CHECK_ENDED, ended))
+    assert written.rowcount == 1
+    took.setdefault("check that ended orders a read", []).append(ms)
 
 
 OWNER_EVERY = 4
@@ -574,6 +600,8 @@ OWNER_SEED = (
     "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
     f" SELECT {V7}, ln.wg_id, ln.epoch, ln.tag, %(task)s, %(session)s, 'created', %(sealed)s, ln.named_at,"
     " ln.named_at FROM hub.pr_link_pull ln WHERE ln.org_id = %(org)s",
+    "INSERT INTO hub.pull_record_created (operation_id, org_id, pull_id, kept_at)"
+    " SELECT i.id, %(org)s, row_number() OVER (), i.at FROM hub.pr_involvement i WHERE i.task_id = %(task)s",
     "UPDATE hub.org_member SET role = 'admin' WHERE org_id = %(org)s"
     " AND principal_id = (SELECT owner_id FROM hub.task WHERE id = %(task)s)",
     "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
@@ -606,7 +634,8 @@ def test_the_hubs_merge_of_an_owners_pull_requests_outside_the_core_repositories
     ).fetchone()
     assert held is not None
     assert held[0] > 700
-    seeded = (*SEEDED, "hub.pr_link_pull", "hub.pr_involvement", "hub.org_merge_owner", "hub.org_member")
+    involved = ("hub.pr_link_pull", "hub.pr_involvement", "hub.pull_record_created")
+    seeded = (*SEEDED, *involved, "hub.org_merge_owner", "hub.org_member")
     owner.execute("ANALYZE " + ", ".join(seeded))
     quiet(migrated_db, *seeded)
     took: dict[str, list[float]] = {}
@@ -642,6 +671,11 @@ def _owner_jobs(ops: Ops, took: dict[str, list[float]]) -> None:
         found, ms = _timed(partial(connection.execute, outside_merge.ROW, (ops.desk.org, *named)))
         row = found.fetchone()
         took.setdefault("owner row", []).append(ms)
+        since = now - outside_missing.SINCE
+        asked = {"org": ops.desk.org, "since": since, "limit": outside_missing.LIMIT}
+        found, ms = _timed(partial(connection.execute, outside_missing.MISSING, asked))
+        assert found.fetchall() == []  # every created pull request has its row
+        took.setdefault("created without a row", []).append(ms)
         assert row is not None
         assert row[outside_merge.OWNED] is False  # outside the core repositories never (`owners.OUTSIDE`, #4172)
 

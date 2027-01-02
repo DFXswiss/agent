@@ -1686,14 +1686,15 @@ async def head_of_branch(
     conn: AsyncConnection[Any], task_id: str, repo: str, branch: str, *, at: datetime
 ) -> str | None:
     """The head a `github.create_pull_request` of the task opened or found: the head of the task's newest succeeded
-    `github.push` to `branch` of `repo` (`result.sha`, else `params.commit_sha`) or `github.rebase` of it that moved
-    the branch (`result.new_sha`, its repository `result.upstream`), made at or before `at`; None without one - the
-    creation's result names no head (`contexts.involvement`, a pull request outside the core repositories)."""
+    `github.push` to `branch` of `repo` (`result.sha`, else `params.commit_sha`), `github.create_branch` of it
+    (`result.sha`: a branch opened without a push still has a head) or `github.rebase` of it that moved the branch
+    (`result.new_sha`, its repository `result.upstream`), made at or before `at`; None without one - the creation's
+    result names no head (`contexts.involvement`, a pull request outside the core repositories)."""
     cur = await conn.execute(
         "SELECT CASE type WHEN 'github.rebase' THEN result->>'new_sha'"
         " ELSE COALESCE(result->>'sha', params->>'commit_sha') END FROM runner.operation"
         " WHERE task_id = %(task)s AND state = 'succeeded' AND params->>'branch' = %(branch)s AND created_at <= %(at)s"
-        " AND ((type = 'github.push' AND lower(params->>'repo') = lower(%(repo)s))"
+        " AND ((type IN ('github.push', 'github.create_branch') AND lower(params->>'repo') = lower(%(repo)s))"
         " OR (type = 'github.rebase' AND lower(result->>'upstream') = lower(%(repo)s)"
         " AND result->>'up_to_date' IS DISTINCT FROM 'true'))"
         " ORDER BY created_at DESC, id DESC LIMIT 1",

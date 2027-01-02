@@ -74,11 +74,13 @@ the one merge executor carries it out.
 
 **Whose pull request** (the owner's decision of 2026-12-26, `agent_hub.automerge.admins`): the hub asks for the merge
 only of a pull request an admin's task created (`admins.OUTSIDE`); every other one is kept `held:not_admin` for a
-person, since no merge order reaches outside the core repositories. Such a pull request leaves draft only by the Ready
-check H3e on a session's request (`agent_hub.records.outside_ready`), never by the hub's own decision. A pull request of
-a person whose pull requests the hub merges at once (the owner's decision of 2026-12-28, `owners.OUTSIDE`, fact
-`from_owner`) is no longer held for a protected path or as `not_admin`; a fork still is (`LEFT_TO_A_PERSON`, decision D3
-of ADR-695).
+person, since no merge order reaches outside the core repositories. Such a pull request leaves draft by the Ready check
+H3e on a session's request (`agent_hub.records.outside_ready`) or, once it is finished, by the hub's own decision under
+the same author rule (`agent_hub.records.outside_own`). The exemption of a person whose pull requests the hub merges at
+once (the owner's decision of 2026-12-28, fact `from_owner`) reaches no pull request here: `owners.OUTSIDE` is always
+false, since the hub keeps no record of the heads a branch had outside the core repositories. So such a person's pull
+request is judged as every other one: a protected path and a fork (`LEFT_TO_A_PERSON`, decision D3 of ADR-695) wait for
+a person, and it needs an admin's task (`not_admin`).
 
 Until #2550 is on the base branch, `conditions()` finds neither `agent_hub.automerge.selfmerge` nor
 `Conditions.self_merge` and answers the conditions without it (`SELF_MERGE`); the to-do of #2558 replaces that with the
@@ -89,7 +91,8 @@ and `HOLD` only where it holds the row, and with `HELD` and `CHECKED` only where
 and `OWN_BRANCH_HELD` where it does neither, with `HELD`, itself again, `ROW` and `JUDGED` for a row it finds, which the
 job `records.outside_follow` sends for a row that was locked then;
 `FINISHED_LATER` per 20 rows and pass of the job `records.outside_follow`, with those of a new hold or `CHECKED` per row
-it finds, and `HELD`, `APPEARED`, `UNCHECKED` and `CHECKED`, or `CHECK_TOLD`, per row a delivery named a check of;
+it finds, and `HELD`, `APPEARED`, `UNCHECKED` and `CHECKED`, or `CHECK_TOLD` and `CHECK_ENDED`, per row a delivery
+named a check of;
 `BUILD_DUE` per pass of the reader, `PREVIOUS` and `KEEP` per row and, for a build, `HELD`,
 `REQUESTED` of an asked head, `outside.LISTED`, `ROW` and `HOLD`; `CANDIDATES`, `HELD`, `outside.LISTED`,
 `ROW`, the statements of `requests.enqueue_automatic`, and `ASKED` or `HOLD` per pass of the job;
@@ -269,8 +272,10 @@ _BLOCKED: LiteralString = (
     " OR COALESCE(" + outside.BLOCKERS_2 + ", 0) > 0)"
 )
 """A review record of the row's head names an open merge blocker, whatever the hub read of GitHub."""
+_NO_HOLD: LiteralString = "(p.facts -> 'ready_hold' ->> 'state') = 'none'"
+"""No person holds the draft, by the hub's read (`draft_hold.ready_hold`)."""
 _UNCHECKED: LiteralString = (
-    "CASE WHEN COALESCE(p.state = 'open' AND (p.facts ->> 'draft') = 'false'"
+    "CASE WHEN COALESCE(p.state = 'open' AND ((p.facts ->> 'draft') = 'false' OR " + _NO_HOLD + ")"
     " AND (p.facts ->> 'checks') = 'none' AND (p.facts ->> 'mergeable') = 'clean'"
     " AND (p.facts ->> 'head_sha') = p.head_sha AND (p.facts ->> 'base_ref') IS NOT NULL AND p.open_blockers = 0"
     " AND p.merge_asked IS DISTINCT FROM p.head_sha"
@@ -278,20 +283,26 @@ _UNCHECKED: LiteralString = (
     " THEN CASE WHEN COALESCE(p.merge_failure = 'held:no_checks' AND p.merge_head = p.head_sha"
     " AND p.merge_base = (p.facts ->> 'base_ref'), false) THEN NULL ELSE 'hold' END"
     " WHEN p.merge_failure = 'held:no_checks' AND p.merge_facts = '{}'::jsonb AND (COALESCE("
-    "(p.facts ->> 'draft') = 'true' OR (p.facts ->> 'checks') IN ('pending', 'success', 'failure')"
+    "((p.facts ->> 'draft') = 'true' AND NOT " + _NO_HOLD + ")"
+    " OR (p.facts ->> 'checks') IN ('pending', 'success', 'failure')"
     " OR ((p.facts ->> 'checks') = 'none' AND (p.facts ->> 'mergeable') <> 'unknown'), false)"
     " OR " + _STARTED + " OR " + _BLOCKED + ") THEN 'end' END"
 )
 UNCHECKED: LiteralString = "SELECT " + _UNCHECKED + " FROM hub.pull_record_pull p WHERE p.id = %s"
 """What the hub knows of a row that gets no build because GitHub names no check at its head (module docstring, step 2),
 by its primary key: `hold` while everything else `BUILD_DUE` asks is there and the row does not say so yet, `end` when
-such a hold (`BARE`) is no longer true, else null. A check or a draft the read names ends it whatever else the read
-cannot tell, and so do a start of the light checks since the read (`_STARTED`) and a merge blocker (`_BLOCKED`), also
-after a read that failed. Otherwise a read that failed or cannot tell the checks or the mergeability changes nothing, so
-a hold does not come and go while GitHub computes them."""
+such a hold (`BARE`) is no longer true, else null. A draft counts as well, since the hub would take a finished one out
+of draft by itself (`outside_own`) and only the missing check keeps it from that; one a person holds does not. A check
+or a person's hold of a draft the read names ends it whatever else the read cannot tell, and so do a start of the light
+checks since the read (`_STARTED`) and a merge blocker (`_BLOCKED`), also after a read that failed. Otherwise a read
+that failed or cannot tell the checks or the mergeability changes nothing, so a hold does not come and go while GitHub
+computes them."""
 FINISHED_LATER: LiteralString = (
     "SELECT f.id, f.later FROM ((SELECT p.id, p.updated_at > p.read_at AS later FROM hub.pull_record_pull p"
     " WHERE p.org_id = %(org)s AND p.id > %(after)s AND p.state = 'open' AND (p.facts ->> 'draft') = 'false'"
+    " AND (p.facts ->> 'checks') = 'none' AND (p.facts ->> 'mergeable') = 'clean' AND " + _UNCHECKED + " = 'hold'"
+    " ORDER BY p.id LIMIT %(limit)s) UNION ALL (SELECT p.id, p.updated_at > p.read_at FROM hub.pull_record_pull p"
+    " WHERE p.org_id = %(org)s AND p.id > %(after)s AND p.state = 'open' AND (p.facts ->> 'draft') = 'true'"
     " AND (p.facts ->> 'checks') = 'none' AND (p.facts ->> 'mergeable') = 'clean' AND " + _UNCHECKED + " = 'hold'"
     " ORDER BY p.id LIMIT %(limit)s) UNION ALL (SELECT p.id, p.updated_at > p.read_at FROM hub.pull_record_pull p"
     " WHERE p.org_id = %(org)s AND p.id > %(after)s AND p.state = 'open' AND p.merge_failure = 'held:no_checks'"
@@ -300,7 +311,8 @@ FINISHED_LATER: LiteralString = (
 """The rows of one organization whose hold `no_checks` an event after their last read changes (`UNCHECKED`), after the
 ID `after`: one that lacks nothing else now and does not say so yet, or one held so for which that is no longer the
 reason. The second column says whether the row changed after its last read. One range each of
-`pull_record_pull_no_checks` (migration `20270101183500_pull_record_pull_no_checks`) and of
+`pull_record_pull_no_checks` (migration `20270101183500_pull_record_pull_no_checks`), for the drafts of
+`pull_record_pull_no_checks_draft` (migration `20270102150000_pull_record_pull_drafts`), and of
 `pull_record_pull_no_checks_held` (migration `20270101213000_pull_record_pull_no_checks_held`)."""
 APPEARED: LiteralString = (
     "UPDATE hub.pull_record_pull SET facts = jsonb_set(facts, '{checks}', '\"pending\"'), updated_at = %(now)s"
@@ -326,6 +338,16 @@ CHECK_TOLD: LiteralString = (
 )
 """The same end by a check a delivery named (`outside_checks`) where the newest read cannot say that the head has none:
 it failed or could not tell, so `APPEARED` has nothing to write. The change makes the row due for the next read."""
+CHECK_ENDED: LiteralString = (
+    "UPDATE hub.pull_record_pull SET read_due_at = GREATEST(%(now)s, read_at + %(fast)s)"
+    " WHERE id = %(id)s AND head_sha = %(head)s AND state = 'open'"
+    " AND (read_due_at > GREATEST(%(now)s, read_at + %(fast)s) OR read_due_at <= %(now)s)"
+)
+"""A delivery of GitHub named a check that ended at the head (`outside_checks`), by the row's primary key: the row is
+due for the reader's next pass, never sooner than `outside_read.READ_SECONDS` after its last read, as of
+`outside_ready.DUE_NOW`. A row due already gets the time of this order, so a read that runs now and may have asked
+GitHub before the check ended is followed by another one (`outside_read._ORDERED`). Only `read_due_at` changes, which
+keeps no version of the row and makes no build old."""
 OWN_BRANCH_HELD: LiteralString = (
     "SELECT org_id, repo, number, hold FROM hub.pull_record_pull WHERE id = %s AND hold = 'held:no_checks'"
     " AND merge_facts = '{}'::jsonb AND merge_by = 'person' AND facts @> '{\"own_branch\": true}'::jsonb"
@@ -926,15 +948,24 @@ def _finished(outcomes: Mapping[UUID, str | None]) -> Finished:
 
 def _appeared(context: Any, row_id: UUID, head: str) -> str | None:
     """Write the check a delivery named at the `head` of the row (`APPEARED`) and end its hold `no_checks` in the same
-    transaction, announced; also a hold whose newest read does not say that the head has no check (`CHECK_TOLD`).
-    `locked` and `failed` as of `_unchecked`. Neither is audited, so nobody waits for the audit lock."""
-    told = {"id": row_id, "head": head, "now": context.clock()}
+    transaction, announced; also a hold whose newest read does not say that the head has no check (`CHECK_TOLD`). Where
+    the read knows of checks already, one that ended only orders the next read (`CHECK_ENDED`).
+    `locked` and `failed` as of `_unchecked`. Nothing is audited, so nobody waits for the audit lock."""
+    told = {
+        "id": row_id,
+        "head": head,
+        "now": context.clock(),
+        "fast": timedelta(seconds=outside_read.READ_SECONDS),
+    }
     try:
         with outside_hold.announced(context.pool, follow=False) as connection:
             if connection.execute(HELD, (row_id,)).fetchone() is None:
                 return "locked"
             if connection.execute(APPEARED, told).rowcount == 0:
-                return "end" if connection.execute(CHECK_TOLD, told).rowcount else None
+                if connection.execute(CHECK_TOLD, told).rowcount:
+                    return "end"
+                connection.execute(CHECK_ENDED, told)
+                return None
             if connection.execute(UNCHECKED, (row_id,)).fetchone() == ("end",):
                 connection.execute(CHECKED, (row_id,))
             return "end"
@@ -944,7 +975,7 @@ def _appeared(context: Any, row_id: UUID, head: str) -> str | None:
 
 
 def appeared(context: Any) -> Finished:
-    """Bring the rows up to date for whose head a delivery of GitHub named a check since the pass before
+    """Bring the rows up to date for whose head a delivery of GitHub named a check or a result since the pass before
     (`outside_checks.TOLD`). A row another transaction holds or whose write failed is told again for the next pass."""
     outcomes: dict[UUID, str | None] = {}
     for row_id, head in outside_checks.TOLD.take():

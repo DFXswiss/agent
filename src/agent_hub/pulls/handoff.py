@@ -11,8 +11,10 @@ delivery of any repository the installation reaches also writes the state it car
 request (`agent_hub.pulls.linked.from_delivery`, ADR-1316 D-2: open, merged or closed with GitHub's `updated_at`, never
 older than the stored one), after the listed repository's pull request, so the repository's claim lock comes before
 the naming rows (the lock order of `agent_hub.pulls.linked`, "Locks"). A `check_run` or `status` delivery of a
-repository no organization lists names the rows outside the core repositories whose head got its first check, which a
-job brings up to date after the commit (`agent_hub.records.outside_checks`).
+repository no organization lists names the rows outside the core repositories whose head got its first check or the
+result of one, which a job brings up to date after the commit (`agent_hub.records.outside_checks`). One that started
+or did not succeed, and a `workflow_run` delivery that says so, takes the green state the hub read of that head back in
+the same transaction (`hub.pull_record_check`).
 
 **Written at once, without a call to GitHub** (every change of a pull request's state, head, draft, CI or class is a
 row of `hub.core_pull_change` with cause `delivery` and the delivery's `seq`). Only a `pull_request` payload marks the
@@ -90,14 +92,14 @@ lock of the repository's heads before their first row, a check the one of its co
 - `push` to any branch: every open pull request into it, `base_moved`, and every one with that head branch, `push`;
 - `issues`: the repository, `issues`.
 
-`workflow_run` and `ping` hand nothing over. Before all of it, in a savepoint of its own that an error of the rest does
-not roll back, every delivery that names a listed core repository keeps its signs of the default branch's ancestry
-(`signs`, `heads.doubted`), and a push the place of its branch. Any error of the hand-off - of the database or of the
-code - rolls back the hand-off only (a savepoint), is logged and counted (`hub.github_delivery_count` outcome
-`handoff_failed` by event, the textfile's `agent_hub_github_handoff_failures_total`, rule
-`agent-hub-github-handoff-failed`): the delivery is stored all the same, and the reconciliation corrects the state
-within 60 seconds. A text field that PostgreSQL cannot store (a lone surrogate or NUL) and a time without a UTC value
-count as missing.
+`workflow_run` and `ping` queue no read and write nothing of a core repository. Before all of it, in a savepoint of its
+own that an error of the rest does not roll back, every delivery that names a listed core repository keeps its signs of
+the default branch's ancestry (`signs`, `heads.doubted`), and a push the place of its branch. Any error of the
+hand-off - of the database or of the code - rolls back the hand-off only (a savepoint), is logged and counted
+(`hub.github_delivery_count` outcome `handoff_failed` by event, the textfile's
+`agent_hub_github_handoff_failures_total`, rule `agent-hub-github-handoff-failed`): the delivery is stored all
+the same, and the reconciliation corrects the state within 60 seconds. A text field that PostgreSQL cannot store (a
+lone surrogate or NUL) and a time without a UTC value count as missing.
 """
 
 from __future__ import annotations
@@ -1253,7 +1255,7 @@ HANDLERS: dict[str, Handler] = {
     "status": _check,
     "push": _push,
 }
-"""The events handed to the reader (module docstring); `workflow_run` and `ping` are not."""
+"""The events handed to the reader (module docstring); `workflow_run` (`outside_checks.RUN`) and `ping` are not."""
 MOVING = ("opened", "closed", "reopened")
 """The actions of a `pull_request` delivery that change whether it is open (`Reads.moved`)."""
 
@@ -1267,18 +1269,32 @@ def _titled(payload: Mapping[str, Any]) -> bool:
     return isinstance(title, str) and tasks.TITLE_RE.match(title) is not None
 
 
-def _outside_checks(
-    connection: Any, event: str, payload: Mapping[str, Any], full_name: str
-) -> list[outside_checks.Row]:
-    """The pull requests outside the core repositories for whose head a `check_run` or `status` delivery names the first
-    check (`outside_checks.named`), of the organizations whose installation reaches the repository; none for a display
-    of the hub's own App, which is no check."""
-    if event not in outside_checks.EVENTS or _own(event, _obj(payload.get(event))):
-        return []
+def _said(event: str, payload: Mapping[str, Any]) -> outside_checks.Said | None:
+    """What a `check_run`, `status` or `workflow_run` delivery says of a head outside the core repositories; None for
+    any other event, a display of the hub's own App, which is no check, and a payload without what it needs."""
+    item = _obj(payload.get(event))
+    if event == outside_checks.RUN:
+        sha, ended = _sha(item.get("head_sha")), item.get("status") == "completed"
+        passed = ended and item.get("conclusion") in derive.SUCCESS
+        return None if sha is None else outside_checks.Said(sha, ended=ended, passed=passed, check=False)
+    if event not in outside_checks.EVENTS or _own(event, item):
+        return None
     check = check_of(event, payload)
     if check is None:
+        return None
+    passed = check.conclusion in derive.SUCCESS
+    return outside_checks.Said(check.head_sha, ended=check.conclusion is not None, passed=passed)
+
+
+def _outside_checks(
+    connection: Any, event: str, payload: Mapping[str, Any], full_name: str, now: datetime
+) -> list[outside_checks.Row]:
+    """The pull requests outside the core repositories a job brings up to date for a check or a workflow the delivery
+    names at their head (`outside_checks.delivered`), of the organizations whose installation reaches the repository."""
+    said = _said(event, payload)
+    if said is None:
         return []
-    return outside_checks.named(connection, linked.delivery_orgs(connection, full_name), full_name, check.head_sha)
+    return outside_checks.delivered(connection, linked.delivery_orgs(connection, full_name), full_name, said, now)
 
 
 def hand_off(
@@ -1305,7 +1321,7 @@ def hand_off(
     the rows of `Reads.checked`, looked for only where no organization lists the repository."""
     handler = HANDLERS.get(event)
     full_name = repo_of(payload)
-    if handler is None or full_name is None:
+    if full_name is None or (handler is None and event != outside_checks.RUN):
         return []
     reads: list[Read] = []
     alone: list[told.Key] = [] if unread is None else unread
@@ -1314,11 +1330,11 @@ def hand_off(
     repos = listed_repos(connection, full_name)
     for repo in repos:
         hand = Hand(connection, repo, event, payload, seq, now, count_contained, alone, moved, tied, effects)
-        reads.extend(handler(hand))
+        reads.extend([] if handler is None else handler(hand))
     if event == "push":
         _move_unlisted(connection, full_name, payload, now, [repo.id for repo in repos])
     if checked is not None and not repos:
-        checked.extend(_outside_checks(connection, event, payload, full_name))
+        checked.extend(_outside_checks(connection, event, payload, full_name, now))
     if event == "pull_request":
         # the state of a linked pull request of any repository the installation reaches (ADR-1316 D-2), written only for
         # the organizations whose installation reaches it (the delivery's); after the listed repository's pull request,
@@ -1340,7 +1356,7 @@ class Reads(list[Read]):
     reopened a pull request (`MOVING`), listed or named by a link alone, or gave it a title that names a task
     (`_titled`), or any delivery tied one to a task by a title the hub had missed (`write_pull`), so the stored states
     of its links are worked out again at once. `checked`: the rows of pull requests outside the core repositories for
-    whose head it names the first check (`outside_checks`)."""
+    whose head it names the first check, one that ended or one that takes a green state back (`outside_checks`)."""
 
     def __init__(
         self,
@@ -1466,7 +1482,8 @@ def enqueue(
     `contexts.linkstates.wake_moved`), and the holds outside the core repositories (`outside_hold.wake`). By which
     level Review 2 follows the merge is stored anew of a pull request whose own delivery it was, and of those of a
     repository the delivery is a sign against (`agent_hub.automerge.asked`). A pull request outside the core
-    repositories that got its first check is brought up to date at once (`Reads.checked`, `outside_checks.tell`)."""
+    repositories that got its first check or the result of one is brought up to date at once (`Reads.checked`,
+    `outside_checks.tell`)."""
     target = QUEUE if queue is None else queue
     limiter = THROTTLE if throttle is None else throttle
     taken = 0

@@ -1030,11 +1030,14 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A row in a repository the installation does not reach, or one the organization lists, is not read: its state becomes `out_of_scope`, and it is due again at a new head and every half hour.
   A closed row is read again every half hour too, so a pull request that reopens or a repository the installation reaches since is seen; such a row is never busy, and after a week without a change it is read only once it changes again (migration `20261224133446_pull_record_pull_recheck`).
   A merged row is read again after a change, and every minute while a merge request of the hub waits for the merge commit no read named yet, for at most half an hour after the row last changed.
-  Ready of a pull request of another organization than the installation's, or in a repository the installation does not reach, stays `not_coordinated`.
+  Ready of a pull request of another organization than the installation's, or in a repository the installation does not reach, is refused with that reason (`other_organization`, `repository_not_reached`, #5865).
   The read budget (#2549): each read names the time of the next one (`read_due_at`), a minute while the row is busy and half an hour otherwise.
   A row is busy while a Ready or a start of its light checks waits, while a build of its head waits for the merge without a hold (#2598), or while its head, its review records or the facts the hub read changed within the last half hour.
   A change after the last read (a new head, a review record, a Ready or a start of the light checks marked on it) makes the row due a minute after that read, however long its quiet time is.
   While the checks of the head are pending and the row is not busy, the next read is five minutes away, so green checks are seen within five minutes.
+  These intervals are only the safety net, since events order a read as well (#5865): the row is due for the reader's next pass, never sooner than a minute after its last read.
+  One is a check run or commit status GitHub's webhook names as ended at the row's head, unless the last read found the checks green already (`outside_merge.CHECK_ENDED`); one that ends while a read runs is followed by another read a minute later.
+  The other is a finished draft that lacks nothing but a fresh read when the hub looks at it, for example after a person took an `off` back (`outside_own.unread`); a draft that stays one for another reason orders no read.
   A refusal of Ready that a newer read may change (`facts_unavailable`, `not_open`, `draft_hold`, `earlier_open`, `no_change_yet`, the checks, the mergeability or the guard) makes the row due for the reader's next pass, never sooner than a minute after its last read.
   The hub reads at most 360 pull requests outside the core repositories in any hour (`outside_read.HOUR_MAX`), whatever their number, the oldest read first.
   That budget is kept in the memory of each hub process, so it bounds the one reader of one process and starts empty after a restart.
@@ -1043,14 +1046,44 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   It also keeps the numbers of the earlier pull requests the line `Merge order` of its text names, only while there is one ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-25).
   It names a head that changes no file against its base (`no_change_yet`), only where it does and GitHub has computed the merge state (addendum of 2026-12-29); such a head is neither marked ready nor merged.
   A wait for a person the hub keeps and such an earlier pull request hold Ready and the merge as in the core repositories; an earlier pull request holds while the hub keeps a row of it that is open.
+  It keeps the bases `auto_merge.bases` of the trusted file names (`bases`), which the hub's own Ready asks (#5865).
   The read keeps no title, text, comment or file content, and it reads nothing sealed.
+- A pull request without a row (#5865): a device names the head of a created pull request when its task pushed, rebased or created the branch through the platform.
+  A runner before #5865 named none for a branch that was only created, so the hub kept no row of such a pull request.
+  After its own reads the reader looks for the pull requests a task created within the last 30 days that a device named and that have no row (`agent_hub.records.outside_missing`), and reads at most one per pass within the same hour's budget.
+  The registration of such a creation makes the next pass look for it after its commit (`agent_hub.records.outside_created`); a look every ten minutes is the safety net.
+  A repository's name and a number do not prove which pull request the task created, since GitHub gives the name of a deleted, renamed or transferred repository to another one.
+  So the registration keeps GitHub's ID of the created pull request (`hub.pull_record_created`, migration `20270102193000_pull_record_check`).
+  The row is made only when GitHub's answer names that ID in a repository that still has the name, and when the hub knows of no repository that took the name since (`covered_repo.name_taken_at`).
+  A creation without that proof, also one registered before this was kept or by a device that names no ID, gets no row.
+  A proven open one gets its row with the head GitHub names and the workgroup, the task and the time of its creation, as its registration would have written it; a later registration still wins, and no existing row changes.
 - Ready: check H3e decides `draft` false of such a pull request from its row, the Review 1 and Review 2 record of the row's head and the hub's read of that head, not older than three minutes (`agent_hub.records.outside_ready`), instead of `not_coordinated`.
-  The check answers `not_coordinated` as before unless the row's organization is the one the hub's installation acts for and that installation reaches the repository, which the hub knows from memory without a statement (#2549); the writer drops such a Ready as `stale`.
+  Without such a row the check says why (#5865): `other_organization` where the hub's installation acts for another organization, and `repository_not_reached` where that installation does not reach the repository, both from memory without a statement (#2549).
+  It is `overview_only` for a repository the organization lists for the overview only, and `no_record` where no registration named the pull request with its head.
+  The sentence of the runner names the step an admin can take: install the App or add the repository, name a further installation, or take the repository off the overview list.
+  `not_coordinated` stays the answer while a switch is off.
+  While GitHub has not answered yet which repositories the installation reaches, right after a start of the hub, no Ready is refused for that: it is accepted, and the writer waits for the answer and then decides.
+  A Ready that lacks nothing but a fresh read is accepted as well (#5865, `outside_ready.unread`): its mark makes the row busy and due, and the writer waits for the read, asks everything again and only then writes.
+  So a Ready asked on a quiet row is carried out with the next read; one that got none within an hour ends `expired`.
   The reasons, in their order: `not_own`, `guard_sets_ready`, `facts_unavailable`, `not_open`, `stale_head`, `draft_hold`, `waits_for`, `earlier_open`, `no_change_yet`, `review1_missing`, `review2_defects`, `review2_missing`, `merge_blockers`, `no_checks`, `checks_not_green`, `conflict`, `mergeability_unknown`, then `hub_writer_unavailable`.
   `no_checks` (#2549): GitHub names no check run and no status at the head at all.
   A missing check is never counted as green, so the hub neither marks such a pull request ready nor merges it; a person marks Ready and merges, as before, and the device's sentence says so.
   The Review 2 model is no condition there, since the hub reads no approval policy of such a repository.
   An accepted Ready marks the row once per operation and answers `{accepted: true}`; the job `records.outside_write` then marks it ready with the organization's writer, outside every request, and puts it back to draft at once when GitHub marked a newer head.
+- The hub's own Ready (#5865): the hub takes a finished draft out of draft by itself, without a session or a person asking for it, as `readying.ordered` does for a core pull request (`agent_hub.records.outside_own`, migration `20270102150000_pull_record_pull_drafts`).
+  Each pass of the job `records.outside_write` first looks for such drafts and marks them as check H3e marks a session's Ready, and the same pass carries the mark out with the same claim, comparison and way back to draft.
+  A stored read, a review record, a check and a change of a link or a role wake the job after their commit (`outside_hold.wake_ready`); its timer of ten seconds is the safety net.
+  Nothing is decided on a read older than three minutes: a draft that lacks nothing else orders the next read, and that read wakes the job, which then decides.
+  Green checks of a read count no more once GitHub's delivery names a check or a workflow at the head that started or did not succeed, or once the hub was asked to start the light checks there (`agent_hub.records.outside_checks.STALE`).
+  The delivery writes that in its own transaction (`hub.pull_record_check`, migration `20270102193000_pull_record_check`) and orders the next read; only a read that began after it can name the checks green again.
+  A session's Ready is refused `checks_not_green` until then, and the writer asks the same right before its claim.
+  A draft is taken only while everything a session's Ready needs holds for no account, so any person's draft hold stands, and the repository's guard does not set Ready itself.
+  Its base is one of `auto_merge.bases` of the trusted `.github/pr-guard.json` (`develop` where the file names none or the repository has none), never `main`, `master`, `staging` or another release base, and its head is a branch of the repository itself outside the release path.
+  The author rule of the merge holds (`admins.OUTSIDE`), and no link of the pull request is set `off`.
+  The writer asks all of it again right before its write.
+  A protected path is not known here, since the read names no files: such a pull request leaves draft, and the merge then holds it for a person.
+  Each head gets one such Ready, and at most three in a row (`outside_own.MAX_ATTEMPTS`) where one ended `expired`, `stale`, `unwritten` or with a refusal that passes by itself, each after a longer wait; one GitHub carried out and a lasting refusal are final for the head.
+  The operation of such a Ready is made from the row, the head and the attempt, so the row itself tells it from a session's.
 - The writer: the hub's start registers a Ready-only writer for the organization of the installation (`agent_hub.prflow.ready_writer`), through the role `coordinator` and its operation `pull.lifecycle` of the one App of DFX Agent.
   It writes only Ready and the way back to draft, with the node ID of the hub's own read, and refuses every other write.
   The same registration lets the hub's own Ready of the core repositories write (`agent_hub.prflow.ready`), which no writer reached before; it is behind the same switch.
@@ -1086,8 +1119,8 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A row held for an earlier pull request (`held:earlier_open`) is built again for its age only once that pull request is no longer open.
   A row held because its head changes no file (`held:no_change_yet`) is built again once the hub's read counts a changed file.
   The hub asks for the merge only of a pull request a task of an admin of the organization created ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-26); every other one is kept `held:not_admin` for a person and is built again for its age only once its person is an admin.
-  A pull request whose creating tasks all belong to a merge owner of the organization (addendum of 2026-12-28) is held neither `held:not_admin` nor for a protected path; a fork still is, and a `held:person` row of such a pull request is built again for its age once, when its person was named after that build (`owners.NAMED_SINCE`).
-  A task of anybody else that pushed to it, rebased it or fixed its conflicts through a named link makes it nobody's again.
+  The exemption of a merge owner of the organization (addendum of 2026-12-28) reaches no pull request outside the core repositories (`owners.OUTSIDE` is always false): the hub keeps no record of the heads a branch had there, so it cannot prove that nobody else committed below a head.
+  Such a pull request is judged as every other one: it needs an admin's task, and a protected path and a fork wait for a person.
   A pull request that changes rules documents and other files is held `held:rules_mixed`, and one that changes rules documents alone `held:rules_release` ([ADR-4767](adr/4767-rules-documents-change-alone-and-with-an-admins-release.md)): the hub keeps no right of an account in these repositories, so an admin of the repository merges it with their own account.
   A pull request here that no platform task created has no row of the hub, so the owner's decision cannot reach it: a person merges it.
   The creating task comes from the rows its session wrote (`hub.pr_link_pull`, `hub.pr_involvement`), so a pull request without such a row is no admin's.
@@ -1103,8 +1136,9 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A head in no class therefore waits for a person until #2550 lifts the class.
   Unlike a core pull request, an auto-merge class a pull request declares is never confirmed by its records outside the core repositories, so the assessment is that of a core pull request without a confirmed class, not exactly the same.
   A head without any check fails the rule `checks` and is named `no_checks`: nothing is green without a check, so the hub never asks for its merge.
-  Only green checks start a build, so for such a head the hub's read itself keeps `held:no_checks` on the row, without a build and without a further call to GitHub, once the head is open, no draft, mergeable and reviewed without a merge blocker (`outside_merge.unchecked`, #5207).
-  The page names that reason right after the read, and a read that finds a check or a draft takes it back, also while GitHub still computes the mergeability.
+  Only green checks start a build, so for such a head the hub's read itself keeps `held:no_checks` on the row, without a build and without a further call to GitHub, once the head is open, mergeable and reviewed without a merge blocker (`outside_merge.unchecked`, #5207).
+  A draft is held so as well (#5865), since the hub would take it out of draft by itself otherwise; it stays a draft, and one a person holds keeps no such reason.
+  The page names that reason right after the read, and a read that finds a check or a person's hold of the draft takes it back, also while GitHub still computes the mergeability.
   Where a review record is what finished the head, the page names it right after that record: each record, also one carried over, wakes the job `records.outside_follow` after its commit, which holds such a head from the hub's newest read (`outside_merge.finished_later`, #5294).
   A record that names a merge blocker ends that hold the same way, also after a read that failed (#5393).
   The first check run or commit status GitHub's webhook names at such a head ends it at once as well: the same job writes the checks of the row as `pending`, and the next read, due within a minute, names how they end (`outside_checks`, `outside_merge.appeared`, #5393).
@@ -1174,7 +1208,7 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   Outside the core list the job also holds a base `master` as `release_base`, so a base `main`, `master` or `staging` always stays with a person (`outside_merge.released`, #2687).
 - The session rules (#2665, contract change [OUTSIDE-HUB-RULES](../../contracts/changes/OUTSIDE-HUB-RULES.md)) state this by the switch while `pull_records`, `pull_records_all_repositories` and `pull_records_outside_hub` are on.
   The rules (the topics `ci` and `merge` of `images/harness/topics/`) and the coordinator's hand-back (`agent_hub.coordinator.texts.HAND_BACK_OUTSIDE_HUB`) say that the hub starts the light checks, decides Ready from the records and asks its merge executor for such a pull request.
-  A person still marks Ready and merges after `not_coordinated` or `no_checks`, and only a person's Ready ends a `draft_hold`.
+  A person still marks Ready and merges after `not_coordinated`, `other_organization`, `repository_not_reached`, `overview_only` or `no_checks`, and only a person's Ready ends a `draft_hold`.
   A person also merges where the hub holds the merge: for a pull request no admin's task created (`held:not_admin`), while the merge executor does not run, for a base outside `auto_merge.bases` (`develop` where the file lists none or the repository has none) or a release base, so a base `main`, `master` or `staging` always stays with a person, and for a head its rules leave to a person.
   Without `hub_self_merge` that is every head in no class: a head is in a class without a person only where a `tests` or `markdown` class of the default branch's `.github/auto-merge.json` takes every changed path (`hubfacts.head_class`), and a declared class (`bugfix`, `feature_off`) is never confirmed outside the core repositories.
   A repository with a trusted `.github/pr-guard.json` also waits for its guard's status.

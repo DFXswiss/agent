@@ -119,6 +119,29 @@ REFUSED_SENTENCES: Mapping[str, str] = {
         " person does it with their own GitHub account: on the pull request's page at agent.dfx.swiss, or with"
         " `agent-platform pr ready <owner/name#number>`. Wait for nobody: finish the rest of your work."
     ),
+    "other_organization": (
+        "The hub's GitHub App acts for another organization than the one of this workgroup, so the hub marks nothing"
+        " ready here and no setting changes that. A person does it with their own GitHub account: on the pull request's"
+        " page at agent.dfx.swiss, or with `agent-platform pr ready <owner/name#number>`. Wait for nobody: finish the"
+        " rest of your work."
+    ),
+    "repository_not_reached": (
+        "The hub's GitHub App does not reach this repository, so the hub reads and marks nothing there. An admin of the"
+        " repository's owner installs the App or adds the repository at"
+        " https://github.com/organizations/<owner>/settings/installations; for an owner the hub does not know yet an"
+        " admin also names that installation in `further` of `PUT /v1/github-identities/{id}/installation`. Wait for"
+        " nobody: finish the rest of your work."
+    ),
+    "overview_only": (
+        "The organization lists this repository for the overview only, so the hub marks none of its pull requests"
+        " ready. An admin takes the repository off the overview list, then the hub decides its pull requests by itself."
+        " Wait for nobody: finish the rest of your work."
+    ),
+    "no_record": (
+        "The hub keeps no record of this pull request: no task created it or pushed to it through the platform so that"
+        " its head is known. A push of this task to its branch with github.push makes the record; then have that head"
+        " reviewed."
+    ),
     "not_open": "The pull request is not open.",
     "stale_head": "The pull request's head moved since it was read; read it again and ask for exactly its head.",
     "facts_unavailable": (

@@ -41,10 +41,10 @@ of role `created`, `adopted`, `pushed` or `rebased` that names no listed core re
 also a row of another organization - carries `pull {repo, number, head_sha}`, so the hub keeps the pull request's head
 and task for its review records; a repository of the list the installation only reaches (the answer's `reached`,
 ADR-1316 D-2) counts as outside here.
-The head is the push's commit or the rebase's new head, and for a creation the head of
-the task's newest push or rebase of its branch before it (`head_of`); without a known head the row goes out as before:
-without `pull`, or with `pull` and no head for a repository of the list. A push to a branch
-without a pull request waits as above and names none.
+The head is the push's commit or the rebase's new head, and for a creation the head of the task's newest push, rebase or
+creation of its branch before it (`head_of`); without a known head the row goes out as before: without `pull`, or with
+`pull` and no head for a repository of the list. A push to a branch without a pull request waits as above and names
+none.
 
 A read counts once per session and pull request (the first one); outside the core repositories, while the hub keeps
 them, every `github.get_pull_request` that showed a head is registered (`_shows_head`): the hub proves by the row that
@@ -362,8 +362,8 @@ async def core_repos(env: ContextEnv) -> Core | str:
 async def head_of(env: ContextEnv, touch: Touch, repo: str) -> str | None:
     """The head of the pull request a row of a role in `NOTED` names (module docstring, "Outside the core
     repositories"): the push's commit (`result.sha`, else `params.commit_sha`), the rebase's new head
-    (`result.new_sha`); for a creation - the one other type of those roles - the head of the task's newest push or
-    rebase of its branch (`params.head`) before it (`store.head_of_branch`). None without one."""
+    (`result.new_sha`); for a creation - the one other type of those roles - the head of the task's newest push,
+    rebase or creation of its branch (`params.head`) before it (`store.head_of_branch`). None without one."""
     if touch.type == "github.push":
         return _sha(touch.result.get("sha")) or _sha(touch.params.get("commit_sha"))
     if touch.type == "github.rebase":

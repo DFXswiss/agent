@@ -1999,6 +1999,39 @@ def test_a_pull_request_outside_the_core_repositories_names_its_head_while_the_h
     run(rig, body)
 
 
+def test_a_pull_request_of_a_branch_that_was_only_created_names_the_branchs_head(rig: Rig) -> None:
+    """Red before: a pull request opened from a branch of `github.create_branch` without a push named no head, so the
+    hub kept no row of it. A later push or rebase of the branch decides, as before; a creation that failed and one of
+    another branch or repository name none."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        ck.store.core_org, ck.store.core_repos, ck.store.all_repositories = ORG, ["owner/core"], True
+        first, second = "a" * 40, "b" * 40
+
+        async def branch(name: str, sha: str, repo: str = REPO, **changes: Any) -> None:
+            await op(ck, "github.create_branch", {"repo": repo, "branch": name}, {"ref": name, "sha": sha}, **changes)
+
+        async def opened(name: str, number: int) -> dict[str, Any]:
+            created = await op(ck, "github.create_pull_request", {"repo": REPO, "head": name}, {"number": number})
+            await involvement.round(ck.contexts)
+            found: dict[str, Any] = ck.store.involved[created]
+            return found
+
+        await branch("only/created", first)
+        assert (await opened("only/created", 801))["pull"] == {"repo": REPO, "number": 801, "head_sha": first}
+        await branch("then/pushed", first)
+        pushed = {"repo": REPO, "branch": "then/pushed", "commit_sha": second}
+        await op(ck, "github.push", pushed, {"sha": second})
+        assert (await opened("then/pushed", 802))["pull"] == {"repo": REPO, "number": 802, "head_sha": second}
+        await branch("has/failed", first, state="failed")
+        assert "pull" not in await opened("has/failed", 803)
+        await branch("else/where", first, repo="owner/another")
+        assert "pull" not in await opened("else/where", 804)
+
+    run(rig, body)
+
+
 def test_every_read_outside_the_core_repositories_that_showed_a_head_is_registered(rig: Rig) -> None:
     """ADR-4405: while the hub keeps the pull requests outside the core repositories, every read of one that showed a
     head is registered, as opaque as every read, also one of the same head again: the hub proves by the row which pull

@@ -28,6 +28,7 @@ from agent_hub.prflow import live
 from agent_hub.prflow import ready as ready_job
 from agent_hub.prflow import store as pull_store
 from agent_hub.prflow.plan import Assessment
+from agent_hub.records import outside_ready
 
 HEAD = "a" * 40
 TAG = "CwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCws"
@@ -345,6 +346,7 @@ def test_every_reason_has_its_sentence_on_the_device_and_its_value_in_the_contra
 
     walk(contract)
     assert [set(enum) for enum in found] == [set(readying.REASONS)]
+    assert set(outside_ready.REASONS) <= set(readying.REASONS)
     assert set(ready_target.REFUSED_SENTENCES) == set(readying.REASONS) | {"hub_outdated"}
 
 

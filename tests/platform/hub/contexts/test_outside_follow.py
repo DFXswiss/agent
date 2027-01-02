@@ -672,7 +672,14 @@ def test_the_record_that_finishes_a_head_without_checks_shows_its_hold_at_once(
     assert (job.retried, job.lost()) == ([], [])
 
 
-@pytest.mark.parametrize("facts", [READ, {**READ, "checks": "pending"}, {**UNCHECKED, "draft": True}, None])
+PERSON_HOLDS = {"state": "held", "holder": None, "else": "held", "ready": None}
+"""The draft hold of a person, as the hub's read keeps it (`ready_hold`)."""
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [READ, {**READ, "checks": "pending"}, {**UNCHECKED, "draft": True, "ready_hold": PERSON_HOLDS}, None],
+)
 def test_a_record_holds_no_head_for_a_check_it_has_or_that_lacks_more(
     ops: Ops, job: Follower, facts: dict[str, Any] | None
 ) -> None:
@@ -1032,7 +1039,8 @@ def test_the_first_check_a_delivery_names_ends_the_hold_at_once(
     assert ops.desk.rows("SELECT facts ->> 'checks', updated_at > read_at FROM hub.pull_record_pull") == [
         ("pending", True)
     ]
-    assert delivered(ops, event, item).checked == ()  # the next check of the head changes nothing here
+    # the next check of the head changes nothing here, and one that ended only orders the next read
+    assert len(delivered(ops, event, item).checked) == int(event == "status")
     for _pass in range(2):
         job()
     assert job.lost() == []
@@ -1107,7 +1115,7 @@ def test_a_delivery_without_a_first_check_changes_nothing(ops: Ops, job: Followe
     kept(ops)
     read(
         ops,
-        READ if case == "a check the read named" else UNCHECKED,
+        {**READ, "checks": "pending"} if case == "a check the read named" else UNCHECKED,
         state="closed" if case == "closed" else "open",
     )
     if case == "out of reach":

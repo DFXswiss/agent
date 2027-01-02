@@ -359,7 +359,7 @@ def test_the_pull_request_is_the_tasks_own_by_the_hubs_records(ops: Ops, facts: 
     }
     other = {**target(), "repo": "invented-org/elsewhere"}  # a repository the hub does not keep
     assert ops.register(ops.request(session, TYPE, ready_target=other)).json()["ready_target"] == {
-        "refused": "not_coordinated"
+        "refused": "no_record"
     }
     assert intents(ops) == []
     assert ops.register(ops.request(session, TYPE, ready_target=target())).json()["ready_target"] == {"accepted": True}
@@ -426,18 +426,17 @@ def test_a_session_takes_its_own_pull_request_out_of_draft_again(
         assert intents(ops) == []
 
 
-def test_a_link_of_the_own_task_in_a_repository_the_hub_does_not_coordinate_is_not_coordinated(
-    ops: Ops, facts: Any
-) -> None:
+def test_a_link_of_the_own_task_in_a_repository_the_hub_does_not_coordinate_is_no_tie(ops: Ops, facts: Any) -> None:
     """Review 2 of #1939: the hub ties pull requests to tasks only in coordinated repositories, so a link of the own
-    task in a repository it does not keep - unknown, or listed and not coordinated - has no tie and is refused
-    `not_coordinated`, as the runner's sentence says; in a coordinated repository a missing tie stays `not_own`."""
+    task in a repository it does not keep has no tie and is refused with the reason the runner's sentence says:
+    `no_record` without a record of the pull request, `overview_only` in a repository listed and not coordinated; in a
+    coordinated repository a missing tie stays `not_own`."""
     task, session = ops.session()
     untied = tag("pull-11")
     link(ops, task, session, untied)
     unknown = {**target(untied), "repo": "invented-org/never-listed"}
     assert ops.register(ops.request(session, TYPE, ready_target=unknown)).json()["ready_target"] == {
-        "refused": "not_coordinated"
+        "refused": "no_record"
     }
     ops.desk.execute(
         "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private, coordinated)"
@@ -447,7 +446,7 @@ def test_a_link_of_the_own_task_in_a_repository_the_hub_does_not_coordinate_is_n
     )
     listed = {**target(untied), "repo": "Invented-Org/Listed-Only"}
     assert ops.register(ops.request(session, TYPE, ready_target=listed)).json()["ready_target"] == {
-        "refused": "not_coordinated"
+        "refused": "overview_only"
     }
     seed(ops, None)  # the coordinated repository, its pull request tied to no task
     assert ops.register(ops.request(session, TYPE, ready_target=target(untied))).json()["ready_target"] == {

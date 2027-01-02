@@ -561,8 +561,9 @@ hub acts outside the core repositories"; `agent_hub.records.outside_read`, `agen
 only while `pull_records` and `pull_records_all_repositories` are on as well. On, the reader `pulls.read` reads the open
 rows of `hub.pull_record_pull` in the repositories the hub's existing installation reaches, check H3e decides a Ready of
 such a pull request from that read and its review records instead of `not_coordinated`, the job `records.outside_write`
-marks an accepted one ready, a clean Review 1 record of such a pull request marks the start of its light checks, which
-the job `records.outside_light` dispatches (`agent_hub.records.outside_light`), and the hub's start registers the
+marks an accepted one ready and a finished draft without any request (`agent_hub.records.outside_own`), a clean
+Review 1 record of such a pull request marks the start of its light checks, which the job `records.outside_light`
+dispatches (`agent_hub.records.outside_light`), and the hub's start registers the
 Ready-only writer of the installation's organization (`agent_hub.prflow.ready_writer`; while `hub_pr_live` is on the
 full one, which writes Ready alike), which also lets the hub write Ready in the core repositories. While
 `merge_executor` is on as well, the reader builds the facts of auto-merge of such a pull request and the job

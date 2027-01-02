@@ -69,7 +69,9 @@ from tests.platform.hub.contexts.test_ready_outside_hub import (
     HUB_OFF,
     NUMBER,
     Installation,
+    Lifecycle,
     by_admin,
+    carried,
     context,
     installed,
     kept,
@@ -241,10 +243,17 @@ class Answers:
         return SimpleNamespace(data=self.data)
 
 
-def reads(ops: Ops, checks: str | None, *, switches: Any = ON, **pull: Any) -> None:
-    """The next read of the hub as a pass of the reader makes it: GitHub names `checks` at the head (None: no check),
-    with `pull` of the pull request changed. No build."""
-    ops.hub.clock.advance(2 * outside_read.QUIET_SECONDS)
+def reads(
+    ops: Ops,
+    checks: str | None,
+    *,
+    switches: Any = ON,
+    seconds: float = 2 * outside_read.QUIET_SECONDS,
+    **pull: Any,
+) -> None:
+    """The next read of the hub as a pass of the reader makes it, `seconds` from now: GitHub names `checks` at the head
+    (None: no check), with `pull` of the pull request changed. No build."""
+    ops.hub.clock.advance(seconds)
     rollup = None if checks is None else {"state": checks}
     named = {"isDraft": False, "baseRefName": BASE, "headRefName": "feature/outside", "isCrossRepository": False}
     commits = {"nodes": [{"commit": {"oid": HEAD, "statusCheckRollup": rollup}}]}
@@ -323,10 +332,38 @@ def test_an_off_leaves_a_head_without_checks_to_a_person(ops: Ops) -> None:
     assert shown(ops) == ("no_checks", "hub")
 
 
+HELD_DRAFT: dict[str, Any] = {
+    "isDraft": True,
+    "timelineItems": {
+        "totalCount": 1,
+        "nodes": [
+            {
+                "__typename": "ConvertToDraftEvent",
+                "createdAt": "2026-12-23T00:00:00Z",
+                "actor": {"__typename": "User", "login": "person", "databaseId": 7},
+            }
+        ],
+    },
+}
+"""GitHub's answer of a draft a person holds."""
+
+
+def test_a_draft_without_any_check_says_so_and_stays_a_draft(ops: Ops) -> None:
+    """Red before: the page named no reason for a draft, so nobody knew why the hub left it one."""
+    kept(ops)
+    reads(ops, None, isDraft=True)
+    assert shown(ops) == ("no_checks", "hub")
+    lifecycle = Lifecycle()
+    assert carried(ops, lifecycle) == {}
+    assert lifecycle.written == []
+    reads(ops, "PENDING", isDraft=True)
+    assert shown(ops) is None
+
+
 @pytest.mark.parametrize(
     "change",
-    [{"isDraft": True}, {"mergeable": "CONFLICTING"}, {"state": "CLOSED"}, {"baseRefName": "a b"}],
-    ids=["draft", "conflict", "closed", "unread-base"],
+    [HELD_DRAFT, {"mergeable": "CONFLICTING"}, {"state": "CLOSED"}, {"baseRefName": "a b"}],
+    ids=["a draft a person holds", "conflict", "closed", "unread-base"],
 )
 def test_a_head_that_lacks_more_than_a_check_is_not_held_for_it(ops: Ops, change: dict[str, Any]) -> None:
     kept(ops)
@@ -353,9 +390,7 @@ def test_a_mergeability_github_still_computes_ends_no_hold(ops: Ops) -> None:
     assert holds_audited(ops) == [("no_checks", "hub")]
 
 
-@pytest.mark.parametrize(
-    ("checks", "change"), [("PENDING", {}), ("SUCCESS", {}), ("FAILURE", {}), (None, {"isDraft": True})]
-)
+@pytest.mark.parametrize(("checks", "change"), [("PENDING", {}), ("SUCCESS", {}), ("FAILURE", {}), (None, HELD_DRAFT)])
 def test_a_check_or_a_draft_ends_the_hold_while_github_computes_the_mergeability(
     ops: Ops, checks: str | None, change: dict[str, Any]
 ) -> None:
@@ -1046,8 +1081,9 @@ def followed(ops: Ops, frames_sent: list[str], monkeypatch: pytest.MonkeyPatch) 
     """The job `records.outside_follow` runs as soon as a writer wakes it; the frames `pulls` it sent."""
 
     def wake(name: str) -> None:
-        assert name == outside_hold.FOLLOW_JOB
-        outside_follow.settle(ops.hub.pool, UUID(str(ops.desk.org)))
+        assert name in (outside_hold.FOLLOW_JOB, outside_hold.WRITE_JOB)
+        if name == outside_hold.FOLLOW_JOB:
+            outside_follow.settle(ops.hub.pool, UUID(str(ops.desk.org)))
 
     monkeypatch.setattr(outside_hold, "wake_job", wake)
     return frames_sent

@@ -12,6 +12,10 @@ While any of the three is off the hub answers no new value, and every existing a
 - Contract: `api/device-operations.response.json` (`ready_target.refused`)
   - Added: the reasons `guard_sets_ready`, `merge_blockers`, `no_checks` (#2549: a head without any check run or status, never green), `checks_not_green`, `conflict` and `mergeability_unknown`, only for a pull request outside the core repositories with a row of `hub.pull_record_pull`.
   - Added on 2026-12-25 (ADR-695, addendum of that day): `waits_for` (the label `waits-for:<login>`) and `earlier_open` (the line `Merge order` names an earlier pull request of the repository with an open row), as for a core repository.
+  - Added on 2027-01-02 (#5865): `other_organization`, `repository_not_reached`, `overview_only` and `no_record`, each instead of `not_coordinated` where the hub keeps no row to decide from.
+    `not_coordinated` stays the answer while the switch is off.
+    A released runner words each of them generically, as it does every reason it does not know, and the runner of this change names the step an admin can take.
+  - Since #5865 a Ready that lacks nothing but a fresh read of the hub, or GitHub's answer on the installation right after a start of the hub, answers `{accepted: true}` and waits at the hub's writer instead of `facts_unavailable`.
   - Such a pull request is decided from its row, its review records and the hub's own read of it instead of `not_coordinated`; an accepted one answers `{accepted: true}` as for a core repository, and the hub marks it ready itself.
   - A runner of ADR-1939 already takes any reason of the form `^[a-z][a-z0-9_]{0,63}$` and words one it does not know generically, so no runner release is needed; this change adds the runner's own sentences for the five reasons, and #2549 the one for `no_checks`.
 - Contract: `api/objects.json` (`merge_request.origin`) and `audit/pr.merge_request.json` (`origin`) (#2558)
@@ -37,6 +41,11 @@ No body, code or field of an existing answer changes while the switch is off.
   A refusal of Ready that a newer read may change now makes the row due for the reader's next pass; the answer of the API does not change for it.
 - Migration `20261224160514_pull_record_pull_merge_built` (the review findings of #2558) makes `pull_record_pull_merge_due` anew on `merge_built_at`, so the reader builds a row never built first, then the oldest build; no column is added and nothing is deleted.
   The hub's read keeps the base of the pull request, and the merge outside the core repositories asks nothing for, and its executor refuses, a pull request whose base changed after its build; no answer of the API changes for it.
+- Migration `20270102150000_pull_record_pull_drafts` (#5865) adds the partial indexes `pull_record_pull_drafts` and `pull_record_pull_no_checks_draft`; no column is added and no row changes.
+  The job `records.outside_write` takes a finished draft into an allowed base out of draft by itself (`agent_hub.records.outside_own`), and the job `records.outside_follow` names `no_checks` for a draft whose head has no check.
+  The reader gives a created pull request without a row its row (`agent_hub.records.outside_missing`); no answer of the API changes for these.
+- Migration `20270102193000_pull_record_check` (#5865) adds the tables `hub.pull_record_check`, from when on a green read of a head no longer holds, and `hub.pull_record_created`, GitHub's ID of a created pull request registered without its head.
+  No existing table changes; a Ready at a head where a check started or failed after the hub's green read is refused with the known reason `checks_not_green`.
 - The provider's text of the Ready mutation now equals what `prflow.live` sends (`pullRequest { headRefOid isDraft }`), so the provider admits the hub's own Ready of the core repositories as well.
 
 ## Roll-out

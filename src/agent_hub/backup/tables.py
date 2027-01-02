@@ -388,6 +388,10 @@ RULES: tuple[TableRule, ...] = (
     TableRule("pull_record_comparison", ORG_ROWS, append_only=True),
     # when a verdict that waits for an observation of the hub first came (ADR-4405)
     TableRule("pull_record_wait", ORG_ROWS, append_only=True),
+    # which green read of a head outside the core repositories no longer holds, and GitHub's ID of a created pull
+    # request the hub keeps no row of (#5865)
+    TableRule("pull_record_check", ORG_ROWS),
+    TableRule("pull_record_created", ORG_ROWS, append_only=True),
     TableRule("task_todo_item", ORG_ROWS),
     TableRule("pull_finding", ORG_ROWS, append_only=True),
     TableRule("core_check", ORG_ROWS),

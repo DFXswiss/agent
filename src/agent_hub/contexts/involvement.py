@@ -91,7 +91,7 @@ from agent_hub.errors import HubError
 from agent_hub.models.names import label_sql
 from agent_hub.pulls import linked, tasks
 from agent_hub.pulls.covered import created
-from agent_hub.records import contained, outside, outside_hold
+from agent_hub.records import contained, outside, outside_created, outside_hold
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.work import served
 from agent_hub.tasks import obligations
@@ -535,8 +535,9 @@ def _pull_rows(
     core repository (`tasks.link_operation`, which writes none for a repository the hub does not list); with `head`,
     for a repository the session's organization does not list at all, the row of `hub.pull_record_pull` instead
     (`outside.note`), and the task link only for a session of the core organization (`core`, as `tasks.check_pull`
-    asks without a head). A repository listed only for the overview gets neither: its review comments decide. True
-    when it wrote a task link."""
+    asks without a head). A repository listed only for the overview gets neither: its review comments decide. A creation
+    without a head that got no task link keeps GitHub's ID of the pull request, by which the background makes the row of
+    `hub.pull_record_pull` (`agent_hub.records.outside_created`). True when it wrote a task link."""
     listed = None if head is None else outside.listed(connection, session.org_id, pull[0])
     if head is not None and listed is None:
         outside.note(
@@ -552,7 +553,7 @@ def _pull_rows(
         )
         return False
     if head is None or (listed and core):
-        return tasks.link_operation(
+        task_linked = tasks.link_operation(
             connection,
             org_id=session.org_id,
             task_id=session.task_id,
@@ -564,6 +565,10 @@ def _pull_rows(
             pull_id=pull_id,
             row_id=row_id,
         )
+        if head is None and role == "created" and pull_id is not None and not task_linked:
+            # the row of `hub.pull_record_pull` is made in the background, only for this very pull request
+            outside_created.keep(connection, UUID(operation_id), session.org_id, pull_id, now)
+        return task_linked
     return False
 
 

@@ -887,6 +887,11 @@ def test_no_pull_request_table(ops: Ops) -> None:
         # when a verdict that waits for its head first came (ADR-4405, migration `20261229224200_pull_record_wait`): the
         # operation and its organization, no repository, number or head
         ("pull_record_wait",),
+        # outside the core repositories (#5865, migration `20270102193000_pull_record_check`): the newest time a check
+        # at a head of a repository that has a row of `pull_record_pull` started or failed, and GitHub's number of a
+        # pull request an operation created, without its repository
+        ("pull_record_check",),
+        ("pull_record_created",),
         # the notes of tasks about such a pull request (ADR-2925, `CORE_REPO_REFERRERS`), their texts sealed
         ("pull_note",),
         # who a pull request waits for (`agent_hub.personwaits`, migration `20261227120033_pull_person_wait`): the hub's

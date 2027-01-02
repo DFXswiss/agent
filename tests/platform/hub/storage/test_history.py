@@ -1191,6 +1191,9 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         # record; a write that changes nothing but `updated_at` keeps nothing (20261223213000_pull_record_pull), nor one
         # that changes nothing but the time of the hub's read (`read_at`, 20261224101011_pull_record_pull_hub)
         "pull_record_pull",
+        # #5865: the next check that started or failed at a head, and the next read of it
+        # (20270102193000_pull_record_check)
+        "pull_record_check",
         # the claim on the passes of a user's orchestrators: a renewal moves its end alone
         # (20261226100731_orchestrator_claim_and_leads)
         "orchestrator_claim",

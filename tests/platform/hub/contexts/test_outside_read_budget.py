@@ -14,7 +14,8 @@ docs/platform/pull-request-records.md, "The hub acts outside the core repositori
   one no read changes leaves it; a quiet row with pending checks is read every `PENDING_SECONDS`; a closed row is read
   again every `QUIET_SECONDS`, never sooner, and never once it settled for `RECHECK_SECONDS`, until it changes; an
   error the writer does not name is compared with the next read; the writer waits while the process's scope is not
-  built; and a claim a stopped hub left is settled after `outside_write.STUCK`."""
+  built; and a claim a stopped hub left is settled after `outside_write.STUCK`;
+- a check that ends while a read runs is followed by another read a minute later (#5865)."""
 
 from __future__ import annotations
 
@@ -27,7 +28,7 @@ import pytest
 
 from agent_hub import features, github_access
 from agent_hub.prflow import live
-from agent_hub.records import outside_read, outside_ready, outside_write
+from agent_hub.records import outside_merge, outside_read, outside_ready, outside_write
 from tests.platform.hub.contexts.test_ready_outside_hub import (
     ANSWER,
     CLEAN,
@@ -78,7 +79,7 @@ def _started(ops: Ops) -> None:
 
 def _quiet(ops: Ops, *, review2: bool = True) -> tuple[Reader, str]:
     """A row nobody changed for longer than `RECENT_SECONDS` since its first read, read again: its next read is
-    `QUIET_SECONDS` away; with the reader and the session of its task. The first read changes the row (its state and
+    `QUIET_SECONDS` away, with the reader and the session of its task. The first read changes the row (its state and
     facts), which keeps it busy for `RECENT_SECONDS`; the start of the light checks its clean Review 1 record marked is
     settled (`_started`), since a waiting start keeps the row busy."""
     _task, session = kept(ops, review2=review2)
@@ -217,13 +218,55 @@ def _pending(*, state: str = "OPEN") -> dict[str, Any]:
     return found
 
 
-def test_a_refused_ready_on_a_quiet_row_makes_it_due_for_the_next_pass(ops: Ops) -> None:
+class Ended(Reader):
+    """The reader's client whose answer does not show the check that ends while it is on its way."""
+
+    def __init__(self, ops: Ops) -> None:
+        super().__init__(_pending())
+        self.ops = ops
+
+    async def graphql(self, query: str, variables: dict[str, Any]) -> Any:
+        answer = await super().graphql(query, variables)
+        self.ops.hub.clock.advance(1)
+        fast = timedelta(seconds=outside_read.READ_SECONDS)
+        with self.ops.hub.pool.connection() as connection:
+            row = connection.execute("SELECT id, head_sha FROM hub.pull_record_pull").fetchone()
+            assert row is not None
+            told = {"id": row[0], "head": row[1], "now": self.ops.hub.clock(), "fast": fast}
+            assert connection.execute(outside_merge.CHECK_ENDED, told).rowcount == 1
+        return answer
+
+
+def test_a_check_that_ends_while_a_read_runs_is_followed_by_another_read(ops: Ops) -> None:
+    kept(ops)
+    _started(ops)
+    for _round in range(2):  # the second read finds nothing changed
+        assert _pass(ops, Reader(_pending())) == 1
+        ops.hub.clock.advance(outside_read.RECENT_SECONDS + 1)
+    assert _pass(ops, Ended(ops)) == 1
+    assert _due(ops) == (timedelta(seconds=outside_read.READ_SECONDS), False)
+    ops.hub.clock.advance(outside_read.READ_SECONDS)
+    assert _pass(ops, Reader(_pending())) == 1
+    assert _due(ops) == (timedelta(seconds=outside_read.PENDING_SECONDS), False)  # the order is carried out
+
+
+def test_a_ready_on_a_quiet_row_makes_it_due_for_the_next_pass(ops: Ops) -> None:
     reader, session = _quiet(ops)
-    assert _due(ops) == (timedelta(seconds=outside_read.QUIET_SECONDS), False)
     ops.hub.clock.advance(outside_ready.FRESH.total_seconds())  # the read is no longer fresh
-    request = ops.request(session, TYPE, ready_target=target())
-    assert ops.register(request).json() == refusal("facts_unavailable")
-    assert _pass(ops, reader) == 1  # read on the next pass, not half an hour later
+    assert _pass(ops, reader) == 0
+    assert ops.register(ops.request(session, TYPE, ready_target=target())).json()["state"] == "accepted"
+    ops.hub.clock.advance(1)
+    assert _pass(ops, reader) == 1
+    assert carried(ops, Lifecycle()) == {"done": 1}
+
+
+def test_a_refusal_the_read_decides_makes_a_quiet_row_due_for_the_next_pass(ops: Ops) -> None:
+    reader, session = _quiet(ops)
+    read(ops, {**CLEAN, "checks": "failure"})
+    ops.hub.clock.advance(outside_read.READ_SECONDS)
+    assert _pass(ops, reader) == 0
+    assert ops.register(ops.request(session, TYPE, ready_target=target())).json() == refusal("checks_not_green")
+    assert _pass(ops, reader) == 1  # read on the next pass, not minutes later
     assert ops.register(ops.request(session, TYPE, ready_target=target())).json()["state"] == "accepted"
 
 

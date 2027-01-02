@@ -62,9 +62,10 @@ organization of the installation the hub reads with and in a repository that ins
 its review records and the hub's own read of it (`outside_decision`, `agent_hub.records.outside_ready`) instead of
 `not_coordinated`; its reasons are those of that module, then `hub_writer_unavailable`. An accepted one marks the row
 (`record`, `outside_ready.mark`) instead of recording an intent, and the hub's own writer marks it ready
-(`agent_hub.records.outside_write`); the answer is `{accepted: true}` as for a core repository. With the switch off,
-for a listed repository, for a pull request without a row, of another organization or in a repository the
-installation does not reach, the answer stays `not_coordinated` as before; with the switch off with the same
+(`agent_hub.records.outside_write`); the answer is `{accepted: true}` as for a core repository. One that lacks nothing
+but a fresh read, or GitHub's answer on the installation right after a start of the hub, is accepted too and waits for
+it at the writer. Without such a row the answer says why (`outside_ready.kept`): `other_organization`,
+`repository_not_reached`, `overview_only` or `no_record`; with the switch off it stays `not_coordinated`, with the same
 statements.
 
 A refusal is `rejected` with `CODE` (`rights_denied`, a code every runner knows) and answers its reason
@@ -774,13 +775,17 @@ def outside_decision(
 ) -> Decision:
     """The decision of a pull request in a repository the hub does not coordinate (module docstring): from the row the
     hub keeps outside the core repositories, its review records and the hub's own read of it (`outside_ready`), while
-    the hub acts for them; `not_coordinated` as before without such a row, with the switches off or without `now`."""
+    the hub acts for them; else why there is no such row (`outside_ready.kept`), `not_coordinated` with the switches off
+    or without `now`. One that lacks only a fresh read is accepted and waits for it (`outside_ready.unread`)."""
     repo, number, head_sha = cast(tuple[str, int, str], (facts.repo, facts.number, facts.head_sha))
-    scope = github_access.process_scope()
-    row = None if now is None else outside_ready.kept(connection, org, repo, number, switches, scope=scope)
-    if row is None or now is None:
-        return Decision(code=CODE, reason="not_coordinated")
+    if now is None:
+        return Decision(code=CODE, reason=outside_ready.NOT_COORDINATED)
+    row = outside_ready.kept(connection, org, repo, number, switches, scope=github_access.process_scope())
+    if isinstance(row, str):
+        return Decision(code=CODE, reason=row)
     found = outside_ready.reason(row, head_sha=head_sha, task=task_id, own=facts.own(), now=now)
+    if found == outside_ready.FACTS_UNAVAILABLE:
+        found = outside_ready.unread(row, head_sha=head_sha, now=now)
     # a refusal a newer read may change makes the row due for the reader's next pass (`outside_ready.DUE_NOW`)
     outside_ready.due_now(connection, row, found, now)
     if found is None and not writes_for(org):

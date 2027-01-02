@@ -28,6 +28,8 @@ from agent_hub.pulls import frames
 
 FOLLOW_JOB = "records.outside_follow"
 """The job that lets the holds follow what changed without a write of its own (`records.outside_merge.JOBS`)."""
+WRITE_JOB = "records.outside_write"
+"""The job that marks a finished draft ready (`records.outside_write.JOBS`)."""
 FOLLOW_SIGNAL = "records.outside_worked"
 """The signal of a change inside another transaction that wakes that job after the commit (`records.signals`)."""
 MOVED: LiteralString = "SELECT DISTINCT org_id FROM hub.pull_record_pull WHERE hold_moved_at = transaction_timestamp()"
@@ -50,11 +52,19 @@ def tell(connection: Any, effects: Any) -> None:
 
 def wake() -> None:
     """Let the holds follow now (`outside_follow.settle`), after the commit of a change of a link, a role or a task that
-    may end one or change who can merge."""
+    may end one or change who can merge. The same change may leave a draft finished, so the hub's own Ready looks as
+    well (`wake_ready`)."""
     with _WOKEN_LOCK:
         if not WOKEN:
             WOKEN.append(monotonic())
     wake_job(FOLLOW_JOB)
+    wake_ready()
+
+
+def wake_ready() -> None:
+    """Let the job `records.outside_write` look for a finished draft and for a Ready that waits (`outside_own`), after
+    the commit of what it reads: a stored read, a review record, a check, a link or a role."""
+    wake_job(WRITE_JOB)
 
 
 def first_wake() -> float | None:

@@ -11,11 +11,15 @@ set Ready (`lifecycle.auto_ready`) and a person's draft hold (`automerge.rules.d
 account the operation acts as with `hold_for`, so no second reader of the hold exists). No device reads anything for
 it.
 
-`kept` answers only for a pull request the hub keeps outside the core repositories: the switches are on, the
-organization is the one of the installation the hub reads with and that installation reaches the repository
-(`reached`: `github_access.Scope.org_id` and `Scope.reaches`, from memory, before any statement), the organization does
-not list the repository (`outside.LISTED`) and a row of it exists (`READY`); otherwise None, and the check answers
-`not_coordinated` exactly as before. The reasons, in the order they are checked (`reason`):
+`kept` answers the row only for a pull request the hub keeps outside the core repositories, else why there is none, in
+this order: `not_coordinated` while the switches are off or for a repository the organization coordinates,
+`other_organization` for another one than that of the installation the hub reads with, `repository_not_reached` where
+GitHub's answer on that installation does not name the repository (`reached`, from memory, before any statement),
+`overview_only` for a repository the organization lists for the overview alone (`outside.LISTED`) and `no_record`
+without a row (`READY`). While GitHub's answer does not decide on the repository yet (`github_access.Seen.decides`,
+right after a start of the hub) nothing is refused for it: the Ready is decided as any other one and the writer waits
+for that answer.
+The reasons of a kept row, in the order they are checked (`reason`):
 
 - `not_own`: the row names another task than the session's;
 - `guard_sets_ready`: the trusted guard configuration lets the A38 guard set Ready, so the guard keeps it;
@@ -33,17 +37,24 @@ not list the repository (`outside.LISTED`) and a row of it exists (`READY`); oth
   Review 2 model is no condition, since the hub reads no approval policy outside the list;
 - `merge_blockers`: the row counts open merge blockers of the head;
 - `no_checks`: the head has no check run and no status at all, which is never green: a person marks Ready and merges;
-- `checks_not_green`: the checks of the head are not `success`;
+- `checks_not_green`: the checks of the head are not `success`, or one started or failed after the read that found them
+  green (`outside_checks.STALE`);
 - `conflict`, `mergeability_unknown`: GitHub cannot merge it, or has not computed it yet.
 
 Accepted, check H3e marks the row (`MARK`: the head, the operation, the account and the time) and the hub's own writer
 marks it ready outside the request path (`agent_hub.records.outside_write`); the device writes nothing. A Ready the
-writer has not settled (`IN_FLIGHT`) is never replaced: one at the same head counts as this one's mark. A refusal a
-newer read may change (`READ_DECIDES`) makes the row due for the reader's next pass (`DUE_NOW`), so a Ready asked on a
-quiet row is decided within a minute or two, not half an hour (Review 2 of #2549).
+writer has not settled (`IN_FLIGHT`) is never replaced: one at the same head counts as this one's mark. Where only a
+fresh read is missing (`unread`) the Ready is accepted as well: its mark makes the row busy and due, the writer waits
+for the read and asks everything again before it writes. So a Ready asked on a quiet row is carried out with the next
+read and never lost. A refusal a newer read may change (`READ_DECIDES`) makes the row due for the reader's next pass
+(`DUE_NOW`), so it is decided anew within a minute or two, not half an hour (Review 2 of #2549).
+
+The hub takes a finished draft out of draft by itself too, without a session's request, by the same rule and a few
+conditions of its own (`agent_hub.records.outside_own`).
 
 Statements (ADR-1191, one pull request each): `outside.LISTED` (`core_repo_listed_name`), `READY` (the row by
-`pull_record_pull_key` and its two review records of the head by their unique indexes), for an accepted one
+`pull_record_pull_key`, its two review records of the head by their unique indexes and the row of
+`hub.pull_record_check` by its primary key), for an accepted one
 `MARK` and for a refusal of `READ_DECIDES` `DUE_NOW` (each the row by its primary key).
 """
 
@@ -58,7 +69,7 @@ from uuid import UUID
 from agent_hub import personwaits
 from agent_hub.automerge import holds
 from agent_hub.automerge.rules import draft_hold
-from agent_hub.records import outside, outside_read
+from agent_hub.records import outside, outside_checks, outside_read
 
 FRESH = timedelta(seconds=3 * outside_read.READ_SECONDS)
 """How old the hub's read of a pull request may be for a decision on it: three periods of the read."""
@@ -66,7 +77,17 @@ FACTS_UNAVAILABLE = "facts_unavailable"
 NO_CHECKS = "no_checks"
 """The head has no check run and no status at all (`outside_read._checks` names `none`): never counted as green, so the
 hub neither marks it ready nor merges it, and a person does, as before."""
+NOT_COORDINATED = "not_coordinated"
+OTHER_ORGANIZATION = "other_organization"
+NOT_REACHED = "repository_not_reached"
+OVERVIEW_ONLY = "overview_only"
+NO_RECORD = "no_record"
+"""Why the hub keeps no row to decide from (`kept`): each names another step, so none stands for another."""
 REASONS = (
+    OTHER_ORGANIZATION,
+    NOT_REACHED,
+    OVERVIEW_ONLY,
+    NO_RECORD,
     "guard_sets_ready",
     "merge_blockers",
     NO_CHECKS,
@@ -81,13 +102,14 @@ _COLUMNS: LiteralString = (
     + ", "
     + outside.BLOCKERS_2
     + ", p.ready_head, p.ready_operation, p.ready_actor, p.ready_outcome, p.ready_at, p.org_id, p.repo, p.number,"
-    " " + holds.OUTSIDE + ", " + personwaits.WAITS + " FROM hub.pull_record_pull p"
+    " " + holds.OUTSIDE + ", " + personwaits.WAITS + ", " + outside_checks.STALE + " FROM hub.pull_record_pull p"
 )
 READY: LiteralString = _COLUMNS + " WHERE p.org_id = %s AND p.repo = %s AND p.number = %s"
 """The row of the pull request (`pull_record_pull_key`) with its head, task, open merge blockers and the hub's read, the
 merge blockers of the Review 1 and Review 2 that decide for that head (`outside.BLOCKERS_1`, also one carried over to
-it; null without a record), its Ready and whether an earlier pull request its text names is open (`holds.OUTSIDE`) and
-whether it waits for a person (`personwaits.WAITS`)."""
+it; null without a record), its Ready, whether an earlier pull request its text names is open (`holds.OUTSIDE`),
+whether it waits for a person (`personwaits.WAITS`) and whether a green state of that read no longer holds
+(`outside_checks.STALE`)."""
 HELD: LiteralString = _COLUMNS + " WHERE p.id = %s FOR NO KEY UPDATE OF p SKIP LOCKED"
 """`READY` of one row by its primary key, held to the end of the writer's claim; none while another process holds it
 (`agent_hub.records.outside_write`)."""
@@ -151,6 +173,7 @@ class Kept:
     number: int
     earlier_open: bool
     waits_for: bool
+    stale: bool = False
 
 
 def kept_of(row: Any) -> Kept:
@@ -175,6 +198,7 @@ def kept_of(row: Any) -> Kept:
         number=int(row[16]),
         earlier_open=row[17] is True,
         waits_for=row[18] is True,
+        stale=row[19] is True,
     )
 
 
@@ -185,16 +209,21 @@ def reached(scope: Any, org: UUID, repo: str) -> bool:
     return scope is not None and str(org) == str(scope.org_id) and bool(scope.reaches(repo))
 
 
-def kept(connection: Any, org: UUID, repo: str, number: int, switches: Any, *, scope: Any) -> Kept | None:
-    """The row of the pull request with its review records of the head (`READY`) while the hub acts outside the core
-    repositories: the switches on, the repository of the installation's organization and reached by it (`reached`,
-    with the installation's `scope`), not listed for the organization; None otherwise."""
-    if switches is None or not outside_read.acting(switches) or not reached(scope, org, repo):
-        return None
-    if outside.listed(connection, org, repo) is not None:
-        return None
+def kept(connection: Any, org: UUID, repo: str, number: int, switches: Any, *, scope: Any) -> Kept | str:
+    """The row of the pull request with its review records of the head (`READY`), or the reason why the hub decides
+    nothing for it (module docstring), with the installation's `scope` of this process (None: not built yet)."""
+    if switches is None or not outside_read.acting(switches):
+        return NOT_COORDINATED
+    seen = None if scope is None else scope.seen()  # every question of one answer of GitHub
+    if seen is not None and str(org) != str(seen.org_id):
+        return OTHER_ORGANIZATION
+    if seen is not None and seen.decides(repo) and not reached(seen, org, repo):
+        return NOT_REACHED
+    listed = outside.listed(connection, org, repo)
+    if listed is not None:
+        return NOT_COORDINATED if listed else OVERVIEW_ONLY
     found = connection.execute(READY, (org, repo.lower(), number)).fetchone()
-    return None if found is None else kept_of(found)
+    return NO_RECORD if found is None else kept_of(found)
 
 
 def mark(connection: Any, row: Kept, *, head: str, operation: UUID, actor: int | None, now: datetime) -> bool:
@@ -235,8 +264,23 @@ def reason(row: Kept, *, head_sha: str, task: UUID, own: int | None, now: dateti
         or _hold_reason(facts, own)
         or _wait_reason(row, facts)
         or _review_reason(row.review1, row.review2)
-        or _merge_reason(row.blockers, facts)
+        or _merge_reason(row, facts)
     )
+
+
+def unread(row: Kept, *, head_sha: str, now: datetime) -> str | None:
+    """Why a Ready `reason` answers `facts_unavailable` for is refused; None when only the hub's fresh read of the row's
+    head is missing, so the Ready waits for it. A read that came and does not tell enough, another head than the row
+    keeps and an unsettled Ready of another head stay `facts_unavailable`. What the hub knows without a read, the end of
+    the pull request, a wait for a person and the review records, is refused at once."""
+    settling = row.ready_outcome in IN_FLIGHT and row.ready_head != head_sha
+    if fresh(row, now) is not None or row.head_sha != head_sha or settling:
+        return FACTS_UNAVAILABLE
+    if row.state in ("closed", "merged"):
+        return "not_open"
+    if row.waits_for:
+        return holds.WAITS_FOR
+    return _review_reason(row.review1, row.review2) or ("merge_blockers" if row.blockers > 0 else None)
 
 
 def _guard_reason(facts: Mapping[str, Any] | None) -> str | None:
@@ -278,12 +322,12 @@ def _review_reason(review1: int | None, review2: int | None) -> str | None:
     return "review2_missing" if review2 is None else None
 
 
-def _merge_reason(blockers: int, facts: Mapping[str, Any]) -> str | None:
-    if blockers > 0:
+def _merge_reason(row: Kept, facts: Mapping[str, Any]) -> str | None:
+    if row.blockers > 0:
         return "merge_blockers"
     if facts.get("checks") == "none":
         return NO_CHECKS  # nothing is green without a check: a person marks Ready and merges
-    if facts.get("checks") != "success":
+    if facts.get("checks") != "success" or row.stale:
         return "checks_not_green"
     mergeable = facts.get("mergeable")
     if mergeable == "clean":
