@@ -1020,9 +1020,9 @@ async def claim_order(env: SessionEnv, session: LocalSession, conflict: tuple[st
     """The hub's order with the platform prompt `prompt` is about to be handed to the session for the conflict
     `(repo, number, head, base tip)` (`github.autofix`): it takes the conflict's row, so the watch tells the same
     conflict no more, also after the order's turn and after a restart. False when a notice of the watch told the session
-    this conflict already, or was handed and may still be taken (`_lost`): then the order is not handed. A clean read only
-    the hub kept counts as in a round (`_clean_since`), so after a restart a conflict that returned on the same head is
-    no told one."""
+    this conflict already, or was handed and may still be taken (`_lost`): then the order is not handed. A clean read
+    only the hub kept counts as in a round (`_clean_since`), so after a restart a conflict that returned on the same
+    head is no told one."""
     repo, number, head_sha, base_sha = conflict
     item, kept = Candidate(session.id, repo, number), memory(env.context)
     link = kept.links.get(item.key())

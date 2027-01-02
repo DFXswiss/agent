@@ -1,6 +1,6 @@
-"""U-HUB-contexts (timing, ADR-1191 section 6): the four device routes that carry a prompt of a conflict, each on the path
-that does the most for it, and the hold of the global audit lock by the guard's step that orders the notices of several
-conflicts at once (ADR-608 section 7, ADR-1517 section 14).
+"""U-HUB-contexts (timing, ADR-1191 section 6): the four device routes that carry a prompt of a conflict, each on the
+path that does the most for it, and the hold of the global audit lock by the guard's step that orders the notices of
+several conflicts at once (ADR-608 section 7, ADR-1517 section 14).
 
 - The assignment of the conflict watch with as many links as one read assigns, every one a told conflict that is due for
   a reminder, and the report of as many of them as one report holds, every one `reminded`.

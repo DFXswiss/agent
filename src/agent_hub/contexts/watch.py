@@ -102,8 +102,8 @@ itself. It decides centrally **who** watches what and keeps the result:
   The device dedupes its own notices the same way (`agent_runner.github.watch`).
   A conflict of a core repository the hub itself gave a prompt of counts as told too (`_guarded`): an order of the guard
   of open pull requests (ADR-1517) or the conflict job of the coordinator mode (ADR-1417) for the present head, made
-  since the last clean read (`clean_at`). The item of such a link carries `guarded`, so the device hands no prompt of its
-  own, and a report of it is kept as told by the session that got that prompt, with the time of its order.
+  since the last clean read (`clean_at`). The item of such a link carries `guarded`, so the device hands no prompt of
+  its own, and a report of it is kept as told by the session that got that prompt, with the time of its order.
 - **A conflict that stands still** (`_reminders`): while a task rests, its told conflicts are due again `REPEAT_AFTER`,
   the interval of the guard, after the last prompt of the oldest of them (`told_at`), whatever the base does. The item
   of each of them then carries `remind` and the answer `remind_text`, the prompt with one place for the names of the
@@ -747,7 +747,8 @@ def _guarded_sql() -> str:
         " k(wg, epoch, tag, task, main) CROSS JOIN LATERAL (SELECT o.repo_id, o.number,"
         " GREATEST(o.clean_at, CASE WHEN o.state = 'clean' THEN o.checked_at END) AS clean FROM hub.pr_link_watch o"
         " WHERE o.wg_id = k.wg AND o.epoch = k.epoch AND o.tag = k.tag LIMIT 1) w"
-        " JOIN hub.core_pull p ON p.repo_id = w.repo_id AND p.number = w.number JOIN hub.core_repo r ON r.id = p.repo_id"
+        " JOIN hub.core_pull p ON p.repo_id = w.repo_id AND p.number = w.number"
+        " JOIN hub.core_repo r ON r.id = p.repo_id"
         f" CROSS JOIN LATERAL (SELECT y.* FROM (SELECT {ordered_session('o')} AS session, o.ordered_at, o.delivered_at"
         " FROM hub.core_pull_order o WHERE o.repo_id = p.repo_id AND o.number = p.number AND o.head_sha = p.head_sha"
         f" AND o.task_id = k.task AND o.kind IN ('notice', 'start') AND o.next_step = '{CONFLICT}' AND NOT {gone('o')}"

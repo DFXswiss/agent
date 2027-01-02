@@ -238,8 +238,9 @@ comes before every lock below and is held until the transaction ends. A notice o
 the pull request without a foreign key, so writing it takes no lock on `hub.core_pull`: the registration of a
 review record takes the audit lock first and then that row (`agent_hub.pulls.records.PULL`). Where the pass may order
 the notice of a conflict, the turns of the task's other conflicts come next, and their lock of the supervision (below),
-each tried and never waited for (`_others_due`). The global audit lock follows and is waited for, since the order is audited. That wait, and every other one of a step, is bounded,
-and a refused one comes first in a pass that follows soon (`jobs.sweep`, `agent_hub.jobs.turns`). The task's prompt lock
+each tried and never waited for (`_others_due`). The global audit lock follows and is waited for, since the order is
+audited. That wait, and every other one of a step, is bounded, and a refused one comes first in a pass that follows
+soon (`jobs.sweep`, `agent_hub.jobs.turns`). The task's prompt lock
 comes after it, so that no writer of a prompt waits behind that wait, and is only tried (`tasks.service.PROMPT_LOCK`),
 then the task row without waiting (`watch._task_free`): a pull request whose task another writer holds is decided by
 the next pass (ADR-1191 section 3; one still owed after an event is tried again after
