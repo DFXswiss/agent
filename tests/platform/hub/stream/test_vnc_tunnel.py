@@ -526,7 +526,8 @@ def test_a_hosted_orchestrator_revoked_during_the_request_opens_nothing(
         found = real(*args, **kwargs)
         with hub.pool.connection() as connection:
             connection.execute(
-                "UPDATE hub.agent SET state = 'revoked', revoked_at = %s WHERE id = %s", (hub.clock(), agent.agent_id)
+                "UPDATE hub.agent SET state = 'revoked', revoked_at = %s, user_ct = NULL WHERE id = %s",
+                (hub.clock(), agent.agent_id),
             )
         return found
 
