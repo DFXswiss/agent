@@ -9,6 +9,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -1166,6 +1167,7 @@ def saved(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[tuple[str, float]]]:
 
 
 WAKE = (nextstore.SAVED_JOB, 0.0)
+PAUSED = (nextstore.SAVED_JOB, nextstore.PAUSE_SECONDS)
 
 
 def test_a_save_shows_the_new_setting_with_its_counts_by_its_own_event(
@@ -1371,6 +1373,635 @@ def test_a_first_save_counts_what_a_pass_of_any_hub_worked_out(
     ]
 
 
+COUNTED_ROWS = "SELECT count(*) FILTER (WHERE counted) FROM hub.core_pull_shown WHERE org_id = %s"
+
+
+def test_a_first_save_flips_no_row_the_passes_kept_counted_and_tells_every_count_in_one_frame(
+    desk: Desk,
+    seed: Seed,
+    published: publish.MemoryPublisher,
+    saved: list[tuple[str, float]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 2 and Review 1 of #5545: a pass keeps the flag `counted` of the rows of an organization without a page as
+    the first save would set it (`shown.precount`): counted, of a repository it worked out completely, with no entry,
+    no figure and no known count, so the page shows nothing before the save. The one settlement after the first save
+    then flips no row and counts every figure from the rows, so the page gets every count with one frame; a row whose
+    repository the note no longer proves is left out there as before. The pages of the next pass keep the flag of each
+    row they store again (`shown.store`), so a save during a pass, before its end keeps the flags, finds them counted
+    as well (Review 1 of #5545: pass, pass, save)."""
+    app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
+    docs = seed.repo("example-org/docs", read_at=seed.now, reconciled_at=seed.now)
+    seed.pull(app, 1)
+    seed.pull(app, 2)
+    changed = seed.pull(docs, 1)
+    count(desk)  # a pass before any setting
+    assert desk.fleet.rows(COUNTED_ROWS, seed.org) == [(3,)]
+    assert desk.fleet.rows("SELECT count(*) FROM hub.core_pull_counted WHERE org_id = %s", seed.org) == [(0,)]
+    assert plain(get(desk, counts_path(desk))) == {"repos": [], "total": None, "uncounted": 0}
+    seed.run(  # its facts change, so the next pass stores its row again
+        "UPDATE hub.core_pull SET title = 'changed', read_at = %(at)s WHERE id = %(id)s",
+        {"at": seed.now + timedelta(seconds=1), "id": changed},
+    )
+    ended: list[UUID] = []
+    precounted = nextstore._precounted
+    monkeypatch.setattr(nextstore, "_precounted", lambda context, org, *rest: ended.append(org))
+    count(desk)  # the pages of the second pass, the save comes before its end
+    assert ended == [UUID(str(desk.scene.org))]
+    assert desk.fleet.rows(SHOWN_AGAINST_FACTS, changed) == [(True,)]  # stored again
+    assert desk.fleet.rows(COUNTED_ROWS, seed.org) == [(3,)]  # with its flag
+    monkeypatch.setattr(nextstore, "_precounted", precounted)
+    flips: list[bool] = []
+    flip = pulls_shown._flip
+
+    def flipping(connection: Any, statement: Any, asked: Any) -> bool:
+        flips.append(flip(connection, statement, asked))
+        return flips[-1]
+
+    monkeypatch.setattr(pulls_shown, "_flip", flipping)
+    hub = desk.hub.app.state.hub
+    put(desk, ["example-org/app", "example-org/docs"], counted=False)
+    before = len(frames(published))
+    assert nextstore.settle_saved(hub) == 1
+    assert (len(frames(published)), nextstore.SAVED.take(), saved[-1]) == (before + 1, [], WAKE)
+    assert flips
+    assert not any(flips)  # no row written before the frame
+    assert plain(get(desk, counts_path(desk))) == {
+        "repos": [{"repo": "example-org/app", "open": 2}, {"repo": "example-org/docs", "open": 1}],
+        "total": 3,
+        "uncounted": 0,
+    }
+    count(desk)  # the next pass with the page keeps every count
+    assert plain(get(desk, counts_path(desk)))["total"] == 3
+
+
+def test_a_first_save_counts_no_row_of_a_repository_the_note_does_not_prove_though_a_pass_flagged_it(
+    desk: Desk, seed: Seed, saved: list[tuple[str, float]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5545 at 4bb34f7: the flag of a row of an organization without a known count only prepares the
+    first save (`shown.store` and `shown.precount` by `shown.LIKELY`), so a pass that could not work out a pull request
+    leaves its row counted; nothing shows it meanwhile. The first save flips and counts rows only as the passes' note
+    proves them (`shown.PROVEN`): the row of facts older than its pull request's leaves the counted ones there."""
+    del saved
+    app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
+    docs = seed.repo("example-org/docs", read_at=seed.now, reconciled_at=seed.now)
+    seed.pull(app, 1)
+    failing = seed.pull(docs, 1)
+    count(desk)  # both worked out: both counted
+    assert sorted(desk.fleet.rows(SHOWN_ROWS, seed.org)) == sorted([(app, True), (docs, True)])
+    keep = nextstore.keep
+
+    def refusing(connection: Any, pulls: Any, now: Any, *, records: bool) -> Any:
+        if UUID(failing) in pulls:
+            raise ValueError("cannot work it out")
+        return keep(connection, pulls, now, records=records)
+
+    seed.run(  # its facts change, and no row of the present ones follows
+        "UPDATE hub.core_pull SET title = 'changed', read_at = %(at)s WHERE id = %(id)s",
+        {"at": seed.now + timedelta(seconds=1), "id": failing},
+    )
+    monkeypatch.setattr(nextstore, "keep", refusing)
+    count(desk)  # docs#1 fails alone and keeps its row and its flag
+    assert sorted(desk.fleet.rows(SHOWN_ROWS, seed.org)) == sorted([(app, True), (docs, True)])
+    assert plain(get(desk, counts_path(desk))) == {"repos": [], "total": None, "uncounted": 0}
+    put(desk, ["example-org/app", "example-org/docs"], counted=False)
+    assert nextstore.settle_saved(desk.hub.app.state.hub) == 1
+    assert sorted(desk.fleet.rows(SHOWN_ROWS, seed.org)) == sorted([(app, True), (docs, False)])
+    assert plain(get(desk, counts_path(desk))) == {
+        "repos": [{"repo": "example-org/app", "open": 1}, {"repo": "example-org/docs", "open": None}],
+        "total": 1,
+        "uncounted": 1,
+    }
+
+
+SHOWN_ROWS = "SELECT repo_id::text, counted FROM hub.core_pull_shown WHERE org_id = %s"
+
+
+def pageless(desk: Desk, seed: Seed) -> tuple[str, str, list[UUID], list[Any]]:
+    """Two coordinated repositories of an organization without a page, app with three open pull requests and docs with
+    one, after a pass: every row counted and noted. Their IDs, the open pull requests and the rows of
+    `nextstore.OPEN`."""
+    app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
+    docs = seed.repo("example-org/docs", read_at=seed.now, reconciled_at=seed.now)
+    for number in (1, 2, 3):
+        seed.pull(app, number)
+    seed.pull(docs, 1)
+    count(desk)
+    with desk.hub.app.state.hub.pool.connection() as connection:
+        rows = [row for row in connection.execute(nextstore.OPEN).fetchall() if str(row[1]) == str(desk.scene.org)]
+    return app, docs, [row[0] for row in rows], rows
+
+
+def test_the_steps_of_a_pass_end_after_one_sweep_while_another_writer_flips_the_rows_back(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5545: the steps of `shown.precount` move a cursor forward only, so they end after one sweep of the
+    rows whatever another writer does between two of them - here one that takes every row out of the counted ones after
+    each step, as a pass that worked out other repositories would - and never start from the first row again."""
+    _app, _docs, pulls, rows = pageless(desk, seed)
+    hub, org = desk.hub.app.state.hub, UUID(str(desk.scene.org))
+    seed.run("UPDATE hub.core_pull_shown SET counted = false WHERE org_id = %(org)s", {"org": seed.org})
+    monkeypatch.setattr(pulls_shown, "WRITE", 1)
+    steps = 0
+    precount = pulls_shown.precount
+
+    def fighting(connection: Any, org_id: UUID, prepared: Any, at: Any) -> Any:
+        nonlocal steps
+        steps += 1
+        assert steps <= 2 * (len(pulls) + 1), steps  # one sweep each way, never a new start
+        found = precount(connection, org_id, prepared, at)
+        connection.execute("UPDATE hub.core_pull_shown SET counted = false WHERE org_id = %s", (org_id,))
+        return found
+
+    monkeypatch.setattr(pulls_shown, "precount", fighting)
+    nextstore._precounted(hub, org, pulls, rows, hub.clock() + timedelta(seconds=1))
+    assert steps <= 2 * (len(pulls) + 1)
+
+
+def test_one_hub_at_a_time_prepares_the_rows_of_an_organization_without_a_page(desk: Desk, seed: Seed) -> None:
+    """Review 2 of #5545: while another hub prepares the rows of an organization without a page (`shown.preparing`),
+    a pass leaves them and its note to that one, so the steps of two passes with different repositories worked out
+    never come between each other."""
+    app, docs, pulls, rows = pageless(desk, seed)
+    hub, org = desk.hub.app.state.hub, UUID(str(desk.scene.org))
+    seed.run("UPDATE hub.core_pull_shown SET counted = false WHERE org_id = %(org)s", {"org": seed.org})
+    noted_before = desk.fleet.rows("SELECT repo_id::text, worked_at FROM hub.core_repo_worked ORDER BY 1")
+    with hub.pool.connection() as other, pulls_shown.preparing(other, org):
+        nextstore._precounted(hub, org, pulls, rows, hub.clock() + timedelta(seconds=1))
+    assert sorted(desk.fleet.rows(SHOWN_ROWS, seed.org)) == sorted([(app, False)] * 3 + [(docs, False)])
+    assert desk.fleet.rows("SELECT repo_id::text, worked_at FROM hub.core_repo_worked ORDER BY 1") == noted_before
+    nextstore._precounted(hub, org, pulls, rows, hub.clock() + timedelta(seconds=1))  # free again
+    assert sorted(desk.fleet.rows(SHOWN_ROWS, seed.org)) == sorted([(app, True)] * 3 + [(docs, True)])
+
+
+def test_a_late_pass_leaves_the_rows_a_newer_pass_noted_and_notes_with_its_last_step(desk: Desk, seed: Seed) -> None:
+    """Review 2 of #5545: a pass whose listing is older than a note of another pass (`shown.NEWER`) leaves the rows of
+    that repository as the newer one prepared them, though it worked out less; and a pass notes its repositories in the
+    transaction of its last step, so a first save never finds a note of a pass before its rows."""
+    app, docs, pulls, rows = pageless(desk, seed)
+    hub, org = desk.hub.app.state.hub, UUID(str(desk.scene.org))
+    late = hub.clock() - timedelta(seconds=30)  # listed before the note of the pass above
+    worked = [pull for pull, _org, repo, _number in rows if str(repo) == app]  # docs not worked out by it
+    nextstore._precounted(hub, org, worked, rows, late)
+    assert sorted(desk.fleet.rows(SHOWN_ROWS, seed.org)) == sorted([(app, True)] * 3 + [(docs, True)])
+    seed.run("UPDATE hub.core_pull_shown SET counted = false WHERE org_id = %(org)s", {"org": seed.org})
+    calls: list[str] = []
+    precount, worked_out = pulls_shown.precount, pulls_shown.worked_out
+
+    def stepping(connection: Any, org_id: UUID, prepared: Any, at: Any) -> Any:
+        calls.append("step")
+        return precount(connection, org_id, prepared, at)
+
+    def noting(connection: Any, *args: Any) -> int:
+        calls.append("note")
+        flagged = connection.execute(COUNTED_ROWS, (org_id_of(desk),)).fetchall()
+        assert flagged == [(4,)]  # the note's own transaction already holds every prepared row
+        return worked_out(connection, *args)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(pulls_shown, "precount", stepping)
+        patch.setattr(pulls_shown, "worked_out", noting)
+        nextstore._precounted(hub, org, pulls, rows, hub.clock() + timedelta(seconds=2))
+    assert calls[-1] == "note"
+    assert calls[-2] == "step"
+    assert len(desk.fleet.rows(NOTED, seed.org)) == 2
+
+
+def unnoted(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> tuple[list[UUID], list[Any]]:
+    """`pageless` as before the first sweep: no earlier note - the first sweep after a deployment, or the
+    organization's first pass - and no row counted, with steps of one row each. The open pull requests and the rows of
+    `nextstore.OPEN`."""
+    _app, _docs, pulls, rows = pageless(desk, seed)
+    seed.run(
+        "UPDATE hub.core_repo_worked SET worked_at = '2000-01-01T00:00:00+00:00' WHERE org_id = %(org)s",
+        {"org": seed.org},
+    )
+    seed.run("UPDATE hub.core_pull_shown SET counted = false WHERE org_id = %(org)s", {"org": seed.org})
+    monkeypatch.setattr(pulls_shown, "WRITE", 1)
+    return pulls, rows
+
+
+@pytest.mark.parametrize("settlement_first", [True, False], ids=["settlement first", "preparation first"])
+def test_a_first_save_during_the_first_sweep_is_settled_with_the_note_by_its_last_step(
+    desk: Desk,
+    seed: Seed,
+    published: publish.MemoryPublisher,
+    saved: list[tuple[str, float]],
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    settlement_first: bool,
+) -> None:
+    """Review 2 of #5545 at 6c2198b: the first save of an organization without a page comes after the first step of
+    the first sweep, before any note of a pass proves its rows. With the settlement the save woke first, it changes
+    nothing while the pass prepares the rows (`shown.settle` is `Contended`): it flips no prepared row back and is noted
+    again. With the next step of the preparation first, that step does not take the save for the end of the sweep: the
+    steps go on. In both orders the last step notes the repositories with every row prepared and settles the
+    organization in the same transaction, flipping no row, and its frame brings every count; the job's next run then
+    changes nothing."""
+    pulls, rows = unnoted(desk, seed, monkeypatch)
+    hub, org = desk.hub.app.state.hub, org_id_of(desk)
+    flips: list[bool] = []
+    flip, written, worked_out = pulls_shown._flip, nextstore._written, pulls_shown.worked_out
+
+    def flipping(connection: Any, statement: Any, asked: Any) -> bool:
+        flips.append(flip(connection, statement, asked))
+        return flips[-1]
+
+    events: list[str] = []
+    told: list[int] = []
+
+    def writing(context: Any, orgs: Any, work: Any, **kwargs: Any) -> Any:
+        found = written(context, orgs, work, **kwargs)
+        if not events and desk.fleet.rows(COUNTED_ROWS, seed.org) == [(1,)]:  # after the first step that flipped one
+            events.append("save")
+            put(desk, ["example-org/app", "example-org/docs"], counted=False)
+            told.append(len(frames(published)))
+            if settlement_first:
+                saved.clear()
+                assert nextstore.settle_saved(hub) == 0
+                assert (nextstore.SAVED.take(), saved) == ([org], [PAUSED])  # noted again, no lock of the figures
+                assert desk.fleet.rows(COUNTED_ROWS, seed.org) == [(1,)]  # no prepared row flipped back
+                assert len(frames(published)) == told[-1]
+        return found
+
+    def noting(connection: Any, *args: Any) -> int:
+        events.append("note")
+        assert connection.execute(COUNTED_ROWS, (org,)).fetchall() == [(len(pulls),)]  # every row prepared
+        return worked_out(connection, *args)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(pulls_shown, "_flip", flipping)
+        patch.setattr(nextstore, "_written", writing)
+        patch.setattr(pulls_shown, "worked_out", noting)
+        nextstore._precounted(hub, org, pulls, rows, hub.clock() + timedelta(seconds=1))
+    assert events == ["save", "note"]
+    assert flips
+    assert not any(flips)  # the settlement of the last step flips no row
+    assert len(frames(published)) == told[0] + 1  # the last step's frame, with every count
+    assert plain(get(desk, counts_path(desk))) == {
+        "repos": [{"repo": "example-org/app", "open": 3}, {"repo": "example-org/docs", "open": 1}],
+        "total": 4,
+        "uncounted": 0,
+    }
+    nextstore.SAVED.put([org])  # the job's next run, woken by the save or after its pause
+    flips.clear()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(pulls_shown, "_flip", flipping)
+        assert nextstore.settle_saved(hub) == 0
+    assert not any(flips)
+    assert nextstore.SAVED.take() == []
+
+
+JOB_LOOP = "saved settings"
+"""The name of the thread that runs `coordinator.saved_settings` back to back in the test below."""
+
+
+def held_by_the_job_in_a_sweep(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Patch `shown.preparing` and `shown.held` so that every lock of the figures the thread `JOB_LOOP` asks for while
+    a preparation holds the organization is noted; the list of their `wait_ms`."""
+    sweeping: list[bool] = []
+    taken: list[int] = []
+    preparing, held = pulls_shown.preparing, pulls_shown.held
+
+    @contextmanager
+    def marked(connection: Any, org_id: UUID) -> Iterator[None]:
+        with preparing(connection, org_id):
+            sweeping.append(True)
+            try:
+                yield
+            finally:
+                sweeping.clear()
+
+    @contextmanager
+    def watched(connection: Any, orgs: Any, *, wait_ms: int = 0) -> Iterator[None]:
+        if sweeping and threading.current_thread().name == JOB_LOOP:
+            taken.append(wait_ms)
+        with held(connection, orgs, wait_ms=wait_ms):
+            yield
+
+    monkeypatch.setattr(pulls_shown, "preparing", marked)
+    monkeypatch.setattr(pulls_shown, "held", watched)
+    return taken
+
+
+def test_the_saved_settings_job_running_during_the_first_sweep_takes_no_lock_a_step_needs(
+    desk: Desk, seed: Seed, saved: list[tuple[str, float]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #5545 at 39a112e: with the job the first save woke running again and again while the pass prepares
+    the rows - each run as a wake would start it - no run asks for the lock of the organization's figures, so no step
+    of the preparation, which only tries that lock, loses it to a run and ends early. The sweep ends, notes and
+    settles, and the page reads every count."""
+    del saved
+    pulls, rows = unnoted(desk, seed, monkeypatch)
+    hub, org = desk.hub.app.state.hub, org_id_of(desk)
+    taken = held_by_the_job_in_a_sweep(monkeypatch)
+    runs: list[int] = []
+    stop = threading.Event()
+    written = nextstore._written
+    failed: list[BaseException] = []
+
+    def job() -> None:
+        try:
+            while not stop.is_set():
+                nextstore.SAVED.put([org])
+                runs.append(nextstore.settle_saved(hub))
+                time.sleep(0.002)
+        except BaseException as error:  # told to the test below, never lost in the thread
+            failed.append(error)
+
+    loop = threading.Thread(target=job, name=JOB_LOOP, daemon=True)
+
+    def writing(context: Any, orgs: Any, work: Any, **kwargs: Any) -> Any:
+        found = written(context, orgs, work, **kwargs)
+        first = threading.current_thread().name != JOB_LOOP and not loop.is_alive() and not stop.is_set()
+        if first and desk.fleet.rows(COUNTED_ROWS, seed.org) == [(1,)]:  # after the first step that flipped one
+            put(desk, ["example-org/app", "example-org/docs"], counted=False)
+            loop.start()
+            time.sleep(0.05)  # several runs of the job before the next step
+        return found
+
+    monkeypatch.setattr(nextstore, "_written", writing)
+    try:
+        nextstore._precounted(hub, org, pulls, rows, hub.clock() + timedelta(seconds=1))
+    finally:
+        stop.set()
+        loop.join(timeout=30)
+    assert failed == []
+    assert runs  # the job ran during the sweep
+    assert taken == []
+    fresh = "SELECT count(*) FROM hub.core_repo_worked WHERE org_id = %s AND worked_at > '2001-01-01'"
+    assert desk.fleet.rows(fresh, seed.org) == [(2,)]  # noted by its last step
+    assert plain(get(desk, counts_path(desk))) == {
+        "repos": [{"repo": "example-org/app", "open": 3}, {"repo": "example-org/docs", "open": 1}],
+        "total": 4,
+        "uncounted": 0,
+    }
+
+
+def test_a_save_during_the_pages_of_a_pass_wakes_the_job_at_the_end_of_the_preparation(
+    desk: Desk, seed: Seed, saved: list[tuple[str, float]]
+) -> None:
+    """Review 1 of #5545 at 39a112e and Review 2 at 4bb34f7: a first save after the pass listed the organization
+    without a page and before its preparation began finds no preparation; the preparation still runs, since nothing
+    counts yet, its last step notes the repositories and settles the save, and its end wakes the job, whose run then
+    changes nothing."""
+    _app, _docs, pulls, rows = pageless(desk, seed)
+    hub, org = desk.hub.app.state.hub, org_id_of(desk)
+    put(desk, ["example-org/app", "example-org/docs"], counted=False)
+    nextstore.SAVED.take()  # the save's own run went before the pass's note
+    saved.clear()
+    nextstore._precounted(hub, org, pulls, rows, hub.clock() + timedelta(seconds=1))
+    assert plain(get(desk, counts_path(desk)))["total"] == 4
+    assert (nextstore.SAVED.take(), saved) == ([org], [WAKE])
+    nextstore.SAVED.put([org])
+    assert nextstore.settle_saved(hub) == 0
+
+
+def test_a_first_save_just_before_the_first_preparation_rewrites_no_row(
+    desk: Desk,
+    seed: Seed,
+    published: publish.MemoryPublisher,
+    saved: list[tuple[str, float]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 2 of #5545 at 4bb34f7: no earlier note and no row counted - the first pass after a deployment - and the
+    first save after the pages of that pass, just before its preparation. The pages store each row with the flag the
+    first save wants (`shown.store`, `shown.LIKELY`), so the settlement of the save's job, with nothing proven yet,
+    turns no row back, the preparation's last step notes and settles with every row already counted, and no settlement
+    rewrites the rows before the frame."""
+    del saved
+    pageless(desk, seed)
+    seed.run(
+        "UPDATE hub.core_repo_worked SET worked_at = '2000-01-01T00:00:00+00:00' WHERE org_id = %(org)s",
+        {"org": seed.org},
+    )
+    seed.run("UPDATE hub.core_pull_shown SET counted = false WHERE org_id = %(org)s", {"org": seed.org})
+    hub = desk.hub.app.state.hub
+    flips: list[bool] = []
+    flip, precounted = pulls_shown._flip, nextstore._precounted
+
+    def flipping(connection: Any, statement: Any, asked: Any) -> bool:
+        flips.append(flip(connection, statement, asked))
+        return flips[-1]
+
+    def saving(context: Any, org: UUID, *rest: Any) -> None:
+        assert desk.fleet.rows(COUNTED_ROWS, seed.org) == [(4,)]  # the pages wrote every row with its flag
+        put(desk, ["example-org/app", "example-org/docs"], counted=False)
+        assert nextstore.settle_saved(hub) == 1  # nothing proven yet: no count, and no row turned back
+        assert desk.fleet.rows(COUNTED_ROWS, seed.org) == [(4,)]
+        before = len(frames(published))
+        precounted(context, org, *rest)
+        assert len(frames(published)) == before + 1
+
+    monkeypatch.setattr(pulls_shown, "_flip", flipping)
+    monkeypatch.setattr(nextstore, "_precounted", saving)
+    count(desk)
+    assert not any(flips)
+    assert plain(get(desk, counts_path(desk))) == {
+        "repos": [{"repo": "example-org/app", "open": 3}, {"repo": "example-org/docs", "open": 1}],
+        "total": 4,
+        "uncounted": 0,
+    }
+
+
+def test_a_fresh_empty_repository_turns_no_provisional_row_at_a_first_save(
+    desk: Desk, seed: Seed, saved: list[tuple[str, float]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5545 at a211c2b: a fresh core repository without an open pull request needs no proof and counts at
+    once. A first save before the passes' note proves the others must not take that as a known count: it would flip
+    every row the pages flagged out, and the settlement with the note flip them in again, the rewrite of every row
+    before the counts (CONTRIBUTING E-105). It keeps the organization without a known count, and the last step of the
+    preparation settles every repository with its note, flipping no row."""
+    del saved
+    _app, _docs, pulls, rows = pageless(desk, seed)
+    seed.repo("example-org/empty", read_at=seed.now, reconciled_at=seed.now)
+    seed.run(
+        "UPDATE hub.core_repo_worked SET worked_at = '2000-01-01T00:00:00+00:00' WHERE org_id = %(org)s",
+        {"org": seed.org},
+    )
+    hub, org = desk.hub.app.state.hub, org_id_of(desk)
+    flips: list[bool] = []
+    flip = pulls_shown._flip
+
+    def flipping(connection: Any, statement: Any, asked: Any) -> bool:
+        flips.append(flip(connection, statement, asked))
+        return flips[-1]
+
+    monkeypatch.setattr(pulls_shown, "_flip", flipping)
+    put(desk, ["example-org/app", "example-org/docs", "example-org/empty"], counted=False)
+    assert nextstore.settle_saved(hub) == 1
+    known = "SELECT count(*) FROM hub.core_pull_counted WHERE org_id = %s AND known"
+    assert (desk.fleet.rows(known, seed.org), desk.fleet.rows(COUNTED_ROWS, seed.org)) == ([(0,)], [(4,)])
+    nextstore._precounted(hub, org, pulls, rows, hub.clock() + timedelta(seconds=1))
+    assert not any(flips)
+    assert plain(get(desk, counts_path(desk))) == {
+        "repos": [
+            {"repo": "example-org/app", "open": 3},
+            {"repo": "example-org/docs", "open": 1},
+            {"repo": "example-org/empty", "open": 0},
+        ],
+        "total": 4,
+        "uncounted": 0,
+    }
+
+
+def test_a_first_save_after_the_last_pull_request_of_a_repository_closed_lists_none_of_it(
+    desk: Desk, seed: Seed, saved: list[tuple[str, float]]
+) -> None:
+    """Review 2 of #5545 at 17d86f3: the pages flagged docs#1 and the rows of app; docs#1, the last open one of docs,
+    was closed since, and app has a pull request its note did not list. A first save then finds docs without an open
+    pull request and app unproven, so the organization has no known count, and docs gets no current count either: its
+    `open-list` lists no row, and neither does the flag of the closed pull request, which the settlement does not take
+    back before a known count, show it as open. The next pass counts both."""
+    del saved
+    app, docs, _pulls, _rows = pageless(desk, seed)
+    seed.run(
+        "UPDATE hub.core_pull SET state = 'closed', closed_at = %(at)s, read_at = %(at)s WHERE repo_id = %(repo)s",
+        {"at": seed.now + timedelta(seconds=1), "repo": docs},
+    )
+    seed.pull(app, 4, counted=False)  # opened since the note, which proves app no longer
+    put(desk, ["example-org/app", "example-org/docs"], counted=False)
+    assert nextstore.settle_saved(desk.hub.app.state.hub) == 1
+    known = "SELECT count(*) FROM hub.core_pull_counted WHERE org_id = %s AND known"
+    assert desk.fleet.rows(known, seed.org) == [(0,)]
+    listed = open_list(desk, repo="example-org/docs")
+    assert (listed["open"], listed["pulls"]) == (None, [])
+    assert plain(get(desk, counts_path(desk))) == {
+        "repos": [{"repo": "example-org/app", "open": None}, {"repo": "example-org/docs", "open": None}],
+        "total": None,
+        "uncounted": 2,
+    }
+    count(desk)
+    assert plain(get(desk, counts_path(desk))) == {
+        "repos": [{"repo": "example-org/app", "open": 4}, {"repo": "example-org/docs", "open": 0}],
+        "total": 4,
+        "uncounted": 0,
+    }
+    assert open_list(desk, repo="example-org/docs")["pulls"] == []
+
+
+def test_the_steps_stop_once_a_hub_of_the_release_before_settled_between_them(
+    desk: Desk, seed: Seed, saved: list[tuple[str, float]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5545 at a211c2b: a hub of the release before knows no preparation and settles between two steps;
+    from then on the organization has a known count and its rows follow that settlement. The next step flips no row -
+    it would count a row of a repository without a current count while the page shows the figures - and is the last:
+    it notes, and settles with the note."""
+    del saved
+    app, docs, pulls, rows = pageless(desk, seed)
+    seed.run("UPDATE hub.core_pull_shown SET counted = false WHERE org_id = %(org)s", {"org": seed.org})
+    seed.run(  # only app proven by an earlier pass
+        "UPDATE hub.core_repo_worked SET worked_at = '2000-01-01T00:00:00+00:00' WHERE repo_id = %(repo)s",
+        {"repo": docs},
+    )
+    monkeypatch.setattr(pulls_shown, "WRITE", 1)
+    hub, org = desk.hub.app.state.hub, org_id_of(desk)
+    put(desk, ["example-org/app", "example-org/docs"], counted=False)
+    nextstore.SAVED.take()
+    docs_counted = "SELECT count(*) FILTER (WHERE counted) FROM hub.core_pull_shown WHERE repo_id = %s"
+    precount = pulls_shown.precount
+    events: list[str] = []
+
+    def stepping(connection: Any, org_id: UUID, prepared: Any, at: Any) -> Any:
+        found = precount(connection, org_id, prepared, at)
+        events.append("step")
+        if "settled" in events:
+            assert found is None  # the last step
+            assert connection.execute(docs_counted, (docs,)).fetchall() == [(0,)]  # no row of docs counted
+        return found
+
+    written = nextstore._written
+
+    def writing(context: Any, orgs: Any, work: Any, **kwargs: Any) -> Any:
+        found = written(context, orgs, work, **kwargs)
+        if events == ["step"]:  # after the step out: the hub of the release before, which asks for no preparation
+            events.append("settled")
+            written(context, orgs, lambda c: pulls_shown.settle(c, org, hub.clock(), worked=(), prepared=True))
+            assert desk.fleet.rows(docs_counted, docs) == [(0,)]
+            assert desk.fleet.rows(COUNTED_ROWS, seed.org) == [(3,)]  # app's rows, by that settlement
+        return found
+
+    monkeypatch.setattr(pulls_shown, "precount", stepping)
+    monkeypatch.setattr(nextstore, "_written", writing)
+    nextstore._precounted(hub, org, pulls, rows, hub.clock() + timedelta(seconds=1))
+    assert events == ["step", "settled", "step"]
+    assert sorted(desk.fleet.rows(SHOWN_ROWS, seed.org)) == sorted([(app, True)] * 3 + [(docs, True)])
+    assert plain(get(desk, counts_path(desk)))["total"] == 4  # settled with the note of the last step
+
+
+def test_no_settlement_runs_while_a_hub_prepares_the_rows(
+    desk: Desk, seed: Seed, saved: list[tuple[str, float]]
+) -> None:
+    """Review 2 of #5545 at 6c2198b: while a hub holds the preparation of an organization's rows (`shown.preparing`),
+    every settlement of it is `Contended` and changes nothing; that hub's own last step settles (`prepared`). The job
+    of the saves notes the organization again and wakes after its pause, without the lock of the figures, so a save the
+    last step does not read waits for no timed pass (Review 2 of #5545 at 4bb34f7)."""
+    pageless(desk, seed)
+    put(desk, ["example-org/app"], counted=False)
+    hub, org = desk.hub.app.state.hub, org_id_of(desk)
+    stored = "SELECT count(*) FROM hub.core_pull_counted WHERE org_id = %s AND known"
+    with hub.pool.connection() as other, pulls_shown.preparing(other, org):
+        with pytest.raises(Contended):
+            nextstore._written(hub, [org], lambda c: pulls_shown.settle(c, org, hub.clock(), worked=()), again=False)
+        assert desk.fleet.rows(stored, seed.org) == [(0,)]
+        assert nextstore._preparing(hub, org)
+        nextstore.SAVED.take()
+        nextstore.SAVED.put([org])
+        saved.clear()
+        asked: list[Any] = []
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(pulls_shown, "held", lambda *args, **kwargs: asked.append(args))
+            assert nextstore.settle_saved(hub) == 0  # left out before the lock of its figures is asked for
+            assert nextstore._settled(hub, org, ()) is False
+            assert nextstore.settle_between(hub, [org]) == ([org], [])
+        assert (asked, nextstore.SAVED.take(), saved) == ([], [org], [PAUSED])
+    nextstore.SAVED.put([org])  # the run after the pause, the preparation ended without settling it
+    assert nextstore.settle_saved(hub) == 1
+    assert (desk.fleet.rows(stored, seed.org), nextstore.SAVED.take()) == ([(1,)], [])
+
+
+def test_the_own_steps_of_a_preparation_settle_while_it_holds_the_rows(desk: Desk, seed: Seed) -> None:
+    """Review 2 of #5545 at 6c2198b: the caller's own last step settles while it prepares (`prepared`)."""
+    pageless(desk, seed)
+    put(desk, ["example-org/app"], counted=False)
+    hub, org = desk.hub.app.state.hub, org_id_of(desk)
+    stored = "SELECT count(*) FROM hub.core_pull_counted WHERE org_id = %s AND known"
+    with hub.pool.connection() as other, pulls_shown.preparing(other, org):
+        nextstore._written(hub, [org], lambda c: pulls_shown.settle(c, org, hub.clock(), worked=(), prepared=True))
+        assert desk.fleet.rows(stored, seed.org) == [(1,)]
+
+
+def test_a_running_settlement_is_never_taken_for_a_preparation(
+    desk: Desk, seed: Seed, saved: list[tuple[str, float]]
+) -> None:
+    """Review 2 of #5545 at 4bb34f7: a settlement asks whether a hub prepares the rows by reading the lock table, and
+    takes no lock of the preparation itself. So the job of a save that committed after the snapshot of a running
+    settlement does not take that settlement for a preparation and drop the save: it waits for the lock of the figures
+    as for every other writer, is noted again, and settles the save once that settlement ended."""
+    pageless(desk, seed)
+    put(desk, ["example-org/app"], counted=False)
+    hub, org = desk.hub.app.state.hub, org_id_of(desk)
+    with hub.pool.connection() as connection, pulls_shown.held(connection, [org]), connection.transaction():
+        pulls_shown.settle(connection, org, hub.clock(), worked=())
+        assert not nextstore._preparing(hub, org)  # the open settlement holds no lock of a preparation
+        put(desk, ["example-org/docs", "example-org/app"], counted=False)  # a new order, after that snapshot
+        nextstore.SAVED.take()
+        nextstore.SAVED.put([org])
+        saved.clear()
+        assert nextstore.settle_saved(hub) == 0
+        assert (nextstore.SAVED.take(), saved) == ([org], [PAUSED])  # held, not dropped
+    nextstore.SAVED.put([org])
+    assert nextstore.settle_saved(hub) == 1
+    assert [repo["repo"] for repo in plain(get(desk, counts_path(desk)))["repos"]] == [
+        "example-org/docs",
+        "example-org/app",
+    ]
+
+
+def org_id_of(desk: Desk) -> UUID:
+    return UUID(str(desk.scene.org))
+
+
 NOTED = "SELECT repo_id::text FROM hub.core_repo_worked WHERE org_id = %s ORDER BY repo_id"
 
 
@@ -1379,8 +2010,8 @@ def test_a_first_save_counts_no_repository_with_a_row_stored_after_the_pass(
 ) -> None:
     """Review 2 of #5163: a pull request opened after the last pass that worked its repository out completely, whose row
     `nextstore.store_now` stored at once, has the present facts too; but the pass did not work it out, so the first save
-    does not count that repository from the pass's note (`shown.PROVEN`: no row stored since the pass), and the next
-    pass counts it."""
+    does not count that repository from the pass's note (`shown.PROVEN`: its open pull requests are no longer the
+    listed ones), and the next pass counts it."""
     del saved
     app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
     seed.pull(app, 1)
@@ -1403,11 +2034,35 @@ def test_a_first_save_counts_no_repository_with_a_pull_request_the_noting_pass_d
     desk: Desk, seed: Seed, saved: list[tuple[str, float]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 2 of #5163, Review 1 of #5337: a pull request opened after the pass listed the open ones, and stored by
-    another writer before the pass's note, was not worked out by the pass. The note takes the time of the listing
-    (`nextstore._note_worked`, no lock), and the settlement after the first save refuses the repository, since that row
-    was stored after the listing and its facts are newer than it (`shown.PROVEN`); it counts the repository whose pull
-    requests the pass listed."""
+    another writer before the pass's note, was not worked out by the pass. The note takes the time of the listing and
+    the digest of the listed ones (`nextstore._note_worked`, no lock), and the settlement after the first save refuses
+    the repository, since its open pull requests are no longer the listed ones (`shown.PROVEN`); it counts the
+    repository whose pull requests the pass listed."""
     del saved
+    unlisted(desk, seed, monkeypatch, read_after_the_listing=True)
+
+
+def test_a_first_save_counts_no_repository_with_a_pull_request_read_before_the_listing_and_stored_after_it(
+    desk: Desk, seed: Seed, saved: list[tuple[str, float]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #5337 (to-do 01a2d3a2): the reader takes `read_at`, and so `changed_at`, before it asks GitHub, so a
+    pull request whose read began before the pass's listing and was stored after it has facts older than the listing,
+    and the pass did not list it. The settlement after the first save refuses its repository all the same, since the
+    open pull requests are no longer the listed ones (`shown.PROVEN`), whatever the clocks say; the next pass counts
+    it."""
+    del saved
+    unlisted(desk, seed, monkeypatch, read_after_the_listing=False)
+    count(desk)
+    assert plain(get(desk, counts_path(desk)))["repos"] == [
+        {"repo": "example-org/app", "open": 2},
+        {"repo": "example-org/docs", "open": 1},
+    ]
+
+
+def unlisted(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch, *, read_after_the_listing: bool) -> None:
+    """A pass that lists app#1 and docs#1, while app#2 is opened, read - after the listing or before it - and stored at
+    once (`nextstore.store_now`) before the pass's note; then the first save of a setting of both, whose settlement
+    counts docs alone."""
     app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
     docs = seed.repo("example-org/docs", read_at=seed.now, reconciled_at=seed.now)
     seed.pull(app, 1)
@@ -1418,16 +2073,22 @@ def test_a_first_save_counts_no_repository_with_a_pull_request_the_noting_pass_d
         ticks[0] += 1
         return seed.now + timedelta(milliseconds=ticks[0])
 
-    note = nextstore._note_worked
+    note = nextstore._precounted  # the organization has no page yet: its note comes with its rows (Review 2 of #5545)
 
-    def noting(context: Any, rows: Any, worked: Any, listed_at: datetime) -> None:
+    def noting(context: Any, org_id: UUID, worked: Any, rows: Any, listed_at: datetime) -> None:
         listed.append(listed_at)
-        opened = seed.pull(app, 2, read_at=context.clock())  # read by the reader after the listing
+        if len(listed) > 1:  # a later pass: app#2 is open already, and the pass lists it
+            note(context, org_id, worked, rows, listed_at)
+            return
+        read_at = context.clock() if read_after_the_listing else listed_at - timedelta(seconds=5)
+        opened = seed.pull(app, 2, read_at=read_at)
         nextstore.store_now(context, {UUID(opened): org})
         assert desk.fleet.rows(SHOWN_AGAINST_FACTS, opened) == [(True,)]  # its row of the present facts
-        note(context, rows, worked, listed_at)
+        [(changed_at,)] = desk.fleet.rows("SELECT changed_at FROM hub.core_pull WHERE id = %s", opened)
+        assert (changed_at > listed_at) is read_after_the_listing
+        note(context, org_id, worked, rows, listed_at)
 
-    monkeypatch.setattr(nextstore, "_note_worked", noting)
+    monkeypatch.setattr(nextstore, "_precounted", noting)
     nextstore.run_job(replace(desk.hub.app.state.hub, clock=clock))
     noted = "SELECT repo_id::text, worked_at FROM hub.core_repo_worked WHERE org_id = %s ORDER BY repo_id"
     assert desk.fleet.rows(noted, seed.org) == sorted([(app, listed[0]), (docs, listed[0])])
@@ -1439,13 +2100,62 @@ def test_a_first_save_counts_no_repository_with_a_pull_request_the_noting_pass_d
     ]
 
 
+def test_a_first_save_counts_no_repository_of_a_pull_request_closed_since_the_listing(
+    desk: Desk, seed: Seed, saved: list[tuple[str, float]]
+) -> None:
+    """Review 1 of #5337: a pull request the noting pass listed was closed since. The open pull requests are no longer
+    the listed ones, so the settlement after the first save leaves the repository to the next pass (`shown.PROVEN`),
+    which counts what is open."""
+    del saved
+    app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
+    seed.pull(app, 1)
+    closed = seed.pull(app, 2)
+    count(desk)  # the pass works app out completely and notes it
+    assert desk.fleet.rows(NOTED, seed.org) == [(app,)]
+    seed.run(
+        "UPDATE hub.core_pull SET state = 'closed', read_at = %(at)s WHERE id = %(id)s",
+        {"at": seed.now + timedelta(seconds=1), "id": closed},
+    )
+    put(desk, ["example-org/app"], counted=False)
+    assert nextstore.settle_saved(desk.hub.app.state.hub) == 1
+    found = get(desk, counts_path(desk))
+    assert plain(found) == {"repos": [{"repo": "example-org/app", "open": None}], "total": None, "uncounted": 1}
+    count(desk)
+    assert plain(get(desk, counts_path(desk)))["repos"] == [{"repo": "example-org/app", "open": 1}]
+
+
+def test_a_first_save_counts_a_repository_whose_listed_pull_request_was_stored_again_of_new_facts(
+    desk: Desk, seed: Seed, saved: list[tuple[str, float]]
+) -> None:
+    """Review 1 of #5337 (its hint): the facts of a pull request the noting pass listed changed since. Until a row of
+    the new facts is stored the settlement after the first save leaves its repository to the next pass (as
+    `test_a_first_save_counts_what_a_pass_of_any_hub_worked_out` shows); once `nextstore.store_now` stored it, the
+    repository counts from the note (`shown.PROVEN`), since its open pull requests are still the listed ones."""
+    del saved
+    app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
+    pull = seed.pull(app, 1)
+    count(desk)  # the pass works app out completely and notes it
+    hub, org = desk.hub.app.state.hub, UUID(str(desk.scene.org))
+    later = seed.now + timedelta(seconds=1)
+    seed.run(
+        "UPDATE hub.core_pull SET title = 'changed', read_at = %(at)s WHERE id = %(id)s",  # moves its `changed_at`
+        {"at": later, "id": pull},
+    )
+    assert desk.fleet.rows(SHOWN_AGAINST_FACTS, pull) == [(False,)]
+    nextstore.store_now(replace(hub, clock=lambda: later), {UUID(pull): org})
+    assert desk.fleet.rows(SHOWN_AGAINST_FACTS, pull) == [(True,)]  # its row of the new facts
+    put(desk, ["example-org/app"], counted=False)
+    assert nextstore.settle_saved(hub) == 1
+    assert plain(get(desk, counts_path(desk)))["repos"] == [{"repo": "example-org/app", "open": 1}]
+
+
 def test_a_first_save_counts_a_repository_whose_row_was_stored_again_of_unchanged_facts(
     desk: Desk, seed: Seed, saved: list[tuple[str, float]]
 ) -> None:
     """Review 1 of #5337: after the noting pass, a writer stores the row of a pull request the pass listed again, of the
     same facts: here `nextstore.store_now` three days later, with a new age. Its `stored_at` is later than the note, its
-    `changed_at` the same, so the settlement after the first save still counts the repository from the note
-    (`shown.PROVEN`) and does not wait for the next pass."""
+    `changed_at` the same and the open pull requests are the listed ones, so the settlement after the first save still
+    counts the repository from the note (`shown.PROVEN`) and does not wait for the next pass."""
     del saved
     app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
     pull = seed.pull(app, 1)

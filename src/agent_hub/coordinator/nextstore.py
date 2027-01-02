@@ -46,7 +46,12 @@ which settles that organization alone from what the passes of any hub stored (`s
 `pulls`, so the page reads the saved setting with its counts within one second of the save (CONTRIBUTING E-105). It
 waits for a running pass at most one page (`shown.held` with `shown.WAIT_MS`). For it each pass notes the core
 repositories of which it worked out every open pull request it listed (`_note_worked`, `hub.core_repo_worked`), so a
-first save counts them as well.
+first save counts them as well. The pages store the flag `counted` of the rows of each organization without a known
+count as the first save would set it (`shown.store`, `shown.LIKELY`), and the pass corrects the rows no page wrote of
+each one without a page (`_precounted`, `shown.precount`), with its note of such an organization in the transaction of
+the last step, so that save finds the note and the rows of one pass, flips none of them and its counts come with one
+frame, not after a rewrite of every row (Review 2 and Review 1 of #5545). A save during those steps waits for no pass:
+their last step settles it with the note, and no settlement flips their rows before (Review 2 of #5545 at 6c2198b).
 """
 
 from __future__ import annotations
@@ -84,9 +89,10 @@ GONE = frozenset({"53300", "57P01", "57P02", "57P03"})
 ATTEMPTS = 3
 """How often a transaction runs that another writer overtook or held up, before its page waits for the next pass."""
 PAUSE_SECONDS = 0.1
-"""Before the next try where another hub holds the lock, outside a transaction. A page of a pass holds the lock for at
-most about 50 ms (`WORK coordinator.next_steps_page`), but a settlement or another writer may hold it longer, so one
-pause may end while the lock is still held; then the next try follows, up to `ATTEMPTS` tries."""
+"""Before the next try where another hub holds the lock, outside a transaction. A page of a pass holds the lock for less
+than `shown.WAIT_MS` (measured whole in the row `WORK coordinator.next_steps_page`), but a settlement or another writer
+may hold it longer, so one pause may end while the lock is still held; then the next try follows, up to `ATTEMPTS`
+tries."""
 OPEN: LiteralString = "SELECT id, org_id, repo_id, number FROM hub.core_pull WHERE state = 'open' ORDER BY id"
 ORGS: LiteralString = (
     "SELECT o.org_id FROM hub.core_pull_overview o UNION SELECT r.org_id FROM hub.covered_repo r ORDER BY org_id"
@@ -235,6 +241,14 @@ def _page(context: Any, pulls: Mapping[UUID, UUID], source: shown.Source = shown
     return changed, done
 
 
+def _preparing(context: Any, org: UUID) -> bool:
+    """Whether a hub prepares the rows of the organization now (`shown.preparing`), asked in a transaction of its own
+    without the lock of its figures, so a settlement that would be `Contended` does not take that lock between two
+    steps of the preparation, which only try it (Review 1 of #5545 at 39a112e)."""
+    with transaction(context.pool) as connection:
+        return not shown.unprepared(connection, org)
+
+
 def _settled(context: Any, org: UUID, worked: Collection[UUID]) -> bool:
     """Settle the figures of one organization (`shown.settle`), in a transaction of its own; `worked` are the pull
     requests of its core repositories the caller worked out. Whether any of it changed. Once its total is of another
@@ -246,6 +260,8 @@ def _settled(context: Any, org: UUID, worked: Collection[UUID]) -> bool:
         return shown.settle(connection, org, now, worked=worked), slot_of(now)
 
     try:
+        if _preparing(context, org):
+            return False  # that hub's last step settles it (`_precounted`)
         changed, slot = _written(context, [org], work)
         before, SLOTS[org] = SLOTS.get(org, slot), slot
         if before != slot:
@@ -286,6 +302,8 @@ def settle_between(context: Any, orgs: Collection[UUID]) -> tuple[list[UUID], li
             return shown.settle(connection, org, context.clock(), worked=())
 
         try:
+            if _preparing(context, org):
+                raise shown.Contended(str(org))  # asked before the lock of the figures: no step loses it
             _written(context, [org], work)
         except shown.Contended:
             held.append(org)
@@ -311,7 +329,7 @@ def store_now(context: Any, pulls: Mapping[UUID, UUID]) -> None:
 def run_job(context: Any) -> int:
     """One pass of the job (module docstring); the number of pull requests of which something changed. The guard of open
     pull requests is told of each of the core repositories (`agent_hub.openpulls.noted`)."""
-    listed_at = context.clock()  # before the listing: a row stored after it may be of a pull request opened since
+    listed_at = context.clock()  # the time of the listing, noted with its digest (`_note_worked`)
     with transaction(context.pool) as connection:
         rows = connection.execute(OPEN).fetchall()
         orgs = [row[0] for row in connection.execute(ORGS).fetchall()]
@@ -330,21 +348,104 @@ def run_job(context: Any) -> int:
             changed |= set(found)
             for pull in done if source is shown.CORE else ():
                 worked[page[pull]].add(pull)
-    _note_worked(context, rows, worked, listed_at)
+    pageless = set(worked) - set(orgs)  # no page yet: its rows for the first save, noted with them (`_precounted`)
+    _note_worked(context, [row for row in rows if row[1] not in pageless], worked, listed_at)
     for org in orgs:
         _settle(context, org, worked[org])
+    for org in sorted(pageless, key=str):
+        _precounted(context, org, worked[org], [row for row in rows if row[1] == org], listed_at)
     return len(changed)
+
+
+def _precounted(
+    context: Any, org: UUID, worked: Collection[UUID], rows: Sequence[Sequence[Any]], listed_at: datetime
+) -> None:
+    """Keep the flag `counted` of the rows of an organization without a page (`shown.precounting`, `shown.precount`)
+    and note the core repositories of it this pass worked out (`rows` of `OPEN` listed at `listed_at`,
+    `shown.worked_out`) in the transaction of the last step, so the passes' note of such an organization never stands
+    before the rows it proves: a first save between the two finds both of the pass before, or both of this one (Review 2
+    of #5545). Each step holds the lock of its figures in a transaction of its own, so it never crosses a settlement and
+    holds the organization for one statement of at most `shown.WRITE` rows: a save waits behind it for less than
+    `shown.WAIT_MS`. Around them this hub holds the preparation of the organization (`shown.preparing`), so no other
+    hub's steps come between: where one holds it, that one prepares and notes. A failure other than a lost connection,
+    which raises, is logged: the first save then flips those rows itself, as the next pass notes them.
+
+    A first save during the steps stops none of them, and no settlement runs meanwhile (`shown.settle` is `Contended`
+    while this hub prepares): the last step settles the organization with its note in its transaction and sends the
+    frame `pulls` after its commit, so the page gets every count with the note that proves them, flipped by no one in
+    between, and not only with the next pass (Review 2 of #5545 at 6c2198b). The job the save woke notes the
+    organization again meanwhile without taking the lock of its figures (`settle_saved`, `_preparing`), so no step loses
+    that lock to it, and after the end this wakes the job (`_left_saved`, Review 1 of #5545 at 39a112e), so a save the
+    last step did not read is settled right after it (Review 2 of #5545 at 4bb34f7)."""
+    listed: defaultdict[UUID, list[UUID]] = defaultdict(list)
+    for pull, _org, repo, _number in rows:
+        listed[repo].append(pull)
+    done = set(worked)
+    told: list[bool] = []
+
+    def find(connection: Connection) -> shown.Prepared | None:
+        return shown.precounting(connection, org, context.clock(), listed_at=listed_at)
+
+    try:
+        with context.pool.connection() as fence, shown.preparing(fence, org):
+            prepared = _written(context, [org], find)
+            at: shown.Cursor | None = shown.START
+            while prepared is not None and at is not None:
+
+                def step(
+                    connection: Connection, ready: shown.Prepared = prepared, cursor: shown.Cursor = at
+                ) -> shown.Cursor | None:
+                    found = shown.precount(connection, org, ready, cursor)
+                    if found is None:  # the last step: the note with its rows, and a save's settlement with both
+                        if listed:
+                            shown.worked_out(connection, listed, done, listed_at)
+                        if shown.saved_meanwhile(connection, org):
+                            told.append(shown.settle(connection, org, context.clock(), worked=(), prepared=True))
+                    return found
+
+                at = _written(context, [org], step)
+            if told and told[-1]:  # after the commit of the last step, of its last attempt
+                frames.counted([org])
+            if prepared is None and listed:  # a page by now: its settlement reads the note as every other one
+                _note_worked(context, rows, {org: done}, listed_at)
+    except shown.Contended:
+        pass  # another hub prepares them, or a step found the figures held through every attempt
+    except Exception as error:
+        if _lost(error):
+            raise
+        LOG.exception("coordinator.next_steps could not keep the rows of organization %s", org)
+    _left_saved(context, org)
+
+
+def _left_saved(context: Any, org: UUID) -> None:
+    """After a preparation (`_precounted`), whether its last step settled or not, wake `SAVED_JOB` for the organization
+    where it has a setting or a row of its figures by now: a save during the pass's pages, before the preparation began,
+    during steps that ended early, or one that committed after the snapshot of the last step that settled (Review 2 of
+    #5545 at 4bb34f7). That job noted the organization again while the preparation lasted (`settle_saved`), and this is
+    asked after its end, so a save on this hub is settled after it whatever that job's pause (Review 1 of #5545 at
+    39a112e). A failure other than a lost connection, which raises, is logged: the next pass settles it."""
+    try:
+        with transaction(context.pool) as connection:
+            saved_now = shown.saved_meanwhile(connection, org)
+    except Exception as error:
+        if _lost(error):
+            raise
+        LOG.exception("coordinator.next_steps could not ask whether organization %s was saved", org)
+        return
+    if saved_now:
+        SAVED.put([org])
+        wake(SAVED_JOB)
 
 
 def _note_worked(
     context: Any, rows: Sequence[Sequence[Any]], worked: Mapping[UUID, Collection[UUID]], listed_at: datetime
 ) -> None:
     """Note each core repository of which this pass worked out every open pull request it listed at `listed_at` (`rows`
-    of `OPEN`), with that time, for the settlement after a save on any hub (`shown.worked_out`, `settle_saved`). One
-    statement in a transaction of its own, without the lock of the organizations: a row stored after the listing of a
-    pull request the pass did not list has facts newer than `listed_at`, and the settlement judges it (`shown.PROVEN`,
-    Review 1 of #5337). A failure other than a lost connection, which raises, is logged: those settlements then wait for
-    the next pass, as before it."""
+    of `OPEN`), with that time and the digest of the listed ones, for the settlement after a save on any hub
+    (`shown.worked_out`, `settle_saved`). One statement in a transaction of its own, without the lock of the
+    organizations: whether the open pull requests are still exactly the listed ones, each with a row of its present
+    facts, the settlement judges itself (`shown.PROVEN`, Review 1 of #5337). A failure other than a lost connection,
+    which raises, is logged: those settlements then wait for the next pass, as before it."""
     listed: defaultdict[UUID, list[UUID]] = defaultdict(list)
     for pull, _org, repo, _number in rows:
         listed[repo].append(pull)
@@ -411,9 +512,29 @@ def settle_saved(context: Any) -> int:
     pass of `JOB` on any hub gives it between two of its pages. One still held then is noted again and the job woken
     after `PAUSE_SECONDS`, since the holder may have read its snapshot before the save; this ends when the holder's
     transaction does. A lost connection notes every organization not settled yet again for the next pass; any other
-    failure is logged and leaves the organization to the next pass of `JOB`. The number of organizations whose figures
-    changed."""
-    changed, orgs = 0, SAVED.take()
+    failure is logged and leaves the organization to the next pass of `JOB`.
+
+    At a first save the passes have kept the rows of the repositories their note proves counted (`shown.precount`), so
+    the settlement flips none of them and counts every figure from the rows in one run, and the page gets all of its
+    counts with one frame, no rewrite of every row before it (Review 2 and Review 1 of #5545). An organization whose
+    rows a pass still prepares, before any note proves them, is left out before its figures are asked for
+    (`_preparing`, which reads the lock table and takes no lock), noted again and the job woken after `PAUSE_SECONDS`:
+    so no run of this job takes the lock of the figures between two of the steps, which only try it (Review 1 of #5545
+    at 39a112e), and a save the last step did not read - committed after its snapshot, or while the hub that prepares
+    died - is settled by this hub after the end, not by the timed pass (Review 2 of #5545 at 4bb34f7). The last step
+    settles a save it reads with its note and sends the frame, and the end wakes this job too (`_precounted`,
+    `_left_saved`). The number of organizations whose figures changed."""
+    taken = SAVED.take()
+    try:
+        waiting = [org for org in taken if _preparing(context, org)]
+    except Exception:
+        SAVED.put(taken)  # none is lost: the next run, or the next pass, settles them
+        raise
+    orgs = [org for org in taken if org not in waiting]
+    if waiting:
+        SAVED.put(waiting)
+        wake(SAVED_JOB, after=PAUSE_SECONDS)
+    changed = 0
     for wait_ms in (0, shown.WAIT_MS):
         held: list[UUID] = []
         for index, org in enumerate(orgs):
