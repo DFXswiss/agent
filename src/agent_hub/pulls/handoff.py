@@ -506,7 +506,10 @@ def store_pull(
     """Write the pull request `number` with `values` over `old` (None: a new row), its derived fields computed again,
     and a change row per changed state, head, draft, CI and class. `read` False: `values` hold no field of the pull
     request's payload (a check or a push of its base), so `read_at`, `written_by` and `delivery_seq` stay those of its
-    last read and only a change of a column of `MOVES` moves `changed_at` (`CHANGED`)."""
+    last read and only a change of a column of `MOVES` moves `changed_at` (`CHANGED`). Every write with `read` raises
+    `identity_seq`, so a read of GitHub that began before it writes nothing whatever the times say
+    (`store.write_pull`), and keeps since when the row has no node ID, by the database's clock: the first such write
+    counts (hub migration `20270102060500_core_pull_identity_seq`)."""
     row = {**(old if old is not None else NEW_PULL), **values}
     previous_class = row["class"]
     row.update(derived(_facts(row), repo))
@@ -514,14 +517,18 @@ def store_pull(
     if old is None:
         connection.execute(
             f"INSERT INTO hub.core_pull (id, org_id, repo_id, number, {', '.join(WRITTEN)}, read_at, written_by,"
-            f" delivery_seq) VALUES (%s, %s, %s, %s, {', '.join(['%s'] * len(WRITTEN))}, %s, 'delivery', %s)",
-            (new_id(now), repo.org_id, repo.id, number, *written, now, seq),
+            f" delivery_seq, identity_seq, unidentified_since) VALUES (%s, %s, %s, %s,"
+            f" {', '.join(['%s'] * len(WRITTEN))}, %s, 'delivery', %s, 1,"
+            " CASE WHEN %s::boolean THEN clock_timestamp() END)",
+            (new_id(now), repo.org_id, repo.id, number, *written, now, seq, row["node_id"] is None),
         )
     elif read:
         connection.execute(
             f"UPDATE hub.core_pull SET {', '.join(f'{name} = %s' for name in WRITTEN)}, read_at = %s,"
-            " written_by = 'delivery', delivery_seq = %s WHERE repo_id = %s AND number = %s",
-            (*written, now, seq, repo.id, number),
+            " written_by = 'delivery', delivery_seq = %s, identity_seq = identity_seq + 1, unidentified_since ="
+            " CASE WHEN %s::boolean THEN COALESCE(unidentified_since, clock_timestamp()) END"
+            " WHERE repo_id = %s AND number = %s",
+            (*written, now, seq, row["node_id"] is None, repo.id, number),
         )
     else:
         connection.execute(
@@ -592,10 +599,10 @@ def write_pull(
 ) -> bool:
     """The fast path of a `pull_request` payload (module docstring); False when the stored row is newer. That row loses
     its IDs alone unless the payload proves the same pull request (`_same_pull`): only the queued read tells which one
-    is present. That write counts as the delivery's, also where the row held no ID, so a read that began before it is
-    refused and read again (`store.write_pull`). A new pull request or a changed title writes the title's task link in
-    the same transaction (`tasks.link_title`); the repository's claim lock is taken before the row's
-    (`tasks.lock_claims`), and before it the lock of the head's checks (`lock_head`): a writer of these checks has
+    is present. That write raises `identity_seq` as every one here, also where the row held no ID, so a read that began
+    before it is refused and read again (`store_pull`, `store.write_pull`). A new pull request or a changed title writes
+    the title's task link in the same transaction (`tasks.link_title`); the repository's claim lock is taken before the
+    row's (`tasks.lock_claims`), and before it the lock of the head's checks (`lock_head`): a writer of these checks has
     locked the pull requests of the head before (`store.write_pull`, `write_check`), so none may join them until it
     committed (`agent_hub.pulls.locks`). With `count_contained` (switch `task_todos` on) a write that makes a release
     pull request new or changes its state, base or head, or that links a merged pull request to a task by its title,

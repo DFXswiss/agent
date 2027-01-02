@@ -40,6 +40,7 @@ PENDING = frozenset(
         "merge_request_written_at",
         "pull_overview_unsettled",
         "merge_release_identity",
+        "core_pull_identity_seq",
         "core_base_move_repo",
         "task_mode_reason_hub_leads_off",
     }

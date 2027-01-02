@@ -173,6 +173,25 @@ def test_a_delivery_never_gives_a_kept_row_the_ids_of_another_pull_request(write
         assert ids(writer) == (None, None)
 
 
+def test_every_delivery_that_writes_the_row_counts_and_the_first_without_ids_dates_it(writer: Connection) -> None:
+    """Hub migration `20270102060500_core_pull_identity_seq`: both are marks of a write, so a delivery that changes
+    nothing else keeps no version of the row and moves no `changed_at`."""
+    listed(writer)
+    marks = "identity_seq, unidentified_since, changed_at"
+    opened(writer)
+    assert row(writer, columns=marks)["identity_seq"] == 1
+    assert row(writer, columns=marks)["unidentified_since"] is None
+    opened(writer, seq=2, id=99)
+    taken = row(writer, columns=marks)
+    assert (taken["identity_seq"], taken["unidentified_since"] is None) == (2, False)
+    versions = "SELECT count(*) FROM hub.row_history WHERE table_name = 'core_pull'"
+    before = writer.execute(versions).fetchone()
+    payload = gh.pull_request(double(), pull(id=99), "opened", 1000)
+    hand(writer, "pull_request", payload, 3, at=5)
+    assert row(writer, columns=marks) == {**taken, "identity_seq": 3}
+    assert writer.execute(versions).fetchone() == before
+
+
 def test_a_delivery_completes_the_ids_of_the_pull_request_it_proves_the_same(writer: Connection) -> None:
     """One ID both name proves it: the other one is learned or kept. A payload that names none proves nothing."""
     listed(writer)
@@ -199,7 +218,8 @@ def test_an_older_payload_of_another_pull_request_takes_the_ids_alone(writer: Co
     assert hand(writer, "pull_request", older, 2, at=5) == [Read(Key.pull(repo, 12), "pull_request")]
     after = row(writer)
     moved = {name for name, value in after.items() if before[name] != value}
-    assert moved == {"node_id", "github_id", "read_at", "changed_at", "delivery_seq", "decision_hold"}
+    marks = {"read_at", "changed_at", "delivery_seq", "identity_seq", "unidentified_since", "decision_hold"}
+    assert moved == {"node_id", "github_id", *marks}
     assert (ids(writer), after["read_at"]) == ((None, None), FIXED_NOW + timedelta(seconds=5))
     assert after["decision_hold"]["found"]["code"] == "facts_waiting"  # by the trigger, as `changed_at` moved
 

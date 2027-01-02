@@ -331,8 +331,29 @@ The setting of 2026-12-26 speaks for a repository and base as a whole; an admin 
     A delivery of the replaced pull request can arrive after the new one was read, and neither GitHub's times nor the order of arrival tell the two apart, since a repository moved to the name can be the older one.
     So a delivery that names another ID, or that no ID proves to be of the same pull request, leaves the row without IDs.
     Every release stops holding at once, the stored level is asked for again after the commit, and the read queued with the delivery brings the IDs of the present pull request.
-    Such a delivery always counts as the row's newest write, whatever its time and also when the row holds no ID, so a read that began before it writes nothing and is queued again.
-    Where that read was lost, the reconciliation reads an open pull request without a node ID again and logs it as a change the event path lost (`pulls_reconcile_lost`).
+  - The database orders a read and a delivery, no clock of a process (migration `20270102060500_core_pull_identity_seq`).
+    `hub.core_pull.identity_seq` grows under the lock of the row with every `pull_request` delivery that writes it, also one that leaves it without IDs again, and with every read that gives it other IDs.
+    A read notes it before it asks GitHub (`store.identity_of`); where the row has another one when the answer comes, the read writes nothing and is queued again.
+    `delivery_seq` is no such number: a read sets it to NULL, so after a delivery and a read the row would look as it did before both.
+  - `hub.core_pull.unidentified_since` is the database's time of the delivery that first left the row without a node ID; further ones keep it, and the read that brings the ID clears it.
+    A read no event asked for that ends such a time of at least `reader.QUEUED_SECONDS` logs one change the event path lost (`pulls_reconcile_lost`), whatever GitHub's own times say; a shorter one may still have its queued read on the way and logs nothing.
+  - The orders the code holds (A is the pull request the row held, B the one that replaced it; each row is a test in `tests/platform/hub/pulls`, its name in the last column):
+
+    | Order of events | What holds | Test |
+    |---|---|---|
+    | read begins, delivery of B, answer A | nothing written, read queued again | `before_the_answer` |
+    | the row has no IDs; the relay takes its time, read begins, delivery of B with that earlier time, answer A | the same | `with_the_relay_s_earlier_time` |
+    | read begins, delivery of A, answer A | the same | `of_the_same_pull_request` |
+    | no row; read begins, delivery of B makes the row, answer A | the same | `that_makes_the_row` |
+    | delivery of B with a later time than the read, read begins, answer B | IDs of B written | `test_a_read_that_began_after_a_delivery_writes_whatever_the_clocks_say` |
+    | first read begins, delivery of B, second read begins and writes B, first read ends with A | IDs of B stay, first read queued again | `test_an_earlier_read_writes_nothing_after_a_delivery_and_a_later_read` |
+    | delivery of B, its read waits, the reconciliation reads first | IDs of B, nothing logged, the queued read asks GitHub no more | `test_a_healthy_queued_read_the_reconciliation_beats_logs_nothing` |
+    | the same after a hold of GitHub | the same, however long the hold was | `test_after_a_hold_the_queued_reads_have_their_time_again` |
+    | delivery of B, its read is lost, the reconciliation reads | IDs of B, logged once, also beside a check of this second | `test_ids_a_lost_read_did_not_bring_are_logged_once` |
+    | the same, and a second delivery during the reconciliation's read whose own read is lost too | read again, IDs of B, logged once | `both_lost` |
+    | the same, but the second delivery's read comes first | nothing read again, nothing logged | `second_read_came` |
+    | another event is lost, a delivery comes during the reconciliation's read, its read is lost | read again, logged once | `test_what_was_found_stays_until_the_read_that_writes_it` |
+    | the same, and the read that is queued again fails | the next reconciliation reads it, logged once | the same, `failed` |
 - **Which pull requests.**
   Those of a listed, coordinated core repository, never a release pull request and never one into `staging` or `main`.
   The write refuses the others with `409 conflict` and the reason `not_core`, `release_pull` or `release_base`, and every decision asks again, so one retargeted there since waits for both reviews.

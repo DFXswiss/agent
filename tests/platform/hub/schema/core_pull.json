@@ -60,7 +60,9 @@
     ["merge_hold", "jsonb"],
     ["shown_merge_ready", "boolean"],
     ["shown_class", "text"],
-    ["github_id", "bigint"]
+    ["github_id", "bigint"],
+    ["identity_seq", "bigint"],
+    ["unidentified_since", "timestamp with time zone"]
   ],
   "defaults": [
     ["open_blockers", "0"],
@@ -68,7 +70,8 @@
     ["contained_open_todos", "0"],
     ["record_agreed", "0"],
     ["record_differed", "0"],
-    ["shown_merge_ready", "false"]
+    ["shown_merge_ready", "false"],
+    ["identity_seq", "0"]
   ],
   "indexes": [
     "(closed_at, repo_id, number) WHERE (state <> 'open'::text)",
@@ -116,7 +119,9 @@
       "what the hub's merge decision holds, and what the pages show of it: the hold, whether it is ready, the class",
       "(KONZEPT E-101, migration 20261231145500_core_pull_merge_state)",
       "GitHub's ID of the pull request, which the release of a task compares with the one its operation named",
-      "(ADR-1153, migration 20270101234500_merge_release_identity)"
+      "(ADR-1153, migration 20270101234500_merge_release_identity)",
+      "the order of the deliveries and the reads that write GitHub's IDs, and since when a delivery left the row without",
+      "them (ADR-1153, migration 20270102060500_core_pull_identity_seq)"
     ],
     "defaults": [
       "docs/platform/pull-request-records.md: 0 for every existing row; the previous hub code names its columns",

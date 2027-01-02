@@ -827,6 +827,8 @@ class Stored:
     """The open pull request has no node ID: a delivery that did not prove the same one took it
     (`handoff._same_pull`), and no release of an admin holds until a read wrote the present one (ADR-1153). The read
     queued with that delivery does; where it was lost, the reconciliation orders it (`reader._differs`)."""
+    unread: bool = False
+    """A `pull_request` delivery wrote the row and no read since: the read queued with it is still to come, or lost."""
     superseded_by: frozenset[int] = frozenset()
     """On an open pull request's head with the status of a heavy check that did not pass, for a stored `ci` of `failure`
     or `pending`: the GitHub IDs of the runs that supersede the checks behind it (`derive.superseding`), none when one
@@ -901,6 +903,7 @@ def _stored(records: bool) -> str:
         + " AND "
         + _BEHIND
         + " LIMIT 1) IS NULL ELSE false END, (p.state = 'open' AND p.node_id IS NULL),"
+        " p.written_by = 'delivery',"
         " CASE WHEN p.state = 'open' AND s.stopped AND p.ci IN ('failure', 'pending') THEN (SELECT"
         " jsonb_agg(jsonb_build_array(c.kind, c.workflow, c.name, c.github_id, c.conclusion, c.completed_at))"
         + _COUNTED
@@ -938,7 +941,7 @@ def stored_pulls(connection: Any, repo: Repo, *, records: bool = False, number: 
     found: dict[int, Stored] = {}
     for pull, *values, checks in rows:
         values[14] = tuple(values[14])  # labels
-        values[-3] = tuple(values[-3])  # own
+        values[-4] = tuple(values[-4])  # own
         stored = Stored(*values)
         if checks is not None:
             judged = frozenset(
@@ -970,6 +973,9 @@ class Context:
     """The number of the repository's newest move before the read asked GitHub (`moves.newest`): an answer whose base
     moved after it is no current merge state; None for a writer whose answer no push can have overtaken, and then
     nothing is compared."""
+    identity: int | None = None
+    """The row's `identity_seq` before the read asked GitHub (`identity_of`): where a delivery or another read raised it
+    since, the answer may name the pull request from before and is refused (`write_pull`); None as of `seen`."""
 
 
 HEAD_REVIEWS = (
@@ -1048,8 +1054,10 @@ class Written:
     computes it, whether the base of the open pull request moved while GitHub was asked, so that the answer has to be
     asked again, at once and whatever it said (`overtaken`), whether the pull request is new, ended or open again or
     has a new title that names a task (`moved`), and the CI it stored (None when it wrote nothing); and whether a
-    delivery wrote the row after the read began, so the read wrote nothing and must be read again (`refused`), or a
-    check waits for the next read (`waits`, `_write_checks`)."""
+    delivery, or a read that gave other IDs, wrote the row after the read began, so the read wrote nothing and must be
+    read again (`refused`), or a check waits for the next read (`waits`, `_write_checks`); and how many seconds the row
+    had no node ID since a delivery left it so, where this write brought one (`unidentified`, by the database's
+    clock)."""
 
     changed: bool
     pending: bool
@@ -1058,6 +1066,7 @@ class Written:
     ci: str | None = None
     refused: bool = False
     waits: bool = False
+    unidentified: float | None = None
 
 
 _PULL_COLUMNS = (
@@ -1212,6 +1221,15 @@ def read_at(connection: Any, repo_id: UUID, number: int) -> datetime | None:
     return None if row is None else row[0]
 
 
+def identity_of(connection: Any, repo_id: UUID, number: int) -> int:
+    """The number of the row's newest write that may have changed whose IDs it holds (`hub.core_pull.identity_seq`,
+    ADR-1153), which a read notes before it asks GitHub (`Context.identity`); 0 without a row. By the key of the row."""
+    row = connection.execute(
+        "SELECT identity_seq FROM hub.core_pull WHERE repo_id = %s AND number = %s", (repo_id, number)
+    ).fetchone()
+    return 0 if row is None else int(row[0])
+
+
 _REACHED = (
     "SELECT number FROM hub.core_pull WHERE repo_id = %(repo)s AND number = ANY(ARRAY(SELECT %(number)s::integer"
     " UNION SELECT p.number FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.head_sha = %(head)s))"
@@ -1222,16 +1240,20 @@ own row and those of the same head, which the trigger of a changed check locks (
 lock of the commit no other pull request gets that head meanwhile (`handoff.write_pull` takes it too)."""
 
 
+_MARKS = ("node_id", "github_id", "identity_seq", "unidentified_since", "unidentified")
+
+
 def _before(connection: Any, repo: Repo, number: int) -> dict[str, Any] | None:
     # the mode of the update, as `_REACHED` took it: a stronger one could wait while this writer holds other rows
     row = connection.execute(
-        f"SELECT node_id, github_id, {_PULL_COLUMNS} FROM hub.core_pull WHERE repo_id = %s AND number = %s"
-        " FOR NO KEY UPDATE",
+        "SELECT node_id, github_id, identity_seq, unidentified_since,"
+        " extract(epoch FROM clock_timestamp() - unidentified_since)::float8,"
+        f" {_PULL_COLUMNS} FROM hub.core_pull WHERE repo_id = %s AND number = %s FOR NO KEY UPDATE",
         (repo.id, number),
     ).fetchone()
     if row is None:
         return None
-    found = dict(zip(("node_id", "github_id", *_COLUMNS), row, strict=True))
+    found = dict(zip((*_MARKS, *_COLUMNS), row, strict=True))
     found["review"] = _review_text(
         found["review1_result"], found["review1_on_head"], found["review2_result"], found["review2_on_head"]
     )
@@ -1239,8 +1261,9 @@ def _before(connection: Any, repo: Repo, number: int) -> dict[str, Any] | None:
 
 
 def _identified(before: dict[str, Any] | None, pull: Pull) -> bool:
-    """Whether the read gave the row an ID of GitHub it did not hold, or another one. Alone it is a change as well: it
-    may begin or end an admin's release (ADR-1153), so the reader asks for the stored level (`automerge.asked`)."""
+    """Whether the read gives the row an ID of GitHub it did not hold, or another one. Alone it is a change as well: it
+    may begin or end an admin's release (ADR-1153), so the reader asks for the stored level (`automerge.asked`), and
+    it raises `identity_seq`, so a read that began before it writes nothing (`write_pull`)."""
     if before is None:
         return True
     learned = pull.github_id is not None and before["github_id"] != pull.github_id
@@ -1354,21 +1377,27 @@ def write_pull(
     (`_REACHED`). Routes of the Agent API take the claim lock, so nobody waits for either of the two while holding it.
     `now` is when the read began: a read that began before the one the row holds writes nothing, since the reader beside
     this one asked GitHub later (`reader.Reader.beside`, ADR-4716);
-    nor does one that began before a `pull_request` delivery wrote the row (`read_at` the hub's time of the hand-off):
-    after a repository was replaced under its name such a read can name the old pull request of the number, and its
-    author and creation time would count for the new one (follow-up of #4777, to-do 210). The delivery's payload lacks
-    fields only a read gives, so that read is `refused` and read again; a read that began at the same time writes. A
-    push of the base leaves `read_at`, so it refuses no read. The class counts with the default branch the repository's
-    row has now, not the one of the pass's start (`repo`). A pull request of a measuring run that is new or changed its
-    state or base stores the rows that need a person anew (`agent_hub.measuring.renewal.moved`); `effects` takes the
-    frame that tells it, sent after the commit."""
+    nor does one that began before a `pull_request` delivery wrote the row, or a read gave it other IDs:
+    after a repository was replaced under its name such a read can name the old pull request of the number, whose
+    author, creation time and IDs would count for the new one (follow-up of #4777, to-do 210; ADR-1153). The row's
+    `identity_seq` says so under its lock, never a time (`Context.identity`; the orders stand in ADR-1153, "Only the
+    pull request it was given to"). The delivery's payload lacks fields only a read gives, so that read is `refused` and
+    read again. A push of the base leaves the number, so it refuses no read. The class counts with the default branch the
+    repository's row has now, not the one of the pass's start (`repo`). A pull request of a measuring run that is new or
+    changed its state or base stores the rows that need a person anew (`agent_hub.measuring.renewal.moved`); `effects`
+    takes the frame that tells it, sent after the commit."""
     lock_head(connection, repo.id, pull.head_sha)
     locks.lock_heads(connection, repo.id)
     tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=pull.title)
     connection.execute(_REACHED, {"repo": repo.id, "number": pull.number, "head": pull.head_sha})
     before = _before(connection, repo, pull.number)
-    if before is not None and before["read_at"] is not None and before["read_at"] > now:
-        return Written(False, False, refused=before["written_by"] not in READS)
+    identity = 0 if before is None else before["identity_seq"]
+    if context.identity is not None and context.identity != identity:
+        return Written(False, False, refused=True)
+    # the times order two reads alone: both began beside the same IDs
+    if before is not None and before["written_by"] in READS and before["read_at"] > now:
+        return Written(False, False)
+    identified = _identified(before, pull)
     began = context.seen
     moved = began is not None and bool(moves.since(connection, repo.id, (pull.base,), began))
     mergeable, merge_head, merge_base, current, pending = _merge_state(pull, before, now, moved=moved)
@@ -1443,14 +1472,15 @@ def write_pull(
         "delivery_seq": None,
     }
     connection.execute(
-        f"INSERT INTO hub.core_pull (id, org_id, repo_id, number, node_id, github_id, {_PULL_COLUMNS})"
-        " VALUES (%s, %s, %s, %s, %s, %s, "
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, node_id, github_id, identity_seq, unidentified_since,"
+        f" {_PULL_COLUMNS}) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, "
         + ", ".join(["%s"] * len(_COLUMNS))
         # GitHub's IDs of exactly this answer (WP-29b, ADR-1153): one from before may be another pull request's, whose
         # repository was replaced under the same name; only beside the same node ID the database ID stays
         + ") ON CONFLICT (repo_id, number) DO UPDATE SET node_id = EXCLUDED.node_id, github_id ="
         " CASE WHEN EXCLUDED.node_id = hub.core_pull.node_id"
-        " THEN COALESCE(EXCLUDED.github_id, hub.core_pull.github_id) ELSE EXCLUDED.github_id END, "
+        " THEN COALESCE(EXCLUDED.github_id, hub.core_pull.github_id) ELSE EXCLUDED.github_id END,"
+        " identity_seq = EXCLUDED.identity_seq, unidentified_since = EXCLUDED.unidentified_since, "
         + ", ".join(f"{name} = EXCLUDED.{name}" for name in _COLUMNS),
         (
             new_id(now),
@@ -1459,6 +1489,8 @@ def write_pull(
             pull.number,
             pull.node_id,
             pull.github_id,
+            identity + identified,
+            None if before is None or pull.node_id is not None else before["unidentified_since"],
             *(Jsonb(values[name]) if name == "ci_counts" else values[name] for name in _COLUMNS),
         ),
     )
@@ -1488,17 +1520,17 @@ def write_pull(
         # last: it holds the row of the setting
         renewal.moved(connection, repo.org_id, repo.id, pull.number, now, effects=announced)
     answered = before is None or any(before[name] != values[name] for name in _COLUMNS if name not in _BUMPS)
-    answered = answered or _identified(before, pull)
     another_state = before is None or before["state"] != pull.state
     # a title that names a task may tie a link of it to the pull request (`held.TIE`)
     moved_links = another_state or linked is not None
     return Written(
-        answered or checks or reviews,
+        answered or identified or checks or reviews,
         mergeable_unanswered(pull),
         overtaken=moved and pull.state == "open",
         moved=moved_links,
         ci=ci,
         waits=waits,
+        unidentified=None if before is None or pull.node_id is None else before["unidentified"],
     )
 
 
