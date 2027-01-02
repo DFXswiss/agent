@@ -33,7 +33,13 @@ wakes the job; its pass begins at once, and a burst of wakes is one pass every `
 - a time the row names has passed (`due_at`: the earliest release of a used-up quota or end of a deferral among its
   `until`, and the day a model is retired): the pass asks its loop for its next pass at the earliest such time of all
   rows (`agent_hub.jobs.next_pass`, one wait of the loop, no polling), so the state that follows is computed at that
-  moment.
+  moment. The wait is what is left of that time when the pass ends (`Named._timer`), and a pass of the sweep that
+  stores a row with an earlier time than the one the named job waits for wakes it (`ARMED`), so the moment never
+  depends on the period of either job.
+
+What was named while a pass did not get through its pairs waits as a batch of its own (`Named.waiting`): the batch in
+flight keeps its names and the time they were taken at until a pass finds no more of it, so a row it computed is never
+due again because other names arrived, and what waits is bounded as the names nobody took are (`listnames.MOST_KEPT`).
 
 In a hub process that runs no jobs the names go to the processes that do, over the PostgreSQL bus (`listnames`).
 ADR-5092 holds the table of every input of a row with the write that changes it, its event and the rows it names.
@@ -48,18 +54,31 @@ and no path of its own: a row it finds changed although no event named it is log
 the one input without an event of its own and the one way an event is lost.
 
 **A stored list reaches the open pages at once** (KONZEPT E-105). After the commit of a row that is new, says something
-else than the row before it, or takes the place of one too old to be answered, the job sends the frame `org_models`
+else than the row before it, or takes the place of one that was not answered, the job sends the frame `org_models`
 (`FRAME`) to the person (`announce`): it names the organization and the time of the computation, never a model. A page
 that shows the list reads it again then, and after every reconnect of its stream. A row computed again with the same
-content sends nothing, so the 60 s of `EVERY` are no frame a minute.
+content sends nothing, so the 60 s of `EVERY` are no frame a minute. Whether the row before was answered is judged at
+the hub clock of the write, not of the beginning of the pass, and `MARGIN` ahead of it (`keep`): a row that stopped
+being answered while the pass ran was an empty list to a request, so its page waits for the frame.
 
 **When the job falls behind.** A pass of the sweep that did not get through what was due, in which a pair failed, or
-that found a row too old to be answered says so in one log line (`models.lists_behind`): such a row is an empty picker
+that found a row that was not answered says so in one log line (`models.lists_behind`): such a row is an empty picker
 until the pass that computes it. A pass that took as many pairs as it may is followed by the next one at once.
 
-**Who reads it.** `served` reads one row by its key. It answers a row only while it is younger than `STALE`; without
-one the answer holds the caller's stored default, no model and `computed_at` null, and nothing is computed for it. The
-right `org:member` is checked before, so nobody reads a row after leaving the organization.
+**A list is there while the jobs live** (`hub.org_model_list_alive`, migration `20270102023127_org_model_list_alive`).
+How many rows the sweep computes in a given time depends on the number of pairs, its pauses and the time of a pair,
+so the age of a row says nothing about an outage once a hub has more pairs than the sweep gets through in `STALE`. The
+sweep therefore keeps one mark: at the beginning of every pass, and within a long pass once per `EVERY`, it stores the
+hub clock as `alive_at` (`ALIVE`). `since` is the time from which that mark was never older than `STALE`: a pass that
+finds it older sets `since` to its own time, because nobody computed anything in between. The first mark of a hub
+sets it `STALE` before its own time, which keeps answered exactly what the age of a row answered until then.
+
+**Who reads it.** `served` reads one row by its key. It answers a row while it is younger than `STALE`, and an older
+one while the mark is younger than `STALE` and the row is not from before `since` (`ANSWERED`): the jobs lived all the
+time since it was computed, so every change had its event and the sweep looked for what no event named. After an outage
+longer than `STALE` the rows from before it are answered to nobody until they are computed again. Without a row that
+is answered the answer holds the caller's stored default, no model and `computed_at` null, and nothing is computed for
+it. The right `org:member` is checked before, so nobody reads a row after leaving the organization.
 
 `PUT /v1/tasks/{task}/model` and the creation of a task never read this table: they decide from the data itself
 (`agent_hub.models.allowed`, `agent_hub.agents.pinning`, `agent_hub.models.access`)."""
@@ -79,7 +98,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT
-from agent_hub.jobs import next_pass
+from agent_hub.jobs import next_pass, wake
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import choice, limits, listnames
 from agent_hub.models.listnames import ASKED, Names
@@ -181,6 +200,21 @@ PLATFORM_DEVICE = "SELECT EXISTS (SELECT 1 FROM hub.device WHERE id = ANY(%s::uu
 """Whether one of some named devices is a platform device (`Named._due`)."""
 NEXT_DUE = "SELECT min(due_at) FROM hub.org_model_list WHERE due_at > %s"
 """The earliest time a stored row names that is still to come."""
+ANSWERED = (
+    "({row}.computed_at > %(fresh)s OR EXISTS (SELECT 1 FROM hub.org_model_list_alive a"
+    " WHERE a.alive_at > %(fresh)s AND {row}.computed_at >= a.since))"
+)
+"""Whether the row `{row}` is answered at the time `fresh` is `STALE` before (module docstring, "A list is there while
+the jobs live"): it is younger than that, or the mark of the jobs is and the row is not from before its `since`."""
+ALIVE = (
+    "INSERT INTO hub.org_model_list_alive AS a (only_row, since, alive_at) VALUES (true, %(fresh)s, %(now)s)"
+    " ON CONFLICT (only_row) DO UPDATE SET"
+    " since = CASE WHEN a.alive_at > %(fresh)s THEN a.since ELSE %(now)s END,"
+    " alive_at = greatest(a.alive_at, EXCLUDED.alive_at) RETURNING since"
+)
+"""Store that the sweep lives at `now` and answer since when it did without a gap longer than `STALE`: a mark older
+than that (`fresh`) begins anew at `now`. The first mark of a hub begins at `fresh`: until then a row was answered by
+its age alone, so exactly the rows that were answered before it stay answered."""
 KEEP = (
     "WITH before AS (SELECT listed, computed_at FROM hub.org_model_list"
     " WHERE org_id = %(org)s AND user_id = %(user)s)"
@@ -188,15 +222,21 @@ KEEP = (
     " VALUES (%(org)s, %(user)s, %(listed)s, %(due)s, %(now)s, %(keys)s) ON CONFLICT (org_id, user_id) DO UPDATE"
     " SET listed = EXCLUDED.listed, due_at = EXCLUDED.due_at, computed_at = EXCLUDED.computed_at,"
     " access_keys = EXCLUDED.access_keys WHERE l.computed_at <= EXCLUDED.computed_at"
-    " RETURNING NOT EXISTS (SELECT 1 FROM before b WHERE b.listed = l.listed AND b.computed_at > %(fresh)s)"
+    " RETURNING EXISTS (SELECT 1 FROM before b WHERE b.listed = l.listed),"
+    " EXISTS (SELECT 1 FROM before b WHERE " + ANSWERED.format(row="b") + ")"
 )
-"""Store the row unless a later computation stands there. It answers one row when it stored: whether a page shows
-something else from now on - there was no row, its content differs, or it was too old to be answered (`STALE`). The
-row before is read by its key in the same statement."""
+"""Store the row unless a later computation stands there. It answers one row when it stored: whether the row before
+said the same, and whether the row before was answered at the time `fresh` is `STALE` before (`ANSWERED`); both false
+without a row before. The row before is read by its key in the same statement."""
 SERVED = (
-    "SELECT listed, computed_at FROM hub.org_model_list"
-    " WHERE org_id = %(org)s AND user_id = %(user)s AND computed_at > %(fresh)s"
+    "SELECT l.listed, l.computed_at FROM hub.org_model_list l"
+    " WHERE l.org_id = %(org)s AND l.user_id = %(user)s AND " + ANSWERED.format(row="l")
 )
+ARMED_AT: list[datetime | None] = [None]
+"""The hub clock at which the named job of this process begins its next pass at the latest, as its last pass left it
+(`Named._timer`); None while a pass of it runs or none has ended. A pass of the sweep that stored a row which names an
+earlier time wakes the named job, whose pass then waits for that time (`Pass`): a wake while a pass runs is kept by
+the job's loop, so no such time is lost between the two."""
 
 
 def on_moved(_name: str, ids: Mapping[str, Any]) -> None:
@@ -288,6 +328,19 @@ def due_at(answer: Mapping[str, Any], now: datetime) -> datetime | None:
     return min((moment for moment in moments if moment > now), default=None)
 
 
+@dataclass(frozen=True)
+class Stored:
+    """What storing a row found (`keep`)."""
+
+    told: bool
+    """Whether a page shows something else from now on: there was no row, it said something else, or it was not
+    answered when this one was stored."""
+    missed: bool
+    """Whether the row before was answered and said something else: a change that reached the list by this write."""
+    due: datetime | None
+    """The earliest time the stored row names (`due_at`)."""
+
+
 def keep(
     connection: Connection,
     org: UUID,
@@ -296,22 +349,30 @@ def keep(
     now: datetime,
     *,
     keys: set[str] | frozenset[str] = frozenset(),
-) -> bool:
-    """Store the row with the access keys its computation read (`keys`); one of a later computation stays. Whether a
-    page shows something else from now on (`KEEP`). A crash of the database may forget the row: the job computes it
-    again, so its commit does not wait for the disk."""
+    at: datetime | None = None,
+) -> Stored | None:
+    """Store the row with the access keys its computation read (`keys`); one of a later computation stays, and then
+    the answer is None. `now` is the time of the computation and `at` the hub clock of this write (`now` without one).
+    The row before counts as answered only if it still is `MARGIN` after `at`: a request takes its time before it
+    reads, so one that read the row before this commit may have found it too old already, and its page waits for the
+    frame (`KEEP`). A crash of the database may forget the row: the job computes it again, so its commit does not wait
+    for the disk."""
     connection.execute(NO_DISK_WAIT)
+    due = due_at(answer, now)
     named = {
         "org": org,
         "user": user,
         "listed": Jsonb(dict(answer)),
-        "due": due_at(answer, now),
+        "due": due,
         "now": now,
-        "fresh": now - STALE,
+        "fresh": (at or now) + MARGIN - STALE,
         "keys": Jsonb(sorted(keys)),
     }
     row = connection.execute(KEEP, named).fetchone()
-    return row is not None and bool(row[0])
+    if row is None:
+        return None
+    same, answered = bool(row[0]), bool(row[1])
+    return Stored(told=not (same and answered), missed=answered and not same, due=due)
 
 
 def announce(org: UUID, user: UUID, now: datetime) -> None:
@@ -320,17 +381,25 @@ def announce(org: UUID, user: UUID, now: datetime) -> None:
     publish(Audience("user", user), FRAME, {"org_id": str(org), "computed_at": format_time(now)})
 
 
-def write(context: Any, org: UUID, user: UUID, shared: Shared) -> bool:
+def put(context: Any, org: UUID, user: UUID, shared: Shared) -> Stored | None:
     """Compute the row of one pair and store it, each in a transaction of its own, and tell the person's open pages
-    after the commit when they show something else from now on; whether it told them."""
+    after the commit when they show something else from now on. Whether the row before was answered is judged at the
+    hub clock of the write, taken after the computation: the pass began at `shared.now`, and a row may have stopped
+    being answered since. None when a later computation stands there."""
     with context.pool.connection() as connection:
         with limits.watched() as keys, connection.transaction():
             answer = compute(connection, org, user, shared)
         with connection.transaction():
-            changed = keep(connection, org, user, answer, shared.now, keys=keys)
-    if changed:
+            kept = keep(connection, org, user, answer, shared.now, keys=keys, at=context.clock())
+    if kept is not None and kept.told:
         announce(org, user, shared.now)
-    return changed
+    return kept
+
+
+def write(context: Any, org: UUID, user: UUID, shared: Shared) -> bool:
+    """`put`; whether it told the person's open pages."""
+    kept = put(context, org, user, shared)
+    return kept is not None and kept.told
 
 
 def shared_at(context: Any, now: datetime) -> Shared:
@@ -340,13 +409,15 @@ def shared_at(context: Any, now: datetime) -> Shared:
         return Shared(now, platform_state(connection, context.config.platform_root_key), context.config)
 
 
-def behind(now: datetime, rows: list[datetime | None], stored: int, full: bool) -> None:
+def behind(now: datetime, rows: list[datetime | None], stored: int, full: bool, since: datetime) -> None:
     """The log line of a pass that is behind (module docstring): `rows` are the times of the rows its pairs had, None
-    for a pair without one. A row at least `STALE` old was answered to nobody (`unanswered`, with the age of the
-    oldest): a warning, as is a failed pair. A pass that only took as many pairs as it may is said as information: more
-    may be due, and the next pass goes on."""
+    for a pair without one. A row at least `STALE` old and from before `since`, the time from which the jobs lived
+    without a gap, was answered to nobody (`unanswered`, with the age of the oldest): a warning, as is a failed pair.
+    A pass that only took as many pairs as it may is said as information: more may be due, and the next pass goes
+    on."""
     failed = len(rows) - stored
-    late = [now - computed for computed in rows if computed is not None and computed <= now - STALE]
+    old = [computed for computed in rows if computed is not None and computed <= now - STALE]
+    late = [now - computed for computed in old if computed < since]
     if not (full or failed or late):
         return
     LOG.log(
@@ -364,11 +435,15 @@ def behind(now: datetime, rows: list[datetime | None], stored: int, full: bool) 
 Failed = dict[tuple[UUID, UUID], datetime]
 
 
-def _stored(context: Any, org: UUID, user: UUID, shared: Shared, failed: Failed) -> bool | None:
-    """`write` of one pair of a pass: whether the pages were told, None for a pair that failed (logged, and left out
-    of the passes of the next `EVERY`)."""
+NOT_STORED = Stored(told=False, missed=False, due=None)
+"""What a pair of a pass answers whose row a later computation kept (`_stored`)."""
+
+
+def _stored(context: Any, org: UUID, user: UUID, shared: Shared, failed: Failed) -> Stored | None:
+    """`put` of one pair of a pass: what it found (`NOT_STORED` where a later computation stands), None for a pair
+    that failed (logged, and left out of the passes of the next `EVERY`)."""
     try:
-        return write(context, org, user, shared)
+        return put(context, org, user, shared) or NOT_STORED
     except Exception as error:
         failed[org, user] = shared.now
         LOG.warning("models.lists_failed org=%s user=%s error=%s", org, user, type(error).__name__)
@@ -396,6 +471,16 @@ def _own_owner(key: str) -> UUID | None:
 
 def _lasting(failed: Failed, now: datetime) -> Failed:
     return {pair: at for pair, at in failed.items() if at > now - EVERY}
+
+
+def _alive(context: Any, at: datetime) -> datetime:
+    """Store that the sweep lives at `at` (`ALIVE`, module docstring); since when it did without a gap longer than
+    `STALE`. Like a row, the mark is written again all the time, so its commit does not wait for the disk."""
+    with context.pool.connection() as connection, connection.transaction():
+        connection.execute(NO_DISK_WAIT)
+        [(since,)] = connection.execute(ALIVE, {"now": at, "fresh": at - STALE}).fetchall()
+    found: datetime = since
+    return found
 
 
 class Pass:
@@ -428,25 +513,37 @@ class Pass:
         """One pass on the hub clock; the number of rows stored."""
         now, stored = context.clock(), 0
         self.failed = _lasting(self.failed, now)
+        since, marked = _alive(context, now), now
         pairs = self._due(context, now)
         if not pairs:
             self.everyone = False
             return 0
         shared = shared_at(context, now)
+        named: list[datetime] = []
         for org, user, computed, reason in pairs:
-            told = _stored(context, org, user, shared, self.failed)
-            stored += told is not None
-            if told and reason == OLD and computed is not None and computed > now - STALE:
-                # the safety net found what no event named: a defect of the event path (KONZEPT E-105 point 6)
-                age = int((now - computed).total_seconds())
-                LOG.warning("models.lists_event_missed org=%s user=%s age_seconds=%d", org, user, age)
+            kept = _stored(context, org, user, shared, self.failed)
+            if kept is not None:
+                stored += 1
+                named.extend(() if kept.due is None else (kept.due,))
+                if kept.missed and reason == OLD and computed is not None:
+                    # the safety net found what no event named: a defect of the event path (KONZEPT E-105 point 6)
+                    age = int((now - computed).total_seconds())
+                    LOG.warning("models.lists_event_missed org=%s user=%s age_seconds=%d", org, user, age)
             sleep(PAUSE_SECONDS)
+            at = context.clock()
+            if at - marked >= EVERY:  # a pass that takes long still says that the job lives
+                _alive(context, at)
+                marked = at
+        armed = ARMED_AT[0]
+        if named and (armed is None or min(named) < armed):
+            # a row names a time before the one the named job waits for: its pass now waits for that time instead
+            wake(NAMED_NAME)
         full = len(pairs) >= PAIRS
         if full:
             next_pass(NAME, 0.0)  # more may be due: the next pass goes on at once
         else:  # the pass got through everything that was asked for
             self.everyone = False
-        behind(now, [computed for _org, _user, computed, _reason in pairs], stored, full)
+        behind(now, [computed for _org, _user, computed, _reason in pairs], stored, full, since)
         return stored
 
 
@@ -458,8 +555,34 @@ class Named:
     def __init__(self) -> None:
         self.failed: Failed = {}
         self.names = Names()
+        """The batch in flight: what was named, until a pass finds no more of it."""
         self.asked: datetime | None = None
-        """The hub clock of the pass that last took something named."""
+        """The hub clock of the pass that took the batch in flight: a row computed since is not due for it again."""
+        self.waiting = Names()
+        """What was named while a batch is in flight: the next batch, begun when that one is through."""
+        self.waiting_asked: datetime | None = None
+        """The hub clock of the pass that last took something for the waiting batch."""
+
+    def _take(self, now: datetime) -> tuple[Names, Names]:
+        """Take what was named since the last pass: it is the batch in flight when there is none, else it joins the
+        waiting one, which a batch in flight never grows by. What was taken, and the batch it went to."""
+        taken = ASKED.take()
+        if not taken:
+            return taken, self.names
+        taken.users |= {owner for owner in map(_own_owner, taken.keys) if owner is not None}
+        if not self.names:
+            self.names, self.asked = taken, now
+            return taken, self.names
+        self.waiting.add(taken)
+        self.waiting_asked = now
+        return taken, self.waiting
+
+    def _bound(self) -> None:
+        """What waits stays bounded as the names nobody took are: beyond `listnames.MOST_KEPT` every row stands for
+        it, which the sweep computes."""
+        if self.waiting.count() > listnames.MOST_KEPT:
+            self.waiting = Names()
+            listnames.named(everyone=True)
 
     def _due(self, context: Any, now: datetime) -> list[tuple[UUID, UUID, datetime | None]]:
         """The pairs of this pass with the time of the row each has (`NAMED`). A named platform device stands for
@@ -477,21 +600,18 @@ class Named:
         statement: a row whose own login gives way to an organization's subscription of the same account
         (`opening.yields_in`, `hub.subscription_account`) reads no limit under the own key and so keeps none, while a
         measurement that names another account for that login is reported under it."""
-        taken = ASKED.take()
-        if taken:
-            taken.users |= {owner for owner in map(_own_owner, taken.keys) if owner is not None}
-            self.names.add(taken)
-            self.asked = now
+        taken, batch = self._take(now)
         records = [UUID(key) for key in taken.keys if _is_record(key)]
         if taken.devices or records:
             with context.pool.connection() as connection, connection.transaction():
                 devices = list(taken.devices)
                 row = connection.execute(PLATFORM_DEVICE, (devices,)).fetchone() if devices else None
                 found = store.keys_of(connection, records) if records else set()
-            self.names.keys |= found
-            self.names.users |= {owner for owner in map(_own_owner, found) if owner is not None}
+            batch.keys |= found
+            batch.users |= {owner for owner in map(_own_owner, found) if owner is not None}
             if row is not None and row[0]:
                 listnames.named(everyone=True)
+        self._bound()
         named = {
             "now": now,
             "asked": self.asked,
@@ -510,18 +630,26 @@ class Named:
         """Ask the loop for the next pass at the earliest time a stored row names: the state that follows is computed
         at that moment, by one wait of the loop and no polling. `again`: this pass computed rows, and a kept change of
         a person committed while its row was computed is found only `MARGIN` after the row's time, so one pass
-        follows then; it asks for no further one when it finds nothing."""
+        follows then; it asks for no further one when it finds nothing.
+
+        The loop waits from the end of the pass, so each wait is what is left of its time at the hub clock of this
+        call, not at `now`, the beginning of the pass: a time that passed meanwhile is a pass at once. What the loop
+        waits for at the latest is kept for the sweep (`ARMED_AT`)."""
         with context.pool.connection() as connection, connection.transaction():
             row = connection.execute(NEXT_DUE, (now,)).fetchone()
-        waits = [FOLLOW_SECONDS] if again else []
+        at = context.clock()
+        waits = [FOLLOW_SECONDS - (at - now).total_seconds()] if again else []
         if row is not None and row[0] is not None:
-            waits.append((row[0] - now).total_seconds())
+            waits.append((row[0] - at).total_seconds())
+        wait = max(0.0, min([INTERVAL_SECONDS, *waits]))
+        ARMED_AT[0] = at + timedelta(seconds=wait)
         if waits:
-            next_pass(NAMED_NAME, min(waits))
+            next_pass(NAMED_NAME, wait)
 
     def __call__(self, context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
         """One pass on the hub clock; the number of rows stored."""
         now, stored = context.clock(), 0
+        ARMED_AT[0] = None  # until this pass has asked for its next one, a time the sweep stores wakes the job
         self.failed = _lasting(self.failed, now)
         pairs = self._due(context, now)
         if pairs:
@@ -530,9 +658,14 @@ class Named:
                 stored += _stored(context, org, user, shared, self.failed) is not None
                 sleep(PAUSE_SECONDS)
         if len(pairs) >= PAIRS:
-            next_pass(NAMED_NAME, 0.0)  # what was named is kept: the next pass goes on at once
+            next_pass(NAMED_NAME, 0.0)  # the batch in flight is kept: the next pass goes on at once
             return stored
-        self.names = Names()  # the pass got through everything that was named
+        # the pass got through the batch in flight: what waited is the next one, with the time it was taken at
+        self.names, self.asked = self.waiting, self.waiting_asked or self.asked
+        self.waiting, self.waiting_asked = Names(), None
+        if self.names:
+            next_pass(NAMED_NAME, 0.0)
+            return stored
         self._timer(context, now, again=bool(pairs))
         return stored
 
@@ -540,6 +673,7 @@ class Named:
 def served(connection: Connection, org: UUID, user: UUID, now: datetime) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/models`: the stored row as it is with the time of its computation; without
     one that may be answered the caller's stored default, no model and no time (module docstring)."""
+    # the row and the mark of the jobs are each read by their primary key
     row = connection.execute(SERVED, {"org": org, "user": user, "fresh": now - STALE}).fetchone()
     if row is None:
         return {"default": choice.default_of(connection, user), "models": [], "withheld": [], "computed_at": None}

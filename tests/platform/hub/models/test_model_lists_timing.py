@@ -48,6 +48,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.http import timing
 from agent_hub.models import listnames, lists
 from tests.platform.hub import statement_budget
@@ -358,6 +359,56 @@ def _followed(keys: Keys, now: datetime) -> tuple[list[float], int]:
     assert stored == pairs + 3 * SHOWN
     assert job.names == listnames.Names()  # the job got through everything that was named
     return followed, stored
+
+
+@pytest.mark.timeout(1800)
+def test_every_list_stays_answered_while_the_sweep_works_through_the_volume_with_its_pauses(
+    keys: Keys, volume: None
+) -> None:
+    """The sweep over the volume for twice the time a row is answered by its age alone, on a clock that counts what
+    the job really spends: the pause after each pair and the measured work of each pass. It gets through a part of
+    the pairs only, so most rows grow older than that time - and every one of them is still answered, because the
+    jobs lived all the while (ADR-5092, decision 14). No time is judged here: the test asserts what is answered.
+    Red before: a row was answered by its age alone, and most lists of the volume were empty without any event."""
+    hub = keys.hub
+    job = lists.Pass()
+    began = hub.clock()
+    window = 2 * lists.STALE
+    stored = paused = 0.0
+
+    def pause(seconds: float) -> None:
+        nonlocal paused
+        paused += seconds
+        hub.clock.advance(seconds)
+
+    while hub.clock() - began < window:
+        started = time.perf_counter()
+        found = job(hub, sleep=pause)
+        hub.clock.advance(time.perf_counter() - started)
+        assert found == lists.PAIRS  # every row is asked for after a start, and a pass takes as many as it may
+        stored += found
+    now = hub.clock()
+    # the pauses alone bound what one worker gets through: far fewer pairs than there are
+    assert paused == pytest.approx(stored * lists.PAUSE_SECONDS)
+    assert stored <= window.total_seconds() / lists.PAUSE_SECONDS < PEOPLE_ROWS / 2
+    ages = (
+        "SELECT count(*), count(*) FILTER (WHERE l.computed_at <= %(fresh)s),"
+        " count(*) FILTER (WHERE " + lists.ANSWERED.format(row="l") + ") FROM hub.org_model_list l"
+    )
+    oldest = "SELECT org_id, user_id, computed_at FROM hub.org_model_list ORDER BY computed_at LIMIT 1"
+    with hub.pool.connection() as connection, connection.transaction():
+        [(rows, old, answered)] = connection.execute(ages, {"fresh": now - lists.STALE}).fetchall()
+        [(org, user, computed)] = connection.execute(oldest).fetchall()
+        served = lists.served(connection, org, user, now)
+    print(
+        f"\n{SWEEP_WORK}: {int(stored)} of {rows} rows computed in {(now - began).total_seconds():.0f} s on the job's"
+        f" clock, {paused:.0f} s of them pauses; {old} rows are older than {lists.STALE}, {answered} are answered"
+    )
+    assert rows >= PEOPLE_ROWS
+    assert old > rows / 2  # most rows are older than a row is answered by its age
+    assert answered == rows  # and every list is there
+    assert computed < began
+    assert (served["computed_at"], bool(served["models"])) == (format_time(computed), True)
 
 
 @pytest.mark.timing
