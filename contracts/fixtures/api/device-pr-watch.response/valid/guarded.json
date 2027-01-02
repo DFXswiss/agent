@@ -18,5 +18,6 @@
     }
   ],
   "notices": [],
-  "core_repos": ["octo/repo"]
+  "core_repos": ["octo/repo"],
+  "pull_heads": true
 }

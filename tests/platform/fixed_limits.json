@@ -1460,6 +1460,9 @@
   "src/agent_hub/notices/model_wake.py": {
    "DUE_PAGE_LIMIT": "page"
   },
+  "src/agent_hub/notices/pull.py": {
+   "COVERED_MAX": "answer"
+  },
   "src/agent_hub/notices/repair.py": {
    "ESCAPED_MAX": "size",
    "LIST_MAX": "answer",

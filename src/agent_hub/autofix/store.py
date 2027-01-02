@@ -468,14 +468,16 @@ def _may_order(decision: Decision, found: list[Order], pull: port.Pull, task_id:
 _TOLD_OTHERWISE = (
     "SELECT EXISTS (SELECT 1 FROM hub.core_pull p JOIN hub.pr_link_watch w ON w.repo_id = p.repo_id"
     " AND w.number = p.number JOIN hub.session s ON s.id = w.told_session_id WHERE p.id = %(pull)s"
-    " AND w.repo_id IS NOT NULL AND w.state = 'conflict' AND w.told_key = w.conflict_key AND s.task_id = %(task)s)"
+    " AND w.repo_id IS NOT NULL AND w.state = 'conflict' AND w.told_key = w.conflict_key AND s.task_id = %(task)s"
+    " AND COALESCE(w.told_head, p.head_sha) = p.head_sha)"
     " OR EXISTS (SELECT 1 FROM hub.core_pull p JOIN hub.core_pull_order o ON o.repo_id = p.repo_id"
     " AND o.number = p.number AND o.head_sha = %(head)s WHERE p.id = %(pull)s AND o.task_id = %(task)s"
     " AND o.kind IN ('notice', 'start') AND o.next_step = 'conflict' AND o.ordered_at > %(since)s"
     " AND (o.retired_at IS NULL OR o.delivered_at IS NOT NULL))"
 )
 """A session of the task was told of the pull request's conflict by the conflict watch of its device, whose report the
-watch row keeps (`agent_hub.contexts.watch`, "Once per conflict"), or the guard of open pull requests named the conflict
+watch row keeps with the head it was told of (`agent_hub.contexts.watch`, "Once per conflict"; a prompt of an earlier
+head tells nothing of this one, `watch.TOLD_HEAD`), or the guard of open pull requests named the conflict
 as the next step of this head since `since` (`agent_hub.openpulls.store`; a notice retired before a device took it told
 nobody). By the primary key of `hub.core_pull` and the indexes `pr_link_watch_pull` and `core_pull_order_head`."""
 

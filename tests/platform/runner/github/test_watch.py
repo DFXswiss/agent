@@ -405,7 +405,8 @@ def test_a_base_that_moves_in_every_round_never_holds_a_conflict_back(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Every round reads the conflict of the same head on another base tip: it is `checking` in the first two and told
-    in the third (`watch.MOVING_READS`). A new head starts again."""
+    in the third (`watch.MOVING_READS`). A new head starts again, and a round that finds GitHub still computing counts
+    as no report and forgets none."""
     github = start_github(world=world())
     hub = Hub()
     with_hub(monkeypatch, hub)
@@ -416,13 +417,16 @@ def test_a_base_that_moves_in_every_round_never_holds_a_conflict_back(
         sid, deliverer = await checked_out(r)
         await assign(r, hub, sid)
         seen = []
-        for count in range(5):
+        mergeable = watch._mergeable
+        for count in range(6):
             if count == 1:
                 advance(github, "feature", {"docs/mine.md": "x\n"})
             advance(github, "main", {f"docs/{count}.md": "x\n"})
+            # GitHub has not computed the round after the new head's first report
+            monkeypatch.setattr(watch, "_mergeable", (lambda _pull: watch.CHECKING) if count == 2 else mergeable)
             await watch.run_once(deliverer)
             seen.append((hub.reports[-1]["state"], len(files.prompts)))
-        assert seen == [("checking", 0)] * 3 + [("conflict", 1)] * 2
+        assert seen == [("checking", 0)] * 4 + [("conflict", 1)] * 2
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 

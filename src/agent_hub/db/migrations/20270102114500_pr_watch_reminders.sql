@@ -21,6 +21,10 @@
 -- time for the reminders of all its conflicts, and the next one waits an interval after the newest of these. They stay
 -- when the conflict ends or moves to a new head, since the prompt reached the session all the same.
 --
+-- `told_head`: the head of the core pull request a session was told of with `told_key`, which is sealed for the hub. A
+-- prompt of an earlier head, also one reported after the push, then counts for no later one. Null outside the core
+-- repositories and for what was told before this migration, which counts as told of the present head.
+--
 -- None of the columns is watched by the row history of the table (20261210092540_row_history). The defaults are
 -- constants, so no row is rewritten, and the previous hub code runs on this schema unchanged.
 
@@ -31,4 +35,5 @@ ALTER TABLE hub.pr_link_watch
   ADD COLUMN remind_limit_task uuid NULL,
   ADD COLUMN clean_at timestamptz NULL,
   ADD COLUMN reminded_at timestamptz NULL,
-  ADD COLUMN reminded_task uuid NULL;
+  ADD COLUMN reminded_task uuid NULL,
+  ADD COLUMN told_head text NULL;

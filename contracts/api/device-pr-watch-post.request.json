@@ -104,7 +104,7 @@
             ]
           },
           "reminded": {
-            "description": "ADR-608 section 7: only with conflict, and only for an item whose assignment carried remind: the session took the prompt that names this conflict again, so its time starts anew; the value is the time that remind named, and the hub counts the reminder only while that is still the time of the conflict's last prompt, so a report sent twice counts once; absent: no reminder was taken",
+            "description": "ADR-608 section 7: only with conflict, and only for an item whose assignment carried remind: the session took the prompt that names this conflict again, so its time starts anew; the value is the time that remind named, and the hub counts the reminder only while that is still the time of the conflict's last prompt, so a report sent twice counts once; of an item whose conflict or time is no longer the kept one (also after a clean read) the hub stores nothing at all; absent: no reminder was taken",
             "$ref": "../common.json#/$defs/time"
           },
           "pull": {
@@ -124,6 +124,11 @@
                 "description": "the text_mark of the assignment's pull under which the device judged the title and text this round (with text, or without it in a repository that states no rule); absent when it judged none so",
                 "type": "string",
                 "pattern": "^[0-9a-f]{64}$"
+              },
+              "head_sha": {
+                "description": "ADR-608 section 7: the head of the assignment's pull the device read the state on, which conflict_key stands for; only while the assignment says pull_heads (an older hub refuses it). What a session was told counts only for this head, so a report that comes after the next push neither holds back a prompt of the new head nor counts as one; absent: the head the hub knows when the report comes",
+                "type": "string",
+                "pattern": "^[0-9a-f]{40}$"
               }
             },
             "required": [

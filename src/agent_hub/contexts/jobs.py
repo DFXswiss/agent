@@ -7,8 +7,8 @@ current conflict no session of the task was told of, or that no report read, for
 its reason, once per reason (`watch.untold_scan`, then each link in a transaction of its own, `watch.untold_link`):
 also when no device reports any more, which no report could show; and it derives the attention record of those tasks
 again (`blocked/conflict_untold`, which notifies the owner). The same pass records the conflicts outside the core
-repositories whose reminders are used up or not taken (`watch.reminders_used_up`), whose task becomes
-`blocked/pulls_unfinished`. The report that reads such a conflict does both in its own transaction
+repositories whose reminders are used up or not taken (`watch.limits_due`), whose task becomes
+`blocked/pulls_unfinished`, each task's in one transaction with its attention record (`_limit`). The report that reads such a conflict does both in its own transaction
 (`watch._standstills`), so the pass is the safety net for a device that reports nothing.
 
 `contexts.pr_watch_outcomes` (ADR-608, "Outcomes the watch settles"), every `UNTOLD_INTERVAL_SECONDS`, books the outcome
@@ -39,13 +39,14 @@ without a state."""
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from functools import partial
 from typing import Any
 from uuid import UUID
 
 from agent_hub.attention import store as attention
+from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.contexts import linkstates, watch
 from agent_hub.contexts.store import expire as expire_uploads
 from agent_hub.db.pool import transaction
@@ -75,6 +76,20 @@ def _refresh(context: Any, task_id: Any, now: Any) -> None:
     effects = Effects()
     with transaction(context.pool) as connection:
         attention.refresh(connection, task_id, now, effects)
+    effects.flush()
+
+
+def _limit(context: Any, links: Sequence[tuple[UUID, int, str]], now: Any) -> None:
+    """Record that the reminders of a task's conflicts ended (`watch.reminders_used_up`) together with the task's
+    attention record, and send its frames after the commit: a hub that stops in between, or a record that cannot be
+    derived, leaves neither, and the next pass finds the conflicts again. The audit lock comes before the rows, as in a
+    report (`watch._lock`)."""
+    effects = Effects()
+    with transaction(context.pool) as connection:
+        wait_audit_lock(connection)
+        tasks = watch.reminders_used_up(connection, now=now, links=links)
+        if tasks:
+            attention.refresh_all(connection, tasks, now, effects)
     effects.flush()
 
 
@@ -111,7 +126,9 @@ def pr_watch_untold(context: Any) -> int:
             tasks.append(task_id)
         _isolated("frames", frames.flush)  # the `pr_watch` frame of the link audited (ADR-608)
     with transaction(context.pool) as connection:
-        tasks += watch.reminders_used_up(connection, now=now)
+        limits = watch.limits_due(connection, now=now)
+    for task_id, links in limits.items():
+        _isolated(f"limit {task_id}", partial(_limit, context, links, now))
     for task_id in dict.fromkeys(tasks):
         _isolated(f"task {task_id}", partial(_refresh, context, task_id, now))
     if audited:

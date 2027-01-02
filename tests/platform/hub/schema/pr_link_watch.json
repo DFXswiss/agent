@@ -24,7 +24,8 @@
     ["remind_limit_task", "uuid"],
     ["clean_at", "timestamp with time zone"],
     ["reminded_at", "timestamp with time zone"],
-    ["reminded_task", "uuid"]
+    ["reminded_task", "uuid"],
+    ["told_head", "text"]
   ],
   "primary_key": ["wg_id", "epoch", "tag"],
   "indexes": [
@@ -49,7 +50,7 @@
       "hub migration 20261214113029_pr_watch_text (owner decision 2026-12-14)",
       "hub migration 20261221213001_pr_watch_pull (ADR-1316 P3): the link's core pull request, for the reader's state",
       "the same migration: the reader's state the last judgement of the text was asked under",
-      "hub migration 20270102114500_pr_watch_reminders (ADR-608 section 7): the count, the end and the newest of the reminders, the last clean read"
+      "hub migration 20270102114500_pr_watch_reminders (ADR-608 section 7): the count, the end and the newest of the reminders, the last clean read and the head a session was told of"
     ],
     "primary_key": [
       "ADR-608"

@@ -67,15 +67,16 @@ _COVERED = (
 none. By the primary key."""
 LINE = "a pull request of this task is open and no session works on it."
 RULE = "This is a notice of the platform, not an instruction of a person."
+_ONE_PROMPT = (
+    f"CASE WHEN o.kind = 'notice' AND o.next_step = '{CONFLICT}' AND o.review2_model IS NULL"
+    " THEN o.session_id ELSE o.id END"
+)
+"""What the orders of one prompt have in common: the session of those that name a conflict alone (`_merged`), the order
+itself for every other one."""
 _OPEN = (
-    "SELECT o.id, o.kind, o.session_id, o.number, o.head_sha, r.full_name, o.review2_model, r.coordinated, o.next_step,"
-    " (SELECT f.facts -> " + ignores.KEPT + " FROM hub.core_pull_facts f WHERE f.repo_id = o.repo_id"
-    " AND f.number = o.number AND f.head_sha = o.head_sha),"
-    " (SELECT ARRAY[h.merge_hold ->> 'kind', h.merge_hold #>> '{found,code}'] FROM hub.core_pull_shown h"
-    " WHERE h.pull_id = p.id AND h.changed_at = coalesce(p.changed_at, p.read_at)),"
-    " EXISTS (SELECT 1 FROM hub.task_mode w"
-    " WHERE w.task_id = o.task_id AND w.mode = 'coordinator' AND w.state = 'off'),"
-    " o.ordered_at, o.repo_id, o.task_id, p.id, p.org_id, p.base FROM hub.session s"
+    "WITH listed AS MATERIALIZED (SELECT o.id, o.ordered_at, "
+    + _ONE_PROMPT
+    + " AS prompt FROM hub.session s"
     " JOIN hub.core_pull_order o ON o.session_id = s.id AND o.delivered_at IS NULL AND o.retired_at IS NULL"
     " AND o.kind IN ('notice', 'start')"
     " JOIN hub.task t ON t.id = o.task_id AND t.state <> 'closed' JOIN hub.core_repo r ON r.id = o.repo_id"
@@ -90,7 +91,21 @@ _OPEN = (
     + ") AND NOT "
     + driven_by_other(task="o.task_id", repo="r.full_name", repo_id="o.repo_id", number="o.number")
     + " AND s.id =(SELECT n.id FROM hub.session n WHERE n.task_id = s.task_id AND n.depth = 0"
-    " ORDER BY n.created_at DESC, n.id DESC LIMIT 1) ORDER BY o.ordered_at, o.id LIMIT %s"
+    " ORDER BY n.created_at DESC, n.id DESC LIMIT 1)),"
+    " begun AS (SELECT id, first_value(ordered_at) OVER oldest AS first_at, first_value(id) OVER oldest AS first_id"
+    " FROM listed WINDOW oldest AS (PARTITION BY prompt ORDER BY ordered_at, id)),"
+    " placed AS (SELECT id, dense_rank() OVER (ORDER BY first_at, first_id) AS place FROM begun)"
+    " SELECT o.id, o.kind, o.session_id, o.number, o.head_sha, r.full_name, o.review2_model, r.coordinated, o.next_step,"
+    " (SELECT f.facts -> " + ignores.KEPT + " FROM hub.core_pull_facts f WHERE f.repo_id = o.repo_id"
+    " AND f.number = o.number AND f.head_sha = o.head_sha),"
+    " (SELECT ARRAY[h.merge_hold ->> 'kind', h.merge_hold #>> '{found,code}'] FROM hub.core_pull_shown h"
+    " WHERE h.pull_id = p.id AND h.changed_at = coalesce(p.changed_at, p.read_at)),"
+    " EXISTS (SELECT 1 FROM hub.task_mode w"
+    " WHERE w.task_id = o.task_id AND w.mode = 'coordinator' AND w.state = 'off'),"
+    " o.ordered_at, o.repo_id, o.task_id, p.id, p.org_id, p.base FROM placed k"
+    " JOIN hub.core_pull_order o ON o.id = k.id JOIN hub.core_repo r ON r.id = o.repo_id"
+    " JOIN hub.core_pull p ON p.repo_id = o.repo_id AND p.number = o.number"
+    " WHERE k.place <= %s ORDER BY k.place, o.ordered_at, o.id"
 )
 """The undelivered orders of the device's main sessions whose turn has ended and that are their open task's newest
 (module docstring), while the order still holds: its pull request is open at the ordered head, waits for no person
@@ -99,7 +114,9 @@ _OPEN = (
 head without a change; read only for a task in the mode), and the hub drives the pull request for no other task
 (`driven_by_other`) - an order that no longer holds is never handed (ADR-1517 section 3).
 Read from the device's sessions, so the orders of sessions that ended long ago, which stay undelivered (E-66), are
-never read (the index `core_pull_order_open` by session)."""
+never read (the index `core_pull_order_open` by session). The limit counts prompts, not orders (`_ONE_PROMPT`): the
+orders are put together first, so the conflicts of a task are never split between two answers; what a notice is made of
+is read only for the orders within it, by their keys."""
 _HANDED = (
     "SELECT o.delivered_at IS NOT NULL FROM hub.core_pull_order o JOIN hub.task t ON t.id = o.task_id"
     f" JOIN hub.session s ON s.id = {ordered_session('o')} WHERE o.id = %s AND {ordered_session('o')} = %s"
@@ -337,7 +354,13 @@ def listed(connection: Any, device: UUID, limit: int, switches: Switches, now: d
             row[:_WIDTH] for row in rows
         )
     ]
-    return _merged(found, rows, recorded=deciding)
+    # a session's conflict that keeps a prompt of its own shares the place of the others: whole notices are cut here
+    return _merged(found, rows, recorded=deciding)[:limit]
+
+
+COVERED_MAX = 100
+"""The orders one notice covers at most, the bound of `covers` in the contract (device-notices.response.json); a
+session with more conflicts gets the rest with the next prompt."""
 
 
 def _merged(found: list[dict[str, Any]], rows: Sequence[Sequence[Any]], *, recorded: bool) -> list[dict[str, Any]]:
@@ -353,7 +376,7 @@ def _merged(found: list[dict[str, Any]], rows: Sequence[Sequence[Any]], *, recor
     for places in groups.values():
         if len(places) < 2:
             continue
-        several = [rows[place] for place in places]
+        several = [rows[place] for place in places[:COVERED_MAX]]
         found[places[0]] |= {
             "text": conflicts(
                 [(str(row[5]), int(row[3]), str(row[4])) for row in several],

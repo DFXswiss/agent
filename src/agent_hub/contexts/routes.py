@@ -177,6 +177,8 @@ class WatchPull(BaseModel):
     repo: Annotated[str, StringConstraints(pattern=f"^{core_repos.REPO_RE.pattern}$")]
     number: int = Field(ge=1, le=MAX_EPOCH)
     text_mark: Annotated[str, StringConstraints(pattern="^[0-9a-f]{64}$")] | None = None
+    head_sha: Annotated[str, StringConstraints(pattern="^[0-9a-f]{40}$")] | None = None
+    """The head the device read the state on, named once the assignment says `pull_heads`."""
 
 
 class WatchItem(BaseModel):
@@ -573,6 +575,7 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
             None if item.pull is None else (item.pull.repo, item.pull.number),
             None if item.pull is None else item.pull.text_mark,
             _reminded(index, item.reminded),
+            head=None if item.pull is None else item.pull.head_sha,
         )
         for index, item in enumerate(body.items)
     ]

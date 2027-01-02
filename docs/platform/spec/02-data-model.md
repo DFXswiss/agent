@@ -5172,7 +5172,9 @@ the agent did not take the row's prompt yet, a new head only moves `head_sha`; a
 request to `stale`, and a conflict on a tip that has such a row, or one of another outcome an older runner's keeper wrote,
 replaces it (new head, `created_at`, `merge_sha`, `conflicts`, `notified_at` and `order_prompt_id` cleared); the column
 `order_prompt_id` (migration `20270102091500_conflict_order_prompt`) names the prompt of the hub's order that told the
-conflict (ADR-1088), null when the watch's own notice does; the watch clears `notified_at` of a conflict row whose notice the
+conflict (ADR-1088), null when the watch's own notice does; `reminder_prompt_id`, `reminder_at` and `reminder_handed_at`
+(the same migration) name the reminder that named the conflict, the hub's time it was ordered with and its hand-over, until the
+hub acknowledged the report of it (ADR-608 §7); the watch clears `notified_at` of a conflict row whose notice the
 session's agent will not take any more (the session ended, or the notice was withdrawn), and the columns of the
 keeper's outcomes stay for the rows an older runner wrote; and the cause
 `branch` of `platform_prompt` (also the hub's answer of the moved-target check, a notice of the kind `moved_target`,

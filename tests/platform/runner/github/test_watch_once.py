@@ -19,6 +19,7 @@ import pytest
 
 from agent_runner.crypto import prnotice
 from agent_runner.github import autofix, watch
+from agent_runner.sync.http import HubTransportError
 
 from .conftest import REPO
 from .run10_kit import R10, run10
@@ -69,6 +70,15 @@ def reminders(files: FirstGuest) -> list[str]:
 
 def head_of(github: Any, branch: str = "feature") -> str:
     return str(repo(github).refs[f"refs/heads/{branch}"])
+
+
+async def named(r: R10) -> list[int]:
+    """The pull requests whose conflict row keeps a reminder the hub did not acknowledge."""
+    async with r.ok.env.pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT number FROM runner.branch_keeper WHERE reminder_prompt_id IS NOT NULL ORDER BY number"
+        )
+        return [row[0] for row in await cur.fetchall()]
 
 
 @pytest.mark.parametrize("session_state", ["idle", "suspended"])
@@ -279,13 +289,106 @@ def test_a_session_that_begins_to_work_before_the_hand_over_gets_no_reminder(
             patch.setattr(watch, "_ready", then_works)
             await watch.run_once(deliverer)
         assert reminders(files) == []
-        assert watch.memory(deliverer.env.context).reminders == {}
+        assert await named(r) == []
         await taken(r)
         await watch.run_once(deliverer)
         assert (reminders(files), hub.reports[-1].get("reminded")) == ([], None)
         await state(r, sid, "idle")
         await watch.run_once(deliverer)
         assert reminders(files) == [FRAME.format(pulls=f"{REPO}#1")]
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+class LostReports(RemindHub):
+    """A hub whose route takes no report while `lost`."""
+
+    lost = False
+
+    async def request(self, method: str, path: str, body: Any = None) -> Any:
+        if method == "POST" and self.lost:
+            raise HubTransportError("unreachable")
+        return await super().request(method, path, body)
+
+
+def test_what_a_reminder_named_is_kept_until_the_hub_acknowledged_it(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The session took the reminder of one conflict and the report of it got lost; the daemon starts anew and the hub,
+    which knows nothing of the reminder, names a second conflict beside the first. The first is reported with the time
+    of its reminder and nothing wakes the session again; once the hub answered, the second has a reminder of its own. A
+    reminder of a head that was pushed away is reported of none.
+
+    Red on the old state: only the daemon's memory knew what the reminder named, and forgot it before the report."""
+    found = world()
+    found["repositories"][0]["pulls"].append(
+        {"title": "Topic", "head": "topic", "base": "main", "draft": False, "user": "octo-user"}
+    )
+    github = start_github(world=found)
+    hub = LostReports()
+    with_hub(monkeypatch, hub)
+    files = guest_of(tmp_path)
+    conflicting(github)
+    advance(github, "topic", {APP: "x = 4\n"})
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        await also_assign(r, hub, sid, 2)
+        for _ in range(2):
+            await watch.run_once(deliverer)
+        await taken(r)
+        hub.items[0]["remind"] = "2027-01-02T08:00:00.000Z"
+        await watch.run_once(deliverer)
+        assert reminders(files) == [FRAME.format(pulls=f"{REPO}#1")]
+        await taken(r)
+        hub.items[1]["remind"] = "2027-01-02T08:10:00.000Z"
+        hub.lost = True
+        for _ in range(2):
+            await watch.run_once(deliverer)
+            restarted(r)
+        assert (len(reminders(files)), await named(r)) == (1, [1])
+        hub.lost = False
+        await watch.run_once(deliverer)
+        assert [entry.get("reminded") for entry in hub.reports[-2:]] == ["2027-01-02T08:00:00.000Z", None]
+        assert (len(reminders(files)), await named(r)) == (1, [])
+        del hub.items[0]["remind"]
+        await watch.run_once(deliverer)
+        assert reminders(files)[1:] == [FRAME.format(pulls=f"{REPO}#2")]
+        await taken(r)
+        advance(github, "topic", {"docs/mine.md": "x\n"})
+        await watch.run_once(deliverer)
+        assert (reminded(hub), await named(r)) == ([False, False], [])
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_report_names_the_head_it_was_made_for(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The report of a core pull request names the head of the state the round told (`pull.head_sha`), and only to a hub
+    that says it takes one (`pull_heads`): an older hub refuses the field."""
+    github = start_github(world=world())
+    hub = CoreHub()
+    with_hub(monkeypatch, hub)
+    files = guest_of(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        pull = hub_pull(github, state="conflict", base_sha=head_of(github, "main"), text_due=False)
+        hub.items[0].update(core=True, pull=pull)
+        await watch.run_once(deliverer)
+        assert hub.reports[-1]["pull"] == {"repo": REPO.lower(), "number": 1}
+        asked = hub.request
+
+        async def newer(method: str, path: str, body: Any = None) -> Any:
+            answer = await asked(method, path, body)
+            return {**answer, "pull_heads": True} if method == "GET" else answer
+
+        monkeypatch.setattr(hub, "request", newer)
+        await watch.run_once(deliverer)
+        assert hub.reports[-1]["pull"] == {"repo": REPO.lower(), "number": 1, "head_sha": pull["head_sha"]}
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
@@ -324,11 +427,13 @@ def test_a_new_head_of_a_conflict_another_session_was_told_of_is_told_at_once(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
+@pytest.mark.parametrize("row_stands", [False, True])
 def test_a_clean_read_of_an_older_assignment_keeps_the_order_handed_since(
-    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, row_stands: bool
 ) -> None:
     """The hub's order is handed between the assignment of a round and its clean read: the read is older than the
-    order, so the row stays told by it and the conflict the next round reads gets no second prompt."""
+    order, so the row stays told by it and the conflict the next round reads gets no second prompt - also when the
+    order took the untold row of an earlier round, which is older than the read."""
     github = start_github(world=world())
     hub, orders = CoreHub(), OrderHub()
     with_hub(monkeypatch, hub)
@@ -339,6 +444,12 @@ def test_a_clean_read_of_an_older_assignment_keeps_the_order_handed_since(
         sid, deliverer = await checked_out(r)
         await assign(r, hub, sid)
         base = head_of(github, "main")
+        if row_stands:
+            pull = hub_pull(github, state="conflict", base_sha=base, text_due=False)
+            hub.items[0].update(core=True, pull=pull, guarded=True)
+            await watch.run_once(deliverer)
+            assert [row[:3] for row in await rows(r)] == [("conflict", [], False)]
+            del hub.items[0]["guarded"]
         hub.items[0].update(core=True, pull=hub_pull(github, text_due=False))
         found = order(sid)
         found["chat"] = {**found["chat"], "head_sha": head_of(github), "base_sha": base}

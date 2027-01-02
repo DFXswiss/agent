@@ -232,6 +232,9 @@ UNWATCHED_ON_PURPOSE = {
     # when the used-up reminders of a conflict were recorded (migration 20270102114600_pr_link_watch_reminded): every
     # statement that clears it also changes `told_at` or `told_key`, which the trigger watches, so the kept row holds it
     ("pr_link_watch", "remind_limit_at"),
+    # the head a session was told of (migration 20270102114500_pr_watch_reminders): cleared only with `told_key`, which
+    # the trigger watches, so the kept row holds it
+    ("pr_link_watch", "told_head"),
 }
 """The columns the hub sets to NULL although the history trigger of their table does not watch them, each a decision of
 the data model with its reason; every other column stays in the guard."""

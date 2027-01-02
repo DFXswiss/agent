@@ -276,6 +276,10 @@
       "maxItems": 1000,
       "uniqueItems": true
     },
+    "pull_heads": {
+      "description": "ADR-608 section 7: a report may name the head of a pull request it names (pull.head_sha); present, and then true, exactly while core_repos lists a repository; absent from an older hub, which refuses the field",
+      "const": true
+    },
     "remind_text": {
       "description": "ADR-608 section 7: the hub's text of the reminder, present exactly while an item carries remind. It has the place {pulls} once; the device puts the names (owner/name#number, separated by a comma and a space) of the session's pull requests there, which the hub cannot read for a link outside the core repositories, and changes nothing else. A device hands no reminder without it",
       "type": "string",

@@ -60,8 +60,9 @@ Otherwise the hub orders (`hub.core_pull_order`), per pull request, head and ses
 
 **Again** (the owner's order of 2026-12-19: every open pull request has a session that really works on it). The guard
 does not stop after one try: a notice goes to the same session again once its newest notice or start of this head was
-handed and is at least `REPEAT_AFTER` old, and a task whose sessions keep ending gets a new start whenever the newest
-start of this head is at least `REPEAT_AFTER` old. Rules 1 to 6 still hold first, and "The next step" and "The limit".
+handed at least `REPEAT_AFTER` ago, and a task whose sessions keep ending gets a new start whenever the newest start of
+this head is at least `REPEAT_AFTER` old. The time counts from the hand-over, whenever the order was made: a device that
+fetches a notice late brings the next one no sooner. Rules 1 to 6 still hold first, and "The next step" and "The limit".
 
 **Own pull requests** (ADR-1517 section 10; `Pull.own`). "Waiting", "Stopped", "The next step", "The limit" and "A
 silent device" hold only for a pull request the platform's App opened (`agent_hub.dfx_app.display.app`), or the
@@ -725,13 +726,14 @@ def prompt_lock(connection: Connection, task_id: UUID) -> bool:
 
 
 _NEWEST_ORDER = (
-    "SELECT ordered_at, delivered_at IS NOT NULL FROM hub.core_pull_order WHERE repo_id = %s AND number = %s"
+    "SELECT GREATEST(ordered_at, delivered_at), delivered_at IS NOT NULL FROM hub.core_pull_order"
+    " WHERE repo_id = %s AND number = %s"
     " AND head_sha = %s AND kind = ANY(%s) AND (%s::uuid IS NULL"
     " OR (session_id = %s::uuid AND (retired_at IS NULL OR delivered_at IS NOT NULL)))"
     " AND (%s::uuid IS NULL OR task_id = %s::uuid) ORDER BY ordered_at DESC, id DESC LIMIT 1"
 )
 """The newest order of the given kinds for the pull request's head (and of a given task), by the index
-`core_pull_order_head`; of a given session the newest one that was not retired before its device took it (module
+`core_pull_order_head`, with the time its session took it, or of the order while none did ("Again"); of a given session the newest one that was not retired before its device took it (module
 docstring, "Retired")."""
 
 
@@ -743,8 +745,8 @@ def _newest_order(
     *,
     task: UUID | None = None,
 ) -> tuple[datetime, bool] | None:
-    """`(ordered_at, delivered)` of the newest order of `kinds` for the pull request's head (and `session` or `task`,
-    when given), None without one."""
+    """`(at, delivered)` of the newest order of `kinds` for the pull request's head (and `session` or `task`, when
+    given), `at` when its session took it, or when it was ordered while none did; None without one."""
     place = (pull.repo_id, pull.number, pull.head_sha, list(kinds), session, session, task, task)
     found = connection.execute(_NEWEST_ORDER, place).fetchone()
     return None if found is None else (cast(datetime, found[0]), bool(found[1]))
@@ -778,7 +780,8 @@ def _ordered(connection: Connection, pull: Pull, kind: str, session: UUID | None
 
 def _due(found: tuple[datetime, bool] | None, now: datetime, *, delivered: bool = False) -> bool:
     """Whether a new order may follow the newest one `found` (module docstring, "Again"): none yet, or it is at least
-    `REPEAT_AFTER` old (and, with `delivered`, its notice was handed: an undelivered one is still listed)."""
+    `REPEAT_AFTER` old, counted from its hand-over (and, with `delivered`, its notice was handed: an undelivered one is
+    still listed)."""
     if found is None:
         return True
     return found[0] <= now - REPEAT_AFTER and (found[1] or not delivered)
@@ -833,25 +836,29 @@ class Reminded:
     number: int
     task_id: UUID
     session_id: UUID
+    head_sha: str | None
+    """The head the reminder was for; None: it names none, which counts as the present one."""
 
 
 _REMINDED = (
     "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, session_id, ordered_at,"
     " delivered_at, delivered_by, next_step) SELECT k.id, p.org_id, p.repo_id, p.number, p.head_sha, k.task,"
     f" '{NOTICE}', k.session, %(now)s, %(now)s, %(device)s, '{wakes.CONFLICT}'"
-    " FROM unnest(%(ids)s::uuid[], %(repos)s::uuid[], %(numbers)s::int[], %(tasks)s::uuid[], %(sessions)s::uuid[])"
-    " k(id, repo, number, task, session) JOIN hub.core_pull p ON p.repo_id = k.repo AND p.number = k.number"
-    " AND p.state = 'open' ORDER BY k.id RETURNING id, head_sha,"
+    " FROM unnest(%(ids)s::uuid[], %(repos)s::uuid[], %(numbers)s::int[], %(tasks)s::uuid[], %(sessions)s::uuid[],"
+    " %(heads)s::text[]) k(id, repo, number, task, session, head)"
+    " JOIN hub.core_pull p ON p.repo_id = k.repo AND p.number = k.number"
+    " AND p.state = 'open' AND COALESCE(k.head, p.head_sha) = p.head_sha ORDER BY k.id RETURNING id, head_sha,"
     " (SELECT q.id FROM hub.core_pull q WHERE q.repo_id = core_pull_order.repo_id"
     " AND q.number = core_pull_order.number)"
 )
-"""The orders of `reminded`, each with the head and the hub's row of its pull request."""
+"""The orders of `reminded`, each with the head and the hub's row of its pull request; none for a reminder of a head the
+pull request left since: it would count as a prompt of the new head, which nobody was told of."""
 
 
 def reminded(connection: Connection, taken: Sequence[Reminded], device: UUID, now: datetime, *, records: str) -> bool:
     """A session took a reminder of the conflict watch that names these conflicts (module docstring, "One notice for
-    the conflicts of a task"): each is a notice of the guard at the present head, ordered and handed now, so it counts
-    for "Again" and "The limit", audited `pr.unattended` and recorded as every notice is; once for a pull request that
+    the conflicts of a task"): each is a notice of the guard at the head it was for, ordered and handed now, so it
+    counts for "Again" and "The limit" while that is the present head, and is none otherwise; audited `pr.unattended` and recorded as every notice is; once for a pull request that
     several links name. In the report's transaction, which holds the audit lock and keeps the rows for its one append;
     whether there was one."""
     orders = {UUID(uuid7()): one for one in dict.fromkeys(taken)}
@@ -865,6 +872,7 @@ def reminded(connection: Connection, taken: Sequence[Reminded], device: UUID, no
         "numbers": [one.number for one in orders.values()],
         "tasks": [one.task_id for one in orders.values()],
         "sessions": [one.session_id for one in orders.values()],
+        "heads": [one.head_sha for one in orders.values()],
     }
     found = connection.execute(_REMINDED, named).fetchall()
     task_rows = read_tasks(connection, {one.task_id for one in orders.values()})
@@ -1237,13 +1245,13 @@ _CONFLICT_TOLD = (
     " AND f.state IN ('ordered', 'handed', 'taken') AND f.cleared_at IS NULL"
     " UNION ALL SELECT t.told_at, coalesce(t.told_at + %(again)s, w.conflict_at + %(first)s)"
     " FROM hub.pr_link_watch w LEFT JOIN LATERAL (SELECT w.told_at FROM hub.session s WHERE s.id = w.told_session_id"
-    " AND s.task_id = k.task AND w.told_key = w.conflict_key) t ON true"
+    f" AND s.task_id = k.task AND w.told_key = w.conflict_key AND {watch.TOLD_HEAD}) t ON true"
     " WHERE w.repo_id = p.repo_id AND w.number = p.number AND w.repo_id IS NOT NULL AND w.state = 'conflict') x"
     " WHERE x.until > %(now)s AND (k.after IS NULL OR x.at > k.after) GROUP BY k.key"
 )
 """Until when the conflict of each pull request is told by its own prompt (module docstring, "A conflict that was
 told"): `again` after auto-fix's order of the head was taken, or ordered while nobody took it, and after the watch told
-a session of the task, or `first` after the watch first saw a conflict nobody of the task was told of; of a prompt given
+a session of the task (of this head, `watch.TOLD_HEAD`), or `first` after the watch first saw a conflict nobody of the task was told of; of a prompt given
 after `after`, where one is named; an open order is still to come, whatever its time. A conflict nobody was told of is
 no prompt, so it never holds back a notice that was ordered already: that notice is the conflict's first one, and the
 watch counts it as told (`contexts.watch`, "Once per conflict"). By the indexes `pr_fix_pull` and

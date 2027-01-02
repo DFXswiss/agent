@@ -62,7 +62,8 @@ every watching session in every live state itself, and computes nothing of a con
    `clean`. GitHub keeps `mergeable` of an older base tip until it recomputed (and its `base.sha` is the base of the
    head's last push, which says nothing about that), so a new conflict is only told once GitHub reports it for the same
    head in two rounds of the watch in a row on one base tip, or in three (`MOVING_READS`) on a base that moves between
-   them (`_confirmed`; one round of disagreement is GitHub's older base and is reported `checking`, c92f3ca0: such
+   them (`_confirmed`; a round that finds GitHub still computing neither counts nor forgets the reports before it; one
+   round of disagreement is GitHub's older base and is reported `checking`, c92f3ca0: such
    answers told conflicts git and GitHub did not find on the current base) -
    the device merges nothing to confirm it (the branch keeper's merge left with P9a). A pull request the task opened
    from its identity's fork and moved into the repository (`moved`) is told nothing. The conflict's opaque key binds
@@ -116,8 +117,10 @@ every watching session in every live state itself, and computes nothing of a con
    told and at rest - asked again at the hand-over: a session that began to work meanwhile gets none. Once the session's
    agent took it (`_accepted`), the next round reports each of them `reminded` with the time the hub named, so the hub
    starts its time anew and counts only what reached a session, each once. Until then the session gets no other
-   reminder, and after `REHAND_S` the prompt is handed again. The prompt ID binds what the hub named, so a round after
-   a restart or a lost report hands the same prompt. A pull request of step 1a has no row at the hub and gets none.
+   reminder, and after `REHAND_S` the prompt is handed again. What a reminder named stays in the rows of its conflicts
+   (`Reminded`, `runner.branch_keeper.reminder_prompt_id`) until the hub's answer names the item: a restart or a report
+   that got lost repeats the report, never the prompt, also when the hub names other conflicts since. Only a conflict
+   still read on the head the reminder named is reported. A pull request of step 1a has no row at the hub and gets none.
 5. **Report**: `POST /v1/device/pr-watch` with every link's state, its key and - when the session's agent took the
    row's notice and its head is the current one - the session told (`told_session_id`). A link the round could not
    read or this device could not open is reported `checking`: the hub keeps its stored state and its time and renews
@@ -127,8 +130,9 @@ every watching session in every live state itself, and computes nothing of a con
    repository the assignment lists (`core_repos`) names its pull request in the clear (`pull {repo, number}`,
    `_pull_named`), as an involvement row does (ADR-1137 section 6), so the hub can join the link to its reader's row
    once its own records tie that pull request to the link's task (step 2), with the hub's `text_mark` of a judgement
-   of the title and text the hub asked for (step 10); every other item names none, and so does every item to a hub
-   that lists none (an older hub refuses `pull`).
+   of the title and text the hub asked for (step 10), and with the head of the hub's state the round told the conflict
+   of (`head_sha`, only to a hub that says `pull_heads`), so what a session was told never counts for the next push;
+   every other item names none, and so does every item to a hub that lists none (an older hub refuses `pull`).
 6. **Relayed notices** (`notices` of the assignment): the notice the hub keeps for a link is handed over in that link's
    round, and only when the round read the same conflict (same key, neither told nor handed over yet) for the link's
    session; it carries the prompt ID of the conflict's row and the text the round built for that row (`Found.text`),
@@ -479,16 +483,6 @@ class Found:
     with the item's `pull`; None otherwise."""
 
 
-@dataclass(frozen=True)
-class Reminder:
-    """A prompt of step 4a at the guest of its session."""
-
-    prompt: str
-    links: dict[tuple[str, int, str], str]
-    """The links it names with the hub's times (`_reminded_at`)."""
-    handed_at: datetime
-
-
 @dataclass
 class Memory:
     """What the rounds of this daemon keep between ticks."""
@@ -506,12 +500,13 @@ class Memory:
     links: dict[tuple[str, str, int], Link] = field(default_factory=dict)
     """Candidate key -> the link as the newest assignment named it, for the hand-over of an order, which runs beside
     the rounds (`claim_order`)."""
-    standing: dict[str, list[Link]] = field(default_factory=dict)
-    """Session -> the links of this round whose conflict the hub orders told again (step 4a, `remind`)."""
+    standing: dict[str, list[tuple[Link, str]]] = field(default_factory=dict)
+    """Session -> the links of this round whose conflict the hub orders told again (step 4a, `remind`), each with the
+    base tip of its conflict's row."""
     remind_text: str | None = None
     """The hub's text of that prompt (`remind_text` of the newest assignment), None when it named none."""
-    reminders: dict[str, Reminder] = field(default_factory=dict)
-    """Session -> the reminder handed to it that its agent did not take yet (step 4a)."""
+    pull_heads: bool = False
+    """The hub takes the head of a pull request a report names (`pull_heads` of the newest assignment, step 5)."""
     round_at: datetime | None = None
     """When the present round began, before it asked for its assignment (`_clean`)."""
     texts: dict[tuple[str, str, int], tuple[str, list[text_rules.Broken] | None, datetime]] = field(
@@ -794,6 +789,8 @@ async def assignment(deliverer: Any) -> tuple[list[Link], list[dict[str, Any]], 
     memory(env.context).core_repos = (
         frozenset(name.lower() for name in core if isinstance(name, str)) if isinstance(core, list) else None
     )
+    # an older hub names no `pull_heads` and refuses the head in a report's `pull`
+    memory(env.context).pull_heads = isinstance(answer, dict) and answer.get("pull_heads") is True
     text = answer.get("remind_text") if isinstance(answer, dict) else None
     memory(env.context).remind_text = text if isinstance(text, str) and text.count(PULLS) == 1 else None
     links: list[Link] = []
@@ -918,8 +915,10 @@ def _unconfirmed(context: Any) -> dict[tuple[str, str, int], tuple[str, str, int
 
 def _confirmed(context: Any, item: Candidate, base_sha: str, head_sha: str) -> bool:
     """A new conflict of a link read at GitHub (step 2a) is one once GitHub reported it for the same head in rounds of
-    the watch in a row (a round that reads no conflict, and another head, forget the ones before, `_github_round`):
-    in two while the base stands still, in `MOVING_READS` while it moves between them. GitHub keeps `mergeable` of an
+    the watch in a row (a clean read, `_github_round`, and another head forget the ones before): in two while the base
+    stands still, in `MOVING_READS` while it moves between them. A round in between that finds GitHub still computing
+    reports nothing about the conflict: it counts as no report and forgets none, else a base that moves in every round
+    would hold the conflict back for good whenever GitHub computes long. GitHub keeps `mergeable` of an
     older base tip until it recomputed, which each read makes it do. So the second report on one tip was computed for
     that tip, while a second report on a new tip may still be the answer for the tip before, which the new one may have
     resolved (c92f3ca0): the round reports `checking`. The third one was computed for the tip of the second or a later
@@ -971,7 +970,8 @@ WRITE_ROW = (
     "INSERT INTO runner.branch_keeper (session_id, repo, number, base_sha, head_sha, outcome, conflicts)"
     " VALUES (%s, %s, %s, %s, %s, 'conflict', '[]') ON CONFLICT (session_id, repo, number, base_sha) DO UPDATE SET"
     " head_sha = EXCLUDED.head_sha, outcome = 'conflict', merge_sha = NULL, conflicts = '[]', created_at = now(),"
-    " notified_at = NULL, order_prompt_id = NULL"
+    " notified_at = NULL, order_prompt_id = NULL, reminder_prompt_id = NULL, reminder_at = NULL,"
+    " reminder_handed_at = NULL"
 )
 SETTLE_ROWS = (
     "UPDATE runner.branch_keeper SET outcome = 'stale' WHERE session_id = %s AND repo = %s AND number = %s"
@@ -1053,7 +1053,8 @@ async def claim_order(env: SessionEnv, session: LocalSession, conflict: tuple[st
     conflict no more, also after the order's turn and after a restart. False when a notice of the watch told the session
     this conflict already, or was handed and may still be taken (`_lost`): then the order is not handed. A clean read
     only the hub kept counts as in a round (`_clean_since`), so after a restart a conflict that returned on the same
-    head is no told one."""
+    head is no told one. The row the order takes counts from now on, also one that stood before: the clean read of a
+    round that began before the order ends neither (`_clean`)."""
     repo, number, head_sha, base_sha = conflict
     item, kept = Candidate(session.id, repo, number), memory(env.context)
     link = kept.links.get(item.key())
@@ -1063,13 +1064,15 @@ async def claim_order(env: SessionEnv, session: LocalSession, conflict: tuple[st
         row = await _standing(conn, item, head_sha, clean_since)
         if row is not None and row.head_sha != head_sha:
             row = None
-        other = row is not None and row.notified_at is not None and row.prompt(item) != prompt
+        other = row is not None and row.prompt(item) != prompt
+        # asked of the prompt itself: a notice the agent took after its row was made untold again (`_lost`) told it too
         if row is not None and other and (await _took(conn, session.id, row.prompt(item)) or not _gone(session, row)):
             return False
         if row is None:
             await _write_row(conn, item, base_sha, head_sha, clean_since)
         await conn.execute(
-            f"UPDATE runner.branch_keeper SET order_prompt_id = %s, notified_at = now() WHERE {ROW_WHERE}",
+            "UPDATE runner.branch_keeper SET order_prompt_id = %s, notified_at = now(), created_at = now()"
+            f" WHERE {ROW_WHERE}",
             (prompt, *item.key(), base_sha if row is None else row.base_sha),
         )
     return True
@@ -1312,7 +1315,7 @@ async def _deliver(
             known = taken or link.told_key == found.conflict_key
             found.reason = None if known else REASON_HANDED
             if known and session.state in ACTIVE and link.remind is not None:
-                memory(env.context).standing.setdefault(session.id, []).append(link)
+                memory(env.context).standing.setdefault(session.id, []).append((link, row.base_sha))
             return
         # the agent will not take the prompt any more (`_lost`): the conflict is untold again - told by the watch's
         # notice to a live session, sealed below for the hub when the session ended, which starts the next session
@@ -1355,64 +1358,179 @@ PULLS = "{pulls}"
 """The one place of the hub's `remind_text` this device fills."""
 
 
-def _reminded_at(named: list[Link]) -> dict[tuple[str, int, str], str]:
-    """Report key -> the hub's time of each conflict of a reminder, as the hub wrote it: the report names it back, so
-    the hub counts a reminder once, whatever report of it arrives twice."""
-    return {one.report_key: format_time(cast(datetime, one.remind)) for one in named}
+REMINDERS = (
+    "SELECT k.session_id::text, k.repo, k.number, k.base_sha, k.head_sha, k.outcome = 'conflict',"
+    " k.reminder_prompt_id::text, k.reminder_at, k.reminder_handed_at, EXISTS (SELECT 1 FROM runner.platform_prompt p"
+    " WHERE p.session_id = k.session_id AND p.prompt_id = k.reminder_prompt_id AND p.accepted_at IS NOT NULL)"
+    " FROM runner.branch_keeper k WHERE k.session_id = ANY(%s::uuid[]) AND k.reminder_prompt_id IS NOT NULL"
+)
+KEEP_REMINDER = (
+    "UPDATE runner.branch_keeper SET reminder_prompt_id = %s, reminder_at = %s, reminder_handed_at = now()"
+    f" WHERE {ROW_WHERE}"
+)
+END_REMINDER = (
+    "UPDATE runner.branch_keeper SET reminder_prompt_id = NULL, reminder_at = NULL, reminder_handed_at = NULL"
+    f" WHERE {ROW_WHERE} AND reminder_prompt_id = %s"
+)
 
 
-async def remind(deliverer: Any) -> dict[tuple[str, int, str], str]:
+@dataclass(frozen=True)
+class Reminded:
+    """A conflict a reminder named (step 4a), kept in the conflict's row until the hub acknowledged the report of it."""
+
+    session_id: str
+    repo: str
+    number: int
+    base_sha: str
+    head_sha: str
+    standing: bool
+    """No clean read ended the conflict since."""
+    prompt: str
+    at: datetime
+    """The hub's time the reminder was ordered with (`Link.remind`): the report names it back, so the hub counts a
+    reminder once, whatever report of it arrives twice."""
+    handed_at: datetime
+    taken: bool
+    """The session's agent took the prompt."""
+
+    @property
+    def candidate_key(self) -> tuple[str, str, int]:
+        return (self.session_id, self.repo, self.number)
+
+    def ends(self) -> tuple[Any, ...]:
+        """The parameters of `END_REMINDER`."""
+        return (*self.candidate_key, self.base_sha, self.prompt)
+
+
+async def _end_reminders(env: SessionEnv, ended: list[Reminded]) -> None:
+    if ended:
+        async with env.transaction() as conn:
+            for one in ended:
+                await conn.execute(END_REMINDER, one.ends())
+
+
+async def _reminders(env: SessionEnv) -> dict[str, list[Reminded]]:
+    """Session -> what the reminders at it named and the hub did not acknowledge, for the sessions of this round."""
+    sessions = sorted({link.session_id for link in memory(env.context).links.values() if not link.local_only})
+    async with env.transaction() as conn:
+        cur = await conn.execute(REMINDERS, (sessions,))
+        rows = await cur.fetchall()
+    found: dict[str, list[Reminded]] = {}
+    for row in rows:
+        found.setdefault(str(row[0]), []).append(Reminded(*row))
+    return found
+
+
+async def _pending(
+    env: SessionEnv, kept: list[Reminded], items: dict[tuple[str, int, str], dict[str, Any]]
+) -> tuple[dict[tuple[str, int, str], Reminded], bool]:
+    """What this round reports of the reminders a session has (report key -> the conflict, whose prompt its agent took
+    and which the round read on the same head), and whether another reminder waits for a later round: while one is not
+    taken or not reported, for at most `REHAND_S` after its hand-over. A conflict that ended or got another head, and
+    one whose prompt the agent will not take any more, is kept no longer; one this round did not read is."""
+    links, holds = memory(env.context).links, False
+    reported: dict[tuple[str, int, str], Reminded] = {}
+    ended: list[Reminded] = []
+    for one in kept:
+        recent = (datetime.now(UTC) - one.handed_at).total_seconds() <= REHAND_S
+        link = links.get(one.candidate_key)
+        item = None if link is None else items.get(link.report_key)
+        if not one.taken:
+            holds = holds or recent
+            if not recent:
+                ended.append(one)
+        elif link is None or item is None or item["state"] == CHECKING:
+            holds = holds or recent
+        elif one.standing and item["conflict_key"] == prnotice.conflict_key(
+            link.mac, head_sha=one.head_sha, tag=link.tag
+        ):
+            reported[link.report_key] = one
+        else:
+            ended.append(one)
+    await _end_reminders(env, ended)
+    return reported, holds or bool(reported)
+
+
+async def remind(
+    deliverer: Any, items: dict[tuple[str, int, str], dict[str, Any]]
+) -> dict[tuple[str, int, str], Reminded]:
     """Step 4a: the hub's prompt, one per session, for the conflicts it orders told again (`Memory.standing`, the ones
-    of this round); the links of a prompt its session took with the hub's times (`_reminded_at`), which the round
-    reports `reminded`. A session whose reminder waits for its agent, or was taken just now, gets no other one this
-    round. Nothing is handed without the hub's text."""
+    of this round); what the round reports `reminded` (`_pending`), report key -> the conflict. `items` are the round's
+    report items. A session whose reminder waits for its agent or for the hub gets no other one this round. Nothing is
+    handed without the hub's text."""
     env: SessionEnv = deliverer.env
     kept = memory(env.context)
     frame, standing, kept.standing = kept.remind_text, kept.standing, {}
-    reminded: dict[tuple[str, int, str], str] = {}
-    for session_id in sorted({*kept.reminders, *(standing if frame is not None else ())}):
+    reminded: dict[tuple[str, int, str], Reminded] = {}
+    try:
+        waiting = await _reminders(env)
+    except Exception as exc:  # without what the reminders before named, none is handed: the next round tries again
+        _line(env, f"reminders_unread error={type(exc).__name__}")
+        return reminded
+    for session_id in sorted({*waiting, *(standing if frame is not None else ())}):
         try:
-            if (waiting := kept.reminders.get(session_id)) is not None:
-                taken = await _accepted(env, session_id, waiting.prompt)
-                lost = (datetime.now(UTC) - waiting.handed_at).total_seconds() > REHAND_S
-                if taken or lost:
-                    del kept.reminders[session_id]
-                reminded |= waiting.links if taken else {}
-                if taken or not lost:
-                    continue
-            if frame is not None and (found := standing.get(session_id)):
-                named = sorted(found, key=lambda one: one.candidate_key)
+            found, holds = await _pending(env, waiting.get(session_id, []), items)
+            reminded |= found
+            if not holds and frame is not None and (named := standing.get(session_id)):
+                named = sorted(named, key=lambda one: one[0].candidate_key)
                 if await _remind(deliverer, session_id, named, frame):
-                    reminded |= _reminded_at(found)
+                    found, _holds = await _pending(env, (await _reminders(env)).get(session_id, []), items)
+                    reminded |= found
         except Exception as exc:  # this session only: the next round tries again
             _line(env, f"reminder_failed session_id={session_id} error={type(exc).__name__}")
     return reminded
 
 
-async def _remind(deliverer: Any, session_id: str, named: list[Link], frame: str) -> bool:
-    """Hand the hub's prompt `frame` with the names of `named` and keep it until the session's agent took it
-    (`Memory.reminders`); True when it took it already, in a round whose report the hub did not get. Only a session at
-    rest gets it: it is asked again under the session's lock, last before the hand-over, and for one that began to work
-    since the round read it the reminder is dropped - nothing is kept or reported, and a later round decides anew."""
+async def _remind(deliverer: Any, session_id: str, named: list[tuple[Link, str]], frame: str) -> bool:
+    """Hand the hub's prompt `frame` with the names of `named` and keep in their conflicts' rows what it named, until
+    the hub acknowledged the report of it (`Reminded`); True when the session's agent took this prompt already, in a
+    round that lost the guest's answer. Only a session at rest gets it: it is asked again under the session's lock, last
+    before the hand-over, and for one that began to work since the round read it the reminder is dropped - nothing is
+    kept or reported, and a later round decides anew."""
     env: SessionEnv = deliverer.env
-    text = speaker.inline(frame.replace(PULLS, ", ".join(f"{one.repo}#{one.number}" for one in named)))
+    text = speaker.inline(frame.replace(PULLS, ", ".join(f"{one.repo}#{one.number}" for one, _base in named)))
     # what the hub named, last told at the same times: the same prompt, until the hub took the report of it
-    times = [cast(datetime, one.remind) for one in named]
+    times = [cast(datetime, one.remind) for one, _base in named]
     told = ";".join(at.isoformat() for at in times)
     seed = hashlib.sha256(f"reminder:{session_id}:{told}:{text}".encode()).digest()
     prompt = uuid7(int(min(times).timestamp() * 1000), seed[:10])
+
+    async def keep(conn: Any) -> None:
+        for (one, base_sha), at in zip(named, times, strict=True):
+            await conn.execute(KEEP_REMINDER, (prompt, at, *one.candidate_key, base_sha))
+
     if await _accepted(env, session_id, prompt):
+        async with env.transaction() as conn:
+            await keep(conn)
         return True
 
     async def rests() -> bool:
         async with env.transaction() as conn:
             session = await records.get(conn, session_id)
-        return session is not None and session.state in ACTIVE
+            if session is None or session.state not in ACTIVE:
+                return False
+            await keep(conn)  # before the hand-over: a daemon that ends now still knows what it named
+        return True
 
     if await _hand(deliverer, session_id, prompt, text, await _acting(env, session_id, None), claim=rests):
-        memory(env.context).reminders[session_id] = Reminder(prompt, _reminded_at(named), datetime.now(UTC))
         _line(env, f"reminded session_id={session_id} pulls={len(named)}")
+        return False
+    async with env.transaction() as conn:
+        for one, base_sha in named:
+            await conn.execute(END_REMINDER, (*one.candidate_key, base_sha, prompt))
     return False
+
+
+async def _acknowledged(
+    env: SessionEnv, reminded: dict[tuple[str, int, str], Reminded], answers: list[dict[str, Any]]
+) -> None:
+    """The hub answered the items of these reminders: it counted each, or keeps a newer time of the conflict. They are
+    reported no more; one it did not answer is kept and reported again, also after a restart."""
+    found = {_notice_key(answer) for answer in answers if answer.get("found") is True}
+    try:
+        await _end_reminders(env, [one for key, one in reminded.items() if key in found])
+    except Exception as exc:  # reported again in the next round, which the hub counts once
+        _line(env, f"reminders_kept error={type(exc).__name__}")
 
 
 async def _scope(env: SessionEnv, session: LocalSession, repo: str) -> tuple[Any, Any]:
@@ -1609,7 +1727,7 @@ async def _github_round(deliverer: Any, link: Link, relay_actor: str | None) -> 
                 found.reason = REASON_PENDING  # GitHub has not computed whether it merges
             head = pulls.ref_of(pull.get("head"))
             item = Candidate(link.session_id, link.repo, link.number)
-            if found.state != CONFLICT:
+            if found.state == CLEAN:
                 _unconfirmed(env.context).pop(item.key(), None)  # reports in a row confirm, never two apart
             if found.state == CONFLICT and _from_fork(link, pull) and await moved(env, item, head["sha"]):
                 found.state = CHECKING  # the task moved it into the repository (`moved`): nothing to tell
@@ -1799,9 +1917,17 @@ async def _text_tell(
 # -- step 5 and 6: report and relayed notices ------------------------------------------------------------------------
 
 
-def _item(link: Link, found: Found, session_id: str, core_repos: frozenset[str] | None = None) -> dict[str, Any]:
+def _item(
+    link: Link,
+    found: Found,
+    session_id: str,
+    core_repos: frozenset[str] | None = None,
+    *,
+    heads: bool = False,
+) -> dict[str, Any]:
     """The report item of a link (step 5); `reason` only for a link not read (`checking`) or a conflict not told;
-    `pull` for a link of a core repository (`_pull_named`)."""
+    `pull` for a link of a core repository (`_pull_named`), with the head the hub's state named and the round told
+    the conflict of while the hub takes it (`heads`, `Memory.pull_heads`)."""
     conflict = found.state == CONFLICT
     item = {
         "wg_id": link.wg_id,
@@ -1820,6 +1946,8 @@ def _item(link: Link, found: Found, session_id: str, core_repos: frozenset[str] 
     if named is not None:
         if found.text_mark is not None:
             named["text_mark"] = found.text_mark  # judged under the hub's mark, as the hub asked (step 10)
+        if heads and link.hub is not None:
+            named["head_sha"] = link.hub.head_sha
         item["pull"] = named
     return item
 
@@ -1961,7 +2089,9 @@ async def _one(deliverer: Any, link: Link, notice: dict[str, Any] | None = None)
         _line(env, f"failed session_id={link.session_id} error={type(exc).__name__}")
     if link.local_only:
         return None
-    item = _item(link, found or Found(CHECKING, reason=reason), link.session_id, memory(env.context).core_repos)
+    kept = memory(env.context)
+    read = found or Found(CHECKING, reason=reason)
+    item = _item(link, read, link.session_id, kept.core_repos, heads=kept.pull_heads)
     if link.merging:
         item["auto_merge"] = await _auto_merge(env, link)
     return item
@@ -2365,12 +2495,14 @@ async def run_once(deliverer: Any) -> int:
     with pullbatch.running(batch):
         items = [item for item in await asyncio.gather(*(bounded(link) for link in links)) if item is not None]
     _prune_rules(kept)
-    reminded = await remind(deliverer)
-    for item in items:
-        if item["state"] == CONFLICT and (at := reminded.get(cast(Any, _notice_key(item)))) is not None:
-            item["reminded"] = at
+    by_key = {cast(Any, _notice_key(item)): item for item in items}
+    reminded = await remind(deliverer, by_key)
+    for key, one in reminded.items():
+        by_key[key]["reminded"] = format_time(one.at)
     items += [entry for item in unopened if (entry := await _unopened(env, item)) is not None]
     if items:
-        await answered(env, links, items, await report(deliverer, items), deliverer)
+        answers = await report(deliverer, items)
+        await _acknowledged(env, reminded, answers)
+        await answered(env, links, items, answers, deliverer)
     await settled(deliverer)
     return len(items)

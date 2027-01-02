@@ -335,7 +335,7 @@ _BY_WATCH: LiteralString = (
 _CHECKING: LiteralString = (
     "UPDATE hub.pr_link_watch w SET state = 'checking', conflict_key = NULL, conflict_since = NULL, conflict_at = NULL,"
     " reason = NULL, told_key = NULL, told_at = NULL, told_session_id = NULL,"
-    " reminders = 0, reminders_total = 0, remind_limit_at = NULL,"
+    " told_head = NULL, reminders = 0, reminders_total = 0, remind_limit_at = NULL,"
     " repo_id = " + _BY_WATCH + "w.repo_id END, number = " + _BY_WATCH + "w.number END,"
     " text_codes = NULL, text_at = NULL WHERE w.wg_id = %s"
 )
@@ -344,7 +344,8 @@ reason, told session and the judgement of its text. The core pull request a repo
 too, except where `hub.core_pull_task` ties it to the link's task: that is the hub's own record of which pull request
 the link is (`held.TIE`), and no name replaces it. The row stays (its times and history with it). Every column it clears
 is watched by the row history (migration `20261222193000_pr_link_pull`), so the old values are kept (E-66), except
-the count of the reminders, which only bounds the next ones; `text_mark` only times the next judgement and stays."""
+the count of the reminders, which only bounds the next ones, and the head told of, which belongs to the told key kept
+there; `text_mark` only times the next judgement and stays."""
 _REOPENED: LiteralString = _CHECKING + " AND w.epoch = %s AND w.tag = %s"
 """The link's watch row after a member named another pull request for its tag (`_CHECKING`)."""
 _GROUPS_OWN: LiteralString = (
