@@ -59,7 +59,8 @@ the names in code; renaming requires an ADR.
    The measure is the bytes a column holds in total: its largest value, times the rows that arise, times how long they stay.
    The hub database stays within 2 GB with its indexes and its out-of-line data, and every endpoint and statement keeps its maximum.
    The principle holds for the schema `hub` (§2), the runner store (§4), the guest journal (§5) and every other database of the platform.
-   Every column of a type without a fixed width (`bytea`, `text`, `jsonb`, `json`, an array) declares its largest value in the file of its table (`tests/platform/hub/schema/`, `tests/platform/runner/schema/`), and `tests/platform/test_column_sizes.py` fails for a new one whose total has no bound.
+   Every column of a type without a fixed width (`bytea`, `text`, `jsonb`, `json`, an array) declares its largest value in the file of its table (`tests/platform/hub/schema/`, `tests/platform/runner/schema/`) or stands there under `unsized` as not examined yet.
+   `tests/platform/test_column_sizes.py` fails for a column that does neither, for a changed number of columns under `unsized`, and for a declared total without a bound that is not on the list of deviations.
    The columns and tables below that break the principle today are the list `tests/platform/column_deviations.json` and the row of E-111 in [KONZEPT, Offene Abweichungen](../KONZEPT.md#d-offen); a description of such a column below is the built state and no permission.
 
 ## 2. Hub schema `hub`

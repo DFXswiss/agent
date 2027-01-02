@@ -251,7 +251,7 @@ Since [ADR-3022](3022-what-the-hub-stops-keeping.md) the archived context chunks
   live table), not what is stored; `agent_hub.storage.history` names for every table how what the hub removes or
   overwrites is kept (section 7), and its guard test fails for a table without an entry.
   (Amended 2027-01-02 by [ADR-5855](5855-no-large-data-in-a-database.md), rule [E-111](../KONZEPT.md#e-111):) a named bound per table is one of two declarations.
-  Each column of a type without a fixed width also declares its largest value in the table's file, and `tests/platform/test_column_sizes.py` derives from both whether the column's total has a bound.
+  Each column of a type without a fixed width also declares its largest value in the table's file or stands there as not examined yet, and `tests/platform/test_column_sizes.py` derives from both whether the column's total has a bound.
   A table of kind `record` is kept by decision here; under E-111 it is history that belongs in the store, and it stands on the list of deviations until its move.
 - **Database size per active task**: the job `storage.textfile` writes `agent_hub.prom` every minute into
   `AGENT_HUB_TEXTFILE_DIR` (the hub host's node_exporter textfile directory, like the runner's file) with the database

@@ -12,11 +12,12 @@ column has a bound:
   per event, request or run, removed by a named rule) and `record` (one row per event, request or run, never removed).
   A table with a fixed number of rows says so with `rows` (`[number, reason]`).
 
-`verdict` is the derivation. A column on neither list is not examined yet: it stands under `unsized`, and the number
-of such columns is fixed by the test, so it only falls. A column whose total has no bound needs its place on the list
-of deviations (`tests/platform/column_deviations.json`): by its own name when a value is content (`columns`), by its
-table's name when only the rows never go (`tables`). An entry that matches nothing any more fails as well, so the
-list only shrinks.
+`verdict` is the derivation. A column nobody examined yet stands under `unsized` and is judged as a small value until
+it is examined: endless in a `record` table, bounded in every other. The test fixes the number of such columns; which
+columns they are it does not fix, so a new one exchanged for an examined one is for the review (ADR-5855 section 7).
+A column whose total has no bound needs its place on the list of deviations
+(`tests/platform/column_deviations.json`): by its own name when a value is content (`columns`), by its table's name
+when only the rows never go (`tables`). An entry that matches nothing any more fails as well.
 
 The hub's declarations are keys of its table files (`tests/platform/hub/schema/<table>.json`, its growth is the kind of
 `agent_hub.storage.bounds.BOUNDS`); the runner's are files of their own, `tests/platform/runner/schema/<table>.json`.
@@ -211,12 +212,11 @@ def deviation_problems(tables: Iterable[Table], deviations: Deviations) -> list[
     ]
     problems += [
         f"tests/platform/column_deviations.json: {name} is no column whose total lacks a bound any more (remove the"
-        " entry: the list only shrinks)"
+        " entry)"
         for name in sorted(set(deviations.columns) - content)
     ]
     problems += [
-        f"tests/platform/column_deviations.json: {name} is no table whose rows never go any more (remove the entry:"
-        " the list only shrinks)"
+        f"tests/platform/column_deviations.json: {name} is no table whose rows never go any more (remove the entry)"
         for name in sorted(set(deviations.tables) - endless)
     ]
     return problems

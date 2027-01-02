@@ -6,12 +6,13 @@ of deviations (`tests/platform/column_deviations.json`). `tests/platform/column_
 
 What a pull request does that adds a column of a type that can hold large data: it names the column's largest value
 under `sizes` of the table's file, with the CHECK or the place in the writing code that enforces it. A value of at
-most `VALUE_BYTES` in a table whose rows go or are one per thing passes. Everything else fails here with what to do.
+most `VALUE_BYTES` in a table whose rows go or are one per thing passes. A column that declares nothing, and one
+whose total has no bound and that is not on the list of deviations, fails here with what to do.
 
-What the guard does not see is named in ADR-5855 section 7: it trusts a `code:` reason, it measures nothing, and the
-stores beside these two have no guard yet. That a `check:` reason of the hub names a column with a CHECK is compared
-with the migrated schema in `tests/platform/hub/test_schema.py`, and the types of the runner's files in
-`tests/platform/runner/test_store.py`.
+What the guard does not see is named in ADR-5855 section 7: it trusts a `code:` reason, it measures nothing, it fixes
+only the number of the columns nobody examined, and the stores beside these two have no guard yet. That a `check:`
+reason of the hub names a column with a CHECK is compared with the migrated schema in
+`tests/platform/hub/test_schema.py`, and the types of the runner's files in `tests/platform/runner/test_store.py`.
 """
 
 from __future__ import annotations
@@ -31,11 +32,12 @@ from tests.platform.hub import schema_tables
 ROOT = Path(__file__).resolve().parents[2]
 UNSIZED = {"hub": 446, "runner": 194}
 """The columns that can hold large data and that nobody examined yet, per database (the hub's without its derived
-archives). The number only falls: a pull request that examines a column moves it to `sizes` and lowers the number by
-one; a new column is never added to `unsized`."""
+archives). The test fixes the number, so it cannot rise unnoticed: a pull request that examines a column moves it to
+`sizes` and lowers the number by one. A new column belongs under `sizes`; that one stands under `unsized` in exchange
+for an examined one is not seen here and is for the review."""
 GROWTH_UNVERIFIED = {"runner": 119}
-"""The tables of the runner store for which nobody verified how their rows arise and go (`growth`). The number only
-falls; a new table declares its growth."""
+"""The tables of the runner store for which nobody verified how their rows arise and go (`growth`). The test fixes
+the number; a new table declares its growth, and one exchanged for a verified one is for the review."""
 
 
 def hub_tables() -> list[Table]:
@@ -112,17 +114,19 @@ def test_the_runner_columns_without_a_bound_are_exactly_the_listed_deviations() 
     assert problems == [], "\n".join(problems)
 
 
-def test_what_nobody_examined_only_gets_less() -> None:
+def test_the_number_of_what_nobody_examined_is_fixed() -> None:
     hub = column_sizes.counts(table for table in hub_tables() if table.name in schema_tables.TABLES)
     runner = column_sizes.counts(column_sizes.read_runner_tables().values())
     hint = (
-        "a column under `unsized` was added or examined: a new column declares its size under `sizes`, never under"
-        " `unsized`; after examining one, lower the number in tests/platform/test_column_sizes.py"
+        "the number of columns under `unsized` changed. If it rose, declare the size of the new column under `sizes`"
+        " of its table's file (tests/platform/hub/schema/<table>.json or tests/platform/runner/schema/<table>.json);"
+        " if it fell, lower UNSIZED in tests/platform/test_column_sizes.py"
     )
     assert {"hub": hub["unsized"], "runner": runner["unsized"]} == UNSIZED, hint
     assert {"runner": runner["growth unverified"]} == GROWTH_UNVERIFIED, (
-        "a table file of the runner store without `growth` was added, or one got it: a new table declares its"
-        " growth; after verifying one, lower the number in tests/platform/test_column_sizes.py"
+        "the number of runner tables without `growth` changed. If it rose, declare `growth` of the new table in"
+        " tests/platform/runner/schema/<table>.json; if it fell, lower GROWTH_UNVERIFIED in"
+        " tests/platform/test_column_sizes.py"
     )
     assert hub["growth unverified"] == 0
 
@@ -213,16 +217,15 @@ def test_a_column_without_a_bound_needs_its_place_on_the_list() -> None:
 
 
 def test_an_entry_of_the_list_without_its_column_fails() -> None:
-    """The list only shrinks: once the column is gone, bounded or moved out, its entry fails until it is removed."""
+    """Once the column is gone, bounded or moved out, its entry fails until it is removed."""
     small = note(sizes=DECLARED, unsized=("tags",))
     listed = Deviations({"note.body": ("one row per note", "not yet ordered"), "gone.ct": ("x", "y")}, ("note",))
     assert column_sizes.deviation_problems([small], listed) == [
         "tests/platform/column_deviations.json: gone.ct is no column whose total lacks a bound any more (remove the"
-        " entry: the list only shrinks)",
+        " entry)",
         "tests/platform/column_deviations.json: note.body is no column whose total lacks a bound any more (remove the"
-        " entry: the list only shrinks)",
-        "tests/platform/column_deviations.json: note is no table whose rows never go any more (remove the entry:"
-        " the list only shrinks)",
+        " entry)",
+        "tests/platform/column_deviations.json: note is no table whose rows never go any more (remove the entry)",
     ]
     # a declaration of a column that is no column any more judges nothing
     assert column_sizes.verdicts(note(columns=(("id", "uuid"),), sizes=DECLARED)) == {}

@@ -67,6 +67,9 @@ The derivation, with the proposed thresholds:
 | at most 8192 bytes | `latest`, `entity`, `retention` | bounded |
 | at most 8192 bytes | `record` | endless: small values, but the rows never go |
 
+A column nobody examined yet (`unsized`, section 7) is judged as a small value until it is examined: endless in a `record` table, bounded in every other.
+That verdict is an assumption and no finding, so a column that holds content can still pass as bounded there.
+
 Why 8192 bytes.
 A page of PostgreSQL has 8 KiB, and a row has to fit into one.
 PostgreSQL compresses a row above about 2 kB and moves its large values out of line, into a second relation of the same table that is read through its own index in pieces of about 2 kB.
@@ -104,7 +107,10 @@ The per-value threshold is one input of the derivation and not the measure.
 
 ### 5. The store
 
-Pull request #5846 builds the store for context objects: the bytes of checkpoints, final archives and logs lie outside the database, and the row keeps reference, hash and state.
+Pull request #5846 builds the store for context objects: the bytes of new checkpoints, final archives and logs lie outside the database, and the row keeps reference, hash and state.
+It moves no existing row: the pieces already in `context_chunk.ct` leave by the retention of their objects or by a later move, which is not yet ordered.
+The archive `context_chunk_removed` is not moved at all, because its rows go after 72 hours; it empties once the live rows hold no piece any more.
+The column `ct` goes only with a further change after that.
 Every later move uses that store and does not build a second one.
 What a move needs beyond it (an append-only layout for history, a read by address and range, its backup) is decided with that move.
 Pull request #5835, the final archive of every subagent, builds on #5846 and adds objects, not columns.
@@ -122,7 +128,9 @@ Measured in the catalog of the production database on 2027-01-02; GB are 2^30 by
 - `context_chunk`: 20.5 GB in about 70,000 rows, nearly all out of line.
 - `github_delivery_raw`: 6.5 GB on disk for 17 GB of body bytes, 1,083,824 deliveries in 13 days.
   A body has 17,025 bytes on average, a median of 13,434, a 99th percentile of 48,871 and a maximum of 1,026,397.
-  About 85,000 deliveries and 1.0 to 1.8 GB of bodies arrive per day; `workflow_run` holds 6.5 GB, `check_run` 4.7, `pull_request` 2.4, `check_suite` 1.7, `push` 1.2 and `status` 1.0.
+  About 85,000 deliveries and 1.0 to 1.8 GB of bodies arrive per day.
+  The largest event kinds are `workflow_run` with 6.5 GB, `check_run` 4.7, `pull_request` 2.4, `check_suite` 1.7, `push` 1.2 and `status` 1.0.
+  Each of these is a rounded figure, so their sum is not exact; the total is the about 17 GB above.
 - `access_decision`: 0.83 GB, of which 775 MB lie out of line in 164,161 rows.
 - `attachment_chunk`: 95 MB in 220 rows; monitor parts, request envelopes and attachments are small today.
 
@@ -135,10 +143,10 @@ The last two columns are a proposal; each move decides its own details.
 | --- | --- | --- | --- | --- |
 | `event` | 44.61 | 11.71 | content to the store, history of closed tasks to the store | the primary key and the indexes of open tasks |
 | `audit` | 44.29 | 32.87 | history to the store, the chain head stays | the primary key of the rows not yet handed over |
-| `context_chunk` | 20.47 | 0.01 | content to the store (#5846) | none, the table goes |
+| `context_chunk` | 20.47 | 0.01 | new content to the store (#5846), existing content by retention or a later move | the primary key, small rows stay |
 | `github_delivery_raw` | 6.45 | 0.12 | content and history to the store | none, the table goes |
 | `row_history` | 4.21 | 0.86 | history to the store, the rows the hub reads stay | those of the hub's own reads of kept rows |
-| `context_chunk_removed` | 3.05 | 0.00 | content to the store (#5846) | none, the table goes |
+| `context_chunk_removed` | 3.05 | 0.00 | its content empties by its 72 hours once the live rows hold none | as today, small rows stay |
 | `metric_sample` | 2.47 | 1.24 | series to the store or the metrics system | none, the table goes |
 | `metric_sample_removed` | 2.36 | 0.32 | series to the store or the metrics system | none, the table goes |
 | `audit_read_wait` | 1.78 | 0.52 | history to the store | none, the table goes |
@@ -188,7 +196,7 @@ The steps by what they remove at most, so that the sum shows the path:
 
 | Step | Tables | GB today |
 | --- | --- | --- |
-| 1 | `context_chunk` and its archive (#5846) | 23.5 |
+| 1 | `context_chunk` and its archive: content (new: #5846; existing: retention or a later move) | 23.5 |
 | 2 | `event`: content, and the history of closed tasks | 44.6 |
 | 3 | `audit`: history, and with it its indexes | 44.3 |
 | 4 | `github_delivery_raw`, `access_decision`, `job_memory`: content and history | 7.8 |
@@ -196,10 +204,11 @@ The steps by what they remove at most, so that the sum shows the path:
 | 6 | the series: metric samples, rollups and hourly counts | 8.0 |
 | 7 | `attachment_chunk` | 0.1 |
 | Sum | what leaves at most | 136.7 |
-| Rest | 17 tables of the 50 that stay, and the other 506 tables | 4.3 |
+| Rest | 17 tables of the 50 that no step names, and the other 506 tables | 4.3 |
 
 What this shows, and what is not known.
 
+- A step counts the whole table, also where small rows stay; for `context_chunk` that is one row per piece, which the table's 20.5 GB do not show apart.
 - Moving content out is not enough: 43.5 GB of the database lie out of line and 52.8 GB are indexes, and the rest are rows, most of them history.
 - The steps 1 to 7 leave at most 4.3 GB, which is still above the bound.
   3.5 GB of it are tables that stay: `operation` with 1.13 GB (0.79 GB of it indexes), `metric_latest` with 0.60 GB (0.57 GB of it indexes for 128,211 rows), and fifteen more.
@@ -229,13 +238,15 @@ Findings this record names and does not decide.
 - **The runner store.**
   `tests/platform/runner/schema/<table>.json` names every column with its type, and the same keys; `growth` names the kind of the table.
 - **Not examined yet.**
-  A column nobody examined stands under `unsized`.
-  The test fixes the number of such columns and of runner tables without a verified growth, so the numbers only fall, and a new column or table never joins them.
+  A column nobody examined stands under `unsized` and is judged as a small value until it is examined (section 2).
+  The test fixes the number of such columns and of runner tables without a verified growth, so neither number can rise without a change of the test itself.
+  Which columns and tables they are it does not fix.
 - **The deviations.**
   `tests/platform/column_deviations.json` lists every column whose verdict is content, with what makes it grow and what closes it, and every table whose verdict is endless.
-  A column or table that needs an entry and has none fails, and so does an entry that matches nothing any more: the list only shrinks.
+  A column or table that needs an entry and has none fails, and so does an entry that matches nothing any more.
+  Whether a new entry has the decision it needs is for the review.
 
-The numbers at the merge base of this record.
+The numbers at commit `386e6f62` of `develop`, where this record was made.
 
 | | Hub | Runner store |
 | --- | --- | --- |
@@ -261,10 +272,16 @@ How a pull request that adds a column passes.
 - A larger value, a value without a bound, or a new table of kind `record` fails with a message that names the file and what to do: store the content as an object, give the table a retention, or bring the owner's decision and the entry on the list of deviations.
 - A pull request opened before this record meets the guard when it takes `develop` in: it adds the `sizes` entry for its new column, and a new runner table gets its file.
   Two pull requests that add columns to different tables change different files and do not conflict.
-- A pull request that moves a column out removes its entries, and the guard fails until it does; #5846 removes `context_chunk.ct` that way.
+- A pull request that moves a column out removes its entries, and the guard fails until it does.
+  #5846 is no such case: `context_chunk.ct` stays a column that holds content, so its entries stay until the change that drops it.
+- #5846 adds the columns `size` and `place` to `context_chunk`, and whichever of #5846 and this record merges second brings the file in line.
+  `size` is an integer and needs no entry.
+  `place` is a text, and `sizes` of `tests/platform/hub/schema/context_chunk.json` gets `["place", 6, "check: one of 2 values (NOT VALID: rows older than the check are not judged)"]`.
 
 What the guard does not see.
 
+- It fixes the number of the columns under `unsized` and not their names.
+  A new column put there in exchange for an examined one leaves the number as it was, and the same holds for a runner table without `growth`; the review checks that.
 - It trusts the reason of a `code:` bound; the review checks the place it names.
   That a `check:` reason names a column with a CHECK is compared with the migrated schema in `tests/platform/hub/test_schema.py`, what the CHECK says is for the review.
 - It measures nothing; a declared bound that production exceeds shows only in the measurement of section 10.
@@ -329,7 +346,8 @@ This record decides none of them; each needs the owner's decision or an amendmen
 
 ### 11. The order of the moves
 
-1. Context objects (#5846), then the final archive of every subagent (#5835) on top of it.
+1. Context objects: new ones go to the store with #5846, then the final archive of every subagent (#5835) builds on top of it.
+   The move of the existing pieces is a step of its own after #5846 and not yet ordered; what the retention removes before it need not move.
 2. `github_delivery_raw`: the fields later statements read become columns, the body goes to the store.
    It is the largest column that is never deleted, it is plaintext, and it decides nothing of section 8 or 9.
 3. `event`, once its case of section 8 is decided.
@@ -345,7 +363,7 @@ Pull requests that already bound or shrink such data stay valid and are not repl
 
 - [ADR-111](111-bounded-hub-storage.md) section 4: a bound per table is no longer enough.
   Every column that can hold large data declares its largest value, and a table of kind `record` is a deviation of this rule.
-- [ADR-072](072-session-context-resume.md) section 5: where the bytes of a context object lie is decided by pull request #5846.
+- [ADR-072](072-session-context-resume.md) section 5: where the bytes of a new context object lie is decided by pull request #5846; the existing pieces stay in their rows until their retention or a later move.
 - [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md): unchanged; its stored answers are the undecided case `fleet_answer` of section 8.
 
 ## Consequences

@@ -5133,8 +5133,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Keeps [E-87](#e-87) unchanged and gives it the same rank as the bound.
   Touches [E-101](#e-101) where a stored answer is large.
 - **Umsetzung:** offen – [ADR-5855](adr/5855-no-large-data-in-a-database.md) (pull request #5855) brings the rule texts, the measured state, the order of the moves and a static guard; it moves no data.
-  The guard makes every column that can hold large data declare its largest value, and fails for a new column or table whose total has no bound.
-  Pull request #5846 moves the first content out, the bytes of context objects.
+  The guard makes every column that can hold large data declare its largest value or stand among those not examined yet, whose number it fixes.
+  It fails for a declared total that has no bound and is not on the list of deviations.
+  That a new column is not put among those not examined in exchange for an examined one is for the review.
+  Pull request #5846 puts the first content outside, the bytes of new context objects; the existing ones leave by their retention or a later move that is not yet ordered.
   What the built state still holds is in [Offene Abweichungen](#d-offen).
 
 <a id="regel-pull-request-records"></a>
@@ -5580,7 +5582,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     In the runner store: the bodies of `outbox` and `outbox_held`, the local copies of sealed events, the parameters, results and answers of `operation`, the file lists of `git_tree`, `orchestrator_state.ct` and `central_kept_copy`; in the guest journal: `journal.body`.
     The complete list is `tests/platform/column_deviations.json`: 45 columns and 160 tables of the hub and 21 columns of the runner store; 446 columns of the hub and 194 of the runner store are not examined yet, and the growth of the runner's tables is not verified.
     Nothing measures the bytes of a column, and the guest journal, the record store and the local store of the agent tool have no guard.
-  - Schließt: pull request #5846 for the context objects; not yet ordered for every other column and table, in the order of [ADR-5855](adr/5855-no-large-data-in-a-database.md) section 11; the cases of its section 8 and the rules of its section 9 need the owner's decision first; the measurement per column and the alert at the bound are pull requests of their own (section 10)
+  - Schließt: #5846 for new context objects only; not yet ordered for the existing ones and every other column and table, in the order of [ADR-5855](adr/5855-no-large-data-in-a-database.md) section 11; the cases of its section 8 and the rules of its section 9 need the owner's decision first; the measurement per column and the alert at the bound are pull requests of their own (section 10)
 - Regel / Stelle: [E-92](#e-92) In sich geschlossene VMs und unabhängige Platzierung
   - Gebauter Stand heute (`develop` 0e570ae): Die VMs einer Session hängen an deren Gerät: die Arbeits-VM (ihr Spiegel kommt vom Gerät der Session), die Browser-VM und, solange es nicht stärker belegt ist, der Subagent; eine Arbeits-VM, die dort nicht passt, kommt nur auf ein anderes Gerät, wenn die ganze Session umzieht, sonst bleibt sie auf dem Gerät der Session.
     Den `test.run` platziert der Hub auf dem am wenigsten belasteten geeigneten Gerät ([ADR-1776](adr/1776-placed-test-runs.md)), solange der Schalter `placed_test_runs` an ist (`src/agent_hub/features.json`); solange er aus ist, läuft der `test.run` wie bisher auf dem Gerät der Session.
