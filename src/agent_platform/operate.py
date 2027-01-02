@@ -4,12 +4,15 @@ section 13): `browser open`, one command per action, `browser run` for several s
 - **The sandbox.** `browser open` without `--session` creates a task whose session starts without a prompt (as
   `window new` does), so no model works in it, waits for the session's device and opens the platform browser there. With
   `--session` it opens the browser of a session that exists. `browser close` closes the browser, and the task as well
-  when `browser open` created it and nobody prompted it (`_made_here`).
+  when `browser open` created it and nobody prompted it (`_made_here`): the hub closes the task only for its owner and
+  only as long as it holds no prompt (`unprompted`), decided in one step with the prompts of the task. Otherwise the
+  session's device closes the browser, for the owner alone, and the task stays.
 - **The conversation.** Each command sends `browser.operate {session}` to the session's device (its own slot, so two
   commands never replace each other), joins the hub's tunnel of the request (`GET /v1/vnc/{request}`) and sends its
   steps as messages (`agent_runner.vnc.messages`). The device runs each step through the code of a session's `browser_*`
   call and answers it. The hub relays records it cannot open.
-- **Steps** (`STEPS`). `browser run` reads a JSON list of `{"do": <command>, ...}` from stdin. They run in order; the
+- **Steps** (`STEPS`). `browser run` reads a JSON list of `{"do": <command>, ...}` from stdin. Each is checked by the
+  rules the device has for it (`agent_runner.workvm.browser_rules`) before the first one runs. They run in order; the
   first that fails ends the run (`browser_failed` `action_failed` with the steps done before it). Only the last step
   answers the page's snapshot unless a step asks for its own (`"snapshot": true`).
 - **Files.** A step names a file by its plain name only; `--file` names the files that may be read and `--output` the
@@ -33,7 +36,9 @@ section 13): `browser open`, one command per action, `browser run` for several s
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import math
 import os
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -72,13 +77,17 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import WG
 from agent_runner.vnc.messages import Channel, ChannelEnded
 from agent_runner.vnc.tunnel import CLIENT, Connect, SocketClosed, Tunnel, TunnelBroken
+from agent_runner.workvm.browser_rules import SEALED, step_valid
 
 FEATURE = "browser.operate"
 """The feature of a device whose runner serves `browser.operate` (`agent_runner.sync.ws.FEATURES`)."""
-TITLE = "Browser of an agent"
-"""The title of a task `browser open` creates; `browser close` knows the task by it (`_made_here`)."""
+TITLE = "Browser of an agent ({task})"
+"""The title of a task `browser open` creates, with the end of the task's own ID; `browser close` knows the task by it
+(`_made_here`)."""
 SECRET_INFO = P + b"browser-secret\x00"
 """The HPKE info of a sealed secret (`images/workvm/files/usr/local/bin/workvm-browser`)."""
+SEAL_BYTES = 48
+"""What sealing adds to a text: the sender's public key and the tag."""
 POLL_SECONDS = 0.5
 OFFER_SECONDS = 120.0
 """How long the tool waits for the device to offer the conversation: longer than the device waits for a session the hub
@@ -89,6 +98,8 @@ ANSWER_SECONDS = 180.0
 """How long the tool waits for the answer of an action: the helper's own limit, and the start of a fresh sandbox when
 the browser's one was lost."""
 REASON_SECONDS = 5.0
+SECRET_CHARACTERS = 4096
+"""The most UTF-16 units of a value the browser's helper types (`SECRET_LIMIT` there)."""
 UPLOAD_BYTES = 100 * 1024 * 1024
 """The browser's limit of one upload (`agent_runner.workvm.browser.UPLOAD_BYTES`)."""
 MAX_STEPS = 100
@@ -118,7 +129,7 @@ STEPS: Mapping[str, tuple[frozenset[str], frozenset[str]]] = {
     "dialog": (frozenset({"action"}), frozenset({"text"})),
 }
 """The steps with their required and optional fields; `snapshot` is a field of every one but the step `snapshot`. The
-values are those of the `browser_*` tools (`contracts/mcp/objects.json`), which the device checks; `output`, `files`,
+values are those of the `browser_*` tools (`contracts/mcp/objects.json`, `_checked`); `output`, `files`,
 `item` and `field` are the tool's own (module docstring)."""
 
 Sleep = Callable[[float], None]
@@ -203,6 +214,15 @@ def checked_step(entry: object, local: Local, **where: object) -> Step:
         if "item" in entry:
             step.item = uuid_argument(str(entry["item"]))
             step.item_field = str(entry.get("field", step.item_field))
+    return _checked(step, **where)
+
+
+def _checked(step: Step, /, **where: object) -> Step:
+    """The step when the device will take its arguments; `invalid_argument` `step_value` otherwise. A sealed value,
+    which there is only once the conversation runs, is stood for; `secret_of` checks its length."""
+    arguments = step.arguments if step.item is None else {**step.arguments, "secret": SEALED}
+    if not step_valid(step.tool, arguments):
+        raise _wrong("step_value", **where, do=step.do)
     return step
 
 
@@ -265,7 +285,21 @@ def secret_of(account: Account, item_id: str, name: str) -> Secret:
         raise _wrong("item_url", item_id=item_id)
     if name == "url" or not isinstance(value, str):
         raise _wrong("item_field", item_id=item_id, fields=sorted(set(fields) - {"url"}))
-    return Secret(str(url), value)
+    secret = Secret(str(url), value)
+    if not _typable(secret):
+        raise _wrong("item_length", item_id=item_id)
+    return secret
+
+
+def _plaintext(secret: Secret) -> bytes:
+    return json.dumps({"url": secret.url, "value": secret.value}, ensure_ascii=False).encode("utf-8")
+
+
+def _typable(secret: Secret) -> bool:
+    """Whether the helper takes a value of this length and the device the step that carries it sealed."""
+    units = len(secret.value.encode("utf-16-le")) // 2
+    sealed = "A" * len(b64u_encode(bytes(len(_plaintext(secret)) + SEAL_BYTES)))
+    return 1 <= units <= SECRET_CHARACTERS and step_valid("browser_type", {"target": "e1", "secret": sealed})
 
 
 def _past(value: object) -> bool:
@@ -283,8 +317,7 @@ def seal_secret(key: str, secret: Secret) -> str:
         public = b64u_decode(key, 32)
     except CryptoError:
         raise PlatformError("browser_failed", reason="answer_invalid") from None
-    plain = json.dumps({"url": secret.url, "value": secret.value}, ensure_ascii=False).encode("utf-8")
-    return b64u_encode(hpke.seal(public, SECRET_INFO, plain))
+    return b64u_encode(hpke.seal(public, SECRET_INFO, _plaintext(secret)))
 
 
 # --- the conversation ---
@@ -401,13 +434,19 @@ def converse(
     *,
     secrets: Mapping[tuple[str, str], Secret] | None = None,
     options: Options | None = None,
+    deadline: float | None = None,
 ) -> dict[str, Any]:
     """Hold one conversation with the session's device (module docstring); `browser_failed` with its cause when it does
-    not come about or ends before its last answer."""
+    not come about or ends before its last answer. With a `deadline` nothing is awaited beyond it - not the offer, a
+    further try of the tunnel, the other end or the device's word for a failure - and no step is sent after it."""
     opts = options or OPTIONS
+
+    def left(most: float) -> float:
+        return most if deadline is None else min(most, max(0.0, deadline - opts.clock()))
+
     target = _device(account, session, session_row(account, session)["session"])
     prepared = submit(account, target, OPERATE_KIND, {"session": session}, slot=uuid7())
-    found = _offer(account, prepared, OFFER_SECONDS, opts)
+    found = _offer(account, prepared, left(OFFER_SECONDS), opts)
     if found["step"] != "operate":
         cause = str(found.get("code") or found.get("reason") or "timeout")
         raise PlatformError("browser_failed", reason="not_offered", failure=cause, request_id=prepared["id"])
@@ -417,8 +456,11 @@ def converse(
     tunnel = Tunnel(b64u_decode(found["key"], 32), prepared["id"], CLIENT)
 
     async def hold() -> dict[str, Any]:
-        async with connect(url, headers) as socket:
-            if await asyncio.wait_for(socket.recv(), PAIR_SECONDS) != PAIRED:
+        async with contextlib.AsyncExitStack() as stack:
+            async with asyncio.timeout(None if deadline is None else left(math.inf)):
+                socket = await stack.enter_async_context(connect(url, headers))
+                paired = await asyncio.wait_for(socket.recv(), PAIR_SECONDS)
+            if paired != PAIRED or not left(1.0):
                 raise Ended(False)
             channel = Channel(socket, tunnel)
             result = await conversation(Talk(channel, secrets or {}, opts.answer))
@@ -432,7 +474,7 @@ def converse(
         raise PlatformError(
             "browser_failed",
             reason="conversation_ended",
-            failure=_why(account, prepared, opts),
+            failure=_why(account, prepared, left(REASON_SECONDS), opts),
             request_id=prepared["id"],
             may_have_run=sent,
             **({"hub_status": error.status} if isinstance(error, Unjoined) else {}),
@@ -447,9 +489,10 @@ async def _leave(channel: Channel) -> None:
         return
 
 
-def _why(account: Account, prepared: dict[str, Any], options: Options) -> str:
-    """The device's own word for the end of a conversation that broke off, `unreachable` without one."""
-    deadline = options.clock() + REASON_SECONDS
+def _why(account: Account, prepared: dict[str, Any], seconds: float, options: Options) -> str:
+    """The device's own word for the end of a conversation that broke off, `unreachable` without one in `seconds`; it is
+    asked for once at least."""
+    deadline = options.clock() + seconds
     while True:
         try:
             found = progress(read(account, prepared))
@@ -476,6 +519,10 @@ def shown(session: str, answer: Mapping[str, Any]) -> dict[str, Any]:
     return found
 
 
+LOCAL = frozenset({"file_unreadable", "output_unwritable"})
+"""The reasons of a step that stopped at a file of this computer, maybe after others ran."""
+
+
 def perform(account: Account, session: str, steps: Sequence[Step], options: Options | None = None) -> dict[str, Any]:
     """Run `steps` in order; the answers of those that ran. The first that fails raises `browser_failed` with `step`
     (its number) and, as `steps`, what ran before it."""
@@ -495,7 +542,7 @@ def perform(account: Account, session: str, steps: Sequence[Step], options: Opti
     try:
         last = converse(account, session, run, secrets=secrets, options=options)
     except PlatformError as error:
-        if error.code == "browser_failed":
+        if error.code == "browser_failed" or error.fields.get("reason") in LOCAL:
             error.fields.update(session_id=session, step=len(done) + 1, steps=done)
         raise
     return {"session_id": session, "steps": done, "last": last}
@@ -563,10 +610,16 @@ def open_browser(account: Account, args: Any, context: Context) -> dict[str, Any
         raise PlatformError("invalid_argument")
     deadline = OPTIONS.clock() + args.wait
     arguments = {"url": args.url, "idle_seconds": args.idle}
-    step = Step("open", {name: value for name, value in arguments.items() if value is not None})
+    step = _checked(Step("open", {name: value for name, value in arguments.items() if value is not None}))
     if args.session is not None:
         session = uuid_argument(args.session)
-        return _first_page({"session_id": session, **_opened(account, session, step, deadline)})
+        task = str(session_row(account, session)["session"].get("task_id"))
+        try:
+            found = _opened(account, session, step, deadline)
+        except PlatformError as error:
+            error.fields.update(session_id=session, task_id=task)
+            raise
+        return _first_page({"session_id": session, "task_id": task, **found})
     wg = args.wg or home_wg(account)
     if wg is None:
         raise PlatformError("no_org")
@@ -578,7 +631,7 @@ def open_browser(account: Account, args: Any, context: Context) -> dict[str, Any
     else:
         if found.get("session_vm") not in STANDING or OPTIONS.clock() >= deadline:
             return _first_page(found)
-        task_close(account, str(found["task_id"]))
+        _close_unprompted(account, str(found["task_id"]))
     return _first_page(_sandbox(account, wg, step, deadline))
 
 
@@ -594,7 +647,8 @@ def _first_page(found: dict[str, Any]) -> dict[str, Any]:
 
 def _sandbox(account: Account, wg: str, step: Step, deadline: float) -> dict[str, Any]:
     """A new sandbox with its open browser; its task is closed again when that fails."""
-    created = tasks.task_create(account, wg, None, title=TITLE)
+    task = uuid7()
+    created = tasks.task_create(account, wg, None, title=_title(task), task=task)
     session = uuid_argument(str(created["session_id"]))
     try:
         found = _opened(account, session, step, deadline)
@@ -609,9 +663,9 @@ def _opened(account: Account, session: str, step: Step, deadline: float) -> dict
     _await_session(account, session, deadline, OPTIONS)
 
     async def opening(talk: Talk) -> dict[str, Any]:
-        return await talk.ask(step, max(1.0, deadline - OPTIONS.clock()))
+        return await talk.ask(step, max(0.001, deadline - OPTIONS.clock()))
 
-    answer = converse(account, session, opening)
+    answer = converse(account, session, opening, deadline=deadline)
     return {**shown(session, answer), "ok": answer.get("ok"), "error": answer.get("error")}
 
 
@@ -625,18 +679,28 @@ def _lost(error: PlatformError) -> bool:
 
 def _close_again(account: Account, task: str, failure: BaseException) -> None:
     """Close the task of an opening that failed, so no sandbox stays behind; the failure says whether that worked."""
-    closed = True
-    try:
-        task_close(account, task)
-    except PlatformError as error:
-        refusals.refuse("task_close", error, task_id=task)
-        closed = False
+    closed = _close_unprompted(account, task)
     if isinstance(failure, PlatformError):
         failure.fields.update(task_id=task, task_closed=closed)
 
 
+def _close_unprompted(account: Account, task: str) -> bool:
+    """Close a task `browser open` made while nobody prompted it; whether the hub did."""
+    try:
+        task_close(account, task, unprompted=True)
+    except PlatformError as error:
+        refusals.refuse("task_close", error, task_id=task)
+        return False
+    return True
+
+
+def _title(task: str) -> str:
+    return TITLE.format(task=task[-8:])
+
+
 def _made_here(account: Account, task: str, wg: str) -> bool:
-    """Whether `browser open` created the task and nobody gave it work: its title is `TITLE` and it holds no prompt."""
+    """Whether `browser open` created the task and nobody gave it work: its title is the one of its ID (`TITLE`) and
+    it holds no prompt."""
     org = find_org(account, wg)
     items, _last = pull(account, wg, {"kinds": "task.meta,prompt", "task": task})
     events, skipped = open_all(account, org, (WG, wg), items)
@@ -644,7 +708,7 @@ def _made_here(account: Account, task: str, wg: str) -> bool:
     if skipped or len(mine) != len(events) or any(event.get("locked") or event["kind"] == "prompt" for event in mine):
         return False  # what cannot be read may be a prompt: the task stays
     bodies = [event["body"] for event in mine]
-    return bool(bodies) and all(isinstance(body, dict) and body.get("title") == TITLE for body in bodies)
+    return bool(bodies) and all(isinstance(body, dict) and body.get("title") == _title(task) for body in bodies)
 
 
 def close(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -652,28 +716,39 @@ def close(account: Account, args: Any, context: Context) -> dict[str, Any]:
     session = uuid_argument(args.session)
     row = session_row(account, session)["session"]
     task, wg = str(row.get("task_id")), str(row["wg_id"])
-    made = _made_here(account, task, wg)
     place = {"session_id": session, "task_id": task, "url": task_url(account, find_org(account, wg), task)}
-    if row.get("state") in FINAL:  # the browser ended with its session
-        found: dict[str, Any] = {"closed": False, "browser_id": None, "reason": "session_ended"}
-    elif made:  # the end of the task ends its session and the browser with it
-        found = {"closed": True, "reason": "task_closed"}
-    else:
+    over = row.get("state") in FINAL
+    ended = {"closed": False, "browser_id": None, "reason": "session_ended"}  # the browser ended with its session
+    if _made_here(account, task, wg) and _closed_by_hub(account, task):  # its session and the browser end with it
+        return {**place, **(ended if over else {"closed": True, "reason": "task_closed"}), "task_closed": True}
+    if over:
+        return {**place, **ended, "task_closed": False}
 
-        async def closing(talk: Talk) -> dict[str, Any]:
-            return await talk.ask(Step("close", {}))
+    async def closing(talk: Talk) -> dict[str, Any]:
+        return await talk.ask(Step("close", {}))
 
-        try:
-            found = converse(account, session, closing)
-        except PlatformError as error:
-            gone = (error.fields.get("reason"), error.fields.get("failure")) == ("not_offered", "no_session")
-            # the device says the same of a session of another person, so the session's own state decides
-            if not gone or session_row(account, session)["session"].get("state") not in FINAL:
-                raise
-            found = {"closed": False, "browser_id": None, "reason": "session_ended"}
-    if made:
-        task_close(account, task)
-    return {**place, **found, "task_closed": made}
+    try:
+        found = converse(account, session, closing)
+    except PlatformError as error:
+        gone = (error.fields.get("reason"), error.fields.get("failure")) == ("not_offered", "no_session")
+        # the device says the same of a session of another person, so the session's own state decides
+        if not gone or session_row(account, session)["session"].get("state") not in FINAL:
+            raise
+        found = ended
+    return {**place, **found, "task_closed": False}
+
+
+def _closed_by_hub(account: Account, task: str) -> bool:
+    """Whether the hub closed the unprompted task; not when it is another person's or got a prompt meanwhile, so its
+    device decides about the browser alone. Any other refusal is the command's."""
+    try:
+        task_close(account, task, unprompted=True)
+    except PlatformError as error:
+        if error.detail.get("reason") not in ("owner", "started"):
+            raise
+        refusals.settled(error)
+        return False
+    return True
 
 
 UNSEEN = frozenset({"unpaired", "not_opened", "handshake_failed", "refused"})

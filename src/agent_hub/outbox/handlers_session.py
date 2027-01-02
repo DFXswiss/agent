@@ -16,7 +16,9 @@ runs on another device than its parent (`agent_hub.operations.remote.jobs`).
 The steps of a start may come ahead of the queue (`agent_hub.outbox.ahead`). The one that comes second - from the queue,
 or from such a push whose answer was lost - is found among the session's transitions and changes nothing: neither the
 state nor the VM or the jobs. It is answered `replayed` (`ItemContext.taken`), or `ok` while the session is still in the
-state of the step.
+state of the step. One thing it still brings: the VM of an open session that has none (`_fill_vm`). A VM from the pool
+belongs to no workgroup at the hub until its own `vm_state` comes with the queue, so a `vm_ready` ahead of that item
+cannot name it, and the copy behind the item can.
 
 ADR-631: the `stopping` and `stopped` with `device_short` of a cut session name the cut turn's prompt
 (`prompt_event_id`, recorded by `apply`). Before the push takes the audit lock (`prepare`, called by
@@ -41,12 +43,19 @@ from agent_hub.operations import remote
 from agent_hub.outbox.base import ItemContext, PushContext, moment
 from agent_hub.outbox.bodies import RawItem, SessionTransitionBody
 from agent_hub.outbox.handlers_vm import chooses_vms, link_session_vm
-from agent_hub.sessions import prompts
+from agent_hub.sessions import prompts, rows
 from agent_hub.sessions.derive import FINAL
 from agent_hub.sessions.transitions import apply
 
 AFTER_TURN = "after_turn"
 MOVE = "move"
+SET_VM = (
+    "UPDATE hub.session s SET vm_id = %s WHERE s.id = %s AND s.device_id = %s AND NOT EXISTS (SELECT 1"
+    " FROM hub.vm v WHERE v.id = %s AND (v.device_id <> s.device_id OR v.wg_id IS DISTINCT FROM s.wg_id))"
+)
+FILL_VM = SET_VM + " AND s.vm_id IS NULL AND s.ended_at IS NULL RETURNING s.org_id"
+"""`SET_VM` for a session without a VM alone, by its primary key. Nothing ever takes the VM of a session away, so a late
+copy of a step cannot bring a former one back."""
 
 
 def session_of(raw: RawItem) -> UUID | None:
@@ -91,6 +100,15 @@ def prepare(push: PushContext, items: Sequence[RawItem]) -> None:
             push.rooms[(MOVE, session_id)] = prompts.move_plan(push.connection, session_id, push.now)
 
 
+def _fill_vm(item: ItemContext, body: SessionTransitionBody) -> None:
+    """Give an open session that has no VM the one the second copy of a step names, and show it (`FILL_VM`)."""
+    if body.vm_id is None:
+        return
+    filled = item.connection.execute(FILL_VM, (body.vm_id, body.session_id, item.device, body.vm_id)).fetchone()
+    if filled is not None:
+        item.effects.org_frame(filled[0], "session", rows.session_frame(item.connection, body.session_id))
+
+
 def handle(item: ItemContext, body: SessionTransitionBody) -> None:
     """Apply the reported transition and keep its frames and signals for after the commit."""
     session_id = str(body.session_id)
@@ -119,21 +137,18 @@ def handle(item: ItemContext, body: SessionTransitionBody) -> None:
         later=item.push.settling,
     )
     item.owes = None if applied.owes is None else (applied.owes, body.state, applied.turn)
-    if applied.taken:
-        item.taken = True  # everything it reports was stored when it came first
+    if applied.taken or applied.repeated:
+        # stored when it came first; `repeated`: the session is still there, `ok`. Its VM and jobs may have changed
+        # since, so they stay
+        item.taken = applied.taken
+        _fill_vm(item, body)
         return
-    if applied.repeated:
-        return  # the same, but the session is still there: `ok`; its VM and jobs may have changed since, so they stay
     # ADR-775 section 3: a transition the device wrote after its claim of a start outside the permitted access closes it
     # - only one that changed the state: the current state again (a resync report, `_rewait`) stores no model access
     if applied.changed:
         claims.answered(item.connection, item.device, body.session_id, body.state, item.origin_seq)
     if body.vm_id is not None:
-        item.connection.execute(
-            "UPDATE hub.session s SET vm_id = %s WHERE s.id = %s AND s.device_id = %s AND NOT EXISTS (SELECT 1"
-            " FROM hub.vm v WHERE v.id = %s AND (v.device_id <> s.device_id OR v.wg_id IS DISTINCT FROM s.wg_id))",
-            (body.vm_id, body.session_id, item.device, body.vm_id),
-        )
+        item.connection.execute(SET_VM, (body.vm_id, body.session_id, item.device, body.vm_id))
     elif not chooses_vms(item.connection, item.device):
         link_session_vm(item, body.session_id)
     if body.jobs is not None:

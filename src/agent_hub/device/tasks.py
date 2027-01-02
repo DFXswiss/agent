@@ -211,8 +211,25 @@ def list_tasks(
     }
 
 
-def get_task(connection: Connection, view: DeviceView, task: UUID) -> dict[str, Any]:
-    """A task of an assigned workgroup with its sessions and operations."""
+_OPERATIONS = (
+    "SELECT coalesce('[' || string_agg(row_to_json((SELECT r FROM (SELECT o.id, o.type, o.state,"
+    " CASE WHEN o.error_code = %s AND NOT " + compat.KNOWS_COLUMN + " THEN coalesce(%s::jsonb ->> o.type, %s)"
+    " ELSE o.error_code END AS error_code, o.result_event_id) r))::text, ',' ORDER BY o.created_at, o.id) || ']',"
+    " '[]') FROM hub.operation o WHERE o.task_id = %s"
+)
+"""The operations of a task as one JSON text, oldest first, with `runner_outdated` in the form the reading device knows
+(`agent_hub.compat.device_code`)."""
+
+
+def _operations_params(device: object, task: UUID) -> tuple[object, ...]:
+    others = json.dumps(compat.other_fallbacks())
+    return (compat.CODE, *compat.knows_params(device), others, compat.FALLBACK, task)
+
+
+def get_task(connection: Connection, view: DeviceView, task: UUID) -> bytes:
+    """A task of an assigned workgroup with its sessions and operations, as the JSON text of the answer. The database
+    writes the list of the operations (`_OPERATIONS`): a task has thousands of them, and every one made an object of
+    its own in the one hub process, which every other request waited for (V54 of the hub call inventory)."""
     row = connection.execute(f"SELECT {_TASK_COLUMNS} FROM hub.task t WHERE t.id = %s", (task,)).fetchone()
     if row is None or not view.reads_wg(row[2]):
         raise HubError("not_found")
@@ -224,19 +241,8 @@ def get_task(connection: Connection, view: DeviceView, task: UUID) -> dict[str, 
     ]
     for session in sessions:
         session["meaning"] = served(session["state"], session["meaning"])
-    # `runner_outdated` in the form the reading device knows (`agent_hub.compat`): a column of the same statement
-    operations = [
-        {
-            "id": str(found[0]),
-            "type": found[1],
-            "state": found[2],
-            "error_code": compat.device_code(found[3], knows=bool(found[5]), op_type=found[1]),
-            "result_event_id": _json(found[4]),
-        }
-        for found in connection.execute(
-            f"SELECT id, type, state, error_code, result_event_id, {compat.KNOWS_COLUMN} FROM hub.operation"
-            " WHERE task_id = %s ORDER BY created_at, id",
-            (*compat.knows_params(view.device_id), task),
-        )
-    ]
-    return {"task": task_row(row), "sessions": sessions, "operations": operations}
+    operations = connection.execute(_OPERATIONS, _operations_params(view.device_id, task)).fetchone()
+    assert operations is not None  # an aggregate without groups gives one row
+    answer = {"task": task_row(row), "sessions": sessions}
+    head = json.dumps(answer, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    return f'{head[:-1]},"operations":{operations[0]}}}'.encode()

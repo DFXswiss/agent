@@ -1,5 +1,17 @@
 {
   "ended": [
     "0193002d-0000-7000-8000-0000000000d1"
+  ],
+  "standing": [
+    {
+      "placement_id": "0193002d-0000-7000-8000-0000000000d2",
+      "placement_state": "running",
+      "reason": null
+    },
+    {
+      "placement_id": "0193002d-0000-7000-8000-0000000000d3",
+      "placement_state": "lost",
+      "reason": "device_lost"
+    }
   ]
 }

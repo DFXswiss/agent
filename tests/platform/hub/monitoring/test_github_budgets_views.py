@@ -12,6 +12,8 @@ the principal.
   daemon whose own word is of another window, an ended window, a word without any minute, names the store has no word
   of, and with and without `names` and `own` - as objects and as the bytes of their answers.
 - `views` runs at most three statements whatever the number of budgets.
+- The minutes are added up in the database: with every minute of more than an hour the views are still those of the
+  single minutes, at every second of a minute, and a budget is read in a few rows instead of one per minute.
 - The route, counted at the hub's timer line (`hub.request ... statements=N`), against the route as it was (its
   device row read and the views per budget, restored here): `2b - 1` statements less with `b` budgets, and a budget
   more costs one statement now (its word), on the reading side none.
@@ -185,6 +187,58 @@ def test_the_views_are_those_of_the_code_as_it_was(watch: Watch) -> None:
     # the estate reached what it is for: several windows, views with and without sessions
     assert len(windows) >= 3, windows
     assert {0, 1, 2} <= sessions, sessions
+
+
+class Rows(Counted):
+    """A connection that keeps the number of rows of the minutes' statement."""
+
+    def __init__(self, connection: Any) -> None:
+        super().__init__(connection)
+        self.rows = 0
+
+    def execute(self, *args: Any, **kwargs: Any) -> Any:
+        answer = super().execute(*args, **kwargs)
+        if args[0] == store.VIEW_COUNTS:
+            self.rows += answer.rowcount
+        return answer
+
+
+@pytest.mark.parametrize("second", [0, 1, 30, 59])
+def test_the_added_up_minutes_give_the_view_of_the_single_ones(watch: Watch, second: int) -> None:
+    now = watch.now().replace(second=second, microsecond=0)
+    minute = now.replace(second=0)
+    # windows that end now, within the hour and in an hour: their first minute lies at every place of the range
+    lefts = (1, 59, 900, 1799, 3540, 3600)
+    resets = {f"installation:{n}": now + timedelta(seconds=left) for n, left in enumerate(lefts)}
+    for n, (identity, reset) in enumerate(resets.items()):
+        watch.desk.execute(
+            "INSERT INTO hub.github_budget_word (device_id, identity, resource, rate_limit, remaining, reset_at,"
+            " seen_at, received_at) VALUES (%s, %s, 'core', 5000, %s, %s, %s, %s)",
+            watch.shared.id,
+            identity,
+            4000 - n,
+            reset,
+            now,
+            now,
+        )
+        # every minute from before the range to one that has not begun, each with figures of its own
+        for back in range(-1, 64):
+            watch.desk.execute(
+                "INSERT INTO hub.github_budget_count (identity, resource, minute, rate_limit, remaining_min,"
+                " counted_write, counted_read, counted_background, held_write, held_read, held_background,"
+                " longest_write, longest_read, longest_background)"
+                " VALUES (%s, 'core', %s, 5000, 4000, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                identity,
+                minute - timedelta(minutes=back),
+                *((back + 2) * factor % 97 for factor in (3, 5, 7, 11, 13, 17, 19, 23, 29)),
+            )
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        rows = Rows(connection)
+        found = store.views(rows, now)
+        assert found == views_before(connection, now)
+    assert {entry.identity for entry in found} == set(resets)
+    assert len({entry.floors["background"] for entry in found}) > 1  # the windows' own counts reached the floors
+    assert rows.rows <= 5 * len(resets)
 
 
 @pytest.mark.parametrize("count", [1, 6, 20])

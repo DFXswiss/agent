@@ -199,16 +199,13 @@ def test_a_decertification_ends_the_revoked_keys_before_it_is_laid_over_the_answ
         appended=[(4, {"type": "device_decertify"})],
         revoked=[(user, device)],
         hints=["hint"],
-        notices=[],
+        support_due="support",
         head=SimpleNamespace(to_json=lambda: {"seq": 4}),
     )
 
     async def committed(*_given: Any) -> Any:
         steps.append("commit")
         return result
-
-    async def notified(*_given: Any) -> None:
-        steps.append("notices")
 
     def lay(*_given: Any) -> None:
         steps.append("lay")
@@ -218,7 +215,7 @@ def test_a_decertification_ends_the_revoked_keys_before_it_is_laid_over_the_answ
         raise RuntimeError("no database")
 
     monkeypatch.setattr(routes, "in_transaction", committed)
-    monkeypatch.setattr(routes, "publish_rows_async", notified)
+    monkeypatch.setattr(routes, "support_people", SimpleNamespace(wake_for=steps.append))
     monkeypatch.setattr(routes, "org_logs", SimpleNamespace(PLATFORM_LOGS=SimpleNamespace(put=lambda _state: None)))
     monkeypatch.setattr(routes, "candidate_rows", SimpleNamespace(moved=lambda **_given: None))
     monkeypatch.setattr(routes, "publish", lambda *_given: steps.append("decertified"))
@@ -245,7 +242,7 @@ def test_a_decertification_ends_the_revoked_keys_before_it_is_laid_over_the_answ
             asyncio.run(answered())
     else:
         assert asyncio.run(answered()) == {"head": {"seq": 4}}
-    assert steps == ["commit", "decertified", "signal", "close_keys", "hints", "notices", "lay"]
+    assert steps == ["commit", "support", "decertified", "signal", "close_keys", "hints", "lay"]
 
 
 def test_a_laid_change_keeps_what_the_reads_compare_with(monkeypatch: pytest.MonkeyPatch) -> None:

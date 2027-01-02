@@ -41,22 +41,23 @@ class Screens:
     def __init__(self) -> None:
         self.offers: dict[tuple[str, str], Offer] = {}
         self.turns: dict[tuple[str, str], asyncio.Lock] = {}
-        self.newest: dict[tuple[str, str], Offer] = {}
-        """Per screen the offer whose server was started last, until that server was stopped."""
+        self.newest: dict[tuple[str, str], object] = {}
+        """Per screen the start whose server runs (`start`), until that server was stopped."""
 
-    async def start(self, offer: Offer, password: str) -> None:
-        """Start the server of `offer` for `password` (`ScreenError` when it does not start)."""
+    async def start(self, offer: Offer, password: str, mine: object) -> None:
+        """Start the server of `offer` for `password` (`ScreenError` when it does not start). `mine` is the caller's own
+        and stands for this start in `stop`: several connections may share one offer."""
         key = (offer.kind, offer.target)
         async with self.turns.setdefault(key, asyncio.Lock()):
-            self.newest[key] = offer
+            self.newest[key] = mine
             await offer.screen.start(password)
 
-    async def stop(self, offer: Offer) -> None:
-        """Stop the server of `offer`, unless a newer offer of the same screen replaced it."""
+    async def stop(self, offer: Offer, mine: object) -> None:
+        """Stop the server the caller started as `mine`, unless a newer start of the same screen replaced it."""
         key = (offer.kind, offer.target)
         turn = self.turns.setdefault(key, asyncio.Lock())
         async with turn:
-            if self.newest.get(key) is offer:
+            if self.newest.get(key) is mine:
                 del self.newest[key]
                 with contextlib.suppress(Exception):
                     await offer.screen.stop()

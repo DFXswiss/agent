@@ -1275,7 +1275,7 @@ A person's tool that types a field of a vault item into a sandbox browser seals 
 
 - the helper draws an X25519 key pair at its start and keeps it in its process only; the step `key` of `browser.operate` answers the public half (b64u, 32 B);
 - `sealed = b64u(HPKE(pk_helper, info=P‖"browser-secret\0", {"url","value"}))`, mode base with the suite of §1, empty AAD; `url` is the item's `url`, an `https` address whose origin the helper alone reads (as its browser does), `value` 1 to 4096 characters;
-- the helper opens it, types the value only into a field of a frame of exactly that origin, and masks it in every later answer.
+- the helper opens it, types the value only into a field of a frame of exactly that origin, covers that field and masks the value everywhere else in every later answer.
 
 The public key has no signature.
 It comes through the encrypted tunnel from the session's device, which runs the browser's VM: whoever controls that device could give a key of its own and read the value, as it could read the page it is typed into.
@@ -2418,8 +2418,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: each responsible person hears once that a branch is red and once that it is green again
 - Data: What happens next on an open pull request of a core repository (ADR-3368, `hub.core_pull_shown`; `hub.core_pull_next` of the release before): the kind of its state, the step, the ID of the session or operation that has it, the times since when and until when, and the workgroups it names
   - Purpose: the list of every open pull request, which reads the stored answer
-- Data: What the next step of an own open pull request waits for (ADR-1517 section 10, `hub.core_pull_wait`): the head commit, one word for the step or the ID of the session or operation that has it, and since when the hub sees that; never a title or a text
-  - Purpose: the guard of open pull requests, which counts a wait of more than an hour as lost
+- Data: What the next step of an own open pull request waits for (ADR-1517 section 10, `hub.core_pull_wait`): the head commit, one word for the step or the ID of the session or operation that has it, since when the hub sees that, and for how many seconds the newest notice was on offer before; never a title or a text
+  - Purpose: the guard of open pull requests, which counts a wait of more than an hour as lost and calls a device silent only after its notice was on offer for ten minutes
 - Data: What the page "Pull Requests" shows of the open pull requests (ADR-1516 sections 13 and 16, `hub.core_pull_shown`, `hub.core_pull_counted`, `hub.core_repo_worked`, `hub.core_pull_figure`, `hub.core_pull_person_figure`, `hub.core_pull_open_slot`, `hub.core_pull_open_point`, `hub.core_pull_open_window`):
   state, blockers, the condition word of the merge that holds one with what was found, next actor, age class, the IDs of the responsible task, its workgroup and person, the names of the setting's repositories, and counts per workgroup and person, also per person over the workgroups a member reads; never a title or a text
   - Purpose: the lists, figures and charts of that page, which reads the stored values

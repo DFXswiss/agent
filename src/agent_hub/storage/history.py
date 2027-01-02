@@ -984,11 +984,17 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         ),
         # the repositories an organization's installation reaches as GitHub last answered (ADR-1316 D-2, migration
         # 20261222193000_pr_link_pull): a new list is kept, an answer or failed ask that moves only its times is not
-        "installation_reach": (Kept(ORG, ("org_id",), bumped=("read_at", "failed_at")),),
+        "installation_reach": (Kept(ORG, ("org_id",), bumped=("read_at", "failed_at", "writes_at")),),
         "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
         # whether a branch is in the repository (HOT-33, 20270101060000_core_branch_place): a push to a branch that is
         # there moves only the times
-        "core_branch_place": (Kept(ORG, ("repo_id", "name"), bumped=("at", "pushed_at")),),
+        "core_branch_place": (
+            Kept(
+                ORG,
+                ("repo_id", "name"),
+                bumped=("at", "pushed_at", "pushed_from", "pushed_until", "deleted_from", "deleted_until", "judged_at"),
+            ),
+        ),
         # the red branches (ADR-4679, 20261231070500_core_branch_red): the judge writes only what changed
         "core_branch_head": (Kept(ORG, ("branch_id", "head_sha")),),
         "core_branch_red": (Kept(ORG, ("id",)),),
@@ -1391,6 +1397,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " told; each access stays in support_access, what was told in notification (ADR-096 section 5, migration"
             " 20261227101518_support_access_due)",
         ),
+        "support_people_due": (
+            "3c",
+            "the organizations still to be told that a person joined or left support: the job support.tell_people takes"
+            " off what it told; the change stays in platform_entry, what was told in audit and notification (ADR-096"
+            " section 5, migration 20270102014000_support_people_due)",
+        ),
         "task_count_job": (
             "3c",
             "the one row of the job tasks.counts: its watermark and failures (20261223094944_task_counts_kept)",
@@ -1507,6 +1519,25 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the marks of the totals a change moved, removed by the job workgroups.list_totals with its count; the"
             " changes are in their own tables (20261229204500_list_totals)",
+        ),
+        "attention_org_total": (
+            "3c",
+            "the open tasks of each person per organization and situation, counted from task_attention, org_member and"
+            " wg_access by the job attention.organizations (20270102011540_attention_org_total)",
+        ),
+        "attention_org_due": (
+            "3c",
+            "the marks of the numbers a change moved, removed by the job attention.organizations with its count; the"
+            " changes are in their own tables (20270102011540_attention_org_total)",
+        ),
+        "pr_task_part": (
+            "3c",
+            "the tasks that took part in a pull request with their newest time, written by the triggers of"
+            " pr_involvement and pr_link from the two (20270102011538_pr_task_part)",
+        ),
+        "pr_part_total": (
+            "3c",
+            "the number of these tasks per pull request, written by the same triggers (20270102011538_pr_task_part)",
         ),
         "release_total": (
             "3c",

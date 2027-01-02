@@ -727,6 +727,76 @@ def test_a_held_audit_lock_neither_holds_the_job_nor_loses_an_obligation(checkpo
         assert obligations.SWEEP.left() == {}
 
 
+def _moves_before(connection: Any, pull: obligations.Pull) -> tuple[bool, obligations.Obligation | None]:
+    """`obligations.moves` of one pull request as it was before the pass looked at several together."""
+    row = connection.execute(obligations._CORE_PULL, pull).fetchone()
+    if row is None or row[0] != "merged" or row[2] or row[1] not in obligations.REVIEWED_BASES or not row[10]:
+        return False, None
+    facts = obligations._hub_facts(connection, pull, row)
+    found = obligations.find_pull(connection, pull)
+    if found is None:
+        return facts.decisive and connection.execute(obligations._RESPONSIBLE, pull).fetchone() is not None, None
+    if not found.met and facts != found.hub:
+        return True, found
+    owed = obligations.of_task(connection, found.task_id)
+    fixes = obligations._fixes_sent(connection, owed)()
+    return any(not each.met and (each.id in fixes or each.state == obligations.MET) for each in owed), found
+
+
+def test_a_look_at_many_pull_requests_answers_as_one_look_each(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191: the pass looks at many pull requests in a fixed number of statements, with the answers of one look per
+    pull request, and a pass cut into pieces counts the same obligations."""
+    task, session = checkpoints.outbox.session()
+    repo = core_repo(checkpoints, task)
+    assert link(checkpoints, session)[0] == 200
+    idle(checkpoints, task, session)
+    stale: Review = (1, "no_defect", False)
+    defect: Review = (1, "defects", True)
+    reviews = [(CLEAN, CLEAN), (NONE, NONE), (CLEAN, NONE), (CLEAN, defect), (stale, CLEAN), (defect, CLEAN)]
+    for place, (review1, review2) in enumerate(reviews):
+        for number in (10 + place, 20 + place, 30 + place):
+            core_pull(checkpoints, repo, number, review1=review1, review2=review2)
+        core_task(checkpoints, repo, 10 + place, task)  # booked by the pass below
+    core_pull(checkpoints, repo, 40, review1=NONE, state="open")
+    core_pull(checkpoints, repo, 41, review1=NONE, base="main")
+    core_pull(checkpoints, repo, 42, review1=NONE, release=True)
+    core_pull(checkpoints, repo, 43, review1=NONE, written_by="delivery")
+    open_ones = sweep(checkpoints)
+    assert open_ones > 0
+    for place in range(len(reviews)):
+        core_task(checkpoints, repo, 20 + place, task)  # owed, not booked yet; those from 30 on have no task
+    core_pull(checkpoints, repo, 11, review1=CLEAN, review2=NONE)  # booked, and its facts moved since
+    pulls = [(repo, number) for number in (*range(10, 16), *range(20, 26), *range(30, 36), *range(40, 45))]
+
+    class Counted:
+        statements = 0
+
+        def __init__(self, connection: Any) -> None:
+            self.connection = connection
+
+        def execute(self, *args: Any, **options: Any) -> Any:
+            self.statements += 1
+            return self.connection.execute(*args, **options)
+
+    with checkpoints.outbox.hub.pool.connection() as connection:
+        counted: Any = Counted(connection)
+        found = obligations.moves(counted, pulls)
+        assert found == {pull: _moves_before(connection, pull) for pull in pulls}
+        assert obligations.moves(connection, []) == {}
+    assert counted.statements <= 9
+    writing = {number for (_repo, number), (writes, _found) in found.items() if writes}
+    assert 11 in writing
+    assert writing & set(range(20, 26))
+    assert not writing & set(range(30, 45))
+    assert {number for (_repo, number), (_writes, owed) in found.items() if owed is not None} < set(range(10, 16))
+    booked = sweep(checkpoints)
+    assert booked > open_ones
+    monkeypatch.setattr(obligations, "LOOKED", 2)
+    assert sweep(checkpoints) == booked
+
+
 def test_the_job_books_every_obligation_while_writers_queue_for_the_audit_lock(checkpoints: Checkpoints) -> None:
     """ADR-4716 section 7: the audit lock is never free and several writers wait for it; every merge that owes a
     review is booked all the same, each once."""

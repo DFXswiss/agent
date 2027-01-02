@@ -59,7 +59,7 @@ def source_item(source: Mapping[str, Any]) -> Item:
     )
 
 
-def items(connection: Connection, now: datetime) -> list[Item]:
-    """One item per live source; at most `registered.MAX_LIVE` are live, and the list has them first."""
-    found = registered.listed(connection, now)["sources"]
-    return [source_item(source) for source in found if source["retired_at"] is None]
+def live(connection: Connection, now: datetime) -> list[dict[str, Any]]:
+    """The live sources with their results, for `source_item`; at most `registered.MAX_LIVE` are live, and the list has
+    them first."""
+    return [source for source in registered.listed(connection, now)["sources"] if source["retired_at"] is None]

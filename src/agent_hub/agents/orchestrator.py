@@ -118,6 +118,7 @@ _FACT_COLUMNS = (
 )
 _FACT_TABLES = "hub.session s JOIN hub.org o ON o.id = s.org_id LEFT JOIN hub.device d ON d.id = s.device_id"
 _FACTS = f"SELECT {_FACT_COLUMNS} FROM {_FACT_TABLES} WHERE s.id = %s"
+_FACTS_OF = f"SELECT {_FACT_COLUMNS} FROM {_FACT_TABLES} WHERE s.id = ANY(%s::uuid[])"
 _PAIRING_COLUMNS = (
     "id, kem_pub, sig_pub, state, expires_at, device_sig, handover_ct, handover_sig, created_at, vm_claim"
 )
@@ -176,6 +177,14 @@ def facts(connection: Connection, session_id: UUID, *, lock: bool = False) -> Se
     if row is None:
         raise HubError("not_found")
     return SessionFacts(*row)
+
+
+def _facts_of(connection: Connection, sessions: list[UUID]) -> dict[UUID, SessionFacts]:
+    """`facts` of many sessions in one statement (`revoke_unfit`); no statement without a session."""
+    if not sessions:
+        return {}
+    rows = connection.execute(_FACTS_OF, (uuid_array(sessions),)).fetchall()
+    return {row[0]: SessionFacts(*row) for row in rows}
 
 
 def _facts_and_newest(
@@ -532,7 +541,9 @@ def store_handover(
     `409 orchestrator_unavailable` once the session may no longer be the orchestrator, `401 signature_invalid` unless
     `sig` is the signature over `orchestrator_handover_text` by who confirmed the pairing (`_signer_key`); a repeat with
     the same values is unchanged, other values are `409 id_conflict`. `step` as in `request`. The answer and the device
-    to hint (None for a repeat)."""
+    to hint (None for a repeat). The audit lock comes before the agent's row, as in every writer of one
+    (`agents.fullaccess`, **Locks**)."""
+    connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
     row = connection.execute(
         "SELECT session_id, handover_ct, handover_sig, confirmed_by FROM hub.agent WHERE id = %s AND user_id = %s"
         " AND state = 'confirmed' AND session_id IS NOT NULL AND expires_at > %s FOR UPDATE",
@@ -763,16 +774,18 @@ it, it is revoked (`session_ended`, `expire_restores`) and the page "Orchestrato
 ended the connection the platform itself had interrupted, and the hosted orchestrator never ends by time (ADR-320)."""
 TAKEOVER = "agent.takeover"
 """The audit action of the takeover (detail `agent`, `step` `parked`, `taken` or `dropped`, and the other session)."""
-_PARKED = (
+_PARKED_ROWS = (
     "SELECT a.id, a.user_id, a.device_id, a.session_id FROM hub.agent a JOIN hub.session s ON s.id = a.session_id"
     " WHERE s.task_id = %(task)s AND s.depth = 0 AND s.id <> %(session)s AND s.state IN ('stopped', 'failed')"
     " AND s.owner_id = %(owner)s AND a.user_id = %(owner)s AND a.state = 'active' AND a.vm_claim = 'missing'"
     " AND a.vm_claim_missing_since > %(after)s"
     f" AND EXISTS (SELECT 1 FROM {ROWS} h WHERE h.task_id = s.task_id AND h.user_id = %(owner)s)"
-    " ORDER BY s.created_at DESC, s.id DESC FOR UPDATE OF a"
+    " ORDER BY s.created_at DESC, s.id DESC"
 )
 """The parked orchestrators of the hosted orchestrator task `task` of `owner` (step 7): active, of an ended main session
 of that same task and owner, other than `session`, newest session first."""
+_PARKED = f"{_PARKED_ROWS} FOR UPDATE OF a"
+"""`_PARKED_ROWS`, locked: only after the audit lock (`agents.fullaccess`, **Locks**)."""
 
 
 def _takeover_audit(
@@ -859,10 +872,9 @@ def _parked_of(task: UUID, session_id: UUID, owner: UUID, now: datetime) -> dict
 def parked_device(connection: Connection, task: UUID, owner: UUID, now: datetime) -> UUID | None:
     """The device that keeps the state of the task's newest parked orchestrator (step 7), None without one: every
     placement of the task's next main session prefers it (`agent_hub.scheduler.load.preference`,
-    `agent_hub.monitorops.orchestrator.place`), so the takeover finds the state there. Read without a lock (`_PARKED`
-    without `FOR UPDATE`)."""
-    sql = _PARKED.replace(" FOR UPDATE OF a", " LIMIT 1")
-    row = connection.execute(sql, _parked_of(task, task, owner, now)).fetchone()
+    `agent_hub.monitorops.orchestrator.place`), so the takeover finds the state there. Read without a lock
+    (`_PARKED_ROWS`)."""
+    row = connection.execute(f"{_PARKED_ROWS} LIMIT 1", _parked_of(task, task, owner, now)).fetchone()
     return None if row is None or row[2] is None else cast(UUID, row[2])
 
 
@@ -919,18 +931,23 @@ def revoke_unfit(
     """Revoke (`session_ended`) every confirmed or active session orchestrator of the organization `org` or on one of
     the devices `decertified` whose session no longer fits (`UNFIT`), in the caller's transaction (a log append,
     decertifications); the `(user, agent)` pairs revoked now. None fits on a device whose certification ended, also
-    when a later entry of the same batch certified the device again."""
+    when a later entry of the same batch certified the device again. Its statements do not grow with the orchestrators:
+    one locks them, the next reads the facts of their sessions, and one revokes the unfit ones (ADR-1191). The audit
+    lock comes before their rows (`agents.fullaccess`, Locks), so the caller locks the rows of an organization first."""
     on = None if decertified is None else uuid_array(decertified)
+    connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
     rows = connection.execute(
         "SELECT a.id, a.user_id, a.session_id FROM hub.agent a JOIN hub.session s ON s.id = a.session_id"
         " WHERE a.state IN ('confirmed', 'active') AND (%s::uuid IS NULL OR s.org_id = %s)"
         " AND (%s::uuid[] IS NULL OR s.device_id = ANY(%s::uuid[])) ORDER BY a.id FOR UPDATE OF a",
         (org, org, on, on),
     ).fetchall()
-    revoked = []
+    found = _facts_of(connection, [session_id for _agent, _user, session_id in rows])
+    if decertified is not None:
+        found = {session_id: replace(each, platform=False) for session_id, each in found.items()}
+    revoked: list[tuple[UUID, UUID]] = []
     for agent_id, user, session_id in rows:
-        found = facts(connection, session_id)
-        if reason(found if decertified is None else replace(found, platform=False)) in UNFIT:
+        if reason(found[session_id]) in UNFIT:
             revoked += _revoke(connection, user, agent_id, now)
     return revoked
 
