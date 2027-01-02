@@ -21,6 +21,7 @@ docs/platform/pull-request-records.md, "The hub acts outside the core repositori
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from copy import deepcopy
 from datetime import timedelta
 from types import SimpleNamespace
@@ -372,7 +373,8 @@ class Waiting(Reader):
         answer = deepcopy(ANSWER)
         answer["repository"]["pullRequest"]["body"] = f"EN: x\n\n## Depends on\n\n- Merge order: {line}\n"
         super().__init__(answer)
-        self.state, self.during = state, lambda: None
+        self.state = state
+        self.during: Callable[[], None] = lambda: None
 
     async def graphql(self, query: str, variables: dict[str, Any]) -> SimpleNamespace:
         if query == outside_read.QUERY:

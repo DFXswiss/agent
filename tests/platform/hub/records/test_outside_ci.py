@@ -443,13 +443,13 @@ def test_the_rows_of_the_hub_answer_without_a_read() -> None:
         Client({"p3": {"state": "MERGED"}}, issues=(GraphQLIssue("FORBIDDEN", ()),)),
     ],
 )
+def test_an_earlier_one_that_does_not_read_holds(client: Client) -> None:
+    assert first(client, "after #3") is True
+
+
 def test_the_hold_names_every_pull_request_it_asked_for() -> None:
     client = Client({"p3": {"state": "OPEN"}, "p4": {"state": "MERGED"}, "p5": {"state": "OPEN"}})
     assert asked_for(client, "after #3, #4 and Someone/Else#5", 4) == ["example-org/outside#3", "someone/else#5"]
-
-
-def test_an_earlier_one_that_does_not_read_holds(client: Client) -> None:
-    assert first(client, "after #3") is True
 
 
 def test_a_rate_limit_ends_the_pass_of_the_earlier_ones_too() -> None:
