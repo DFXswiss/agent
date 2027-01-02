@@ -65,7 +65,7 @@ MOVE_SAMPLES = 2000
 ahead of its live items every 15 s, and these reached the hub up to 17 minutes late until all held samples were sent
 (production, 2027-01-02)."""
 HELD_SAMPLES = 500
-"""The held samples a round moves at least, also when the current round alone has `MOVE_SAMPLES` or more: the held ones
+"""The held samples a round moves at least, of however many held rounds, also when the current round alone has `MOVE_SAMPLES` or more: the held ones
 become fewer in every round that moves any, so none waits until the age rule deletes it behind rounds that are newer."""
 MOVE_ROWS = 100
 """The most held rounds one round reads: each is decoded in the daemon's event loop, also one that does not go out."""
@@ -288,19 +288,19 @@ class OutboxSink:
             )
             rounds: list[list[Sample]] = []
             moved: list[int] = []
-            count = 0
+            room = 0
             for index, (row_id, batch) in enumerate(await cur.fetchall()):
-                # the newest round goes as a whole; of the held ones what still fits, the next one at least in part
-                room = len(batch) if index == 0 else max(MOVE_SAMPLES - count, HELD_SAMPLES if index == 1 else 0)
+                if index == 0:  # the newest round goes as a whole; of the held ones what still fits, the last in part
+                    room = len(batch) + max(MOVE_SAMPLES - len(batch), HELD_SAMPLES)
                 if room <= 0:
                     break
                 rounds.append(batch[:room])
-                count += len(rounds[-1])
                 if len(batch) > room:
                     await conn.execute(
                         "UPDATE runner.metric_pending SET samples = %s WHERE id = %s", (Jsonb(batch[room:]), row_id)
                     )
                     break
+                room -= len(batch)
                 moved.append(row_id)
             held = [sample for batch in reversed(rounds) for sample in batch]  # in the order they were taken
             for chunk in items_of(held):

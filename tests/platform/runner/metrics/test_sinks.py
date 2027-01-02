@@ -530,6 +530,30 @@ def test_sink_moves_a_bounded_number_of_samples_per_round(store_dsn: str, monkey
     assert pending == [3, 2]
 
 
+def test_the_least_of_held_samples_counts_over_the_held_rounds(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A small held round before a large one does not use up what a round moves of the held ones at least."""
+    monkeypatch.setattr(outbox, "MOVE_SAMPLES", 8)
+    monkeypatch.setattr(outbox, "HELD_SAMPLES", 4)
+    sink, sync = outbox.OutboxSink(), sync_runtime()
+    large, small, live = ([sample(100 * turn + index) for index in range(size)] for turn, size in enumerate((6, 1, 7)))
+
+    async def body() -> tuple[int, tuple[list[list[dict[str, Any]]], list[int]]]:
+        pool = await open_pool(store_dsn)
+        try:
+            for batch in (large, small):
+                await sink.offer(pool, sync, 1.0, batch, connected=False, backlog=0)
+            return await sink.offer(pool, sync, 2.0, live, connected=True, backlog=0), await stored(pool)
+        finally:
+            await pool.close()
+
+    moved, (items, pending) = asyncio.run(body())
+    assert moved == 11  # the current round and four held samples of two rounds
+    assert items == [large[:3] + small + live]
+    assert pending == [3]
+
+
 @pytest.mark.parametrize("live", [4, 9], ids=["beside the current round", "a current round over the bound"])
 def test_a_held_round_that_never_fits_goes_out_in_parts(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, live: int
