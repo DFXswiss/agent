@@ -26,7 +26,8 @@ the work on a background thread (the emitter may run on the event loop or in a r
 `wait` drains the queues (tests, shutdown).
 
 There are four such threads, each with its own queue (`_Lane`, ADR-2964). `_STARTING` and `_PLACING` run only
-`started` and `run`, the placement of waiting sessions, which waits for no audit lock (`agent_hub.scheduler.reschedule`, "Locks"):
+`started` and `run`, the placement of waiting sessions, which waits for no audit lock
+(`agent_hub.scheduler.reschedule`, "Locks"):
 `_STARTING` for the workgroups a request left a session for (`on_workgroup`), `_PLACING` for the signals of devices and
 logs. Every device of the platform signals its capacity again and again, and each of those passes goes through all
 waiting sessions of the device's workgroups, so a start somebody asked for just now does not stand behind them (#4724).

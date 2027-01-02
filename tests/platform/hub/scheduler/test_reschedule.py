@@ -334,8 +334,8 @@ def _turns_of(monkeypatch: pytest.MonkeyPatch, then: Callable[[], None] = lambda
 def test_a_start_does_not_wait_behind_the_queue_of_another_workgroup(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """#5918: while the pass of a workgroup with three waiting sessions is under way, another workgroup asks for a start:
-    it gets its turn after at most one more session of the queue, not after all of them."""
+    """#5918: while the pass of a workgroup with three waiting sessions is under way, another one asks for a start: it
+    gets its turn after at most one more session of the queue, not after all of them."""
     queue, asked, other = _two_queues(desk)
     scheduler_signals.bind(desk.hub.app.state.hub)
     scheduler_signals.wait()
@@ -375,12 +375,13 @@ def test_the_pause_of_a_pass_holds_up_no_other_and_a_failing_step_ends_only_its_
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     ran: list[tuple[int, int]] = []
-    gate = threading.Event()
+    begun, gate = threading.Event(), threading.Event()
 
     def started(_where: str, params: tuple[Any, ...]) -> Iterator[float]:
         number = params[0].int
         if number == 0:
-            assert gate.wait(30)  # the others are queued before the first round begins
+            begun.set()
+            assert gate.wait(30)  # the others are queued while the first step of this pass runs
         for step in range(2):
             ran.append((number, step))
             if number == 2:
@@ -392,6 +393,7 @@ def test_the_pause_of_a_pass_holds_up_no_other_and_a_failing_step_ends_only_its_
     with caplog.at_level(logging.ERROR, logger="agent_hub.scheduler"):
         for number in range(4):
             scheduler_signals.on_workgroup(UUID(int=number))
+            assert begun.wait(30)
         gate.set()
         scheduler_signals.wait()
     # the first pass goes on beside the others; the second pauses and comes last; the third ends with its error

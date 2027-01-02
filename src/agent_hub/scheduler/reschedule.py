@@ -5,8 +5,8 @@ A waiting session is a session in state `requested` without a device whose task 
 (an attempt held back after repeated refusals, ADR-075 section 7) has passed. `reschedule(context, wg_ids)` loads the
 scheduler's inputs for each waiting session, by the urgency of its task first and then the oldest first (`ORDER`,
 ADR-2928), the workgroups of one urgency in turn so that none stands behind the whole queue of another (`in_turn`),
-with the task's chosen device and VM (`hub.task.placement_*`), booking every placement on the chosen candidate (a pending
-session there; a new VM it needs takes RAM, CPU and disk), so a device that comes back with room for one
+with the task's chosen device and VM (`hub.task.placement_*`), booking every placement on the chosen candidate (a
+pending session there; a new VM it needs takes RAM, CPU and disk), so a device that comes back with room for one
 does not get every waiting session - that is room. The order balances the occupancy (ADR-1452): each session's
 transaction reads every candidate's work units again after the placement lock (`load.refreshed`), so the sessions
 placed before it - in this round or by any other path - count, and a round spreads over the eligible devices instead
@@ -145,7 +145,7 @@ statement read anyway - through the partial index `session_waiting_ordinary` or 
 its primary key - and reads no further row, so it needs no index of its own (ADR-1191). Within one urgency the
 workgroups take turns (`in_turn`)."""
 type Row = tuple[UUID, UUID, UUID, bool, str]
-"""One waiting session as `steps` reads it: session, task, workgroup, whether it has a parent, and its task's urgency."""
+"""A waiting session as `steps` reads it: session, task, workgroup, whether it has a parent, and its task's urgency."""
 
 
 def wgs_sql(where: str) -> str:
@@ -225,9 +225,9 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
 
 
 def steps(context: Any, wg_ids: Iterable[UUID]) -> Generator[float, None, int]:
-    """Place the waiting sessions of the workgroups (module docstring) one turn at a time; the number of sessions placed.
-    It stops after every turn and names the seconds to wait before the next one (0, or the pause before a further
-    round). It holds no lock and no connection then, so the caller may give another pass its turn
+    """Place the waiting sessions of the workgroups (module docstring) one turn at a time; the number placed. It stops
+    after every turn and names the seconds to wait before the next one (0, or the pause before a further round). It
+    holds no lock and no connection then, so the caller may give another pass its turn
     (`agent_hub.scheduler.signals`). With the switch `child_anywhere` off no call reads a first child among the waiting
     sessions (`FIRSTS_OUT`): the job ends those apart (`end_leftovers`), so neither the statements nor the rows examined
     here grow with their number."""
