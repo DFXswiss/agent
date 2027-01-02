@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, LiteralString
 from uuid import UUID
@@ -66,12 +66,14 @@ facts know that change and say already that the checks passed and the head can b
 @dataclass(frozen=True)
 class _Stored:
     """What the result changed: the open pull requests of the head, those whose CI state moved and those where only the
-    counts did (`handoff.recompute_head`), and the repository where a listed branch did."""
+    counts did (`handoff.recompute_head`), the repository where a listed branch did, and whether the kept facts of the
+    pull requests stay as fresh as they were, so no build is needed."""
 
     numbers: list[int]
     moved: list[int]
     counted: list[int]
-    branches: list[UUID] = field(default_factory=list)
+    branches: list[UUID]
+    kept: bool
 
 
 def _store(connection: Any, repo: handoff.Repo, check: handoff.Check, now: datetime, *, known: bool) -> _Stored | None:
@@ -81,18 +83,19 @@ def _store(connection: Any, repo: handoff.Repo, check: handoff.Check, now: datet
     rows = connection.execute(_OPEN, (repo.id, check.head_sha)).fetchall()
     if not rows:
         return None
-    at = min(changed for _, changed, _ in rows) if known and all(kept for _, _, kept in rows) else now
+    kept = known and all(fresh for _, _, fresh in rows)
+    at = min(changed for _, changed, _ in rows) if kept else now
     if not handoff.write_check(connection, repo, check, at):
         return None
     branches: list[UUID] = []
     moved, counted = handoff.recompute_head(connection, repo, check.head_sha, None, now, branches=branches)
-    return _Stored([int(number) for number, _, _ in rows], moved, counted, branches)
+    return _Stored([int(number) for number, _, _ in rows], moved, counted, branches, kept)
 
 
 def _tell(repo: UUID, check: handoff.Check, stored: _Stored, *, decides: bool) -> None:
     """After the commit: the build first, so the one pass the announcement begins serves both. What `decides` is always
     announced: an earlier ask that still waits for its time (`told.AGAIN_S`) never holds its build."""
-    if check.conclusion != FAILURE:
+    if check.conclusion != FAILURE and not stored.kept:
         for number in stored.numbers if decides else stored.moved:
             told.TOLD.tell([(repo, number)])  # its tries begin anew
             told.again((repo, number))

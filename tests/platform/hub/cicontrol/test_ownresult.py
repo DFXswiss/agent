@@ -1,6 +1,6 @@
-"""ADR-695, addendum of 2027-01-02 (the hub merges in the moment the last merge condition is met): a check result the hub
-wrote itself is stored when GitHub accepted it, and the decision on the merge follows at once, without a wait for the
-delivery (`agent_hub.pulls.ownresult`); real PostgreSQL, GitHub is a double.
+"""ADR-695, addendum of 2027-01-02 (the hub merges in the moment the last merge condition is met): a check result the
+hub wrote itself is stored when GitHub accepted it, and the decision on the merge follows at once, without a wait for
+the delivery (`agent_hub.pulls.ownresult`); real PostgreSQL, GitHub is a double.
 
 Red before the change: the hub knew the end of its own check only from GitHub's delivery or the reader, and its own
 status `agent/migrations` made facts stale that let the head merge."""
@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterator
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -17,9 +18,10 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.automerge.rules.migrations import MIGRATIONS
-from agent_hub.cicontrol import jobs, migrations
+from agent_hub.cicontrol import jobs, migrations, statuses
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app import display
+from agent_hub.measuring.writer import NotWritten
 from agent_hub.pulls import handoff, ownresult, told
 from agent_hub.pulls.queue import DirtyQueue
 from tests.platform.hub.cicontrol.support import BACKEND, NUMBER, Scene, github, scene
@@ -225,6 +227,21 @@ def test_a_status_that_stands_beside_the_check_run_is_known_as_well(scene: Scene
     assert key(scene) in told.TOLD.asked()
 
 
+def test_the_pass_that_keeps_a_standing_status_true_tells_its_result_too(scene: Scene) -> None:
+    """A commit status of the aggregate stands on the head from a device's controller, still `pending`."""
+    accept(scene, {**status(AGGREGATE), "sha": HEAD}, changed(scene) + timedelta(seconds=1), "status")
+    scene.desk.execute("UPDATE hub.core_check SET status = 'pending', conclusion = NULL")
+    scene.review()
+    scene.turn()
+    for order in scene.orders():
+        scene.report(order, "running")
+        scene.report(order, "ended")
+    scene.github.whole = True
+    scene.turn()
+    found = scene.desk.rows("SELECT conclusion FROM hub.core_check WHERE kind = 'status' AND name = %s", AGGREGATE)
+    assert found == [("success",)]
+
+
 def test_an_error_leaves_the_result_to_the_delivery(
     scene: Scene, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -240,6 +257,20 @@ def test_an_error_leaves_the_result_to_the_delivery(
 
 
 # -- the status of the migrations --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("writer", [migrations.Writer(), statuses.ReportWriter()], ids=["migrations", "report"])
+def test_the_real_writers_hand_on_githubs_answer_and_nothing_else(writer: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    answers = [SimpleNamespace(status=201, data=status(AGGREGATE)), SimpleNamespace(status=422, data={"message": "no"})]
+    client = SimpleNamespace(request=lambda *_args, **_kwargs: answers.pop(0))
+    monkeypatch.setattr(type(writer), "client", lambda *_args: client)
+    head: Any = SimpleNamespace(org="org", repo=BACKEND, sha=HEAD)
+    said: tuple[Any, ...] = (head, statuses.Entry(AGGREGATE, "success", "passed"), "https://hub.invented.example")
+    if isinstance(writer, migrations.Writer):
+        said = ("org", BACKEND, HEAD, migrations.FITS, "https://hub.invented.example")
+    assert writer.post(*said) == status(AGGREGATE)
+    with pytest.raises(NotWritten, match="status_http_422"):
+        writer.post(*said)
 
 
 class Posts:
@@ -289,5 +320,6 @@ def test_a_writer_that_commits_late_is_not_hidden_by_the_status(scene: Scene) ->
     before = changed(scene)
     accept(scene, {**status(MIGRATIONS), "sha": HEAD}, before + timedelta(seconds=5), "status", known=True)
     assert fresh(scene)
-    deliver(scene, run("build", 50, "failure"), before + timedelta(seconds=2))
+    other = {"id": 15368, "slug": "github-actions"}
+    deliver(scene, run("build", 50, "failure", app=other), before + timedelta(seconds=2))
     assert (changed(scene), fresh(scene)) == (before + timedelta(seconds=2), False)

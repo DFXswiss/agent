@@ -133,11 +133,12 @@ class GitHub:
             raise GitHubAppError("not_found", 404)
         return RestAnswer({"merge_base_commit": {"sha": self.merge_base}})
 
-    def post(self, _head: Any, entry: statuses.Entry, url: str) -> None:
+    def post(self, _head: Any, entry: statuses.Entry, url: str) -> dict[str, Any] | None:
         if self.fault is not None:
             raise self.fault
         assert "?tab=ci&run=" in url
         self.posted.append((entry.context, entry.state, entry.description.split("] ", 1)[1]))
+        return {"id": 900 + len(self.posted), "context": entry.context, "state": entry.state} if self.whole else None
 
     def send(self, _org: str, repo: str, ident: int | None, body: dict[str, Any]) -> tuple[str, int | None]:
         """A write of a check run; one the App's operation refuses, or GitHub could not carry out, fails the test."""
@@ -219,8 +220,8 @@ class Wire(statuses.ReportWriter):
         source: Any = lambda: self.app  # noqa: E731 - stands for the shared provider (`shared.current`)
         super().__init__(source, lambda: scope)
 
-    def post(self, head: Any, entry: statuses.Entry, url: str) -> None:
-        self.app.github.post(head, entry, url)
+    def post(self, head: Any, entry: statuses.Entry, url: str) -> Any:
+        return self.app.github.post(head, entry, url)
 
 
 class Scene:
