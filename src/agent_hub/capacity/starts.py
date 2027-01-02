@@ -95,8 +95,8 @@ This holds for every kind of start, since the cause is the same; each of them re
 key.
 
 The test VM of a `test.run` on the session's own device has the kind `work` while `placed_test_runs` is off. Its running
-operation keeps the task from a move (`marks.busy`), so it waits for that device alone. Whatever its kind, the test VM of
-a `test.run` has to leave free what the hub keeps on a device for the guaranteed share of the measuring runs, for at
+operation keeps the task from a move (`marks.busy`), so it waits for that device alone. Whatever its kind, the test VM
+of a `test.run` has to leave free what the hub keeps on a device for the guaranteed share of the measuring runs, for at
 most `agent_hub.measuring.share.WAITED` after its request (`_spare`, `_admit_run`).
 
 Only the end of its session or task ends a start before its time (`over`), whatever else the hub holds of the session: a
@@ -472,10 +472,11 @@ def _admit(
             return "waiting", REFUSED
         if turn:
             return "waiting", TURN
-        if not share.leaves(spare, caller, source.capacity, local_reserved(), need):
-            return "waiting", BUSY  # the room is kept for a measuring VM
-        if not _beside(db, caller, source.capacity, need=need, local=local, now=now, reserved=local_reserved()):
-            return "waiting", BUSY  # the grants open there hold the room this start needs
+        reserved = local_reserved()
+        if not share.leaves(spare, caller, source.capacity, reserved, need) or not _beside(
+            db, caller, source.capacity, need=need, local=local, now=now, reserved=reserved
+        ):
+            return "waiting", BUSY  # the room is kept for a measuring VM, or the grants open there hold it
         return (GRANT_YIELD if local == disk.YIELD else "grant"), None
 
     if pinned:
@@ -1563,7 +1564,7 @@ def _exempt(db: room.Connection, device: UUID, req: Request, task_id: UUID) -> b
 
 
 def _spare(
-    db: room.Connection, device: UUID, req: Request, task_id: UUID, now: datetime, online: int, *, since: datetime
+    db: room.Connection, device: UUID, req: Request, task_id: UUID, *, now: datetime, online: int, since: datetime
 ) -> dict[str, int]:
     """The memory the test VM of a `test.run` has to leave free for the measuring runs, by device
     (`agent_hub.measuring.share.kept`), while its ticket waits since `since`; none for every other start. A start
@@ -2126,7 +2127,7 @@ def _dispatch_legacy(  # the built admission of kinds `work` and `ci`, unchanged
         cooling=rebalance.cooling(moved, now),
         refused=refused,
         turn=ahead is not None,
-        spare=_spare(db, device, req, task.id, now, online, since=created),
+        spare=_spare(db, device, req, task.id, now=now, online=online, since=created),
         reads=reads,
     )
     found = None

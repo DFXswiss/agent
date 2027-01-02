@@ -1,6 +1,6 @@
-"""The room the hub keeps for the guaranteed share of the measuring VMs (`agent_hub.measuring.share`, ADR-2852): when and
-on which devices it holds, every path of a CI check and of a test VM that has to leave it free, and what it never holds
-back.
+"""The room the hub keeps for the guaranteed share of the measuring VMs (`agent_hub.measuring.share`, ADR-2852): when
+and on which devices it holds, every path of a CI check and of a test VM that has to leave it free, and what it never
+holds back.
 
 The scene of `test_precedence`: `S` (`scene.short`) runs the main session of the organization's task, `R` (`scene.room`)
 runs nothing. Of two devices the hub keeps one. Half of a device's memory stays free, so `ROOM` has just the room for a

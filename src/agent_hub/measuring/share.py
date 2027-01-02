@@ -159,7 +159,7 @@ def kept(
 
 
 def leaves(
-    spare: Mapping[str, int], device_id: str, capacity: Capacity, reserved: Reserved, need_mib: int, booked: int = 0
+    spare: Mapping[str, int], device_id: str, capacity: Capacity, reserved: Reserved, need_mib: int, *, booked: int = 0
 ) -> bool:
     """Whether a new VM of `need_mib` leaves free what `spare` (`kept`) keeps on the device, beside the memory the hub
     promised there: `reserved` and, where the caller read them, the bookings (`agent_hub.capacity.room.covers`)."""
