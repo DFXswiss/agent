@@ -1099,6 +1099,14 @@ def test_a_workflow_lost_after_the_second_start_left_it_out_gets_one_further_sta
     assert kinds(current, later, done=over) == ["fix_checks", "status"]
 
 
+def test_the_end_of_the_wait_for_the_newest_second_start_is_longer_while_the_further_one_is_due() -> None:
+    """The end the coordinator keeps to as well (`coordinator.machine._second_end`)."""
+    usual = NOW + timedelta(seconds=planner.RERUN_WAIT_SECONDS)
+    longer = usual + timedelta(seconds=planner.CI_WAIT_SECONDS)
+    for restarts, first_loss, end in ((1, False, usual), (1, True, longer), (planner.RESTARTS, True, usual)):
+        assert planner.restart_end(NOW, restarts, first_loss=first_loss) == end
+
+
 def test_the_further_start_waits_for_a_run_of_the_second_start_that_shows_late() -> None:
     """Red before: two minutes after the second start its workflow still counted as lost for the first time while its
     run had not shown yet, so the further start sent the same workflow again."""
