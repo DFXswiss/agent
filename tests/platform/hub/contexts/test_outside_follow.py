@@ -517,9 +517,7 @@ def test_a_hold_judged_as_a_forks_is_judged_again_once_the_read_tells_the_own_br
     assert holds_audited(ops) == [("no_checks", "person")]  # the reason is the same one
 
 
-def test_the_own_branch_reaches_a_row_another_transaction_held(
-    ops: Ops, job: Follower, frames_sent: list[str]
-) -> None:
+def test_the_own_branch_reaches_a_row_another_transaction_held(ops: Ops, job: Follower, frames_sent: list[str]) -> None:
     """Review 2 of #5513 (KONZEPT E-105): the read passed over such a row in silence, and no wake brings it back, so the
     page named a person until another read. It waits for the row without the audit lock."""
     kept(ops)
