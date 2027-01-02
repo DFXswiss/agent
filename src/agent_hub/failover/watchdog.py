@@ -112,7 +112,9 @@ every hub process) ends a session that stays longer:
   a session it names `working` works and is never ended here; one it names in another state than the hub reads has
   moved on (`moved_on`), and its limit runs out `HELD_SECONDS` later at the earliest, so a device whose outbox never
   empties again still loses the start in the end; one it names in the very state the hub reads really is in it and is
-  judged as above. A waiting session the device names waiting again may have taken its prompt and ended the turn
+  judged as above. A subagent the hub reads in its start chain and the device names `idle` or `suspended` has ended its
+  first turn, whose reports still wait in the outbox: it is never ended here, as the hub watches no resting subagent
+  (`rests`, seventh addendum of 2027-01-02). A waiting session the device names waiting again may have taken its prompt and ended the turn
   meanwhile: the hub keeps when a heartbeat last named it `working` (`device_presence.worked_at`), and a time after the
   prompt came and after its last known turn ended, by the device's clock (`ENDED_SQL`), holds its limit back as long
   (`Judged.prompt_behind`). A turn between two heartbeats, under 15 s, stays
@@ -157,7 +159,7 @@ from agent_hub.device.features import START_CONFIRMED, announced
 from agent_hub.monitor import store as monitors
 from agent_hub.scheduler import load, reschedule, sessionvms
 from agent_hub.sessions import child_retry, prompts, recovery, retry
-from agent_hub.sessions.derive import FAILED, INTERRUPTED_SQL, STOPPED, STOPPING
+from agent_hub.sessions.derive import FAILED, INTERRUPTED_SQL, STARTUP, STOPPED, STOPPING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow
 from agent_hub.sessions.transitions import SessionRow, record
@@ -506,13 +508,20 @@ def moved_on(state: str, named: str | None) -> bool:
     return named != state
 
 
+def rests(state: str, depth: int, named: str | None) -> bool:
+    """The device names a subagent waiting (`named`) which the hub still reads in its start chain (`state`): its first
+    turn is over and the reports of it are late. The hub watches no resting subagent, so this one is left alone too."""
+    return depth > 0 and state in STARTUP and named in WAITING
+
+
 @dataclass(frozen=True)
 class Judged:
     """How the watchdog judges a session it reads in a state (module docstring): the moment the age of the state counts
-    from, how far the hub's knowledge of a waiting session's prompts runs behind, whether the device shows the
-    session at work, which ends the judgment (`Heard.works`), when it last named a waiting session so, how much later
-    the limit of a session that moved on or that no frame names runs out (`held`, `Heard.late`), the state the heartbeat
-    named (`named`), and when the last turn of a waiting session ended by its device's clock (`ended`, `ENDED_SQL`)."""
+    from, how far the hub's knowledge of a waiting session's prompts runs behind, whether the device shows the session
+    at work (`Heard.works`) or a subagent at rest (`rests`), which ends the judgment, when it last named a waiting
+    session at work, how much later the limit of a session that moved on or that no frame names runs out (`held`,
+    `Heard.late`), the state the heartbeat named (`named`), and when the last turn of a waiting session ended by its
+    device's clock (`ended`, `ENDED_SQL`)."""
 
     since: datetime
     behind: timedelta = timedelta(0)
@@ -548,6 +557,7 @@ def judged(
     state: str,
     since: datetime,
     *,
+    depth: int = 0,
     now: datetime,
     lags: dict[UUID, timedelta] | None = None,
 ) -> Judged:
@@ -556,7 +566,7 @@ def judged(
     if state == STOPPING or (state not in MAX_SECONDS and state not in WAITING):
         return Judged(since)
     said = heard(connection, device_id, session_id, now)
-    if said.works:
+    if said.works or rests(state, depth, said.named):
         return Judged(since, works=True, named=said.named)
     lags = {} if lags is None else lags
     if device_id not in lags:
@@ -584,7 +594,7 @@ def _evidence(
     if row is None or row[0] is None:
         return None
     device, state, since = cast(UUID, row[0]), cast(str, row[1]), cast(datetime, row[2])
-    return (device, state, since), judged(connection, session_id, device, state, since, now=now)
+    return (device, state, since), judged(connection, session_id, device, state, since, depth=row[3], now=now)
 
 
 def _locked(connection: Connection, task_id: UUID, session_id: UUID, now: datetime) -> tuple[TaskRow, Watched] | None:
@@ -886,7 +896,7 @@ def run(context: Any) -> int:
             # before any lock: a session its device names at work or that requested an operation works, and a device
             # whose reports run behind is judged only as far as they reach
             with transaction(context.pool) as connection:
-                judgment = judged(connection, session_id, device_id, state, since, now=now, lags=lags)
+                judgment = judged(connection, session_id, device_id, state, since, depth=depth, now=now, lags=lags)
             waited = waits.get(session_id)
             if judgment.works:
                 due = False
