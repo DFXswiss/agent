@@ -234,6 +234,7 @@ What goes ahead is decided in one place, `agent_runner.sync.outbox.passing`, fro
 | steps, a withdrawn or refused prompt, a refused instruction or a refused model access, the failure | the steps |
 | steps, the failure, such a report after it | the steps and the failure |
 | a turn, its end or a later turn, the hub has the steps | nothing |
+| a resume (`resuming`), alone or with the turn after it | nothing |
 | the failure alone, the hub has the steps | the failure, which the hub takes only for a session it reads in its start |
 
 It does not matter when an event is committed: while the steps wait, after they were read, during the request, after its answer, after a lost answer, after the queue caught up, or across a restart.
@@ -245,6 +246,10 @@ Rejected:
 - The first `working` ahead: when its turn ends, the hub learns of the end only with the queue and would show a session that rests as work for as long as the device runs behind (KONZEPT E-106).
 - The end of a turn ahead, so that a parent is woken at once: the parent's device closes the turn by the child's end mark and last outputs, which are events of the queue, so an early `idle` would wake nobody and name a turn as over whose result is missing.
   That delay ends only with the backlog.
+- The steps of a resume ahead (added 2027-01-02): its `working` may not pass for the reason above, and `resuming` alone would do harm.
+  The hub would read the session as `resuming`, and its task as `starting`, until the queue brings the turn and its end, also when the session rests again.
+  The watchdog would then judge it by the limit of a resume: a subagent its device names `idle` would end after 80 minutes, while it judges none it reads as `suspended`.
+  Nothing on the device waits for the hub's answer to `resuming`.
 - The withdrawal or the refusal ahead together with the steps: the hub would have to recognise a repeated audit item as well, for a case that is rare.
 - Shorter limits of the watchdog: on a device with a late queue they end sessions that work.
 - Only reading the heartbeat's state for the display: the state of a session would then have two sources.

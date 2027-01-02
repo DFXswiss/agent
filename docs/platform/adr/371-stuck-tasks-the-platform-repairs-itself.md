@@ -629,6 +629,27 @@ The keys `frame` and `before`, the bound of 60 min, the 5 min of a device that w
 - **The list of the last read that worked**: the hub would hear old states as new ones and could not tell the failure.
 - **No bound for the unknown**: a device whose store stays broken would hide a lost session for good.
 
+## Seventh addendum (2027-01-02): a subagent at rest is no stalled start
+
+### Finding
+- The steps of a start pass the backlog of a device's outbox, the first turn and its end do not ([ADR-048](048-outbox-push-pacing-start-to-start.md)).
+  So the hub reads a subagent whose first turn is over as `prompt_delivering` until the outbox catches up, which took about two and a half hours on 2027-01-01.
+- The heartbeat names it `idle`, which moved its limit by 60 min only: after 80 min the watchdog ended it or started it again, although its work was done.
+
+### Decision
+- **A subagent the hub reads in its start chain and its device names `idle` or `suspended` is not judged** (`agent_hub.failover.watchdog.rests`).
+  The hub watches no subagent it reads in one of these two states, so this one is treated as it will be once its reports arrive.
+- A subagent its device names in the state the hub reads, or in another state of the start, is judged as before.
+- A main session keeps the limits of the addenda before: it may hold a prompt nobody delivered.
+
+### Consequences
+- A subagent whose reports never arrive stays in a state of its start at the hub while its device goes on naming it at rest.
+- The parent still learns of the end of that turn with the outbox.
+
+### Alternatives
+- **A longer bound**: no bound is known that every backlog keeps.
+- **The first `working` ahead of the outbox**: it would read as work after the turn is over (ADR-048).
+
 ## Alternatives
 - **Restart inside the failed session** (a new start of the same session ID): a failed session is final (ADR-013) and
   the runner never starts a session ID twice; a new attempt keeps every guarantee of the existing attempts.
