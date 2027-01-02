@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["only_row", "boolean"],
+    ["since", "timestamp with time zone"],
+    ["alive_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["only_row"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the one mark by which the job models.lists says that it lives and since when without a gap",
+      "(ADR-5092 decision 14, migration 20270102023127_org_model_list_alive)"
+    ]
+  }
+}

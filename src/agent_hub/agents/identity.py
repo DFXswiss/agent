@@ -19,7 +19,9 @@
   an organization: else `agent_batches_incomplete` with the epoch in `detail.expected`). The person's agent with full
   access that confirms (ADR-5003) writes all of it itself: `agent_add` and wraps are `by` and `wrapped_by` the agent,
   whose certificate the entry's chain leads to. The verified logs after the
-  batches are handed to the wrap check, so nothing is cached before the commit (E-19).
+  batches are handed to the wrap check, so nothing is cached before the commit (E-19). The caller holds the global audit
+  lock by then, so it has locked the organizations' rows before it (`orgs.logs.lock_orgs` in `store.confirm` and
+  `store.convert`, and before the check of a confirming agent in `agents.routes`); `append_batch` only takes them again.
 - `audience_of(connection, recipient)`: the live-channel audience of a wrap recipient (an agent receives on its
   user's channel).
 """
@@ -151,7 +153,7 @@ def apply_batches(
         appender = Appender(str(confirming), AGENT_APPENDER, str(user))
     public = {"kem": b64u_encode(pub[0]), "sig": b64u_encode(pub[1])}
     results = []
-    for batch in sorted(batches, key=lambda item: item.org):  # org rows are locked in a fixed order
+    for batch in sorted(batches, key=lambda item: item.org):  # the order of `lock_orgs`
         result = append_batch(
             connection,
             org_id=batch.org,

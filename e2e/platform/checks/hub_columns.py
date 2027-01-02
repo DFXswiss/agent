@@ -1205,6 +1205,7 @@ report_topic: tasks | topic_id:uuid wg_id:uuid bucket:time created:number resolv
 report_worklog: tasks | worklog_id:uuid sprint_id:uuid wg_id:uuid
 request_binding: operations | request_id:uuid credential_id:uuid
 request_picture: operations | request_id:uuid frame:number after_seq:number envelope:json@ciphertext received_at:time
+sign_in_place: operations | device_id:uuid id:uuid kind:code since:time admitted_at:time place:number seen_at:time
 resolution: workflows | id:uuid org_id:uuid position:number created_by:uuid created_at:time archived_at:time
 review2_fallback: tasks | id:uuid task_id:uuid program:code preferred:code model:code reason:code operation_id:uuid
   created_at:time
@@ -1231,6 +1232,8 @@ task_figure: metrics | task_id:uuid wg_id:uuid tokens:number value_micro_usd:num
   memory_peak_bytes:number runtime_ms:number equivalent_micro_usd:number
 model_name: tasks | model_id:word label:clear
 org_model_list: tasks | org_id:uuid user_id:uuid listed:json due_at:time computed_at:time access_keys:json
+  joined_seq:number failed_at:time
+org_model_list_alive: tasks | only_row:flag since:time alive_at:time
 session_open_count: tasks | wg_id:uuid vm_id:code sessions:number
 session_open_delta: tasks | id:number wg_id:uuid vm_id:code sessions:number
 step_confirmation: auth | id:uuid user_id:uuid agent_id:uuid method:code route:clear target:clear request_sha256:bytes

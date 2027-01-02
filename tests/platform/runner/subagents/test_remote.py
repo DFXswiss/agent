@@ -3246,6 +3246,57 @@ def test_a_work_vm_from_before_the_daemon_that_runs_no_more_has_no_job_and_is_no
     run(rig, body)
 
 
+@pytest.mark.parametrize("case", ["no_child_left", "each_child_has_a_job"])
+def test_the_tick_forgets_a_work_vm_from_before_the_daemon_that_no_child_asks_for(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """ADR-093 addendum PR-5764: the last placed child left, or each one has a job of this daemon, so nobody asks for
+    the VMs of the daemon before. One that is gone leaves the memory with the next look of the tick, 5 s apart."""
+
+    async def body(env: Any) -> None:
+        from agent_runner.workvm import manager  # noqa: PLC0415
+        from agent_runner.workvm import records as workvm_records  # noqa: PLC0415
+        from agent_runner.workvm import service as workvm_service  # noqa: PLC0415
+
+        found = await setup(env)
+        _events, child, _request = await placed_here(found)
+        # the VM of a task no child here belongs to: it is never asked for its jobs
+        running: list[Any] = [
+            SimpleNamespace(id="wvm-old", scope="task", state="running", task_id=uuid7(), session_id=None)
+        ]
+        looks: list[int] = []
+
+        async def every(_db: Any, *_states: str) -> list[Any]:
+            looks.append(len(running))
+            return list(running)
+
+        monkeypatch.setattr(workvm_records, "every", every)
+        vms: Any = object.__new__(manager.WorkVms)
+        vms.runs, vms.older = {}, None
+        vms.deps = SimpleNamespace(db=env.pool, log=found.lines.append)
+        workvm_service.install(env.context, vms)
+        entry: dict[str, Any] = {"session_id": child, "parent_elsewhere": True}
+        state(found, sessions=[entry])
+        remote_ = found.controller.remote
+        await remote_.tick()
+        assert set(vms.older) == {"wvm-old"}
+
+        if case == "no_child_left":
+            state(found, sessions=[])
+        else:
+            vms.runs = {"job-1": SimpleNamespace(identity=SimpleNamespace(session_id=child))}
+        running.clear()
+        await remote_.tick()
+        assert set(vms.older) == {"wvm-old"}  # the last look is less than 5 s ago
+        monkeypatch.setattr(manager, "OLDER_AGAIN_SECONDS", 0.0)
+        await remote_.tick()
+        assert vms.older == {}
+        await remote_.tick()
+        assert looks == [1, 0]  # nothing is left to look for
+
+    run(rig, body)
+
+
 @pytest.mark.parametrize("begun", [True, False])
 def test_a_question_for_a_job_from_before_the_daemon_ends_with_the_loop(
     rig: Rig, monkeypatch: pytest.MonkeyPatch, begun: bool

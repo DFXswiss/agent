@@ -4,7 +4,9 @@ access of the account's other agents (`agent_hub.agents.statement`, `orgs.routes
 The scene is the one of the credentials suites. Its writer has three agents with a key of their own in the
 organization's log, none with a kind of access there: a local one, the hosted orchestrator, and one made from a session
 of a task. A fourth agent holds the writer's identity, as the agent that registered or recovered the account does, and
-the account has no passkey.
+the account has no passkey. The sessions are those of the writer's private organization, where the hosted orchestrator
+runs: an append to the log of an organization with other members ends every session orchestrator of that organization
+(`agents.orchestrator.revoke_unfit`), so a session there would end with the first statement.
 
 - the agent that holds the identity states full access for the local agent and for the hosted orchestrator, end to
   end: the entry is the user's, the step is the agent's own act, and the user is told;
@@ -42,6 +44,7 @@ from tests.platform.hub.agents.test_orchestrator import execute, insert_session
 from tests.platform.hub.agents.test_steps import again
 from tests.platform.hub.conftest import HubHarness, SignedClient
 from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.events.support import stored_org
 from tests.platform.hub.orgs.support import Actor, OrgDraft, World
 
 FORBIDDEN = (403, "forbidden")
@@ -89,6 +92,8 @@ class Scene:
     """An agent made from a session of a task: it acts as a session."""
     session: str
     """The session of the hosted orchestrator."""
+    private: OrgDraft
+    """The writer's private organization, in which the sessions run."""
 
     @property
     def hub(self) -> HubHarness:
@@ -130,14 +135,14 @@ def scene(hub: HubHarness, published: MemoryPublisher) -> Scene:
     desk = Desk.build(World(hub))
     person = desk.scene.writer
     local, hosted, made = connected(desk, person), connected(desk, person), connected(desk, person)
-    platform = desk.world.device("platform")
-    task, session = insert_session(hub, desk.scene.draft, person, platform)
+    private, platform = stored_org(desk.world, person, private=True), desk.world.device("platform")
+    task, session = insert_session(hub, private, person, platform)
     execute(hub, "UPDATE hub.task SET agent_profile = %s::jsonb WHERE id = %s", PROFILE, task)
     in_session(hub, hosted.id, session)
-    _task, ordinary = insert_session(hub, desk.scene.draft, person, platform)
+    _task, ordinary = insert_session(hub, private, person, platform)
     in_session(hub, made.id, ordinary)
     holder = stored_agent(hub, uuid.UUID(person.id))
-    found = Scene(desk, person, holder, local, hosted, made, session)
+    found = Scene(desk, person, holder, local, hosted, made, session, private)
     found.without_passkey(person)
     published.clear()
     return found
@@ -174,7 +179,7 @@ def test_several_agents_are_stated_in_one_batch_each_as_a_step_of_its_own(scene:
 
 
 def refused_callers(scene: Scene) -> dict[str, tuple[SignedClient, tuple[int, str]]]:
-    hub, person, draft = scene.hub, scene.person, scene.draft
+    hub, person, draft = scene.hub, scene.person, scene.private
     platform = scene.desk.world.device("platform")
     other = scene.desk.scene.admin
     scene.without_passkey(other)
@@ -231,7 +236,12 @@ def test_only_an_active_agent_of_the_same_user_with_full_access_is_stated(scene:
     hub, person = scene.hub, scene.person
     revoked = scene.connect(person)
     foreign = connected(scene.desk, scene.desk.scene.admin)
-    execute(hub, "UPDATE hub.agent SET state = 'revoked', revoked_at = %s WHERE id = %s", hub.clock(), revoked.id)
+    execute(
+        hub,
+        "UPDATE hub.agent SET state = 'revoked', revoked_at = %s, bundle_ct = NULL, user_ct = NULL WHERE id = %s",
+        hub.clock(),
+        revoked.id,
+    )
     refused = {
         "an agent made from a session of a task": scene.made.id,
         "a revoked agent": revoked.id,

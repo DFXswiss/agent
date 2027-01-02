@@ -20,7 +20,7 @@ Status: Accepted (2026-12-31), on the order to give the platform an operations v
 1. **The hub evaluates and shows; it sends nothing.**
    The delivery stays with Grafana, so the recipients stay as they are and `deploy/monitoring/` does not change.
 2. **The catalogue is code, and a test holds it to the files.**
-   `agent_hub.alerts.rules.RULES` names all 69 rules with severity, threshold and `for`.
+   `agent_hub.alerts.rules.RULES` names all 70 rules with severity, threshold and `for`.
    (One fewer than without [ADR-4525](4525-every-endpoint-has-its-own-maximum-response-time.md), which removed the rule of the open calls; the two rules of the requests and statements compare each duration with the maximum the hub writes beside it.)
    A test compares it with the two files, and another runs every case of the operator's rule tests for the evaluated rules through the hub's evaluation.
 3. **The hub's rules read the text the hub already measures.**
@@ -28,8 +28,8 @@ Status: Accepted (2026-12-31), on the order to give the platform an operations v
    The longest durations start again with each measurement: a second reader would take them from the first, so the text is measured once for both.
    Three counters have a second part, which the mirror process (ADR-4716) writes into a file beside the hub's; the hub reads it, and while that process runs the jobs and its file is missing or old, a rule about them has no data.
 4. **A rule is evaluated by an equal input or not at all.**
-   34 rules have one (one fewer by ADR-4525); 34 are `no_data` with their reason (`08-monitoring.md` §6.5).
-   Two rules the hub could have judged by something close are among the 34: the capacity in a heartbeat counts the warm VMs of the pool as free, and the audit of a wipe names its first failure and never its end.
+   35 rules have one (one fewer by ADR-4525); 35 are `no_data` with their reason (`08-monitoring.md` §6.5).
+   Two rules the hub could have judged by something close are among the 35: the capacity in a heartbeat counts the warm VMs of the pool as free, and the audit of a wipe names its first failure and never its end.
 5. **No data is never in order.**
    An input that is missing, too old or without its past gives `no_data`.
    A row carries `stale_at`, two and a half intervals after its evaluation, and a reader shows it as unknown from then on.
@@ -83,7 +83,7 @@ Status: Accepted (2026-12-31), on the order to give the platform an operations v
     This happens when the loss by its stored times begins later than the release before assumed, for example after a clock was set back or after a new loss that release did not see, and it lasts until ten minutes after that begin.
     If PostgreSQL's own clock is set back, the passes stand at the newest stored time until it has caught up: an alert that fires goes on, a pending one fires later, and after 150 s by the hub's clock the evaluation counts as unknown.
     If the hub's clock, which stamps the loss, is set back by more than ten minutes, a device lost after that can fire at once, because the time of the pass does not go back with it.
-    The operations page asks the age of an evaluation only to know whether it is too old: one dated after the clock of its process is fresh and counts as made now.
+    The operations page asks the age of an evaluation only to know whether it is too old: one dated up to a second after its own clock is fresh and counts as made now, and one dated later is unknown (ADR-4753 decision 3).
     So with PostgreSQL's clock ahead it notices a stopped evaluation that much later.
     After a stop of the hub for ten minutes or longer the first pass shows every device that is not back yet as firing at once: it was lost that long.
     After a crash nobody stamped the end of the connections, so a loss begins 30 s after the last heartbeat and fires up to 30 s later than after an orderly stop.
