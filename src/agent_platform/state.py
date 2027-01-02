@@ -267,12 +267,22 @@ class Home:
         """Keep `data` as the file `name`; the last of several commands at once wins. A write that fails raises
         `OSError` for the caller, for whom it is only a cache loss."""
         self.ensure_dir()
-        self.kept_dir.mkdir(mode=0o700, exist_ok=True)
-        _check(self.kept_dir, directory=True)
+        try:
+            _check(self.kept_dir, directory=True)
+        except FileNotFoundError:
+            # like `ensure_dir`: the mode is set after the creation, so no umask decides it. Only the directory this
+            # command created gets its mode set: what another one put there meanwhile is checked, never changed.
+            with contextlib.suppress(FileExistsError):
+                self.kept_dir.mkdir(mode=0o700)
+                os.chmod(self.kept_dir, 0o700)
+            _check(self.kept_dir, directory=True)
         self._replace(self.kept_dir / name, json.dumps(data) + "\n")
 
     def drop_kept(self, name: str) -> None:
+        """Remove the kept file `name`; nothing to do without it. The directory is checked like for a read and a
+        write, so nothing is removed through a link or in a directory of another owner or mode (`state_damaged`)."""
         with contextlib.suppress(FileNotFoundError):
+            _check(self.kept_dir, directory=True)
             (self.kept_dir / name).unlink()
 
     # --- private keys ---

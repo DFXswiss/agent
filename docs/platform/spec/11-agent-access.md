@@ -578,15 +578,17 @@ deletes both files.
 `kept/` (`0700`, its files `0600`, `agent_platform.kept`) keeps what the hub answered to the commands `task show`, `task list`, `session show` and `pr list|show|who|responsible`: the membership logs, the platform log, the sealed wraps and `GET /v1/config`.
 No opened key is ever in it, a file counts only for the agent and the hub it was read for, and the directory goes with the state.
 A kept membership log is the whole log while its head is the `log_head` the same command read from `GET /v1/me`; with another head the tool asks only for the entries after the kept ones.
-The platform log, the wraps and the configuration count for 60 s; the platform log is then asked for its new entries only.
-So a platform device that was decertified, or a feature switch that changed, shows in these commands at most 60 s later.
-Until then these commands still take such a device as certified, which a command that reads everything from the hub does not.
-A new epoch of the user's own credential key shows there at most 60 s later as well, and a record sealed under it is shown as not opened until then.
-Who is a member and what a member may read is never taken from an older state: a removed member, a revoked agent or a withdrawn right moves the head `GET /v1/me` names or takes the organization out of that answer, so the next command asks the hub.
-Every use verifies a kept log from its first entry and every kept wrap by its signature (§8.3); what does not verify is dropped and read from the hub again, and wraps that lack the current key of a scope the user reads are read again at once.
-A kept platform log that lacks an entry a membership log names is dropped and read from the hub again at once.
+The kept platform log never counts by its age: every command that uses it asks the hub for the entries after the kept ones, in one request, and verifies the kept and the new entries to the head the hub names.
+So what the platform log says, a decertified platform device, a withdrawn platform access or a decertified user, is in these commands what the hub answers in the same command.
+Who is a member and what a member may read is never taken from an older state either: a removed member, a revoked agent or a withdrawn right moves the head `GET /v1/me` names or takes the organization out of that answer, so the next command asks the hub.
+Every use verifies a kept log from its first entry and every kept wrap by its signature and against the log of the same command (§8.3); what does not verify, also a kept log that is longer than the hub's or has another head at the same position, is dropped and read from the hub again.
+The wraps and the configuration count for 60 s.
+What these commands can show at most 60 s late is therefore only a changed configuration of the hub, such as a feature switch, and a wrap of an earlier epoch of an organization or workgroup key made since, whose events show as locked until then.
+Wraps that lack the current key of a scope the user reads are read again at once.
+The credential keys of the user and of an organization are never taken from kept wraps, because no log names their current epoch: a command that needs one reads the wraps from the hub.
+A kept wrap never opens more than the hub's answer would, because each one is checked against the log of the same command.
 A link in the place of `kept/` is refused like every other (`state_damaged`) and removed with the state, never followed.
-Every other command reads all of this from the hub, and a command stops using kept answers with its first write.
+Every other command reads all of this from the hub, and with its first write a command forgets everything it took from a kept file and reads it from the hub again.
 Every command prints exactly one JSON object on stdout: `{"ok":true,…}` or
 `{"ok":false,"error":"<code>","next":"<what to do>"}`; exit code 0 or 1; a top-level handler turns every unexpected
 failure into `{"ok":false,"error":"internal"}` without a traceback.

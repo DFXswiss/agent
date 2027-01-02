@@ -378,7 +378,7 @@ class Account:
 
     def call(self, method: str, path: str, body: object | None = None) -> dict[str, Any]:
         if method != "GET":
-            self._kept = None  # a read after a write must see it
+            self._end_kept()  # a read after a write must see it
             if self._reads is not None:
                 self._reads.clear()
             return self.client.call(method, path, body)
@@ -395,6 +395,7 @@ class Account:
         found = self._kept.answered(path)
         if found is None:
             found = self.client.call("GET", path, body)
+            self._kept.asked.add(path)
             self._kept.keep_read(path, found)
         return found
 
@@ -418,6 +419,16 @@ class Account:
             yield
         finally:
             self._kept = outer
+
+    def _end_kept(self) -> None:
+        """The command writes (or reads again right before a write): nothing counts from here on that came from a kept
+        file - the logs, the wraps and what was derived from them are forgotten, so the next use reads them from the
+        hub. Nothing to do outside `kept_reads` or after its first write."""
+        if self._kept is None:
+            return
+        self._kept = None
+        self._logs = {}
+        self._platform = self._wraps = self._former = self._siblings = None
 
     @staticmethod
     def reading(work: Callable[[Account, Any, Any], dict[str, Any]]) -> Callable[[Account, Any, Any], dict[str, Any]]:
@@ -447,7 +458,8 @@ class Account:
         definitions or values another writer may have changed since the command's first read). Their answers neither
         come from the cache nor go into it; the cache is kept for the reads after it."""
         outer, writing = self._reads, self.before_write
-        self._reads, self.before_write, self._kept = None, True, None
+        self._end_kept()
+        self._reads, self.before_write = None, True
         try:
             yield
         finally:
@@ -572,53 +584,35 @@ class Account:
         return verified
 
     def _log[L](self, path: str, org: str | None, verify: Callable[[Sequence[object], Mapping[str, Any]], L]) -> L:
-        """The verified log of the route. Within `kept_reads` it starts from the kept entries: they are the whole log
-        while their head is the one `GET /v1/me` named for `org` (the platform log, `org` None: while they are fresh),
-        else the hub is asked only for the entries after them. A kept log that does not verify to the head is dropped
-        and everything is read from the hub. A membership log is verified against the platform log: when that was a
-        kept one the hub was not asked about in this command, it may lack what the membership log names, so it is
-        dropped too and the membership log is verified once more against the platform log the hub answers."""
+        """The verified log of the route. Within `kept_reads` it starts from the kept entries. Those of a membership
+        log are the whole log while their head is the one `GET /v1/me` named for `org` in this command; else, and
+        always for the platform log (`org` None: no answer of this command names its head, and it never counts by its
+        age), the hub is asked for the entries after them and names the head. The kept and the new entries are verified
+        together to that head; a kept log that does not verify to it (also one longer than the hub's, or with another
+        head at the same position) is dropped and everything is read from the hub."""
         kept = self._kept
         known = None if kept is None else kept.kept_log(path)
         if kept is not None and known is not None:
-            entries, head, fresh = known
-            current = fresh if org is None else kept.heads.get(org) == head
+            entries, kept_head = known
+            head = kept_head
             try:
-                if not current:
-                    more, head = self._pages(path, cast(int, head["seq"]))
+                if org is None or kept.heads.get(org) != kept_head:
+                    more, head = self._pages(path, cast(int, kept_head["seq"]))
                     entries = [*entries, *more]
                 found = verify(entries, head)
             except PlatformError as error:
                 if not _unverified(error):
                     raise  # the hub refused the read: nothing is wrong with the kept entries
                 kept.drop_read(path)
-                self._drop_kept_platform(org)
             else:
-                if current:
-                    kept.unasked(path)
-                else:
+                if head != kept_head:
                     kept.keep_read(path, {"entries": entries, "head": head})
                 return found
         entries, head = self._pages(path)
-        try:
-            found = verify(entries, head)
-        except PlatformError as error:
-            if not _unverified(error) or not self._drop_kept_platform(org):
-                raise
-            found = verify(entries, head)
+        found = verify(entries, head)
         if kept is not None:
             kept.keep_read(path, {"entries": entries, "head": head})
         return found
-
-    def _drop_kept_platform(self, org: str | None) -> bool:
-        """Drop the platform log the membership log of `org` was verified against when it was a kept one the hub was
-        not asked about in this command (`Kept.used`), so its next use reads it from the hub; whether it was."""
-        kept = self._kept
-        if org is None or kept is None or PLATFORM_LOG not in kept.used:
-            return False
-        kept.drop_read(PLATFORM_LOG)
-        self._platform = None
-        return True
 
     def org_log(self, org: str) -> VerifiedLog:
         """The org's membership log, verified (module docstring)."""
@@ -699,10 +693,20 @@ class Account:
             self._wraps = found
         return self._wraps
 
+    def _asked_wraps(self) -> list[dict[str, Any]]:
+        """The wraps as the hub answered them in this command, for the credential keys of the user and of an
+        organization: no log names the current epoch of such a key, so kept wraps (`kept_reads`) cannot be told
+        complete and never serve them: unless the hub answered the wraps in this command already, they are read."""
+        if self._kept is not None and WRAPS not in self._kept.asked:
+            self.refresh_wraps()
+        return self.wraps()
+
     def keys(self, org: str) -> KeyRing:
         """The org and workgroup keys of `org` from wraps that pass W1/W2 against the verified log. Kept wraps
         (`kept_reads`) that lack the current key of a scope the user reads are read from the hub again: the scope may
-        have a new epoch since."""
+        have a new epoch since. A kept wrap opens nothing the hub's answer of now would not: `_ring` checks each one
+        against the log verified in this command, so a wrap to a recipient or of a wrapper that no longer counts is
+        left out; what kept wraps can lack is a wrap of an earlier epoch made since (`agent_platform.kept`)."""
         ring = self._ring(org)
         if self._kept is not None and WRAPS in self._kept.used:
             state = self.org_log(org).state
@@ -803,7 +807,7 @@ class Account:
         the user and opens."""
         found: list[tuple[int, bytes, str]] = []
         user, actor = self.user_id, self.actor
-        for item in self.wraps():
+        for item in self._asked_wraps():
             if item.get("scope") != CRED or item.get("scope_id") != user or item.get("recipient_id") != actor:
                 continue
             epoch = item.get("epoch")
@@ -844,7 +848,7 @@ class Account:
         (`reader.excluded`; catch-up passes it, so it hands on only keys of wrappers that count today)."""
         log = self.org_log(org)
         found: dict[int, bytes] = {}
-        for item in self.wraps():
+        for item in self._asked_wraps():
             epoch = item.get("epoch")
             if item.get("scope") != CRED or item.get("scope_id") != org or item.get("recipient_id") != self.actor:
                 continue
