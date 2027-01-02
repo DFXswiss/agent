@@ -146,12 +146,17 @@ def test_the_names_of_a_transaction_are_the_process_s_own_after_its_commit() -> 
     assert (repo_names.present(OLD), beside()) == (NEW, NEW)
 
 
-def test_a_rollback_leaves_the_process_none_of_the_names() -> None:
-    repo_names.learn(())
-    with pytest.raises(RuntimeError), repo_names.until_commit():
+def rolled_back() -> None:
+    with repo_names.until_commit():
         repo_names.load(Stored())
         assert (repo_names.present(OLD), beside()) == (NEW, OLD)
         raise RuntimeError
+
+
+def test_a_rollback_leaves_the_process_none_of_the_names() -> None:
+    repo_names.learn(())
+    with pytest.raises(RuntimeError):
+        rolled_back()
     assert (repo_names.present(OLD), beside()) == (OLD, OLD)
 
 

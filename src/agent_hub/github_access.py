@@ -319,7 +319,7 @@ class Seen:
         return repo is not None and str(org_id) == self.org_id and repo.lower() in self.listed
 
 
-def _renamed(answer: _Answer) -> frozenset[str]:
+def _renamed(answer: Answer) -> frozenset[str]:
     """The repositories of GitHub's answer, each renamed since by its new name, from memory (`repo_names.moved`): the
     installation reaches the same repository, and the next answer names it itself."""
     names = repo_names.moved(answer.installed, answer.answered_on)

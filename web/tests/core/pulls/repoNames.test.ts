@@ -86,7 +86,8 @@ describe('the names of a repository', () => {
       holders.filter((repo) =>
         repoSpans(t.store, t.org, repo).some((span) => span.repo.toLowerCase() === 'org/before' && spanHolds(span, at)),
       );
-    expect(['2026-10-01T00:00:00.000Z', EARLIER, LATER].map(of)).toEqual([['Org/First'], ['Org/Second'], ['Org/Before']]);
+    const times = ['2026-10-01T00:00:00.000Z', EARLIER, LATER];
+    expect(times.map(of)).toEqual([['Org/First'], ['Org/Second'], ['Org/Before']]);
   });
 
   it('name a repository that has its former name again once, with both times it had it', async () => {

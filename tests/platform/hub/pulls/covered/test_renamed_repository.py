@@ -277,8 +277,8 @@ def held(world: World, table: str, name: str = OLD) -> list[str]:
 
 def covers(world: World, name: str) -> bool:
     """Whether the grant of `listed` lets its person ask for a merge into the repository that has the name now."""
-    asked = {"person": PERSON, "repo": name, "base": "develop", "now": world.clock()}
-    return grants.covering(world.writer, UUID(ORG), **asked) is not None
+    found = grants.covering(world.writer, UUID(ORG), person=PERSON, repo=name, base="develop", now=world.clock())
+    return found is not None
 
 
 def order(world: World, name: str) -> None:

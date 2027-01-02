@@ -45,7 +45,9 @@ class Span:
         """Whether a row of the time `at` is of the repository. The hub writes every time in one form, so the texts
         compare as the times do."""
         time = str(at)
-        return any((since is None or time >= since) and (until is None or time < until) for since, until in self.periods)
+        return any(
+            (since is None or time >= since) and (until is None or time < until) for since, until in self.periods
+        )
 
 
 def parsed(listed: object) -> tuple[Former, ...]:

@@ -244,6 +244,21 @@ def register_release(
     return False
 
 
+def _under_every_name(
+    connection: Connection,
+    wg_id: UUID,
+    pull: tuple[str, int] | None,
+    own: tuple[int, str],
+    aliases: Sequence[tuple[int, str]],
+) -> Sequence[tuple[int, str]]:
+    """The other tags of the pull request `pull` beside its `own` one: `aliases`, and those it is registered under by a
+    former name of its repository (`renames.tags`)."""
+    if pull is None:
+        return aliases
+    found = [*aliases, *(at for at in renames.tags(connection, wg_id, pull) if at not in aliases)]
+    return [at for at in found if at != own]
+
+
 def register(
     connection: Connection,
     view: DeviceView,
@@ -283,10 +298,7 @@ def register(
     with the task link (`tasks.link_operation`), so a later incarnation of the repository does not inherit the creation
     by that ID, apart from the gaps the addendum of 2026-12-31 to ADR-695 names."""
     session = _session(connection, view, device, session_id, epoch)
-    if pull is not None:
-        # the same pull request registered under a former name of its repository (`renames.tags`)
-        aliases = [*aliases, *(at for at in renames.tags(connection, session.wg_id, pull) if at not in aliases)]
-        aliases = [at for at in aliases if at != (epoch, tag)]
+    aliases = _under_every_name(connection, session.wg_id, pull, (epoch, tag), aliases)
     operation = connection.execute(
         "SELECT session_id, type, state, COALESCE(finished_at, created_at) FROM hub.operation WHERE id = %s",
         (operation_id,),

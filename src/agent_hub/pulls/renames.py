@@ -23,8 +23,8 @@ either repository: it is held for both (`Table.orders`), and an admin gives each
 
 **What is held.** A row that may apply to no repository any more is kept under a name only the hub gives (`aside`): a
 grant or an order of an unknown repository, and a row of the old name where one of the new name counts already and the
-table allows one (`Table.held`). GitHub gives no repository a name that ends in `.git`, so no read finds such a row for a
-repository, whoever takes the old name later, and nothing is deleted: the name says which repository left it, and
+table allows one (`Table.held`). GitHub gives no repository a name that ends in `.git`, so no read finds such a row for
+a repository, whoever takes the old name later, and nothing is deleted: the name says which repository left it, and
 `hub.row_history` keeps the row as it was.
 
 **What keeps its name.** The covered repositories (`hub.covered_repo`): their job retires the old name and covers the
@@ -77,8 +77,8 @@ class Moved:
 class Table:
     """A table that names a repository in its column `repo`, with the column of a row's time and the condition under
     which the row `o` of the new name leaves no place for the row `t` of the old one, which is then held ('': none).
-    `orders`: a row gives a right at the repository or orders something there, so it moves only where it is known to be of
-    this repository, and is held where it is not."""
+    `orders`: a row gives a right at the repository or orders something there, so it moves only where it is known to be
+    of this repository, and is held where it is not."""
 
     name: LiteralString
     at: LiteralString
@@ -275,9 +275,9 @@ def _overview(connection: Any, asked: Mapping[str, Any]) -> None:
 
 
 def _take(connection: Any, name: str, github_id: int, at: datetime, org: UUID | None, *, unsure: bool) -> list[UUID]:
-    """The repository `github_id` has the name `name` since `at`: the former name of every other one is marked taken, and
-    a row still written under it until then - by a writer that read the names before the commit of the rename - follows
-    its repository (`_follow`). The organizations of the former names."""
+    """The repository `github_id` has the name `name` since `at`: the former name of every other one is marked taken,
+    and a row still written under it until then - by a writer that read the names before the commit of the rename -
+    follows its repository (`_follow`). The organizations of the former names."""
     asked = {"now": at, "name": name, "id": github_id, "org": org}
     orgs = [row[0] for row in connection.execute(LEFT, asked).fetchall()]
     if not orgs:
@@ -362,8 +362,9 @@ def from_delivery(
     if action == "renamed" and (name := _before(payload)) is not None:
         old = f"{owner}/{name}"
         holders = [row[0] for row in connection.execute(HOLDERS, {"old": old, "id": ident}).fetchall()]
-        if holders:
-            _lock(connection, holders)  # of all of them at once, before the first is renamed
+        if holders:  # all at once, before the first is renamed, also those of which the new name is taken below
+            left = connection.execute(LEFT, {"name": new, "id": ident, "org": None}).fetchall()
+            _lock(connection, {*holders, *(row[0] for row in left)})
         for org_id in holders:
             if apply(connection, _moved(connection, Moved(org_id, ident, old, new), now), at, EVENT):
                 orgs[org_id] = None
@@ -496,7 +497,8 @@ FORMER: LiteralString = (
     " NULLIF(f.held_from, 'epoch'::timestamptz), f.taken_at) ORDER BY f.renamed_at DESC, f.full_name, f.github_id,"
     " f.held_from) FROM (SELECT f.* FROM hub.repo_former_name f WHERE f.org_id = o.id"
     " AND (f.full_name <> f.present_name OR f.taken_at IS NOT NULL)"
-    " AND (m.role = 'admin' OR EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = o.id AND r.full_name = f.present_name AND r.unlisted_at IS NULL) OR EXISTS (SELECT 1"
+    " AND (m.role = 'admin' OR EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = o.id"
+    " AND r.full_name = f.present_name AND r.unlisted_at IS NULL) OR EXISTS (SELECT 1"
     " FROM hub.covered_repo r WHERE r.org_id = o.id AND r.full_name = f.present_name"
     " AND r.state IN ('covered', 'archived'))) ORDER BY f.renamed_at DESC, f.full_name, f.github_id, f.held_from"
     " LIMIT 200) f), '[]'::jsonb)"
