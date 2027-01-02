@@ -389,7 +389,8 @@ def tests_of(root: Path, definition: Definition, processes: int = 1) -> Inventor
     for number, (process, answer) in enumerate(others, start=1):
         try:
             read[number::count] = [([unpacked(*test) for test in tests], why) for tests, why in answer.recv()]
-        except (EOFError, OSError):  # it broke, before its answer or within it: this process reads the files and meets the same error, or none
+        except (EOFError, OSError):
+            # it broke, before its answer or within it: this process reads the files and meets the same error, or none
             read[number::count] = tests_in(root, files[number::count])
         process.join()
     tests = [Found(row) for row in definition.job_rows()]

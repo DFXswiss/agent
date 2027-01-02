@@ -833,11 +833,10 @@ its answer. It runs as a program of its own: a test run has threads, and a copy 
     ids=["all-readable", "processes-that-break-within-their-answer", "a-file-not-readable", "a-process-that-breaks"],
 )
 def test_several_processes_give_the_verdict_of_one(
-    repository: Repository, monkeypatch: pytest.MonkeyPatch, file: str, source: str, code: int, half: bool
+    repository: Repository, file: str, source: str, code: int, half: bool
 ) -> None:
     """Release #4093: one process alone read the tests for 8 s of the 32 s the release gate has."""
-    if half:
-        monkeypatch.setenv("HALF_AN_ANSWER", "1")
+    env = {**os.environ, **({"HALF_AN_ANSWER": "1"} if half else {})}
     for number in range(heavy.MANY):
         repository.write(f"tests/many/test_{number}.py", f"def test_{number}(): ...\n")
     repository.write(file, source)
@@ -850,7 +849,7 @@ def test_several_processes_give_the_verdict_of_one(
     for processes in (1, 3):
         target = repository.out / f"{processes}.json"
         call = [sys.executable, "-I", "-c", IN_PROCESSES, str(SCRIPT), str(processes), *options, "--json", str(target)]
-        done = subprocess.run(call, check=False, capture_output=True, text=True, timeout=60)
+        done = subprocess.run(call, check=False, capture_output=True, text=True, timeout=60, env=env)
         assert done.returncode == code, done.stderr
         assert done.stderr == f"started {processes - 1}\n"
         verdicts.append({**json.loads(target.read_text(encoding="utf-8")), "now": ""})
