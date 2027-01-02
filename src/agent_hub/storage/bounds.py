@@ -1007,6 +1007,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "session": ("entity", "one per session of a task"),
         "vm": ("entity", "one per VM, removed when deleted"),
+        "vm_refusal": (
+            "record",
+            "at most one per session whose VM its device refused, never deleted (E-66, ADR-5880,"
+            " 20270102101500_vm_refusal); readers load a device's standing ones (index vm_refusal_open) and its newest"
+            " (vm_refusal_device)",
+        ),
         "mac_booking": (
             "entity",
             "one per booking of a dedicated Mac by a workgroup, at most one live per workgroup; ended and void ones"

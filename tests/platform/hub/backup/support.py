@@ -2590,6 +2590,11 @@ class Estate:
                 (self.session, self.task, context_object, now),
             ),
             (
+                "INSERT INTO hub.vm_refusal (session_id, device_id, resource, need_mib, free_mib, reported_mib,"
+                " refused_at, changed_at) VALUES (%s, %s, 'memory', 8400, 8192, 8300, %s, NULL)",
+                (self.session, device.id, now),
+            ),
+            (
                 "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
                 " VALUES (%s, 1, 'tag', %s, %s, %s)",
                 (wg, self.task, self.session, now),

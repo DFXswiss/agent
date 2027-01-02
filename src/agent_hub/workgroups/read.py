@@ -42,7 +42,8 @@
   carries `start_failures` (rule E-78 point 6, task 01a29cae, `agent_hub.scheduler.health.state_json`): the starts
   that failed on the device in the hub's window and whether they take it out of the placement of new sessions; and
   `operations_waiting` (`agent_hub.operations.waiting.shown`): the accepted operations whose start the device has
-  not reported for over two minutes, with the age of the oldest, as a job stored them.
+  not reported for over two minutes, with the age of the oldest, as a job stored them. A device that refused the start
+  of a VM carries the newest one with its figures, `vm_refusal` (ADR-5880, `agent_hub.scheduler.refusals.newest`).
 
 Every device row of these lists carries the capacity fields of `agent_hub.scheduler.core.Capacity.fields` (the reported
 `capacity`, `capacity_low` with `capacity_reasons`, `memory_use` and `load`): the scheduler's own rule, served once,
@@ -86,7 +87,7 @@ from agent_hub.events import paging
 from agent_hub.events.routes import parse_uuid
 from agent_hub.operations import waiting as backlog
 from agent_hub.platformjoin.sql import self_joined
-from agent_hub.scheduler import health
+from agent_hub.scheduler import health, refusals
 from agent_hub.scheduler.core import Capacity
 from agent_hub.scheduler.load import LOAD_COLUMNS, LOAD_WIDTH, OCCUPYING, load_json, online_after, stored_load
 from agent_hub.vmswitch.service import first, shown
@@ -413,6 +414,8 @@ def org_devices(
     vms = _readable_vms(connection, org_id, user, ids)
     # rule E-78 point 6, task 01a29cae: the start failures of the page's devices in one statement (`health.failures`)
     failed = health.failures(connection, now, ids)
+    # ADR-5880 section 2: the newest VM start each of them refused, in one statement
+    refused = refusals.newest(connection, ids)
     online = online_after(now, online_seconds)
     devices = []
     for device_id, row in zip(ids, rows, strict=True):
@@ -437,6 +440,8 @@ def org_devices(
                 "runner_version": runner_version.state_json(row[18]),
                 # the starts that failed there in the window and whether they take it out of the placement
                 "start_failures": health.state_json(failed.get(device_id, 0)),
+                # its newest refused VM start, with the figures and whether they have changed since
+                **({"vm_refusal": refused[device_id]} if device_id in refused else {}),
                 # the accepted operations whose start it has not reported for over two minutes, as the job stored them
                 "operations_waiting": backlog.shown(row[20]),
             }

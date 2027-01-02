@@ -73,6 +73,7 @@ import { LIMIT_MAX, type ListPage, pageTotal, PREVIEW, readHubPage } from './pag
 import { type DeviceRetirement, isDeviceRetirement } from './retirement';
 import { type DeviceRunnerVersion, isDeviceRunnerVersion } from './runner-version';
 import { type DeviceStartFailures, isDeviceStartFailures } from './start-failures';
+import { type DeviceVmRefusal, isDeviceVmRefusal } from './vm-refusal';
 
 export type { DeviceRunnerVersion } from './runner-version';
 export type { DeviceStartFailures } from './start-failures';
@@ -151,6 +152,9 @@ export interface HubDevice extends CapacityFigures {
   /** Rule E-78 point 6: the start failures the hub counted and whether they take the device out of the placement
    *  (absent from an older hub, and dropped when malformed). */
   readonly start_failures?: DeviceStartFailures;
+  /** ADR-5880: the newest VM start the device refused (absent while there is none and from an older hub, and dropped
+   *  when malformed). */
+  readonly vm_refusal?: DeviceVmRefusal;
   /** The operations that wait for their start (absent from an older hub, and dropped when malformed). */
   readonly operations_waiting?: DeviceOperationsWaiting;
 }
@@ -176,14 +180,15 @@ const isDeviceServes = (value: unknown): value is DeviceServes =>
   count(value.sessions) &&
   count(value.vms);
 
-/** The row with its proposal, its host name, its runner version, its start failures and its waiting operations checked:
- *  a malformed one of them is dropped, never the row. */
+/** The row with its proposal, its host name, its runner version, its start failures, its refused VM start and its waiting
+ *  operations checked: a malformed one of them is dropped, never the row. */
 function hubDevice(row: HubDevice): HubDevice {
   const {
     name_hint: hint,
     host_name: host,
     runner_version: version,
     start_failures: failures,
+    vm_refusal: refusal,
     operations_waiting: waiting,
     ...rest
   } = row as HubDevice & {
@@ -191,6 +196,7 @@ function hubDevice(row: HubDevice): HubDevice {
     readonly host_name?: unknown;
     readonly runner_version?: unknown;
     readonly start_failures?: unknown;
+    readonly vm_refusal?: unknown;
     readonly operations_waiting?: unknown;
   };
   return {
@@ -199,6 +205,7 @@ function hubDevice(row: HubDevice): HubDevice {
     ...withHostName(host),
     ...(isDeviceRunnerVersion(version) && { runner_version: version }),
     ...(isDeviceStartFailures(failures) && { start_failures: failures }),
+    ...(isDeviceVmRefusal(refusal) && { vm_refusal: refusal }),
     ...(isDeviceOperationsWaiting(waiting) && { operations_waiting: waiting }),
   };
 }

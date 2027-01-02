@@ -90,7 +90,7 @@ from agent_hub.device import runner_version
 from agent_hub.device.features import MODEL_ACCESS_ORDER, announced, record_features
 from agent_hub.device.host_name import record_host
 from agent_hub.device.name_hint import record_name
-from agent_hub.scheduler import diskroom
+from agent_hub.scheduler import diskroom, refusals
 from agent_hub.scheduler.core import DISK_SIZE, LOAD_FRESH_SECONDS, LOAD_KEYS, free_share, measurement, score
 from agent_hub.sessions.effects import Effects
 
@@ -449,6 +449,7 @@ def heartbeat(
         connection.execute(
             "UPDATE hub.device SET capacity = %s, updated_at = %s WHERE id = %s", (Jsonb(kept), now, device_id)
         )
+        refusals.settle(connection, device_id, kept, now)  # the refused VM starts these figures end (ADR-5880)
     revived = _revived(connection, device_id, now, capacity, device[2], figures=capacity, clock=clock)
     return Heartbeat(current=True, capacity_changed=changed or revived, returned=returned is not None)
 

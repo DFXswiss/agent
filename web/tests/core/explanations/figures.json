@@ -130,6 +130,8 @@
     "device-card.reserve": "state",
     "device-card.runner-below.unknown": "state",
     "device-card.start-failing.detail": "error",
+    "device-card.vm-refused.disk": "error",
+    "device-card.vm-refused.memory": "error",
     "devices.add.mac-hint": "action",
     "devices.add.none": "empty",
     "devices.vms.failed": "error",

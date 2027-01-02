@@ -10,7 +10,11 @@ and neither does a number of slots, sessions or VMs.
   new VM is charged with what one really takes at its start (`start_mib`), not with the size it could reach; the runner
   gives space back before the reserve is used up, and its next measurement shows it.
 - **RAM**: the promises since the measurement (`Reserved.memory_mib`), which `agent_hub.scheduler.core` subtracts from
-  the measured free RAM.
+  the measured free RAM. Every promised VM costs its memory plus its share of the host (`VM_HOST_MIB`), as the device
+  counts it.
+- **What the device starts** (ADR-5880 section 4): the RAM of the VMs it was creating at its report is out of its free
+  RAM already; the disk they are charged it reports beside the free space (`CONTAINER_STARTING`), and a new session VM
+  counts it (`session_room_mib`), so the device refuses only when it changed after its last report.
 
 Both the work start (`agent_hub.capacity.disk`, `capacity.starts`) and the session placement
 (`agent_hub.scheduler.core.Candidate.fit`, `scheduler.load.candidates`) use it; it imports only the leaf modules
@@ -42,6 +46,12 @@ MEASURED = (CONTAINER_FREE, CONTAINER_GROWTH, WORK_FREE, WORK_GROWTH)
 and the growth the disks may still take, per volume. The growth is shown and decides nothing (ADR-2928); the hub alone
 computes a room from the free space (`binding_room_mib`)."""
 CONTAINER_SIZE = "disk_container_size_mib"
+CONTAINER_STARTING = "disk_container_starting_mib"
+"""What the VMs the device was starting at its measurement are charged in the container (each by `start_mib`): the free
+space does not show them yet (contracts/changes/VM-REFUSAL.md); absent from an older runner."""
+VM_HOST_MIB = 208
+"""The host share of every VM beside its memory (the runner's constant is the same,
+`agent_runner.vm.capacity.VM_HOST_MIB`): the device admits a VM only with it."""
 START_MIB = 16 * 1024
 """What a new or restarted VM is charged at most until a measurement holds it: the largest session VM measured on
 2026-12-26 held 15.8 GiB (the runner's constant is the same)."""
@@ -59,6 +69,12 @@ KEYS = (ROOM, RECLAIM, POOL, MAX, BASE)
 (`agent_hub.capacity.disk`, which names them from here) and stamped with a measurement (`STAMPED`). The room, what a
 start takes back and the pool count only for a runner before DISK-MEASURED.md: space a VM would give back is free once
 the device gave it back and measured it."""
+
+
+def footprint_mib(memory_mib: int) -> int:
+    """The RAM one VM of `memory_mib` takes on its device: its memory and its host share (`VM_HOST_MIB`), what the
+    device's own check asks for (`agent_runner.vm.capacity.vm_footprint_mib`)."""
+    return memory_mib + VM_HOST_MIB
 
 
 def start_mib(disk_mib: int) -> int:
@@ -217,10 +233,10 @@ _LIVE_RUN = "('placed','accepted','running')"
 
 
 def _sums(alias: str) -> str:
-    """The charged disk (`start_mib`) and the RAM of the rows `alias` of a promise, summed."""
+    """The charged disk (`start_mib`) and the RAM (`footprint_mib`) of the rows `alias` of a promise, summed."""
     return (
         f"coalesce(sum(least(coalesce({alias}.disk_mib, 0), {START_MIB})), 0) AS disk,"
-        f" coalesce(sum({alias}.memory_mib), 0) AS ram"
+        f" coalesce(sum({alias}.memory_mib + {VM_HOST_MIB}), 0) AS ram"
     )
 
 
@@ -262,18 +278,18 @@ RESERVED_SQL = (
     # and holds no RAM, and one that is resumed counts from its resume
     " CROSS JOIN LATERAL (SELECT"
     f" coalesce(sum(least(coalesce(x.disk_mib, 0), {START_MIB})), 0) AS disk,"
-    " coalesce(sum(x.memory_mib) FILTER (WHERE x.state <> 'stopped'), 0) AS ram"
+    f" coalesce(sum(x.memory_mib + {VM_HOST_MIB}) FILTER (WHERE x.state <> 'stopped'), 0) AS ram"
     " FROM hub.work_placement x WHERE x.target = d.id AND x.state IN ('placed','accepted','running','stopped')"
     f" AND coalesce(x.resumed_at, x.created_at) > {_SINCE} AND coalesce(x.resumed_at, x.created_at) > %(floor)s) p"
     # a VM counts from its first report or from when it got its workgroup - a pool VM a session took (#1855)
     f" CROSS JOIN LATERAL (SELECT coalesce(sum(least(coalesce(x.disk_gib, 0) * 1024, {START_MIB})), 0) AS disk,"
-    " coalesce(sum(x.memory_mib), 0) AS ram FROM hub.vm x WHERE x.device_id = d.id"
+    f" coalesce(sum(x.memory_mib + {VM_HOST_MIB}), 0) AS ram FROM hub.vm x WHERE x.device_id = d.id"
     f" AND coalesce(x.taken_at, x.created_at) > {_SINCE} AND coalesce(x.taken_at, x.created_at) > %(floor)s"
     " AND x.state <> 'deleted') v"
     " LEFT JOIN named n ON n.device_id = d.id WHERE d.id = ANY(%(ids)s::uuid[])"
 )
-"""Per device the disk (each VM charged by `start_mib`) and the RAM: of the work starts granted since its capacity last
-changed (`hub.work_start.granted_at`, index `work_start_granted_at`; a ticket judged again loses its grant time, a
+"""Per device the disk (each VM charged by `start_mib`) and the RAM (each by `footprint_mib`): of the work starts
+granted since its capacity last changed (`hub.work_start.granted_at`, index `work_start_granted_at`; a ticket judged again loses its grant time, a
 closed one keeps it), of the live attempts of placed test runs on it placed since then (`hub.run_placement.created_at`
 by `run_placement_target`; an attempt that ended frees its VM's room, ADR-1776), of the live placements of work VMs on
 it placed or resumed since then (`hub.work_placement.created_at` and `resumed_at` by `work_placement_target`, ML-18; the
@@ -357,10 +373,10 @@ report does not show yet, read again under the placement lock by an admission wh
 (`image_memory`, the moves of `agent_hub.capacity.room.pick` and `agent_hub.capacity.balance.consider`). The live
 builds of the asked devices by the partial index `vm_image_build_device`, each with one probe of the primary key of
 `hub.device_presence`."""
-STAMPED = (CONTAINER_FREE, CONTAINER_SIZE, WORK_FREE, *KEYS, MEASURED_AT)
+STAMPED = (CONTAINER_FREE, CONTAINER_SIZE, CONTAINER_STARTING, WORK_FREE, *KEYS, MEASURED_AT)
 """The figures of a stored capacity that decide a judgement of disk (`stamp`): the free space of the volumes, the
-container's size (its reserve), every other disk figure the judgement reads (`KEYS`: the clone base, the largest disk,
-what a start takes back and the pool) and the time of the measurement."""
+container's size (its reserve), the disk of the VMs being started, every other disk figure the judgement reads (`KEYS`:
+the clone base, the largest disk, what a start takes back and the pool) and the time of the measurement."""
 
 
 def stamp(figures: Mapping[str, Any]) -> tuple[tuple[str, int], ...]:
@@ -450,15 +466,18 @@ class Reads:
 
 
 def _restarts(found: Iterable[str]) -> tuple[tuple[str, int, int], ...]:
-    """`Reserved.restarts` from `vm_id:disk_gib:memory_mib` of the statement, in MiB (`start_mib`)."""
-    return tuple((vm, start_mib(int(gib) * 1024), int(ram)) for vm, gib, ram in (item.rsplit(":", 2) for item in found))
+    """`Reserved.restarts` from `vm_id:disk_gib:memory_mib` of the statement, in MiB (`start_mib`, `footprint_mib`)."""
+    return tuple(
+        (vm, start_mib(int(gib) * 1024), footprint_mib(int(ram)))
+        for vm, gib, ram in (item.rsplit(":", 2) for item in found)
+    )
 
 
 def _pending(found: Iterable[str], vm_class: object, budget_mib: int | None) -> tuple[tuple[str, int, int], ...]:
     """`Reserved.pending` from `wg:cores:waiting:booked` of the statement on a device of `vm_class` with the VM memory
     budget `budget_mib`: per workgroup and program the disk (`vm_size.disk_gib`, `start_mib`) and the RAM
-    (`vm_size.memory_mib`) of the session VMs its sessions wait for; none on a device without a class, which takes no
-    placement."""
+    (`vm_size.memory_mib`, `footprint_mib`) of the session VMs its sessions wait for; none on a device without a class,
+    which takes no placement."""
     if vm_class not in vm_size.CLASSES:
         return ()
     name = str(vm_class)
@@ -466,7 +485,8 @@ def _pending(found: Iterable[str], vm_class: object, budget_mib: int | None) -> 
     for wg, cpus, waiting, _booked_too in (item.split(":") for item in sorted(found)):
         memory = vm_size.memory_mib(int(cpus), name, budget_mib)
         vms = sessionroom.vms_for(int(waiting), int(cpus), memory)
-        rows.append((wg, vms * start_mib(vm_size.disk_gib(int(cpus), name) * 1024), vms * memory))
+        disk = start_mib(vm_size.disk_gib(int(cpus), name) * 1024)
+        rows.append((wg, vms * disk, vms * footprint_mib(memory)))
     return tuple(rows)
 
 
@@ -481,10 +501,10 @@ def _booked(found: Iterable[str], vm_class: object, budget_mib: int | None) -> i
 
 def new_vms_mib(sessions: int, cpus: int, vm_class: object, budget_mib: int | None) -> int:
     """The RAM of the new session VMs of `cpus` cores that `sessions` sessions of one workgroup and program wait for on
-    a device of `vm_class` with the VM memory budget `budget_mib` (`sessionroom.vms_for`); `CHILD_VM_MIB` per VM on a
-    device without a class."""
+    a device of `vm_class` with the VM memory budget `budget_mib` (`sessionroom.vms_for`), each with its host share
+    (`footprint_mib`); `CHILD_VM_MIB` of memory per VM on a device without a class."""
     memory = vm_size.memory_mib(cpus, str(vm_class), budget_mib) if vm_class in vm_size.CLASSES else CHILD_VM_MIB
-    return sessionroom.vms_for(sessions, cpus, memory) * memory
+    return sessionroom.vms_for(sessions, cpus, memory) * footprint_mib(memory)
 
 
 class Refusal(Enum):
@@ -498,11 +518,15 @@ REFUSED: Final = Refusal.REFUSED
 
 
 def session_room_mib(figures: Mapping[str, int], reserved: Reserved = NONE) -> int | Refusal | None:
-    """The disk a new session VM may still be promised on the device: the container's room less every reservation - a
-    session disk lands in the container alone, and the work image's clone base never applies to it. None without
+    """The disk a new session VM may still be promised on the device: the container's room less every reservation and
+    less the VMs the device was starting at its measurement (`CONTAINER_STARTING`, which the device's own check
+    subtracts, `agent_runner.vm.diskfit.Figures.room_mib`) - a session disk lands in the container alone, and the work
+    image's clone base never applies to it. A VM the hub promised a moment ago and the device starts already counts in
+    both until the promise leaves the window (`SKEW`): on the safe side, as for the RAM. None without
     measured figures; `REFUSED` for incomplete ones and beside figures the reservation was not judged against
     (`Reserved.measured`: a heartbeat between the two reads, or an image build's promise beside no measured figures,
     which the caller's fallback to the free disk would otherwise admit without)."""
     if incomplete(figures) or not reserved.measured(figures):
         return REFUSED
-    return binding_room_mib(figures, work=False, reserved_container_mib=reserved.container_mib)
+    taken = reserved.container_mib + figures.get(CONTAINER_STARTING, 0)
+    return binding_room_mib(figures, work=False, reserved_container_mib=taken)

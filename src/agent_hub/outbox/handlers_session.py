@@ -11,7 +11,9 @@ a device) sets `session.vm_id` unless that VM is known as another device's or an
 device without the feature `vm.choice` (one VM per workgroup), an open session without a VM takes the active VM of
 its device and workgroup (`handlers_vm.link_session_vm`). `wait_until` and `dfx_choice` (KOR-50) are stored with a
 `suspended` transition of reason `model_quota_exhausted` only. `jobs` (ADR-631 section 5) is stored for a child that
-runs on another device than its parent (`agent_hub.operations.remote.jobs`).
+runs on another device than its parent (`agent_hub.operations.remote.jobs`). `refusal` (ADR-5880) is stored with a
+`failed` of reason `capacity_exhausted`: what the device measured when it refused the session's VM
+(`agent_hub.scheduler.refusals`).
 
 The steps of a start may come ahead of the queue (`agent_hub.outbox.ahead`). The one that comes second - from the queue,
 or from such a push whose answer was lost - is found among the session's transitions and changes nothing: neither the
@@ -145,6 +147,7 @@ def handle(item: ItemContext, body: SessionTransitionBody) -> None:
         wait=(None if body.wait_until is None else moment(body.wait_until), bool(body.dfx_choice)),
         resync=bool(body.resync),
         restored_object=body.restored_object,
+        refusal=None if body.refusal is None else body.refusal.refused(),
         cut_prompt=body.prompt_event_id,
         after_turn=prepared,
         move_plan=planned,

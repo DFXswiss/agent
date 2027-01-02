@@ -186,7 +186,7 @@ from agent_hub.scheduler.core import (
     free_ordered,
     room_key,
 )
-from agent_hub.scheduler.diskroom import CHILD_VM_MIB, new_vms_mib
+from agent_hub.scheduler.diskroom import CHILD_VM_MIB, footprint_mib, new_vms_mib
 from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.usage import binding
 
@@ -258,7 +258,8 @@ def room(connection: Connection, item: Candidate, now: datetime) -> bool:
 def with_room(connection: Connection, items: list[Candidate], now: datetime) -> list[Candidate]:
     """The candidates of `items` whose device has room for one more child, in their order: where it joins a session VM
     of its program that runs or is on its way (`Fit.charged` false, ADR-3028) that VM's room is the whole question
-    (`Candidate.fit`); where it needs a new VM the device's free RAM holds that VM beyond everything booked on it: the
+    (`Candidate.fit`); where it needs a new VM the device's free RAM holds that VM (`footprint_mib`) beyond everything
+    booked on it: the
     bookings of all of them in one read (`capacity_room.booked_many`: the same sum as `capacity_room.booked_mib`, with
     statements that grow neither with the number of candidates nor with the number of tasks a move books on them,
     ADR-1191), never one round of statements per candidate; none without a statement for no candidate."""
@@ -269,7 +270,9 @@ def with_room(connection: Connection, items: list[Candidate], now: datetime) -> 
         item
         for item in items
         if not item.fit().charged
-        or capacity_room.has_room(item, item.session_memory_mib or CHILD_MIB, booked[str(item.device_id)])
+        or capacity_room.has_room(
+            item, footprint_mib(item.session_memory_mib or CHILD_MIB), booked[str(item.device_id)]
+        )
     ]
 
 

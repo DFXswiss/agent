@@ -137,7 +137,7 @@ from agent_hub.macbooking import store as mac_store
 from agent_hub.monitor import keys as monitor_keys
 from agent_hub.orgs.logs import platform_state
 from agent_hub.platformjoin.sql import not_excluded
-from agent_hub.scheduler import delivery, diskroom, health, occupancy, reach, sessionvms, settings
+from agent_hub.scheduler import delivery, diskroom, health, occupancy, reach, refusals, sessionvms, settings
 from agent_hub.scheduler.canary import with_canary
 from agent_hub.scheduler.core import (
     FREE_CPU,
@@ -417,7 +417,9 @@ def candidates_sql(*, by_free: bool, run: bool = False) -> str:
         # the size and class of a new session VM there (its CPU, RAM and disk, `Candidate.fit`)
         f" w.session_vm_cpus, {vm_size.class_sql('d')},"
         # the CPU use of the newest measurement (`Candidate.cpu_short`): one probe of the history's primary key
-        " (SELECT l.cpu_use_pct FROM hub.device_load l WHERE l.device_id = d.id AND l.measured_at = d.load_measured_at)"
+        " (SELECT l.cpu_use_pct FROM hub.device_load l WHERE l.device_id = d.id AND l.measured_at = d.load_measured_at),"
+        # the refused VM starts the device's figures have not changed since (ADR-5880): a probe of `vm_refusal_open`
+        f" {refusals.OPEN_SQL}"
         # the stored free figure of the newest measurement (ADR-2020 D-2020-15, the copy on the device; ML-22), only
         # while the switch is on
         + (", d.free_milli" if by_free else "")
@@ -612,7 +614,8 @@ def candidates(
             session_disk_mib=_session_disk_mib(row[12], row[13]),
             session_memory_mib=_session_memory_mib(row[12], row[13], capacity),
             reserved=reserved.get(str(row[0]), diskroom.NONE),
-            free_milli=int(row[15]) if by_free and row[15] is not None else None,
+            standing=refusals.standing(row[15]),
+            free_milli=int(row[16]) if by_free and row[16] is not None else None,
             read_at=now,
         )
         for row, capacity in ((row, Capacity.of(row[1])) for row in found)  # each stored capacity read once
