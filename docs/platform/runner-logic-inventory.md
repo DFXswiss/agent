@@ -1121,7 +1121,6 @@ covers that.
   - Kind: schedule, retry-policy, choose
   - Where: `src/agent_runner/quota/own_logins.py` `OwnLogins` (`can_sign_in`, `start`, `ended`, `login_refused`, `blocker`, both programs); `src/agent_runner/quota/further.py` `FurtherPoller.attend`, `FurtherPoller.harvest`; `src/agent_runner/quota/subscription.py` `SubscriptionPoller.attend`; `src/agent_runner/quota/program_renewal.py` `ProgramRenewer._report`
   - Decides: logs a subscription in again without a person when it has a need and a mailbox, one login per record, again after 1 h or 6 h by blocker; a login whose token the usage endpoint refuses counts as failed.
-    The host of the central executor starts none and reports the blocker `manual` (ADR-538 section 2a).
   - Package: WP-24
 - ID: MQ-51
   - Risk: high
@@ -1644,6 +1643,7 @@ covers that.
   - Kind: choose, fallback, local-state
   - Where: `src/agent_runner/login/unattended.py` `login`, `mailbox_of`, `_run` (`_first` and `_second`: the login of either program)
   - Decides: mailbox and address of the re-login, that it needs `LOGIN_AUTOMATION` on this device, that a check for humans is given up at once, and the outcome class (`renewed`, `human_check`, `login_failed`, `mailbox_missing`).
+    The host of the central executor starts none and reports the blocker `manual` (ADR-538 section 2a).
   - Package: WP-25
 - ID: CR-24
   - Risk: medium

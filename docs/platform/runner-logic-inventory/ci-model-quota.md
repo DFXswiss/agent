@@ -711,12 +711,11 @@
 - names: `agent_runner.quota.further:FurtherPoller.attend`, `agent_runner.quota.further:FurtherPoller.harvest`, `agent_runner.quota.program_renewal:ProgramRenewer._report`, `agent_runner.quota.own_logins:OwnLogins.can_sign_in`, `agent_runner.quota.own_logins:OwnLogins.start`, `agent_runner.quota.own_logins:RETRY_S`
 - kind: schedule, retry-policy, choose
 - decides: logs a subscription in again without a person when it has a need and a mailbox, one login per record, again after 1 h or 6 h by blocker.
-  The host of the central executor starts none and reports the blocker `manual` (ADR-538 section 2a).
 - inputs: MQ-49, the mailbox record, memory, the failure kept in `runner.login_refusal`.
 - hub knows today: nothing until the need is reported.
 - two devices differ: "never two devices at once" rests only on the hub's election; a move during a login starts a second one, and repeated logins can trigger the provider's human check.
 - verdict: moves
-- why: the login itself moves to the central executor, with the decision to start it.
+- why: the decision to start it is the hub's; since 2027-01-02 the host of the central executor starts none and reports the blocker `manual`, and the login runs on a runner device (ADR-538 section 2a).
 - adr538: P2
 - risk: high
 
