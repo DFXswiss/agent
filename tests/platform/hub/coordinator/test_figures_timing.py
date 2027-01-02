@@ -10,9 +10,11 @@ often since, as the releases of other pull requests and tasks were, and the hub 
 more after the merge. So each merge is judged by the mirror and the history of the setting, the releases and the facts.
 The head before the merged one had a clean Review 2, and the merged one a visual review against it. Every second check
 run names no workflow, so the mirror is asked for it. One task is read again as one of a repository whose light checks
-the platform runs: each merged head has `REPORTS` statuses of their aggregate. The facts of the first pull request were
-built a last time 30 days after its merge, so the history of all others until then is passed. One task has an older pull
-request with the number of one in the period, whose heads are as many as one statement reads."""
+the platform runs: each merged head has `REPORTS` statuses of their aggregate and as many check runs of its name. The
+repository itself was saved often since, and only some saves say whether it was a coordinated one. The facts of the
+first pull request were built a last time 30 days after its merge, so the history of all others until then is passed.
+One task has an older pull request with the number of one in the period, whose heads are as many as one statement
+reads."""
 
 from __future__ import annotations
 
@@ -25,6 +27,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.automerge import selfmerge
 from agent_hub.coordinator import figures, figurestore, light
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -52,8 +55,10 @@ as many rows of the history of other tables."""
 SAVES = 500
 """Saves of the setting of the repository over the period, and of the releases of pull requests and of tasks."""
 BUILDS = 50_000
-"""Earlier facts of other pull requests in the history, each of about 4 KiB, and as many records of them."""
+"""Earlier facts of other pull requests in the history, each of about 4 KiB, and as many records of them and saves
+of the repository."""
 REPORTS = 20
+"""Statuses of the aggregate at each merged head, and as many check runs of another App with its name."""
 OWNER = "invented-org"
 SEEDED = (
     *("core_check", "core_pull", "core_pull_change", "core_pull_task", "core_review", "core_merge_rule", "row_history"),
@@ -226,6 +231,13 @@ def _seed_merge(ops: Ops, owner: psycopg.Connection[Any], repo: str, task: str, 
         " FROM generate_series(1, %s) n",
         (number, GITHUB, head, light.STATUS, light.controller(), built, built, OWNER, REPORTS),
     )
+    owner.execute(
+        "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_id, app_slug, status,"
+        " conclusion, fact_digest, seq, as_of, written_at, source, owner) SELECT 900000000 + %s::bigint * 100 + n, %s,"
+        " %s, %s, 1, 15368, 'github-actions', 'completed', 'success', sha256('x'), 1, %s, %s, 'delivery', %s"
+        " FROM generate_series(1, %s) n",
+        (number, GITHUB, head, light.STATUS, built, built, OWNER, REPORTS),
+    )
 
 
 def _seed(ops: Ops, owner: psycopg.Connection[Any], since: datetime) -> list[str]:
@@ -250,6 +262,13 @@ def _seed(ops: Ops, owner: psycopg.Connection[Any], since: datetime) -> list[str
         (IDENTITIES, since, since + figurestore.PERIOD),
     )
     _seed_others(ops, owner, since)
+    owner.execute(
+        "INSERT INTO hub.row_history (table_name, op, row_key, old_values, sel_kind, sel_id, changed_at)"
+        " SELECT 'core_repo', 'update', jsonb_build_object('id', %s::text), CASE WHEN mod(n, 100) = 0"
+        " THEN jsonb_build_object('coordinated', true) ELSE jsonb_build_object('read_error', 'Invented') END, 'org',"
+        " %s, %s::timestamptz + n * %s::interval FROM generate_series(1, %s) n",
+        (repo, ops.desk.org, since, figurestore.PERIOD / BUILDS, BUILDS),
+    )
     owner.execute(
         "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, at) SELECT gen_random_uuid(),"
         " %s, %s, %s, 1000 + n, 'notice', lpad(to_hex(n), 40, 'f'), %s FROM generate_series(1, %s) n",
@@ -369,6 +388,7 @@ def test_the_largest_question_stays_within_its_bounds(
     until = _now(ops).replace(microsecond=0) - timedelta(hours=1)
     since = until - figurestore.PERIOD
     tasks = _seed(ops, owner, since)
+    monkeypatch.setattr(selfmerge, "_BOUND", [True])  # the setting acts only while the hub merges by itself
     monkeypatch.setattr(light, "LIGHT", {REPO: ("ci.yml",)})
     monkeypatch.setattr(light, "RUNS", {REPO: ("ci",)})
     quiet(migrated_db, *(f"hub.{table}" for table in SEEDED))

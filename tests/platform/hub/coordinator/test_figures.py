@@ -421,6 +421,22 @@ def test_a_review_session_of_a_head_that_is_still_open_may_still_run() -> None:
             },
             ["review_2"],
         ),
+        # a clean one the hub did not count is none: the carried one stands, but defects of any model hold
+        (
+            {
+                "reviews": (*_led_pull().reviews[:2], Review(at(100), 2, SECOND, "no_defect", counts=False)),
+                "carried": ((2, at(90)),),
+            },
+            [],
+        ),
+        (
+            {
+                "reviews": (*_led_pull().reviews[:2], Review(at(100), 2, SECOND, "defects", counts=False)),
+                "carried": ((2, at(90)),),
+            },
+            ["review_2"],
+        ),
+        ({"reviews": (*_led_pull().reviews, Review(at(105), 2, SECOND, "no_defect", counts=False))}, []),
         ({"checks": (_check(SECOND, 81, 95, "failure"),)}, ["checks"]),
         ({"checks": (_check(SECOND, 81, None, None),)}, ["checks"]),
         ({"checks": (_check(SECOND, 81, 111),)}, ["checks"]),
@@ -463,8 +479,9 @@ LOST = Check(SECOND, "lost", None, None, None, "a", 9, unknown=True)
         # only a run of the light workflow passes for it: a job or a status of its name never does
         (("static",), (_ran("static", workflow="other"),), False),
         (("static",), (_status("static"),), False),
-        ((STATUS,), (_ran(STATUS, workflow="other"), _status(STATUS)), False),
-        ((STATUS,), (replace(_status(STATUS), workflow=STATUS),), True),
+        ((figures.AGGREGATE,), (_ran(STATUS, workflow="other"), _status(STATUS)), False),
+        ((figures.AGGREGATE,), (_ran("lint", workflow=STATUS),), False),  # a workflow may have the aggregate's name
+        ((figures.AGGREGATE,), (replace(_status(STATUS), workflow=figures.AGGREGATE),), True),
         # no check run replaces a status and no status a check run, whichever has the higher number
         ((), (_status("ci", "failure"), _ran("ci", number=2)), False),
         ((), (_status("ci", "failure", number=2), _ran("ci")), False),
@@ -479,7 +496,7 @@ LOST = Check(SECOND, "lost", None, None, None, "a", 9, unknown=True)
         (("static", "pr"), (_ran("lint"),), False),
         (("static",), (_ran("lint"), _ran("types", "failure")), False),
         (("static",), (_ran("lint", "skipped"),), False),
-        ((STATUS,), (_ran("lint"),), False),
+        ((figures.AGGREGATE,), (_ran("lint"),), False),
         (("static",), (_ran("lint", workflow="static"), _ran("types", None, workflow="static")), False),
         # a newer run of the same name replaces the cancelled one, one of another workflow does not
         ((), (_ran("ci", "cancelled", workflow="a"), _ran("ci", workflow="a", number=2)), True),

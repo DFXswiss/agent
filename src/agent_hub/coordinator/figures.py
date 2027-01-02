@@ -62,6 +62,9 @@ EMPTY, GREEN, BAD = 0, 1, 2
 Run = tuple[int, int]
 """The number of a run (`Check.id`) and how it stood."""
 CLEAN = "no_defect"
+AGGREGATE = f"{APART}{LIGHT_STATUS}"
+"""What stands for the workflow of the aggregate `LIGHT_STATUS` the CI controller posts (`figurestore._aggregate`): no
+workflow on GitHub has this name, and no other run of the name replaces it (`_checked`)."""
 SESSION_ENDED = "session_ended"
 """The reason of a job's row when the hub started a main session for it (`store.SESSION_ENDED`)."""
 REVIEW_JOBS = frozenset({"job_review_1", "job_review_2"})
@@ -113,7 +116,8 @@ class Check:
     started: datetime | None
     completed: datetime | None
     workflow: str = ""
-    """Empty while the hub does not know it."""
+    """Its name, for the run of a light workflow its file, since two workflows may have one name. Empty while the hub
+    does not know it."""
     id: int = 0
     """GitHub's ID: of two runs of one name the higher one counts (`_Runs`)."""
     kind: str = "check_run"
@@ -185,8 +189,8 @@ class Pull:
     unsure: frozenset[int] = frozenset()
     """The review runs of which the hub does not keep whether a rule or a carried review covered them at the merge."""
     light: tuple[str, ...] = ()
-    """The light checks its repository requires, each the workflow its runs are of (`Check.workflow`), also for the
-    aggregate `LIGHT_STATUS`; empty where the hub knows none."""
+    """The light checks its repository requires, each as the `Check.workflow` that passes for it: the file of its
+    workflow, or `AGGREGATE`; empty where the hub knows none."""
     checks: tuple[Check, ...] = ()
     starts: tuple[Start, ...] = ()
     restarts: tuple[tuple[str, datetime], ...] = ()
@@ -695,10 +699,16 @@ def _own_review(one: _One, run: int, merged: datetime) -> Review | None:
 
 
 def _clean(one: _One, run: int, merged: datetime) -> bool:
-    """The merged head had a clean review of the run at the merge: its own, else one carried over to it until then."""
+    """The merged head had a clean review of the run at the merge: its own, else one carried over to it until then. A
+    clean one of a model the hub did not count (`Review.counts`) is none, so a carried one still counts beside it, as
+    for the live decision (`agent_hub.automerge.review_columns`); one that is not clean always holds."""
     own = _own_review(one, run, merged)
-    if own is not None:
-        return own.result == CLEAN and own.counts
+    if own is not None and own.result != CLEAN:
+        return False
+    counted = [item for item in one.pull.reviews if item.run == run and item.head == one.pull.head and item.counts]
+    counted = [item for item in counted if item.at <= merged]
+    if counted:
+        return counted[-1].result == CLEAN
     return any(carried == run and at <= merged for carried, at in one.pull.carried)
 
 
@@ -762,12 +772,12 @@ class _Runs:
 def _may_pass(names: Sequence[_Runs], light: Sequence[str]) -> bool:
     """Whether the checks passed if the runs of unknown workflows are of the right ones (`_Runs.may_give`). Only a run
     of the light workflow itself passes for it, whatever its name: a namesake in another workflow never does. A green
-    run of an unknown workflow fills in for one without a green run, but never for the aggregate `LIGHT_STATUS`, which
-    is no workflow. A repository has two light workflows at most (`light.RUNS`), so there are four sets of missing ones
+    run of an unknown workflow fills in for one without a green run, but never for the `AGGREGATE`, which is no
+    workflow. A repository has two light workflows at most (`light.RUNS`), so there are four sets of missing ones
     at most."""
     green = any(stood == GREEN for one in names for _, stood in (*one.known.values(), *one.unknown))
     missing = set(light) - {of for one in names for of, run in one.known.items() if run[1] == GREEN}
-    if not green or LIGHT_STATUS in missing:
+    if not green or AGGREGATE in missing:
         return False
     parts = [frozenset(part) for size in range(len(missing) + 1) for part in combinations(missing, size)]
     given = {frozenset[str]()}
