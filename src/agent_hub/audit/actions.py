@@ -313,6 +313,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.person_act",  # ADR-3819
         "read.org.release_reviews",  # the review buttons of a release (`agent_hub.release.review_page`)
         "read.me.release_reviews",
+        "read.me.attention.organizations",
         "task.due",
         "read.org.topic.timeline",
         "task.model_consent",

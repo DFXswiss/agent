@@ -42,7 +42,10 @@
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "triggers": [
     ["task_attention_count_mark", "O", ["row", "before", "insert", "update"], "task_attention_count_mark"],
-    ["task_attention_count_unmark", "O", ["row", "delete"], "task_attention_count_unmark"]
+    ["task_attention_count_unmark", "O", ["row", "delete"], "task_attention_count_unmark"],
+    ["task_attention_org", "A", ["row", "update"], "attention_org_mark"],
+    ["task_attention_org_gone", "A", ["row", "delete"], "attention_org_mark"],
+    ["task_attention_org_new", "A", ["row", "insert"], "attention_org_mark"]
   ],
   "notes": {
     "columns": [
@@ -64,7 +67,8 @@
       "ADR-351"
     ],
     "triggers": [
-      "the mark of a change of category, reason or since; a deleted record marks its task (migration 20261223094944_task_counts_kept)"
+      "the mark of a change of category, reason or since; a deleted record marks its task (migration 20261223094944_task_counts_kept)",
+      "the numbers of the organizations a change moves wait for the job attention.organizations (migration 20270102011540_attention_org_total)"
     ]
   }
 }
