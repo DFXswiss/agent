@@ -193,10 +193,10 @@ class Waiting(NamedTuple):
     5. Skipped links (`decided`) are written only under rule 2, with the build and generation that pass read; rule 3
        writes none. A newer build, another generation or a build's own pass (rule 7) voids them.
     6. The other writers: `_undecided` makes a waiting entry due now after an error ended the pass of its build, whose
-       mark it takes first (rule 7); `_enter` raises `seen` to its pass's mark and otherwise only raises the build (a waiting or
-       due again entry then is due now, a due one keeps its place without skipped links) and never touches a live one
-       but for `seen`; `again` makes waiting entries due now and
-       raises the generation, so a pass that read before it lets nothing wait; `_asked_live` makes a live entry due now
+       mark it takes first (rule 7); `_enter` raises `seen` to its pass's mark and otherwise only raises the build (a
+       waiting or due again entry then is due now, a due one keeps its place without skipped links) and never touches a
+       live one but for `seen`; `again` makes waiting entries due now and raises the generation, so a pass
+       that read before it lets nothing wait; `_asked_live` makes a live entry due now
        when its snapshot shows no live attempt (one handed over after that snapshot is read live again by the next
        pass); `_bounded` drops the entries that would be taken last, whose marks stay (rule 8).
     7. The carry revision: a build's own pass voids the skipped links of its entries and writes its mark into
