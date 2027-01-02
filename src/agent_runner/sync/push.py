@@ -114,7 +114,7 @@ Answer handling:
   (`conflict_range`), and the store keeps their numbers (`outbox.UNPROVEN`). Once an operator cleared the marker, each
   of them that is `replayed` without a receipt is done, whatever its age, and the log names it (`item_unproven`); one
   that still meets a conflict is repaired. An item written after the stop was never sent, so under such a number it
-  moves behind the hub's position. When the item asked for met no conflict, only its receipt is gone, as after any hour
+  moves behind the hub's position, however far that is and whatever this process had answered before. When the item asked for met no conflict, only its receipt is gone, as after any hour
   without a connection: it
   counts as acknowledged, whatever its age. That holds also when its first measurement met one, which mostly is the
   combined item of a late push; a foreign item there cannot be told from it any more, and the item then stays uncharged.
@@ -124,8 +124,9 @@ Answer handling:
 - The receipt may also go between a conflict of several items and the next push. So the store keeps the last number of
   such a push (`outbox.NARROWED`) until the conflict is settled: up to it also a later process sends single items and
   asks for a combined one younger than `RECEIPT_S` that is answered `replayed` by a hub beyond it. An older one may have
-  lost its receipt long before and counts as acknowledged, and so does every item `replayed` without a conflict that
-  this runner saw: a missing receipt alone is no proof against it, since the hub's clock may have been set forward and
+  lost its receipt long before and counts as acknowledged, and so does one of any other form; the log names each
+  (`item_unproven`), since a stop behind it no longer does. An item `replayed` without a conflict that this runner saw
+  counts as acknowledged too: a missing receipt alone is no proof against it, since the hub's clock may have been set forward and
   back. After an answered push of this process a conflict asks nothing and is fatal: the store lost nothing since then.
 - The number of the item that is asked for is stored (`outbox.ASKED`) with whether it met a conflict, so a later process
   asks for it as well, from the beginning. When that write fails, or the one of a conflict of several items, it goes
@@ -639,41 +640,36 @@ class Pusher:
     async def _fail(self, code: str, reason: str | None = None) -> SyncFatal:
         """Stop until an operator clears the marker. That settles every question, but for `UNSETTLED`, which keeps
         them, and `UNPROVEN`, which tells the operator of every number that is open and keeps them (`_keep_open`)."""
-        self.fatal = code
-        found = ""
+        self.fatal, first = code, self._asked
+        # the store has both (`_questions`) and is read again once the marker is cleared, also for the flush when this
+        # process ends, and when only the confirmation of this commit is lost
+        self._asked = self._narrowed = None
+        self._asked_read, self._unsaved = False, False
+        self._answers = []
+        self._row, self._given, self._late, self._slow = 0, 0, 0, False
         async with self.pool.connection() as conn:
             if self._acked is not None:
                 await outbox.acknowledge(conn, self._acked)
             await outbox.set_state(conn, outbox.FATAL, code)
             if reason != UNSETTLED:
                 await outbox.settle(conn)
-            elif self._asked is not None:
-                await outbox.set_asked(conn, self._asked, self._met)
-                if self._narrowed is not None:
-                    await outbox.set_narrowed(conn, self._narrowed)
-            if reason == UNPROVEN and self._asked is not None:
-                found = await self._keep_open(conn, self._asked)
-        if found:
-            self.line(found)
-        # the store is read again once the marker is cleared, also for the flush when this process ends
-        self._acked = self._asked = self._narrowed = None
-        self._asked_read, self._unsaved = False, False
-        self._answers = []
-        self._row, self._given, self._late, self._slow = 0, 0, 0, False
+            if reason == UNPROVEN and first is not None:
+                await self._keep_open(conn, first)
+        self._acked = None
         self.line(f"alert code={code}")
         self.log.write(f"runner.alert {code}\n")
         self.log.flush()
         return SyncFatal(code)
 
-    async def _keep_open(self, conn: Any, first: int) -> str:
-        """Keep which items nothing proves anything about: from `first` to the last one written so far, as far as the
-        hub's position reaches. Returns the line that names them."""
+    async def _keep_open(self, conn: Any, first: int) -> None:
+        """Log and keep which items nothing proves anything about: from `first` to the last one written so far, as far
+        as the hub's position reaches. Logged before the commit, whose confirmation may get lost."""
         through, hub = self._open
         if first > through:  # an earlier stop knows better which items were written before it
             through, hub = min(self._hub_at, await outbox.last_origin_seq(conn)), self._hub_at
-        await outbox.set_unproven(conn, through, hub)
         found = ",".join(f"{kind}:{count}" for kind, count in await outbox.kinds(conn, first, through))
-        return f"conflict_range from={first} to={through} hub={hub} items={found}"
+        self.line(f"conflict_range from={first} to={through} hub={hub} items={found}")
+        await outbox.set_unproven(conn, through, hub)
 
     def _never_sent(self, number: int) -> bool:
         """Whether the item was written after a stop for a missing receipt, under a number the hub had by then: it
@@ -819,22 +815,23 @@ class Pusher:
 
     async def _suspected(self, pushed: int, batch: _Batch, position: int) -> PushOutcome | None:
         """Whether a `replayed` item may be the one of several that met a conflict, its receipt deleted since (module
-        docstring): the next step for a young combined one below the hub's `position`, else None. Under a number a stop
-        for a missing receipt left open, an item written before it is done, and the log names it; one written after it
-        moves behind the hub's position."""
+        docstring): the next step for a young combined one below the hub's `position`, else None, and the log names the
+        item. Under a number a stop for a missing receipt left open, one written before the stop is done and named as
+        well; one written after it moves behind the hub's position."""
         entry = batch.wire[0]  # alone in its push while a conflict is narrowed (`_walk`)
         number = entry["origin_seq"]
-        if number < position and self._never_sent(number):
-            return await self._repair(pushed, number)
-        if number < position and number <= self._open[0]:
-            self.line(f"item_unproven origin_seq={number} item_kind={entry['item_kind']}")
-            return None
-        if self._narrowed is None or not number <= self._narrowed or number >= position:
+        if number >= position:
             return None  # the receipt at the hub's position is never deleted
-        # an item old enough may have lost its receipt long before: it is `replayed` like any other
-        if not resync.combined(entry["item_kind"], entry["body"]) or not await self._young(number):
-            return None
-        return await self._ask(pushed, number, COMBINED, MAYBE, outbox.SUSPECTED)
+        if self._never_sent(number):
+            return await self._repair(pushed, number)
+        if number > self._open[0]:
+            if number > (self._narrowed or 0):
+                return None
+            # an item old enough may have lost its receipt long before: it is `replayed` like any other
+            if resync.combined(entry["item_kind"], entry["body"]) and await self._young(number):
+                return await self._ask(pushed, number, COMBINED, MAYBE, outbox.SUSPECTED)
+        self.line(f"item_unproven origin_seq={number} item_kind={entry['item_kind']}")
+        return None
 
     async def _narrow(self, last: int | None) -> None:
         """Keep in the store that one of the items up to `last` met a conflict, or that this is settled. While the
@@ -992,8 +989,10 @@ class Pusher:
         return PushOutcome(more=True)
 
     async def _conflict_reason(self, pushed: int, first: int) -> tuple[str | None, int]:
-        """Why the conflict cannot be a lost tail (None when it may be) and the hub's confirmed position."""
-        if not self.conflict_repairable:
+        """Why the conflict cannot be a lost tail (None when it may be) and the hub's confirmed position. An item that
+        was never sent cannot be the one the hub has there, whatever was answered before and however far the hub is."""
+        never_sent = self._never_sent(first)
+        if not self.conflict_repairable and not never_sent:
             return "after_answer", 0
         if first != pushed + 1:
             return "not_contiguous", 0
@@ -1004,7 +1003,7 @@ class Pusher:
             raise HubTransportError("position_unconfirmed")
         if last < first:
             return "hub_behind", last
-        if last - pushed > LOSS_LIMIT:
+        if last - pushed > LOSS_LIMIT and not never_sent:
             return "too_far", last
         return None, last
 
