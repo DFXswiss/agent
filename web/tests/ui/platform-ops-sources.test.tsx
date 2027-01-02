@@ -390,7 +390,7 @@ describe('the operations sources', () => {
     ['a frame', 403, 'forbidden', frame],
     ['hiding the tab', 401, 'unauthorized', hide],
     ['hiding the tab', 403, 'forbidden', hide],
-  ] as const)('takes the rows away when a read that %s replaced is refused with %i', async (_, status, code, replace) => {
+  ] as const)('takes the rows away when a read %s replaced is refused with %i', async (_, status, code, replace) => {
     const w = await world();
     w.client.on(READ, () => answer(source('hub-env-a', [item('hub', 'ok', 'green')])));
     mount(w, at, PATH);
