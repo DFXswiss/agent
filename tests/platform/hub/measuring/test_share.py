@@ -15,10 +15,11 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.billing import credit
 from agent_hub.capacity import disk, starts
 from agent_hub.ciplace import store as ciplace
 from agent_hub.device.features import RUN_PLACED, WORK_PLACED
-from agent_hub.device.runner_version import KEPT_DISK_VERSION
+from agent_hub.device.runner_version import KEPT_DISK_VERSION, MINIMUM
 from agent_hub.measuring import share
 from tests.platform.hub.capacity import test_run_placement as runs
 from tests.platform.hub.capacity import test_work_start_placed as works
@@ -28,10 +29,12 @@ from tests.platform.hub.capacity.test_work_start_disk import sized
 from tests.platform.hub.ciplace import test_routes as checks
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.measuring.test_place import (
+    TIMES,
     further,
     hosting,
     later,
     listed,
+    of_another,
     placed,
     run_of,
     running,
@@ -214,16 +217,99 @@ def test_a_device_that_hosts_a_vm_keeps_the_free_share_alone(scene: Moves) -> No
 
 
 def test_no_further_device_is_kept_once_the_cores_in_all_are_used(scene: Moves) -> None:
-    """Ten devices and a share of 5 VMs, of which 16 cores in all allow 4."""
+    """Ten devices and a share of 5 VMs, of which 18 cores in all allow 4 of 4 cores and one more of 2."""
     for _ in range(8):
         further(scene)
-    scene.desk.execute("UPDATE hub.measuring_setting SET total_vms = 10, total_cores = 16")
+    scene.desk.execute("UPDATE hub.measuring_setting SET total_vms = 10, total_cores = 18")
     waiting(scene, 9)
     assert placed(scene) == 4
     hosts = {row[0] for row in scene.desk.rows("SELECT device_id::text FROM hub.measuring_job WHERE state = 'placed'")}
     assert kept(scene).keys() == hosts
+    renews(scene, {"2 cores": 100}, name="invented-org/second", cores=2, night=NIGHT)
+    found = kept(scene)
+    assert [found[device] for device in found.keys() - hosts] == [HALF + OF_TWO]
     scene.desk.execute("UPDATE hub.measuring_setting SET total_cores = 24")
-    assert len(kept(scene)) == 5
+    found = kept(scene)
+    assert [found[device] for device in found.keys() - hosts] == [HALF + OF_FOUR]
+
+
+def test_several_organizations_keep_half_of_the_devices_together(scene: Moves) -> None:
+    """Of six devices each hosts a VM of one of two organizations with a share of 2 VMs, and VMs of both wait."""
+    for _ in range(4):
+        further(scene)
+    scene.desk.execute("UPDATE hub.measuring_setting SET total_vms = 3")
+    waiting(scene, 9)
+    assert placed(scene) == 3
+    of_another(scene, total_vms=3)
+    assert placed(scene) == 3
+    assert len(kept(scene)) == 2  # the other organization waits for nothing
+    scene.desk.execute(
+        "UPDATE hub.measuring_job SET org_id = (SELECT org_id FROM hub.measuring_setting WHERE org_id <> %s)"
+        " WHERE id = (SELECT id FROM hub.measuring_job WHERE state = 'waiting' LIMIT 1)",
+        scene.desk.org,
+    )
+    assert len(kept(scene)) == 3
+
+
+def test_several_organizations_take_turns_with_the_smallest_part_of_its_share_first() -> None:
+    def wish(part: float, counting: str, **rooms: int) -> share._Wish:
+        return share._Wish(frozenset(counting), {name: share.Room(mib, "M6", 2) for name, mib in rooms.items()}, part)
+
+    def joined(*wishes: share._Wish) -> dict[str, int]:
+        return {device: room.memory_mib for device, room in share._joined(wishes).items()}
+
+    assert joined(wish(0.5, "abcd", a=1, b=1), wish(0.0, "abcd", c=1, d=1)) == {"c": 1, "a": 1}
+    assert joined(wish(0.5, "ab", a=1), wish(0.0, "abc", b=1)) == {"b": 1}
+    # a device both name is one device, with the larger room
+    assert joined(wish(0.0, "abcd", a=1, b=1), wish(0.5, "abcd", a=2, c=1)) == {"a": 2, "b": 1}
+
+
+def no_credit(_scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(credit, "exhausted_orgs", lambda _db, orgs, _now: {str(org): True for org in orgs})
+
+
+def no_session(scene: Moves, _monkeypatch: pytest.MonkeyPatch) -> None:
+    """The task of the setting has none any more."""
+    scene.desk.execute(
+        "UPDATE hub.session SET task_id = gen_random_uuid()"
+        " WHERE task_id IN (SELECT task_id FROM hub.measuring_setting)"
+    )
+
+
+def old_runner(scene: Moves, _monkeypatch: pytest.MonkeyPatch) -> None:
+    scene.desk.execute("UPDATE hub.device SET runner_version = %s", MINIMUM - 1)
+
+
+@pytest.mark.parametrize("missing", [no_credit, no_session, old_runner])
+def test_no_room_is_kept_while_no_vm_would_be_placed(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, missing: Callable[[Moves, pytest.MonkeyPatch], None]
+) -> None:
+    waiting(scene)
+    assert len(kept(scene)) == 1
+    missing(scene, monkeypatch)
+    assert kept(scene) == {}
+    assert placed(scene) == 0
+
+
+def test_room_for_a_vm_that_measures_endpoints_is_kept_only_where_the_load_is_low(scene: Moves) -> None:
+    """Of four devices the empty one is the nearest, but its load is high: it does not count until a VM that may go
+    there waits, or its load is low."""
+    devices = [scene.short, scene.room, further(scene), further(scene)]
+    for device in devices[1:]:
+        scene.desk.online(device, TAKEN, load=(10, 10))
+    empty = {**works.ROOMY, "vm_memory_used_mib": 0}
+    scene.desk.online(devices[0], empty, load=(90, 10))
+    run = run_of(scene, TIMES)
+    scene.desk.execute("UPDATE hub.measuring_run SET started_by = NULL WHERE id = %s", run)
+    [found] = kept(scene)
+    assert found != devices[0].id
+    scene.desk.online(devices[0], empty, load=(10, 10))
+    assert devices[0].id in kept(scene)
+    for device in devices:
+        scene.desk.online(device, empty, load=(90, 10))
+    assert kept(scene) == {}
+    renews(scene, {"2 cores": 100}, name="invented-org/second", cores=2, night=NIGHT)
+    assert len(kept(scene)) == 2
 
 
 @pytest.mark.parametrize("held", [True, False])
@@ -318,6 +404,79 @@ def test_the_question_for_room_leaves_the_kept_room(scene: Moves) -> None:
     assert room() is True
     scene.desk.online(scene.room, {**works.ROOMY, "vm_memory_used_mib": 4097})
     assert room() is False
+
+
+def asks(scene: Moves, asking: str) -> bool:
+    """Whether the controller on `S` hears that there is room for its check, while only `R` has some."""
+    only(scene, scene.room)
+    body = {"session_id": asking, "cpus": 2}
+    return bool(scene.fleet.client(scene.short).post(checks.BASE + "/room", json=body).json()["room"])
+
+
+def waits_since(scene: Moves) -> Any:
+    [(since,)] = scene.desk.rows("SELECT since FROM hub.ci_wait_since")
+    return since
+
+
+def old(scene: Moves, asking: str) -> Any:
+    """A check has waited at its controller for the bound; since when."""
+    assert asks(scene, asking) is False
+    since = scene.now() - share.WAITED
+    scene.desk.execute("UPDATE hub.ci_wait_since SET since = %s", since)
+    return since
+
+
+def test_a_check_waits_at_its_controller_for_the_bound_at_most(scene: Moves) -> None:
+    """The controller asks every 15 seconds and hands its check over after the first yes. Red before: the hub knew no
+    age, so the answer stayed no for as long as a measuring VM waited."""
+    asking = checks.linked(scene)
+    waiting(scene)
+    for _ in range(int(share.WAITED / timedelta(seconds=15))):
+        assert asks(scene, asking) is False
+        later(scene, timedelta(seconds=15))
+    assert asks(scene, asking) is True
+    answer = checks.placed(scene, asking)
+    assert (answer["state"], answer["target_id"]) == ("placed", scene.room.id)
+    assert waits_since(scene) is None
+    scene.desk.execute("UPDATE hub.ci_placement SET state = 'ended', ended_at = %s", scene.now())
+    assert asks(scene, asking) is False  # the next check waits anew
+    assert waits_since(scene) == scene.now()
+
+
+def test_the_wait_at_a_controller_ends_with_its_questions(scene: Moves) -> None:
+    asking = checks.linked(scene)
+    waiting(scene)
+    first = scene.now()
+    assert asks(scene, asking) is False
+    later(scene, ciplace.WAIT_LEASE - timedelta(seconds=1))
+    assert asks(scene, asking) is False
+    assert waits_since(scene) == first
+    later(scene, ciplace.WAIT_LEASE)
+    assert asks(scene, asking) is False
+    assert waits_since(scene) == scene.now()
+
+
+def test_the_checks_a_controller_hands_over_together_have_waited_alike(scene: Moves) -> None:
+    asking = checks.linked(scene)
+    waiting(scene)
+    old(scene, asking)
+    idents = [checks.place(scene, asking, ticket).json()["id"] for ticket in (1, 2)]
+    checks.decided(scene)
+    assert [checks.poll(scene, ident)["state"] for ident in idents] == ["placed", "placed"]
+    assert waits_since(scene) is None
+
+
+def test_a_check_that_got_no_device_has_still_waited(scene: Moves) -> None:
+    """Something else took the room between the answer and the placement."""
+    asking = checks.linked(scene)
+    waiting(scene)
+    since = old(scene, asking)
+    assert asks(scene, asking) is True
+    scene.desk.online(scene.room, TAKEN)
+    assert checks.placed(scene, asking)["reason"] == "no_room"
+    later(scene, timedelta(seconds=30))
+    assert asks(scene, asking) is True
+    assert waits_since(scene) == since
 
 
 @pytest.mark.parametrize(

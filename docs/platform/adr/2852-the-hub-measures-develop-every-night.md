@@ -159,15 +159,22 @@ Amended on 2027-01-02 ([#5795](https://github.com/DFXswiss/agent/pull/5795)): wh
     Before, a check or a test run could take every room that came free first, because it needs no free share beside it and is tried more often: in the night to 2027-01-02 a run had at most 2 VMs at a time, and none for more than half of the time.
     While a VM of a night or a renewal waits, a new CI check and the VM of a new test run have to leave room free on the kept devices: the free share and the memory, the CPU and the disk of the next measuring VM, or the free share alone where a VM of the organization runs.
     So the room counts on whatever binds the device, judged as the placement of the measuring VM judges it.
-    Kept are at most as many devices as the share has VMs, and at most half of those that count, rounded down.
-    A device counts when it hosts a VM of the organization, or when it can have the room of the next one and its disk holds that VM now; a paused or an offline one never counts.
+    Kept are for one organization at most as many devices as its share has VMs, and at most half of those that count for it, rounded down.
+    For all organizations together it is at most half of the devices that count for any of them: they take turns, the one with the smallest part of its share first.
+    A device counts when it hosts a VM of the organization, or when it can have the room of the next one and its disk holds that VM now; a paused or an offline one and one below the minimum runner version never count.
+    Nor does one where the placement refuses the VM: one that measures endpoints needs a low load and no other measuring VM beside it.
+    An organization whose credit is used up, or whose task has no main session, gets no VM placed, so nothing is kept for it.
     A device too full for a measuring VM has hardly room for a check either, because every start is charged at most 16 GiB of disk: so it is no part of the half that stays open.
     First come those that host a VM of the organization, then those nearest to having the room, as many as the share lacks: by what is scarcest there, the CPU or the memory.
     So with one device nothing is kept, and the share has its turn there alone; with eight or more that count the default share of 4 finds a device for each VM.
     Nothing is starved: every other device is open, a kept one still takes what leaves that room free, and a check or a test run that has waited for 10 minutes starts wherever it fits.
-    The size is the largest one that waits within the cores a device may give, else the smallest larger one; for a VM that takes the whole memory of its device nothing is kept, because no free share holds it.
+    A test run waits from its request.
+    A check waits at its CI controller, which hands it over only once the hub has room, so the hub keeps since when the controller has asked without getting any (`hub.ci_wait_since`).
+    The controller's question names no check, so that is one time per controller, workgroup and size of the VM: it goes on while the controller asks again within 60 seconds, and it ends when such a check has its device.
+    So of several checks that wait alike at one controller one passes every 10 minutes at the latest, as soon as it fits, and the next one waits anew.
+    The size is the largest one that waits within the cores a device may give and the cores the setting leaves in all, else the smallest larger one; for a VM that takes the whole memory of its device nothing is kept, because no free share holds it.
     Sessions, ordinary work VMs and image builds start as before, what runs goes on, and a run by hand keeps nothing.
-    Nothing is stored: the hub reads the kept devices from its rows at every such start, so they are open again with the last waiting VM.
+    The kept devices are not stored: the hub reads them from its rows at every such start, so they are open again with the last waiting VM.
     A placement takes the lock of the placements alone: it writes no audit row, and while it also tried the lock of the audit chain, a pass could end without placing anything because other writers queued for that lock.
     A VM no device took within 12 hours stays not finished when no device started a VM of its organization within the same time: one that waits for its turn within the bounds is still measured, and a placement a device refused or never started is no such turn.
     A VM that started and was lost later is one.
@@ -448,7 +455,8 @@ A row can still turn develop red by its age:
   Then the device stays free of measuring VMs for 60 seconds, but for the two cases point 12 names.
   Whether what waits gets the device then depends on everything else there, so this is no bound on how long a check or a test run waits.
 - While VMs of a night or a renewal wait, the kept devices take fewer checks and test runs: with the default of a half of free share and VMs of 4 cores a device of 32 GiB takes none beside 8 GiB in use, and the others take what comes.
-  It delays one check or one test run by at most 10 minutes, and costs each such start one statement while nothing waits, else two and one per organization whose VMs wait.
+  It holds a test run back for at most 10 minutes, and as long the first of the checks of one size that wait at one controller; each further one of them waits anew once the one before has its device.
+  It costs each such start one statement while nothing waits, else those of the credit, one more and one per organization whose VMs wait.
 - An urgent renewal is next among the measuring VMs, and the hub keeps no device for it beyond the share.
   Once the share is used, a test run can still take room that comes free first: it is tried every 3 seconds and needs no free share, the renewal every 5 seconds and beside it.
   What the rule takes from the test runs is at most one device per repository that renews, and there never more than the bounds allow.
@@ -491,7 +499,7 @@ A row can still turn develop red by its age:
 - **A share of cores instead of VMs**: the small VMs would fill it again and again, and a VM of 8 cores would wait until none of them is left.
 - **Ending a running measuring VM for a waiting check**: its work would be lost and repeated, and the bounds already leave most of every device to others.
 - **A device kept free for an urgent renewal**: test runs would wait beside free room, and it needs a mark every start of a VM has to read.
-  The share keeps room since 2027-01-02 all the same, because without it the rows expired: bounded to half of the devices and to 10 minutes per start, and read from the waiting VMs instead of a mark.
+  The share keeps room since 2027-01-02 all the same, because without it the rows expired: bounded to half of the devices and to the 10 minutes of point 12, and read from the waiting VMs instead of a mark.
 - **Less free share for the VMs of the share**: it is the room of people, and what waits would still take it first.
 - **Hours in which no test run starts**: work goes on at every hour, and a run lasts longer than any such window.
 - **The kept devices written down by the placement**: a state that can be left behind when the hub stops, for a saving of two short statements.

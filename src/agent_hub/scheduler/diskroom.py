@@ -212,6 +212,10 @@ _SINCE = (
     f" THEN to_timestamp((d.capacity->>'{MEASURED_AT}')::bigint) - make_interval(secs => %(skew)s)"
     " ELSE d.updated_at END)"
 )
+SAMPLED_SQL = _SINCE
+"""SQL over a device `d` with the parameter `skew` (`SKEW` in seconds): the time of the capacity sample its stored
+`capacity` holds - the device's own measurement time less `SKEW` when it names one, else when the hub stored the
+capacity (`hub.device.updated_at`, moved by every changed capacity). What began after it is not in the sample yet."""
 _LIVE_RUN = "('placed','accepted','running')"
 """The live states of a placed test run's attempt (`hub.run_placement`, the predicate of `run_placement_target`)."""
 

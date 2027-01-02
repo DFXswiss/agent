@@ -941,6 +941,10 @@ EXCLUDED: Mapping[str, str] = {
         "runtime state: a CI check without room counts as waiting for 60 s (ADR-2852); its controller asks again and"
         " writes the row again"
     ),
+    "ci_wait_since": (
+        "runtime state: since when such a check waits (ADR-2852); after a restore its wait begins anew with the next"
+        " question of its controller"
+    ),
     "ci_controller": (
         "runtime state: when a device's CI controller last asked and whether the hub leads (ADR-1316 P11a); a"
         " restored hub begins with the row of its migration and waits its 5 minutes of silence anew"

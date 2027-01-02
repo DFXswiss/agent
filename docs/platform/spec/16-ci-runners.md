@@ -2567,7 +2567,9 @@ The source's signal is its own: `ci_place` of the device state comes with `ci_pl
 1. **Room**: When the controller's device has no room for the check's VM (`capacity` of step 5 names a reason), the controller asks `capacity` again with the head's owner; while the device state names `ci_place` true, the CI area asks the hub (`POST /v1/device/ci-placements/room`) whether an eligible device of the owner's workgroup has room and answers `elsewhere` when one has.
    When none has, the hub keeps for 60 seconds that the check waits (`hub.ci_wait`), and the controller asks again on its next round; meanwhile the measuring VMs beyond the guaranteed share of ADR-2852 leave it the devices that could run it (section 18.1b).
    Eligible are the devices the hub would admit the check's CI VM on (assigned to the workgroup, the pull request's link registered, `agent_hub.capacity.starts._owner`), online, at the minimum runner version, with credit, announcing `ci.placed_check`, whose class offers the cores.
-   On a device kept for the measuring VMs (section 18.1b) the check also leaves the kept room free, for at most 10 minutes after its request; the question for room always asks for it.
+   On a device kept for the measuring VMs (section 18.1b) the check also leaves the kept room free, until it has waited for 10 minutes.
+   It waits at its controller, which hands it over only after a yes, so the hub keeps since when the question for room has had none (`hub.ci_wait_since`), one time per controller's device, workgroup and size of the VM.
+   That wait goes on while the controller asks again within 60 seconds; the question for room and the placement both count from it, and a placement ends it unless a further check of the same kind is handed over already.
    Room is what the check's VM itself takes: its cores of the free CPU, its RAM of the free RAM and its disk of the free disk ([ADR-2928](../adr/2928-a-device-takes-work-by-what-its-disk-really-holds.md), `agent_hub.capacity.single.short`), after the checks placed there whose VM the device's capacity sample cannot show yet.
    The central builds are placed by the same room (§18.8); no number of free VMs is asked.
    These are every `placed` check and every `running` one claimed after the sample (`store.SAMPLED_SQL`: the device's own measurement time less 60 s, else when the hub stored the capacity), since the target claims a check before its VM exists (step 3) and the sample shows that VM only from the device's next report after the claim.
@@ -2670,10 +2672,13 @@ From 04:45 on the night ends such a run and measures its rows with its own.
    Every other rule of this point holds for it too: room, the free share, the bounds, the device that stays for the CI and the low load for endpoints.
    So that it finds room, the hub keeps some for it while a VM of a night or a renewal waits (`agent_hub.measuring.share`): a new CI check and the VM of a new `test.run` have to leave room free on the kept devices.
    On one that hosts a VM of the organization this is the free share, on the others the free share and the memory, the CPU and the disk of the next VM.
-   Kept are at most `Bounds.guaranteed` devices and at most half of those that count, rounded down.
-   Of the online devices that are not paused and announce `ci.measuring`, those count that host a VM of the organization, and those that can have the room of the next one and whose disk holds it now.
+   Kept are for one organization at most `Bounds.guaranteed` devices and at most half of those that count for it, and for all organizations together at most half of those that count for any of them, each rounded down.
+   An organization without credit, or whose task has no main session, keeps none, because none of its VMs is placed.
+   Of the online devices that are not paused, meet the minimum runner version and announce `ci.measuring`, those count that host a VM of the organization, and those that can have the room of the next one, whose disk holds it now and where its times are undisturbed (`share.undisturbed`: a VM that measures endpoints needs a load score of at most 50 and no other measuring VM).
    Those that host one come first, then those nearest to having the room, as many as the share lacks, by the scarcer of CPU and memory.
-   A check or a `test.run` that has waited for 10 minutes (`share.WAITED`) starts wherever it fits.
+   Several organizations take turns, the one with the smallest part of its share first.
+   A `test.run` that has waited for 10 minutes since its request (`share.WAITED`), and a check whose wait at its controller is as long (section 18.1a, step 1), starts wherever it fits.
+   That time is one per controller, workgroup and size, so of several checks that wait alike at one controller one passes after it, and the next one waits anew.
    The starts of kind `ci`, by which the placed checks and the measuring VMs themselves ask for their VM, ordinary work VMs, sessions and image builds are never held back.
    The job takes the placement lock alone, never the global audit lock, and tries a VM again for half a second while another transaction holds it, a whole pass for 2.5 seconds.
    A measuring VM that runs already is never ended for a check.

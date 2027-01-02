@@ -682,6 +682,7 @@ ci_start: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:number hea
   state:code reason:code created_at:time ended_at:time device_id:uuid rerun:flag past_review:flag
   unserved_by:uuid by_admin:flag waiting:code by_hub:flag
 ci_wait: cichecks | source_id:uuid wg_id:uuid cpus:number asked_at:time
+ci_wait_since: cichecks | source_id:uuid wg_id:uuid cpus:number since:time asked_at:time
 context_start_failure: contexts | session_id:uuid task_id:uuid object_id:uuid failed_at:time
 coordinator_figures: modes | id:uuid org_id:uuid wg_id:uuid question:code tasks:uuids since:time until:time
   asked_by:uuid asked_at:time state:code attempts:number computed_at:time figures:json

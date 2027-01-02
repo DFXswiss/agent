@@ -307,6 +307,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "renewal_claim": ("latest", "one row per subscription record and device that renewed it (ADR-092)"),
         "quota_unopened": ("latest", "one row per subscription record and device that could not open it (ADR-1027)"),
         "ci_wait": ("latest", "one row per CI controller's device, workgroup and VM size without room (ADR-2852)"),
+        "ci_wait_since": ("latest", "one row per CI controller's device, workgroup and VM size (ADR-2852)"),
         "dedupe_slot": ("retention", "duplicate slots expire with their operation type's window"),
         "ui_health_daily": (
             "record",

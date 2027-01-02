@@ -47,9 +47,9 @@ one of the organization's own devices, and under these rules:
   other, every other rule holds for it too, and nothing ends for it: it waits until the device has room. Whether it is
   still urgent is asked again under the placement lock (`renewal.still_urgent`): one whose row somebody renewed since
   the pass read what waits is left to the next pass. The run of the night has no such VM.
-- **Undistorted times:** a VM that measures endpoints goes to a device with a low load and without another measuring VM,
-  and no other measuring VM joins it there. People's work may still arrive beside it, so the VM checks itself for a
-  disturbance and reports a disturbed row as not finished.
+- **Undistorted times** (`share.undisturbed`): a VM that measures endpoints goes to a device with a low load and without
+  another measuring VM, and no other measuring VM joins it there. People's work may still arrive beside it, so the VM
+  checks itself for a disturbance and reports a disturbed row as not finished.
 """
 
 from __future__ import annotations
@@ -76,8 +76,6 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import hint
 
 FEATURE = share.FEATURE
-QUIET_SCORE = 50
-"""The highest load score of a device that gets a VM that measures endpoints; one without a stored load gets none."""
 LARGE_DEVICES = 2
 """The most devices of the platform that run a measuring VM with more cores than one device may give (ADR-2852, point
 12): with one alone the large VMs of all repositories would take most of a day, one after the other."""
@@ -293,9 +291,7 @@ def _admits(
 
 def _undistorted(job: store.Job, there: Hosted, candidate: Any) -> bool:
     """The module docstring's "Undistorted times" for the job on the candidate."""
-    if job.kind == rules.TIME:
-        return not there.kinds and candidate.load is not None and bool(candidate.load.score <= QUIET_SCORE)
-    return rules.TIME not in there.kinds
+    return share.undisturbed(job.kind, there.kinds, None if candidate.load is None else candidate.load.score)
 
 
 def _leaves(job: store.Job, there: Hosted, candidate: Any, vm_class: str, free_percent: int) -> bool:

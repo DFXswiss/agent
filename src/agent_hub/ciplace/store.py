@@ -36,7 +36,16 @@ sample (`SAMPLED_SQL`): the target claims a check before its VM exists (below, "
 VM only from the device's next report after the claim, and until then the claim keeps its room (Review 1 pass 4,
 defect 1). The caller's own device is one candidate like every other: no device is preferred. On a device whose room the
 hub keeps for the guaranteed share of the measuring runs (`agent_hub.measuring.share`) the check also has to leave that
-room free, until `share.WAITED` after its request; `room`, which knows no request, always asks for it.
+room free, until it has waited for `share.WAITED`.
+
+**Since when a check waits**: one of the hub's own queue since its request. One of a device's controller waits there,
+and the controller asks `room` again and again and hands the check over only after a yes, so its request is always new.
+The hub therefore keeps since when `room` has had none (`hub.ci_wait_since`, migration
+`20270102124500_ci_wait_since`), one time per controller's device, workgroup and size: it begins with the first no and
+stands while the question before is younger than `WAIT_LEASE`. `room` and `decide` both go by it (`_waited_since`). A
+placement ends it (`_waited`), unless a further check of the same controller, workgroup and size is handed over already;
+a request that ends without a device leaves it. The question names no check, so of several that wait alike at one
+controller one passes after that time, and the wait of the next one begins anew.
 
 **Order** (ADR-1452): the smallest occupancy once it takes the check (the placed checks count, `occupancy.counts`),
 then the lowest load score - or, while every device with room has a stored free figure, the highest figure (ADR-2020
@@ -108,8 +117,8 @@ head's archive at GitHub, from which the target fetches the code itself. The hub
 **Time** (E-87, ADR-1191, the owner's rule that every request and statement answers within its maximum): no route takes
 the placement lock (`occupancy.lock`, after the global audit lock) or waits for either. Every route is a handful of
 indexed statements on its own row; `room` decides nothing (`load.refreshed(locked=False)`) and writes only that a check
-found no room (`WAIT_LEASE`), a row no other device writes, and the routes' write log rows do not wait for the audit
-lock either (`agent_hub.audit.readwait.CI_PLACEMENT_ROUTES`). The decisions run in the job,
+found no room and since when (`WAIT_LEASE`), two rows no other device writes, and the routes' write log rows do not wait
+for the audit lock either (`agent_hub.audit.readwait.CI_PLACEMENT_ROUTES`). The decisions run in the job,
 one row per transaction, without the global audit lock (`audit.chain.without_audit_lock`; a decision appends no audit
 row): the placement lock first, waiting in its queue for at most `occupancy.TRY_WAIT_MS` (`occupancy.lock_alone`), then
 the row, only tried. So the writers of the audit chain never hold up a placement, however many of them wait for their
@@ -179,15 +188,9 @@ WAIT_LEASE = timedelta(seconds=60)
 and size). Its controller keeps it queued and asks again every few seconds, so a check that no longer waits stops
 holding devices by itself. The measuring runs read it: beyond their guaranteed share they get no VM on a device such a
 check could take (`agent_hub.measuring.precedence`, ADR-2852)."""
-SAMPLED_SQL = (
-    f"LEAST(d.updated_at, CASE WHEN d.capacity ? '{diskroom.MEASURED_AT}'"
-    f" THEN to_timestamp((d.capacity->>'{diskroom.MEASURED_AT}')::bigint) - make_interval(secs => %(skew)s)"
-    " ELSE d.updated_at END)"
-)
-"""SQL over a device `d`: the time of the capacity sample its stored `capacity` holds (module docstring, "Eligible") -
-the device's own measurement time less `diskroom.SKEW` when it names one, else when the hub stored the capacity
-(`hub.device.updated_at`, moved by every changed capacity); the same bound by which the disk reservations end
-(`agent_hub.scheduler.diskroom`). A check claimed after it is not in the sample yet."""
+SAMPLED_SQL = diskroom.SAMPLED_SQL
+"""The time of the capacity sample of a device `d` (module docstring, "Eligible"), by which the disk reservations end as
+well. A check claimed after it is not in the sample yet."""
 COLUMNS = (
     "id::text, source_id::text, session_id::text, wg_id::text, epoch, cpus, target_id::text, refused::text[], state,"
     " reason, cancel, result_sealed, created_at, placed_at, started_at, check_id::text, waits"
@@ -331,9 +334,12 @@ def eligible(
     refused: Iterable[str] = (),
     locked: bool,
     feature: str = FEATURE,
+    since: datetime | None = None,
 ) -> list[tuple[str, str]]:
     """The devices of `judge` that may take the check."""
-    return judge(db, wg, cpus, now, online_seconds, refused=refused, locked=locked, feature=feature).devices
+    return judge(
+        db, wg, cpus, now, online_seconds, refused=refused, locked=locked, feature=feature, since=since
+    ).devices
 
 
 def judge(
@@ -351,8 +357,8 @@ def judge(
     """The eligible devices with room for a check of `cpus` cores in the order of the placement (module docstring,
     "Eligible" and "Order"), and why every other one is not among them. `locked`: the caller holds the placement lock
     (a decision). `feature`: what the device must have announced, `HUB_FEATURE` for a check of the hub's own queue.
-    `since`: when the check was requested; only until `share.WAITED` after it the check leaves free what the hub keeps
-    for the measuring runs (module docstring, "Eligible")."""
+    `since`: since when the check waits; only until `share.WAITED` after it the check leaves free what the hub keeps
+    for the measuring runs (module docstring, "Eligible"), None for one whose wait begins now."""
     left_out = set(refused)
     short: dict[str, str] = {}
 
@@ -428,18 +434,68 @@ def judge(
     return Judged([(item.device_id, classes[item.device_id]) for item in ranked], short)
 
 
+def _waited_since(db: Connection, source: UUID | str, wg: str, cpus: int, at: datetime) -> datetime | None:
+    """Since when a check of `cpus` cores has waited at the controller of `source` for room in the workgroup, asked `at`
+    (module docstring, "Since when a check waits"); None while none does. One read of the primary key."""
+    row = db.execute(
+        "SELECT since FROM hub.ci_wait_since WHERE source_id = %s AND wg_id = %s AND cpus = %s AND asked_at > %s",
+        (source, wg, cpus, at - WAIT_LEASE),
+    ).fetchone()
+    return None if row is None else row[0]
+
+
+def _began(db: Connection, found: Placement) -> datetime:
+    """When the check `found` began to wait: with its request, or before it at the controller that handed it over. The
+    hub's own check has no controller."""
+    if found.source is None:
+        return found.created_at
+    since = _waited_since(db, found.source, found.wg, found.cpus, found.created_at)
+    return found.created_at if since is None else min(found.created_at, since)
+
+
+def _waited(db: Connection, found: Placement) -> None:
+    """The check `found` of a controller has its device, so the wait of its kind is over, unless a further check of the
+    same controller, workgroup and size is handed over already: that one waited as long. The newest question may hold
+    the row for a moment: the caller's lock timeout bounds the wait for it (`occupancy.lock_alone`). Nothing for the
+    hub's own check, which has no controller."""
+    if found.source is None:
+        return
+    db.execute(
+        "UPDATE hub.ci_wait_since w SET since = NULL WHERE w.source_id = %(source)s AND w.wg_id = %(wg)s"
+        " AND w.cpus = %(cpus)s AND w.since IS NOT NULL"
+        # the predicate of `ci_placement_open` named as it stands, so the planner uses that index
+        " AND NOT EXISTS (SELECT 1 FROM hub.ci_placement p WHERE p.state IN ('requested', 'placed', 'running')"
+        " AND p.state = 'requested' AND p.source_id = w.source_id AND p.wg_id = w.wg_id AND p.cpus = w.cpus)",
+        {"source": found.source, "wg": found.wg, "cpus": found.cpus},
+    )
+
+
 def room(
     db: Connection, source: UUID, session: str, cpus: int, *, now: datetime, online_seconds: int
 ) -> dict[str, Any]:
     """Whether a device of the session's workgroup has room for a check of `cpus` cores now: `{room}`. Decides nothing
-    (module docstring, "Time"); a check without room anywhere is kept as waiting (`WAIT_LEASE`)."""
+    (module docstring, "Time"); a check without room anywhere is kept as waiting (`WAIT_LEASE`), with the time its wait
+    began (module docstring, "Since when a check waits")."""
     wg, _task = _owned(db, source, session)
-    found = bool(eligible(db, wg, cpus, now, online_seconds, locked=False))
+    since = _waited_since(db, source, wg, cpus, now)
+    found = bool(eligible(db, wg, cpus, now, online_seconds, locked=False, since=since))
     if not found:
         db.execute(
             "INSERT INTO hub.ci_wait (source_id, wg_id, cpus, asked_at) VALUES (%s, %s, %s, %s)"
             " ON CONFLICT (source_id, wg_id, cpus) DO UPDATE SET asked_at = EXCLUDED.asked_at",
             (source, wg, cpus, now),
+        )
+        db.execute(
+            "INSERT INTO hub.ci_wait_since AS w (source_id, wg_id, cpus, since, asked_at)"
+            " VALUES (%(source)s, %(wg)s, %(cpus)s, %(now)s, %(now)s) ON CONFLICT (source_id, wg_id, cpus) DO UPDATE"
+            " SET since = CASE WHEN w.asked_at > %(lease)s THEN coalesce(w.since, EXCLUDED.since)"
+            " ELSE EXCLUDED.since END, asked_at = EXCLUDED.asked_at",
+            {"source": source, "wg": wg, "cpus": cpus, "now": now, "lease": now - WAIT_LEASE},
+        )
+    elif since is not None:  # the wait goes on until the check has its device
+        db.execute(
+            "UPDATE hub.ci_wait_since SET asked_at = %s WHERE source_id = %s AND wg_id = %s AND cpus = %s",
+            (now, source, wg, cpus),
         )
     return {"room": found}
 
@@ -691,7 +747,7 @@ def decide(  # noqa: PLR0911 - one answer per state of the row
             refused=refused,
             locked=True,
             feature=feature,
-            since=found.created_at,
+            since=_began(db, found),
         )
     targets = judged.devices
     if not targets and found.check is not None:
@@ -720,6 +776,7 @@ def decide(  # noqa: PLR0911 - one answer per state of the row
         " placed_at = %s, waits = CASE WHEN waits->>'why' = 'room' THEN waits END WHERE id = %s",
         (target, _memory(vm_class, found.cpus), list(refused), now, ident),
     )
+    _waited(db, found)
     return [target] if found.target is None else [target, found.target]
 
 
