@@ -15,7 +15,8 @@ from contextlib import asynccontextmanager
 from weakref import WeakKeyDictionary
 
 AT_ONCE = 3
-"""The automated logins that run at the same time: three browsers and their programs hold about 4 GiB."""
+"""The automated logins that run at the same time. Twelve at once were measured at about 7 GiB together, so three hold
+about 2 GiB. With fewer places the last logins of such a group would run out of the 15 minutes of their request."""
 _PLACES: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = WeakKeyDictionary()
 """The places per event loop; they go with it."""
 
