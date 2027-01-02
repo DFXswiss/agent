@@ -113,9 +113,10 @@ CONTEXT = Kind(
         " UNION ALL SELECT r.object_id::text, r.chunk_index FROM hub.context_chunk_removed r"
         " WHERE r.object_id = ANY(%(names)s::uuid[]) AND r.place = 'store'"
     ),
-    page=(
-        "SELECT object_id::text, chunk_index, place, COALESCE(size, octet_length(ct)) FROM hub.context_chunk"
-        " WHERE (object_id, chunk_index) > (%s::uuid, %s) ORDER BY object_id, chunk_index LIMIT %s"
+    page=(  # ordered by the column of the table, not by the text of the answer, which no index holds
+        "SELECT c.object_id::text, c.chunk_index, c.place, COALESCE(c.size, octet_length(c.ct))"
+        " FROM hub.context_chunk c WHERE (c.object_id, c.chunk_index) > (%s::uuid, %s)"
+        " ORDER BY c.object_id, c.chunk_index LIMIT %s"
     ),
     first=("00000000-0000-0000-0000-000000000000", -1),
 )
