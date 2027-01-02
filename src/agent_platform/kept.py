@@ -71,6 +71,10 @@ class Kept:
         with contextlib.suppress(OSError):
             self.home.save_kept(file_name(path), {**named, "at": time.time(), "value": value})
 
+    def unasked(self, path: str) -> None:
+        """The route was answered from its file in this command without asking the hub (`used`)."""
+        self.used.add(path)
+
     def drop_read(self, path: str) -> None:
         self.used.discard(path)
         with contextlib.suppress(OSError):
@@ -81,7 +85,7 @@ class Kept:
         found = self.load(path)
         if found is None or not found["fresh"]:
             return None
-        self.used.add(path)
+        self.unasked(path)
         value: dict[str, Any] = found["value"]
         return value
 

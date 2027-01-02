@@ -584,19 +584,21 @@ class Account:
             entries, head, fresh = known
             current = fresh if org is None else kept.heads.get(org) == head
             try:
-                if current:
-                    found = verify(entries, head)
-                    kept.used.add(path)
-                    return found
-                more, head = self._pages(path, cast(int, head["seq"]))
-                found = verify([*entries, *more], head)
-                kept.keep_read(path, {"entries": [*entries, *more], "head": head})
-                return found
+                if not current:
+                    more, head = self._pages(path, cast(int, head["seq"]))
+                    entries = [*entries, *more]
+                found = verify(entries, head)
             except PlatformError as error:
                 if not _unverified(error):
                     raise  # the hub refused the read: nothing is wrong with the kept entries
                 kept.drop_read(path)
                 self._drop_kept_platform(org)
+            else:
+                if current:
+                    kept.unasked(path)
+                else:
+                    kept.keep_read(path, {"entries": entries, "head": head})
+                return found
         entries, head = self._pages(path)
         try:
             found = verify(entries, head)
