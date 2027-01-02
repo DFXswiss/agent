@@ -40,12 +40,11 @@ PRIVATE = v4(10, 0, 0, 1)
 LINK_LOCAL = "fe" + "80::1"
 
 
-def backup(status: str = "ok", **over: Any) -> dict[str, Any]:
-    """What `GET /v1/health/backup` says (`contracts/api/health-backup.response.json`); a field set to `...` is left
-    out."""
+def backup(status: str = "ok", without: str | None = None, **over: Any) -> dict[str, Any]:
+    """What `GET /v1/health/backup` says (`contracts/api/health-backup.response.json`), less the field `without`."""
     times = {"last_success_at": LAST, "last_dump_at": LAST}
     body = {"status": status, "reasons": [], **times, "generations_fit": 3.5, **over}
-    return {key: value for key, value in body.items() if value is not ...}
+    return {key: value for key, value in body.items() if key != without}
 
 
 def unhealthy(status: str, **over: Any) -> dict[str, Any]:
@@ -389,7 +388,7 @@ EARLIEST, LATEST = "2026-12-30T08:00:00.000Z", "2026-12-31T12:00:00.000Z"
         (Answer(200, backup("new")), ("unknown", "grey", {})),
         (Answer(200, {**backup(), "status": 1}), ("unknown", "grey", {})),
         # a healthy word without one of the fields of its contract, or with one that is none
-        *((Answer(200, backup(**{field: ...})), ("unknown", "grey", {})) for field in backup() if field != "status"),
+        *((Answer(200, backup(without=field)), ("unknown", "grey", {})) for field in backup()),
         (Answer(200, backup(reasons="none")), ("unknown", "grey", {})),
         (Answer(200, backup(reasons=[1])), ("unknown", "grey", {})),
         (Answer(200, backup(reasons=["new"])), ("unknown", "grey", {})),

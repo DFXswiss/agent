@@ -21,9 +21,9 @@ default threads of the event loop would hold the end of the pass until it does.
   a tunnel that is down and a hub that is down look the same, so both say "not reachable through its public address" and
   neither says which one it is; the database is `unknown`, grey.
 - The backup by the `status` of its answer, `404` (no status directory configured) as `not_measured`, grey. An answer
-  that contradicts itself is `unknown`, grey: a healthy status in a refusal or an unhealthy one in a `200`, a healthy one
-  without one of its fields, beside a reason that stands for a worse one, or with a last good backup that is too old or
-  lies in the future (`_healthy`).
+  that contradicts itself is `unknown`, grey: a healthy status in a refusal or an unhealthy one in a `200`, a healthy
+  one without one of its fields, beside a reason that stands for a worse one, or with a last good backup that is too
+  old or lies in the future (`_healthy`).
 """
 
 from __future__ import annotations

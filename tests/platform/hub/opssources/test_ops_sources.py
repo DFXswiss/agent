@@ -92,7 +92,7 @@ HEALTHY = {"ok": True, "version": "1.0.0", "commit": "a" * 40}
 
 
 def backup_body(status: str = "ok") -> dict[str, Any]:
-    """What `GET /v1/health/backup` says of a backup: the `200` body of a healthy one, else the detail of its refusal."""
+    """What `GET /v1/health/backup` says: the `200` body of a healthy one, else the detail of the refusal."""
     last = "2026-11-21T03:00:00.000Z"
     return {"status": status, "reasons": [], "last_success_at": last, "last_dump_at": last, "generations_fit": 3.5}
 

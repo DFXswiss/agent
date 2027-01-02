@@ -204,8 +204,8 @@ PUT = (
     " AND s.id = r.source_id AND s.retired_at IS NULL"
     " AND (r.measured_at IS NULL OR r.measured_at <= %(measured)s)"
 )
-"""One row by its key, only of a live source and never by an older measurement. A result that had ended was already shown
-grey, also while its row waited for `expire`, so the next one is a change whatever it says."""
+"""One row by its key, only of a live source and never by an older measurement. A result that had ended was shown grey,
+also while its row waited for `expire`, so the next one is a change whatever it says."""
 
 
 def put(connection: Any, source: UUID, result: Result, now: datetime, *, interval_seconds: int | None = None) -> bool:
