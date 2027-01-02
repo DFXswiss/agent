@@ -34,7 +34,6 @@ A place that asks for a confirmation, a passkey or an approval is never open wor
 
 - #5003: group A: agents, sign-in and keys
 - #5312: group B: approval keys, deploy devices, deploy signatures and the release approval
-- #5506: group B: starting the reviews of a release
 - #4990: group C: acts on GitHub with the person's own account
 - #5429: group D: screens, and the switch and the release of the laptop bridge
 - #5546: group D: opening a screen from the hosted orchestrator
@@ -117,7 +116,6 @@ Each names the pull request that opens it, or it is open work.
 
 | Row | What | By |
 |---|---|---|
-| B6 | starting the reviews of a release | #5506 |
 | D4 | the gate of the laptop bridge on the laptop itself | open work |
 | D6 | the mail provider login inside a session | #5505 |
 | D8 | the terminal of a session | #5431 |

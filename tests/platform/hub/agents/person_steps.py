@@ -223,7 +223,6 @@ FOR_THE_PERSON: frozenset[Asks] = frozenset({"confirmation", "passkey", "approva
 OPENERS: Mapping[str, str] = {
     "#5003": "group A: agents, sign-in and keys",
     "#5312": "group B: approval keys, deploy devices, deploy signatures and the release approval",
-    "#5506": "group B: starting the reviews of a release",
     "#4990": "group C: acts on GitHub with the person's own account",
     "#5429": "group D: screens, and the switch and the release of the laptop bridge",
     "#5546": "group D: opening a screen from the hosted orchestrator",
@@ -248,7 +247,6 @@ class Beyond:
 
 
 BEYOND: tuple[Beyond, ...] = (
-    Beyond("B6", "starting the reviews of a release", "#5506"),
     Beyond("D4", "the gate of the laptop bridge on the laptop itself", OPEN_WORK),
     Beyond("D6", "the mail provider login inside a session", "#5505"),
     Beyond("D8", "the terminal of a session", "#5431"),
