@@ -54,16 +54,16 @@ WebSocket (`agent_hub.stream.ws`) writes the rows:
 - `end` (the retirement of a device, `agent_hub.platform.retire`): the row of a connection that has not ended gets
   `disconnected_at` in the transaction that retires the device, and `device.disconnect` is audited (`audit_end`).
 
-When a device goes offline by `disconnect`, `expire` or `end`, `device.offline_since` gets the hub time (only when unset:
-the first moment counts); the failover of ADR-087 measures its deadline from there (`agent_hub.failover`).
+When a device goes offline by `disconnect`, `expire` or `end`, `device.offline_since` gets the hub time (only when
+unset: the first moment counts); the failover of ADR-087 measures its deadline from there (`agent_hub.failover`).
 
 Audit rows carry the device as actor and target and, for org devices, the owning org.
 
 Every change of the online state (the one by `end` alone as `device.retired`) or of the capacity is announced after the
 commit as the internal signal `device.presence` (`device_id`, `online` 1/0) or `device.capacity` (`device_id`) through
-`agent_hub.signals`; the scheduler (HUB-09) subscribes in `scheduler/signals.py` to re-run placement. A heartbeat whose measurement gives the
-device a fresh load score again (it had none, or one older than `LOAD_FRESH_SECONDS` when the heartbeat is recorded)
-announces `device.capacity` as well, also when the capacity did not change: the device became eligible by it. A
+`agent_hub.signals`; the scheduler (HUB-09) subscribes in `scheduler/signals.py` to re-run placement. A heartbeat whose
+measurement gives the device a fresh load score again (it had none, or one older than `LOAD_FRESH_SECONDS` when the
+heartbeat is recorded) announces `device.capacity` as well, also when the capacity did not change: the device became eligible by it. A
 connection that takes the place of another one while the device is still online changes no online state; it may store
 another runner version, host name or hardware name, so it is announced as `device.renewed` (`device_id`), which the
 operations page follows (ADR-4753). A

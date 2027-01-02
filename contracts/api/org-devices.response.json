@@ -129,7 +129,7 @@
             "$ref": "../common.json#/$defs/device_host_name"
           },
           "retired": {
-            "description": "ADR-1006: the retirement of a device a platform operator retired for good (its state is removed), null for every other device; clients leave a device with a retirement out of every device list and show the org's admins the owed removal instead. An older hub does not send it.",
+            "description": "ADR-1006, ADR-5845: the retirement of a device that was retired for good (its state is removed), null for every other device; clients leave a device with a retirement out of every device list and show the org's admins the owed removal instead. An older hub does not send it.",
             "anyOf": [
               {
                 "$ref": "../common.json#/$defs/device_retirement"

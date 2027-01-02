@@ -605,6 +605,8 @@ async def put_device_operator_root(
 async def post_device_retire(
     device: str, body: RetireRequest, context: Context, principal: CurrentPrincipal, request: Request
 ) -> dict[str, Any]:
+    """Retire the device in one transaction, then the hints and the signal (`agent_hub.platform.retire`). The work on the
+    device ends outside the request, by the signal."""
     now = context.clock()
     user = user_of(principal)
     device_id = path_id(device)
