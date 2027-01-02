@@ -61,6 +61,15 @@ async def _still_served(flow: Any) -> str | None:
     return None
 
 
+async def _closed(flow: Any, poll: Any, found: Any) -> tuple[str, str] | None:
+    """None when the opened record is the one the hub confirmed, names an account and the hub still serves the request,
+    else the code and the reason of the answer. The hub is asked last, right before the send."""
+    if (found.version, found.record_id) != (poll.confirmed_version, poll.record_id) or not found.accounts:
+        return "credential_missing", "record"
+    code = await _still_served(flow)
+    return None if code is None else (code, "hub")
+
+
 async def _send(context: Any, owner: str, client: TelegramClient, chats: list[int], text: str) -> tuple[int, int, bool]:
     """Send every part of the text to each chat: `(chats that took all parts, chats that did not, whether every failure
     was one that says nothing about the chat)`."""
@@ -69,7 +78,7 @@ async def _send(context: Any, owner: str, client: TelegramClient, chats: list[in
     for chat_id in chats:
         try:
             for part in parts:
-                await mirror._deliver(context, owner, client, chat_id, part)  # noqa: SLF001 - the mirror's one send
+                await mirror._deliver(context, owner, client, chat_id, part)  # the mirror's one send
         except TelegramError as error:
             unreachable = unreachable and error.kind in UNREACHABLE_KINDS
             inbound.log_line(context, f"message chat_failed owner={owner} kind={error.kind}")
@@ -98,12 +107,9 @@ async def handle(flow: Any) -> None:
         return
     try:
         async with bot.opened(context, owner) as (found, client):
-            if (found.version, found.record_id) != (poll.confirmed_version, poll.record_id) or not found.accounts:
-                await _fail(flow, "credential_missing", "record")
-                return
-            closed = await _still_served(flow)
+            closed = await _closed(flow, poll, found)
             if closed is not None:
-                await _fail(flow, closed, "hub")
+                await _fail(flow, *closed)
                 return
             chats = [account.chat_id for account in found.accounts]
             sent, failed, unreachable = await _send(context, owner, client, chats, text)

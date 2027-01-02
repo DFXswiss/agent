@@ -172,7 +172,7 @@ def _still_full(connection: Connection, agent: UUID, owner: UUID) -> bool:
     return True
 
 
-def _audit(  # noqa: PLR0913 - the parts of one audit row
+def _audit(
     connection: Connection,
     now: datetime,
     agent: UUID,

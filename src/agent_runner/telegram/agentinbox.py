@@ -172,7 +172,7 @@ async def offer(context: Any, owner: str, session_id: str, event_id: str, body: 
                     del kept.pending[:dropped]
                     _line(context, f"inbox_dropped owner={owner} count={dropped}")
         await flush(context, owner, session_id)
-    except Exception as error:  # noqa: BLE001 - the hand-over to the orchestrator never waits for this one
+    except Exception as error:  # the hand-over to the orchestrator never waits for this one
         _line(context, f"inbox_failed owner={owner} error={type(error).__name__}")
 
 
@@ -193,7 +193,7 @@ async def flush(context: Any, owner: str, session_id: str) -> None:
                 _line(context, f"inbox_unreachable owner={owner} waiting={len(kept.pending)} reason={error.reason}")
                 return
             except HubRefusal as refusal:
-                if refusal.status >= 500 or refusal.status in TRANSIENT:  # noqa: PLR2004 - the server's own failures
+                if refusal.status >= 500 or refusal.status in TRANSIENT:  # the server's own failures
                     _line(context, f"inbox_unreachable owner={owner} waiting={len(kept.pending)} code={refusal.code}")
                     return
                 del kept.pending[: len(batch)]

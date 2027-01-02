@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import timedelta
 from typing import Any
 
 import httpx
@@ -69,7 +68,7 @@ def entry(text: str | None = CANARY, kind: str = "text") -> Json:
     return {"kind": kind, "text": text, "truncated": False, "chat_id": 555, "user_id": 555, "date": 1795000000}
 
 
-def sealed(  # noqa: PLR0913 - the parts of one envelope, each of which a test changes
+def sealed(
     bot: Bot,
     agent: TestAgent,
     body: Json | None = None,
@@ -334,7 +333,7 @@ def test_a_message_goes_seven_days_after_the_hub_stored_it(bot: Bot) -> None:
     bot.hub.clock.advance(3600)
     young = sealed(bot, agent)
     assert hand_over(bot, (agent, young)).status_code == 200
-    assert inbox.KEEP == timedelta(days=7)
+    assert inbox.KEEP.total_seconds() == 7 * 24 * 3600
     bot.hub.clock.advance(7 * 24 * 3600 - 3601)
     with transaction(bot.hub.pool) as connection:
         assert inbox.expire(connection, bot.hub.clock()) == 0
@@ -365,11 +364,16 @@ def test_the_messages_of_an_agent_go_in_the_transaction_of_its_revocation(bot: B
         "dropped": 0,
     }
     user, held = uuid.UUID(bot.user.id), "SELECT count(*) FROM hub.telegram_inbox WHERE agent_id = %s"
+
+    def undone() -> None:
+        with transaction(bot.hub.pool) as connection:
+            agent_store.revoke(connection, user, agent.agent_id, bot.hub.clock())
+            assert connection.execute(held, (agent.agent_id,)).fetchone() == (0,)
+            raise Stop
+
     # a revocation that does not commit removes nothing
-    with pytest.raises(Stop), transaction(bot.hub.pool) as connection:
-        agent_store.revoke(connection, user, agent.agent_id, bot.hub.clock())
-        assert connection.execute(held, (agent.agent_id,)).fetchone() == (0,)
-        raise Stop
+    with pytest.raises(Stop):
+        undone()
     assert bot.rows(held, agent.agent_id) == [(2,)]
     with transaction(bot.hub.pool) as connection:
         agent_store.revoke(connection, user, agent.agent_id, bot.hub.clock())

@@ -22,10 +22,11 @@ channel decides again by its own verified log; this tool checks what it is given
   an answer, not a refusal: the agent's right is untouched, and messages arrive once a device serves the channel.
 - `telegram send [--wait N]`: the text on stdin (never an argument, never printed; 1 to 16000 characters), sent as the
   device request `telegram.message` to the device that serves the channel (`channel.device_id` of the inbox), sealed
-  to that device's keys from the verified logs. The device sends it to every linked chat and answers `sent` with the counts `chats` and `failed`.
+  to that device's keys from the verified logs. The device sends it to every linked chat and answers `sent` with the
+  counts `chats` and `failed`.
   Without a serving device the answer is `no_device` with the reason `no_orchestrator` (the hub's `409 conflict` with
-  that reason), without a bot `not_found` with `no_telegram_bot`: neither is a refusal of the agent. A failure of the device is `device_request_failed` with
-  its code: `credential_missing` (the device does not serve the bot now, or no account is linked), `upstream_error`
+  that reason), without a bot `not_found` with `no_telegram_bot`: neither is a refusal of the agent. A failure of the
+  device is `device_request_failed` with its code: `credential_missing` (the device does not serve the bot now, or no account is linked), `upstream_error`
   (Telegram took the text for no chat, or the device's runner does not know the request yet), `upstream_unreachable`
   (Telegram or the hub gave the device no answer: nothing is said about the agent's right), `forbidden` (the sender is
   not the person's agent with full access). `--request ID [--wait N]` follows a request sent before.
