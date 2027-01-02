@@ -55,7 +55,8 @@ kinds of transaction take it:
    lock (`lock`, `try_lock` and `tried` take both in that order) and the rows of the task and the session
    (`agent_hub.sessions.taskstate`) where its own area names, and the access lock
    (`agent_hub.models.access.ACCESS_LOCK`) last. It may wait for the placement lock while it holds the audit lock and
-   rows.
+   rows. The creation of a task places nothing itself and takes no placement lock: the choice of its program takes the
+   access lock right after the audit lock (`agent_hub.agents.choice`).
 2. The judgement of a work start (`agent_hub.capacity.starts`), made by its worker after the answer to the request and
    never in a request, inside `agent_hub.audit.chain.without_audit_lock`: it changes no state the chain records, so it
    appends no audit row. Its order is: the placement lock alone (`lock_alone`), then the rows of the task, the session

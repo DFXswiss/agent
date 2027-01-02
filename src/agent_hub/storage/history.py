@@ -1472,6 +1472,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " the records of model access, their readings and limits by the job models.lists"
             " (20270101113202_org_model_list)",
         ),
+        "org_model_list_alive": (
+            "3c",
+            "one row, the mark by which the job models.lists says that it lives and since when without a gap,"
+            " written again by each of its passes with the hub clock (20270102023127_org_model_list_alive)",
+        ),
         "task_figure": (
             "3c",
             "one row per task with the sums of its sessions' usage_counter, metric_total, metric_rollup and"

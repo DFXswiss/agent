@@ -1135,6 +1135,8 @@ groups:
             (review_late) or its light checks (light_late) have not started 15
             minutes after nothing else was left to wait for, or the hub's decision
             of it or of its whole task failed three times in a row (step_failed).
+            The cause step_failed counts every task in the mode coordinator, also
+            where the hub does not lead the workgroup.
             The hub's log names the pull request: "coordinator task=... pull=...
             step=... waits without a reason" for silent, "coordinator task=...
             pull=... review_late cause=..." or "... light_late cause=..." for a

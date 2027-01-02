@@ -473,6 +473,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per organization and person who ever was its member: the newest model list the person may choose"
             " from there (ADR-5092, 20270101113202_org_model_list)",
         ),
+        "org_model_list_alive": (
+            "latest",
+            "one row: when the job of the model lists last said that it lives, and since when without a gap"
+            " (ADR-5092 decision 14, 20270102023127_org_model_list_alive)",
+        ),
         "task_figure": (
             "latest",
             "one row per task: the figures a task list is ordered by (ADR-477, 20261229023000_task_figures)",

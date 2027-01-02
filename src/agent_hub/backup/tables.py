@@ -1396,6 +1396,11 @@ EXCLUDED: Mapping[str, str] = {
         " 20270101113202_org_model_list), derived from the model catalog, the settings, the records of model access,"
         " their readings and limits: a restored hub holds none and its job models.lists computes them"
     ),
+    "org_model_list_alive": (
+        "the hub-wide mark by which the job models.lists says that it lives (ADR-5092 decision 14, migration"
+        " 20270102023127_org_model_list_alive): no org's data, derived; a restored hub holds none and the first pass"
+        " of its job begins it anew"
+    ),
     "task_figure": (
         "the consumption figures of each task in one row (ADR-477, migration 20261229023000_task_figures), derived from"
         " its sessions, counters, measured totals and reservations: a restore's trigger gives every task its row, and"
