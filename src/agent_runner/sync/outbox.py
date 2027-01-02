@@ -592,11 +592,11 @@ async def step_range(
 
 async def _set_aside(conn: AsyncConnection[Any], storage_key: bytes, hub: int) -> int:
     """Move the first item after `pushed_origin_seq` behind the open range that ends at `hub`: after the ones moved
-    before it (`ASIDE`), in front of everything written behind the range, none of which was sent. Unless it is one of
-    `COUNTED`, every later item of the range that is none of these goes with it, all in their order: a later one may need
-    it or replace what it says, as the result event of an operation's end, a later state of a session, an operation or
-    a VM. The hub may have one of them already; it takes it again without counting anything. Returns the number of the
-    first one."""
+    before it (`ASIDE`), in front of everything written behind the range, none of which was sent. One of `COUNTED` moves
+    alone. Any other takes every later item of the range along that is none of `COUNTED`, all in their order: a later
+    one may need it, as an operation's end its result event, or replace what it says, as a later state of a session, an
+    operation or a VM. The hub may have one of them already; it takes it again without counting anything. Returns the
+    number of the first one."""
     first = (await pushed_origin_seq(conn) or 0) + 1
     before = await aside(conn)
     cur = await conn.execute(

@@ -27,7 +27,7 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.push import PushOutcome, SyncFatal, awake_or_not
 
 from .conftest import Env, Harness, run, uuid
-from .test_outbox import fixture_body, recording
+from .test_outbox import recording
 from .test_push import METRICS, Scope, adopt
 from .test_push_conflict import power_cut, restart, state
 from .test_resync import combined_runtime
@@ -1439,11 +1439,11 @@ def test_a_foreign_item_takes_along_every_later_one_the_hub_does_not_add_up(harn
             await adopt(env)
             kinds = ["metrics", *sorted(set(ITEM_KINDS) - {"metrics"})]
             for kind in kinds:
-                await env.enqueue(kind, recording() if kind == "event" else fixture_body(kind))
+                await env.enqueue(kind, recording() if kind == "event" else {"at": kind})
             end, key = len(kinds), env.sync.storage_key
             async with env.pool.connection() as conn, conn.transaction():
                 await outbox.set_unproven(conn, end)
-            await env.enqueue("quota", fixture_body("quota"))
+            await env.enqueue("quota", {"at": "later"})
 
             async def stored(conn: Any) -> list[tuple[int, str]]:
                 return [(item.origin_seq, item.item_kind) for item in await outbox.load_batch(conn, key, 0, 99)]
