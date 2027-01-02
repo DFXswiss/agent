@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner can end the newest check run of a name as cancelled over its result, or leave it green after a failure"}

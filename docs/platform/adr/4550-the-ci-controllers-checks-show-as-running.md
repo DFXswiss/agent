@@ -1,6 +1,6 @@
 # ADR-4550: The checks of the CI controller show as running on the pull request
 
-Status: Accepted (2026-12-30), amended twice on 2026-12-31, twice on 2027-01-01 and once on 2027-01-02 (the last five sections; each replaces what the text above it says otherwise).
+Status: Accepted (2026-12-30), amended twice on 2026-12-31, twice on 2027-01-01 and twice on 2027-01-02 (the last six sections; each replaces what the text above it says otherwise).
 It carries out for the repositories of the CI controller what [ADR-3794](3794-a-run-that-is-running-shows-as-running.md) decided for the runs of GitHub Actions.
 It amends [ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md) section 10: a check that starts is a new check run, no update of the queued one.
 It amends [ADR-1759](1759-one-github-app-for-dfx-agent.md) section 3 and ADR-3794 point 5: the role `coordinator` gets the operation `ci.checks`, which writes the check runs of the hub's own CI controller and nothing else.
@@ -364,3 +364,21 @@ Three ways were left in which a check run was written without the hub's word, or
    So an older red run of a device's controller could stand for a lost red one while a newer green one stayed the newest at GitHub.
    Where the newest one does not fit, none is taken, and the creation is sent again once it is proven missing.
    Its run is then the newest of the name.
+
+## Amendment 6 (2027-01-02, #5566)
+
+GitHub shows the newest check run of a name, so that one has to say the last report.
+
+1. **A last report without room in the file becomes a check run as well** (it adds to point 1 of amendment 5).
+   With `both` the commit status counted as the whole report, so nobody made it again and its check run never came.
+   Now the controller makes it again until there is room, as with `check_runs`, and posts no second commit status for it.
+   It remembers at most 10,000 such reports in memory; of one forgotten, as after a restart, the status is posted once more.
+2. **An unfinished check run newer than the one the hub names takes the report.**
+   Before, the controller ended it as `cancelled`, which then stood over the result.
+3. **The hub names no check run of a device's creation under a newer one that ended with something else** (`ghmirror/cireports.py`, `decide`).
+   It is the rule of point 3 of amendment 5 for the device's controller: a lost failure was found again under a newer success, and the check stayed green.
+   The creation counts as missing then and is sent again after the usual wait.
+   The controller also writes the report to no earlier unfinished check run there, but makes a new one.
+4. **The name of the file is synced before a creation goes out.**
+   Its content was synced, its place in the directory was not, so a power cut could bring back the file of before, which knows of no creation.
+   The controller's ledger is kept in the same way.

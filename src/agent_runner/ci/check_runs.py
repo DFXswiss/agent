@@ -228,7 +228,7 @@ class Book:
     posted before it did, or in place of a check run GitHub refused. A commit is in here once the hub's record of it was
     read while nothing was missing there; a status known from there alone has an empty description."""
     text: str | None = None
-    """The file as last written."""
+    """The file as last written, None while nobody knows what it says."""
 
     @classmethod
     def at(cls, path: Path, log: Callable[[str], None]) -> Book:
@@ -312,7 +312,13 @@ class Book:
                 handle.flush()
                 os.fsync(handle.fileno())  # a power cut leaves the old file or the new one, never an empty one
             os.replace(temporary, self.path)
+            directory = os.open(self.path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)  # the new name as well: a creation is sent on the word of this file
+            finally:
+                os.close(directory)
         except OSError as error:
+            self.text = None  # the file may be the old one or this one: only the next whole write says which
             if temporary:
                 with contextlib.suppress(OSError):
                     os.unlink(temporary)

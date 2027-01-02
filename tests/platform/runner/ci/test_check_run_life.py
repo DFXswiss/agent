@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import stat
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -18,7 +20,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_doubles.ci.github import CiGitHub, Installation
 from agent_hub.ghmirror import cireports
-from agent_runner.ci import aggregate
+from agent_runner.ci import aggregate, github
 from agent_runner.ci.check_runs import FILE, OLDER_END, Book, Creation, Place, Word, place_of
 from agent_runner.ci.controller import RUN_ENDED, Controller
 from agent_runner.ci.definition import STAMP, stamped
@@ -1109,6 +1111,137 @@ def test_an_older_result_never_stands_for_the_one_that_was_sent(tmp_path: Path) 
     assert scene.runs(UNIT) == [("success", "success"), ("failure", "failure")]
 
 
+def _stands(scene: Scene, conclusion: str | None, *, name: str = UNIT) -> None:
+    """Another controller of the App made the newest check run of the name, and the hub's record names it."""
+    number = max(scene.double.check_runs, default=0) + 1
+    ended = {"status": "queued"} if conclusion is None else {"status": "completed", "conclusion": conclusion}
+    output = {"title": name, "summary": "of another start"}
+    scene.double.check_runs[number] = {"name": name, "head_sha": SHA, "repo": REPO, "output": output, **ended}
+    _arrives(scene, number)
+
+
+@pytest.mark.parametrize("name", [UNIT, ALL])
+def test_an_unfinished_run_newer_than_the_adopted_one_takes_the_result(tmp_path: Path, name: str) -> None:
+    """The run with the result is found again below a newer one that waits. Red on the old state: the newer one was
+    ended as `cancelled`, which then stood over the result for good."""
+    scene = Scene(tmp_path)
+    scene.lost = ["POST"]
+    _reports(scene, "success", "passed", "unreachable", name=name)
+    _stands(scene, None, name=name)
+    scene.time += 10
+    _reports(scene, "success", "passed", name=name)
+    _tidied(scene)
+    assert scene.record.decided[-1] == ("adopt", None)
+    assert (scene.created(), scene.runs(name)) == (1, [("success", "passed")] * 2)
+
+
+def test_a_check_that_runs_stays_the_newest_over_a_run_that_waits(tmp_path: Path) -> None:
+    """As before, and the check still runs: the newest run of the name says so. Red on the old state likewise."""
+    scene = Scene(tmp_path)
+    scene.lost = ["POST"]
+    _reports(scene, "pending", "running", "unreachable")
+    _stands(scene, None)
+    scene.time += 10
+    _reports(scene, "pending", "running")
+    assert scene.record.decided[-1] == ("adopt", None)
+    assert scene.runs(UNIT) == [("cancelled", REPLACED)] * 2 + [("in_progress", "running")]
+
+
+def test_a_failure_never_stays_under_a_newer_success(tmp_path: Path) -> None:
+    """Both results ended, and the one that was lost is the older one. Red on the old state: it was taken up, and the
+    newest run of a check that failed stayed green."""
+    scene = Scene(tmp_path)
+    scene.lost = ["POST"]
+    _reports(scene, "failure", "failed", "unreachable")
+    _stands(scene, "success")
+    scene.time += 10
+    _reports(scene, "failure", "failed", AWAITED)
+    scene.time += SETTLED_S
+    _reports(scene, "failure", "failed")
+    assert scene.record.decided[-1] == ("create", "absent")
+    assert scene.created() == 2
+    assert scene.runs(UNIT) == [("failure", "failed"), ("success", "of another start"), ("failure", "failed")]
+
+
+@pytest.mark.parametrize("made", [True, False])
+def test_a_failure_is_not_written_to_a_run_under_a_newer_success(tmp_path: Path, *, made: bool) -> None:
+    """The check waits in one run, and the creation of the one that runs is lost, `made` at GitHub or not, before it
+    fails: an unfinished run is there, but the newest one is somebody's success. Red on the old state: the failure went
+    to the unfinished run, and the newest one stayed green."""
+    scene = Scene(tmp_path)
+    _reports(scene, "pending", "queued")
+    if made:
+        scene.lost = ["POST"]
+    else:
+        scene.double.faults["check_runs"] = [(502, {})]
+    _reports(scene, "pending", "running", "unreachable" if made else "server_error")
+    _stands(scene, "success")
+    scene.time += 10
+    _reports(scene, "failure", "failed", AWAITED)
+    scene.time += SETTLED_S
+    _reports(scene, "failure", "failed")
+    _tidied(scene)
+    ended = [("cancelled", REPLACED)] * (2 if made else 1)
+    assert scene.runs(UNIT) == [*ended, ("success", "of another start"), ("failure", "failed")]
+
+
+def test_a_last_report_without_room_in_the_book_becomes_a_check_run_later(tmp_path: Path) -> None:
+    """In both forms and with a full book each report is a commit status once, and the last one becomes a check run
+    when there is room. Red on the old state: the status counted as the whole report, so no check run ever came."""
+    scene = Scene(tmp_path, "both")
+    scene.app.runs.kept = 0
+    scene.tick()
+    scene.finish()
+    scene.ticks(30)
+    assert scene.double.check_runs == {}
+    assert [scene.statuses(name)[-1] for name in (UNIT, LINT, ALL)] == ["success"] * 3
+    posted = len(scene.double.statuses)
+    scene.ticks(60)
+    assert len(scene.double.statuses) == posted
+    scene.app.runs.kept = 10
+    scene.ticks(30)
+    assert [[shown for shown, _text in scene.runs(name)] for name in (UNIT, LINT, ALL)] == [["success"]] * 3
+    assert (len(scene.double.statuses), scene.app.roomless) == (posted, {})
+
+
+def test_the_reports_without_room_are_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The oldest one is forgotten first, which costs its commit status once more, and all go with their commit."""
+    monkeypatch.setattr(github, "ROOMLESS_MAX", 2)
+    scene = Scene(tmp_path, "both")
+    scene.app.runs.kept = 0
+    for name in (UNIT, LINT, ALL, LINT, ALL, UNIT):
+        _reports(scene, "success", "passed", AWAITED, name=name)
+    assert [len(scene.statuses(name)) for name in (UNIT, LINT, ALL)] == [2, 1, 1]
+    assert [name for _repo, _sha, name in scene.app.roomless] == [ALL, UNIT]
+    _reports(scene, "failure", "failed", AWAITED)
+    assert scene.statuses(UNIT) == ["success", "success", "failure"]
+    asyncio.run(scene.app.tidy_runs(scene.control.config.repositories[0], set()))
+    assert scene.app.roomless == {}
+
+
+def test_no_creation_goes_out_before_the_name_of_its_note_is_on_the_disk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The directory of the file cannot be synced, so a power cut could bring the file of before back. Red on the old
+    state: nobody synced it, and the creation went out."""
+    scene = Scene(tmp_path)
+    fsync = os.fsync
+
+    def fails(descriptor: int) -> None:
+        if stat.S_ISDIR(os.fstat(descriptor).st_mode):
+            raise OSError
+        fsync(descriptor)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", fails)
+        _reports(scene, "pending", "queued", AWAITED)
+    assert (scene.created(), scene.logs[-1]) == (0, "ci.check_runs_unwritable error=OSError")
+    assert [path.name for path in scene.book.parent.glob(f".{FILE}.*")] == []
+    scene.time += 10
+    _reports(scene, "pending", "queued")
+    assert (scene.created(), scene.runs(UNIT)) == (1, [("queued", "queued")])
+
+
 def test_a_report_in_both_forms_is_not_repeated_while_the_hub_is_awaited(tmp_path: Path) -> None:
     scene = Scene(tmp_path, reports="both")
     scene.record.delay = 60.0
@@ -1327,7 +1460,7 @@ def test_a_full_book_forgets_no_refusal_the_hub_has_not_answered(tmp_path: Path,
     state: each name drove the refusal of another one out, whose next report was then sent again unasked."""
     scene = Scene(tmp_path, reports, pull_requests="write", contents="read", statuses="write")
     scene.record.down = True
-    held = AWAITED if reports == "check_runs" else None
+    held = dict.fromkeys((UNIT, LINT), AWAITED if reports == "check_runs" else None)
     for restart in (False, True):
         if restart:
             scene.start(reports)
@@ -1335,7 +1468,7 @@ def test_a_full_book_forgets_no_refusal_the_hub_has_not_answered(tmp_path: Path,
         for _ in range(3):
             scene.time += 10
             for name in (UNIT, LINT, ALL):
-                _reports(scene, "success", "passed", held, name=name)
+                _reports(scene, "success", "passed", held.get(name, AWAITED), name=name)
         assert scene.created() == 2
         assert {name for _repo, _sha, name in scene.app.runs.places} == {UNIT, LINT}
         assert scene.logs.count("ci.check_runs_full places=2") == 1

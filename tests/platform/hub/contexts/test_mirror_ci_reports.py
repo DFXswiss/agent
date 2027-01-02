@@ -283,6 +283,19 @@ def test_the_run_of_an_earlier_attempt_never_stands_for_the_newest_one(scene: Re
     assert scene.decided(asked) == [("adopt", 12, None)]
 
 
+def test_a_failure_under_a_newer_success_is_sent_again(scene: Reports) -> None:
+    """Both results are in the record. Red on the old state: the older one, the failure that was lost, was taken up, so
+    the newest check run of a check that failed stayed green."""
+    asked = creation(age=10**8, sent="failure", report="failure")
+    scene.send(own(11, "agent/lint", "failure"), own(12, "agent/lint", "success"))
+    assert scene.decided(asked) == [WAIT]
+    scene.later(SETTLED)
+    assert scene.decided(asked) == [ABSENT]
+    again = {**asked, "attempts": 2}
+    scene.send(own(13, "agent/lint", "failure"))
+    assert scene.decided(again) == [("adopt", 13, None)]
+
+
 def test_the_record_proves_a_creation_missing_once_it_is_whole_and_settled(scene: Reports) -> None:
     asked = creation()
     assert scene.decided(asked) == [WAIT]
@@ -476,6 +489,12 @@ SKEW = int(cireports.SKEW.total_seconds())
         ({"sent": "in_progress"}, heard(SETTLED), True, (listed(9),), ABSENT),
         ({"sent": "success"}, heard(5), True, (listed(9),), WAIT),
         ({"sent": "success"}, heard(5), True, (listed(10), listed(9, ended="success")), ("adopt", 9, None)),
+        # one that fits under a newer one that ended with something else
+        ({"sent": "failure"}, heard(5), True, (listed(10, ended="success"), listed(9, ended="failure")), WAIT),
+        ({"sent": "failure"}, heard(SETTLED), True, (listed(10, ended="success"), listed(9, ended="failure")), ABSENT),
+        ({}, heard(5), True, (listed(11), listed(10, ended="success"), listed(9)), ("adopt", 11, None)),
+        ({}, heard(5), True, (listed(10, ended="success"), listed(9)), WAIT),
+        ({}, heard(5), True, (listed(10, "agent/ci", ended="success"), listed(9)), ("adopt", 9, None)),
         ({"sent": None, "report": "in_progress"}, heard(5), True, (listed(9),), ("adopt", 9, None)),  # nobody knows
         ({"sent": "failure"}, heard(5), True, (listed(9, ended="success"),), WAIT),  # not the one that was sent
         ({"sent": "failure"}, heard(SETTLED), True, (listed(9, ended="success"),), ABSENT),

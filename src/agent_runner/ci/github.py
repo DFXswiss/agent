@@ -201,6 +201,9 @@ AS_STATUS = "hub_status"
 (`AppGitHub.status`)."""
 ASK_S = 10.0
 """How often the hub is asked the same question about a commit at most (`AppGitHub._reported`)."""
+ROOMLESS_MAX = 10_000
+"""How many reports without room in the book are remembered (`AppGitHub.roomless`); of one forgotten the commit status
+is posted once more."""
 REPLACED = "no result of its own: the newer report of this name counts"
 """The text of a check run that ends because a newer one of its name was created."""
 NEUTRAL = "neutral"
@@ -722,6 +725,9 @@ class AppGitHub:
     """The statuses known on a commit whose record is not whole yet (`_read_commit`); then they are `Book.standing`."""
     ended: deque[int] = field(default_factory=lambda: deque(maxlen=5_000))
     """The runs this process ended last, which the hub's record may still name unfinished."""
+    roomless: dict[Key, Word] = field(default_factory=dict)
+    """The reports whose commit status GitHub took while the book had no room for their check run (`Book.place`), at
+    most `ROOMLESS_MAX`: the controller makes such a report again, and its status is not posted again then."""
     began: float = field(init=False)
     log: Callable[[str], None] = _nothing
     failed: Callable[[str], None] = _nothing
@@ -911,7 +917,7 @@ class AppGitHub:
             raise ValueError(context)  # the approval gate's name: agent CI never reports under it (ADR-871 section 2)
         text = description if len(description) <= DESCRIPTION_MAX else description[: DESCRIPTION_MAX - 3] + "..."
         word, key = Word(state, text, target_url), (repository.key, sha, context)
-        if repository.as_statuses:
+        if repository.as_statuses and self.roomless.pop(key, None) != word:
             await self._post_status(repository, key, word)
         if not repository.as_check_runs and key not in self.runs.places:
             return  # a name that has a check run on this commit goes on with it, or that one would contradict it
@@ -924,10 +930,11 @@ class AppGitHub:
                 self.failed("check_run")
                 self.log(f"ci.check_run_forbidden context={context} state={state}")
             if repository.as_statuses:
+                if key not in self.runs.places:  # no room in the book, so no poll knows of it: it is made again
+                    self.roomless = dict([*self.roomless.items(), (key, word)][-ROOMLESS_MAX:])
+                    raise
                 self.runs.save()
-                # the status says it already; the check run follows with a poll (`Place.owed`, `tidy_runs`), or with the
-                # next report where the book had no room for the name
-                return
+                return  # the status says it already; the check run follows with a poll (`Place.owed`, `tidy_runs`)
             if refused.kind == AWAITED:
                 raise
             if refused.kind == "forbidden":
@@ -1277,15 +1284,29 @@ class AppGitHub:
             place.phase = next(run.phase for run in runs if run.number == newest)
         place.older += [number for number in unknown if number != place.run]
 
+    @staticmethod
+    def _leave_behind(runs: Sequence[OwnRun], key: Key, place: Place) -> None:
+        """Where the hub's record (`runs`) names an ended run of the name that is newer than the place's, the report
+        needs a new run: GitHub shows the newest one of the name, so a failure written to an earlier one would stand
+        under somebody's success. The place's own is ended then, if it is unfinished."""
+        ended = max((run.number for run in runs if run.name == key[2] and run.phase == "completed"), default=0)
+        if place.run is None or ended <= place.run:
+            return
+        if place.phase != "completed":
+            place.older.append(place.run)
+        place.run = place.phase = place.shown = None
+
     async def _find_asked(
         self, repository: Repository, key: Key, place: Place, asked: Creation, *, word: Word
     ) -> Creation | None:
         """Carry out what the hub decides on the creation whose answer never came (`Place.asked`; `ci.reports`,
         KONZEPT E-76):
 
-        - `adopt`: the run it names is taken up, and what was unfinished before it is ended;
+        - `adopt`: the run it names is taken up, and what was unfinished before it is ended; an unfinished one that is
+          newer takes its place and gets the report (`_take_up`), since ended it would stand over the result;
         - `create`: the creation may be sent once more, with `word` where the grant is for that report; it is returned
-          for `_create_run`;
+          for `_create_run`, which makes a run even where an earlier one is unfinished, if an ended one is newer than
+          that (`_leave_behind`);
         - `wait`, `stop`, `done`, and while the hub does not say: nothing is created (`AWAITED`, the report is made
           again later). After `done` the creation may be forgotten with its commit (`Creation.over`);
         - `status`: nothing is created, the unfinished run of the name says `word` as far as GitHub takes it (`_bring`),
@@ -1305,17 +1326,18 @@ class AppGitHub:
             place.run, place.phase, sent = taken.number, taken.phase, asked.sent
             if sent is None and taken.phase == "completed":  # an older file: the hub took it for what is said now
                 sent = word
-            place.older += self._unfinished(runs, key, place)
             # an ended one shows what was sent only with the same result: another one never stands for it
             says = sent is not None and (
                 taken.phase != "completed" or taken.conclusion == run_phase(sent.state, sent.description)[1]
             )
             place.shown = sent if says else None
+            self._take_up(runs, key, place)
             self._answered(place, asked)
             return None
         if decision.what in ("create", "done", "status"):
             self._take_up(runs, key, place)
         if decision.what == "create" and decision.report == self._report(key, word):
+            self._leave_behind(runs, key, place)
             return replace(asked, unproven=decision.reason != "absent", over=False)
         as_status = decision.what == "status"
         place.asked = replace(asked, over=as_status or decision.what == "done")
@@ -1465,6 +1487,8 @@ class AppGitHub:
         self.runs.forget(repository.key, shas)
         known = {key[:2] for key in self.runs.places}
         self.partly = {commit: words for commit, words in self.partly.items() if commit in known}
+        for key in [key for key in self.roomless if key[0] == repository.key and key[1] not in shas]:
+            del self.roomless[key]
         self.runs.save()
 
     async def _tidy_place(self, repository: Repository, key: Key, place: Place, shas: set[str]) -> None:
