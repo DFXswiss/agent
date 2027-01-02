@@ -38,11 +38,12 @@ from collections.abc import Sequence
 from uuid import UUID
 
 from agent_hub.capacity import rebalance
+from agent_hub.device.features import VM_CHOICE
 from agent_hub.loki import claims
 from agent_hub.operations import remote
 from agent_hub.outbox.base import ItemContext, PushContext, moment
 from agent_hub.outbox.bodies import RawItem, SessionTransitionBody
-from agent_hub.outbox.handlers_vm import chooses_vms, link_session_vm
+from agent_hub.outbox.handlers_vm import link_session_vm
 from agent_hub.sessions import prompts, rows
 from agent_hub.sessions.derive import FINAL
 from agent_hub.sessions.transitions import apply
@@ -145,12 +146,14 @@ def handle(item: ItemContext, body: SessionTransitionBody) -> None:
         return
     # ADR-775 section 3: a transition the device wrote after its claim of a start outside the permitted access closes it
     # - only one that changed the state: the current state again (a resync report, `_rewait`) stores no model access
-    if applied.changed:
-        claims.answered(item.connection, item.device, body.session_id, body.state, item.origin_seq)
-    if body.vm_id is not None:
-        item.connection.execute(SET_VM, (body.vm_id, body.session_id, item.device, body.vm_id))
-    elif not chooses_vms(item.connection, item.device):
-        link_session_vm(item, body.session_id)
+    device = item.push.device_row()  # once per push, before the pipeline: this part holds the audit lock (ADR-5802)
+    with item.connection.pipeline():  # no answer is read, so both writes cost one wait
+        if applied.changed:
+            claims.answered(item.connection, item.device, body.session_id, body.state, item.origin_seq)
+        if body.vm_id is not None:
+            item.connection.execute(SET_VM, (body.vm_id, body.session_id, item.device, body.vm_id))
+        elif device is not None and VM_CHOICE not in device.features:
+            link_session_vm(item, body.session_id)
     if body.jobs is not None:
         remote.jobs(item.connection, body.session_id, body.jobs, item.now)  # ADR-631 section 5
     item.effects.extend(applied.effects)
