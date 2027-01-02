@@ -165,6 +165,7 @@ from uuid import UUID
 import psycopg
 from psycopg_pool import ConnectionPool
 
+from agent_hub.agents import leftopen
 from agent_hub.automerge import asked, mergerules, owners, release_hold, rulesrelease, selfmerge
 from agent_hub.coordinator import light
 from agent_hub.crypto.ids import uuid7
@@ -757,7 +758,8 @@ def _authority(connection: Connection, row: tuple[Any, ...], now: datetime) -> s
     """Why the request's authority is gone, None while it holds: for a person `wg:write` (which needs an active
     membership of the organization) or the role of an admin (`grants.may_ask`; a release asks `wg:write` alone, as its
     approval does) and the pinned grant, or for a request without one that the person is still an admin who needs none
-    for this base (`grants.admin_merges`, else `rights_lost`); for the hub's own paths the workgroup's
+    for this base (`grants.admin_merges`, else `rights_lost`), and that no agent that asked for it is revoked by now
+    (`agents.leftopen.asked_by_revoked`, `rights_lost` as well); for the hub's own paths the workgroup's
     auto-merge switch, for a merge order that the order is still open, and for auto-merge's paths that no link of the
     pull request is set `off` (`requests.PULL_OFF`, checked again right before the write: an opt-out holds for the pull
     request); for a merge the orchestration handed over also what its assessor does not read (`_handoff_held`)."""
@@ -770,6 +772,8 @@ def _authority(connection: Connection, row: tuple[Any, ...], now: datetime) -> s
         if _opted_out(connection, row):
             return OPT_OUT
         return _handoff_held(connection, row)
+    if leftopen.asked_by_revoked(connection, row[ORG], row[ID]):
+        return "rights_lost"  # nothing of a revoked agent takes effect (ADR-4749 section 7)
     if row[ORIGIN] == release_text.ORIGIN:
         allowed = rights.can(connection, actor, rights.WG_WRITE, wg_id=wg)
     else:

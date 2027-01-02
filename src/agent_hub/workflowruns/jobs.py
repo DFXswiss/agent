@@ -5,7 +5,8 @@ oldest first, each at most once.
    `unsettled` `no_outcome` and is never sent again (`SETTLE`).
 2. Each queued request (`QUEUED`, in pages of `LIMIT`, until `LIMIT` of them did more than wait) is held by its primary
    key without waiting (`HELD`) and judged once more as at the request (`store.judge`), because the branch, the review,
-   the user's right and the slot may have changed meanwhile: `refused` with the reason (`rights_lost` for a lost right,
+   the user's right and the slot may have changed meanwhile: `refused` with the reason (`rights_lost` for a lost right
+   and for a request whose agent is revoked by now, `agents.leftopen`,
    `run_changed` for a run with a newer attempt, `no_open_pull` when the branch belongs to another pull request than the
    one the request names, `led_by_other` when another orchestrator leads that one by now, `expired` after
    `store.OPEN_FOR`; a re-run outside the list, kept in a table of its own, as `outside.judged` judges it, whose claim
@@ -37,6 +38,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub import redrepair
+from agent_hub.agents import leftopen
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.jobs import Job
@@ -153,6 +155,8 @@ def _judged(connection: Any, row: Any, now: datetime, switches: store.Switches) 
     """The order of a held request that still applies, else the reason it does not (step 2)."""
     if row[17] <= now - store.OPEN_FOR:
         return "expired"
+    if leftopen.revoked(connection, row[13]):  # nothing of a revoked agent takes effect (ADR-4749 section 7)
+        return "rights_lost"
     if row[23]:
         return outside.judged(connection, row, attempt=row[10])
     rerun = row[3] == catalog.RERUN

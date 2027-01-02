@@ -50,7 +50,7 @@ from uuid import UUID
 import psycopg
 import psycopg.errors
 
-from agent_hub.agents import fullaccess, hosted, lineage, orchestrator, proofend
+from agent_hub.agents import fullaccess, hosted, leftopen, lineage, orchestrator, proofend
 from agent_hub.audit.chain import AuditRow, append_audit, append_audits
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.keys import Principal
@@ -1055,10 +1055,11 @@ def revoke_trees(
 
 def revoke_locked(connection: Connection, agents: Sequence[tuple[UUID, UUID]], now: datetime, *, reason: str) -> None:
     """Revoke the `(user, agent)` pairs, whose rows the caller holds locked and not revoked, for `reason`
-    (`REVOKED_REASONS`), with one audit row each in their order: three statements and one append however many they are
+    (`REVOKED_REASONS`), with one audit row each in their order: four statements and one append however many they are
     (ADR-1191), none without a pair. The sealed identity or anchor of each is deleted, its challenges and its
-    approvals nobody acted on are void and the key bundles it staged are closed (`proofend.void`, ADR-4880, ADR-5003):
-    every revocation comes through here."""
+    approvals nobody acted on are void and the key bundles it staged are closed (`proofend.void`, ADR-4880, ADR-5003),
+    and the open merge orders it set are ended (`leftopen.end_orders`, ADR-4749): every revocation comes through
+    here."""
     if not agents:
         return
     connection.execute(
@@ -1067,6 +1068,7 @@ def revoke_locked(connection: Connection, agents: Sequence[tuple[UUID, UUID]], n
         (now, reason, uuid_array(agent_id for _user, agent_id in agents)),
     )
     proofend.void(connection, [agent_id for _user, agent_id in agents], now)
+    leftopen.end_orders(connection, [agent_id for _user, agent_id in agents], now)  # ADR-4749 section 7
     append_audits(connection, [_audit_row("agent.revoke", user, each, now, remote=False) for user, each in agents])
 
 
