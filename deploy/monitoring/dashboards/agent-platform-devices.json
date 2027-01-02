@@ -2,7 +2,7 @@
   "annotations": {
     "list": []
   },
-  "description": "Runner devices of the agent platform: free RAM, CPU and disk, pool, VM memory budget, VMs and sessions by state, outbox backlog, hub connection and sync state (08-monitoring.md section 5).",
+  "description": "Runner devices of the agent platform: free RAM, CPU and disk, VM memory budget, VMs and sessions by state, outbox backlog, hub connection and sync state (08-monitoring.md section 5).",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
