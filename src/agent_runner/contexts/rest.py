@@ -85,9 +85,7 @@ _ANSWER = (
     f" AND (SELECT v.state FROM runner.vm v WHERE v.id = s.vm_id) = 'deleted' THEN '{GIT}' END, '{UNKNOWN}')"
 )
 """The answer of this rest; without one that of a checkpoint whose VM is gone (module docstring)."""
-_STATE = (
-    f"CASE WHEN {store.NEVER_TAKEN} OR (NOT %(bound)s AND {_ANSWER} = '{GIT}') THEN '{UNKNOWN}' ELSE {_ANSWER} END"
-)
+_STATE = f"CASE WHEN {store.NEVER_TAKEN} OR (NOT %(bound)s AND {_ANSWER} = '{GIT}') THEN '{UNKNOWN}' ELSE {_ANSWER} END"
 """The answer a report gives. Decided when it is read, so it also holds for a session whose pairing kept an earlier
 answer in its row."""
 _RESTING = (
