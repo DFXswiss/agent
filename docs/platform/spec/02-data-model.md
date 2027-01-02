@@ -3014,6 +3014,8 @@ The backup exports none of them: a restored hub projects its audit again.
     Everything else writes the job `evaluation.hold` (`agent_hub.evaluation.hold`), one row per transaction by its key and only while its head and `changed_at` are the ones it read, skipping a row another writer holds.
     `responsible_task` is the task of the rule of ADR-1137 §6 (the rows, else the title match), kept by the database in the transaction of every write of its inputs, with the locks and their order below;
     the writes are (`hub.core_pull_claimed()`) a pull request written or its title changed, a link written, a task closed or opened again, a task created whose prefix a title names, and a repository's `coordinated` changed;
+    a link, a close, a reopening and a new task never wait for a row another transaction holds: they leave a mark in `core_pull_claim_due` and the row keeps the value from before for a moment;
+    whoever decides by the task reads it with `hub.core_pull_task_now()`, which applies the rule itself while a mark stands (`agent_hub.pulls.responsible`);
     a link of role `created` takes its task's lock shared, as a working link does;
     the advisory lock of an organization and a task prefix is one of 256 in all (`hub.core_pull_title_lock`: the key of `core_pull_title:<bucket>`, the bucket the hash of the organization and the prefix together modulo 256), so a transaction of many tasks or titles holds at most 256, whatever the number of organizations, and two prefixes of one bucket only wait for each other;
     between the task and the repositories comes that lock: a task's insert takes it exclusive after the audit lock and before it looks for the pull requests of its prefix,
@@ -3124,6 +3126,11 @@ The backup exports none of them: a restored hub projects its audit again.
     Also the index (`repo_id`, `number`, `at`, `id`) INCLUDE (`from_value`) WHERE `kind` = `head` for the heads a pull request left, read by the hub's pull request orchestration (ADR-1661 section 8, hub migration `20261219081756_core_pull_change_head`)
   - Notes: every change of a core pull request the hub writes, the change feed of ADR-1137 section 7; append-only (`hub.refuse_change()`, E-66).
     The job `glance.stages` reads the stored merges of the release pull requests through the second index.
+- Table: `core_pull_claim_due` ([ADR-3826](../adr/3826-the-hub-judges-the-database-change-notice.md), fifth amendment, hub migration `20270102101500_core_pull_claim_due`)
+  - Columns: `id` bigint identity PK, `repo_id` uuid, `number` integer, index (`repo_id`, `number`); the writer may read, insert and delete
+  - Notes: a mark per pull request whose `claimed` and `responsible_task` a link, a close, a reopening or a new task moved while another transaction held its row, inserted in the transaction of the change (`hub.core_pull_claim_store()`, which writes the free rows at once).
+    The commit wakes the job `pulls.claims` (`hub_job_wake`, `agent_hub.pulls.claims`), which waits for the holder, stores what the rule says, removes the marks it read and sends the frame `pulls`; its pass every 60 s is only the safety net.
+    History class `3c`, not exported.
 - Table: `core_pull_task` [AO] **(new, ADR-1137)**
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `task_id`, `session_id` NULL, `operation_id` NULL, `role` NULL (a role of `pr_involvement`), `source` (`operation` with a role and an operation, `title` without), `at`,
     `pull_id` NULL (GitHub's ID of the pull request a `created` or `adopted` row named, check `core_pull_task_pull_id_check`; migration `20261231054500_core_pull_task_pull_id`, ADR-695 addendum of 2026-12-31:
@@ -4603,6 +4610,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables (KONZEPT E-101): `list_total` (counted by the job `workgroups.list_totals` from `device`, `org_member`, `wg_device` and `vm`) and `list_total_due` (the marks of the totals a change moved, removed with their count)
   - Tables (KONZEPT E-101): `release_total` (counted by the job `release.totals` from `org_member`, `core_repo`, `core_pull`, `core_pull_facts`, `wg`, `wg_access` and `merge_grant`) and `release_total_due` (the marks of the totals a change moved, removed with their count)
   - Tables (KONZEPT E-101): `attention_org_total` (counted by the job `attention.organizations` from `task_attention`, `org_member` and `wg_access`) and `attention_org_due` (the marks of the numbers a change moved, removed with their count)
+  - Tables (ADR-3826): `core_pull_claim_due` (the marks of the pull requests whose responsible task waits for their row, removed by the job `pulls.claims` with its write; the links and tasks are in `core_pull_task` and `task`)
   - Tables (KONZEPT E-101): `pr_task_part` and `pr_part_total` (written by the triggers of `pr_involvement` and `pr_link` from the two)
   - Tables (KONZEPT E-101): `wg_merge_constraints_state` (written by the triggers of `event` and `wg_merge_constraints` from the two; what the admins were told is in `notification`, what was taken up again in `merge_request`)
   - Tables (KONZEPT E-101): `community_reader` (written by the triggers of `community_member` and `community_message` from the two; `14-community.md` §2.1)

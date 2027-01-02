@@ -811,6 +811,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 - `hub.attention_org_total`, `hub.attention_org_due`: per person, how many open tasks of a situation each organization has, among them those that wait for a merge; the filter of Part 3 comes before the count.
 - `hub.pr_task_part`, `hub.pr_part_total`: which tasks took part in a pull request the hub knows only by its tag, and how many; they follow `hub.pr_involvement`.
 - `hub.release_total`, `hub.release_total_due`: per person, how many of the person's organizations keep a release and how many of the person's grants hold for it; the filter of Part 3 comes before the count.
+- `hub.core_pull_claim_due`: which pull requests still wait for the responsible task a change gave them, for a moment each; no route shows it, and it follows item 19.
 - `hub.core_pull_next`, since #4386 `hub.core_pull_shown`: the next step of a pull request, computed by the hub; the column `wgs` hides details from readers of other workgroups, and the filter of Part 3 comes before it.
 - `hub.core_pull_merge_after` (ADR-1153): by which level Review 2 follows the merge of a pull request, worked out by the hub; the filter of Part 3 comes before it.
 - `hub.core_pull_wait` (#4684): what the next step of an own open pull request waits for and since when, worked out by the hub for its guard; no route shows it.

@@ -60,6 +60,7 @@ from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.orgs import rights
 from agent_hub.profiles import store as profiles
+from agent_hub.pulls.responsible import NOW
 from agent_hub.records.todos import listed_repo
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
@@ -112,7 +113,7 @@ ASSIGN = (
 )
 OWN_TASK = "SELECT 1 FROM hub.task WHERE id = %s AND wg_id = %s AND state <> 'closed'"
 OWN_PULL = (
-    "SELECT 1 FROM hub.core_pull p JOIN hub.task t ON t.id = p.responsible_task"
+    f"SELECT 1 FROM hub.core_pull p JOIN hub.task t ON t.id = {NOW}"
     " WHERE p.repo_id = %s AND p.number = %s AND p.state = 'open' AND t.wg_id = %s"
 )
 ROWS = (

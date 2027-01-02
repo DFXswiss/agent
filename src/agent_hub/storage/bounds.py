@@ -544,6 +544,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per change that moves a stored total of a release; the job release.totals counts and deletes them"
             " right after its commit (KONZEPT E-101, 20270101203000_release_total)",
         ),
+        "core_pull_claim_due": (
+            "retention",
+            "one per pull request whose claim a change moved while another transaction held its row; the job"
+            " pulls.claims stores the claim and deletes them right after that transaction's end (ADR-3826,"
+            " 20270102101500_core_pull_claim_due)",
+        ),
         "session_figure_delta": (
             "retention",
             "the changes of the sessions' figures since the last fold; the job analysis.session_figures folds and"

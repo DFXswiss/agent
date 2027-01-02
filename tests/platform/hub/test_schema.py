@@ -310,6 +310,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("core_head_chain",),
             ("core_pull_changed",),
             ("core_pull_changed_by",),
+            # the claim of a pull request whose row is free, or a mark for the job (ADR-3826, migration
+            # 20270102101500_core_pull_claim_due)
+            ("core_pull_claim_store",),
             ("core_pull_claimed",),
             ("core_pull_claimed_now",),
             # how many blockers a stored decision holds (KONZEPT E-101, migration
@@ -325,6 +328,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("core_pull_overview_unsettled",),
             # the stored responsible task (ADR-1191 V47, migration 20261222190503_core_pull_responsible_task)
             ("core_pull_responsible_now",),
+            # that task for a decision while the stored one waits (ADR-3826, migration
+            # 20270102101500_core_pull_claim_due)
+            ("core_pull_task_now",),
             ("core_pull_title_lock",),
             ("core_pull_title_task",),
             # the revision of the columns of a core repository the stored decision reads (#2383, migration
@@ -867,9 +873,11 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "session_binding_fixed",
         "task_combination_fixed",
         "device_retired_final",
+        "core_pull_claim_store",  # migration 20270102101500_core_pull_claim_due
         "core_pull_claimed",
         "core_pull_claimed_now",
         "core_pull_responsible_now",
+        "core_pull_task_now",  # migration 20270102101500_core_pull_claim_due
         "core_pull_title_lock",
         "core_pull_title_task",
         "core_pull_changed",

@@ -80,6 +80,7 @@ ADR-013, ADR-016 and ADR-027 were silent or ambiguous.
    The one exception is the wake of a job from outside the process (ADR-4753): it travels with the job's name alone on `hub_job_wake`, so a hub process that does not know such a wake never receives it.
    The triggers that mark the totals of a release wake their job the same way (`release.totals`, migration `20270101203000_release_total`), since its seven tables have many writers and a change that moves a total is rare; that job looks again after every gap.
    So do the triggers that mark the numbers of a person's organizations when a membership or an access changes (`attention.organizations`, migration `20270102011540_attention_org_total`); the task records themselves are written often, so their mark notifies nothing and the process that wrote them wakes the job after its commit.
+   The trigger that leaves the responsible task of a pull request to the job `pulls.claims` wakes it the same way (migration `20270102101500_core_pull_claim_due`); it does so only while another transaction holds the row, which is rare.
 6. **Oversized frames.**
    PostgreSQL limits a notification to 8000 bytes.
    A frame over 7900 bytes travels as

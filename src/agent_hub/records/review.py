@@ -40,16 +40,17 @@ from typing import Any, Final, LiteralString
 from uuid import UUID
 
 from agent_hub.features import FINDING_CLASSES, TASK_TODOS, Switches
+from agent_hub.pulls.responsible import NOW
 from agent_hub.records import contained, lists, store
 
 RESPONSIBLE: LiteralString = (
-    "SELECT responsible_task FROM hub.core_pull WHERE repo_id = %s AND number = %s AND org_id = %s"
+    "SELECT " + NOW + " FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = %s AND p.org_id = %s"
 )
 """The task responsible for the pull request of the organization, by the pull request's key (module docstring)."""
 RESPONSIBLE_OF: LiteralString = (
-    "SELECT p.responsible_task FROM hub.core_repo r"
+    "SELECT t.id FROM hub.core_repo r"
     " JOIN hub.core_pull p ON p.repo_id = r.id AND p.org_id = r.org_id AND p.number = %(number)s"
-    " JOIN hub.task t ON t.id = p.responsible_task AND t.org_id = p.org_id"
+    " JOIN hub.task t ON t.id = " + NOW + " AND t.org_id = p.org_id"
     " WHERE r.org_id = %(org)s AND r.full_name = lower(%(repo)s) AND r.unlisted_at IS NULL AND r.coordinated"
 )
 """The task of the organization responsible for the pull request `owner/name#number` of a listed coordinated core
@@ -59,7 +60,7 @@ repository or pull request, or none responsible."""
 RESPONSIBLE_LISTED: LiteralString = (
     "SELECT r.coordinated, t.id FROM hub.core_repo r"
     " LEFT JOIN hub.core_pull p ON p.repo_id = r.id AND p.org_id = r.org_id AND p.number = %(number)s AND r.coordinated"
-    " LEFT JOIN hub.task t ON t.id = p.responsible_task AND t.org_id = p.org_id"
+    " LEFT JOIN hub.task t ON t.id = " + NOW + " AND t.org_id = p.org_id"
     " WHERE r.org_id = %(org)s AND r.full_name = lower(%(repo)s) AND r.unlisted_at IS NULL"
 )
 """`RESPONSIBLE_OF` while `pull_records_all_repositories` is on, read in its place and with the same probes: a row for

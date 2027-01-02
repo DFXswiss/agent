@@ -247,7 +247,8 @@ append-only sources; `--check` only compares (exit 1 on differences).
 Use it after a suspected projection bug; it
 never changes source rows.
 While the hub keeps running, its one transaction holds an EXCLUSIVE lock on every table that is not append-only, also with `--check`, so every request that writes to one of these tables waits until it ends (`agent_hub.backup.rebuild`).
-The one exception are the tables of `rebuild.NOT_PROJECTED` (`hub.alert_input`, `hub.alert_state`, `hub.attention_org_due`, `hub.attention_org_total`, `hub.audit_count_closed`, `hub.audit_count_cursor`, `hub.audit_count_open`, `hub.audit_piece_window`, `hub.audit_prefix_count`, `hub.audit_read_wait`, `hub.gh_delivery_gap`,
+The one exception are the tables of `rebuild.NOT_PROJECTED` (`hub.alert_input`, `hub.alert_state`, `hub.attention_org_due`, `hub.attention_org_total`, `hub.audit_count_closed`, `hub.audit_count_cursor`, `hub.audit_count_open`, `hub.audit_piece_window`, `hub.audit_prefix_count`, `hub.audit_read_wait`,
+`hub.core_pull_claim_due`, `hub.gh_delivery_gap`,
 `hub.github_held_total`, `hub.github_quota_identity`, `hub.list_total`, `hub.list_total_due`, `hub.model_name`, `hub.operation_count`, `hub.operation_count_delta`, `hub.ops_item`, `hub.org_model_list`, `hub.pr_link_figure`, `hub.pr_link_state`, `hub.pr_link_task_total`, `hub.pr_part_total`, `hub.pr_task_part`,
 `hub.release_total`, `hub.release_total_due`,
 `hub.session_figure`, `hub.session_figure_delta`, `hub.session_open_count`, `hub.session_open_delta`, `hub.subscription_overview` and `hub.task_figure`): no rebuilder derives, deletes or writes them, so the rebuild neither locks nor compares them.

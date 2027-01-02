@@ -44,6 +44,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.operations.types import PULL_NOTE, PULL_NOTE_LIST
+from agent_hub.pulls.responsible import NOW
 from agent_hub.records import outside, store
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
@@ -64,7 +65,7 @@ REPO_RE = r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
 SHA_RE = r"^[0-9a-f]{40}([0-9a-f]{24})?$"
 
 CORE: LiteralString = (
-    "SELECT r.id, p.head_sha, p.responsible_task FROM hub.core_repo r"
+    "SELECT r.id, p.head_sha, " + NOW + " FROM hub.core_repo r"
     " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %s"
     " WHERE r.org_id = %s AND r.full_name = %s AND r.unlisted_at IS NULL AND r.coordinated"
 )

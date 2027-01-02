@@ -19,16 +19,18 @@ them, and two of them could each wait for a row the other one held. They follow 
    transaction locks all it reaches before it writes the first, in the order of their numbers (of several repositories:
    by the repository's ID first). So the four agree with the writers of pull requests that take no lock of the heads:
    the hand-off of a pull request (`handoff.write_pull`), the hub's own merge (`merging.executor._base_moved`), the
-   counts of the release pull requests (`records.contained`) and the triggers of a task and of a repository
-   (`hub.core_pull_claimed()`). The trigger of a check locks the pull requests of its head itself, in this order, when
+   counts of the release pull requests (`records.contained`) and the trigger of a repository
+   (`hub.core_pull_claimed()`, which waits for no row in those of a link and a task). The trigger of a check locks the pull requests of its head itself, in this order, when
    the writer has not done so; none can join that head meanwhile, since every writer of a head holds the lock of its
    commit (point 1).
 
 All four run in the background, in short transactions without a request to GitHub. No route of the Agent API takes the
 lock of a commit or of the heads, but some take that of the claims (a device's involvement row, a task created, closed
 or opened again) and then write rows of `hub.core_pull`. So both come before the claims: nobody who holds the claims
-waits for a push, a check or a reconciliation to let them go. Such a route still waits for the rows one of them holds,
-and the time of that hold is part of the route's: `tests/platform/hub/contexts/test_heads_lock_timing.py` measures it.
+waits for a push, a check or a reconciliation to let them go. Nor does such a route wait for the rows one of them holds:
+it writes the free ones and leaves the others to the job `pulls.claims` (`agent_hub.pulls.claims`), a fifth writer that
+takes the heads, then the claims, and never waits for a row. `tests/platform/hub/contexts/test_heads_lock_timing.py`
+measures the routes beside each holder.
 
 One more writer writes several checks in one transaction, under the lock of their commit but without that of the heads:
 `_merge_checks` of `agent_hub.automerge.hubfacts`, those of the commit with which GitHub tries a merge. That is harmless

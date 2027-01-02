@@ -787,6 +787,7 @@ core_pull_overview: corepulls | org_id:uuid repos:codes set_by:uuid set_at:time 
 core_pull_revert: corepulls | id:uuid org_id:uuid repo_id:uuid number:number by_number:number found_at:time
 core_pull_stage: corepulls | id:uuid org_id:uuid repo_id:uuid number:number branch:clear state:code via:code
   reached_at:time reason:code release_number:number merge_sha:code carrier_sha:code branch_sha:code checked_at:time
+core_pull_claim_due: corepulls | id:number repo_id:uuid number:number
 core_pull_task: corepulls | id:uuid org_id:uuid repo_id:uuid number:number task_id:uuid session_id:uuid
   operation_id:uuid role:code source:code at:time pull_id:number
 covered_cursor: coveredpulls | org_id:uuid seq:number unreadable_total:number pending_total:number unreadable:json

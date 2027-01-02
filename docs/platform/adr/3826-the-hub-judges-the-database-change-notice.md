@@ -355,3 +355,30 @@ Point 1 of the third amendment is replaced, its point 2 is extended; the rest st
 
      The slowest statement beside the last version took 245 ms, and three measuring runs of it gave 373, 335 and 304 ms as their slowest wait.
      Two more, after later changes of `develop` were merged, gave 424 and 483 ms; the list holds the newest.
+
+## Fifth amendment of 2027-01-02: a route waits for no row of a pull request
+
+The row `WORK core_heads.routes_beside_holders` rose to 773 ms on a slower test VM, over its maximum of 500 ms.
+Shorter holds do not solve it: a route that waits for a hold takes as long as the hold, and that grows with the open pull requests and with a slow VM.
+What the fourth amendment says of waiting routes in its points 2, 4 and 5 is replaced, its orders and its shorter holds stand.
+
+1. **What is held is left to a job.**
+   A device's involvement row and a task that is closed, opened again or created wrote `claimed` and `responsible_task` of the pull requests in the transaction of the request.
+   For a row a push, a reconciliation or a read held they waited, the task under the global audit lock, so every other audited route waited too.
+   Since hub migration `20270102101500_core_pull_claim_due` they find the values as before and under the same advisory locks, write each free row at once (`SKIP LOCKED`) and leave a mark in `hub.core_pull_claim_due` for each other one.
+   The commit wakes the job `pulls.claims` (`agent_hub.pulls.claims`), which waits for the holder in the background, stores what the rule says and tells the open pages with the frame `pulls`.
+   The timer of the job is only the safety net and logs what it finds as a defect of the event path ([KONZEPT E-105](../KONZEPT.md#e-105)).
+2. **A decision never reads the older value.**
+   Until the job ran, the row keeps the value from before the change, for about the time the route waited before.
+   Lists, filters and notices read it so.
+   Whoever decides by the responsible task - the gate of a session's operations, the reviews, the notes, the open work, the repairs and the ignores - reads `agent_hub.pulls.responsible.NOW`, which applies the rule itself while a mark stands.
+3. **The job keeps the lock order.**
+   It takes the lock of the repository's heads, then the claim lock, then the free rows, and never waits for a row while it holds the claim lock: a row that is still held gets a new mark.
+   One step settles at most 50 marks, so routes wait for its claim lock only for a moment.
+4. **A new task counts the marked pull requests too.**
+   It looks for the not claimed pull requests of its prefix; one whose claim ended but whose row still waits reads as claimed.
+   Without its mark the new task would take no claim lock for it, and neither the task nor the job would see the other.
+5. **Rejected.**
+   A `lock_timeout` in the route would answer with an error what is no error.
+   A push in several transactions would let a read take a merge state for current that the push has outdated.
+   Writing nothing in the route at all would make every link and close wait for the job, also where no row is held.

@@ -4,8 +4,8 @@ repository's heads (`agent_hub.pulls.locks`), on a real PostgreSQL.
 A device's involvement row and a task that is created, closed or opened again take the repository's claim lock and then
 write the rows of its pull requests, in the case of the task all of them under the global audit lock. A push, the first
 page of a reconciliation and the read of a pull request hold such rows, the read also the claim lock, until their
-transaction ends. So the length of each hold is part of the time of these routes, whose maximum is 500 ms for every
-single request.
+transaction ends. The routes wait for no such row: what is held they leave to the job `pulls.claims`, which runs beside
+them here as its wakes begin it in production. Their maximum is 500 ms for every single request.
 
 Volume: `OPEN` open pull requests into `develop`, all of them ready to merge with a current merge state, so that a
 move of the base writes every one of them and changes its class, and `ENDED` ended ones; a coordinated repository whose
@@ -16,15 +16,16 @@ Each round starts one holder in the hub's own code and, the moment it holds the 
 device that names a pull request (`POST /v1/device/pr-involvement`), the close of a task that worked on `LINKS` of them
 (`POST /v1/tasks/{task}/close`), the prompt that opens another such task again (`POST /v1/tasks/{task}/prompts`), the
 creation of a task that the titles of `LINKS` others name (`POST /v1/tasks`) and the read of another pull request, which
-waits for the heads. The four of the Agent API wait for the holder and one after the other for the audit lock.
+waits for the heads. The four of the Agent API wait one after the other for the audit lock, and behind the read for its
+claim lock.
 
-Each time counts from before the holder's locking statement: a request that reached the first row the moment it was
-locked waits for that statement too. So a figure is the longest a request can wait for this hold, not the time of the
-request that was sent. It ends with the answer: the scheduler's worker places the session of a created or reopened task
-after it, as in production beside the other requests, and the client does not wait for it (`scheduler_hold.unwaited`).
+Each time counts from before the holder's locking statement, so a figure holds that statement too and is more than the
+time of the request that was sent. It ends with the answer: the scheduler's worker places the session of a created or
+reopened task after it, as in production beside the other requests, and the client does not wait for it
+(`scheduler_hold.unwaited`).
 
-The figures measured on 2027-01-01 in a test VM of 2 cores, before and after the holds were shortened: see ADR-3826,
-fourth amendment, point 5.
+The figures before and after the holds were shortened and before and after the routes stopped waiting for them: see
+ADR-3826, fourth amendment, point 5, and fifth amendment.
 
 A test of the software fails for no time (ADR-3753): this one judges what is stored, prints each figure with whether it
 is within the maximum, and hands the slowest route of each round to the row `WORK core_heads.routes_beside_holders` of
@@ -56,7 +57,7 @@ from agent_hub.db.pool import open_pool, transaction
 from agent_hub.http import limits as http_limits
 from agent_hub.http import maximum
 from agent_hub.operations import limits
-from agent_hub.pulls import handoff, moves, reader, store, tasks
+from agent_hub.pulls import claims, handoff, moves, reader, store, tasks
 from agent_hub.pulls.graphql import Branch, Check, Page, Pull
 from agent_hub.pulls.queue import DirtyQueue
 from tests.platform.hub import statement_budget
@@ -318,7 +319,8 @@ class Bench:
         return request
 
     def once(self, holder: Callable[[], Callable[[], object]]) -> Took:
-        """One round: the holder, and all that wait for it started the moment it holds."""
+        """One round: the holder, all that run beside it started the moment it holds, and the job `pulls.claims`, a pass
+        after the end of each, the last one after the end of all."""
         self.hub.clock.advance(1)
         self.owner.execute(READY, (self.repo,))
         number = OPEN - next(self.count) % (OPEN // 4)
@@ -336,6 +338,7 @@ class Bench:
         hold = holder()
         ended: dict[str, float] = {}
         failures: list[BaseException] = []
+        woken, over = threading.Event(), threading.Event()
 
         def run(name: str, work: Callable[[], object]) -> None:
             try:
@@ -344,6 +347,16 @@ class Bench:
                 failures.append(error)
                 self.locked.set()
             ended[name] = time.perf_counter()
+            woken.set()
+
+        def job() -> None:
+            try:
+                while not over.is_set():
+                    woken.wait()
+                    woken.clear()
+                    claims.drain(self.context)
+            except BaseException as error:
+                failures.append(error)
 
         self.locked.clear()
         self.asked.clear()
@@ -352,11 +365,16 @@ class Bench:
         assert self.locked.wait(30), "the holder never locked the rows"
         locked = time.perf_counter()
         threads = [threading.Thread(target=run, args=item) for item in waiting.items()]
+        settling = threading.Thread(target=job)
+        settling.start()
         with unwaited():
             for thread in threads:
                 thread.start()
             for thread in [*threads, self.holding]:
                 thread.join(60)
+        over.set()
+        woken.set()
+        settling.join(60)
         assert failures == []
         assert (self.claimed(closing), self.claimed(opening), self.responsible(new)) == (0, LINKS, LINKS)
         self.owner.execute(CLOSED_AGAIN, (opening,))

@@ -62,6 +62,7 @@ from agent_hub.automerge.rules.read import is_holding
 from agent_hub.pulls import list_entries, lists
 from agent_hub.pulls.derive import storable
 from agent_hub.pulls.github_app import GitHubAppError
+from agent_hub.pulls.responsible import NOW
 
 if TYPE_CHECKING:
     from agent_hub.automerge.hubfacts import Built
@@ -110,8 +111,8 @@ OPEN = "SELECT id FROM hub.task WHERE id = ANY(%s) AND org_id = %s AND state <> 
 OWNED = (
     "SELECT ct.task_id FROM hub.core_pull_task ct WHERE ct.repo_id = %(repo)s AND ct.number = %(number)s"
     " AND ct.task_id = ANY(%(tasks)s) AND (ct.role = 'created' OR ct.source = 'title')"
-    " UNION SELECT p.responsible_task FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.number = %(number)s"
-    " AND p.responsible_task = ANY(%(tasks)s)"
+    f" UNION SELECT {NOW} FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.number = %(number)s"
+    f" AND {NOW} = ANY(%(tasks)s)"
 )
 """Those of the tasks that opened the pull request, stand in its title or answer for it."""
 ASSIGNED = "SELECT entry, task_id, number FROM hub.entry_repair WHERE repo_id = %s AND list = %s AND entry = ANY(%s)"

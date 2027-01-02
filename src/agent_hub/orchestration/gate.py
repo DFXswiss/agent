@@ -36,6 +36,7 @@ from agent_hub.audit.chain import Check
 from agent_hub.http.context import HubContext
 from agent_hub.orchestration.holder import Holder
 from agent_hub.orchestration.store import Lead, Target, held, leads_of
+from agent_hub.pulls import responsible
 from agent_hub.workflowruns.models import RunRequest
 from agent_hub.workflowruns.target import pulls_of
 
@@ -48,9 +49,9 @@ _TAG = re.compile(r"[A-Za-z0-9_-]{43}")
 
 _TASK_OF_PULL = (
     "SELECT COALESCE("
-    "(SELECT p.responsible_task FROM hub.org_member m JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name ="
+    f"(SELECT {responsible.NOW} FROM hub.org_member m JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name ="
     " %(repo)s JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
-    " WHERE m.principal_id = %(user)s AND m.removed_seq IS NULL AND p.responsible_task IS NOT NULL LIMIT 1),"
+    f" WHERE m.principal_id = %(user)s AND m.removed_seq IS NULL AND {responsible.NOW} IS NOT NULL LIMIT 1),"
     "(SELECT l.task_id FROM hub.pr_link_pull n JOIN hub.pr_link l ON l.wg_id = n.wg_id AND l.epoch = n.epoch"
     " AND l.tag = n.tag JOIN hub.org_member m ON m.org_id = n.org_id AND m.principal_id = %(user)s"
     " AND m.removed_seq IS NULL WHERE n.repo = %(repo)s AND n.number = %(number)s"

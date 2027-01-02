@@ -42,12 +42,15 @@ sweep every minute behind it: which one is red, since when and why (ADR-4679, `a
 `pulls.covered_created` takes every pull request the platform created outside the core repositories into the same state,
 in whatever repository, as soon as its creation is registered, and wakes `pulls.covered_read` for it. It is woken too
 when a link's outcome is stored or a repository can no longer be read (ADR-4675, `agent_hub.pulls.covered.created`).
+
+`pulls.claims` stores the responsible tasks a route left to it, because a push or a read held the rows, right after the
+commit that left them (ADR-3826, fifth amendment, `agent_hub.pulls.claims`).
 """
 
 from __future__ import annotations
 
 from agent_hub.jobs import Job
-from agent_hub.pulls import course, frames, history, linked, lives, page_link, ready, reconciler, skips
+from agent_hub.pulls import claims, course, frames, history, linked, lives, page_link, ready, reconciler, skips
 from agent_hub.pulls.covered import created as covered_created
 from agent_hub.pulls.covered import reader as covered_reader
 from agent_hub.pulls.covered import repos as covered_repos
@@ -102,4 +105,5 @@ JOBS = (
     Job(lives.JOB, lives.PASS_SECONDS, lives.run_job, initial_delay_seconds=lives.PASS_SECONDS, wakeable=True),
     Job(frames.COURSE, course.PASS_SECONDS, course.run_job, initial_delay_seconds=course.PASS_SECONDS, wakeable=True),
     redbranch.JOB,
+    claims.JOB,
 )

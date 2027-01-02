@@ -103,6 +103,7 @@ NOT_PROJECTED = frozenset(
         "audit_piece_window",
         "audit_prefix_count",
         "audit_read_wait",
+        "core_pull_claim_due",
         "gh_delivery_gap",
         "github_held_total",
         "github_quota_identity",
@@ -173,6 +174,8 @@ Nor are those of the releases `release_total` and their marks `release_total_due
 `release.totals`, migration `20270101203000_release_total`).
 Nor are the numbers of the organizations `attention_org_total` and their marks `attention_org_due`, for the same reason
 (the job `attention.organizations`, migration `20270102011540_attention_org_total`).
+Nor are the marks `core_pull_claim_due` of the claims that wait for the row of their pull request: a close of a task
+leaves them and the job `pulls.claims` settles them (migration `20270102101500_core_pull_claim_due`).
 Nor are the tasks that took part in a pull request `pr_task_part` and their number `pr_part_total`: the triggers of
 `pr_involvement` and `pr_link` keep them as their owner (migration `20270102011538_pr_task_part`), and no rebuilder
 writes the two.
