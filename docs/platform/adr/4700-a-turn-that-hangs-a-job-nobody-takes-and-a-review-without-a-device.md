@@ -114,6 +114,9 @@ There is no feature switch.
       The time until which facts prove GitHub's state stands still while GitHub sends nothing, as at night, so facts built at least `RERUN_WAIT` (15 minutes) after that offer count as well when they still name the run as red.
       The hub builds usable facts anew within 10 minutes (`machine.FACTS_AGE`), so while it reads the head as red the job is shown 25 minutes after the offer at the latest, and the wait names that end.
       Each pass takes the runs that are red no more out of the job, also while it is hidden, and the device gets it only while every run it still names is red (`machine.stands`): a run that passed is never retried with the others.
+      A hidden job takes no place in the device's list, and only a pass shows it again: that pass tells the device, as does one that takes runs out, and none tells of a job while it is hidden (`notices.coordinator.listed`, `store._rows`).
+      This holds for a job for the rows of the heavy runs that stale facts hide as well.
+      The device gets neither of the two jobs once the pull request has another head, also where the wait for the proof is over (`store.rows_waited`).
       The findings of a review withdraw one offered again after its loss, or hidden until then, also when they arrive together with that proof; one on offer for the first time stays.
       `machine._undelivered` holds every reason that ends, hides or shows a job no session got, in one order.
       This is the only wait for that later proof, so the loss itself is judged without it.

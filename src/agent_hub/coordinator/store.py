@@ -392,13 +392,14 @@ def rows_waited(
 ) -> set[UUID]:
     """The IDs of those jobs for the rows of the heavy runs (`machine.rows_job`) of the tasks' states whose head waits
     for these rows alone by the facts the hub keeps at `now` (`checks_of`), and of those jobs `rerun` whose runs are all
-    still red at the attempt the job names by these facts (`machine.stands`). The others of both are not listed. The
-    next pass of the coordinator withdraws one whose head waits for anything else by fresh facts
-    (`machine._rows_over`): a light check runs again or went red since, the verdict did not read, or the head moved;
-    and it ends one `rerun` whose retry has shown (`machine._rerun_over`) and takes the runs that are red no more out of
-    one of which a part is (`machine._renewed`). While the facts do not say it, the job stays as it is and is listed
-    again once they do (`machine.hidden`). One statement, and none without such a job; `triage` is the switch
-    `coordinator_check_triage`."""
+    still red at the attempt the job names by these facts (`machine.stands`). The others of both are not listed, nor is
+    one whose pull request has another head by now, whether its proof is still asked for or not. The next pass of the
+    coordinator withdraws one whose head waits for anything else by fresh facts (`machine._rows_over`): a light check
+    runs again or went red since, the verdict did not read, or the head moved; and it ends one `rerun` whose retry has
+    shown (`machine._rerun_over`) and takes the runs that are red no more out of one of which a part is
+    (`machine._renewed`). While the facts do not say it, the job stays as it is and is listed again once they do, after
+    a pass that hid it only from the pass on that shows it (`machine.hidden`, `_rows`). One statement, and none without
+    such a job; `triage` is the switch `coordinator_check_triage`."""
     asked = [(task, state, order) for task, state in jobs if (order := state.order) is not None and proved(order)]
     if not asked:
         return set()
@@ -410,7 +411,9 @@ def rows_waited(
     waits: set[UUID] = set()
     for task, state, order in asked:
         key = (task, str(state.repo), cast(int, state.number), order.head)
-        facts, proven_at, built_at = found.get(key, (None, None, None))
+        if key not in found:
+            continue  # the head moved since the pass: also a job that waits for no proof any more is for the old one
+        facts, proven_at, built_at = found[key]
         ci, red, unread = checks_of(facts, triage), triage_of(facts, triage)[0], rerun_unread(facts, triage)
         if machine.rows_job(order):
             stands = ci == machine.ROWS_OPEN
@@ -3865,8 +3868,10 @@ def _rows(
     """The details of the audit rows of one pull request's decision, in their order (`extra`: the number of a pull
     request besides the task's newest, the addendum "Every open pull request"; `started`: the pass started a session
     for its job, `Decision.started`, because of `cause`), which `step` writes last; and whether
-    its device is to be told (a new job, one that waits for the session's turn no longer, one overdue, or one told
-    again, which writes no row)."""
+    its device is to be told: of a new job, one that waits for the session's turn no longer, one overdue, one told
+    again, and one the device can get only from this pass on, since the facts hid it before or its runs that are red no
+    more are out of it now (both as `told` without a row). Never of one the facts hide: the device would find nothing,
+    and the pass that shows it tells of it."""
     rows: list[dict[str, Any]] = []
     if after == before:
         return rows, False
@@ -3914,7 +3919,9 @@ def _rows(
     if started:
         rows.append({"mode": MODE, "step": after.step, **_job(cast(machine.Order, order)), "reason": cause, **extra})
     offered = same and cast(machine.Order, old).parked and not cast(machine.Order, order).parked
-    return rows, new_job or overdue or again or offered
+    narrowed = same and cast(machine.Order, old).runs != cast(machine.Order, order).runs  # `machine.stands`
+    shown = after.waiting and (narrowed or (same and before.hidden_since is not None))
+    return rows, after.hidden_since is None and (new_job or overdue or again or offered or shown)
 
 
 def _job_waits(order: machine.Order | None) -> tuple[str | None, str | None]:

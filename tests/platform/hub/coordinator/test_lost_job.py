@@ -16,7 +16,9 @@ from agent_hub.coordinator.machine import State
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.notices import coordinator as notices
 from agent_hub.pulls import shown as stored
+from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.coordinator import test_nextstep as shown
 from tests.platform.hub.coordinator.test_coordinator import (
     NUMBER,
@@ -24,6 +26,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
     _driver,
     _ended,
     _helper,
+    _hinted,
     _jobs,
     _now,
     _on,
@@ -923,6 +926,47 @@ def test_a_lost_rerun_is_judged_by_the_time_its_facts_prove(ops: Ops) -> None:
     assert _driver(ops, task).get("hidden_since") is None
 
 
+@pytest.mark.usefixtures("leads")
+def test_the_device_is_told_of_a_lost_rerun_by_the_pass_that_shows_it(ops: Ops, published: MemoryPublisher) -> None:
+    """Red before: the pass that offered the hidden job told the device, which found nothing, and the pass with the
+    proof kept the ID and told nobody, so the job waited for the device's next poll."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+    _session(ops, session, "idle")
+    triage = {"stale": 0, "red": True, "checks": "failure", "rerun": [[77, 1]]}
+
+    def told(minute: int, proven: int) -> tuple[list[str], list[str]]:
+        """The devices the pass at `minute` told, with facts proven until `proven`, and the jobs listed after it."""
+        at = now + minute * MINUTE
+        _checks(ops, repo, "failure", built=at, red=True, triage=triage)
+        ops.desk.execute(
+            "UPDATE hub.core_pull_facts SET proven_at = %s WHERE repo_id = %s", now + proven * MINUTE, repo
+        )
+        published.clear()
+        _sweep(ops, at)
+        with transaction(ops.hub.pool) as connection:
+            found = notices.listed(connection, UUID(str(ops.device.id)), 10, at, triage=True)
+        return _hinted(published), [item["id"] for item in found]
+
+    device = str(ops.device.id)
+    first = told(0, 0)
+    given = str(order_of(_state(ops, task)).id)
+    assert first == ([device], [given])
+    assert _post(ops, given, session).status_code == 200
+    _turn(ops, session)
+    _ended(ops, session, "failed", now + 2 * MINUTE)
+    after = _successor(ops, session, now + 3 * MINUTE, "working")
+    _ended(ops, after, "idle", now + 6 * MINUTE)
+    assert told(21, 18) == ([], [])  # offered again, and hidden
+    again = str(order_of(_state(ops, task)).id)
+    assert again != given
+    assert told(23, 20) == ([], [])
+    assert told(25, 22) == ([device], [again])  # the same job, now with its proof
+    assert told(26, 22) == ([], [again])  # once
+
+
 @pytest.mark.parametrize("unknown", [{"rerun": (), "rerun_unread": True}, PENDING], ids=["unread", "pending"])
 def test_a_rerun_offered_after_its_loss_outlives_facts_that_turn_unknown(unknown: dict[str, Any]) -> None:
     """Its session ends at 0:05, the job is lost at 0:21 with a red run proven only until 0:18, and from 0:23 on nobody
@@ -1167,6 +1211,23 @@ def test_the_findings_of_review_1_wait_for_no_delivered_rerun() -> None:
     found = replace(red, review1=machine.Review(machine.DEFECTS, 51, NOW + 4 * MINUTE))
     order = order_of(step(found, given, 5 * MINUTE))
     assert (order.kind, order.comment_id, order.delivered_at) == ("fix_checks", 51, None)
+
+
+def test_the_findings_of_review_1_wait_for_the_hub_s_own_rerun_at_most_its_bounded_time() -> None:
+    """No job `rerun` is there to replace: the hub re-runs the head itself (`State.rerun_since`), and that run comes
+    whatever the review says. Red where the findings end that wait as well, or where it has no end."""
+    red = led(review1=clean(1), ci="failure", rerun=((5, 1),), hub_reruns=True, helpers_read=True)
+    waiting = step(red, State())
+    assert (waiting.order, waiting.rerun_since, waiting.wait_reason) == (None, NOW, machine.RERUN_PENDING)
+    found = replace(red, hub_reran=NOW, review1=machine.Review(machine.DEFECTS, 51, NOW + MINUTE))
+    for minutes in (2, 15):
+        kept = step(found, waiting, minutes * MINUTE)
+        assert (kept.order, kept.wait_reason) == (None, machine.RERUN_PENDING)
+        assert kept.wait_until == NOW + machine.RERUN_WAIT
+    failed = replace(found, rerun=((5, 2),))  # its result has shown
+    for later, minutes in ((found, 16), (failed, 2)):
+        order = order_of(step(later, waiting, minutes * MINUTE))
+        assert (order.kind, order.comment_id, order.delivered_at) == ("fix_checks", 51, None)
 
 
 def test_a_hidden_rerun_makes_room_for_a_new_head_and_for_checks_nothing_turns_green() -> None:

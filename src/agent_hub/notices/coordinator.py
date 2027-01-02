@@ -20,7 +20,9 @@
   ADR-4700 point 10): a session that got it later could start a third attempt, or retry a run that passed. Where only a
   part is red, the next pass takes the others out first. For one offered again after its session was lost only facts
   from after that offer count, or ones built 15 minutes after it (`machine.proves`). Once its wait for that proof is
-  over it is listed without it (`machine.Order.unproven`).
+  over it is listed without it (`machine.Order.unproven`). A job the facts hid in the newest pass (`State.hidden_since`)
+  is not listed until a pass shows it, which tells the device (`store._rows`), and takes no place in the list: it is
+  left out before the limit, so tasks whose jobs wait for hours keep no other task's job from the device.
 - `outcome`: `delivered` sets the `delivered_at` of each job of `covers` once (`agent_hub.coordinator.store.delivered`);
   `held` and `refused` change nothing - the jobs stay listed. When none of them is a job of the task's newest or of
   another open pull request of it (ADR-1417 addendum "Every open pull request"), of a session the device runs, it is
@@ -73,11 +75,12 @@ _NEWEST = (
 )
 _UNDELIVERED = (
     "(jsonb_typeof({state} -> 'order' -> 'delivered_at') = 'null'"
+    " AND {state} -> 'hidden_since' IS NULL"
     f" AND (s.state <> '{store.WORKING}'"
     " OR {state} -> 'order' -> 'leads' = 'true' AND {state} -> 'order' -> 'parked' IS NULL))"
 )
-"""A state with a job whose `delivered_at` is not set (`null` only for an order object that names it so) and that the
-session may get now (`_due`)."""
+"""A state with a job whose `delivered_at` is not set (`null` only for an order object that names it so), that the facts
+did not hide in the newest pass (`_listable`) and that the session may get now (`_due`)."""
 _BEGAN = (
     "(SELECT max(tr.received_at) FROM hub.session_transition tr WHERE tr.session_id = s.id AND tr.state = 'working')"
 )
@@ -147,7 +150,7 @@ def listed(
     rows = connection.execute(_LISTED, (store.MODE, device, turns, max(limit, 0))).fetchall()
     waiting = set() if continued is None else earlystop.pending(connection, [row[2] for row in rows], continued)
     held = [() if row[2] in waiting else _states(row[1]) for row in rows]
-    due = [(row[4], state) for row, states in zip(rows, held, strict=True) for state in states if _undelivered(state)]
+    due = [(row[4], state) for row, states in zip(rows, held, strict=True) for state in states if _listable(state)]
     standing = store.rows_waited(connection, due, now, triage=triage)
     found: list[tuple[datetime, dict[str, Any]]] = []
     for (turn, _value, session, began, _task), states in zip(rows, held, strict=True):
@@ -179,14 +182,15 @@ def listed(
     return [item for _at, item in found[: max(limit, 0)]]
 
 
-def _undelivered(state: State) -> bool:
-    return state.order is not None and state.order.delivered_at is None
+def _listable(state: State) -> bool:
+    """The state holds a job not delivered yet that the newest pass did not hide (`_UNDELIVERED`)."""
+    return state.waiting and state.hidden_since is None
 
 
 def _due(state: State, *, mid: bool, records: bool) -> Order | None:
     """The job of the state a session may get now (module docstring); with `mid` one whose turn runs."""
-    order = state.order
-    if order is None or order.delivered_at is not None or order.kind == QUICK or (records and outdated(order)):
+    order = state.order if _listable(state) else None
+    if order is None or order.kind == QUICK or (records and outdated(order)):
         return None
     return None if mid and (order.parked or not order.leads) else order
 
