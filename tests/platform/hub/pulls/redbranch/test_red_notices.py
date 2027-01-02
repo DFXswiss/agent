@@ -293,9 +293,7 @@ def test_a_phase_from_before_the_notices_has_neither(world: World, monkeypatch: 
     assert (heard(world, admin), states(world)) == ([], [])
 
 
-def test_a_branch_the_hub_no_longer_follows_is_not_told_as_green(
-    world: World, context: Any, frames: Heard
-) -> None:
+def test_a_branch_the_hub_no_longer_follows_is_not_told_as_green(world: World, context: Any, frames: Heard) -> None:
     admin = member(world, "admin")
     world.green("a")
     broken(world, "b", "a")
@@ -417,9 +415,7 @@ def test_nobody_to_tell_is_audited_and_ends_there(world: World, context: Any, fr
 # --- sending ---
 
 
-def test_an_announced_repository_is_told_at_once_between_two_sweeps(
-    world: World, context: Any, frames: Heard
-) -> None:
+def test_an_announced_repository_is_told_at_once_between_two_sweeps(world: World, context: Any, frames: Heard) -> None:
     admin = member(world, "admin")
     world.green("a")
     passes = red_jobs.Passes()
@@ -944,9 +940,7 @@ def test_a_try_has_its_own_time_however_long_the_one_before_it_took(
     assert "try taken over" not in caplog.text
 
 
-def test_a_pool_of_one_connection_is_enough_to_send(
-    world: World, migrated_db: HubDatabase, frames: Heard
-) -> None:
+def test_a_pool_of_one_connection_is_enough_to_send(world: World, migrated_db: HubDatabase, frames: Heard) -> None:
     """The unread count is read on the connection that holds the notice."""
     admin = member(world, "admin")
     world.green("a")

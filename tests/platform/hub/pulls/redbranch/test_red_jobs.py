@@ -657,9 +657,7 @@ def test_a_branch_that_cannot_be_judged_holds_up_no_other(
     assert state(world) == "green"
 
 
-def test_a_branch_the_hub_no_longer_follows_loses_its_state(
-    world: World, context: Any, frames: Frames
-) -> None:
+def test_a_branch_the_hub_no_longer_follows_loses_its_state(world: World, context: Any, frames: Frames) -> None:
     for branch, result in (("develop", "failure"), ("main", "success")):
         world.branch = branch
         world.push("a" if branch == "main" else "b")

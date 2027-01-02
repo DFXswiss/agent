@@ -81,9 +81,7 @@ _HOLD = (
     "INSERT INTO hub.core_branch_notice (red_id, side, org_id, at, state) VALUES (%s, 'red', %s, %s, 'held')"
     " ON CONFLICT DO NOTHING"
 )
-_ORDER = (
-    "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('core_branch_notice:' || %s::uuid, 0))"
-)
+_ORDER = "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('core_branch_notice:' || %s::uuid, 0))"
 """One transaction at a time writes a notice of a branch or ends one. Without it an end could miss a notice that is
 written and not committed, and nothing would say since when that one waits no more. It comes after the row of the branch
 or of the notice and before the lock of the audit chain."""

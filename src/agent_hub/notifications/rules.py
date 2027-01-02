@@ -1001,10 +1001,11 @@ def _publish(counted: list[Notification]) -> None:
 def tell_rows(connection: Connection, rows: Iterable[Notification]) -> None:
     """The frames of `publish_rows`, sent by the transaction that wrote the rows, or that writes them as sent
     (`agent_hub.pulls.redbranch.notices`), with `agent_hub.stream.bus.tell`: with its commit they reach the browsers at
-    every hub process, also when this one stops right after it, and never without what it wrote. For a kind without a push variant: nothing goes to the push service here. The count is read in the
-    transaction, without what commits beside it, so each hub process that delivers the frame counts again after the
-    commit (`agent_hub.stream.service.StreamService._recounted`); a count that cannot be read here fails the
-    transaction, which its caller does again."""
+    every hub process, also when this one stops right after it, and never without what it wrote. For a kind without a
+    push variant: nothing goes to the push service here. The count is read in the transaction, without what commits
+    beside it, so each hub process that delivers the frame counts again after the commit
+    (`agent_hub.stream.service.StreamService._recounted`); a count that cannot be read here fails the transaction, which
+    its caller does again."""
     listed = list(rows)
     counts = {recipient: store.unread(connection, recipient) for recipient in {n.recipient_id for n in listed}}
     for notification in listed:
