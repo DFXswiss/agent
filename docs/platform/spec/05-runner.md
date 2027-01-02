@@ -6887,7 +6887,7 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
 > Until then this section describes today's state.
 
 > Target of [ADR-5806](../adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): the hub ends a child once its job is done, nothing of a child is suspended or resumed, its conversation lies in an archive at the hub, and a further instruction starts a successor from that archive.
-> This section changes with the pull requests of steps 2 to 7 of ADR-5806 and describes today's state until each of them is merged.
+> This section changes with the pull requests of steps 2 to 7 and step 9 of ADR-5806 and describes today's state until each of them is merged.
 
 - Created only after hub acceptance of `subagent.request` (the limits depth and total are settings of the hub,
   ADR-088 §2, enforced in check H4; the runner pre-checks them with the values of the device state's `limits`).

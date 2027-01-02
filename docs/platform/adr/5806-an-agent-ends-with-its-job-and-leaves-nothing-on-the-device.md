@@ -29,11 +29,10 @@ Measured on 2027-01-01 and 2027-01-02:
 - Of 95 subagents of one task, 53 ended regularly.
   These 53 lived a median of 596 minutes after the end of their last turn, and 90 % of them up to 1,594 minutes.
   None of them was ended right after its job.
-- 74 sessions failed when a VM that held 60 resting sessions answered no more, on a device whose disk was full.
-- The small devices refused starts for lack of disk while they held stopped VMs.
-- One read of the whole fleet showed 224 stopped VMs against 54 running agent VMs.
+- Sessions failed when a VM that held resting sessions answered no more.
+- Stopped VMs take disk space, and starts were refused for lack of disk while stopped VMs were kept.
 
-So the platform counted finished work as failed, kept more stopped VMs than running ones, and lost live sessions to the remains of resting ones.
+So the platform counted finished work as failed, kept stopped VMs that nobody used, and lost live sessions to the remains of resting ones.
 The one existing rule that ends an agent after its job covers review subagents only, and only where the hub leads the pull requests ([ADR-4700](4700-a-turn-that-hangs-a-job-nobody-takes-and-a-review-without-a-device.md) point 5).
 
 ## The rule
@@ -127,7 +126,7 @@ Each step names what can be measured once it is deployed.
    This generalises the rule for review subagents of [ADR-4700](4700-a-turn-that-hangs-a-job-nobody-takes-and-a-review-without-a-device.md) point 5 to every subagent.
    The hub ends a child that has rested since the delivery bound and that has worked.
    It ends none with an open operation, a live child, an open or recent instruction, a due model retry or an attached terminal.
-   Measurable: no child rests longer than about 16 minutes, and no child fails at the 8-hour limit of its unit.
+   Measurable: no finished child that nothing of this list holds rests longer than about 16 minutes or fails at the 8-hour limit of its unit.
 3. **A subagent's result and jobs survive its end.**
    The final text is kept with the instruction.
    An end the hub orders never kills a running job.
@@ -215,6 +214,6 @@ Each is decided before the step that needs it, and none of them is settled by th
 - **End subagents only and keep main sessions resting.**
   The rule names every agent, and a resting main session leaves the same remains on a device as a resting child.
 - **Keep stopped VMs for a fast resume.**
-  Stopped VMs filled the disks of the small devices, and the fleet held more than four of them for every running agent VM.
+  Stopped VMs take disk space that running work needs, and they can keep a new start from getting room.
 - **Let the device clean up by itself.**
   A device decides nothing ([E-76](../KONZEPT.md#e-76)), and the hub is the only place that knows whether an archive is complete.
