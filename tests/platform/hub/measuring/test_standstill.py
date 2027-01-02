@@ -482,7 +482,7 @@ def test_an_error_whose_frame_fails_replaces_the_one_before(
     later(scene, MINUTE)
     monkeypatch.setattr(standstill, "standstill_rule", _unfit)
     with monkeypatch.context() as patched:
-        patched.setattr(store, "tell", _unwritten)
+        patched.setattr(store, "tell", _unfit)  # the frame of the begin comes before its rule
         assert watch(scene) == 0
     second = [{"since": first, "reason": "numeric_value_out_of_range"}]
     assert (shown(scene, "stands_failed"), marked(scene, frames)) == (second, 1)
@@ -529,7 +529,10 @@ def _untold(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _around_the_next_error(
-    monkeypatch: pytest.MonkeyPatch, *, before: Callable[[], None] | None = None, after: Callable[[], None] | None = None
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    before: Callable[[], None] | None = None,
+    after: Callable[[], None] | None = None,
 ) -> None:
     """Right before or right after the commit of the next write of an error something else happens, once."""
     keep, armed = standstill._keep_code, list[bool]()
@@ -619,9 +622,8 @@ def test_an_error_covers_no_newer_one_that_reads_like_the_one_before(
                 assert _another_look_keeps(scene, code, tells=True)
         return keep(*given, tells=tells)
 
-    monkeypatch.setattr(standstill, "standstill_rule", _unfit)
     monkeypatch.setattr(standstill, "_keep_code", beside)
-    monkeypatch.setattr(store, "tell", _unwritten)
+    monkeypatch.setattr(store, "tell", _unfit)  # the frame of the begin comes before its rule, so this is the error
     assert watch(scene) == 0
     assert (shown(scene, "stands_failed"), marked(scene, frames)) == (failed, 3)
 
@@ -652,10 +654,11 @@ def test_a_commit_that_fails_takes_no_missing_frame_away(
         patched.setattr(store, "tell", _unwritten)
         assert watch(scene) == 0
         failed = shown(scene, "stands_failed")
-        patched.setattr(standstill, "standstill_rule", _unfit)
+        patched.setattr(store, "tell", _unfit)  # the frame of the begin comes before its rule
         patched.setattr(standstill, "_keep_code", quiet)
         patched.setattr(standstill, "transaction", breaks)
         assert watch(scene) == 0
+        assert silent == [True]
     assert (failed != [None], shown(scene, "stands_failed"), marked(scene, frames)) == (True, failed, 0)
     for _look in range(2):
         assert watch(scene) == 0
