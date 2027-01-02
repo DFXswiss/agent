@@ -126,6 +126,10 @@ ACCOUNT = "agent-orch"
 TOOL = "/opt/agent-orch/bin/agent-platform"
 STATE_DIR = "/var/lib/agent-orch/state"
 MCP_UNIT = "agent-orch-mcp"
+BRIDGE_SERVE_UNIT = "agent-orch-bridge"
+BRIDGE_UNIT_PREFIX = "agent-bridge-"
+"""The units of the orchestrator's bridge (``agent_guest.bridge.SERVE_UNIT``, ``UNIT_PREFIX``; a test keeps them
+equal)."""
 MCP_CONFIG = "/opt/agent-guest/mcp-orchestrator.json"
 META_KEY = "orchestrator"
 RUNNING_STATES = frozenset({"working", "idle"})
@@ -401,8 +405,11 @@ class LinuxTool:
     def stop(self) -> None:
         """Stop the tool's server and empty the state directory through its opened descriptor: the account owns the
         directory and its parent and could swap a link in at any time, so nothing is followed by path. A link or
-        another kind where the directory belongs is removed, never emptied."""
+        another kind where the directory belongs is removed, never emptied. The polling of the orchestrator's bridge
+        and every operation of it still running end here as well (``agent_guest.bridge``, ADR-5552): none outlives
+        the orchestrator, whose end is also the end of a revoked agent."""
         self._call(["systemctl", "stop", f"{MCP_UNIT}.service"])
+        self._call(["systemctl", "stop", f"{BRIDGE_SERVE_UNIT}.service", f"{BRIDGE_UNIT_PREFIX}*.service"])
         root = Path(self.state_dir)
         try:
             folder = os.open(root, FOLDER_FLAGS)
@@ -529,6 +536,8 @@ class Orchestrator:
     ``sessions.SessionManager.waits_resumed``; the tests replace it)."""
     transcriber: transcribe.Transcriber | None = None
     """The transcription of a voice message (None: ``transcribe.LinuxTranscriber``; the tests replace it)."""
+    bridge: Any = None
+    """Where the operations of the orchestrator's bridge run (None: ``bridge.LinuxBridge``; the tests replace it)."""
     _lock: threading.RLock = field(default_factory=threading.RLock, init=False)
     _voices: set[str] = field(default_factory=set, init=False)
     """The ``prompt_id`` of every voice message being handed over now (``telegram_voice``)."""
@@ -816,6 +825,56 @@ class Orchestrator:
         if refused is not None:
             raise OrchestratorError(refused if refused in RELAY_ERRORS else "unavailable")
         return dict(answer)
+
+    # -- the bridge of the orchestrator's own computer (tool; ADR-5552) ------------------------------------------------
+
+    def _bridge(self) -> Any:
+        if self.bridge is None:
+            from agent_guest import bridge as bridges  # noqa: PLC0415 - only a guest that serves a bridge loads it
+
+            self.bridge = bridges.LinuxBridge(str(self.context.config.orch_socket))
+        return self.bridge
+
+    def _serving(self) -> None:
+        """Only the claimed orchestrator whose session runs has a bridge (``refused`` otherwise)."""
+        record = self.record()
+        if record is None or record.phase != "claimed" or not self._runs(record.session_id):
+            raise OrchestratorError("refused")
+
+    def bridge_run(self, args: Mapping[str, Any]) -> dict[str, Any]:
+        """Op ``bridge.run`` on ``orch.sock``: one operation the tool took from its person's bridge, carried out in
+        the bridge's own unit and account (``agent_guest.bridge``), never by the tool. ``{operation_id, document}`` ->
+        the operation's result or ``{"reason": ...}``. The document is content: never logged or journaled."""
+        from agent_guest.bridge import BridgeError  # noqa: PLC0415 - as `_bridge`
+
+        self._serving()
+        operation_id, document = args.get("operation_id"), args.get("document")
+        if set(args) != {"operation_id", "document"} or not isinstance(operation_id, str):
+            raise OrchestratorError("request_invalid")
+        if not isinstance(document, dict):
+            raise OrchestratorError("request_invalid")
+        try:
+            return dict(self._bridge().run(operation_id, document))
+        except BridgeError as failed:
+            raise OrchestratorError(failed.code) from None
+
+    def bridge_serve(self, args: Mapping[str, Any]) -> dict[str, Any]:
+        """Op ``bridge.serve`` on ``orch.sock``: ``{enabled}`` starts or ends the tool's polling of its person's
+        bridge; ending it also ends every operation still running."""
+        from agent_guest.bridge import BridgeError  # noqa: PLC0415 - as `_bridge`
+
+        enabled = args.get("enabled")
+        if set(args) != {"enabled"} or not isinstance(enabled, bool):
+            raise OrchestratorError("request_invalid")
+        if not enabled:
+            self._bridge().stop()
+            return {"serving": False}
+        self._serving()
+        try:
+            self._bridge().serve()
+        except BridgeError as failed:
+            raise OrchestratorError(failed.code) from None
+        return {"serving": True}
 
     def mcp_socket(self, session_id: str) -> str:
         record = self.record()

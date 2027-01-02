@@ -220,7 +220,15 @@ def startup(context: ControlContext) -> None:
     found.check()
 
 
-OPS = {"relay": relay}
+def bridge_run(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
+    return orchestrator.orchestrator(context).bridge_run(args)
+
+
+def bridge_serve(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
+    return orchestrator.orchestrator(context).bridge_serve(args)
+
+
+OPS = {"relay": relay, "bridge.run": bridge_run, "bridge.serve": bridge_serve}
 ROUTES = [
     Route(
         "POST",
