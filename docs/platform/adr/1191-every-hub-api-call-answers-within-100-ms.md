@@ -234,7 +234,8 @@ Texts:
   Its own bound of 5 s (`DEFAULT_LOCK_TIMEOUT_MS`) bounds only its wait for the lock, during which the requests to that table that come after it wait behind it, not the wait of the hub's requests during the copy.
   For `event` the same section names `agent-hub storage-swap`, which copies without a lock and holds one only for the exchange; it gives up a lock it does not get within 150 ms, and every statement after it gets only what is left of 300 ms for the whole attempt.
   Its copy competes for the disk: written without a limit it saturated it, and single appends of the trial waited seconds for their own write into the server's log.
-  So it writes at most 16 MB per second and rests in between (`DEFAULT_MEGABYTES_PER_SECOND`); with that the slowest append of the trial on 10 GB took 295 ms.
+  So it writes at most 16 MB per second and rests in between (`DEFAULT_MEGABYTES_PER_SECOND`).
+  In the trial on 12 GB 3 of 124,391 appends took more than 500 ms, the slowest 656 ms, each while the disk itself stalled for 573 to 612 ms; without the copy the slowest append took 294 ms.
 - [The runbook of export and restore](../runbooks/export-restore.md) section 4 (`agent-hub rebuild-projections`, `agent_hub.backup.rebuild`, a manual step of the operator while the hub runs): also with `--check`, its one transaction takes an EXCLUSIVE lock on every table that is not append-only (rebuild.py:118) for the whole rebuild and both digests.
   Meanwhile every request that writes to one of these tables waits until the transaction ends, without a bound; plain reads continue, a locking read (`FOR SHARE`/`FOR UPDATE`) waits too.
   Its own bound of 30 s (`LOCK_TIMEOUT_MS`) bounds only its wait for the locks, during which the writers that come after it wait behind it, not the wait of the hub's requests during the rebuild.

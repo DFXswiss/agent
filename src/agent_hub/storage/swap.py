@@ -10,7 +10,11 @@ nothing. The place (`PLACE`) is chosen once, before the first row is copied: the
 of the first one the audit job has not counted (`hub.event_audit_cover`). The rules are those in the database
 (`hub.event_expired`, `hub.operation_event_expired`); this command has none of its own. The exchange books these rows in
 `hub.event_pruned`, so the restore proves that no other row is missing, and moves the retention's place to this one:
-what the hub says is no longer stored is gone in the same moment.
+what the hub says is no longer stored is gone in the same moment. The hub says it with `hub.contents_removed`, a row per
+operation, task and session. The notes of the rows left out are far too many to write under the lock, so they go into a
+new table of that name while the copy is written (`LOST`), together with those the retention wrote itself (`_tell`), and
+the two tables are exchanged along with `hub.event`. An attempt is given up when the retention moved its place after
+its notes were taken over. The time of an operation's note is that of the copy, at most the length of the run too early.
 
 **The copy** (`copy`), each step in transactions of its own:
 
@@ -226,6 +230,29 @@ SELECT e.received_at, e.scope_id, e.scope_seq FROM hub.event e
 """The last event `hub.prune_events_onward` would reach now: an hour after the 14 days, as it waits, in front of the
 first event that is not counted. Each scope's first uncounted event is found by its key."""
 
+CURSOR = "SELECT received_at, scope_id, scope_seq FROM hub.event_expiry_cursor WHERE id = 1"
+REMOVED = "contents_removed"
+"""The table of what the hub says is no longer stored, which the retention writes with each removal."""
+MERGED = """
+ON CONFLICT (id) DO UPDATE SET at = GREATEST(k.at, EXCLUDED.at),
+  parts = ARRAY(SELECT DISTINCT both_of.part FROM unnest(k.parts || EXCLUDED.parts) AS both_of(part) ORDER BY 1)
+WHERE k.at < EXCLUDED.at OR NOT EXCLUDED.parts <@ k.parts
+"""
+LOST = f"""
+INSERT INTO {NEW}.{REMOVED} AS k (id, org_id, wg_id, parts, at)
+SELECT l.id, (array_agg(l.org_id))[1], (array_agg(l.wg_id))[1], array_agg(DISTINCT l.part ORDER BY l.part), max(l.at)
+  FROM (
+    SELECT g.ref::uuid AS id, g.org_id, g.wg_id, substr(g.kind, length('operation.') + 1) AS part, now() AS at
+      FROM {{source}} WHERE g.kind IN ('operation.params', 'operation.result')
+    UNION ALL
+    SELECT named.id, g.org_id, g.wg_id, 'tool', g.received_at
+      FROM {{source}} CROSS JOIN LATERAL (VALUES (g.task_id), (g.session_id)) AS named(id)
+     WHERE g.kind = 'session.tool' AND named.id IS NOT NULL
+  ) l GROUP BY l.id ORDER BY l.id {MERGED}
+"""
+"""What the rows `g` of `source` are to the hub once they are gone, in the words of `hub.prune_events_onward`."""
+TOLD = f"INSERT INTO {NEW}.{REMOVED} AS k SELECT * FROM hub.{REMOVED} ORDER BY id {MERGED}"
+
 VACUUMS = """
 SELECT COALESCE(string_agg(DISTINCT CASE WHEN a.usesysid IS NULL THEN 'autovacuum worker ' ELSE 'session ' END || l.pid,
     ', '), 'a session that has just ended')
@@ -301,6 +328,10 @@ class Swap:
     """The last event the retention's place moves to; None when nothing is left out."""
     rule: sql.Composable = field(default_factory=lambda: sql.SQL("false"))
     """Whether the row `a` is left out."""
+    tells: bool = False
+    """Whether the database has the table `REMOVED` and the run exchanges it along."""
+    told: tuple[Any, ...] | None = None
+    """The retention's place when its table `REMOVED` was last taken over."""
 
     piece: tuple[float, int] | None = None
     """When the work since the last pause began, and the place of the server's log then."""
@@ -383,15 +414,22 @@ def _exists(connection: Connection, schema: str) -> bool:
     return bool(_one(connection, "SELECT to_regnamespace(%s) IS NOT NULL", (schema,)))
 
 
-def describe(connection: Executes, schema: str) -> list[str]:
-    """What the table `event` of `schema` is made of (`DESCRIBE`), without the name of the schema."""
-    rows = connection.execute(DESCRIBE.encode(), {"t": f"{schema}.event", "capture": CAPTURE}).fetchall()
+def describe(connection: Executes, schema: str, table: str = "event") -> list[str]:
+    """What the table of `schema` is made of (`DESCRIBE`), without the name of the schema."""
+    rows = connection.execute(DESCRIBE.encode(), {"t": f"{schema}.{table}", "capture": CAPTURE}).fetchall()
     return [str(row[0]) for row in rows]
 
 
-def _same(live: list[str], new: list[str]) -> None:
+def _same(live: list[str], new: list[str], table: str = "event") -> None:
     if live != new:
-        raise SwapError(f"the copy is not built like hub.event: {sorted(set(live) ^ set(new))}")
+        raise SwapError(f"the copy is not built like hub.{table}: {sorted(set(live) ^ set(new))}")
+
+
+def _supported(run: Swap, table: str = "event") -> None:
+    found = run.worker.execute(UNSUPPORTED.encode(), {"t": f"hub.{table}"}).fetchall()
+    if found:
+        names = ", ".join(sorted(row[0] for row in found))
+        raise SwapError(f"hub.{table} has what this command does not carry over: {names}")
 
 
 def _columns(connection: Connection) -> list[str]:
@@ -437,6 +475,24 @@ def _rule(run: Swap) -> None:
         " AND (e.received_at, e.scope_id, e.scope_seq) <= {place}"
         " AND hub.operation_event_expired(e.kind, e.ref, e.received_at)))))"
     ).format(expired=sql.SQL(_expired(connection)), place=place)  # constants of this module alone
+    if _one(connection, "SELECT to_regclass(%s) IS NOT NULL", (f"hub.{REMOVED}",)):
+        _supported(run, REMOVED)
+        with connection.transaction():
+            connection.execute(f"CREATE TABLE {NEW}.{REMOVED} (LIKE hub.{REMOVED} INCLUDING ALL)".encode())
+            connection.execute(f"REVOKE ALL ON {NEW}.{REMOVED} FROM PUBLIC".encode())
+            _rights(connection, REMOVED)
+            _same(describe(connection, LIVE, REMOVED), describe(connection, NEW, REMOVED), REMOVED)
+        run.tells = True
+
+
+def _tell(run: Swap) -> None:
+    """Take over what the retention itself has written into `hub.contents_removed`, and remember its place: it writes
+    there only when it moves that place."""
+    if run.tells:
+        with run.worker.transaction():
+            run.told = run.worker.execute(CURSOR.encode()).fetchone()
+            run.worker.execute(TOLD.encode())
+            _wrote(run, run.worker)
 
 
 def _take(run: Swap, columns: list[str], source: sql.SQL, values: tuple[Any, ...]) -> tuple[int, int]:
@@ -451,9 +507,12 @@ def _take(run: Swap, columns: list[str], source: sql.SQL, values: tuple[Any, ...
             " summed AS (INSERT INTO {sums} AS s (scope_id, events, seq_xor, bytes)"
             " SELECT scope_id, count(*), bit_xor(scope_seq), sum(size) FROM gone GROUP BY scope_id"
             " ON CONFLICT (scope_id) DO UPDATE SET events = s.events + EXCLUDED.events,"
-            " seq_xor = s.seq_xor # EXCLUDED.seq_xor, bytes = s.bytes + EXCLUDED.bytes)"
+            " seq_xor = s.seq_xor # EXCLUDED.seq_xor, bytes = s.bytes + EXCLUDED.bytes){told}"
             " SELECT (SELECT count(*) FROM kept), (SELECT count(*) FROM gone)"
         ).format(
+            told=sql.SQL(
+                f", told AS ({LOST.format(source='(SELECT * FROM found WHERE gone) AS g')})" if run.tells else ""
+            ),
             names=_names(columns, "a"),
             plain=_names(columns),
             expired=run.rule,
@@ -648,24 +707,37 @@ def _indexes(run: Swap) -> None:
                 )
         run.emit("index", name=name, seconds=round(time.monotonic() - started, 1))
         run.rest()
+    _rights(connection, "event")
+
+
+def _rights(connection: Connection, table: str) -> None:
+    """Give the new table the rights others than the owner have on the one of `hub`."""
     rights = connection.execute(
         "SELECT a.privilege_type, r.rolname, a.is_grantable FROM pg_class c, aclexplode(c.relacl) a"
-        " LEFT JOIN pg_roles r ON r.oid = a.grantee WHERE c.oid = 'hub.event'::regclass AND a.grantee <> c.relowner"
+        " LEFT JOIN pg_roles r ON r.oid = a.grantee WHERE c.oid = %s::regclass AND a.grantee <> c.relowner",
+        (f"hub.{table}",),
     ).fetchall()
     for privilege, role, grantable in rights:
         grantee = sql.SQL("PUBLIC") if role is None else sql.Identifier(role)
         suffix = sql.SQL(" WITH GRANT OPTION") if grantable else sql.SQL("")
         statement = sql.SQL("GRANT {} ON {} TO {}{}").format(
             sql.SQL(privilege),  # a key word of PostgreSQL's own catalog function
-            _table(NEW),
+            sql.Identifier(NEW, table),
             grantee,
             suffix,
         )
         connection.execute(statement)
 
 
-def _leave(writer: Executes, rows: list[tuple[Any, ...]]) -> None:
-    """Note the rows (scope, position, size) as left out, in the keys and in the sums."""
+def _leave(run: Swap, writer: Executes, rows: list[tuple[Any, ...]]) -> None:
+    """Note the rows (scope, position, size, then what `LOST` reads) as left out: in the keys, in the sums and, with
+    `tells`, in the new table of what is no longer stored."""
+    if run.tells:
+        kinds = ("text", "text", "uuid", "uuid", "uuid", "uuid", "timestamptz")
+        arrays = ", ".join(f"%s::{kind}[]" for kind in kinds)
+        source = f"unnest({arrays}) AS g (kind, ref, org_id, wg_id, task_id, session_id, received_at)"
+        values = [[row[place] for row in rows] for place in range(4, 11)]
+        writer.execute(LOST.format(source=source).encode(), [*values, *values])
     writer.execute(
         sql.SQL(
             "WITH gone AS (INSERT INTO {left} (scope_id, scope_seq, size)"
@@ -731,7 +803,8 @@ def _apply(run: Swap, columns: list[str], held: Bounded | None = None) -> int:
         )
         found = reader.execute(
             sql.SQL(
-                "SELECT a.scope_id, a.scope_seq, a.size, {} FROM hub.event a"
+                "SELECT a.scope_id, a.scope_seq, a.size, {}, a.kind, a.ref, a.org_id, a.wg_id, a.task_id, a.session_id,"
+                " a.received_at FROM hub.event a"
                 " JOIN unnest(%s::uuid[], %s::bigint[]) k (scope_id, scope_seq)"
                 " ON a.scope_id = k.scope_id AND a.scope_seq = k.scope_seq"
             ).format(run.rule),
@@ -741,7 +814,7 @@ def _apply(run: Swap, columns: list[str], held: Bounded | None = None) -> int:
         if kept:  # one that is deleted before it is read now stands in the log again
             _carry(reader, writer, columns, ([row[0] for row in kept], [row[1] for row in kept]))
         if gone:
-            _leave(writer, gone)
+            _leave(run, writer, gone)
         _wrote(run, writer)
     return len(keys)
 
@@ -813,10 +886,7 @@ def copy(run: Swap, free_bytes: int) -> list[str]:
     for schema, way in ((NEW, "--abort"), (OLD, "--drop-old")):
         if _exists(run.worker, schema):
             raise SwapError(f"an earlier run left the schema {schema}: run storage-swap {way} first")
-    found = run.worker.execute(UNSUPPORTED.encode(), {"t": "hub.event"}).fetchall()
-    if found:
-        names = ", ".join(sorted(row[0] for row in found))
-        raise SwapError(f"hub.event has what this command does not carry over: {names}")
+    _supported(run)
     size = int(_one(run.worker, "SELECT pg_total_relation_size('hub.event')"))
     run.emit("start", bytes=size, free=free_bytes)
     if free_bytes < size + RESERVE_BYTES:
@@ -890,6 +960,7 @@ def _follow(run: Swap, columns: list[str]) -> None:
     """Bring the copy up to date while the hub works. The keys taken out of the log stay as dead rows until a vacuum;
     without truncating, no append waits for it."""
     run.worker.execute(f"VACUUM (TRUNCATE false, SKIP_DATABASE_STATS) {NEW}.log".encode())
+    _tell(run)
     _catch_up(run, columns)
 
 
@@ -910,6 +981,8 @@ def _quiet(run: Swap, columns: list[str]) -> Bounded | None:
                 held.execute("LOCK TABLE hub.event IN ACCESS EXCLUSIVE MODE NOWAIT")
                 if run.place is not None:
                     held.execute(f"{PLACE_HELD} NOWAIT".encode())
+                if run.tells:
+                    held.execute(f"LOCK TABLE hub.{REMOVED} IN ACCESS EXCLUSIVE MODE NOWAIT".encode())
                 if _one(held, f"SELECT EXISTS (SELECT 1 FROM {NEW}.log)"):
                     raise Busy("an event came before the lock")
                 return held
@@ -940,6 +1013,15 @@ def _exchange(run: Swap, columns: list[str]) -> tuple[float, int]:
         _finish(held)
         _same(describe(held, LIVE), describe(held, NEW))
         left_out = _book(held)
+        statements: list[sql.Composed] = []
+        if run.tells:
+            if held.execute(CURSOR.encode()).fetchone() != run.told:
+                raise Busy("the retention went on since its notes were taken over")
+            removed = sql.Identifier(REMOVED)
+            statements = [
+                sql.SQL("ALTER TABLE hub.{} SET SCHEMA {}").format(removed, sql.Identifier(OLD)),
+                sql.SQL("ALTER TABLE {}.{} SET SCHEMA hub").format(sql.Identifier(NEW), removed),
+            ]
         if run.place is not None:
             held.execute(
                 "UPDATE hub.event_expiry_cursor SET received_at = %(at)s, scope_id = %(scope)s, scope_seq = %(seq)s"
@@ -951,6 +1033,7 @@ def _exchange(run: Swap, columns: list[str]) -> tuple[float, int]:
             sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(OLD)),
             sql.SQL("ALTER TABLE hub.event SET SCHEMA {}").format(sql.Identifier(OLD)),
             sql.SQL("ALTER TABLE {} SET SCHEMA hub").format(_table(NEW)),
+            *statements,
         ):
             held.execute(statement)
     return time.monotonic() - held.began, left_out
@@ -1113,6 +1196,7 @@ def drop_old(run: Swap) -> None:
     size = int(_one(run.worker, "SELECT pg_total_relation_size(%s)", (f"{OLD}.event",)))
     statements = [
         sql.SQL("DROP TABLE {}").format(_table(OLD)),
+        sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(OLD, REMOVED)),
         sql.SQL("DROP SCHEMA {}").format(sql.Identifier(OLD)),
     ]
     _retry(run, lambda: _locked(run, statements, OLD, "ACCESS EXCLUSIVE"), OLD)

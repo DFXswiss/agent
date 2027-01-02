@@ -44,6 +44,9 @@ CREATE TABLE hub.event_expiry_cursor (id smallint PRIMARY KEY, received_at times
   scope_seq bigint NOT NULL);
 INSERT INTO hub.event_expiry_cursor VALUES (1, '-infinity', '00000000-0000-0000-0000-000000000000', 0);
 GRANT SELECT ON hub.event_expiry_cursor TO PUBLIC;
+CREATE TABLE hub.contents_removed (id uuid PRIMARY KEY, org_id uuid NOT NULL, wg_id uuid NULL, parts text[] NOT NULL
+  CHECK (parts <@ ARRAY['params', 'result'] OR parts = ARRAY['tool']), at timestamptz NOT NULL);
+GRANT SELECT ON hub.contents_removed TO PUBLIC;
 """
 """The retention that keeps a place (ADR-3022), as far as the swap asks it."""
 PLACE = "SELECT scope_id, scope_seq FROM hub.event_expiry_cursor WHERE id = 1"
@@ -262,6 +265,64 @@ def test_what_expires_while_the_copy_runs_is_left_out_too(store: Store, migrated
     assert rows(store) == []
     assert store.pruned() == (2, xor(gone), 200)
     assert store.rows(PLACE) == [(WG, gone[1])]
+
+
+def notes(store: Store) -> dict[UUID, tuple[list[str], datetime]]:
+    """What the hub says is no longer stored."""
+    return {row[0]: (row[1], row[2]) for row in store.rows("SELECT id, parts, at FROM hub.contents_removed")}
+
+
+def noted(task: UUID, at: datetime) -> str:
+    """The statement with which the retention writes such a note."""
+    return (
+        f"INSERT INTO hub.contents_removed VALUES ('{task}', '{new_id()}', '{WG}', ARRAY['tool'], '{at.isoformat()}')"
+    )
+
+
+@pytest.mark.usefixtures("retention")
+def test_what_is_left_out_is_noted_with_the_exchange(store: Store, migrated_db: HubDatabase) -> None:
+    """A row per operation, task and session, in the words of the retention, beside the notes it wrote itself."""
+    task, other, began = store.task(), UUID(new_id()), datetime.now(UTC)
+    session, old = store.session(task), began - timedelta(days=30)
+    for at in (old - timedelta(days=1), old):
+        store.event(session, "session.tool", received_at=at, task=task)
+    store.event(session, "session.hook", received_at=old, task=task)
+    operation(store, session, timedelta(days=19))
+    [(made,)] = store.rows("SELECT id FROM hub.operation")
+    operation(store, session, None)
+    as_owner(migrated_db, noted(other, old))
+    with run_of(migrated_db, pages=1) as run:
+        swap.swap(run, ROOM)
+        found = notes(store)
+        assert found.pop(made)[0] == ["params", "result"]
+        assert found == {task: (["tool"], old), session: (["tool"], old), other: (["tool"], old)}
+        assert began <= notes(store)[made][1] <= datetime.now(UTC)
+        swap.drop_old(run)
+    assert owner_sees(migrated_db, "SELECT count(*) FROM pg_namespace WHERE nspname LIKE 'event\\_swap%'") == 0
+
+
+@pytest.mark.usefixtures("retention")
+def test_a_note_the_retention_writes_before_the_lock_is_kept(
+    store: Store, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It moved its place after its notes were taken over: the attempt is given up, and the next one takes them."""
+    old, other, attempts = datetime.now(UTC) - timedelta(days=30), UUID(new_id()), list[int]()
+    session, quiet = store.session(), swap._quiet
+    store.event(session, "session.tool", received_at=old)
+
+    def late(run: swap.Swap, columns: list[str]) -> swap.Bounded | None:
+        attempts.append(len(attempts))
+        if len(attempts) == 1:
+            as_owner(migrated_db, "UPDATE hub.event_expiry_cursor SET received_at = '2026-01-01T00:00:00Z'")
+            as_owner(migrated_db, noted(other, old))
+        return quiet(run, columns)
+
+    monkeypatch.setattr(swap, "_quiet", late)
+    with run_of(migrated_db, lambda _seconds: None) as run:
+        swap.swap(run, ROOM)
+    assert (attempts, lines(run)[-1]["attempts"]) == ([0, 1], 2)
+    assert notes(store) == {session: (["tool"], old), other: (["tool"], old)}
+    assert store.rows(PLACE) == [(WG, 1)]
 
 
 def test_without_a_place_of_the_retention_nothing_is_left_out(store: Store, migrated_db: HubDatabase) -> None:

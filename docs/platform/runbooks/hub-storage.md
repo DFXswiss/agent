@@ -346,7 +346,7 @@ agent-hub storage-swap --abort      # remove what an interrupted run left
   It also looks at the disk itself: while a tiny commit takes longer than 50 ms it does nothing more, for up to half a minute at a time.
   Without these limits it saturated the disk of the trial, and single appends took up to 16.7 s.
   `--pause-ms` adds a fixed rest after every batch; raise it, or lower the limit, when the monitoring shows slow requests during the copy.
-- **Duration:** about 75 seconds per GB of `hub.event` with its indexes at the default limit, so 40 GB take about 50 minutes; waiting for a vacuum comes on top.
+- **Duration:** about 145 seconds per GB of `hub.event` with its indexes at the default limit (measured on 12 GB), so 40 GB take about 1 hour 40 minutes (estimated); waiting for a vacuum comes on top.
   This is computed from the trial; the steps `rows`, `index` and `check` show the progress of the real run.
 - **Locks:** the table is locked twice for a moment: when the run begins, to note every later change, and for the exchange.
   A lock that is not granted within `--lock-timeout-ms` (default and maximum 150) is given up and asked for again a second later, up to `--attempts` times (default 60).
