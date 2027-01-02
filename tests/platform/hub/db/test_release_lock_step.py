@@ -36,6 +36,8 @@ PENDING = frozenset(
         "core_pull_order_retired_session",
         "org_model_list",
         "model_list_indexes",
+        "org_model_list_alive",
+        "org_model_list_valid",
         "rules_release_lock_order",
         "rules_release_org_admin",
         "core_pull_wait_offered",
@@ -62,7 +64,7 @@ PENDING = frozenset(
 )
 """The names of the migrations that release does not have, whose tables the step locks. One that is not there yet is
 left out, and none is named by its number, which an open pull request can still change."""
-EARLIER = frozenset({"core_base_move", "core_pull_lock_order", "core_pull_own_change"})
+EARLIER = frozenset({"agent_proof", "core_base_move", "core_pull_lock_order", "core_pull_own_change"})
 """The pending migrations that run before the step, so they may lock no table a running hub uses."""
 WRITTEN = (
     ("pr_link", "pr_involvement"),
@@ -71,7 +73,7 @@ WRITTEN = (
     ("org_member", "task_attention"),
 )
 """Pairs of tables that hub writes: the migrations only add triggers to them, which waits for a writer and no reader."""
-ALONE = frozenset({"core_head_write_newest"})
+ALONE = frozenset({"core_head_write_newest", "context_object_counted"})
 """The pending migrations with `-- transaction: none`: they run after the others, which have given their locks back."""
 MODES = (
     "AccessShareLock",

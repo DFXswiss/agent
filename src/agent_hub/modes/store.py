@@ -14,9 +14,10 @@ its way back, which only switches off (`coordinator.withdraw`). A test holds thi
 - `switch_off`: a mode that is not on is answered unchanged; otherwise the row becomes `off` with the reason and
   `task.mode_off` is audited. The driver state stays with the row. A later `on` starts the driver afresh: it is
   cleared then - but for the mode `coordinator` the hub had ended itself (`ENDED_BY_HUB`), which goes on from the kept
-  state (`_resumed`), so nothing the hub ordered before is ordered a second time. These two changes also write the
-  hub's own rows `task.mode_driver` of the kept pull requests: at the end one per pull request without a job
-  (`_tell_ended`), and when it goes on the reasons that still stand (`_tell_went_on`).
+  state (`_resumed`), so nothing the hub ordered before is ordered a second time. Every end of the mode `coordinator`,
+  whoever asked for it, also writes the hub's own row `task.mode_driver` of each kept pull request, without a job
+  (`_end_rows`): in one append with `task.mode_off`, so the global audit lock is held for no second one. When the mode
+  goes on, the reasons that still stand are named again (`_tell_went_on`).
 - `keep_hub_driver`: the driver state of a mode the hub runs itself (ADR-1417), written by its hub job and by a
   device's report of a delivered job (audited by that device); it never switches a mode on or off.
 
@@ -42,11 +43,12 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
+from agent_hub.audit.chain import AuditRow, append_audits
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.modes.catalog import Mode
-from agent_hub.sessions.taskstate import Actor, TaskRow, audit
+from agent_hub.sessions.taskstate import Actor, TaskRow, audit, audit_row
 
 Connection = psycopg.Connection[Any]
 ON, OFF = "on", "off"
@@ -133,15 +135,15 @@ def _resumed(connection: Connection, task_id: UUID, name: str, now: datetime) ->
     if name != COORDINATOR:
         return None
     row = connection.execute(
-        "SELECT driver_state FROM hub.task_mode WHERE task_id = %s AND mode = %s AND state = 'off' AND reason = ANY(%s)"
-        " AND driver_state IS NOT NULL",
+        "SELECT driver_state::text FROM hub.task_mode WHERE task_id = %s AND mode = %s AND state = 'off'"
+        " AND reason = ANY(%s) AND driver_state IS NOT NULL",
         (task_id, name, list(ENDED_BY_HUB)),
     ).fetchone()
     if row is None:
         return None
     from agent_hub.coordinator import store as coordinator  # noqa: PLC0415 - the coordinator reads this module
 
-    return coordinator.resumed(row[0], now)
+    return coordinator.resumed(coordinator.stored_of(row[0]), now)
 
 
 def _tell_went_on(connection: Connection, task: TaskRow, state: dict[str, Any], now: datetime) -> None:
@@ -151,15 +153,14 @@ def _tell_went_on(connection: Connection, task: TaskRow, state: dict[str, Any], 
     coordinator.went_on(connection, task, state, now)
 
 
-def _tell_ended(connection: Connection, task: TaskRow, name: str, now: datetime) -> None:
-    """The rows of the pull requests of a mode the hub ends itself (`agent_hub.coordinator.store.hub_ended`). The caller
-    holds the mode's row (`_current`)."""
+def _end_rows(task: TaskRow, name: str, state: str | None, now: datetime) -> list[AuditRow]:
+    """The hub's own rows of the end of the mode `coordinator` with the driver state `state`, its JSON text
+    (`agent_hub.coordinator.store.stored_of`, `end_rows`); none for every other mode."""
+    if name != COORDINATOR or state is None:
+        return []
     from agent_hub.coordinator import store as coordinator  # noqa: PLC0415 - the coordinator reads this module
 
-    row = connection.execute(
-        "SELECT driver_state FROM hub.task_mode WHERE task_id = %s AND mode = %s", (task.id, name)
-    ).fetchone()
-    coordinator.hub_ended(connection, task, None if row is None else row[0], now)
+    return coordinator.end_rows(task, coordinator.stored_of(state), now)
 
 
 def switch_on(
@@ -237,27 +238,19 @@ def switch_off(
     if current is None:
         unchanged()
         return False
-    connection.execute(
+    kept = connection.execute(
         "UPDATE hub.task_mode SET state = 'off', reason = %s, changed_at = %s, changed_by = %s,"
-        " op_id = COALESCE(%s, op_id) WHERE task_id = %s AND mode = %s",
+        " op_id = COALESCE(%s, op_id) WHERE task_id = %s AND mode = %s RETURNING driver_state::text",
         (reason, now, actor.id, operation_id, task.id, name),
-    )
-    if name == COORDINATOR and reason in ENDED_BY_HUB:
-        _tell_ended(connection, task, name, now)
-    audit(
-        connection,
-        actor,
-        "task.mode_off",
-        task,
-        now,
-        detail={
-            "mode": name,
-            "reason": reason,
-            "chosen_by": current["chosen_by"],
-            "operation_id": None if operation_id is None else str(operation_id),
-        },
-        on_behalf_of=on_behalf_of,
-    )
+    ).fetchone()
+    detail = {
+        "mode": name,
+        "reason": reason,
+        "chosen_by": current["chosen_by"],
+        "operation_id": None if operation_id is None else str(operation_id),
+    }
+    off = audit_row(actor, "task.mode_off", task, now, detail=detail, on_behalf_of=on_behalf_of)
+    append_audits(connection, [*_end_rows(task, name, cast(tuple[Any], kept)[0], now), off])
     return True
 
 
