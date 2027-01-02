@@ -343,3 +343,140 @@ def test_the_reason_of_a_waiting_child_is_passed_on_as_the_hub_named_it() -> Non
     assert lines == ["decision_missing field=reason child_session_id=child cause=not_text"]
     assert retries.listed_reason({"reason": None}, "other", lines.append) is None
     assert lines[1:] == ["decision_missing field=reason child_session_id=other cause=not_text"]
+
+
+SHUTDOWN = {"code": "device_shutdown"}
+"""The reason of a child whose start a restart of the daemon cut off (`_cut_off_child`)."""
+NAMED = ["capacity_exhausted", "stalled", "device_shutdown"]
+"""`retry_reasons` of a hub that also decides about a start a restart cut off."""
+
+
+async def _cut_off_child(found: SKit) -> tuple[str, str, str]:
+    """A parent of this device whose child ended `device_shutdown` before it started, as the reconcile of a restarted
+    daemon leaves a child it finds in a start state without a start task (`controller.Subagents._interrupted`):
+    `(parent, child, request)`. The row is the one of `_refused_child` with that reason; the restart itself is not
+    played here."""
+    parent, child, request = await _refused_child(found)
+    async with found.env.pool.connection() as conn:
+        await conn.execute(
+            "UPDATE runner.session SET failure_reason = 'device_shutdown', failure_detail = NULL WHERE id = %s",
+            (child,),
+        )
+    stored = await found.stored(child)
+    assert (stored.state, stored.failure_reason, stored.ready_at) == ("failed", "device_shutdown", None)
+    return parent, child, request
+
+
+def test_the_runner_announces_that_it_takes_the_reasons_from_the_hub() -> None:
+    from agent_runner.sync.ws import FEATURES  # noqa: PLC0415 - the announcement of the live channel
+
+    assert retries.REASONS_FEATURE == "subagent.retry_reasons"
+    assert retries.REASONS_FEATURE in FEATURES
+
+
+def test_the_reasons_the_hub_decides_about_are_those_it_names_beside_the_two_known_before() -> None:
+    """`retries.reasons`: without the field, and with one that is no list, the two reasons of a hub before the field;
+    a list adds its texts - also a reason this runner has never heard of - and leaves out what is no text."""
+    assert retries.reasons(None) == retries.RETRIED == {"capacity_exhausted", "stalled"}
+    assert retries.reasons({}) == retries.RETRIED
+    assert retries.reasons({"retry_reasons": "device_shutdown"}) == retries.RETRIED
+    assert retries.reasons({"retry_reasons": None}) == retries.RETRIED
+    assert retries.reasons({"retry_reasons": []}) == retries.RETRIED
+    assert retries.reasons({"retry_reasons": ["device_shutdown", 7, None, "of_a_later_hub"]}) == {
+        "capacity_exhausted",
+        "stalled",
+        "device_shutdown",
+        "of_a_later_hub",
+    }
+
+
+def test_a_child_a_restart_cut_off_waits_for_the_hubs_decision_and_is_started_again(rig: Rig) -> None:
+    """A hub that names `device_shutdown` decides about the child: its end is not pinged while the decision is not
+    listed, the answer says `requested` with a cause that promises nothing, and once the hub lists its attempt the end
+    is never pinged and the cause says that the platform starts it again."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        await knows_retry(found)
+        parent, child, _request = await _cut_off_child(found)
+        state(found, refused_children=[], retry_reasons=NAMED)  # the hub has not received the end yet
+        found.advance(3600)
+        await found.tick()
+        assert found.pinged == []
+        waiting = await _answer(found, parent, child)
+        assert (waiting["state"], waiting["reason"]) == ("requested", SHUTDOWN)
+        assert waiting["cause"] == retries.CAUSE_UNDECIDED_SHUTDOWN.format(code="device_shutdown")
+        assert "starts it again as soon" not in waiting["cause"]
+        state(found, refused_children=[{"session_id": child, "attempt_id": uuid7()}], retry_reasons=NAMED)
+        await found.tick()
+        assert found.pinged == []  # the attempt pings on its own
+        again = await _answer(found, parent, child)
+        assert (again["state"], again["reason"]) == ("requested", SHUTDOWN)
+        assert again["cause"] == retries.CAUSE_WAITING_SHUTDOWN.format(code="device_shutdown")
+
+    run(rig, body)
+
+
+def test_a_child_a_restart_cut_off_fails_when_the_hub_decides_no_attempt(rig: Rig) -> None:
+    """Listed without an attempt - its parent's device aside, the hub wanted it stopped, or it had worked - its end
+    counts: pinged once, answered `failed` with the reason and a second sentence that names no device."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        await knows_retry(found)
+        parent, child, _request = await _cut_off_child(found)
+        state(found, refused_children=[{"session_id": child}], retry_reasons=NAMED)
+        await found.tick()
+        assert [ping.child_session_id for ping in found.pinged] == [child]
+        failed = await _answer(found, parent, child)
+        assert (failed["state"], failed["reason"]) == ("failed", SHUTDOWN)
+        assert failed["cause"] == "The subagent failed (device_shutdown)." + retries.CAUSE_ENDED
+        assert retries.CAUSE_ALONE not in failed["cause"]
+
+    run(rig, body)
+
+
+def test_a_hub_that_names_no_reason_decides_nothing_about_a_start_a_restart_cut_off(rig: Rig) -> None:
+    """Mixed versions: a hub before `retry_reasons` lists its decisions of refused children (`refused_children`) and
+    never one of a child that ended `device_shutdown`. This runner does not wait for one: the end counts at once, as
+    before, although the field of the decisions is there."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        await knows_retry(found)
+        parent, child, _request = await _cut_off_child(found)
+        state(found, refused_children=[])  # no `retry_reasons`
+        await found.tick()
+        assert [ping.child_session_id for ping in found.pinged] == [child]
+        failed = await _answer(found, parent, child)
+        assert (failed["state"], failed["reason"]) == ("failed", SHUTDOWN)
+        assert failed["cause"] == "The subagent failed (device_shutdown)."
+
+    run(rig, body)
+
+
+def test_the_causes_of_a_reason_only_the_hub_names() -> None:
+    """`retries.cause_of` for the reasons beyond capacity: a start a restart cut off has its own two sentences; a
+    reason of a later hub this runner has no sentence for names only the code while the hub has not decided, and never
+    a device without room; the second sentence of a child the hub does not try again names another device only after
+    a refusal for capacity or a withdrawn start."""
+    assert retries.cause_of("device_shutdown", None, waiting=True, undecided=True) == (
+        "A restart of the device's runner cut the start of this subagent off (device_shutdown); the hub has not decided"
+        " yet whether the platform starts it again."
+    )
+    assert retries.cause_of("device_shutdown", None, waiting=True) == (
+        "A restart of the device's runner cut the start of this subagent off (device_shutdown); the platform starts it"
+        " again as soon as a device has room."
+    )
+    assert retries.cause_of("of_a_later_hub", None, waiting=True, undecided=True) == (
+        "The subagent ended before it started to work (of_a_later_hub); the hub has not decided yet whether the"
+        " platform starts it again."
+    )
+    assert retries.cause_of("device_shutdown", None, waiting=False) == "The subagent failed (device_shutdown)."
+    assert retries.cause_of("device_shutdown", None, waiting=False, single=True) == (
+        "The subagent failed (device_shutdown). The platform does not start it again."
+    )
+    assert retries.cause_of("stalled", None, waiting=False, single=True) == (
+        "The subagent failed (stalled)." + retries.CAUSE_ALONE
+    )
+    assert retries.cause_of("capacity_exhausted", "disk", waiting=False, single=True).endswith(retries.CAUSE_ALONE)

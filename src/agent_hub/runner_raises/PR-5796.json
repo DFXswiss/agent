@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner tells the parent that a subagent failed as soon as a restart of the daemon cut its start off, so the hub starts such a subagent again only for a parent whose runner holds that message until the hub has decided"}
