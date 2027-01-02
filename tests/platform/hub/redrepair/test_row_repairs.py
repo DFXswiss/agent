@@ -9,6 +9,7 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
@@ -508,7 +509,7 @@ def _foreign(red: Red, entry: str, *, owner: Any = None) -> None:
 
 def _facts(text: str) -> tuple[list[str], int, dict[str, str], dict[str, int]]:
     """The block of an order: the ordered rows with their total, and those left out by reason with theirs."""
-    data = json.loads(text.split("```json\n")[1].split("\n```\n")[0])
+    data = json.loads(text.split("```json\n", maxsplit=1)[1].split("\n```\n", maxsplit=1)[0])
     left = {row["row"]: row["reason"] for row in data.get("rows_left_out", [])}
     return [row["row"] for row in data["rows"]], data["rows_total"], left, data.get("rows_left_out_total", {})
 
@@ -664,13 +665,108 @@ def test_an_assignment_that_starts_nothing_does_not_date_the_wait(red: Red) -> N
     assert _record(red, task)[:3] == ("pending", "repair_place", assigned + repair_due.UNSTARTED)
 
 
+def _expires(red: Red, entry: str, minutes: int) -> None:
+    """The row is ignored until so many minutes after its assignment."""
+    red.writer.execute(
+        "UPDATE hub.core_list_row l SET ignored_until = r.assigned_at + make_interval(mins => %s)"
+        " FROM hub.entry_repair r WHERE r.repo_id = l.repo_id AND r.list = l.list AND r.entry = l.entry"
+        " AND l.entry = %s",
+        (minutes, entry),
+    )
+
+
+@pytest.mark.parametrize(("expires", "begins"), [(61, 63), (64, 60)])
+def test_a_wait_begins_anew_after_a_gap_and_only_then(red: Red, expires: int, begins: int) -> None:
+    """Red before: two passes that both found a wait kept the first beginning, also when nothing waited between them.
+    The hours of the two rows are minute 60 and 63, the passes minute 60 and 65."""
+    _full(red)
+    task = _idle(red)
+    began = _assigned(red, task) + timedelta(minutes=begins)
+    red.clock.advance(3 * MINUTE)
+    _capture(red, "other", task_id=task)
+    _ignored(red, RUN, "other")
+    _expires(red, RUN, expires)
+    assert _run(red, 57 * MINUTE) == {"full": 1}
+    [(first,)] = red.rows("SELECT assigned_at FROM hub.entry_repair WHERE entry = %s", RUN)
+    assert _record(red, task)[:3] == ("pending", "repair_place", first + repair_due.UNSTARTED)
+    assert _run(red, 5 * MINUTE) == {"full": 1}
+    assert _record(red, task)[:3] == ("pending", "repair_place", began)
+    red.clock.advance(MINUTE)
+    _list_stored(red)
+    assert _run(red) == {"full": 1}
+    assert _record(red, task)[:3] == ("pending", "repair_place", began)
+
+
+@pytest.mark.parametrize(
+    ("versions", "begins"), [(({"result": "fail"}, {"result": "pass"}), 80), (({"cores": 2}, {"cores": 4}), 60)]
+)
+def test_the_versions_of_a_row_tell_whether_its_wait_was_unbroken(
+    red: Red, owner: psycopg.Connection[Any], versions: tuple[dict[str, Any], dict[str, Any]], begins: int
+) -> None:
+    """The list changes the row at minute 70 and changes it back at minute 80, without a pass between 60 and 85. Only a
+    row that passed meanwhile ended the wait."""
+    _full(red)
+    task = _idle(red)
+    assigned = _assigned(red, task)
+    _ignored(red)
+    assert _run(red, 60 * MINUTE) == {"full": 1}
+    key = Jsonb({"repo_id": str(red.repo), "branch": "develop", "list": "test-results", "entry": RUN})
+    for minute, old in zip((70, 80), versions, strict=True):  # the trigger stamps the clock of the database
+        owner.execute(
+            "INSERT INTO hub.row_history (table_name, op, row_key, old_values, sel_kind, sel_id, changed_at)"
+            " VALUES ('core_list_row', 'update', %s, %s, 'org', %s, %s)",
+            (key, Jsonb(old), red.org, assigned + timedelta(minutes=minute)),
+        )
+    red.clock.advance(20 * MINUTE)
+    _list_stored(red)
+    for _pass in range(2):
+        assert _run(red, 5 * MINUTE) == {"full": 1}
+        assert _record(red, task)[:3] == ("pending", "repair_place", assigned + timedelta(minutes=begins))
+
+
+@pytest.mark.parametrize("case", ["right", "coordination"])
+def test_what_was_lost_and_came_back_begins_a_new_wait(red: Red, case: str) -> None:
+    """Red before: the new wait had the beginning of the first one. The record between them says when that ended."""
+    _full(red)
+    task = _idle(red)
+    _ignored(red)
+    assert _run(red, OVER_HOUR) == {"full": 1}
+    red.clock.advance(10 * MINUTE)
+    for held in (False, True):
+        if case == "right":
+            red.owned(task, red.ops.scene.writer if held else red.ops.scene.reader)
+        else:
+            red.coordinated(on=held)
+        if not held:
+            ended = red.clock()
+            _run(red)
+            assert _record(red, task)[:3] == ("done", "unstarted", ended)
+            red.clock.advance(5 * MINUTE)
+    assert _run(red) == {"full": 1}
+    assert _record(red, task)[:3] == ("pending", "repair_place", ended)
+
+
+def test_the_next_pass_comes_with_the_hour_of_a_named_task(red: Red, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Red before: only the interval came, and a list stored between the hour and that look dated the wait."""
+    found: list[float] = []
+    monkeypatch.setattr(repair_starts, "next_pass", lambda _job, seconds: found.append(seconds))
+    _capture(red, "captured")
+    assert _run(red) == {"started": 1}
+    assert found == []
+    _named(red)
+    assert _run(red, 58 * MINUTE) == {}
+    assert found == [2 * MINUTE]
+    _run(red, 2 * MINUTE)
+    assert len(found) == 1
+
+
 def test_the_rows_left_out_share_the_places_of_the_order() -> None:
     """The totals count every row, and the text stays one the runner takes."""
     row = {"repository": "o" * 39 + "/" + "r" * 100, "list": "response-times", "row": "\U0001f527" * 200}
     left = [{**row, "reason": repair_due.FEWER_RIGHTS}] * 12
     for ordered, named in ((0, 10), (4, 6), (12, 0)):
         text = row_repair._order(UUID(new_id()), [row] * ordered, left)
-        data = json.loads(text.split("```json\n")[1].split("\n```\n")[0])
+        data = json.loads(text.split("```json\n", maxsplit=1)[1].split("\n```\n", maxsplit=1)[0])
         assert len(text) <= TEXT_MAX
         assert (len(data["rows"]), data["rows_total"]) == (min(ordered, row_repair.LIST_MAX), ordered)
         assert (len(data["rows_left_out"]), data["rows_left_out_total"]) == (named, {repair_due.FEWER_RIGHTS: 12})

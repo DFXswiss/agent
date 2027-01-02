@@ -69,7 +69,7 @@ _SINCE = (
 """SQL over `ROWS`: since when a due assignment is due, as far as the stored list tells it. A named one is due from the
 hour or from the list that ignored its row, whichever came later. A captured one is due from its assignment, also after
 its day when the list that ignores its row was stored within it. `f.written_at` moves with every list that is stored
-later, so the record of the wait keeps the beginning it once had (`agent_hub.attention.store`)."""
+later; `agent_hub.tasks.repair_waits` tells then whether the recorded wait went on."""
 
 
 def waits_sql(task: str) -> str:

@@ -34,12 +34,13 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    (ADR-4685; `blocked/wake_undelivered` keeps it), and of `pending` and `unknown` the beginning of the wait or of the
    device's silence (ADR-4759), of a resting task whose prompt no turn took yet (`derive.PROMPT_WAITS`) the time that
    prompt came, or the end of the turn it came in (ADR-4783); another prompt beside it changes nothing; of a task that
-   waits for a place to repair a row (`derive.REPAIR_PLACE`) the time it became due, which stays while that wait goes on
-   (ADR-5456). A new row starts with `seq` 1 and `since` = the task's last state change. The `since`
-   of an open step (rule 1a) is always the time the step was captured, so a record that is derived again and a step
-   that was closed and opened again keep the step's age. `need` is what the agent on an open step waits for (rule 1a),
-   which is never served, or of a failed task that the hub's wakes for its pull request are used up (rule 2), which the
-   row serves as `pulls_unfinished`; its start counts as an occasion (`seq` +1, `since` stays).
+   waits for a place to repair a row (`derive.REPAIR_PLACE`) the beginning of the newest unbroken stretch in
+   which one of its rows waited (ADR-5456, `agent_hub.tasks.repair_waits`). A new row starts with `seq` 1
+   and `since` = the task's last state change. The `since` of an open step (rule 1a) is always the time the step was
+   captured, so a record that is derived again and a step that was closed and opened again keep the step's age. `need`
+   is what the agent on an open step waits for (rule 1a), which is never served, or of a failed task that the
+   hub's wakes for its pull request are used up (rule 2), which the row serves as `pulls_unfinished`; its start
+   counts as an occasion (`seq` +1, `since` stays).
    `stands_since` is the beginning of the whole standstill: since when nothing of the task has worked, whatever reasons
    its record named since; null while something works, while nobody can tell whether a test runs (`Inputs.untold`) and
    of a closed task. `cause_since` is the beginning of the part of it in which the reason has said why the task stands,
@@ -100,7 +101,6 @@ from agent_hub.attention.derive import (
     QUOTA_CHOICE,
     QUOTA_WAIT,
     REFUSED_STATES,
-    REPAIR_PLACE,
     RESTING,
     RESULT_UNREAD,
     RUNNING_OPERATION_STATES,
@@ -647,7 +647,7 @@ def read_inputs_all(
         if _credit_counts(rows_by_task[task_id], held=rows_by_task[task_id][3] in held)
     }
     exhausted = credit.exhausted_orgs(connection, sorted(set(asking.values())), now) if asking else {}
-    repairs = _repairs(connection, rows_by_task)
+    repairs = _repairs(connection, rows_by_task, now)
     return {
         task_id: _read(
             rows_by_task[task_id],
@@ -664,21 +664,24 @@ def read_inputs_all(
     }
 
 
-def _repairs(connection: Connection, rows: Mapping[UUID, tuple[Any, ...]]) -> dict[UUID, datetime]:
+def _repairs(connection: Connection, rows: Mapping[UUID, tuple[Any, ...]], now: datetime) -> dict[UUID, datetime]:
     """The tasks of these `_INPUTS` rows that the hub is to start for the repair of an ignored row (ADR-5456), each with
-    the beginning of its wait: of the assignments that let the hub start it, the first that was due. A task with a
-    prompt is a person's, and one the hub may not start waits for no place: the bounds are asked only for a task that is
-    due (`agent_hub.tasks.repair_due.refusals`)."""
-    from agent_hub.tasks import repair_due  # noqa: PLC0415 - its imports refresh this record
+    the beginning of its wait (`agent_hub.tasks.repair_waits.began`). A task with a prompt is a person's, and one the
+    hub may not start waits for no place: the bounds are asked only for a task that is due
+    (`agent_hub.tasks.repair_due.refusals`)."""
+    from agent_hub.tasks import repair_due, repair_waits  # noqa: PLC0415 - their imports refresh this record
 
+    due = {task_id: row[44] for task_id, row in rows.items() if row[44] is not None and row[11] is None}
+    if not due:
+        return {}
+    records = {row[0]: row[1:] for row in connection.execute(repair_waits.RECORDS, (list(due),)).fetchall()}
     found: dict[UUID, datetime] = {}
-    for task_id, row in rows.items():
-        if row[44] is None or row[11] is not None:
-            continue
-        asked = {UUID(operation): datetime.fromisoformat(since) for since, operation in row[44]}
+    for task_id, assigned in due.items():
+        asked = {UUID(operation): datetime.fromisoformat(since) for since, operation in assigned}
         refused = repair_due.refusals(connection, task_id, list(asked))
         if len(refused) < len(asked):
-            found[task_id] = min(since for operation, since in asked.items() if operation not in refused)
+            first = min(since for operation, since in asked.items() if operation not in refused)
+            found[task_id] = repair_waits.began(connection, task_id, records.get(task_id), first, now)
     return found
 
 
@@ -937,9 +940,7 @@ def _began(current: Stored, new: bool, derived: Attention, read: Read, now: date
         # since the wait began or the device went away, also when the task comes back to it (ADR-4759)
         seq = 1 if new else current.seq + (derived.category != current.category)
         rests = record == PROMPT_WAITS and read.inputs.task_state == "idle"
-        # one wait for a place keeps its beginning, which a list stored later does not tell any more (ADR-5456)
-        placed = record == before == REPAIR_PLACE
-        began = current.since if placed else derived.since or read.waits_since or read.state_at
+        began = derived.since or read.waits_since or read.state_at
         since = _prompted(current, read, same=record == before) if rests else began
     elif record == CONFIRMATION_ASKED and not step:
         # since the hub began to hold the send (ADR-4759); another send is another occasion

@@ -25,7 +25,7 @@ It amends points 2, 4 and 12 of [ADR-2778](2778-a-session-assigns-who-repairs-an
 
    A captured task that has to wait, for a place or a lock, stays due for one day without a look at its row, which may not be on `develop` yet; after that the second rule holds for it too.
    Each list of `develop` the hub stores wakes the job after its commit, also when the mirror process stored it, so a row that is ignored later starts its task at once.
-   Only the hour passes without an event, and the look every five minutes is there for it.
+   Only the hour passes without an event: a pass begins with the next hour the pass before knew of, and the look every five minutes stands behind it.
    What that look finds although an event named it more than half a minute before is logged as a defect of the event's path.
 2. **The session is the one a first prompt creates**, for the owner of the task, who must still have the right to write in the workgroup.
    Program, model and device follow the same rules, and the task is in progress from then on.
@@ -44,10 +44,14 @@ It amends points 2, 4 and 12 of [ADR-2778](2778-a-session-assigns-who-repairs-an
    A session that could take its order for an hour and did not holds no place any more, so it cannot keep the others waiting for ever; if it takes the order later, one more than three work for that time.
    A task without a place says so (amendment of 2027-01-02, [E-106](../KONZEPT.md#e-106)): its record is `pending/repair_place` with the time its start became due, and it ends with the start or once the task is no longer due.
    The start of a named task is due from the hour or from the stored list that ignores its row, whichever came later, that of a captured one from its capture.
-   A wait that goes on keeps its beginning, also past the day of a captured task and when a list is stored again.
+   The record names the beginning of the newest unbroken stretch in which at least one row that the task may repair waited (`agent_hub.tasks.repair_waits`).
+   The stored rows and their versions in `hub.row_history` decide that, so a gap ends the wait also when no pass ran in it, and two rows whose times overlap are one wait.
+   A wait past the day of a captured task, or one whose list is stored again, stays the same wait.
+   An assignment counts as it may start the task now, because nothing stores when that changed.
+   Nothing stores either when a row was first listed: one whose last run is older than the recorded wait counts as listed before it.
    Each pass of the job also looks at every record that says this wait, so the event that ends it, such as a list without the row, ends the record as well; `attention.recheck` is only the net.
    A change of a right or of the coordination of a repository wakes no pass: the next one or that net ends the wait.
-   When such a change lets the hub start a task again, the new wait has the time of its rows, because no stored time tells when the right came back.
+   When the hub may start the task again, the new wait begins no earlier than the record between the two, which says when the first one was found over; a loss that no look saw leaves no trace.
    The state of the task stays `idle`, because nothing of it runs or waits yet.
 4. **The order is a notice of the kind `note`** (`agent_hub.notices.row_repair`), as in [ADR-4983](4983-the-hub-orders-the-repair-of-a-red-branch.md) point 6, because the hub has no key and writes no prompt.
    It names the repository, the list and the row, and says that the cause is repaired and never the test loosened.

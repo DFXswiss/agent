@@ -11,8 +11,9 @@ repository that is open and never had a main session or a prompt:
 
 Each of these has its event, after which the job looks at once (`look`): the registration of the operation, and the
 store of a list of `develop`, also by the mirror process (`agent_hub.pulls.redbranch.told`). Only the hour passes
-without an event, so the job also looks every `INTERVAL_SECONDS`. What that look finds although an event named it
-(`_report`) is a defect of the event's path (E-105), and it is logged.
+without an event, so the job also looks every `INTERVAL_SECONDS`, and at the next hour itself when that comes sooner
+(`_NEXT_HOUR`): a list stored right after it does not date the wait then. What that look finds although an event named
+it (`_report`) is a defect of the event's path (E-105), and it is logged.
 
 At most `AT_ONCE` of these tasks are at work in an organization at the same time, counted by every main session of such
 a task, also one the platform started after a failure. The end of a turn or a session gives the place back and wakes
@@ -49,7 +50,7 @@ from agent_hub.attention import store as attention_store
 from agent_hub.contexts import watch
 from agent_hub.db.pool import transaction
 from agent_hub.handling import task as handling
-from agent_hub.jobs import wake
+from agent_hub.jobs import next_pass, wake
 from agent_hub.jobs.turns import HOLDING_MS, REFUSED, Turns, bound
 from agent_hub.openpulls.store import prompt_lock, start_main
 from agent_hub.sessions.effects import Effects
@@ -89,6 +90,11 @@ _SAID = (
     " WHERE a.category = %s AND a.reason = %s"
 )
 """The tasks whose record says that they wait for a place: out of the assignments, each record by its key."""
+_NEXT_HOUR = (
+    "SELECT min(r.assigned_at) FROM hub.entry_repair r JOIN hub.task k ON k.id = r.task_id AND k.state <> 'closed'"
+    " WHERE r.assigned_at > %s AND k.request_operation_id IS DISTINCT FROM r.operation_id"
+)
+"""The assignment of a named task whose hour passes next."""
 _RESTS = "s.state IN ('idle', 'suspended', 'stopping', 'stopped', 'failed')"
 _AT_WORK = (
     "SELECT count(DISTINCT s.task_id) FROM hub.session s WHERE s.org_id = %(org)s AND s.depth = 0"
@@ -252,6 +258,10 @@ def run(context: Any) -> dict[str, int]:
                     full.add(org)
                     waiting.append(task_id)
     _say(context, waiting, now)
+    with transaction(context.pool) as connection:
+        hour = cast(tuple[datetime | None], connection.execute(_NEXT_HOUR, (now - repair_due.UNSTARTED,)).fetchone())[0]
+    if hour is not None:
+        next_pass(JOB, (hour + repair_due.UNSTARTED - now).total_seconds())
     if BUSY in counted:
         wake(JOB, after=BUSY_AGAIN_S)
     if counted:
