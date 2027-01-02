@@ -771,7 +771,7 @@ def test_a_decision_made_here_tells_the_pages_and_the_job_of_the_merge_holds(
 
     def decided(*_args: Any, told: Any) -> None:
         if changes:
-            told(SimpleNamespace(tell=org))
+            told(decide.Decision("wait", HEAD, (), tell=org))
 
     monkeypatch.setattr(decide, "decide_switched", decided)
     monkeypatch.setattr(frames, "send", lambda orgs: calls.append(set(orgs)))
