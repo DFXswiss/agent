@@ -2050,7 +2050,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: choose, fallback, retry-policy, threshold
-  - Where: `src/agent_runner/github/fork.py` `route` (269), `pull_route` (296), `find` (210), `ensure` (332), `_ready` (319), `sync` (359), `may_push` (145), `READY_DELAYS` (57); `src/agent_runner/github/branch_home.py` `writes_here` (96), `changes_here` (126), `_place` (153), `_decided` (172)
+  - Where: `src/agent_runner/github/fork.py` `route` (277), `pull_route` (304), `find` (218), `ensure` (343), `_ready` (330), `sync` (370), `may_push` (153), `READY_DELAYS` (59); `src/agent_runner/github/branch_home.py` `writes_here` (104), `changes_here` (134), `_place` (161), `_decided` (180)
   - Decides: that a write goes through a fork once the hub named no account that writes the repository.
     `branch_home.writes_here` asks `GET /v1/device/core-writer/{owner}/{name}` and carries the answer out.
     Without a decision of the hub it refuses the operation; it reads nothing at GitHub.
