@@ -1380,6 +1380,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " told; each access stays in support_access, what was told in notification (ADR-096 section 5, migration"
             " 20261227101518_support_access_due)",
         ),
+        "support_people_due": (
+            "3c",
+            "the organizations still to be told that a person joined or left support: the job support.tell_people takes"
+            " off what it told; the change stays in platform_entry, what was told in audit and notification (ADR-096"
+            " section 5, migration 20270102014000_support_people_due)",
+        ),
         "task_count_job": (
             "3c",
             "the one row of the job tasks.counts: its watermark and failures (20261223094944_task_counts_kept)",

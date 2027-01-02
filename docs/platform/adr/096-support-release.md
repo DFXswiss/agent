@@ -221,6 +221,12 @@ Until the pull request that opens it lands, the code still behaves as described 
   The job `support.tell_access` writes them within seconds (every 5 seconds, `agent_hub.support.jobs`) and removes the row in the same transaction, so each access is told once, also after a crash.
   Who is told stays the same: the admins of the organization when the job writes, and the member that gave the release the access was recorded under, also when that release ended meanwhile.
   Before, one call that was the first access of 1,000 released workgroups wrote their 3,000 notifications itself and took up to 157 ms.
+- **When a change of the roster is told** (amendment of 2027-01-02, [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)): the platform-log append that gives or takes the role changes the person's access in its own transaction, as before, and stores one row in `support_people_due` that names the organizations with an active release.
+  The job `support.tell_people`, woken by the append after its commit (its interval of 5 seconds is only the safety net), tells one organization per transaction: it adds the owed rotations of §3 to `org.rotation_pending`, writes the audit rows `support.people` and the notifications, and takes the organization off the row.
+  So each organization is told once, also after a crash, and one that fails holds up no other.
+  What is owed is derived from the roster and the stored wraps when the job comes, and every org append derives it as well.
+  An organization sees the state where it did: `rotation_pending` of `GET /v1/orgs/{org}`, its audit and its admins' notifications.
+  Before, the append did this for every organization itself, so its time grew with their number.
 - **The release dialog** (workgroup settings) says, before the release: what support then sees ("Support sieht alle
   Aufgaben, Gespräche und das Whiteboard dieser Workgroup – auch frühere – sowie technische Kennungen der
   Mitglieder; mit Schreibrecht kann Support in bestehenden Aufgaben schreiben."), the names of the current support

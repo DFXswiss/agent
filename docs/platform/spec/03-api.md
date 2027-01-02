@@ -5554,7 +5554,7 @@ The browser live channel stays members-only: the support
 view reads by polling, each read recorded in the read log.
 That polling is a defect against [E-105](../KONZEPT.md#e-105).
 Notifications `support.release`, `support.access`,
-`support.people` (02-data-model.md §2.6); `support.access` is written by the job `support.tell_access` within seconds of the first access, not by the request that reads (ADR-096 §5).
+`support.people` (02-data-model.md §2.6); `support.access` is written by the job `support.tell_access` within seconds of the first access, not by the request that reads (ADR-096 §5), and `support.people` by the job `support.tell_people`, woken by the platform-log append that changed the roster.
 
 ### 4.15 Working modes **(new, ADR-098, KOR-75)**
 
