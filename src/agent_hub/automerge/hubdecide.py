@@ -1059,14 +1059,15 @@ def _shows_new(before: store.State | None, answer: dict[str, Any]) -> bool:
     return (answer["state"], answer["reason"]) != (None if before is None else (before.state, before.reason))
 
 
-Told = tuple[UUID, UUID]
-"""An organization whose pages are told and the workgroup of a link that shows something new (`_tell_pages`)."""
+Told = tuple[UUID, UUID, tuple[int, str]]
+"""An organization whose pages are told, and the workgroup and the key of a link that shows something new
+(`_tell_pages`)."""
 
 
 def _told_of(known: store.Prefetched, key: Key) -> Told:
     """`Told` of the link `key`."""
     link = known.links[key]
-    return link.org_id, link.wg_id
+    return link.org_id, link.wg_id, (key[1], key[2])
 
 
 def _decide_one(
@@ -1132,7 +1133,7 @@ def _tell_pages(told: set[Told]) -> None:
     from agent_hub.contexts import linkstates  # noqa: PLC0415 - `contexts` reaches this module through its imports
 
     if told:
-        linkstates.wake_to_tell(told)
+        linkstates.wake_to_tell({(org, wg) for org, wg, _link in told}, [(wg, link) for _org, wg, link in told])
 
 
 def _patiently[T](pool: Any, work: Callable[[Connection], T], *, patient: bool) -> T:

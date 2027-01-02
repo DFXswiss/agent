@@ -93,7 +93,8 @@ registered is a fact of the task and stays (`409 id_conflict`); an unknown one i
 
 A device assigned to the workgroup reads one tag with `device_pr_link` (`GET /v1/device/pr-links/{wg}/{epoch}/{tag}`,
 `device:wg`; the CI controller's attribution of a pull request created on another device, spec 16 section 18.6); for
-any other workgroup the tag names nothing (`404 not_found`).
+any other workgroup the tag names nothing (`404 not_found`). Its row also carries `opened_as`, how the link's session
+came to the pull request (contracts/changes/PR-LINK-OPENED-AS.md).
 
 Members read (`wg:read`, checked by the route) one tag with `pr_link` and the links of a workgroup or of one of its
 tasks with `list_links`: newest first by `created_at`, then epoch and tag descending, pages of at most `LIST_MAX`
@@ -1039,10 +1040,28 @@ def tag_links(
 def device_pr_link(connection: Connection, view: DeviceView, wg_id: UUID, epoch: int, tag: str) -> dict[str, Any]:
     """`pr_link` for a device assigned to the workgroup (`device:wg`); a workgroup the device is not assigned to names
     nothing (`404 not_found`), so the answer never tells whether a tag exists there. The CI area of a runner reads it to
-    learn which task and session created a pull request on another device (spec 16 section 18.6)."""
+    learn which task and session created a pull request on another device (spec 16 section 18.6); `opened_as` says how
+    the link's session came to the pull request (`_OPENED_BY_LINK`; null without such a row and for a person's link)."""
     if not view.reads_wg(wg_id):
         raise HubError("not_found")
-    return pr_link(connection, wg_id, epoch, tag)
+    found = pr_link(connection, wg_id, epoch, tag)
+    row = None
+    if found["session_id"] is not None:
+        row = connection.execute(_OPENED_BY_LINK, {"wg": wg_id, "epoch": epoch, "tag": tag}).fetchone()
+    return {**found, "opened_as": None if row is None else row[0]}
+
+
+_OPENED_BY_LINK = (
+    "SELECT CASE i.role WHEN 'resolved_conflicts' THEN 'worked' ELSE i.role END"
+    f" FROM hub.pr_link l JOIN hub.pr_link m ON {same.members('m', 'l')}"
+    " JOIN hub.pr_involvement i ON i.wg_id = m.wg_id AND i.epoch = m.epoch AND i.tag = m.tag"
+    " WHERE l.wg_id = %(wg)s AND l.epoch = %(epoch)s AND l.tag = %(tag)s AND i.session_id = l.session_id"
+    " AND i.role IN ('created', 'adopted', 'resolved_conflicts')"
+    " ORDER BY i.role = 'created' DESC, i.role = 'adopted' DESC LIMIT 1"
+)
+"""How the session of a link came to its pull request, by its own rows of the roles that link a pull request
+(`involvement.LINKING`) under every link of it (`same.members`: a row keeps the tag of the key it was registered under):
+`created` where one says so, else `adopted`, else `worked`."""
 
 
 def _cursor(at: datetime, epoch: int, tag: str, sort: str = NEWEST, rank: int = 0, *, task: UUID | None = None) -> str:

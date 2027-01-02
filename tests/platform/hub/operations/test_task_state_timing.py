@@ -249,9 +249,9 @@ def _slowest(call: Callable[[], object]) -> float:
 FIRST_PAGE = {"after": None, "page": jobs.PAGE}
 
 
-def _page(connection: psycopg.Connection[Any], *, prepare: bool = False) -> list[UUID]:
-    """The first page of the tasks the comparison derives."""
-    return [row[0] for row in connection.execute(jobs.ACTIVE_SQL, FIRST_PAGE, prepare=prepare).fetchall()]
+def _page(connection: psycopg.Connection[Any]) -> list[UUID]:
+    """The first page of the tasks the comparison derives, read as the job reads it (without JIT compilation)."""
+    return jobs._active(connection, None)
 
 
 def _outdated(connection: psycopg.Connection[Any], page: list[UUID]) -> list[UUID]:
@@ -331,7 +331,8 @@ def test_the_statements_that_follow_a_device_and_a_batch_under_the_audit_lock_at
         of_device["a retired device"] = _slowest(partial(_device_tasks, connection, gone))
         connection.execute("SET plan_cache_mode = force_generic_plan")
         try:
-            lagging["a page, generic"] = _slowest(partial(_page, connection, prepare=True))
+            # the calls before prepared the statement, so the setting holds for it
+            lagging["a page, generic"] = _slowest(partial(_page, connection))
             lagging["the derivation of a page, generic"] = _slowest(partial(_outdated, connection, page))
             of_device["the device, generic"] = _slowest(partial(_device_tasks, connection, device, prepare=True))
         finally:

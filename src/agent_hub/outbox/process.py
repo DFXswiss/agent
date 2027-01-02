@@ -119,9 +119,9 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    those items took, before the scope heads. Settled per step they were most of the statements of a part, and the whole
    hub waits for that lock.
    **No state a transition brought is skipped** (`_settles_first`): before a transition that takes a session of such a
-   task to another state than the transitions that left it, before a step of an operation of such a task unless they
-   left it at work, and before an item whose handler may read the derived task, the tasks left so far are settled. So a
-   task whose turn ended is at rest, or waits, before its accepted operation puts it to work again; a turn that began
+   task to another state than the transitions that left it, before a step of an operation of such a task, and before an
+   item whose handler may read the derived task, the tasks left so far are settled. So a task whose turn ended, or whose
+   working session is held, is at rest or waits before its accepted operation puts it to work again; a turn that began
    and ended within one part still ends for the people who wait for it, and a task its agent reported done is booked
    before its next turn.
 3c. **Audit rows together.** In a part without savepoints that holds the audit lock, the rows of its `audit` items are
@@ -953,15 +953,13 @@ is derived from, so `_settles_first` asks for that one all the same."""
 
 def _settles_first(push: PushContext, item: RawItem) -> bool:
     """The tasks the transitions so far left are settled before this item (rule 3b): a transition to another state of a
-    session of one of them, a step of an operation of one of them whose session they did not leave `working` (that
-    session keeps the task at work whatever the step changes), or an item whose handler may read the derived task - of
-    the audit rows every one but a session's read of the platform."""
+    session of one of them, a step of an operation of one of them, or an item whose handler may read the derived task -
+    of the audit rows every one but a session's read of the platform. A session left `working` is no exception for the
+    step: one that is held, interrupted or without an access waits all the same (`agent_hub.sessions.work`)."""
     if not push.owed:
         return False
     if item.item_kind == "operation_transition":
-        task = push.step_tasks.get(str(item.body.get("operation_id")))
-        stepped = None if task is None else push.owed.get(task)
-        return stepped is not None and stepped.state != "working"
+        return push.step_tasks.get(str(item.body.get("operation_id"))) in push.owed
     if item.item_kind in READS_NO_TASK:
         return False
     if item.item_kind == "audit":
@@ -1296,16 +1294,16 @@ def _quiet(new: Sequence[Planned], *, spent: bool) -> bool:
 
 def _prepare(push: PushContext, new: Sequence[Planned], parsed: dict[int, object]) -> None:
     """Before an item takes the audit lock: the rooms of the session transitions (ADR-631 section 1), the tasks of the
-    operation steps behind one that may leave a task at rest (`_settles_first`), and what the first `audit` item of the
-    part reads for all of them (`agent_hub.outbox.handlers_audit`)."""
+    operation steps behind one (`_settles_first`), and what the first `audit` item of the part reads for all of them
+    (`agent_hub.outbox.handlers_audit`)."""
     handlers_session.prepare(push, [entry.item for entry in new])
     bodies = [parsed[entry.origin_seq] for entry in new]
-    rested = False
+    moved = False
     stepped: set[str] = set()
     for body in bodies:
         if isinstance(body, SessionTransitionBody):
-            rested = rested or body.state != "working"
-        elif rested and isinstance(body, OperationTransitionBody):
+            moved = True
+        elif moved and isinstance(body, OperationTransitionBody):
             stepped.add(body.operation_id)
     if stepped:
         push.step_tasks = handlers_operation.tasks_of(push.connection, stepped)
