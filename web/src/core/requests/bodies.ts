@@ -41,6 +41,9 @@ export const REQUEST_KINDS = [
   'github.person_act',
   // a person's agent operates a session's browser (ADR-5285)
   'browser.operate',
+  // the sign-in of a mailbox and of a Telegram account in phases through a device (ADR-4749 D15)
+  'mailbox.signin',
+  'telegram.signin',
 ] as const;
 export type RequestKind = (typeof REQUEST_KINDS)[number];
 
@@ -357,8 +360,10 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
     case 'process.profile':
     case 'terminal.attach':
     case 'browser.operate':
-      // the agent tool asks for a DFU restore (ADR-325), a profile (ADR-465), a terminal (ADR-544) and a conversation
-      // with a session's browser (ADR-5285); the web client sends none of them
+    case 'mailbox.signin':
+    case 'telegram.signin':
+      // the agent tool asks for a DFU restore (ADR-325), a profile (ADR-465), a terminal (ADR-544), a conversation
+      // with a session's browser (ADR-5285) and a sign-in in phases (ADR-4749 D15); the web client sends none of them
       return false;
   }
 }
@@ -526,8 +531,10 @@ export function checkResponseBody(kind: RequestKind, body: unknown): ResponseBod
       case 'process.profile':
       case 'terminal.attach':
       case 'browser.operate':
+      case 'mailbox.signin':
+      case 'telegram.signin':
         // only its failure is shown (the agent tool reads the rest; mac.restore: ADR-325 section 6b; terminal.attach:
-        // ADR-544; browser.operate: ADR-5285)
+        // ADR-544; browser.operate: ADR-5285; the sign-ins in phases: ADR-4749 D15)
         return false;
     }
   })();

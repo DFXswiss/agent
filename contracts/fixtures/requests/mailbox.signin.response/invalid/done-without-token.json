@@ -1,0 +1,13 @@
+{
+  "step": "done",
+  "client": {
+    "authorize_url": "https://login.example.org/oauth2/authorize",
+    "token_url": "https://login.example.org/oauth2/token",
+    "client_id": "example-client",
+    "scope": "imap offline_access",
+    "redirect_host": "127.0.0.1"
+  },
+  "mailbox": {
+    "id": "01890a5d-ac96-774b-bcce-b302099a8057"
+  }
+}

@@ -184,12 +184,22 @@ answer a request, while the request of `telegram.link` is also the validity of a
 deep link and through Telegram (whoever sends `/start <code>` first links an account, ADR-706 section 3). The runner
 keeps the same times (`agent_runner.requests.service.EXPIRY_BY_KIND`, compared by a test)."""
 FOLLOWS_POINTER = "/envelope/header/follows"
+MAILBOX_SIGNIN, TELEGRAM_SIGNIN = "mailbox.signin", "telegram.signin"
+PERSON_SIGNINS = frozenset({MAILBOX_SIGNIN, TELEGRAM_SIGNIN})
+"""The sign-ins of an account of the person's own at its provider, in phases (ADR-4749 section 4): a mailbox at its
+provider and the Telegram account of the vault. A root and every follow-up of such a kind is stored only for the
+person's own sign-in or the person's agent with active full access - `create_request` asks its `admit` inside the
+transaction, after the rows of the request are locked and before anything is stored
+(`agent_hub.agents.fullaccess.require_active_full`, ADR-4880 section 2), and refuses every caller without one
+(`403 forbidden`). No other path stores one."""
 REQUEST_KINDS = frozenset(
     {
         "github.connect",
         "claude.login",
         "credential.check",
         "mailbox.check",
+        MAILBOX_SIGNIN,
+        TELEGRAM_SIGNIN,
         "vnc.open",
         "browser.operate",
         "mac.restore",
@@ -823,6 +833,16 @@ def _require_device(
         raise HubError("peer_outdated", detail={"devices": [str(device_id)]})
 
 
+def _admit(connection: Connection, kind: str, admit: Callable[[Connection], None] | None) -> None:
+    """The decision on the caller of a sign-in of the person's own (`PERSON_SIGNINS`): `admit` raises for a caller that
+    may not; a caller that brought none is `403 forbidden`. Every other kind needs none."""
+    if kind not in PERSON_SIGNINS:
+        return
+    if admit is None:
+        raise HubError("forbidden")
+    admit(connection)
+
+
 def create_request(
     connection: Connection,
     user_id: UUID,
@@ -836,8 +856,14 @@ def create_request(
     kinds: frozenset[str] = REQUEST_KINDS,
     org_subscriptions: bool = False,
     org_program_subscriptions: bool = False,
+    admit: Callable[[Connection], None] | None = None,
 ) -> Created:
-    """Store a new request of the user (module docstring); an identical repeat is answered as `replayed`. `sender` is
+    """Store a new request of the user (module docstring); an identical repeat is answered as `replayed`. `admit`
+    decides on the caller of a kind of `PERSON_SIGNINS`, root or follow-up: it is called once the rows of the request
+    are locked and before anything is stored or audited, so a revocation of the caller's agent came first and refuses
+    the request, or waits until it is committed (ADR-4880 section 2: the act's rows, the audit lock, the agent's row);
+    an identical repeat asks it as well and then stores nothing; without `admit` such a kind is `403 forbidden`.
+    `sender` is
     the user's own-identity agent that signs the envelope (default: the user); `slot` the root's subject (only kept for
     a root; a `telegram.link` always takes the user); `root_key` the platform root key that judges the central
     certificates of a kind of `CENTRAL_ONLY`; `kinds` the kinds the hub takes now (`request_kinds`);
@@ -856,6 +882,7 @@ def create_request(
     existing = load(connection, request_id)
     if existing is not None:
         if existing.user_id == user_id and existing.envelope == text and request_org(connection, request_id) == org_id:
+            _admit(connection, str(header["kind"]), admit)  # no request row is locked after it
             unchanged()
             return Created(row=existing, replayed=True)
         raise HubError("id_conflict")
@@ -906,6 +933,7 @@ def create_request(
         ).fetchall():
             end_chain(connection, _row(record).id, FAILED, now=now, actor=Actor("user", user_id))
             replaced = True
+    _admit(connection, str(header["kind"]), admit)  # after every row of the request, before the row and its audit
     row = RequestRow(request_id, user_id, device_id, str(header["kind"]), PENDING, text, now, expires_at)
     try:
         with connection.transaction():

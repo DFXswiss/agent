@@ -1,0 +1,10 @@
+{
+  "callback": "http://127.0.0.1:51234/?code=example-code&state=example-state",
+  "client": {
+    "authorize_url": "https://login.example.org/oauth2/authorize",
+    "token_url": "https://login.example.org/oauth2/token",
+    "client_id": "example-client",
+    "scope": "imap offline_access",
+    "redirect_host": "127.0.0.1"
+  }
+}

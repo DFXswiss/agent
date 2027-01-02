@@ -16,9 +16,10 @@ Rule: [E-33](../KONZEPT.md#e-33).
 4. **The live picture of a check for humans travels as sealed responses of the login request** (not the frame route
    of ADR-085 §6): a login has no workgroup or session; 80 pictures at most keep a login below the hub's 100
    responses per request.
-5. **Only the user's own identity may click** (design review H2): an agent's click is ignored, so no model answers a
-   check for humans; `relay` is allowed for both.
-   The agent tool refuses `--click` locally (`human_only`).
+5. **Only the user's own identity may click** (design review H2): an agent's click is never carried out, so no
+   model answers a check for humans; `relay` is allowed for both.
+   The click is answered: the agent tool answers it at once (`not_done`, `provider_asks_human`), and the device answers
+   `needs_human` on the agent's own request (ADR-4749 D15 and section 6).
 6. **`extended: true`** opts a client into the new responses (design review H1): older web clients and agent tools
    parse closed lists and would drop a response with an unknown stage or field.
 7. **Consent is declared for the account holder** (design review H3): clients phrase each box as the holder's consent

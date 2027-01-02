@@ -1637,6 +1637,27 @@ agent-platform repo ignore remove --org <org_id> <owner/name>#<n>... # show them
 agent-platform repo ignore list --org <org_id>                       # your ignored pull requests with number and title
 ```
 
+The pages that show lists of the hub each have a command of their own (ADR-4749), so none of them needs the raw call.
+Each checks its options before anything is sent, and `--all` follows the hub's cursor for you: at most 50 pages, `pages` says how many were read, and a cursor that is left is still in the answer.
+An answer without its list is a failure, never an empty list, and a refusal of the hub is the failure of the command.
+
+```sh
+agent-platform orchestrator show                                     # your hosted orchestrator with the status the hub computes
+agent-platform task sessions --task <task_id> [--parent <session_id>] [--all]   # every session of a task, newest first, with the total
+agent-platform task ci-runs --task <task_id> [--sort oldest] [--all] # the runs of the platform's own checks and the checks that wait
+agent-platform pulls counts --org <org_id> [--person <user_id>] [--age 3d]      # open pull requests per repository of the overview
+agent-platform pulls list --org <org_id> --repo <owner/name> [--all] # the open pull requests of one repository of the overview
+agent-platform pulls history --org <org_id> [--days 7]               # the points of the chart of the open pull requests over time
+agent-platform pulls all --org <org_id> [--kind feature] [--state red] [--sort oldest] [--all]   # every open pull request in one list
+agent-platform pulls states --org <org_id> [--all]                   # the stored states outside the core repositories
+agent-platform pulls overview show --org <org_id>                    # the repositories of the overview and when the list was set
+agent-platform pulls overview set --org <org_id> <owner/name>...     # org admins: the whole list at once; --clear stores the empty one
+agent-platform github owner show --org <org_id> --owner <owner>      # the overview page of a GitHub owner
+agent-platform github owner entries --org <org_id> --owner <owner> [--list test-results] [--state red] [--all]   # its lists of test runs and response times
+agent-platform pr records <owner>/<name>#<n> --org <org_id>          # the platform's records of one pull request: decision, blockers, reviews
+agent-platform pr findings --org <org_id> --record <record_id> [--order class] [--all]   # one record with its findings
+```
+
 **When the hub merges** (ADR-1153, amendment of 2026-12-26) is a setting of the organization per repository and target branch, never a constant of the code.
 What `review1`, `both`, no rule and `--pulls` mean for the reviews of a pull request is in `docs/a38.md` of DFXswiss/agent, "Which reviews Ready and a merge need", alone.
 A change counts with the hub's next decision; a merge blocker recorded at the head, conflicts, checks, protected paths, `staging` and `main` keep their conditions.
@@ -2243,6 +2264,10 @@ agent-platform github status
 agent-platform github connect --from-gh    # the GitHub CLI login of this computer: no browser, every repository
 agent-platform github connect              # opens GitHub's device page for your user; returns request_id, user_code
 agent-platform github connect --request <request_id> --wait 120  # until done
+agent-platform github connect --show-page  # an agent: `address` and `code` of the device page as fields (`secret_fields`), no browser
+agent-platform github connect --out page.json   # or in a file only you read (JSON, mode 0600); the answer names the file alone
+agent-platform claude login --email me@example.com --show-page   # the same for the page of a login: also `program login`,
+agent-platform subscriptions login --id <subscription_id> --out page.json   # `subscriptions add` and `subscriptions login`
 printf '%s' "$GITHUB_TOKEN" | agent-platform github connect --token -  # an existing token instead (see below)
 agent-platform github disconnect
 agent-platform credentials release-github --wg <wg_id>   # the agents of your tasks there act with your own account
@@ -2264,6 +2289,21 @@ agent-platform github capacity --hours 24                 # GitHub use per crede
 agent-platform github capacity --identity installation:31 # one credential by endpoint, caller, task and cache savings per hour (admins)
 agent-platform github quota --range 24h                  # the share of the hourly GitHub quota left over time, per App and account (admins)
 ```
+
+**The page of a sign-in, for an agent.**
+Where a provider signs an account in on a page (`github connect`, `claude login`, `program login`, `subscriptions add`
+and `subscriptions login`), the device answers the page's address and, where there is one, a code to enter there.
+On your user's computer the tool opens that page in the browser.
+An agent asks for the page instead: `--show-page` answers `address` and `code` as fields named in `secret_fields`,
+`--out FILE` writes them to a file only you read and names only the file.
+In both forms the tool starts no browser and writes nothing to standard error, and no text of the answer carries the
+address or the code.
+In a session the answer carries neither unless you ask, and `next` names the command that answers them.
+`waiting_for` says what a step that has not ended waits for; a sign-in that ended is `done` or fails with the device's
+code (`device_request_failed`).
+Finish the page with a login released to you, then follow the request with the command `next` names.
+What the provider's page asks of the account's owner (a signed-in session there, a second factor, a check for humans)
+is the provider's: the platform answers no check for humans, also not with an agent's click.
 
 **GitHub with an existing token.**
 Instead of the device page, `github connect --from-gh` stores the GitHub CLI login
@@ -2410,6 +2450,9 @@ agent-platform mailbox delete --id <mailbox_id>
 # a mailbox that allows only the provider's own sign-in: sign in once in your browser with your own client
 printf '%s' "$CLIENT_SECRET" | agent-platform mailbox signin --provider microsoft --client-id <your client id> --client-secret-stdin --name work --email you@example.com --wg <wg_id>
 agent-platform mailbox signin --id <mailbox_id>                  # sign in again (also: replace a password by the provider's sign-in)
+# the same in two phases through a device (an agent with full access, also in a session)
+printf '%s' "$CLIENT_SECRET" | agent-platform mailbox signin --provider microsoft --client-id <your client id> --client-secret-stdin --name work --email you@example.com --wg <wg_id> --out page.txt
+agent-platform mailbox signin --request <request_id> --callback-stdin < callback.txt   # the address the provider redirected to
 ```
 
 `mailbox signin` (ADR-904 stage S2c) is for a mailbox whose provider allows only its own sign-in (no IMAP password).
@@ -2439,6 +2482,14 @@ secret; `mailbox check` is for password mailboxes (`invalid_argument` `provider_
 mailbox, releases and deletes it, but has no sign-in form.
 Such a mailbox serves `mail.find`, not the automatic login of a
 subscription.
+In two phases (ADR-4749, device request `mailbox.signin`) a device of yours holds the state and the PKCE verifier instead of a listener.
+The form is taken in a session, or with `--show-page`, `--out FILE`, `--device`, `--request` or `--callback-stdin`; without them the command stays the one process above.
+Phase one answers `request_id`, `step: "authorize"`, `waiting_for` and `next`; the provider's page address is given out only with `--show-page` (in `secret_fields` of the answer) or `--out FILE` (mode `0600`), never in a text, on stderr or to a browser the tool starts.
+Whoever signs in at the provider's page ends on a loopback address that loads nothing: that whole address, one line on stdin, is phase two (`--request <request_id> --callback-stdin`).
+The device compares the state, exchanges the code and answers the refresh token sealed; the tool seals it into the mailbox and prints no token.
+Only you or your own agent with active full access may start or continue such a sign-in (`forbidden` otherwise); each start is in the audit with agent and person, and you get a notice.
+What the provider's page demands of a human (a check for humans, a second factor, a passkey) is the provider's condition, not a refusal of the platform.
+A sign-in not finished within the device's time ends with `sign_in_failed`; start phase one again.
 
 Mailboxes (ADR-099, rule E-31): your user keeps any number of mailboxes, each sealed under your user's credential key;
 the hub never sees host, user, password, address, name or purpose.
@@ -2739,7 +2790,18 @@ agent-platform vault send --id <item_id> --confirm               # optional: con
 agent-platform vault held                                        # messages that wait, with chat and text
 agent-platform vault decide --operation <operation_id>           # send it (or --deny)
 agent-platform vault telegram --id <item_id>                     # sign in again (signed out, new phone)
+# the same in phases through a device (an agent with full access, also in a session); every value comes from stdin
+agent-platform vault telegram --name telegram --device <device_id> < account.txt   # api_id, api_hash, phone: one per line
+agent-platform vault telegram --request <request_id> --code-stdin < code.txt
+agent-platform vault telegram --request <request_id> --password-stdin < password.txt   # only when the answer asks for it
 ```
+
+In phases (ADR-4749, device request `telegram.signin`) the runner of a device asks Telegram for the code and keeps the connection until the sign-in ends.
+Phase one answers `request_id`, `step: "code"`, `waiting_for` and `next`; the code Telegram sends to the account's other devices is Telegram's condition, not a refusal of the platform.
+Phase two answers the item's ID with the session sealed into the vault, or `step: "password"` when the account has a two-step password.
+A wrong code or password ends the sign-in (`telegram_refused` with the reason); start again with phase one.
+Only you or your own agent with active full access may start or continue it; a device without the Telegram client library answers `device_request_failed` with the reason `library_missing`.
+No value of the sign-in is in an answer text, on stderr, in a log or in a command-line argument.
 
 **Read a mailbox** (sessions and agents): the operation `mail.find` (`request_operation {type: "mail.find", params:
 {mailbox, from, subject, since, wait_seconds, body}}`), never a work VM; the password never appears in a session.
@@ -2957,7 +3019,7 @@ printf '%s' "$PASSWORD" | agent-platform subscriptions add --name "Ada" --mailbo
 agent-platform subscriptions add --name "Ben" --automatic --email ben@example.com --register-name "Ben Example" --birth-date 1990-04-01 --consent terms --consent age   # a new account; only consents the account holder gave
 agent-platform subscriptions add-many --file subscriptions.json --wait 120   # several at once, each in its own sandbox; one result each
 agent-platform subscriptions check --request <request_id> --out frame.jpg   # a check for humans: the picture for a person
-agent-platform subscriptions check --request <request_id> --click 0.31,0.52   # the person's click (signed as the user; never a model)
+agent-platform subscriptions check --request <request_id> --click 0.31,0.52   # the person's click (signed as the user); an agent's is never carried out: the answer is at once `not_done` with `provider_asks_human`, the state of the login and the closest ways, and the hub tells the person
 agent-platform subscriptions check --request <request_id> --relay   # give the automation up: link and code instead
 agent-platform subscriptions add --name "Ada" --automatic --vnc   # a check for humans opens its screen in your user's VNC viewer by itself
 agent-platform vnc --task <task_id>   # your user is needed: opens the open platform browser in the native viewer on this computer, connected (Screen Sharing on macOS, else vncviewer); or --login <request_id>, --mac <session_id>

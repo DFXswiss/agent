@@ -11,8 +11,9 @@ account has one. This module does that sign-in on the owner's computer, never in
 It is a program of its own, `python -m agent_platform.telegramlogin` (`main`), which `vault telegram` starts on the
 owner's computer with its standard input and error (`vault.telegram_sign_in`); no entry point of the agent tool imports
 it. So neither this module nor the client library is in the import closure of the tool, and the tool in a VM image
-(key-model.md KM-37: its wheels are `cryptography`, `httpx` and their dependencies) neither has nor needs them - a
-session refuses `vault telegram` anyway (`relay.refused_in_session`). `main` writes one JSON line to standard output:
+(key-model.md KM-37: its wheels are `cryptography`, `httpx` and their dependencies) neither has nor needs them - in a
+session `vault telegram` asks a device for the sign-in in phases and never starts this program
+(`vault.telegram_in_phases`, ADR-4749 section 4). `main` writes one JSON line to standard output:
 `{"fields": {...}}` after a sign-in, `{"error": <code>, "reason": <reason>}` after a failure below (exit code 1).
 
 `sign_in(stream, environ)` reads, one per line from stdin, the `api_id`, the `api_hash` and the phone number; it asks
@@ -52,14 +53,14 @@ from telethon.client.telegrambaseclient import DEFAULT_DC_ID, DEFAULT_IPV4_IP, D
 from telethon.sessions import StringSession
 
 from agent_platform.errors import PlatformError
-from agent_runner.vaultuse import telegram, telegramform
+from agent_runner.vaultuse import telegram, telegramform, telegramsignin
 
 DC_ENV = "AGENT_PLATFORM_TELEGRAM_DC"
-PHONE_RE = re.compile(r"\+[1-9][0-9]{6,15}")
-CODE_RE = re.compile(r"[0-9]{4,8}")
+PHONE_RE = telegramform.PHONE_RE
+CODE_RE = telegramform.CODE_RE
 DC_RE = re.compile(r"([1-9][0-9]{0,2}):([0-9.]{7,15}):([1-9][0-9]{0,4})")
 MAX_LINE = 1024
-MAX_PASSWORD = 256
+MAX_PASSWORD = telegramform.MAX_PASSWORD
 PROMPTS = {
     "api_id": "api_id (my.telegram.org): ",
     "api_hash": "api_hash: ",
@@ -67,19 +68,9 @@ PROMPTS = {
     "code": "the code Telegram sent: ",
     "password": "the two-step password: ",
 }
-REFUSALS: tuple[tuple[type[Exception], str], ...] = (
-    (errors.PhoneCodeInvalidError, "code"),
-    (errors.PhoneCodeExpiredError, "code"),
-    (errors.PhoneCodeEmptyError, "code"),
-    (errors.PasswordHashInvalidError, "password"),
-    (errors.PhoneNumberInvalidError, "phone"),
-    (errors.PhoneNumberBannedError, "phone"),
-    (errors.PhoneNumberUnoccupiedError, "phone"),
-    (errors.ApiIdInvalidError, "app"),
-    (errors.ApiIdPublishedFloodError, "app"),
-    (errors.FloodWaitError, "flood"),
-)
-"""Telegram's refusals of a sign-in and the `reason` of `telegram_refused` each gets (the rest: `refused`)."""
+REFUSALS = telegramsignin.REFUSALS
+"""Telegram's refusals of a sign-in and the `reason` of `telegram_refused` each gets (the rest: `refused`): the shared
+mapping (`agent_runner.vaultuse.telegramsignin`), which the device request `telegram.signin` answers with as well."""
 
 
 def _line(stream: TextIO, name: str, pattern: re.Pattern[str] | None, *, limit: int = MAX_LINE) -> str:
@@ -109,20 +100,13 @@ def data_centre(environ: Any) -> tuple[int, str, int]:
     return int(found.group(1)), address, int(found.group(3))
 
 
-def _refused(error: Exception) -> PlatformError:
-    reason = next((name for kind, name in REFUSALS if isinstance(error, kind)), "refused")
-    return PlatformError("telegram_refused", reason=reason)
-
-
-def _transport(error: Exception) -> PlatformError:
-    """A transport error code or protocol failure of the client (`telegram.PROTOCOL_ERRORS`): -429 is Telegram asking
-    to wait (`telegram_refused` `flood`), -404 an auth key Telegram does not know (`telegram_refused` `refused`: sign in
-    again), anything else the connection that failed (`telegram_unreachable`)."""
-    failed = telegram.protocol(error)
-    if failed.code == "limit_exceeded":
-        return PlatformError("telegram_refused", reason="flood")
-    if failed.code == "rights_denied":
-        return PlatformError("telegram_refused", reason="refused")
+def _failed(error: Exception) -> PlatformError:
+    """The failure of an exception of the sign-in client (`telegramsignin.outcome`): Telegram's refusal is
+    `telegram_refused` with its reason - also the transport error codes -429 (`flood`) and -404 (`refused`: sign in
+    again) -, the connection that failed `telegram_unreachable`."""
+    found = telegramsignin.outcome(error)
+    if found is not None and found[0] == telegramsignin.REFUSED:
+        return PlatformError("telegram_refused", reason=found[1])
     return PlatformError("telegram_unreachable")
 
 
@@ -164,12 +148,9 @@ def sign_in(stream: TextIO, environ: Mapping[str, str]) -> dict[str, str]:
 
     try:
         session = asyncio.run(_signed_in(int(api_id), api_hash, phone, dc=dc, ask=ask))
-    except errors.RPCError as refused:
-        raise _refused(refused) from None
-    except telegram.TRANSPORT_ERRORS:  # a reset, a clean close (`EOFError`) or a time that ran out
-        raise PlatformError("telegram_unreachable") from None
-    except telegram.PROTOCOL_ERRORS as broken:
-        raise _transport(broken) from None
+    except (errors.RPCError, *telegram.TRANSPORT_ERRORS, *telegram.PROTOCOL_ERRORS) as broken:
+        # Telegram's refusal; a reset, a clean close (`EOFError`) or a time that ran out; a transport error code
+        raise _failed(broken) from None
     return {"api_id": api_id, "api_hash": api_hash, "session": session}  # the item's form check follows (`vault`)
 
 

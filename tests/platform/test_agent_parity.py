@@ -266,6 +266,17 @@ def test_done_rows_name_existing_commands(row: dict[str, str]) -> None:
         assert command_exists(command), command
 
 
+def test_no_done_row_has_the_generic_call_as_its_only_command() -> None:
+    """The generic signed call is the only way for no action (the intro of the matrix, ADR-4749 section 4): it has
+    none of the checks, names and paging of the page, so a row that names nothing else has no command of its own."""
+    generic = [
+        row["action"]
+        for row in rows()
+        if row["state"] == "done" and all(command.split()[0] == "api" for command in commands(row["command"]))
+    ]
+    assert generic == []
+
+
 def test_pending_rows_name_a_package_and_na_rows_a_reason() -> None:
     for row in rows():
         if row["state"] == "pending":

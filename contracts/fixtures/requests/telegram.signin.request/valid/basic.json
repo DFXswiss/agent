@@ -1,0 +1,16 @@
+{
+  "api_id": "12345",
+  "api_hash": "0123456789abcdef0123456789abcdef",
+  "phone": "+41790000000",
+  "item": {
+    "new": {
+      "name": "telegram",
+      "purpose": "the owner's account",
+      "tags": [
+        "telegram"
+      ],
+      "scope": "cred",
+      "scope_id": "01890a5d-ac96-774b-bcce-b302099a8057"
+    }
+  }
+}

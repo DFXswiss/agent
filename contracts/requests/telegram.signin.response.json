@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/requests/telegram.signin.response.json",
+  "title": "device response body telegram.signin",
+  "description": "Plaintext body of a device response to telegram.signin (ADR-4749 section 4). code: Telegram was asked for the code and the device waits for it; password (to the follow-up with the code): the account has a two-step password and the device waits for it; both are Telegram's conditions of the sign-in. done (final, to the follow-up that finished it): the fields of the signed-in account with the tool's note of the item as the root carried it, so the tool seals the item in another call than the one that started the sign-in. failed (final): code with a fixed reason of the device - request (a body out of form or out of turn), library_missing (this device has no Telegram client library), code, password, phone, app, flood, refused (Telegram's refusals), unreachable, timeout. Sealed to the requester like every response; the hub never reads it.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "enum": [
+            "code",
+            "password"
+          ]
+        }
+      },
+      "required": [
+        "step"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "done"
+        },
+        "fields": {
+          "type": "object",
+          "properties": {
+            "api_id": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,9}$"
+            },
+            "api_hash": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "session": {
+              "type": "string",
+              "pattern": "^1[A-Za-z0-9_-]{340,380}={0,2}$"
+            }
+          },
+          "required": [
+            "api_id",
+            "api_hash",
+            "session"
+          ],
+          "additionalProperties": false
+        },
+        "item": {
+          "$ref": "telegram.signin.request.json#/$defs/note"
+        }
+      },
+      "required": [
+        "step",
+        "fields",
+        "item"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "failed"
+        },
+        "code": {
+          "$ref": "objects.json#/$defs/failure_code"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "request",
+            "library_missing",
+            "code",
+            "password",
+            "phone",
+            "app",
+            "flood",
+            "refused",
+            "unreachable",
+            "timeout"
+          ]
+        }
+      },
+      "required": [
+        "step",
+        "code"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

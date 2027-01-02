@@ -389,6 +389,8 @@ def test_pair_session_options_and_session_mode(orch: Tool, hub: HubFake, tool: T
         ["claude", "sync"],
         ["claude", "service", "install"],
         ["claude", "connect"],
+        ["claude", "watch"],
+        ["claude", "setup-token", "--email", "me@example.com"],
         ["device", "add", "--this-computer"],
         ["device", "remove", "--this-computer"],
         # review KOR-57 b no. 4: no option that writes a path of the tool's account
@@ -400,8 +402,6 @@ def test_pair_session_options_and_session_mode(orch: Tool, hub: HubFake, tool: T
         # (`test_step_confirmation.py` of the tool)
         ["recovery", "new"],
         ["passkey", "add"],
-        ["vault", "telegram"],
-        ["mailbox", "signin", "--id", "x"],
         ["rules", "sync"],
         ["device", "profile", "--device", "d"],
         # options of one command that act on this computer, also abbreviated
@@ -410,19 +410,16 @@ def test_pair_session_options_and_session_mode(orch: Tool, hub: HubFake, tool: T
         ["github", "connect", "--private-key", "/var/lib/agent-orch/key.pem"],
         ["github", "connect", "--private-key=/x"],
         ["github", "connect", "--priv", "/x"],
-        # the person's steps of a subscription login (screen, click, provider passwords), also abbreviated
+        # the person's steps of a subscription login (screen, provider passwords), also abbreviated
         ["subscriptions", "add", "--vnc"],
         ["subscriptions", "add", "--vn"],
         ["subscriptions", "login", "--vnc"],
-        ["subscriptions", "check", "--click", "10,20"],
-        ["subscriptions", "check", "--cli=10,20"],
         ["subscriptions", "mailbox", "--from-kas"],
         ["subscriptions", "mailbox", "--from-k"],
         ["host", "on"],
         ["host", "release", "--wg", "w"],
         ["vnc"],
         ["window", "new"],
-        ["program", "login"],
         ["community", "serve"],
         ["telegram-prompt"],
         # an option before the command is refused: the top level takes none with a value (fail closed)
@@ -487,6 +484,22 @@ PARITY = [
     ["telegram", "connect"],
     ["telegram", "unlink", "1"],
     ["milestone", "list", "--org", "o"],
+    # ADR-4749 D15: the sign-ins a device carries out, with their page answered to the agent, and the agent's click
+    # into a check for humans, which the command answers itself
+    ["claude", "login", "--email", "me@example.com", "--show-page"],
+    ["claude", "login", "--request", "r", "--code"],
+    ["program", "login", "--show-page"],
+    ["github", "connect", "--show-page"],
+    ["subscriptions", "login", "--id", "s", "--show-page"],
+    ["subscriptions", "check", "--request", "r", "--click", "0.1,0.2"],
+    # ADR-4749 section 4: the sign-ins of the person's own account in phases through a device, each value on stdin;
+    # the hub decides who may send them (`agent_hub.requests.store.PERSON_SIGNINS`)
+    ["mailbox", "signin", "--id", "x", "--show-page"],
+    ["mailbox", "signin", "--provider", "google", "--client-id", "c", "--client-secret-stdin", "--name", "n"],
+    ["mailbox", "signin", "--request", "r", "--callback-stdin"],
+    ["vault", "telegram", "--name", "telegram"],
+    ["vault", "telegram", "--request", "r", "--code-stdin"],
+    ["vault", "telegram", "--request", "r", "--password-stdin"],
     ["--help"],
     ["--version"],
     ["task", "--help"],

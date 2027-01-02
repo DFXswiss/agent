@@ -28,7 +28,13 @@ workgroup with the operation `mail.find`.
 - `mailbox signin` (ADR-904 stage S2c): the owner signs in at the provider in the browser with the owner's own client
   (`mailsignin.authorize`); the refresh token, the client ID (and secret, from stdin) and the provider's addresses are
   sealed as `oauth` into a new mailbox, or into the mailbox `--id` in place of its password. `mailbox list` names the
-  sign-in (`sign_in`: `password` or `provider`), never a token or secret.
+  sign-in (`sign_in`: `password` or `provider`), never a token or secret. In phases through a device (`in_phases`:
+  always in a session, else with `--request`, `--callback-stdin`, `--show-page`, `--out` or `--device`; ADR-4749
+  section 4) it is the device request `mailbox.signin`: the first call sends the client and answers the provider's page
+  as every sign-in does (`agent_platform.signinpage`), and `--request <id> --callback-stdin` reads the address the
+  provider sent the browser to from stdin, sends it as a follow-up and seals the refresh token the device answers
+  (`_signed_in`). The hub stores such a request only for the person's own sign-in or the person's agent with active
+  full access; what the provider's page asks of the account's owner stays the provider's condition.
 - `mailbox delete`: `DELETE /v1/mailboxes/{id}` (`404` counts as done).
 
 Writing to a mailbox (ADR-904 stage S2a; sessions use `mail.draft`, `mail.send` and `mail.label`):
@@ -49,11 +55,20 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from agent_platform import mailsignin, refusals, resign
+from agent_platform import mailsignin, refusals, relay, resign, signinpage
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import MAILBOX_NAME_RE, MAX_PURPOSE, MAX_RELEASES, valid_mailbox, valid_oauth
-from agent_platform.devicereq import choose_device, device_keys, finish, submit, wait
+from agent_platform.devicereq import (
+    MAILBOX_SIGNIN,
+    check_wait,
+    choose_device,
+    device_keys,
+    finish,
+    resume,
+    submit,
+    wait,
+)
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
@@ -473,10 +488,195 @@ def _oauth(client: mailsignin.Client, refresh_token: str, provider: str | None) 
     return oauth
 
 
+SIGN_IN_REASONS = frozenset({"callback", "denied", "state", "token_refused", "no_refresh_token", "unreachable"})
+"""The device's reasons of a `mailbox.signin` that did not finish at the provider: `sign_in_failed` with the reason, as
+the sign-in in one process names them. Every other failure of the request is `device_request_failed`."""
+MAX_CALLBACK = 8192
+
+
+def in_phases(args: Any) -> bool:
+    """Whether `mailbox signin` runs through a device in two calls (module docstring): in a session always - there is
+    no listener and no browser of the caller's there -, else when an option of that form is given."""
+    if relay.relay_path() is not None or args.callback_stdin or args.show_page:
+        return True
+    return any(value is not None for value in (args.request, args.out, args.device))
+
+
+def _client_body(client: mailsignin.Client, provider: str | None) -> dict[str, Any]:
+    """The owner's client as the root of `mailbox.signin` carries it (`mailbox.signin.request.json`)."""
+    body: dict[str, Any] = {
+        "authorize_url": client.authorize_url,
+        "token_url": client.token_url,
+        "client_id": client.client_id,
+        "scope": client.scope,
+        "redirect_host": client.redirect_host,
+    }
+    if client.client_secret is not None:
+        body["client_secret"] = client.client_secret
+    if client.extra:
+        body["extra"] = dict(client.extra)
+    if provider is not None:
+        body["provider"] = provider
+    return body
+
+
+def _new_body(account: Account, args: Any) -> tuple[dict[str, Any], list[str]]:
+    """The body of a new mailbox of `mailbox signin` without its sign-in, and its release (`invalid_argument` for
+    options that do not make one)."""
+    if args.name is None or args.email is None:
+        raise PlatformError("invalid_argument", reason="sign_in_options")
+    wgs = _release(args.wg)
+    _valid_name(args.name)
+    _purpose(args.purpose)
+    provider = mailsignin.PROVIDERS.get(args.provider) if args.provider else None
+    host = args.imap_host or (provider.imap_host if provider is not None else None)
+    if host is None:
+        raise PlatformError("invalid_argument", reason="sign_in_options")
+    _unique(account, args.name, "")
+    body: dict[str, Any] = {
+        "imap_host": host.strip(),
+        "imap_port": args.imap_port,
+        "imap_user": (args.imap_user or args.email).strip(),
+        "email": args.email.strip(),
+        "name": args.name,
+    }
+    if args.purpose is not None:
+        body["purpose"] = args.purpose
+    if wgs:
+        body["use"] = {"wgs": wgs}
+    if not valid_mailbox({**body, "imap_password": "-"}):
+        raise PlatformError("invalid_argument", reason="mailbox")
+    return body, wgs
+
+
+def _signin_page(
+    asked: signinpage.Ask, context: Context, request_id: str, result: dict[str, Any], *, opens: bool
+) -> dict[str, Any]:
+    """The answer of a step of the sign-in in phases that has not ended, in the caller's form
+    (`agent_platform.signinpage`)."""
+    command = f"agent-platform mailbox signin --request {request_id}"
+    return signinpage.shown(
+        asked,
+        context.environ,
+        result,
+        what=lambda _code: "sign in to the mailbox at",
+        then=(
+            "the provider then sends the browser to a loopback address that loads nothing, which is the provider's "
+            f"redirect and expected: hand that whole address in on stdin with `{command} --callback-stdin`"
+        ),
+        again=f"{command} --wait 0",
+        opens=opens,
+    )
+
+
+def _signin_failed(prepared: dict[str, Any], found: dict[str, Any]) -> PlatformError:
+    """The failure of a `mailbox.signin` the device ended (`SIGN_IN_REASONS`, else `device_request_failed`)."""
+    reason = found.get("reason")
+    if reason in SIGN_IN_REASONS:
+        return PlatformError("sign_in_failed", reason=reason, request_id=prepared["id"])
+    why = {} if reason is None else {"reason": reason}
+    return PlatformError("device_request_failed", failure=found["code"], request_id=prepared["id"], **why)
+
+
+def _signed_in(account: Account, found: dict[str, Any]) -> dict[str, Any]:
+    """Seal the refresh token of a finished `mailbox.signin` into its mailbox, as the sign-in in one process does: into
+    the mailbox the tool's note names, or as the new mailbox it describes. A note or client out of form is an
+    answer that does not verify (`response_invalid`): nothing is stored."""
+    client, note, refresh = found["client"], found["mailbox"], found["refresh_token"]
+    names = ("token_url", "authorize_url", "client_id", "scope", "client_secret", "provider")
+    oauth = {name: client[name] for name in names if name in client}
+    oauth["refresh_token"] = refresh
+    if not valid_oauth({name: value for name, value in oauth.items() if name != "provider"}):
+        raise unverified("response_invalid")
+    if set(note) == {"id"} and isinstance(note["id"], str):
+        record_id = uuid_argument(note["id"])
+
+        def edit(body: dict[str, Any]) -> None:
+            body.pop("imap_password", None)
+            body["oauth"] = oauth
+
+        return {**change(account, record_id, edit), "sign_in": "provider"}
+    new = note.get("new") if set(note) == {"new"} else None
+    if not isinstance(new, dict) or not valid_mailbox({**new, "imap_password": "-"}):
+        raise unverified("response_invalid")
+    _unique(account, str(new["name"]), "")
+    body = {**new, "oauth": oauth}
+    result = create(account, body)
+    body.clear()
+    return {**result, "name": new["name"], "wgs": _wgs(new), "sign_in": "provider"}
+
+
+def _signin_start(account: Account, args: Any, context: Context, asked: signinpage.Ask) -> dict[str, Any]:
+    """Phase one of `mailbox signin` through a device: the root of `mailbox.signin` with the owner's client, answered
+    with the provider's page (`_signin_page`)."""
+    check_wait(args.wait)
+    note: dict[str, Any]
+    if args.id is not None:
+        record_id = uuid_argument(args.id)
+        stored = _own_body(account, record_id)
+        if stored.pop("primary", False):
+            stored.clear()
+            raise PlatformError("invalid_argument", reason="primary_mailbox")
+        kept = dict(stored.get("oauth", {}))
+        stored.clear()
+        client = _client(args, context, kept)
+        provider, note = args.provider or kept.get("provider"), {"id": record_id}
+    else:
+        new, _wgs_given = _new_body(account, args)
+        client = _client(args, context, {})
+        provider, note = args.provider, {"new": new}
+    body = {"client": _client_body(client, provider), "mailbox": note}
+    prepared = submit(account, choose_device(account, args.device), MAILBOX_SIGNIN, body)
+    body["client"].clear()
+    found = wait(account, prepared, args.wait, frozenset({"authorize", "failed"}))
+    if found["step"] == "failed":
+        raise _signin_failed(prepared, found)
+    result = {"request_id": prepared["id"], "device_id": prepared["device"], **found}
+    return _signin_page(asked, context, prepared["id"], result, opens=True)
+
+
+def _signin_resume(account: Account, args: Any, context: Context, asked: signinpage.Ask) -> dict[str, Any]:
+    """Phase two of `mailbox signin` through a device: the redirected address from stdin goes to the device as a
+    follow-up of the request, and the refresh token it answers is sealed (`_signed_in`). Without `--callback-stdin`
+    the request is only read again: the root answers its page once more, a follow-up how it ended."""
+    check_wait(args.wait)
+    prepared = resume(account, args.request, (MAILBOX_SIGNIN,))
+    root = prepared["id"]
+    if args.callback_stdin:
+        callback = context.read_stdin().strip()
+        plain = callback.isascii() and callback.isprintable() and " " not in callback
+        if not plain or not callback.startswith("http://") or len(callback) > MAX_CALLBACK:
+            raise PlatformError("invalid_argument", reason="callback")
+        target = (prepared["device"], prepared["keys"])
+        prepared = submit(account, target, MAILBOX_SIGNIN, {"callback": callback}, root)
+    found = wait(account, prepared, args.wait, frozenset({"authorize", "done", "failed"}))
+    if found["step"] == "failed":
+        raise _signin_failed(prepared, found)
+    if found["step"] == "done":
+        stored = _signed_in(account, found)
+        found.clear()
+        return {"request_id": root, **stored}
+    result = {"request_id": root, "device_id": prepared["device"], **found}
+    if prepared["id"] != root:  # the address is with the device: the follow-up answers how the sign-in ended
+        result["follow_up_id"] = prepared["id"]
+        result["waiting_for"] = "the device, which exchanges the sign-in at the provider"
+        result["next"] = f"agent-platform mailbox signin --request {prepared['id']} --wait 60"
+        return result
+    return _signin_page(asked, context, root, result, opens=False)
+
+
 def signin(account: Account, args: Any, context: Context) -> dict[str, Any]:
     """`mailbox signin` (ADR-904 stage S2c): the owner signs in at the provider in the browser (`mailsignin`), and the
     refresh token is sealed into a new mailbox, or into the mailbox `--id` (which then signs in this way only: its
-    password is removed)."""
+    password is removed). In phases through a device (`in_phases`; ADR-4749 section 4) the tool holds no listener and
+    starts no browser of its own: one call answers the provider's page, a later one hands the redirected address in."""
+    asked = signinpage.ask(args)
+    if args.request is not None:
+        return _signin_resume(account, args, context, asked)
+    if in_phases(args):
+        if args.callback_stdin:
+            raise PlatformError("invalid_argument", reason="callback")  # the address belongs to a request
+        return _signin_start(account, args, context, asked)
     if args.id is not None:
         record_id = uuid_argument(args.id)
         stored = _own_body(account, record_id)
@@ -650,6 +850,22 @@ def register(tree: Tree) -> None:
     sub.add_argument("--id", required=True)
     sub.add_argument("--device", help="the execution device (default: an online one of the user)")
     sub.add_argument("--wait", type=int, default=DEFAULT_WAIT_S, help="seconds to wait for the device (0-600)")
+    _register_signin(tree, group)
+    sub = tree.command(
+        group,
+        "delete",
+        delete,
+        "delete a mailbox (sessions can no longer read it)",
+        writes=True,
+        example="agent-platform mailbox delete --id <mailbox_id>",
+        words="postfach löschen entfernen delete remove mailbox",
+    )
+    sub.add_argument("--id", required=True)
+    _register_writing(tree, group)
+
+
+def _register_signin(tree: Tree, group: Any) -> None:
+    """`mailbox signin`: in one process on the owner's computer, or in two phases through a device (ADR-4749)."""
     sub = tree.command(
         group,
         "signin",
@@ -674,17 +890,15 @@ def register(tree: Tree) -> None:
     sub.add_argument("--imap-user", help="a new mailbox: the IMAP user (default: the address)")
     sub.add_argument("--purpose", help="a new mailbox: what it is for (up to 500 characters)")
     sub.add_argument("--wg", action="append", help="a new mailbox: release it to this workgroup ID (repeatable)")
-    sub = tree.command(
-        group,
-        "delete",
-        delete,
-        "delete a mailbox (sessions can no longer read it)",
-        writes=True,
-        example="agent-platform mailbox delete --id <mailbox_id>",
-        words="postfach löschen entfernen delete remove mailbox",
+    sub.add_argument("--request", help="continue the sign-in of this request (the ID an earlier call answered)")
+    sub.add_argument(
+        "--callback-stdin",
+        action="store_true",
+        help="with --request: read the address the provider sent the browser to from stdin and finish the sign-in",
     )
-    sub.add_argument("--id", required=True)
-    _register_writing(tree, group)
+    sub.add_argument("--device", help="the execution device that signs in (default: an online one of the user)")
+    sub.add_argument("--wait", type=int, default=DEFAULT_WAIT_S, help="seconds to wait for the device (0-600)")
+    signinpage.options(sub)
 
 
 def _register_writing(tree: Tree, group: Any) -> None:

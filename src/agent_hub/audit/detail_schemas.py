@@ -875,6 +875,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "github.release_review",
                         "github.person_act",
                         "browser.operate",
+                        "mailbox.signin",
+                        "telegram.signin",
                         "github.pull_status",
                     ],
                 }
@@ -904,6 +906,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "github.release_review",
                         "github.person_act",
                         "browser.operate",
+                        "mailbox.signin",
+                        "telegram.signin",
                         "github.pull_status",
                     ],
                 }
@@ -933,6 +937,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "github.release_review",
                         "github.person_act",
                         "browser.operate",
+                        "mailbox.signin",
+                        "telegram.signin",
                         "github.pull_status",
                     ],
                 }
@@ -962,6 +968,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "github.release_review",
                         "github.person_act",
                         "browser.operate",
+                        "mailbox.signin",
+                        "telegram.signin",
                         "github.pull_status",
                     ],
                 }
@@ -991,6 +999,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "github.release_review",
                         "github.person_act",
                         "browser.operate",
+                        "mailbox.signin",
+                        "telegram.signin",
                         "github.pull_status",
                     ],
                 }

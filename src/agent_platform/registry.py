@@ -62,6 +62,7 @@ from agent_platform import (
     orgskills,
     orguniquename,
     ownmac,
+    pageviews,
     prassign,
     prmerge,
     prname,
@@ -209,4 +210,5 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     reports.register,
     dates.register,
     automation.register,
+    pageviews.register,  # after `creds`, `pulls` and `sessions`: its commands join the groups `github`, `pr` and `task`
 )

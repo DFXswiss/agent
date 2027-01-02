@@ -75,8 +75,10 @@ agent-platform subscriptions login --id <subscription_id> --automatic
 The device signs in through the mailbox and needs no browser.
 Use it only when the subscription has **its own mailbox**: `subscriptions list` shows its address under `mailbox`, and
 `subscriptions mailbox --id <subscription_id> --check` lets a platform device sign in to it.
-A check for humans on the way is answered with `subscriptions check --request <request_id> --click X,Y` by a person
-(an agent's click is refused); one click on the box is enough.
+A check for humans on the way is answered with `subscriptions check --request <request_id> --click X,Y` by a person;
+one click on the box is enough.
+An agent's click is never carried out and is answered at once with `provider_asks_human`, the state of the login and
+the closest ways.
 Otherwise take section 0 or the manual path (section 2).
 
 For a ChatGPT subscription the account must allow a login with a one-time code (section 2a, step 1); else the login ends its automatic part with the `reason` `device_code_off`.

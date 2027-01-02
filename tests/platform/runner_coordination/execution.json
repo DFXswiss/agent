@@ -47,6 +47,8 @@
     "github.connect": "credential",
     "mac.restore": "execution:VM",
     "mailbox.check": "credential",
+    "mailbox.signin": "credential",
+    "telegram.signin": "credential",
     "process.profile": "execution:support",
     "program.login": "credential",
     "github.release_review": "credential",

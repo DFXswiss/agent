@@ -705,7 +705,7 @@ commands and options as `agent-platform <group> --help` lists them):
     `subscriptions list`, `subscriptions org` and `subscriptions mailbox --from-kas` read a login by the same rule, and `credentials rotate` opens a primary one by it and seals it again unchanged.
     `email` is the address the login's token names, else the one its record keeps (`address_fallback` when the token cannot be decoded), else the one the hub stores sealed for its owner, null without any; `token_kind`, `origin` in `credentials list`, is `pasted_token` for a login whose record does not say where it comes from.
     `--steps` lists the tasks assigned to the user across all their organizations instead, the most urgent and oldest first (ADR-2911)
-- Command: `mailbox signin [--id <mailbox_id>] [--provider microsoft|google] [--client-id] [--client-secret-stdin] [--authorize-url --token-url --scope] [--name --email --imap-host --imap-port --imap-user --purpose --wg]` **(ADR-904 S2c)**
+- Command: `mailbox signin [--id <mailbox_id>] [--provider microsoft|google] [--client-id] [--client-secret-stdin] [--authorize-url --token-url --scope] [--name --email --imap-host --imap-port --imap-user --purpose --wg] [--show-page | --out FILE] [--device] [--wait] | --request <request_id> [--callback-stdin] [--wait]` **(ADR-904 S2c, ADR-4749 section 4)**
   - Effect: the owner's one-time sign-in of a mailbox whose provider allows only its own sign-in (`agent_platform.mailsignin`): OAuth 2.0 authorization code with PKCE (`S256`) through a loopback redirect without a path (RFC 8252): `http://localhost:<free port>` for `--provider microsoft` (Entra ignores the port only of `localhost`;
     the listener answers on `127.0.0.1` and `::1`), `http://127.0.0.1:<free port>` for Google and any other provider; the listener is the pairing's (`pairing.serve_loopback`, loopback only, every connection bounded by the time left); the provider's page opened like `pair` (`AGENT_PLATFORM_BROWSER`) and printed on stderr, at most 300 s;
     the preset is stored as `oauth.provider`, so `--id` alone signs in again with its parameters and redirect; the mailbox of the automatic login cannot be signed in so (`invalid_argument` `primary_mailbox`), and a provider mailbox is written with `login: false` (never primary); the code exchanged at the token address (30 s);
@@ -713,6 +713,18 @@ commands and options as `agent-platform <group> --help` lists them):
     The owner registers the client at the provider; the platform has none.
     `--provider` fills the public endpoints, IMAP host, scope and the provider's offline parameters; with `--id` the stored client and addresses are used.
     Failures: `invalid_argument` `sign_in_options`, `sign_in_failed` with `reason` `timeout`, `denied`, `state`, `token_refused`, `no_refresh_token`, `unreachable`; nothing is stored then.
+  - In phases through a device (`mailboxes.in_phases`; the device request `mailbox.signin`, 05-runner.md section 11.9): in a session always, else with `--show-page`, `--out`, `--device`, `--request` or `--callback-stdin`.
+    The tool then holds no listener and starts no browser of its own, and every phase is one call.
+    Phase one sends the owner's client to a device of the user (`authorize_url`, `token_url`, `client_id`, `scope`, the provider's extra parameters, the redirect host, and the client secret from stdin only) with the tool's note of the mailbox (`{id}` or the new mailbox without its sign-in).
+    The device makes the `state` and the PKCE verifier, keeps both, and answers the step `authorize` with the provider's address, whose redirect is `http://<redirect host>:<a port nothing listens on>`.
+    The tool gives the address out as every sign-in page (`agent_platform.signinpage`): `--show-page` as the field `address` (`secret_fields`), `--out FILE` in a file of mode 0600, never in a text, on standard error or in a browser it starts; `waiting_for` names what the step waits for and `next` the command of phase two.
+    Whoever finishes the page ends on an address that loads nothing: that is the provider's redirect and expected.
+    Phase two (`--request <request_id> --callback-stdin`) reads that whole address from stdin (`invalid_argument` `callback` unless it is `http://…` of printable ASCII, at most 8192 characters) and sends it as a follow-up of the request.
+    The device compares the address with the redirect of the attempt and its `state` in constant time, exchanges the code at the token address and answers the refresh token with the client and the note in the sealed response; the tool seals it into the mailbox as the sign-in in one process does.
+    While the device has not answered, the answer names `follow_up_id` and `next` (`mailbox signin --request <follow_up_id> --wait 60`); `--request <request_id>` alone answers the page again.
+    Failures: the device's fixed reasons `callback`, `denied`, `state`, `token_refused`, `no_refresh_token` and `unreachable` are `sign_in_failed` with that `reason`; every other end of the request is `device_request_failed` with `failure` (`forbidden`, `timeout`, `upstream_error` with `reason` `request` or `address`, …); one attempt has one address, and nothing is stored after a failure.
+    Who: the hub stores such a request, root or follow-up, only for the person's own sign-in or the person's agent with full access (`403 forbidden` otherwise, 03-api.md section 4.10).
+    What the provider's page asks of the mailbox's owner is the provider's condition (ADR-4749 section 6).
     `mailbox list` names `sign_in` (`password`|`provider`), `mailbox check` refuses such a mailbox (`invalid_argument` `provider_sign_in`)
 - Command: `claude connect`
   - Effect: read the local Claude Code login (§8.5) and store it as `login_token`
@@ -806,7 +818,11 @@ commands and options as `agent-platform <group> --help` lists them):
     `hub.may_have_taken_effect`) names the login's `request_id` and `resume` `subscriptions check --request` (`not_found` when it was not sent);
     after the login was sent, a failure while the login still runs (also a failed `vnc.open` of `--vnc`) names `subscription_id`, the login's `request_id` and `resume` `subscriptions check --request`, a failed login of an existing record (`login --id`) `subscription_id` and `resume` `subscriptions login --id`, and a failed login of a new one nothing, as nothing is left behind;
     so a caller goes on instead of adding a second subscription (§8.3); every root says `extended: true`; `add-many` checks every entry, starts all logins, then follows them (one result per subscription, each with its `provider`, `claude` or `openai`);
-    `check` writes the newest picture of a check for humans (`verify`) and sends a **person's** click (only when the tool signs as the user, else `invalid_argument` `human_only`) or `relay`;
+    `check` writes the newest picture of a check for humans (`verify`) and sends a **person's** click (only when the tool signs as the user) or `relay`;
+    an agent's click is never carried out, which is the provider's condition (ADR-4749 section 6), and never dropped without a word (D15): the answer is at once `not_done` with the entry `click` (`device_request_failed`, `reason` `provider_asks_human`), the state of the login and the closest ways;
+    that click goes to the hub as the agent's request, so the hub records it and tells the person at once (`agent.account_change`, `device_request`), the device answers it `needs_human` on that request alone, and a hub that does not take it is the second entry `notice` with its own error;
+    `add`, `login`, `github connect`, `claude login`, `program login` and `mailbox signin` answer the page of the sign-in to an agent that asks for it (`agent_platform.signinpage`): `--show-page` as the fields `address` and `code` (`secret_fields`), `--out FILE` in a file of mode 0600, both without a browser or a text that carries them;
+    a session's answer carries neither unless asked for, and `waiting_for` names what an open step waits for;
     while the login waits for free memory on its device, the step is `queued` with its `place` and `since` (`waits` of `GET /v1/device-requests/{id}`, 03-api.md §4.10);
     `mailbox --check` sends `mailbox.check {subscription_id}`.
     `mailbox --from-kas` (only the user's own identity, else `invalid_argument` `owner_only`, and never in a session;
@@ -1157,6 +1173,12 @@ commands and options as `agent-platform <group> --help` lists them):
     for a test server; a number of another data centre - Telegram's `PHONE_MIGRATE_<dc>` at the code request - is followed there and the code asked for again, and the stored session holds that home data centre;
     a move at the code step ends `telegram_refused` `code`, one at the password step `telegram_refused` `password`, and in both cases the owner starts the sign-in again) - and stores the account as a new item of kind `telegram_account` or as the new fields of one (`--id`);
     a line of the wrong form is `invalid_argument` with its name as `reason`, Telegram's refusal `telegram_refused` (`reason` `code`, `password`, `phone`, `app`, `flood` or `refused`; Telegram's transport error -429 `flood`, -404 `refused`), no connection, a reset or closed one, a time that ran out or another transport or protocol failure `telegram_unreachable`;
+    in phases through a device (`vault.telegram_in_phases`; the device request `telegram.signin`, 05-runner.md section 11.9, ADR-4749 section 4) - in a session always, else with `--device`, `--request`, `--code-stdin` or `--password-stdin` - every phase is one call and no terminal stays open:
+    `vault telegram --name|--id [--device] [--wait]` reads `api_id`, `api_hash` and the phone number from stdin, one per line (a prompt on stderr only at a terminal; fewer or more lines are `invalid_argument` `stdin`), and the device asks Telegram for the code and keeps the connected client (step `code`);
+    `vault telegram --request <request_id> --code-stdin` sends the code as a follow-up, answered with the stored item or, for an account with a two-step password, the step `password`, which `vault telegram --request <request_id> --password-stdin` answers;
+    every answer of an open step names `waiting_for` and `next`, a step the device has not answered yet `follow_up_id`;
+    the device's reasons `code`, `password`, `phone`, `app`, `flood` and `refused` are `telegram_refused`, `unreachable` is `telegram_unreachable`, and every other end is `device_request_failed` with `failure` (`flow_unavailable` with `reason` `library_missing` for a device without the Telegram client library, `forbidden`, `timeout`, …);
+    a code or password Telegram refuses ends the sign-in, and the hub stores such a request only for the person's own sign-in or the person's agent with full access (`403 forbidden` otherwise); that Telegram sends the code to the account's own devices and asks its password is Telegram's condition (ADR-4749 section 6);
     `vault send --id [--confirm]` switches the confirmation per message of `telegram.send` on or off (`PUT /v1/vault/items/{id}/send`); `vault held` lists the sends the hub holds for the user - the one hold of both stages (`GET /v1/me/vault-confirmations`):
     Telegram messages (`subject` `vault_item`) with chat and text, and held mails of a mailbox (`subject` `mailbox`, ADR-904 S2a) with recipients, subject and body - opened from the operation's sealed parameters and verified (`message: null` when none opens);
     `vault decide --operation [--id] [--deny]` sends or declines one (`PUT /v1/vault/items/{id}/confirmations/{operation}`, `{id}` the item or mailbox; `--id` is needed only where one operation is held for more than one of them, else `invalid_argument` `id`) and names its message again
@@ -1548,6 +1570,15 @@ reaches a route of the feature.
 While the hub says on, every answer means what it says: a `404 not_found` is an object
 that does not exist or that the user cannot read.
 The tool holds no switch of its own.
+
+The pages that had only the generic signed call have commands of their own (ADR-4749 section 4, `agent_platform.pageviews`).
+Of a task: `orchestrator show`, `task sessions --task [--parent] [--before] [--page-size] [--all]` and `task ci-runs --task [--before] [--page-size] [--events] [--sort newest|oldest] [--waiting-run --waiting-before] [--all]`.
+Of the pull requests: `pulls counts|list|history|all|states --org` with the filters of the page (`--wg`, `--person <user_id>|none|hidden`, `--age`), `pulls overview show --org` and `pulls overview set --org <owner/name>...|--clear`.
+Of GitHub and the reviews: `github owner show --org --owner`, `github owner entries --org --owner [--list] [--repo] [--branch] [--state] [--after] [--all]`, `pr records <owner>/<name>#<n> --org [--blockers]` and `pr findings --org --record [--after] [--page-size] [--order] [--all]`.
+Each asks the route of its row of the [parity matrix](../agent-parity.md) and gives the hub's answer unchanged.
+An option outside the hub's contract is `invalid_argument` before anything is sent, and an answer without its list is `hub_refused` `response_invalid`, never an empty list.
+`--all` follows the hub's cursor for at most 50 pages: the rows of every page in one list, the other fields of the first page, the cursor of the last one and `pages`.
+No command gives an agent a right: the hub judges each request by the key that signed it, so an agent with full access reads what its person reads, and a session, another person's agent and a revoked agent get the hub's refusal as for the generic call.
 
 Milestones (ADR-1049 §11, `agent_platform.milestones`, the twin of the web pages `/o/:org/milestones…`):
 `milestone create --org|--wg --title --goal --target <YYYY-MM-DD> [--time <HH:MM>] [--tz <zone>] --responsible

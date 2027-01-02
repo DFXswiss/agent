@@ -43,6 +43,7 @@ PENDING = frozenset(
         "core_pull_wait_offered",
         "release_tables_lock_order",
         "browser_operate",
+        "signin_requests",
         "installation_reach_read_only",
         "installation_reach_writable",
         "core_branch_place_characters",

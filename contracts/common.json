@@ -1553,7 +1553,9 @@
         "program.login",
         "github.release_review",
         "github.person_act",
-        "browser.operate"
+        "browser.operate",
+        "mailbox.signin",
+        "telegram.signin"
       ]
     },
     "release_review_outcome": {
@@ -1602,6 +1604,8 @@
         "github.release_review",
         "github.person_act",
         "browser.operate",
+        "mailbox.signin",
+        "telegram.signin",
         "github.pull_status"
       ]
     },
