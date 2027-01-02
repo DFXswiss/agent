@@ -20,6 +20,10 @@ before it in the repository, whether the hub lists the branch or not, and whethe
   transaction had not committed when `newest` read gets a larger number, so it counts as a move: a read too many, never
   a stale merge state.
 
+Every commit that gives a number waits for the disk (`synchronous_commit` stays on). A read keeps its mark in the
+process, which a crash of the database does not end: were the newest numbers lost with such a commit, the pushes after
+the recovery would get them again, and the read would take a push it has not seen for one it has.
+
 The reconciliation of a hub of the version before writes a head it found elsewhere without a number, so a kept head that
 is another one than the mark's counts as a move too. Two such finds, away and back, lie a whole period of the
 reconciliation apart (60 seconds and more), longer than an answer is under way."""

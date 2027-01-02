@@ -1054,21 +1054,24 @@ def test_a_check_of_the_stored_head_during_a_reconciliation_refuses_nothing(
     assert _marks(scene) == (scene.clock(), scene.clock()), "the reconciliation did not complete"
 
 
-def test_the_first_page_of_a_reconciliation_does_not_wait_for_the_disk(
+def test_the_first_page_that_numbers_a_move_waits_for_the_disk(
     scene: Scene, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Routes wait for the pull requests into a moved branch until the page is committed (ADR-3826, fifth amendment,
-    point 2); a page a crash of the database loses is read again. Red before: the commit kept them for its flush."""
+    """The reconciliation finds a branch at another head and numbers that move. A read under way keeps the newest number
+    over a crash of the database, so none may be lost and given again (`agent_hub.pulls.moves`; ADR-3826, fifth
+    amendment, point 1). Red while the page was committed without the wait."""
     scene.run()
+    number = "SELECT COALESCE(max(moved), 0) FROM hub.core_base_move WHERE repo_id = %s"
+    before = scene.one(number, scene.repo().id)[0]
     scene.github.repos[NAME].branches["develop"] = FakeBranch(PUSHED, "SUCCESS", [check_run("lint", 1)])
     name, write, keep = "the first page", scene.reader._write_first, scene.reader._chain
 
     with watched_pool(migrated_db) as (pool, commits):
         watched = SimpleNamespace(**{**vars(scene.context), "pool": pool})
 
-        def write_first(_context: Any, *args: Any, **more: Any) -> Any:
-            with timing.attributed(name):
-                return write(watched, *args, **more)
+        def write_first(_context: Any, repo: store.Repo, *args: Any, **more: Any) -> Any:
+            with timing.attributed(name if repo.full_name == NAME else "another page"):
+                return write(watched, repo, *args, **more)
 
         def chain(*args: Any, **more: Any) -> bool:  # commits before the page, and holds no pull request
             with timing.attributed("the chain"):
@@ -1077,7 +1080,8 @@ def test_the_first_page_of_a_reconciliation_does_not_wait_for_the_disk(
         monkeypatch.setattr(scene.reader, "_write_first", write_first)
         monkeypatch.setattr(scene.reader, "_chain", chain)
         scene.run(60)
-    assert commits.none_waited(name) >= 1
+    assert commits.waited(name) == [True], "the commit of the page did not wait for the disk"
+    assert scene.one(number, scene.repo().id)[0] > before
     branch = "SELECT head_sha FROM hub.core_branch WHERE repo_id = %s AND name = 'develop'"
     assert tuple(scene.one(branch, scene.repo().id)) == (PUSHED,)
 

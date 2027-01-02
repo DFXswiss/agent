@@ -48,12 +48,16 @@ class Commits:
     alone: list[str] = field(default_factory=list)
     """The owner of each statement that committed itself; not those of the pool (its session settings)."""
 
+    def waited(self, owner: str) -> list[bool]:
+        """Whether each commit of `job <owner>` waited for the disk, in their order."""
+        name = f"job {owner}"
+        assert name not in self.alone, "a statement committed itself, so nothing tells whether it waited"
+        return [waited for found, waited in self.seen if found == name]
+
     def none_waited(self, owner: str) -> int:
         """Every commit of `job <owner>` went without a wait for the disk; how many there were, which are all the hub's
         own figures hold."""
-        name = f"job {owner}"
-        assert name not in self.alone, "a statement committed itself, so nothing tells whether it waited"
-        waits = [waited for found, waited in self.seen if found == name]
+        name, waits = f"job {owner}", self.waited(owner)
         assert not any(waits), f"{waits.count(True)} of {len(waits)} commits waited for the disk"
         figures = [item for item in timing.TIMINGS.snapshot().statements if item.owner == name]
         assert sum(item.count for item in figures if item.shape.text == "COMMIT") == len(waits), figures

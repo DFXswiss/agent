@@ -369,28 +369,35 @@ Points 1 and 5 of the fourth amendment are extended; the rest stands.
    Two such finds, away and back, lie a whole period of the reconciliation apart, longer than an answer is under way.
    No switch turns this on: the trigger comes with the migration, which runs before the new hub starts.
    The hand-off of this hub still numbers a push it takes, so such a push gets two numbers; only which one is larger counts.
+   - **A number given is never lost.**
+     Every commit that gives one waits for the disk.
+     A read keeps the newest number in the process of the hub, which goes on after a crash of the database and writes its answer over a new connection.
+     A number lost with a commit that had not reached the disk would be given again after the recovery, to a push the read then takes for one it has seen.
+     For an unlisted base no kept head tells it either, so the older merge state would pass as current.
+     An earlier state of this change let the step of the relay and the first page of a reconciliation commit without that wait, to shorten the holds of point 2; the second review of #5668 found this case, and both wait again.
+     A mark of the read that is safe across a recovery was not taken: a hub of the version before, which reads beside this one during a rolling start, does not have it.
 2. **The waits behind a hold are shorter (extends point 5).**
    The creation of a task behind a push exceeded 500 ms in two of three measurements, 502.7 and 512.7 ms.
-   It waits for the rows of the moved base, and three parts of that wait were longer than they had to be.
+   It waits for the rows of the moved base, and two parts of that time were longer than they had to be.
    - The history of the rows compared every column of each pull request a push makes not current.
      Hub migration `20270102044800_row_history_merge_state` gives a change of the merge state alone a short way through `hub.keep_row()`, which keeps the same old values.
-   - The holder kept its rows while its commit waited for the disk.
-     The step of the relay (`webhooks.store.RELAY_LOCK`) and the first page of a reconciliation (`pulls.reader.FIRST_PAGE`) commit without that wait.
-     A crash of the database can lose the last of them and loses nothing for good: the delivery is on the disk since its route answered and is relayed again, and the next reconciliation reads the page again.
-     The routes themselves still wait for the disk, since a caller was told what they wrote.
    - The test measured connections that had planned none of their statements, which the served hub prepares before it uses a connection (`configure_warm`); it prepares them the same way now.
 
-   **Measured** on 2027-01-02, `develop` at `2dabaa60` and this change by turns in one test VM of 2 cores, five times 10 rounds each.
+   **Measured** on 2027-01-02 (`tr-290f4d24efc2`), three versions by turns in one test VM of 2 cores, all by the same test, five times 10 rounds each.
    The request is the slowest one as the hub timed it (`hub.request`), the statement the slowest one under it, and the wait counts from before the holder's first lock; in ms, from the fastest to the slowest turn.
 
-   | Test VM | Version | Request | Statement | Wait |
-   | --- | --- | --- | --- | --- |
-   | slower (`tr-e7cd0ba57ec2`) | before | 428.8 to 528.1 | 286.9 to 423.7 | 465.5 to 551.7 |
-   | slower (`tr-e7cd0ba57ec2`) | with this point | 308.9 to 375.4 | 203.3 to 266.4 | 367.9 to 396.1 |
-   | faster (`tr-6432e87463bc`) | before | 226.5 to 362.3 | 145.0 to 294.5 | 245.1 to 376.2 |
-   | faster (`tr-6432e87463bc`) | with this point | 150.8 to 348.0 | 109.3 to 284.4 | 164.0 to 361.4 |
+   | Version | Request | Statement | Wait |
+   | --- | --- | --- | --- |
+   | `develop` at `0e77b451` | 237.1 to 314.3 | 193.4 to 227.6 | 244.8 to 343.8 |
+   | the earlier state, two commits without the wait for the disk | 142.9 to 187.1 | 119.8 to 127.5 | 150.3 to 197.0 |
+   | this change, every commit waits | 164.2 to 261.3 | 115.9 to 191.1 | 172.9 to 281.3 |
 
+   So the waits for the disk cost a part of the gain, and the rest stays.
    The slowest request mostly creates a task, and the slowest statement is a wait for an advisory lock (`pg_advisory_xact_lock`).
-   On the slower VM the version with this point also held further repairs, which are not part of this change; on the faster one it is this change alone.
-   One of its turns there, 361.4 ms, is far above the other four, and its cause was not examined.
-   A busy host can still pass 500 ms: an earlier state of this change gave waits of 711.6 and 748.2 ms on one (`tr-a70258e49223`).
+   This VM was fast: `develop` stays below 500 ms on it too, so the run does not show that this change does so on a slow one.
+   Only the earlier state was measured on slower ones.
+   With further repairs, which are not part of this change, it gave waits of 367.9 to 396.1 ms where `develop` gave 465.5 to 551.7 ms (`tr-e7cd0ba57ec2`).
+   On a busy host it gave 711.6 and 748.2 ms (`tr-a70258e49223`), so a busy host can still pass 500 ms.
+
+   The statements a read asks of the branches (`moves.newest`, `moves.since`) were measured with 500 formerly listed branches and 25,000 numbers in the repository, 200 calls each (`tr-3f68481607f0`).
+   The slowest and the median were 1.5 and 0.5 ms for the mark of a read, 1.0 and 0.4 ms for one base, and 0.6 and 0.4 ms for the listed branches.

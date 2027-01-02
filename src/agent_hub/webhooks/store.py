@@ -75,16 +75,8 @@ LAG_WINDOW_S = 3600
 LOCK = "SELECT pg_advisory_xact_lock(hashtext('hub.github_delivery'))"
 RAW_LOCK = "SELECT pg_advisory_xact_lock(hashtext('hub.github_delivery_raw'))"
 """The order of arrival of `hub.github_delivery_raw`: held from the `seq` to the commit of one short insert."""
-RELAY_LOCK = (
-    "SELECT pg_try_advisory_xact_lock(hashtext('hub.github_delivery_relay')),"
-    " pg_catalog.set_config('synchronous_commit', 'off', true)"
-)
-"""One relay at a time: a try, so a second relay (another hub process) never waits in a statement. The step's commit
-does not wait for the disk, for its transaction alone (as `agent_hub.evaluation.decide` does it): a push holds the rows
-of every pull request into its branch until then, and routes of the Agent API wait for them (`agent_hub.pulls.locks`).
-The delivery itself is on the disk since its request was answered (`store_received`). A crash of the database loses
-only whole steps, the newest ones, each with its move of the relay's position; the next pass hands these deliveries on
-again in the same order, and the feed gives them the same `seq`."""
+RELAY_LOCK = "SELECT pg_try_advisory_xact_lock(hashtext('hub.github_delivery_relay'))"
+"""One relay at a time: a try, so a second relay (another hub process) never waits in a statement."""
 HANDOFF_FAILED = "handoff_failed"
 """The outcome of a stored delivery whose hand-off to the pull reader failed; its reason is the event."""
 HANDOFF_SKIPPED = "handoff_skipped"
