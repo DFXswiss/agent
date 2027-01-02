@@ -106,9 +106,7 @@ _FACTS = (
 _STORE = "UPDATE hub.task SET compaction = %s, compaction_decided = true WHERE id = %s"
 _DECIDED = "UPDATE hub.task SET compaction_decided = true WHERE id = ANY(%b::uuid[])"
 _HOLD = f"SELECT id FROM hub.task WHERE id = ANY(%b::uuid[]) ORDER BY id {ROW_LOCK} SKIP LOCKED"
-_NEXT = (
-    "SELECT id FROM hub.task WHERE id > %s AND (state <> 'closed' OR NOT compaction_decided) ORDER BY id LIMIT %s"
-)
+_NEXT = "SELECT id FROM hub.task WHERE id > %s AND (state <> 'closed' OR NOT compaction_decided) ORDER BY id LIMIT %s"
 """The next tasks of the walk through all that are not frozen."""
 _OPEN = " AND t.model_id IS NULL AND t.state <> 'closed' AND t.id > %s ORDER BY t.id LIMIT %s"
 _OF_OWNERS = "SELECT t.id FROM hub.task t WHERE t.owner_id = ANY(%s::uuid[])" + _OPEN

@@ -261,8 +261,8 @@ def test_a_new_default_model_wakes_the_job_which_follows_it(
 def test_the_first_pass_takes_every_task_and_a_later_one_the_next_of_them(
     world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """What the hub before this change or the migration left: each pass corrects it, but for a closed task whose value is
-    decided. What a later one finds, a writer missed: each such task is logged with its old and its new value."""
+    """What the hub before this change or the migration left: each pass corrects it, but for a closed task whose value
+    is decided. What a later one finds, a writer missed: each such task is logged with its old and its new value."""
     desk = org_desk(world)
     closed, *tasks = sorted(desk.started()[0] for _ in range(4))
     _close(desk, closed)

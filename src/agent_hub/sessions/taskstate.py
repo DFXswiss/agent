@@ -21,10 +21,10 @@ the row and waited for the audit lock while a registration held the audit lock a
 (`DeadlockDetected`, `503` on `POST /v1/device/pr-watch` and `POST /v1/device/work-start`,
 `tests/platform/hub/contexts/test_row_locks.py`). Three exceptions hold a row without that order, and none closes a
 cycle: the marking of decided tasks (`agent_hub.sessions.compaction_kept._mark`), which never takes the audit lock and
-only tries the rows (`SKIP LOCKED`); a job that only tries the audit lock (`agent_hub.audit.chain.try_audit_lock`, `lock_task(...,
-audit_tried=True)`), since a try never waits; and a work start (`agent_hub.capacity.starts`), which never takes the
-audit lock: its judgement takes the placement lock alone (`agent_hub.scheduler.occupancy`, "Lock order"), and it only
-tries the rows of the task and the session (`SKIP LOCKED`).
+only tries the rows (`SKIP LOCKED`); a job that only tries the audit lock (`agent_hub.audit.chain.try_audit_lock`,
+`lock_task(..., audit_tried=True)`), since a try never waits; and a work start (`agent_hub.capacity.starts`), which
+never takes the audit lock: its judgement takes the placement lock alone (`agent_hub.scheduler.occupancy`, "Lock
+order"), and it only tries the rows of the task and the session (`SKIP LOCKED`).
 Every row lock of a task or a session is `FOR NO KEY UPDATE` (`ROW_LOCK`), never `FOR UPDATE`: no writer changes a
 key of these rows but a write of a task's `rank` - a board move (`agent_hub.boards.ranks`) and
 `PUT /v1/tasks/{task}/fields` with `rank`, which take `KEY_LOCK` (`FOR UPDATE`) without waiting, as their update does
