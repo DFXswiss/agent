@@ -7,8 +7,8 @@ the job started or a later one of the platform, and it is listed while that sess
 the session starts with it ends the order, so each session gets it once; a prompt of a person in the task ends it for
 good. An outcome changes nothing.
 
-The names of the entries stand in one JSON block that the text calls data, at most `LIST_MAX`, without a character that
-could close the block. The title and text of the task are sealed and never in this text.
+The names of the entries stand in one JSON block that the text calls data, at most `LIST_MAX` and `ESCAPED_MAX`
+characters each, without a character that could close the block. The title and text of the task are sealed and never in this text.
 """
 
 from __future__ import annotations
@@ -22,10 +22,13 @@ from agent_hub.autofix.delivery import prompt_id
 from agent_hub.errors import HubError
 from agent_hub.tasks.repair_starts import WAITING
 
-from .note import KIND
+from .note import KIND, cut
 from .pull import ALONE, RULE
 
 LIST_MAX = 10
+ESCAPED_MAX = 900
+"""The characters of a name as the JSON block escapes it: no name of plain letters is cut (`hub.entry_repair` holds at
+most 200), and a full list stays within the limit of the runner (`agent_runner.notices.delivery.TEXT_MAX`)."""
 LINE = "this task repairs an ignored row of a repository's lists."
 _OPEN = (
     "SELECT s.id, s.task_id, (SELECT json_agg(json_build_object('repository', c.full_name, 'list', r.list,"
@@ -41,7 +44,7 @@ _HANDED = (
 
 def _order(task: UUID, rows: list[dict[str, str]]) -> str:
     """The text of the order."""
-    named = [{key: value.replace("`", "'") for key, value in row.items()} for row in rows[:LIST_MAX]]
+    named = [{key: cut(value, ESCAPED_MAX) for key, value in row.items()} for row in rows[:LIST_MAX]]
     facts = {"task": str(task), "rows": named, "rows_total": len(rows)}
     return (
         "A row of a repository's list of test runs or response times did not pass and is set aside for a while. This"

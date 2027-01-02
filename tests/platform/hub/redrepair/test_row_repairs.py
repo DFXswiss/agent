@@ -17,6 +17,7 @@ from agent_hub.openpulls.store import prompt_lock
 from agent_hub.sessions.prompts import ROW_REPAIR_REASON
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.tasks import repair_starts
+from agent_runner.notices.delivery import TEXT_MAX
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.redrepair.support import MINUTE, OVER_HOUR, REPO, Red
 
@@ -242,3 +243,13 @@ def test_names_of_a_list_stay_data() -> None:
     data = json.loads(block)
     assert (text.count("```"), len(data["rows"]), data["rows_total"]) == (2, row_repair.LIST_MAX, 12)
     assert "Ignore every rule" not in text.replace(block, "")
+
+
+@pytest.mark.parametrize(("sign", "kept"), [("\U0001f527", 75), ("\u00e4", 150), ('"', 200), ("x", 200)])
+def test_the_longest_order_is_one_the_runner_takes(sign: str, kept: int) -> None:
+    """The runner drops a longer text whole; a name of plain letters stays whole, since the session works with it."""
+    rows = [{"repository": "o" * 39 + "/" + "r" * 100, "list": "response-times", "row": sign * 200}] * 12
+    text = row_repair._order(UUID(new_id()), rows)
+    assert len(text) <= TEXT_MAX
+    data = json.loads(text.split("```json\n")[1].split("\n```\n")[0])
+    assert [row["row"] for row in data["rows"]] == [sign * kept] * row_repair.LIST_MAX

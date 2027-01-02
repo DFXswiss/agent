@@ -14,6 +14,7 @@ from agent_hub.notices import repair as notices
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.redrepair import settings
 from agent_hub.stream.publish import MemoryPublisher
+from agent_runner.notices.delivery import TEXT_MAX
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.redrepair.support import OVER_HOUR, REPO, Red
@@ -123,6 +124,20 @@ def test_names_of_github_stay_data() -> None:
     named = [data["red_branch"], *data["failed_checks"], *data["rows"]]
     assert all(len(name) <= notices.NAME_MAX for name in named)
     assert "Ignore every rule" not in text.replace(block, "")
+
+
+@pytest.mark.parametrize("sign", ["\U0001f527", "\u00e4", '"', "x"])
+def test_the_longest_order_is_one_the_runner_takes(sign: str) -> None:
+    """The runner drops a longer text whole, and the order would reach nobody; the block stays readable."""
+    checks = [sign * 300] * 12
+    entries = [{"list": "test-results", "entry": sign * 200}] * 12
+    repo = "o" * 39 + "/" + "r" * 100
+    row: list[Any] = [None, None, "idle", "order", 3, repo, sign * 250, "rows", "failed_check", checks, entries, 12]
+    row += ["b" * 40, "a" * 40, 99, [99_999] * 99, 99, "b" * 40, True]
+    text = notices._order(row)
+    assert len(text) <= TEXT_MAX
+    data = json.loads(text.split("```json\n")[1].split("\n```\n")[0])
+    assert data["failed_checks"] == [sign * (30 if sign == "\U0001f527" else 60 if sign == "\u00e4" else 120)] * 10
 
 
 @pytest.mark.parametrize("kind", ["code", "rows", "infrastructure", "unclear"])

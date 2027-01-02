@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from itertools import groupby
 from typing import Any
@@ -65,7 +66,16 @@ _DELIVER = (
 )
 
 
-def text(notes: list[tuple[str, int, str, str]]) -> str:
+def cut(name: str, most: int) -> str:
+    """A name as data of a JSON block: without a character that closes the block, and with at most `most` characters as
+    `json.dumps` escapes it, where one character takes up to twelve. A runner drops a text over its limit whole."""
+    name = name[:most].replace("`", "'")
+    while len(json.dumps(name, ensure_ascii=True)) - 2 > most:
+        name = name[:-1]
+    return name
+
+
+def text(notes:list[tuple[str, int, str, str]]) -> str:
     """The prompt of a notice (module docstring): each note's repository, number, class and head."""
     lines = "".join(f"- {repo}#{number}: {cls}, head {head[:12]}\n" for repo, number, cls, head in notes)
     return (
