@@ -1352,6 +1352,15 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
   - Keys: index (`posted_at`) WHERE `state` = 'in_progress' (`core_run_check_open`); index (`repo_id`, `head_sha`, `name`, `check_run_id`) (`core_run_check_head`)
   - Notes: the check run with which the job `prflow.run_checks` (`agent_hub.prflow.runchecks`) shows a run started by `workflow_dispatch` on the page of its pull request (hub migration `20261228095911_core_run_check`); a display, never a verdict.
     Never deleted (E-66), every overwrite but one of only its times and retry is kept by `hub.keep_row()`.
+- Table: `core_base_move` **(new, ADR-3826, fourth amendment)**
+  - Columns: (`repo_id` → `core_repo`, `name` (a branch, at most 255 bytes)) PK, `org_id`, `moved` bigint (above 0), `moved_at` (the hub's time of that move)
+  - Keys: index (`repo_id`, `moved`) (`core_base_move_newest`)
+  - Notes: the newest move of each branch of a core repository, listed or not (hub migration `20261231205000_core_base_move`, `agent_hub.pulls.moves`).
+    `20270102001000_core_base_move_repo` adds the foreign key, because it locks `core_repo` and so has to run after the lock step of its release.
+    `moved` counts up over all branches of a repository, given under the lock of its heads, so it never goes back when a branch does.
+    A delivered push writes it, also while the repository is not listed, and so does a head the reconciliation finds elsewhere.
+    A read of the reader compares with it whether a branch moved after it asked GitHub.
+    Never deleted (E-66); an overwrite keeps no version, since both columns only say how often the branch moved.
 
 #### 2.4.3 Shared sessions (KOR-46, ADR-083)
 
@@ -2805,7 +2814,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: a listed branch of a core repository; a branch removed from the repository's row gets `unlisted_at` (E-66); every overwrite is kept by `hub.keep_row()` (bump column `read_at`).
     Its head and CI are written by the reconciliation of the job `pulls.read`; a branch GitHub does not have keeps its last head.
     `pushed_sha` is the commit the newest delivered push left, and `linear_since` since when each delivered push followed the one before it without force (hub migration `20261226095417_core_branch_linear`, written by `agent_hub.pulls.handoff`); a forced push or a gap starts it anew.
-    `delivered_pushes` counts every push the hand-off took for the listed branch, also one that left `pushed_sha` and `head_sha` as they were, so a read of the branches that began before it does not write an older head (hub migration `20270101074000_core_branch_delivered_pushes`).
+    `delivered_pushes` counts every push the hand-off took for the listed branch, also one that left `pushed_sha` and `head_sha` as they were (hub migration `20270101074000_core_branch_delivered_pushes`); that a read of the branches which began before such a push writes no older head follows from `core_base_move`.
     `lists_sha` is the head that reconciliation read together with the `seen_sha` of `core_list`; a push moves `head_sha` alone.
     `light_state` is the last verdict of the job `pulls.red_branches` and stays while the checks of a newer head run; NULL until there is one.
 - Table: `core_branch_place` **(new, HOT-33 addendum of 2026-12-31)**
@@ -2956,6 +2965,7 @@ The backup exports none of them: a restored hub projects its audit again.
     a backup restore (setting `agent_hub.restoring`, alone on the database) takes no prefix lock, neither for a task nor for a title, as it takes no task lock: one lock per organization and prefix in its one transaction would exhaust `max_locks_per_transaction`;
     the sync of the list takes the repository locks of every repository whose `coordinated` it changes in the order of their keys before its first change (`agent_hub.pulls.sync.write_list`).
     `changed_at` is kept by the database for every writer (`hub.core_pull_changed()` before an insert or update of the row: the written `read_at` when a column but the bump columns changed; `hub.core_pull_changed_by()` after an insert of a `core_check` row of the head or a `core_review` row of the pull request, or an update that changes its state, result or head; none during a restore);
+    a later time the writer names itself stays, whatever else its update changes (hub migration `20270101031900_core_pull_own_change`);
     the hub's own commit status `agent/hub` never moves it (hub migration `20261218195431_core_pull_changed_own_status`, ADR-1661 step 5);
     nor does its entry `agent/light-checks` (hub migration `20261226132046_core_head_light`); `ci` and `ci_counts` leave both out (`agent_hub.pulls.derive.HUB_STATUSES`), and the status a heavy check of an earlier CI controller left as well (`agent_hub.pulls.leftovers`, [ADR-4552](../adr/4552-no-heavy-check-runs-in-the-ci.md));
     the check runs with which the hub shows a run (ADR-3794, `agent_hub.dfx_app.display`) have no row in `core_check` at all;
@@ -2974,6 +2984,8 @@ The backup exports none of them: a restored hub projects its audit again.
     and before the repository's claim lock and the rows of `core_branch`, `core_pull` and `core_check` (`agent_hub.pulls.locks`, ADR-3826, third amendment).
     The locks of the commits whose checks they write (`core_check_head:<repo_id>:<head_sha>`) come before the row of `core_repo`.
     So nobody waits for a commit, for the heads, or for a row of `core_repo`, while holding a claim lock that a route needs; the list's sync locks its rows of `core_repo` first for that reason.
+    Whoever writes several rows of `core_repo` in one transaction locks them in the order of their IDs.
+    Whoever writes several rows of `core_pull` locks them in the order of their repository and number, the trigger functions included (hub migration `20261231205001_core_pull_lock_order`, ADR-3826, fourth amendment).
     `task=none` of the read routes checks only the titles of the open pull requests that are not claimed (`agent_hub.pulls.tasks.none_where`).
     Written by the job `pulls.read` after a full read (`written_by` `reconcile` for a read the reconciliation asked for, else `read`); the merge state and the reviews are read, the CI (`derive.rollup` of the head's checks), the class, `counted`, `merge_ready`, `release` and `on_head` are computed at write time (`agent_hub.pulls.derive`).
     Since #2451 `merge_ready` takes Review 1 and Review 2 of the head for every author (ADR-1153); it does not read the organization's merge setting and decides no merge (`docs/a38.md`, "Which reviews Ready and a merge need").
