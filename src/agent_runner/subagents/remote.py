@@ -29,7 +29,9 @@ never stop, suspend, read or report it.
   `store.RECENT_S` and pings again the turns of live children that ended within it (`_restore`), as a local child that
   ended before a restart is pinged again with the same ID. An hour
   after its end (`MAX_ENDED_AGE`) its kept events are dropped, its small row stays (one per child, like
-  `runner.session`), so `get_subagent_result` keeps answering its final state, then with an empty `final_text`. Its
+  `runner.session`), so `get_subagent_result` keeps answering its final state, with the result text kept with the
+  instruction when its turn closed (`results.keep`, ADR-088 amendment PR-5819), and with an empty `final_text` only
+  for a turn that ended without a message or was never closed here. Its
   `session.output` events and its marks (`session.status`, `MARK`) reach this device through the inbox (`keep`, the
   consumer of this area) and are kept as received, in the child's event order (`scope_seq`). The child's device marks
   the start of each instruction's turn (`MARK_REASON`, `mark_accepted`) and, where it ends that turn itself
@@ -183,11 +185,11 @@ are no longer needed: an instruction is a prompt routed to a child."""
 MAX_ENDED_AGE = timedelta(seconds=outbox.RETAIN_S)
 """On the parent's device the kept events (`runner.remote_child_event`) of a remote child that ended longer ago than
 this are dropped (`reconcile`); its `runner.remote_child` row stays, one small row per child like `runner.session`, so
-`get_subagent_result` answers its final state for good and `store.counts` keeps counting it. As long as the window in
-which the final text of a local child is read from the outbox's event items (`sync.outbox.RETAIN_S`, an hour, ADR-038)
-and as long as the hub lists an ended child (`agent_hub.operations.remote.RECENT`), but counted from another moment: a
-local child's text is empty an hour after the outbox items of its turn, a remote child's stays readable here while
-the child lives and is empty an hour after the child ended."""
+`get_subagent_result` answers its final state for good and `store.counts` keeps counting it. As long as the outbox
+keeps the event items of a local child (`sync.outbox.RETAIN_S`, an hour, ADR-038) and as long as the hub lists an ended
+child (`agent_hub.operations.remote.RECENT`). The result text of a turn stays readable after that: it is kept with its
+instruction (`results.keep`) when its turn is closed, and at the latest when these events are dropped
+(`keep_dropped`)."""
 MISSING_CODE = "timeout"
 """The code of step `refused` for a listed instruction whose `operation.params` this device does not hold within the
 bounds of a missing request (`PARAMS_WAIT_S` after a drained pull, `PARAMS_CEILING_S`): it never arrived, or it was
@@ -311,6 +313,21 @@ def jobs_below(desired: Mapping[str, Any] | None) -> set[str]:
         str(item["session_id"])
         for item in (sessions if isinstance(sessions, list) else [])
         if isinstance(item, Mapping) and item.get("jobs_below") is True
+    }
+
+
+def ends_keeping_jobs(desired: Mapping[str, Any] | None) -> set[str]:
+    """The `stopping` children the hub lists with `end_keeps_jobs` (ADR-088 amendment PR-5819): it ends them because
+    their job is done, and that end ends no running job (`turns.Turns.end_ordered`). An older hub names none, and so
+    does every other stop: those are carried out at once."""
+    sessions = (desired or {}).get("sessions")
+    return {
+        str(item["session_id"])
+        for item in (sessions if isinstance(sessions, list) else [])
+        if isinstance(item, Mapping)
+        and "session_id" in item
+        and item.get("state") == "stopping"
+        and item.get("end_keeps_jobs") is True
     }
 
 
@@ -563,19 +580,46 @@ async def _outputs(
 async def final_text(
     conn: AsyncConnection[Any], storage_key: bytes, child: RemoteChild, newest: instructions.Instruction | None = None
 ) -> str:
-    """The result of the child's instruction `newest` (`results.text_of` of its kept outputs): the message `tick` kept
-    when it closed the instruction's turn (`result_message`), else the last message of that turn as far as it arrived
+    """The result of the child's instruction `newest`: `results.text_of` of its kept outputs - the message `tick` kept
+    when it closed the turn (`result_message`), else the last message of that turn as far as it arrived
     (`turn_message`; `""` for a turn without one), so a turn a person typed into the child's pane afterwards is never
-    the instruction's result (KONZEPT E-56, as `turns.Turns._text` for a local child). Without an instruction, or
-    without a mark naming it, the child's newest message."""
-    message = None
+    the instruction's result (KONZEPT E-56, as `turns.Turns._text` for a local child) - or the text kept with the
+    instruction (`results.kept`, which outlasts the kept outputs and the child, ADR-088 amendment PR-5819), whichever
+    is the fuller one: records of that message that arrive after the turn was closed (`settle_max_s`) still count, and
+    outputs that are gone take nothing away. Without an instruction, or without a mark naming it, the child's newest
+    message."""
+    message, kept = None, None
     if newest is not None:
+        kept = await results.kept(conn, child.task_id, newest.operation_id)
         message = newest.result_message
         if message is None:
+            if kept is not None:
+                return kept
             marked, message = await turn_message(conn, storage_key, child, newest.operation_id)
             if marked and message is None:
                 return ""
-    return await results.text_of(_outputs(conn, storage_key, child), message)
+    text = await results.text_of(_outputs(conn, storage_key, child), message)
+    return text if kept is None or len(text) > len(kept) else kept
+
+
+async def keep_dropped(conn: AsyncConnection[Any], storage_key: bytes, before: datetime) -> None:
+    """Keep the result of every `stopped` child that ended before `before` with its newest instruction, in the
+    transaction that drops the child's kept events (`Remote.reconcile`): the answer of that moment (`final_text`), also
+    of a turn the child was stopped in before `tick` closed it, and with every record that arrived later. A turn without
+    a message keeps nothing."""
+    cursor = conn.cursor(row_factory=dict_row)
+    await cursor.execute(
+        f"SELECT {COLUMNS} FROM runner.remote_child WHERE ended_at < %s AND state = 'stopped'"
+        " AND EXISTS (SELECT 1 FROM runner.remote_child_event e WHERE e.session_id = remote_child.session_id)",
+        (before,),
+    )
+    children = [RemoteChild(**row) for row in await cursor.fetchall()]
+    newest = await instructions.newest_delivered(conn, [child.session_id for child in children])
+    for child in children:
+        found = newest.get(child.session_id)
+        text = "" if found is None else await final_text(conn, storage_key, child, found)
+        if found is not None and text:
+            await results.keep(conn, child.task_id, found.operation_id, text, renew=True)
 
 
 async def turn_message(
@@ -1006,6 +1050,7 @@ class Remote:
                     self.released.add(child.session_id)
                 if state in FINAL:
                     ended.append(replace(child, state=state, ended_at=now))
+            await keep_dropped(conn, self.env.storage_key, now - MAX_ENDED_AGE)
             await conn.execute(
                 "DELETE FROM runner.remote_child_event e USING runner.remote_child c"
                 " WHERE e.session_id = c.session_id AND c.ended_at < %s",
@@ -1076,6 +1121,10 @@ class Remote:
                 # the turn's own last message is the instruction's result, kept now (a later typed turn is none)
                 _marked, message = await turn_message(conn, self.env.storage_key, child, found.operation_id)
                 await instructions.result_message(conn, found.operation_id, message)
+                if message is not None:
+                    # and its text, which the kept outputs hold only until an hour after the child's end
+                    text = await results.text_of(_outputs(conn, self.env.storage_key, child), message)
+                    await results.keep(conn, child.task_id, found.operation_id, text)
             self.ends.pop(key, None)
             self.line(f"turn_ended child_session_id={child.session_id} instruction_id={found.operation_id}")
             await self._ping(child, key, found.operation_id)
@@ -1236,6 +1285,8 @@ class Remote:
             newest = (await instructions.newest(conn, [child.session_id])).get(child.session_id)
             if child.state in ENDING:
                 ended = await self._ended_view(conn, child, newest)
+                if ended["state"] == "stopping":
+                    return await retries.ends_elsewhere(conn, caller, ended, entry)
                 # why it failed, as the hub lists it (SUBAGENT-RETRY), for a guest that knows the fields
                 return await retries.explained(conn, caller, ended, code if ended["state"] == "failed" else None)
             if newest is None or newest.ended_at is None:
@@ -1371,8 +1422,9 @@ class Remote:
         `fresh_s` (a refused item, a lost one, a desired state that predates it) is sent again. A restart loses the
         daemon's jobs, so after one the work VMs are asked for those still running (`_runs`), and until they answered
         nothing is reported: what the hub lists stays. An ended or ending child reports nothing (the hub counts no ended
-        child), and nothing goes to a hub that sends no `capacity_move` (`moving`: the runner sends `jobs` only on that
-        sign)."""
+        child), nor does one whose end the hub ordered and a job keeps (`ends_keeping_jobs`: the hub holds it
+        `stopping` and refuses a transition to the state it rests in), and nothing goes to a hub that sends no
+        `capacity_move` (`moving`: the runner sends `jobs` only on that sign)."""
         from agent_runner.workvm import service as workvm_service  # noqa: PLC0415 - the work VM area is optional here
 
         if not moving(self.env.desired):
@@ -1382,7 +1434,7 @@ class Remote:
         if vms is not None and vms.older:
             await vms.older_vms()  # those gone leave it also while no child asks: none is placed, or each has a job
         now = self.env.clock()
-        for child_id in sorted(listed_here(self.env.desired, apart=True)):
+        for child_id in sorted(listed_here(self.env.desired, apart=True) - ends_keeping_jobs(self.env.desired)):
             jobs = False if vms is None else await self._runs(vms, child_id)
             sent = self.jobs.get(child_id)
             if jobs is None:

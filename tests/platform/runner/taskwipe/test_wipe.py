@@ -51,6 +51,7 @@ from agent_runner.queries import projection, refetch
 from agent_runner.reviews import criteria, gate_facts
 from agent_runner.reviews import store as review_store
 from agent_runner.store.pool import open_pool
+from agent_runner.subagents import results as subagent_results
 from agent_runner.sync import outbox
 from agent_runner.taskwipe import wipe
 from agent_runner.taskwipe.wipe import Ids, Row, Stats, Wiper
@@ -944,8 +945,9 @@ def _with_lasting_keys(stored: Any, author: Any) -> str:
 
 async def local_copies(rig: Rig, task: TaskIds, result: dict[str, Any]) -> list[Copy]:
     """The `operation.result` event of the task as the device keeps it beyond `runner.operation`: its draft and its
-    sealed copy in the outbox, the verified copy (`operation_result`) and a `session.output` that quotes it in the kept
-    chat (`read_event`); each copy's stored form is read back from its row."""
+    sealed copy in the outbox, the verified copy (`operation_result`), a `session.output` that quotes it in the kept
+    chat (`read_event`) and the kept result text of a subagent that quotes it (`subagent_instruction.final_text`,
+    ADR-088 amendment PR-5819); each copy's stored form is read back from its row."""
     author = Identity.generate()
     body = {"operation_id": task.op_main, "status": "succeeded", "result": result}
     plain = json.dumps(body, separators=(",", ":"))
@@ -976,6 +978,15 @@ async def local_copies(rig: Rig, task: TaskIds, result: dict[str, Any]) -> list[
             conn, header=output["header"], scope_seq=7, received_at="2026-12-09T10:00:02.000Z",
             author_sig=b64u_encode(public), sealed=output,
         )  # fmt: skip
+        await conn.execute(
+            "INSERT INTO runner.subagent_instruction (operation_id, child_session_id, parent_session_id, created_at)"
+            " VALUES (%s, %s, %s, now())",
+            (task.op_child, task.child, task.main),
+        )
+        await subagent_results.keep(conn, task.task, task.op_child, f"the logs say {result}")
+    [(kept_text,)] = await rig.rows(
+        "SELECT final_text FROM runner.subagent_instruction WHERE operation_id = %s", task.op_child
+    )
     [(blob, stored_sealed)] = await rig.rows("SELECT body_ct, sealed FROM runner.outbox WHERE origin_seq = %s", seq)
     by_event = "SELECT sealed FROM runner.{} WHERE event_id = %s"
     [(kept_result,)] = await rig.rows(by_event.format("operation_result"), task.result_event)
@@ -985,11 +996,15 @@ async def local_copies(rig: Rig, task: TaskIds, result: dict[str, Any]) -> list[
         opened = taskseal.unwrap_draft(outbox.open_item(KEY, seq, "event", bytes(stored)))
         return "" if opened is None else json.dumps(opened["body"])
 
+    def subagent_result(stored: Any) -> str:
+        return taskseal.unwrap_text(task.task, subagent_results.KEPT + task.op_child, stored) or ""
+
     return [
         Copy("outbox draft", blob, draft_body, seq),
         Copy("outbox sealed event", stored_sealed, lambda stored: _with_lasting_keys(stored, public)),
         Copy("operation_result", kept_result, lambda stored: _with_lasting_keys(stored, public)),
         Copy("read_event", kept_output, lambda stored: _with_lasting_keys(stored, public)),
+        Copy("subagent result", kept_text, subagent_result),
     ]
 
 
@@ -1924,6 +1939,39 @@ def test_the_wipe_removes_the_result_of_a_run_placed_here_for_a_session_of_anoth
         assert await rig.rows("SELECT session_id::text FROM runner.placed_result") == [(kept,)]
         assert await rig.rows("SELECT task_id::text FROM runner.workvm") == [(still_open,)]
         assert taskkeys.current().key(closed, create=False) is None
+
+    run(store_dsn, tmp_path / "home", body)
+
+
+def test_the_wipe_removes_the_result_text_of_a_child_placed_here_for_a_parent_of_another_device(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """Review 1 of #5819: on the device of a child whose parent runs elsewhere the instruction's operation has no row,
+    and the child's session alone says whose the instruction is (`wipe.TABLE_OWNERS`). The wipe deletes the row with its
+    sealed result text; that of an open task's child stays."""
+
+    async def body(rig: Rig) -> None:
+        closed, still_open = uuid7(), uuid7()
+        for task in (closed, still_open):
+            child, operation = uuid7(), uuid7()
+            await rig.execute(
+                "INSERT INTO runner.session (id, task_id, org_id, wg_id, state, depth, parent_id)"
+                " VALUES (%s, %s, %s, %s, 'stopped', 1, %s)",
+                *(child, task, uuid7(), uuid7(), uuid7()),
+            )
+            await rig.execute(
+                "INSERT INTO runner.subagent_instruction (operation_id, child_session_id, parent_session_id,"
+                " created_at) VALUES (%s, %s, %s, %s)",
+                *(operation, child, uuid7(), AT),
+            )
+            async with rig.pool.connection() as conn, conn.transaction():
+                await subagent_results.keep(conn, task, operation, "the result")
+            if task == still_open:
+                kept = operation
+        await wiper(rig).note([closed], [])
+        assert await wiper(rig).attempt(await rig.row(closed), frozenset()) == "done"
+        left = await rig.rows("SELECT operation_id::text, final_text IS NOT NULL FROM runner.subagent_instruction")
+        assert left == [(kept, True)]
 
     run(store_dsn, tmp_path / "home", body)
 

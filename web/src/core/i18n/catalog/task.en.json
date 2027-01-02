@@ -147,6 +147,8 @@
   "sessions.device.reachable": "(reachable)",
   "sessions.device.unreachable": "(not reachable)",
   "sessions.runtime": "Runtime {duration}",
+  "state.running_job": "Ends after the running job",
+  "sessions.end_waits": "Its work is done; its end waits for a running job, since:",
   "sessions.device_failed": "Cancelled because the device failed or runs a runner below the minimum version",
   "sessions.runner_not_updated": "Moved after a release: the device was not updated in time; it did not fail",
   "sessions.tmux": "Start tmux",

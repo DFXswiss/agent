@@ -13,10 +13,12 @@ from datetime import timedelta
 import pytest
 
 from agent_hub.operations.resting import CUT_SECONDS
+from agent_hub.sessions import job_end
 from agent_hub.sessions.derive import MODEL_STOP_REASONS
+from agent_hub.stream.publish import MemoryPublisher
 from agent_runner.subagents import remote as runner_remote
 from tests.platform.hub.operations.support import Ops
-from tests.platform.hub.operations.test_remote_children import SUBAGENT, _remote_child, _route, _state
+from tests.platform.hub.operations.test_remote_children import SUBAGENT, _remote_child, _route, _state, reconciled
 from tests.platform.hub.orgs.support import Actor, new_id
 
 
@@ -67,6 +69,39 @@ def test_a_suspended_child_of_a_resting_parent_elsewhere_is_named(ops: Ops) -> N
     _set(ops, parent, "suspended")
     _set(ops, child, "idle")  # its own idle time suspends it first
     assert _named(ops) == set()
+
+
+def _keeps(ops: Ops, device: Actor | None = None) -> set[str]:
+    """The children whose end keeps the jobs, as the runner reads the device state."""
+    return runner_remote.ends_keeping_jobs(_state(ops, device or ops.scene.other_device))
+
+
+def test_only_the_end_of_a_child_whose_job_is_done_keeps_its_jobs(ops: Ops) -> None:
+    """ADR-088 amendment PR-5819 (step 3 of #5806): `end_keeps_jobs` names a `stopping` child the hub ended because its
+    job is done, and no other stop - not one without that reason, not a child that only rests, not a main session, and
+    none once its parent ends or ended or its task closed: those are carried out at once."""
+    task, parent, child = _resting(ops)
+    assert _keeps(ops) == set()
+    _set(ops, child, "stopping")  # a stop of the parent or of a person
+    assert _keeps(ops) == set()
+    _set(ops, child, "suspended", job_end.REASON)
+    assert _keeps(ops) == set()
+    _set(ops, child, "stopping", job_end.REASON)
+    assert _keeps(ops) == {child}
+    [entry] = [item for item in _state(ops, ops.scene.other_device)["sessions"] if item["session_id"] == child]
+    assert (entry["state"], entry["end_keeps_jobs"]) == ("stopping", True)
+    assert _keeps(ops, ops.device) == set()
+    for state in ("stopping", "stopped", "failed"):  # the parent's end ends the child at once
+        _set(ops, parent, state)
+        assert _keeps(ops) == set(), state
+    _set(ops, parent, "stopping", job_end.REASON)  # a main session is no child
+    assert _keeps(ops, ops.device) == set()
+    _set(ops, parent, "suspended")
+    assert _keeps(ops) == {child}
+    ops.desk.execute(
+        "UPDATE hub.task SET state = 'closed', closed_at = now(), status = 'completed' WHERE id = %s", task
+    )
+    assert _keeps(ops) == set()
 
 
 def test_a_child_beside_its_resting_parent_is_named_as_well(ops: Ops) -> None:
@@ -230,6 +265,42 @@ def test_a_job_below_a_child_on_any_device_is_named_with_every_session_above_it(
     _jobs(ops, ops.device, bottom, False)
     assert _busy(ops, other) == set()
     assert _named(ops) == {child, middle}
+
+
+def test_the_end_of_a_job_below_a_kept_end_reaches_the_device_that_waits_for_it_at_once(
+    ops: Ops, published: MemoryPublisher
+) -> None:
+    """ADR-088 amendment PR-5819: a child whose end keeps the jobs is listed with the job of a session below it on
+    another device, also while that session's own end waits for the job. Once the job ended, or the session, the child's
+    device is told to read its state; a repeated report and a job below a child that only rests tell nobody."""
+    _task, _parent, child = _resting(ops)
+    other = ops.scene.other_device
+    bottom = _beneath(ops, child, ops.device)
+    _jobs(ops, ops.device, bottom, True)
+    published.clear()
+    _jobs(ops, ops.device, bottom, False)  # the child only rests: nothing waits for the job
+    assert other.id not in reconciled(published)
+
+    _jobs(ops, ops.device, bottom, True)
+    _set(ops, child, "stopping", job_end.REASON)
+    assert _busy(ops, other) == {child}
+    _set(ops, child, "stopping")  # a stop that is carried out at once waits for nothing
+    assert _busy(ops, other) == set()
+    _set(ops, child, "stopping", job_end.REASON)
+    _jobs(ops, ops.device, bottom, False)
+    assert reconciled(published).count(other.id) == 1
+    assert _busy(ops, other) == set()
+    _jobs(ops, ops.device, bottom, False)
+    assert reconciled(published).count(other.id) == 1
+
+    _jobs(ops, ops.device, bottom, True)
+    _set(ops, bottom, "stopping", job_end.REASON)  # its own end waits for the job as well
+    assert _busy(ops, other) == {child}
+    seq = ops.outbox.position(ops.device) + 1
+    ended = ops.outbox.transition(seq, bottom, "stopped")
+    assert ops.outbox.statuses(ended, device=ops.device) == [(seq, "ok", None)]
+    assert reconciled(published).count(other.id) == 2
+    assert _busy(ops, other) == set()
 
 
 @pytest.mark.parametrize("state", ["stopping", "stopped", "failed"])

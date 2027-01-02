@@ -123,7 +123,8 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
    `outbox_held`) one of whose owner columns holds one of the IDs (`wipe.OWNER_COLUMNS`: the row's own `id`, and
    `task_id`, `dedicated_task_id`, `session_id`, `session_key`, `operation_id`, `object_id`, `event_id`,
    `prompt_id` - the task, session, operation, checkpoint or event the row belongs to).
-   A column that only refers to
+   Of a row of `subagent_instruction` the subagent's session (`child_session_id`) is an owner as well (`wipe.TABLE_OWNERS`, ADR-088 amendment PR-5819): on the device of a subagent whose parent runs elsewhere nothing else says that the row and its sealed result text are the task's.
+   Any other column that only refers to
    another object - a notice's `ref`, the checkpoint a session was restored from, a duplicate's original, a parent or
    child session, an author - is never matched: the row of an open task that names the closed task (a pending notice
    about it, a successor restored from its checkpoint) is the open task's and stays.

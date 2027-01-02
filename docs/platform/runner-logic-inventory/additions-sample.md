@@ -16,7 +16,7 @@ covers; decisions the inventory names in its notes as kept on purpose (for examp
 ## Items
 
 ### AS-01  Which message of a subagent counts as the result of an instruction
-- where: `src/agent_runner/subagents/results.py` `final` (102), `_outputs` (76), `_same_message` (55), `drafts` (44)
+- where: `src/agent_runner/subagents/results.py` `final` (138), `_outputs` (104), `_same_message` (79), `drafts` (68)
 - names: `agent_runner.subagents.results:final`, `agent_runner.subagents.results:final_text`, `agent_runner.subagents.results:_outputs`, `agent_runner.subagents.results:_same_message`, `agent_runner.subagents.results:newest`, `agent_runner.subagents.results:MARGIN`, `agent_runner.subagents.rules:cut_text`
 - kind: choose, fallback, threshold
 - decides: that the result of an instruction is the newest message of a transcript turn at or above its `turn_floor` and below its `turn_ceiling`, else the child's newest message when the next prompt was accepted, else the newest message at all, joined from the records of that message and cut to 64 KiB; drafts older than the child's creation minus one minute are not read.
@@ -31,7 +31,7 @@ covers; decisions the inventory names in its notes as kept on purpose (for examp
 - risk: medium
 
 ### AS-02  A session is reported `stopped` without the guest's confirmation when its VM does not run or the guest does not know it
-- where: `src/agent_runner/sessions/stop.py` `_control_stop` (23), `stop_session` (65), `_stopped` (53)
+- where: `src/agent_runner/sessions/stop.py` `_control_stop` (34), `stop_session` (79), `_stopped` (64)
 - names: `agent_runner.sessions.stop:_control_stop`, `agent_runner.sessions.stop:stop_session`, `agent_runner.sessions.stop:stop_guest`, `agent_runner.sessions.stop:_stopped`
 - kind: fallback, local-state
 - decides: that a session whose VM row is not `running`, or whose guest answers `not_found`, becomes `stopped` at once; that a guest which refuses or cannot be reached leaves it `stopping` until a later round tries again, with no limit of rounds.

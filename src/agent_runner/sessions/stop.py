@@ -6,6 +6,10 @@ The guest journals `stopping`/`stopped` as well; `records.advance` makes each on
 
 - A session whose VM is not running (stopped, deleted) or whose guest does not know it (`not_found`) cannot run any
   more: it becomes `stopped` at once.
+- A child session that ended so while its VM still exists was never stopped in its guest, which keeps it with its
+  user, its directories and its transcript, and starts nothing of it but removes nothing either: the stop is owed
+  (`runner.session.guest_stop_owed`, `OWED`) and carried out once the VM runs again
+  (`subagents.controller.Subagents.stop_left`, ADR-088 amendment PR-5819).
 - A guest that cannot be reached leaves the session `stopping`; the next reconcile run tries again.
 - A main session released or cut here for a move ends `stopped` with `device_short` and its cut, whoever stops it
   (`sessions.moving.move_end`, ADR-631); every other `stopped` carries no reason.
@@ -18,6 +22,13 @@ from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.sessions import moving, records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.vm import records as vm_records
+
+OWED = (
+    "UPDATE runner.session s SET guest_stop_owed = true WHERE s.id = %s AND s.depth > 0"
+    " AND EXISTS (SELECT 1 FROM runner.vm v WHERE v.id = s.vm_id AND v.state <> 'deleted')"
+)
+"""Mark the guest stop of a child session as owed (module docstring): its VM exists and does not run, so its guest
+still holds the session. A VM that is deleted took the session with its disk, and a main session is not marked."""
 
 
 async def _control_stop(env: SessionEnv, session_id: str, vm_id: str | None = None) -> tuple[str, str | None]:
@@ -50,15 +61,18 @@ async def stop_guest(env: SessionEnv, session_id: str, vm_id: str | None = None)
     return outcome
 
 
-async def _stopped(env: SessionEnv, session_id: str) -> None:
+async def _stopped(env: SessionEnv, session_id: str, *, unasked: bool = False) -> None:
     """`stopped`, without a reason - except a main session released or cut here for a move (`moving.move_end`, the
     only source of the end's fields): it ends with `device_short` and, after a cut, `cut` and `prompt_event_id`,
     whoever stops it (the releaser, the sessions reconcile, a daemon after a restart). Its turn goes from the moves'
-    memory (`Moves.turns`): the guest may never report the end."""
+    memory (`Moves.turns`): the guest may never report the end. `unasked`: no guest was asked because its VM does not
+    run, so the stop of a child in its guest is owed from this end on (`OWED`)."""
     async with env.transaction() as conn:
         moved = await moving.move_end(conn, env.context, session_id)
         reason = None if moved is None else moving.MOVED_END
         await records.advance(conn, env.outbox, session_id, "stopped", at=env.at(), reason=reason, extra=moved)
+        if unasked:
+            await conn.execute(OWED, (session_id,))
     moving.moves_of(env.context).turns.pop(session_id, None)
 
 
@@ -78,6 +92,6 @@ async def stop_session(env: SessionEnv, session_id: str, reason: str | None = No
     if outcome == "pending":
         env.line(f"stop_pending session_id={session_id} code={code}")
         return False
-    await _stopped(env, session_id)
+    await _stopped(env, session_id, unasked=outcome == "absent")
     env.line(f"stopped session_id={session_id}" + (" guest=absent" if outcome == "absent" else ""))
     return True

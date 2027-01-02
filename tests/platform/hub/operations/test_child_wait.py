@@ -5,15 +5,20 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
+from uuid import UUID
 
 import pytest
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.sessions import child_wait
+from agent_hub.sessions import child_wait, job_end, work
+from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import HUB, lock_task
+from agent_hub.sessions.transitions import lock_session, record
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_remote_children import _remote_child, _route, _state, reconciled
+from tests.platform.hub.tasks.support import frames
 
 NOW = datetime(2026, 12, 31, 12, 0, tzinfo=UTC)
 STOPPED = NOW - timedelta(minutes=5)
@@ -55,8 +60,74 @@ def test_the_wait_of_a_child_between_two_turns(
     state: str, stop: str | None, retry: datetime | None, order: str | None, expected: dict[str, str] | None
 ) -> None:
     ordered = (None, None, None) if order is None else (order, SINCE, LATER)
-    found = (stop, None if stop is None else STOPPED, retry, *ordered)
+    found = (stop, None if stop is None else STOPPED, retry, *ordered, None)
     assert child_wait.wait_of(state, found, NOW) == expected
+
+
+@pytest.mark.parametrize("state", ["stopping", "stopped", "idle"])
+def test_only_an_end_that_waits_for_a_job_names_it(state: str) -> None:
+    """ADR-088 amendment PR-5819."""
+    kept = work.meaning(work.WAIT, work.Wait(work.RUNNING_JOB, SINCE))
+    nothing = (None,) * 6
+    expected = _wait("running_job", SINCE) if state == "stopping" else None
+    assert child_wait.wait_of(state, (*nothing, kept), NOW) == expected
+    for other in (None, work.meaning(work.REST), work.meaning(work.WAIT, work.Wait(work.QUOTA_WAIT, SINCE))):
+        assert child_wait.wait_of(state, (*nothing, other), NOW) is None
+
+
+def _end_job_done(ops: Ops, task: str, child: str) -> datetime:
+    """The hub ends the child because its job is done, in the transition itself; its time."""
+    effects, now = Effects(), ops.hub.clock()
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        found, session = lock_task(connection, UUID(task)), lock_session(connection, child)
+        assert found is not None
+        assert session is not None
+        record(
+            connection,
+            found,
+            session,
+            "stopping",
+            job_end.REASON,
+            at=now,
+            received_at=now,
+            actor=HUB,
+            effects=effects,
+        )
+    effects.flush()
+    [(received,)] = ops.desk.rows(
+        "SELECT received_at FROM hub.session_transition WHERE session_id = %s ORDER BY seq DESC LIMIT 1", child
+    )
+    return cast(datetime, received)
+
+
+def test_an_end_that_waits_for_a_job_is_named_to_the_parent_and_to_people(ops: Ops, published: MemoryPublisher) -> None:
+    """ADR-088 amendment PR-5819: cause and beginning stand in the child's row, in its frame and in the device state of
+    its parent from the order on; the task does not wait with it. A stop that takes the reason away ends the wait."""
+    task, parent, request, child = _remote_child(ops)
+    other = ops.scene.other_device
+    _route(ops, request, child, "accepted", other)
+    for state in ("vm_assigning", "working", "idle"):
+        ops.outbox.statuses(ops.outbox.transition(ops.outbox.position(other) + 1, child, state), device=other)
+    before = ops.desk.task(task)
+    published.clear()
+    since = _end_job_done(ops, task, child)
+    named = {"kind": "wait", "cause": "running_job", "since": format_time(since)}
+    row = ops.desk.session(child)
+    assert (row["state"], row["meaning"]) == ("stopping", named)
+    assert [frame["session"]["meaning"] for frame in frames(published, "session")] == [named]
+    assert ops.device.id in reconciled(published)  # the parent's device reads it at once
+    [entry] = _state(ops, ops.device)["remote_children"]
+    assert (entry["state"], entry["wait"]) == ("stopping", _wait("running_job", since))
+    assert (ops.desk.task(task)["state"], ops.desk.task(task).get("waits")) == (before["state"], before.get("waits"))
+
+    stop = ops.decide(parent, "subagent.stop")[0]
+    published.clear()
+    assert _route(ops, stop, child)[0][1] == "ok"
+    ends = {"kind": "end", "cause": None, "since": None}
+    assert ops.desk.session(child)["meaning"] == ends
+    assert [frame["session"]["meaning"] for frame in frames(published, "session")] == [ends]
+    [entry] = _state(ops, ops.device)["remote_children"]
+    assert (entry["state"], "wait" in entry) == ("stopping", False)
 
 
 def test_the_parents_device_reads_what_a_remote_child_waits_for(ops: Ops, published: MemoryPublisher) -> None:

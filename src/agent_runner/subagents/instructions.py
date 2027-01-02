@@ -23,7 +23,11 @@ the guest's `prompt_id`. The rows hold no text (the prompt is the operation's pa
   prompt and could not hand it to the agent; the instruction ends without a turn (`ended_at` without `accepted_at`,
   `Instruction.not_taken`), so the next one is handed over. An acceptance that follows after all (the runner
   restarted and registered it again before it read the refusal) opens it again (`accepted`);
-- `result_message` (`turns.Turns._turn_ended`): the `message_id` of the result, kept once the end was handled.
+- `result_message` (`turns.Turns._turn_ended`): the `message_id` of the result, kept once the end was handled;
+- `keep_text` (`results.keep`, with that end or the child's own): the result text, sealed with the key of its task
+  (`final_text`, migration `20270102123400_subagent_kept_result`), so the answer outlasts the outbox drafts and the
+  child. It is the only text of a row and is read by `kept_text` alone, never with `COLUMNS`: the passes that read the
+  instructions of every child each second carry no text.
 
 **Live** instructions are the delivered ones and those whose operation is still `executing` (its executor waits for
 its turn). A row that was never delivered and whose operation ended (failed, or failed `timeout` after a restart of
@@ -86,6 +90,23 @@ async def result_message(conn: AsyncConnection[Any], operation_id: str, message:
         "UPDATE runner.subagent_instruction SET result_message = %s WHERE operation_id = %s AND result_message IS NULL",
         (message, operation_id),
     )
+
+
+async def keep_text(conn: AsyncConnection[Any], operation_id: str, sealed: str, *, renew: bool = False) -> None:
+    """Keep the sealed result text of an instruction (`results.keep`); only the first one is kept, unless `renew`."""
+    await conn.execute(
+        "UPDATE runner.subagent_instruction SET final_text = %s WHERE operation_id = %s AND (final_text IS NULL OR %s)",
+        (sealed, operation_id, renew),
+    )
+
+
+async def kept_text(conn: AsyncConnection[Any], operation_id: str) -> str | None:
+    """The sealed result text of an instruction; None when none is kept (module docstring)."""
+    cursor = await conn.execute(
+        "SELECT final_text FROM runner.subagent_instruction WHERE operation_id = %s", (operation_id,)
+    )
+    row = await cursor.fetchone()
+    return None if row is None else row[0]
 
 
 async def add(

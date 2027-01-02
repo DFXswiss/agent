@@ -35,7 +35,7 @@ import type { StoreState } from '../../../core/store/store';
 import { useNow } from '../../countdown/useNow';
 import { sessionVm } from '../../../core/tasks/placement';
 import { type LiveList, useLiveList } from '../../hooks/useLiveList';
-import { shownState, type Shown as ShownRow } from '../../../core/sessions/shown';
+import { endWaitsSince, shownState, type Shown as ShownRow } from '../../../core/sessions/shown';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import type { RowAttributes } from '../../lists/WindowedList';
@@ -76,6 +76,7 @@ export const STATE_RING: Readonly<Record<string, RingKind>> = {
   stopped: 'done',
   pending: 'wait',
   unknown: 'cancel',
+  running_job: 'wait',
 };
 
 /** The state of a session: its ring and its word; one that waits or whose device is silent never reads as working
@@ -90,6 +91,18 @@ export function SessionState({ row }: { readonly row: ShownRow }) {
       code={shown}
       testId="session.state"
     />
+  );
+}
+
+/** Why a session that is being ended has not ended yet, and since when: a job still runs that its end would end
+ *  (`endWaitsSince`, ADR-088). Nothing for every other session. */
+export function EndWait({ row }: { readonly row: ShownRow }) {
+  const { t } = useI18n();
+  const since = endWaitsSince(row);
+  return since === null ? null : (
+    <span data-testid="session.end-waits">
+      {t('task.sessions.end_waits')} <TimeLabel at={parseTime(since)} testId="session.end-waits.since" />
+    </span>
   );
 }
 
@@ -136,6 +149,7 @@ function Facts({ entry, device, reachable, usage }: Shown & { readonly entry: Se
           </span>
         )}
       </span>
+      <EndWait row={entry.row} />
       <Runtime row={entry.row} />
       <span data-testid="session.model">
         {model === null ? t('task.sessions.model.none') : t('task.sessions.model', { model })}

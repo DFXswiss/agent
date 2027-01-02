@@ -491,6 +491,8 @@ LIST_SECONDS = 10.0
 OLDER_AGAIN_SECONDS = 5.0
 """How long after a question for a job from before this daemon the VM is asked again while one may run
 (`WorkVms.older_job`): each question is a process on this device."""
+FOLLOW_SECONDS = 30.0
+"""How long one question for the end of a job stays open in its VM (`WorkVms.job_ended`)."""
 RESUME_FAILED = "The stopped work VM could not start yet: "
 """The tool error `unavailable` of a call whose stopped VM did not start, before the reason."""
 RESUMING = (
@@ -7217,6 +7219,47 @@ class WorkVms:
         unreadable answer and a list that may leave a job out count as running). All VMs are asked at once: callers
         bound the whole question."""
         return any(await asyncio.gather(*(self._busy(vm) for vm in vms)))
+
+    async def job_ended(self, session_ids: Collection[str], vms: Sequence[WorkVm]) -> bool:
+        """Wait until a job that runs for one of the sessions or in one of the VMs ended (ADR-088 amendment PR-5819:
+        the end of a subagent waits for it, `subagents.turns.Turns.job_ended`). True once the first one found ended, or
+        when none runs: the caller looks again at all of them. The VM itself is asked with a question that stays open
+        until the job ended (`workvm-job wait`), so also a job nobody of this daemon follows is seen at its end. False
+        when a VM does not say it: no readable answer, a list that may leave a job out (`_leaves_out`), or `running`
+        long before the time of the question was over - a VM is never asked without a pause."""
+        try:
+            found = await self._job_among(session_ids, vms)
+            while found is not None:
+                vm, job_id = found
+                asked = time.monotonic()
+                view = await self._wait(vm, {"job_id": job_id, "wait_seconds": FOLLOW_SECONDS, "limit": 1}, "")
+                if view.state != "running":
+                    self._record(job_id, view)
+                    return True
+                if time.monotonic() - asked < FOLLOW_SECONDS / 2:
+                    return False
+        except WorkVmError:
+            return False
+        return True
+
+    async def _job_among(self, session_ids: Collection[str], vms: Sequence[WorkVm]) -> tuple[WorkVm, str] | None:
+        """A running job of one of the sessions or in one of the VMs, with its VM; None when none runs."""
+        vm_ids = {vm.id for vm in vms}
+        for job_id, run in list(self.runs.items()):
+            if run.identity.session_id in session_ids or run.workvm_id in vm_ids:
+                vm = await records.get(self.deps.db, run.workvm_id)
+                if vm is not None and vm.state == "running":
+                    return vm, job_id
+        for vm in vms:
+            if vm.state != "running":
+                continue
+            listed = await self._jobs(vm)
+            running = next((str(job["job_id"]) for job in listed if job["state"] == "running"), None)
+            if running is not None:
+                return vm, running
+            if await self._leaves_out(vm, listed):
+                raise WorkVmError("workvm_answer_invalid")
+        return None
 
     async def withdraw(self, task_id: str, session_ids: Collection[str]) -> list[Waiter]:
         """Take the starts of the task out of the queue for the cut of its turn (ADR-631 section 6 step 3.3), called

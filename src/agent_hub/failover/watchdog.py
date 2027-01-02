@@ -68,6 +68,12 @@ every hub process) ends a session that stays longer:
   the device ends for a move (`stopping` with `device_short`, or one with an open release mark, ADR-631 section 3 step
   4) is the exception: its end creates the next main session on the device with room (`prompts.carry_over`), unless a
   person asked to stop it (`session.control` `stop`): then none follows (03-api.md section 4.6.3).
+- **Not stalled: an end its device keeps for a running job** (ADR-088 amendment PR-5819): a subagent the hub ended
+  because its job is done ends no running job (`agent_hub.sessions.job_end.KEEPS_JOBS`), so its device leaves it as it
+  is while one runs. The heartbeat names it then in the state it rests in, not `stopping`: that is how the hub sees that
+  its order is kept, and it waits however long the job takes (`end_kept`). Once the device names it `stopping`, or a
+  complete heartbeat leaves it out, the stop is judged as any other. Every other stop keeps its limit, whatever the
+  heartbeat names.
 - **A prompt that is never delivered** (owner's addendum of 2026-12-01: three prompts to a waiting or suspended
   session were not delivered for 30 minutes to hours, and each time only `session stop` and the same prompt again
   helped): a main session `idle` or `suspended` that holds a prompt undelivered for `PROMPT_SECONDS` (both the prompt
@@ -159,8 +165,8 @@ from agent_hub.db.pool import transaction
 from agent_hub.device.features import START_CONFIRMED, announced
 from agent_hub.monitor import store as monitors
 from agent_hub.scheduler import load, reschedule, sessionvms
-from agent_hub.sessions import child_retry, prompts, recovery, retry
-from agent_hub.sessions.derive import FAILED, INTERRUPTED_SQL, STARTUP, STOPPED, STOPPING
+from agent_hub.sessions import child_retry, job_end, prompts, recovery, retry
+from agent_hub.sessions.derive import ENDING, FAILED, INTERRUPTED_SQL, STARTUP, STOPPED, STOPPING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow
 from agent_hub.sessions.transitions import SessionRow, record
@@ -516,14 +522,32 @@ def rests(state: str, depth: int, named: str | None) -> bool:
     return depth > 0 and state in STARTUP and named in WAITING
 
 
+KEPT_END_SQL = (
+    f"SELECT {HEARD_NOW} FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
+    f" WHERE s.id = %s AND {job_end.KEEPS_JOBS}"
+)
+"""What the heartbeats say of a subagent whose end ends no running job, by the primary keys; no row for any other."""
+
+
+def end_kept(connection: Connection, session_id: UUID, now: datetime) -> bool:
+    """The device keeps the end of this `stopping` subagent for a running job (module docstring): the hub ended it with
+    that order, and the last frame that named it gave a state that does not end, or the device did not say yet which
+    sessions it has."""
+    found = connection.execute(KEPT_END_SQL, (session_id,)).fetchone()
+    if found is None:
+        return False
+    said = Heard.of(found[0], now)
+    return said.late is None if said.named is None else said.named not in ENDING
+
+
 @dataclass(frozen=True)
 class Judged:
     """How the watchdog judges a session it reads in a state (module docstring): the moment the age of the state counts
     from, how far the hub's knowledge of a waiting session's prompts runs behind, whether the device shows the session
-    at work (`Heard.works`) or a subagent at rest (`rests`), which ends the judgment, when it last named a waiting
-    session at work, how much later the limit of a session that moved on or that no frame names runs out (`held`,
-    `Heard.late`), the state the heartbeat named (`named`), and when the last turn of a waiting session ended by its
-    device's clock (`ended`, `ENDED_SQL`)."""
+    at work (`Heard.works`), a subagent at rest (`rests`) or an end it keeps for a job (`end_kept`), which ends the
+    judgment, when it last named a waiting session at work, how much later the limit of a session that moved on or that
+    no frame names runs out (`held`, `Heard.late`), the state the heartbeat named (`named`), and when the last turn of
+    a waiting session ended by its device's clock (`ended`, `ENDED_SQL`)."""
 
     since: datetime
     behind: timedelta = timedelta(0)
@@ -564,8 +588,11 @@ def judged(
     lags: dict[UUID, timedelta] | None = None,
 ) -> Judged:
     """The judgment of a session in a watched state, from the heartbeat, the operations and the reports of its device;
-    `lags` keeps the delay of each device for the pass. Any other state, and `stopping`, counts from `since`."""
-    if state == STOPPING or (state not in MAX_SECONDS and state not in WAITING):
+    `lags` keeps the delay of each device for the pass. Any other state, and `stopping`, counts from `since`; the end
+    of a subagent its device keeps for a running job is not judged (`end_kept`)."""
+    if state == STOPPING:
+        return Judged(since, works=depth > 0 and end_kept(connection, session_id, now))
+    if state not in MAX_SECONDS and state not in WAITING:
         return Judged(since)
     said = heard(connection, device_id, session_id, now)
     if said.works or rests(state, depth, said.named):

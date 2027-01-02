@@ -34,7 +34,9 @@ its `operation_id` and the `reason` it waits. This area follows the chain:
 - `turn_refused`: a child whose last turn the model provider refused, while the platform still continues it, is answered
   `idle` with the `cause` of its wait (ADR-4686), and so is a child without a model access;
 - `rests_elsewhere`: the same for a child on another device, from the `wait` the hub lists for it; without one it is
-  answered `unknown`, never `working`.
+  answered `unknown`, never `working`;
+- `ends_elsewhere`: a child on another device whose end waits for a running job is answered `stopping` with that `cause`
+  and its beginning.
 """
 
 from __future__ import annotations
@@ -124,7 +126,12 @@ CAUSE_UNNAMED = (
     " its instruction runs: the instruction or its result may be on the way, or the hub or the subagent's device is"
     " too old to name a wait."
 )
+CAUSE_KEPT_END = (
+    "The subagent's work is done and it takes no more instructions; its end waits since {since} until the job that"
+    " still runs for it has ended ({code}). Its result is answered once it has ended."
+)
 LISTED_CAUSES = {
+    "running_job": CAUSE_KEPT_END,
     "model_authentication_failed": CAUSE_LOGIN,
     "model_access_unavailable": CAUSE_MISSING,
     "model_quota_exhausted": CAUSE_USED_UP,
@@ -330,6 +337,18 @@ async def rests_elsewhere(
     if await guest_features.current_guest(conn, caller.vm_id, guest_features.SUBAGENT_RETRY):
         out["cause"] = CAUSE_UNNAMED.format(state=state) if named is None else named
     return out
+
+
+async def ends_elsewhere(
+    conn: Any, caller: LocalSession, answer: Mapping[str, Any], entry: Mapping[str, Any]
+) -> dict[str, Any]:
+    """`answer` about a child on another device that is `stopping`, with the `cause` of the wait the hub lists for its
+    end: a job that still runs (`running_job`, ADR-088 amendment PR-5819). As it is without such a wait, and for a guest
+    that does not know the field."""
+    named = listed_cause(entry.get(WAIT_FIELD))
+    if named is None or not await guest_features.current_guest(conn, caller.vm_id, guest_features.SUBAGENT_RETRY):
+        return dict(answer)
+    return {**answer, "cause": named}
 
 
 def listed_cause(wait: object) -> str | None:

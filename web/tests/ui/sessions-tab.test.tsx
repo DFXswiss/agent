@@ -237,7 +237,13 @@ describe('facts of the windowed rows', () => {
     const view = show({ state: 'stopped', ended_at: '2026-11-21T12:05:00.000Z' });
     expect(await screen.findByTestId('session.device.reachable')).toHaveAttribute('data-reachable', 'false');
     const none = screen.getByTestId('session.usage').textContent;
+    expect(screen.queryByTestId('session.end-waits')).toBeNull();
     view.unmount();
+    // a finished subagent whose end waits for a job says so
+    const meaning = { kind: 'wait', cause: 'running_job', since: '2026-11-21T12:00:00.000Z' };
+    const waits = show({ state: 'stopping', meaning });
+    expect(screen.getByTestId('session.end-waits')).toHaveTextContent('its end waits for a running job');
+    waits.unmount();
     // a session with usage in the store shows its counter
     putUsage(t.store, TASK, 'facts-session', usage(4321));
     show({ session_id: 'facts-session', device_id: null, state: 'stopped' });

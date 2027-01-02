@@ -133,6 +133,22 @@ describe('the device of the overview', () => {
   });
 });
 
+describe('the state of the overview', () => {
+  it('says what the end of a finished subagent waits for, and since when', async () => {
+    const meaning = { kind: 'wait', cause: 'running_job', since: '2026-11-21T12:00:00.000Z' };
+    await page({ session: { state: 'stopping', meaning } });
+    expect(tile('state')).toHaveTextContent('Ends after the running job');
+    expect(within(tile('state')).getByTestId('session.end-waits')).toHaveTextContent('its end waits for a running job');
+    expect(within(tile('state')).getByTestId('session.end-waits.since')).toBeInTheDocument();
+  });
+
+  it('names no wait for a session that just ends', async () => {
+    await page({ session: { state: 'stopping', meaning: { kind: 'end', cause: null, since: null } } });
+    expect(tile('state')).toHaveTextContent(/Stopping$/);
+    expect(screen.queryByTestId('session.end-waits')).toBeNull();
+  });
+});
+
 describe('the figures of the overview', () => {
   it('adds the tokens in and out, names both, and the cost with its basis', async () => {
     await page({ usage: USAGE });

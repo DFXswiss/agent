@@ -185,9 +185,16 @@
   nothing keeps them (`agent_hub.operations.resting`, ADR-093 addendum PR-4761): the hub's word that nobody is about to
   instruct the child, with which its device ends it before an outdated VM moves although it does not know the parent
   (05-runner.md section 3.6 step 0); an older runner reads past the field and keeps the VM.
-- `jobs_below: true` on a `suspended` child while a job is reported running for a session at any depth below it, on
-  whatever device (`agent_hub.operations.resting.jobs_below`, ADR-093 addendum PR-5503): the end of the child would end
-  that session and its job, so its device keeps it; `parent_rests` is then left out. An older runner reads past it.
+- `jobs_below: true` on a `suspended` child, and on a `stopping` one with `end_keeps_jobs`, while a job is reported
+  running for a session at any depth below it, on whatever device (`agent_hub.operations.resting.jobs_below`, ADR-093
+  addendum PR-5503): the end of the child would end that session and its job, so its device keeps it; `parent_rests` is
+  then left out. An older runner reads past it.
+- `end_keeps_jobs: true` on a `stopping` child the hub ended because its job is done (`state_reason`
+  `job_end.KEEPS_JOBS`, ADR-5806 section 3, ADR-088 amendment PR-5819): the hub's order that this end ends no running
+  job. Its device stops the child only once no job runs that the end would end (05-runner.md section 13) and leaves
+  it as it is until then. Every other stop carries no field and is carried out at once: the field is left out once the
+  task closed or the parent ends or ended, and a stop of a person or of the parent that meets such an end takes its
+  reason away (`job_end.at_once`). An older runner reads past the field and stops the child at once, as before.
 - per session, only when an area registers it (ADR-820, work package WP-00): the fields of
   `<area>/session_decisions.py:FIELDS` (`agent_hub.device.decisions.session_fields`), each read once for all entries.
 """
@@ -218,6 +225,7 @@ from agent_hub.placement import density
 from agent_hub.scheduler import load, settings
 from agent_hub.sessions import (
     controls,
+    job_end,
     prompts,
     pull_repos,
     question_rule,
@@ -385,7 +393,11 @@ def _together(request: StateRequest, rows: list[tuple[Any, ...]]) -> _InRounds:
         ahead.append(load.pinned_tasks_read(chosen))
     suspended = [str(row[0]) for row in rows if row[6] > 0 and row[4] == SUSPENDED]
     if suspended:
-        ahead += [resting.resting_read(suspended), resting.jobs_below_read(suspended)]
+        ahead.append(resting.resting_read(suspended))
+    # `jobs_below` is asked for a suspended child and for one whose end keeps the jobs (`_resting`)
+    keeping = [str(row[0]) for row in rows if row[6] > 0 and (row[4] == SUSPENDED or row[30])]
+    if keeping:
+        ahead.append(resting.jobs_below_read(keeping))
     offers, routed, placed = kept.rounds(
         request.connection,
         [
@@ -465,11 +477,14 @@ def _name_placed(placed: _Placed, sessions: list[dict[str, Any]], below: bool) -
 
 
 def _resting(request: StateRequest, sessions: list[dict[str, Any]], routed: Mapping[str, prompts.Routed]) -> None:
-    """`jobs_below` of each suspended child with a job running below it, and `parent_rests` of each other one whose
-    parent rests (module docstring); without a suspended child nothing is read."""
-    children = [item["session_id"] for item in sessions if item["depth"] > 0 and item["state"] == SUSPENDED]
+    """`jobs_below` of each suspended child, and of each whose end keeps the jobs, with a job running below it, and
+    `parent_rests` of each other suspended one whose parent rests (module docstring); without such a child nothing is
+    read."""
+    below = [item for item in sessions if item["depth"] > 0]
+    children = [item["session_id"] for item in below if item["state"] == SUSPENDED]
+    keeping = [item["session_id"] for item in below if item["state"] == SUSPENDED or "end_keeps_jobs" in item]
     found = resting.of(request.connection, children, routed)
-    busy = resting.jobs_below(request.connection, children)
+    busy = resting.jobs_below(request.connection, keeping)
     for item in sessions:
         if item["session_id"] in busy:
             item["jobs_below"] = True
@@ -569,6 +584,8 @@ def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[s
     item.update(_vm(row, pinned=row[1] in mains.pinned))
     if row[13]:
         item["task_closed"] = True
+    if row[30]:
+        item["end_keeps_jobs"] = True  # ended because its job is done: its device ends no running job with it
     if row[22]:
         item["logs_read"] = True  # production logs stay with the permitted provider families (ADR-775 section 3)
     # the program the task is pinned to (ADR-1027 owner decision 6), left out for a task without a pin
@@ -618,7 +635,9 @@ SESSIONS_SQL = (
     " (SELECT v.id FROM hub.vm v WHERE v.id = s.join_vm_id AND v.device_id = s.device_id AND v.wg_id = s.wg_id"
     " AND v.state = 'running' AND s.vm_id IS NULL),"
     # the access kind of the session's combination, whose models a session of a further program runs (`_program`)
-    " COALESCE(sc.access_kind, (SELECT c.access_kind FROM hub.task_combination c WHERE c.task_id = s.task_id))"
+    " COALESCE(sc.access_kind, (SELECT c.access_kind FROM hub.task_combination c WHERE c.task_id = s.task_id)),"
+    # the end of a child whose job is done ends no running job (`end_keeps_jobs`, module docstring)
+    f" {job_end.KEEPS_JOBS}"
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
     " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
     " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"

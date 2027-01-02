@@ -1475,6 +1475,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
 - Endpoint: `POST /v1/sessions/{session}/control`
   - Right: task:write
   - Request → Response: `{action:"interrupt"|"stop"}` → `{}`; the hint `session.control` may be lost, so neither action depends on it (CONTROL-DELIVERY): `stop` moves a session with a device to `stopping` at once (every reconcile of the device stops it), an `interrupt` of a `working` session stays in the device state (`interrupt_at`) while the turn it was sent to lasts
+    A `stop` that meets a session the hub is ending because its job is done takes that reason away, so its device no longer keeps the end back for a running job (`end_keeps_jobs`, ADR-088 amendment PR-5819).
 - Endpoint: `POST /v1/sessions/{session}/orchestrator`, `GET` the same
   - Right: owner (the request: browser session of the task owner only; the `GET` also the owner's agent with full access, never the agent of a session)
   - Request → Response: the session as the user's main orchestrator on DFX hardware (KOR-57, ADR-082 §6): request → `{session_id,device_id,available,reason,requested_at,pairing}`, `409 orchestrator_unavailable`; `11-agent-access.md` §4 and §11
@@ -2069,6 +2070,7 @@ Task rows of a `scheduling` task carry
 given, kept for tasks stored with them; absent otherwise): the step of the countdown panel (06-web.md §4.4).
 A task row also carries `waits` (ADR-4759): every part of the task that waits or that the hub cannot see, the oldest first and at most 20, each `{cause, since, until, session_id, operation_id}`, also while another part works; absent from an older hub.
 Every row of a session carries `meaning` (ADR-4759, `contracts/common.json#/$defs/session_meaning`): what the session does, `{kind, cause, since}`, while its `state` stays the one the device reported last; absent from an older hub.
+A `stopping` subagent whose end waits for a running job is `wait` with the cause `running_job` since the hub's order (ADR-088 amendment PR-5819); no task waits with that cause.
 The `state` of a task is `pending` while nothing of the task works and something of it waits, and `unknown` while its device does not answer (02-data-model.md §2.4.1); the rows of the device API say `scheduling` for both, with the state itself in `task_state`.
 `wait_until` (time or null) stands on every record that stores a time (ADR-4783).
 It also stands, null when the time is unknown, on `model_retry` and the records named here: those of `pending` whose wait names a time (`pending/quota_wait` and `pending/github_wait`, HOT-52: an operation of a live session waits for the GitHub account's quota and is checked again at that time,
@@ -2870,6 +2872,7 @@ A device whose runner stays below the minimum version (KONZEPT E-89) is the poin
   `sandbox_ready` (10 min), `agent_starting` (15 min), `prompt_delivering` (20 min), `resuming` (20 min): `failed` with
   `stalled` by the hub, `reconcile` to the device, then the automatic next attempt; `stopping` beyond 10 min ends
   `stopped` with `stalled`.
+  **An end kept for a running job (ADR-088 amendment PR-5819)** is the one exception: a `stopping` subagent listed with `end_keeps_jobs` (§6.1) is left alone while the heartbeat names it in a state that does not end, or the device did not say yet which sessions it has (`watchdog.end_kept`).
   **A start without a VM goes on elsewhere (ADR-2928):** a session 2 min in `requested` or 5 min in `vm_assigning` (`watchdog.PLACE_SECONDS`) on a device that announced `start.confirmed` is ended `stalled` as soon as another device has room for it, and its next attempt starts at once with the same prompt, never as the end of the task, however often.
   Without such a device the start goes on until its maximum; then its attempt is created as well.
   **A late report ends no start (2026-12-30):** the watchdog counts these times from two more facts than the hub's clock.
@@ -6984,7 +6987,9 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     `sessions[].parent_elsewhere:true` with `child_prompts:[{operation_id,params_event_id,triggered_by}]` – a child the hub placed on this device for a parent on another device and its instructions the device has neither accepted nor refused yet, while their operation is `accepted` or `executing` (the `subagent.request` and the routed `subagent.instruct` operations;
     the device starts it although it did not ask for it; its model access is decided with its placement, §8.3), and with it `jobs:true` – the hub keeps a job of this child reported running (`jobs` of its `session_transition`; the device reports again while that differs from its own work VM jobs);
     `sessions[].parent_rests:true` (ADR-093 addendum PR-4761) – the parent of this `suspended` child and every ancestor rest and nobody is about to instruct it (05-runner.md §3.6 step 0): its device may end it before its outdated VM moves, also when the parent has no session on that device; left out otherwise;
-    `sessions[].jobs_below:true` (ADR-093 addendum PR-5503) – a job is reported running for a session at any depth below this `suspended` child, on any device: its device does not end it for the move of its VM, and `parent_rests` is left out; absent while no such job is reported;
+    `sessions[].jobs_below:true` (ADR-093 addendum PR-5503) – a job is reported running for a session at any depth below this `suspended` child, or below a `stopping` one with `end_keeps_jobs` (PR-5819), on any device: its device does not end it for the move of its VM, `parent_rests` is left out, and the end that keeps jobs waits for it; absent while no such job is reported;
+    `sessions[].end_keeps_jobs:true` (ADR-088 amendment PR-5819, step 3 of #5806) – the hub ended this `stopping` child because its job is done (reason `job_done`), and that end ends no running job: its device stops it only once no job runs that the end would end (05-runner.md §13);
+    the field is left out for every other stop, once the task closed and once the parent ends or ended, so those are carried out at once;
     `remote_children:[{session_id,parent_session_id,state?,wait?,accepted?,refused?,setting_failure?}]` – children of this device's sessions placed on another device (until an hour after their end) with their state at the hub, the `subagent.instruct` operations the child's device accepted and those it refused for good (`refused:[{operation_id,code}]`, the device fails the operation with `code`),
     each while the parent's device has not completed the operation, and for a child that failed at its start because no model access serves the model it took from its owner's setting for subagents `setting_failure:{model_id,reason}` (ADR-1032 §3: the device fails the `subagent.request` with the sentence that names the setting, §8.3);
     `wait:{reason,since,until?}` names what a child between two turns waits for, since when and until which known time (a refused turn or a missing access, ADR-4686); it is absent when the hub knows no wait, and `get_subagent_result` then answers `unknown` while an instruction is open;
@@ -9014,13 +9019,16 @@ Integers reject booleans.
   - Arguments: `{session_id,wait_seconds?≤30}`
   - Result: `{session_id,state,final_text?,finished_at?,instruction_id?,reason?,cause?}` – only for child sessions of the calling session; answers the child's newest instruction (ADR-088 §1): `working` (or a start state) with `instruction_id` while it waits or its turn runs; `idle`/`suspended` with `final_text`, `finished_at` (end of that turn) and `instruction_id` once that turn ended;
     `stopped` with `final_text` of the last turn, `finished_at` and `instruction_id`; `failed` with `finished_at`.
-    `final_text` = last assistant message of the turn (≤ 64 KiB); empty when read an hour or more after the turn ended (watch window and outbox retention, `05-runner.md` §2.3); for a child on another device (ADR-631 §7) readable while the child lives and empty from an hour after it ended (`05-runner.md` §13).
+    `final_text` = last assistant message of the turn (≤ 64 KiB), kept with the instruction on the answering device when the end of the turn is handled (ADR-088 amendment PR-5819, `05-runner.md` §13 "Result").
+    It is the same at any later time, also after the child ended and for a child on another device (ADR-631 §7), until the task is closed and wiped.
+    Only a turn that ended without a message, or an instruction from before that change, is read from the outbox and may be empty an hour or more after the turn ended (`05-runner.md` §2.3).
     For an instruction the subagent's guest took and its agent did not (`prompt_refused` `delivery_failed`), `final_text` is a fixed sentence that says so; empty for a child on another device.
     `wait_seconds` (30 when absent) waits for the end of the newest instruction's turn or of the child; an answer while that turn waits or runs carries `wake?` for a main session (WAKE-NOTE): it gets a prompt when the turn ends, so with nothing else to do it ends its turn instead of asking again (`05-runner.md` §9 "Wake").
     A child on a guest before ADR-088 answers the former shapes (no `instruction_id`, `final_text` only once `stopped`)
     A failed child and a child that waits because a device refused it for capacity carry `reason?` (`{code, detail?}`) and `cause?` (one sentence) for a guest with SUBAGENT-RETRY; with the first child's ID the tool answers the hub's newest attempt of a refused child (`05-runner.md` §13)
     The `cause` of a waiting child with the hub's attempt listed says that the platform tries it again on another device; of one the hub has not decided about yet, only that the hub has not decided yet whether another device takes it
     A child that waits after a refused turn or for an access is `idle` with the `cause` and the beginning of the wait and without `final_text`, also on another device (`remote_children[].wait`); a child on another device that rests with an open instruction and no named wait is `unknown`, never `working` (ADR-4686; a guest without that change reads `idle` or `suspended`)
+    A `stopping` child on another device whose end waits for a running job names that `cause` and its beginning as well (ADR-088 amendment PR-5819)
 
 The work VM tools (`workvm_*`, `13-work-vm.md` §3) and the platform browser tools (`browser_navigate`,
 `browser_snapshot`, `browser_click`, `browser_hover`, `browser_type`, `browser_select`, `browser_press`,
@@ -9736,7 +9744,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Formal checks (runner): prompt 1–32768 chars; runner pre-check: `session_id` is a child of the requesting session in the same task that has not ended (else `rejected` `not_found`; the hub cannot read the parameters); a suspended child is resumed, so the measured room of its VM is checked (`limit_exceeded`; no number of running children, ADR-075 addendum 2) (ADR-088 §1)
   - Dedupe fields: – (idempotency key only)
   - Window: –
-  - Result: `{session_id,instruction_id}` once the child's guest registered the prompt (`prompt_id` = operation ID, the child's sender line); instructions of one child are handed over one at a time in the order of their creation, one per turn (the next waits until the previous one was accepted and its turn ended); a suspended child is resumed first; a child that ended meanwhile ⇒ `not_found`
+  - Result: `{session_id,instruction_id}` once the child's guest registered the prompt (`prompt_id` = operation ID, the child's sender line); instructions of one child are handed over one at a time in the order of their creation, one per turn (the next waits until the previous one was accepted and its turn ended); a suspended child is resumed first.
+    A child that ended meanwhile ⇒ `not_found`, and so does a child the hub ends because its job is done while a running job still holds that end (`end_keeps_jobs`, 05-runner.md §13)
 - Type: `subagent.stop`
   - Params: `{session_id}`
   - Formal checks (runner): runner pre-check as `subagent.instruct` (without the limits) (ADR-088 §1)
@@ -10419,6 +10428,7 @@ and no replacement could be made, HOT-34), `guest_unreachable`, `sandbox_failed`
 also the operation code with which a cut turn's waiting `workvm.request` ends), `skills_unavailable` (the organization's skill source could not be resolved, read or validated, or the guest lacks the change `ADR-433-skills`; ADR-433 §5 - no automatic next attempt, the admins are notified with `skills.failed`).
 Stop reasons of an `idle` session and of its `idle` task (in `session.state_reason` and `task.state_reason`, ADR-4581): `model_rate_limit`, `model_overloaded`, `model_server_error`, `model_authentication_failed`, `model_billing_error`.
 The model provider refused the request of the turn that ended; `task.state_at` is the time the hub received the stop, and the next turn that works clears the reason.
+End reason of a `stopping` session (in `session.state_reason`, `contracts/common.json#/$defs/session_end_reason`): `job_done`, a subagent the hub ends because its job is done; its `meaning` names the wait `running_job` until that end is carried out (ADR-088 amendment PR-5819).
 A task row is `working` while a session of it works, a subagent of it starts or resumes, or an operation of a live session of it is `accepted` or `executing`; `idle` without a reason means that nothing of it works and nothing pending wakes it (02-data-model.md section 2.4.1).
 Additional operation codes: `tree_mismatch`, `no_changes`; `identity_forbidden` and `identity_unavailable` (KOR-47,
 ADR-078); `conflict_markers`, `conflicts_unresolved`, `merge_outdated`, `merge_pending`, `merge_unsupported`,

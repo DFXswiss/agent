@@ -180,5 +180,7 @@ def handle(item: ItemContext, body: SessionTransitionBody) -> None:
         _correct_vm(item, body)
     elif not chooses_vms(item.connection, item.device):
         link_session_vm(item, body.session_id)
-    if body.jobs is not None:
-        remote.jobs(item.connection, body.session_id, body.jobs, item.now)  # ADR-631 section 5
+    # ADR-631 section 5; the end of a run or of the session may be what the end of a session above it waits for
+    released = body.jobs is not None and remote.jobs(item.connection, body.session_id, body.jobs, item.now)
+    if released or (applied.changed and body.state in FINAL):
+        remote.tell_kept_above(item.connection, body.session_id, item.effects)

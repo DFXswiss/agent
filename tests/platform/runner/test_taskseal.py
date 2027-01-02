@@ -50,6 +50,20 @@ def test_a_sealed_event_of_a_task_keeps_only_its_header_in_the_clear() -> None:
     assert taskseal.wrap_event({"header": header(task="")}) == {"header": header(task="")}
 
 
+def test_a_text_of_a_task_opens_only_as_what_it_was_kept_as_and_while_the_key_exists() -> None:
+    sealed = taskseal.wrap_text(TASK, f"result:{EVENT}", "The answer: secret.")
+    assert "secret" not in sealed
+    assert taskseal.unwrap_text(TASK, f"result:{EVENT}", sealed) == "The answer: secret."
+    assert taskseal.unwrap_text(TASK, "result:other", sealed) is None  # kept as the result of another instruction
+    assert taskseal.unwrap_text(TASK, f"result:{EVENT}", sealed[:-4] + "AAAA") is None
+    assert taskseal.unwrap_text(TASK, f"result:{EVENT}", None) is None
+    # something else sealed under the same name is no text
+    assert taskseal.unwrap_text(TASK, f"result:{EVENT}", taskseal._seal(TASK, f"result:{EVENT}", {"text": "x"})) is None
+    assert taskseal.unwrap_text(TASK, f"result:{EVENT}", taskseal.wrap_text(TASK, f"result:{EVENT}", "")) == ""
+    taskkeys.current().destroy(TASK)
+    assert taskseal.unwrap_text(TASK, f"result:{EVENT}", sealed) is None  # the task's key is gone: no key opens it
+
+
 def test_the_tag_names_a_task_without_its_id() -> None:
     assert taskseal.tag(TASK) != taskseal.tag("01930004-0000-7000-8000-000000000002")
     assert TASK.encode() not in taskseal.tag(TASK)

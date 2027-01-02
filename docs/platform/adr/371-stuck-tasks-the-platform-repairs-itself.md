@@ -650,6 +650,28 @@ The keys `frame` and `before`, the bound of 60 min, the 5 min of a device that w
 - **A longer bound**: no bound is known that every backlog keeps.
 - **The first `working` ahead of the outbox**: it would read as work after the turn is over (ADR-048).
 
+## Eighth addendum (2027-01-02): an end kept for a running job is no stalled stop
+
+### Finding
+- An end the hub orders because a subagent's job is done ends no running job ([ADR-088](088-full-subagents-and-limits-as-settings.md), amendment PR-5819).
+- The limit of ten minutes for `stopping` would end that stop as `stalled`, and the device would then stop the subagent and its job.
+
+### Decision
+- **Such an end is not judged while the device names the subagent in a state that does not end** (`agent_hub.failover.watchdog.end_kept`).
+  The device is the one that sees the job, and its heartbeat is how the hub sees the hold; the wait has no bound, because the job has none.
+- After the device's connection came back, the end is not judged before its first complete heartbeat either.
+- Once the device names the subagent `stopping`, or a complete heartbeat leaves it out, the limit applies as before.
+- Every other stop keeps its limit: a person's or the parent's stop, the end of the parent and the close of the task take the order back.
+
+### Consequences
+- The limit counts from the first `stopping`.
+  A stop that meets an end kept for longer than ten minutes may therefore be recorded as `stalled` at once; the device carries it out the same way.
+- A device whose program does not know the order stops at once and names `stopping`, so its stops are judged as before.
+
+### Alternatives
+- **A longer bound**: no bound is known that every job keeps.
+- **A new report of the device**: the heartbeat already says it every 15 seconds.
+
 ## Alternatives
 - **Restart inside the failed session** (a new start of the same session ID): a failed session is final (ADR-013) and
   the runner never starts a session ID twice; a new attempt keeps every guarantee of the existing attempts.

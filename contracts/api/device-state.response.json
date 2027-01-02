@@ -962,7 +962,12 @@
               "jobs_below": {
                 "type": "boolean",
                 "const": true,
-                "description": "ADR-093 addendum PR-5503, only on a suspended child: a job is reported running (jobs of a session_transition) for a session at any depth below it, on any device, that neither ended nor is ending. The end of the child would end that session and its job, so the device does not end it before its outdated VM moves; parent_rests is then absent. Absent: no such job is reported, or an older hub that does not say it"
+                "description": "ADR-093 addendum PR-5503, only on a suspended child and on a stopping one with end_keeps_jobs (PR-5819): a job is reported running (jobs of a session_transition) for a session at any depth below it, on any device, that neither ended nor is ending, or whose own end keeps running jobs. The end of the child would end that session and its job, so the device does not end it before its outdated VM moves (parent_rests is then absent), and the end that keeps jobs waits for it. Absent: no such job is reported, or an older hub that does not say it"
+              },
+              "end_keeps_jobs": {
+                "type": "boolean",
+                "const": true,
+                "description": "ADR-088 amendment PR-5819 (ADR-5806 section 3), only on a stopping child: the hub ended it because its job is done, and that end ends no running job. The device stops the child only once no job runs or starts that its end would end - in a work VM the end deletes, for a session below it, or as a test run of one of them - and leaves it as it is until then (05-runner.md section 13). Absent: every other stop, which is carried out at once, also once the task closed, the parent ends or ended, or a person or the parent stopped the child meanwhile; or an older hub that does not say it"
               },
               "retry_of": {
                 "$ref": "../common.json#/$defs/uuid",
@@ -2468,7 +2473,7 @@
               },
               "wait": {
                 "type": "object",
-                "description": "ADR-4686: what a child between two turns (idle or suspended) waits for, from the hub's stored record: the refusal of the model provider that ended its last turn (model_rate_limit, model_overloaded, model_server_error, model_authentication_failed), or the access it does not have (model_access_unavailable) or that is used up (model_quota_exhausted), since when, and until when where a time is known. Absent for every other child, and where the hub knows no wait (an older hub, or a child whose runner reports no refusal): then the device answers an open instruction of the child as unknown, never as working",
+                "description": "ADR-4686: what a child between two turns (idle or suspended) waits for, from the hub's stored record: the refusal of the model provider that ended its last turn (model_rate_limit, model_overloaded, model_server_error, model_authentication_failed), or the access it does not have (model_access_unavailable) or that is used up (model_quota_exhausted), since when, and until when where a time is known; or of a stopping child (PR-5819) the reason running_job: the hub ended it because its job is done, and since then its end waits until no job runs that it would end. Absent for every other child, and where the hub knows no wait (an older hub, or a child whose runner reports no refusal): then the device answers an open instruction of the child as unknown, never as working",
                 "properties": {
                   "reason": {
                     "$ref": "../common.json#/$defs/error_code"

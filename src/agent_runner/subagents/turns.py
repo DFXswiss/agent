@@ -42,10 +42,21 @@ answers of `get_subagent_result`.
 - **End**: `stop` (the executor of `subagent.stop`) stops the child (`sessions.stop.stop_session`) and answers
   `{session_id, state}`; a child whose parent ended (`stopped`/`failed`) is stopped by the tick (`parent_ended`).
   The end of a child pings its parent with the ping ID of its newest instruction (`final_ping_id`).
+- **An end that keeps the jobs** (`end_ordered`, ADR-088 amendment PR-5819): a child the hub lists `stopping` with
+  `end_keeps_jobs` is ended because its job is done, and that order says that the end ends no running job. The
+  reconcile hands such a child here instead of stopping it at once (`controller.Subagents.reconcile`): the look of an
+  end for a move (`_ends_with`) and the test runs of the sessions that would go (`_tests_run`) are asked first. While
+  one runs the child stays as it is (`end_kept`, said once), its next instruction is refused as for a child that ended,
+  and it is asked again as soon as one of them ended (`job_ended`, `controller.Subagents._follow`) and by every later
+  reconcile until nothing runs; then it is stopped like every child (`_end`). The hub sees
+  the kept end in the heartbeat, which names the child in the state it rests in, and its watchdog waits. The device
+  decides nothing by it (KONZEPT E-76): which end keeps the jobs is the hub's word, and a stop without it - by the
+  parent, a person, the parent's end or the close of the task - is carried out at once as before.
 - **Result** (`view`): the newest live instruction: `working` (or the start state) with its `instruction_id` while it
   waits or its turn runs; `idle`/`suspended` with `final_text`, `finished_at` (the end of the turn) and
   `instruction_id` once its turn ended and settled; `stopped` with the last turn's `final_text` and `instruction_id`;
-  `failed`; `stopping` until an end settled.
+  `failed`; `stopping` until an end settled. The text is kept with the instruction when the end of its turn is handled
+  (`results.keep`), so it is the same at any later time, also after the child ended and the outbox drafts are gone.
 """
 
 from __future__ import annotations
@@ -182,6 +193,10 @@ class Turns:
         self.texts: dict[str, str] = {}
         self.resumed: dict[str, float] = {}
         """When this daemon resumed a child last (`controller.Subagents.wall`): its unit runs since then (`expires`)."""
+        self.end_waits: set[str] = set()
+        """The children whose end the hub ordered and a running job keeps (`end_ordered`): they get no instruction."""
+        self.unkept: set[str] = set()
+        """The ended children whose result text could not be kept yet (`keep_ended`)."""
         self.changed = asyncio.Event()
 
     def lock(self, child_id: str) -> asyncio.Lock:
@@ -207,6 +222,14 @@ class Turns:
             for key in [key for key in keyed if key.split(":")[0] not in watched]:
                 del keyed[key]
         self.turned = {key for key in self.turned if key.split(":")[0] in watched}
+        self.end_waits &= watched
+        self.unkept &= watched
+
+    def ends(self, child_id: str) -> bool:
+        """The hub ended the child because its job is done and a job may still keep it (`end_ordered`): as this daemon
+        found it, or by the hub's listing alone, which a restarted daemon has before its first look at the jobs. Such a
+        child stays as it is: no instruction, no suspension and no resume, whose transitions the hub would refuse."""
+        return child_id in self.end_waits or child_id in remote.ends_keeping_jobs(self.env.desired)
 
     # -- instructions --------------------------------------------------------------------------------------------
 
@@ -299,9 +322,13 @@ class Turns:
         delivered = mine is not None and mine.delivered_at is not None
         if delivered and (not resumed or (mine is not None and (mine.accepted_at or mine.ended_at))):
             return result
-        if child is None or child.state in FINAL or child.state == "stopping":
+        if child is None or child.state in FINAL or child.state == "stopping" or self.ends(child_id):
+            # also one whose end the hub ordered and a job still keeps (`end_ordered`): it ends, it takes no more work
             raise OperationFailed("not_found", message=ENDED)
-        if not delivered and (blocked or (child.state not in HANDABLE and child.state not in SUSPENDED)):
+        # before the first device state of this daemon nothing says whether the hub ends the child: the instruction
+        # waits for the hub's word, however long the hub is away (as `controller.Subagents._named_again`)
+        unknown = self.env.desired is None
+        if unknown or (not delivered and (blocked or child.state not in HANDABLE | SUSPENDED)):
             return None
         if child.state in SUSPENDED:
             order = ordered.current(self.env, desired_of(self.env, child))
@@ -388,6 +415,66 @@ class Turns:
     async def parent_ended(self, child: LocalSession) -> None:
         stopped = await stop_session(self.env, child.id)
         self.c.line(f"parent_ended child_session_id={child.id} stopped={int(stopped)}")
+
+    async def end_ordered(self, child_id: str) -> None:
+        """End a child the hub ended because its job is done, with the order that this end ends no running job
+        (`end_keeps_jobs` of its entry of the device state, module docstring): under the child's lock, so an instruction
+        being handed over is through first. A job that runs or starts for it or for a session below it (`_ends_with`),
+        and a test run of one of them (`_tests_run`), keep it as it is; the controller asks again once one of them
+        ended (`job_ended`), and the reconcile does in any case. A child another stop took meanwhile is left to that
+        stop."""
+        async with self.lock(child_id):
+            async with store_session(self.env.db) as conn:
+                child = await records.get(conn, child_id)
+            if child is None or child.state in ENDING:
+                self.end_waits.discard(child_id)
+                return
+            going = await self._ends_with(child)
+            stopped = None if going is None or self._tests_run(going) else await self._end(child, going)
+            if stopped is None:  # also a job below it the hub named during the end's first write (`_end`)
+                if child_id not in self.end_waits:
+                    self.end_waits.add(child_id)
+                    self.c.line(f"end_kept child_session_id={child_id} reason=job")
+                return
+            self.end_waits.discard(child_id)
+        self.c.line(f"end_ordered child_session_id={child_id} stopped={int(stopped)}")
+        self.c.wake()
+
+    async def job_ended(self, child_id: str) -> bool:
+        """Wait until something on this device that may keep the ordered end of the child (`end_ordered`) is over: a
+        test run of a session that goes with it, else a job in their work VMs (`WorkVms.job_ended`); at once when none
+        runs here. A work VM that does not say it is asked again after `JOBS_S`. True: the caller looks again.
+        False: a job runs below the child by the hub's word (`remote.jobs_below`), whose end brings the next device
+        state, and with it the next look."""
+        if child_id in remote.jobs_below(self.env.desired):
+            return False
+        async with store_session(reader(self.env.db)) as conn:
+            child = await records.get(conn, child_id)
+            below = await store.below(conn, child_id)
+        if child is None or child.state in ENDING:
+            return True
+        going = {child_id, *(one.id for one in below)}
+        tests = self._test_runs(going)
+        if tests:
+            await asyncio.wait({active.result for active in tests}, return_when=asyncio.FIRST_COMPLETED)
+            return True
+        vms = self._work_vms()
+        if vms is not None and not await vms.job_ended(going, await vms.ending_with(child, *below)):
+            await self.c.sleep(JOBS_S)
+        return True
+
+    def _tests_run(self, going: set[str]) -> bool:
+        """A test run of one of the sessions `going` has not ended: the end of its session cancels it
+        (`workvm.session_state`)."""
+        return bool(self._test_runs(going))
+
+    def _test_runs(self, going: set[str]) -> list[Any]:
+        """The test runs of the sessions `going` that have not ended (`workvm.testrun.TestRuns.active`); none on a
+        device without work VMs."""
+        from agent_runner.workvm import service as workvm_service  # noqa: PLC0415 - the work VM area is optional here
+
+        runs = getattr(self.env.context, workvm_service.RUNS_ATTRIBUTE, None)
+        return [] if runs is None else [active for active in runs.active.values() if active.session_id in going]
 
     async def rests(self, vm_id: str, child_ids: list[str]) -> dict[str, bool]:
         """Whether nothing of this area keeps each child of `child_ids` on the VM `vm_id`, which moves (the retire hook
@@ -611,10 +698,13 @@ class Turns:
         return f"{child_id}:{newest.operation_id}{':not_taken' if newest.not_taken else ''}"
 
     def due(self, child: LocalSession, newest: Instruction | None, idle_for: float) -> bool:
-        """Work for an `idle` child (`GRACE_S` passed): the end of its newest turn to handle, or the suspension."""
+        """Work for an `idle` child (`GRACE_S` passed): the end of its newest turn to handle, or the suspension (never
+        of a child the hub ends, `ends`)."""
         if newest is not None and newest.ended_at is None:
             return False
-        return self.key(child.id, newest) not in self.turned or idle_for >= self.c.idle_seconds
+        if self.key(child.id, newest) not in self.turned:
+            return True
+        return bool(idle_for >= self.c.idle_seconds) and not self.ends(child.id)
 
     def ended_unhandled(self, child: LocalSession, newest: Instruction | None) -> bool:
         """A `working` child whose newest instruction's turn ended and was not handled: a person typed into its pane
@@ -657,24 +747,59 @@ class Turns:
             # here, not taken from the tick's survey. A failure leaves the end unhandled, for the next tick.
             try:
                 async with self.env.transaction() as conn:
-                    current = await instructions.get(conn, newest.operation_id) or newest
-                    found = await results.final(
-                        conn,
-                        self.env.storage_key,
-                        child,
-                        current.result_message,
-                        floor=current.turn_floor,
-                        ceiling=current.turn_ceiling,
-                        ceiling_message=current.ceiling_message,
-                    )
-                    await instructions.result_message(conn, newest.operation_id, found[1])
+                    text = await self._kept(conn, child, newest)
             except BaseException:
                 self.turned.discard(key)
                 raise
-            self.texts[key] = found[0]
+            self.texts[key] = text
         instruction = "-" if newest is None else newest.operation_id
         self.c.line(f"turn_ended child_session_id={child.id} instruction_id={instruction}")
         await self.c.notify_parent(child, None if newest is None else ping_id(child.id, newest.operation_id))
+
+    async def _kept(self, conn: Any, child: LocalSession, newest: Instruction) -> str:
+        """The result text of the instruction whose turn ended, kept with it from now on (`results.keep`): the text kept
+        before when there is one - the end is handled again after a restart of the daemon, and the outbox drafts may be
+        gone by then -, else the last message of its own turn as the drafts hold it. A turn without a message keeps
+        nothing: its answer is read again later, as before."""
+        before = await results.kept(conn, child.task_id, newest.operation_id)
+        if before is not None:
+            return before
+        current = await instructions.get(conn, newest.operation_id) or newest
+        text, message = await results.final(
+            conn,
+            self.env.storage_key,
+            child,
+            current.result_message,
+            floor=current.turn_floor,
+            ceiling=current.turn_ceiling,
+            ceiling_message=current.ceiling_message,
+        )
+        await instructions.result_message(conn, newest.operation_id, message)
+        if message is not None:
+            await results.keep(conn, child.task_id, newest.operation_id, text)
+        return text
+
+    async def keep_ended(self, child: LocalSession) -> None:
+        """Keep the result text of a child that was stopped before the end of its turn was handled (its end settled,
+        `controller.Subagents._ended`): the answer `_ended_view` gives, of the newest instruction the child accepted,
+        while the outbox drafts still hold it (`_kept`). Nothing for a `failed` child, whose answer has no text, and
+        nothing for an instruction it never accepted, which has no turn. A failure holds back neither the end's ping nor
+        the other children: the next tick tries again (`unkept`), and the log names a failure once per child until its
+        text is kept."""
+        if child.state != "stopped":
+            return
+        try:
+            if await self.current(child):
+                async with self.env.transaction() as conn:
+                    newest = (await instructions.newest_delivered(conn, [child.id])).get(child.id)
+                    if newest is not None and newest.accepted_at is not None:
+                        await self._kept(conn, child, newest)
+        except Exception as exc:
+            if child.id not in self.unkept:  # once per child: each tick tries again while the store fails
+                self.unkept.add(child.id)
+                self.c.line(f"result_not_kept child_session_id={child.id} error={type(exc).__name__}")
+            return
+        self.unkept.discard(child.id)
 
     async def ping_earlier(self, live: list[LocalSession]) -> None:
         """The turn ping of every earlier instruction whose turn ended while a later one already followed (the parent
@@ -724,8 +849,10 @@ class Turns:
         """Suspend an idle child whose newest turn ended, or with `waits` one whose open turn waits (`rest_waiting`)."""
         env = self.env
         async with self.lock(child.id):
-            if child.id in attached.sessions():
-                return  # a person's terminal came onto the pane since the tick looked (KONZEPT E-56)
+            if child.id in attached.sessions() or self.ends(child.id):
+                # a person's terminal came onto the pane since the tick looked (KONZEPT E-56), or the hub ends the child
+                # and a job keeps it: it stays as it is, also while its refused turn waits
+                return
             async with store_session(env.db) as conn:
                 current = await records.get(conn, child.id)
                 newest = (await instructions.newest(conn, [child.id])).get(child.id)
@@ -778,13 +905,15 @@ class Turns:
         without a prompt) and this controller suspends it again after the idle time once nobody is on it. The resume's
         outcome; None when there is nothing to wake (no child, not `suspended`/`resuming`) or when it must stay paused
         - the organization's credit is used up or a model pause holds it (`billing.pause.deferred`, as for a main
-        session, `Deliverer.wake_session`). A wake that must be tried again puts the child back to `suspended` only when
-        this process moved it to `resuming` and no request went to a guest since, by any attempt (`Resumer.wake`, the
-        same for a main session)."""
+        session, `Deliverer.wake_session`), or the hub ends it (`ends`). A wake that must be tried again puts the
+        child back to `suspended` only when this process moved it to `resuming` and no request went to a guest since,
+        by any attempt (`Resumer.wake`, the same for a main session)."""
         async with self.lock(child_id):
             async with store_session(self.env.db) as conn:
                 child = await records.get(conn, child_id)
-            if child is None or child.depth == 0 or child.state not in SUSPENDED or pause.deferred(self.env, child):
+            if child is None or child.depth == 0 or child.state not in SUSPENDED:
+                return None
+            if pause.deferred(self.env, child) or self.ends(child_id):
                 return None
             if reason == PLATFORM_WAKE and child.state != "suspended":
                 return None
@@ -840,23 +969,27 @@ class Turns:
 
     async def _text(self, key: str, row: LocalSession, newest: Instruction) -> str:
         """The final text of `key` (an instruction's turn, or the child's end), read once: at the turn's end
-        (`_turn_ended`), else from the instruction's kept message or its own transcript turn (`results.final` with its
-        `result_message`, `turn_floor`, `turn_ceiling` and `ceiling_message`), so a turn typed into the pane later is
-        not this instruction's result; an instruction from before these columns has the child's newest message, as
-        before. One the agent did not take has no answer, never the one before it (`texts.NOT_TAKEN`)."""
+        (`_turn_ended`), else the text kept with the instruction (`results.kept`), else - a turn that ended without a
+        message, an instruction from before the text was kept, or a child that ended within its turn - from the
+        instruction's kept message or its own transcript turn (`results.final` with its `result_message`, `turn_floor`,
+        `turn_ceiling` and `ceiling_message`), so a turn typed into the pane later is not this instruction's result; an
+        instruction from before these columns has the child's newest message, as before. One the agent did not take has
+        no answer, never the one before it (`texts.NOT_TAKEN`)."""
         if newest.not_taken:
             return texts.NOT_TAKEN if row.state in ENDING else f"{texts.NOT_TAKEN} {texts.AGAIN}"
         text = self.texts.get(key)
         if text is None:
             async with store_session(reader(self.env.db)) as conn:
-                text = await results.final_text(
-                    conn,
-                    self.env.storage_key,
-                    row,
-                    newest.result_message,
-                    floor=newest.turn_floor,
-                    ceiling=newest.turn_ceiling,
-                    ceiling_message=newest.ceiling_message,
-                )
+                text = await results.kept(conn, row.task_id, newest.operation_id)
+                if text is None:
+                    text = await results.final_text(
+                        conn,
+                        self.env.storage_key,
+                        row,
+                        newest.result_message,
+                        floor=newest.turn_floor,
+                        ceiling=newest.turn_ceiling,
+                        ceiling_message=newest.ceiling_message,
+                    )
             self.texts[key] = text
         return text

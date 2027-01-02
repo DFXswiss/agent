@@ -29,7 +29,8 @@ rest and that nothing keeps:
   device, ADR-631 section 5): its end tears the work VM down and would end the job with it. A suspended child starts
   no job, so a run that is reported ended stays ended until the child works again.
 
-`jobs_below(connection, children)` answers those of the `suspended` children below which, at any depth and on any
+`jobs_below(connection, children)` answers those of the `suspended` children, and of the `stopping` ones whose end
+keeps the jobs (`agent_hub.sessions.job_end`, ADR-088 amendment PR-5819), below which, at any depth and on any
 device, a session that neither ended nor is ending has a job reported running (`JOBS_BELOW_SQL`, ADR-093 addendum
 PR-5503). The end of such a child ends every session below it, on its own device and on others
 (`agent_hub.operations.remote.stopping_children`), and the job with it, and its device knows only the sessions it runs
@@ -52,8 +53,8 @@ import psycopg
 
 from agent_hub.db import kept
 from agent_hub.operations.remote import INSTRUCT, LIVE_SQL, MOVED_REQUEST_SQL, OPEN_SQL
-from agent_hub.sessions import prompts
-from agent_hub.sessions.derive import MODEL_STOP_REASONS
+from agent_hub.sessions import job_end, prompts
+from agent_hub.sessions.derive import MODEL_STOP_REASONS, STOPPING
 
 Connection = psycopg.Connection[Any]
 PAUSES = ("credit_exhausted", "model_quota_exhausted", "model_switched")
@@ -125,8 +126,8 @@ child's running job is one probe of the partial index `child_jobs_running`."""
 
 
 _CHILDREN = (
-    "(SELECT s.id FROM hub.session s WHERE s.parent_session_id = {above}"
-    " AND s.state NOT IN ('stopping', 'stopped', 'failed') OFFSET 0)"
+    "(SELECT s.id FROM hub.session s WHERE s.parent_session_id = {above} AND (s.state NOT IN ('stopping', 'stopped',"
+    f" 'failed') OR (s.state = '{STOPPING}' AND s.state_reason = '{job_end.REASON}')) OFFSET 0)"
 )
 JOBS_BELOW_SQL = (
     "WITH RECURSIVE below (child, id) AS ("
@@ -136,9 +137,10 @@ JOBS_BELOW_SQL = (
     " (SELECT 1 FROM hub.child_jobs j WHERE j.session_id = b.id AND j.ended_at IS NULL LIMIT 1) j"
 )
 """The sessions among some with a job reported running at any depth below them. The chain goes down and ends at a
-session that ends or ended: whatever is below it ends with it, not with the session asked for. Each step is one probe of
-the partial index `session_parent` and each session found one of `child_jobs_running`; the lateral subqueries keep the
-planner from turning them into scans, as in `RESTING_SQL`."""
+session that ends or ended: whatever is below it ends with it, not with the session asked for. One whose own end waits
+for its job (`agent_hub.sessions.job_end`) is no such end: the end of a session above it would end the job. Each step is
+one probe of the partial index `session_parent` and each session found one of `child_jobs_running`; the lateral
+subqueries keep the planner from turning them into scans, as in `RESTING_SQL`."""
 
 
 def jobs_below_read(children: list[str]) -> kept.Read:

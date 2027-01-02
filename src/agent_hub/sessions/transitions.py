@@ -88,6 +88,7 @@ from agent_hub.sessions import (
     child_retry,
     child_wait,
     failover,
+    job_end,
     model_kinds,
     model_retry,
     prompts,
@@ -110,6 +111,7 @@ from agent_hub.sessions.derive import (
     STARTUP,
     STATES,
     STOPPED,
+    STOPPING,
     SUSPENDED,
     WORKING,
     resync_step,
@@ -230,7 +232,9 @@ _UPDATE_ALL = (
     f" dfx_choice = CASE WHEN k.sets THEN k.dfx_choice WHEN {_CLEARS} THEN false ELSE s.dfx_choice END,"
     f" wait_at = CASE WHEN k.sets OR {_CLEARS} THEN k.at ELSE s.wait_at END,"
     # a turn that began ends the announced continuation of the refused one, the runner's and the hub's (ADR-4686)
-    " retry_wait_until = CASE WHEN k.state = 'working' THEN NULL ELSE s.retry_wait_until END"
+    " retry_wait_until = CASE WHEN k.state = 'working' THEN NULL ELSE s.retry_wait_until END,"
+    # an end that keeps the jobs says what it waits for since when (ADR-088 amendment PR-5819)
+    f" meaning = {job_end.MEANING}"
     " FROM unnest(%b::uuid[], %b::text[], %b::text[], %b::timestamptz[], %b::text[], %b::text[], %b::text[],"
     " %b::boolean[], %b::timestamptz[], %b::boolean[], %b::boolean[], %b::timestamptz[], %b::boolean[],"
     " %b::boolean[]) AS k(id, state, reason, received_at, agent_version, model_access, model_id, sets, wait_until,"
@@ -502,9 +506,10 @@ def _rested(steps: Sequence[Step], effects: Effects) -> None:
 def _after(connection: Connection, entry: Step, *, ending: bool, effects: Effects) -> None:
     """What one stored transition needs beyond its rows (`record_all`): the orchestrator of a session that ends or is
     suspended, the restore of a session back from a pause, the children of a session that ends on other devices, the
-    parent's device of a child whose turn the model provider refused."""
+    parent's device of a child whose turn the model provider refused or whose end waits for a running job."""
     session, received_at = entry.session, entry.received_at
-    if entry.state == IDLE and entry.reason in MODEL_STOP_REASONS:
+    refused = entry.state == IDLE and entry.reason in MODEL_STOP_REASONS
+    if refused or (entry.state == STOPPING and entry.reason == job_end.REASON):
         child_wait.tell_parent(connection, session.id, effects)  # ADR-4686: its parent reads what it waits for
     if ending or (entry.state == SUSPENDED and not hosted.keeps_on_suspend(connection, session.id)):
         # a suspended VM holds no orchestrator keys either: the place is never held by a dead agent (ADR-082 §9.9);

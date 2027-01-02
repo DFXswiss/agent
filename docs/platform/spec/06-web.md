@@ -316,6 +316,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     Nothing is shown for a session the hub never decided for.
     Below the head stands the card "Sessions" (`session.graph`, `SessionGraph.tsx`): the path from the task's main session down to this one, at most ten sessions, each session above a plain link named as the task tab "Sessions" names them, with the handle where the task has a number (`sessionName` of `SessionsTab.tsx`), then this session with its state.
     Every place that shows the state of a session takes the word from the `meaning` of its row (`shownState`, `core/sessions/shown.ts`, ADR-4759) and derives nothing itself: a wait reads "Goes on by itself", an unknown one "Not known", an ended turn "Resting"; a row without a meaning shows its state.
+    A finished subagent whose end waits for a running job reads "Ends after the running job", and its facts name since when (`endWaitsSince`, ADR-088 amendment PR-5819).
     "Show all {n}" with the hub's number leads to the list page of the task's sessions with this session marked (`/o/:org/t/:task/sessions?session=<id>`, §5.3); its head holds "Back to the task".
   - Right: task:read
 - Route: `/o/:org/whiteboard` and `/o/:org/w/:wg/whiteboard`

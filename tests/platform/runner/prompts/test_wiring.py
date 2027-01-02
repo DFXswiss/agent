@@ -177,6 +177,42 @@ def test_an_interrupt_never_ends_a_later_turn(rig: Rig) -> None:
     run(rig, body)
 
 
+def test_the_stop_hint_of_a_child_begins_a_reconcile_run_and_stops_nothing_itself(rig: Rig) -> None:
+    """ADR-088 amendment PR-5819: the hint says only that a child stops. Whether its end keeps the jobs is in the
+    device state (`end_keeps_jobs`), so the hint begins a reconcile run whose step of the subagents stops the child; a
+    main session is stopped from the hint as before, and so is a child of a deliverer without an engine."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        main = await pk.add_session(1, state="working")
+        child = await pk.add_session(2, state="suspended", depth=1)
+        begun: list[str] = []
+        pk.deliverer.stop_child = lambda: begun.append("run")
+        assert await pk.deliverer.control(child, "stop")
+        assert (pk.stops, begun) == ([], ["run"])
+        assert any(f"control session_id={child} action=stop by=reconcile" in line for line in pk.lines)
+        assert await pk.deliverer.control(main, "stop")
+        assert (pk.stops, begun) == ([main], ["run"])
+        pk.deliverer.stop_child = None
+        assert await pk.deliverer.control(child, "stop")
+        assert (pk.stops, begun) == ([main, child], ["run"])
+
+    run(rig, body)
+
+
+def test_the_deliverer_of_a_daemon_begins_the_run_with_its_engine(monkeypatch: pytest.MonkeyPatch) -> None:
+    from agent_runner.reconcile import engine as engine_module  # noqa: PLC0415
+
+    begun: list[object] = []
+    engine = SimpleNamespace(request_start=lambda: begun.append("start"))
+    monkeypatch.setattr(engine_module, "engine_for", lambda _context: engine)
+    deliver._reconcile_now(SimpleNamespace())
+    assert begun == ["start"]
+    monkeypatch.setattr(engine_module, "engine_for", lambda _context: None)
+    deliver._reconcile_now(SimpleNamespace())  # a device that is not enrolled has no engine
+    assert begun == ["start"]
+
+
 def test_interrupt_times_are_checked() -> None:
     sid = session_id(1)
     assert deliver.parse_interrupts({}) == {}

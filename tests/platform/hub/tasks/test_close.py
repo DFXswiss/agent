@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from datetime import UTC, datetime, timedelta
@@ -15,7 +16,7 @@ import pytest
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.http.context import HubContext
-from agent_hub.sessions import controls
+from agent_hub.sessions import controls, job_end
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.tasks import service
 from tests.platform.hub.device.support import Fleet
@@ -183,6 +184,31 @@ def test_control_sends_the_hint(desk: Desk, published: MemoryPublisher, action: 
     assert [(row[0], row[1], row[2], row[3]) for row in rows] == [
         ("user", UUID(desk.scene.writer.id), session, {"action": action})
     ]
+
+
+def test_a_persons_stop_ends_at_once_a_session_whose_end_kept_its_jobs(desk: Desk, published: MemoryPublisher) -> None:
+    """ADR-088 amendment PR-5819: a session the hub ended because its job is done (`job_end.REASON`) may be kept by
+    its device for a running job. A person's stop keeps its meaning: the reason goes, so the device state names the end
+    no more (`end_keeps_jobs`), and the hint makes the device carry it out at once."""
+    _, session = desk.started()
+    desk.walk(session, "prompt_delivering", "working")
+    waits = {"kind": "wait", "cause": "running_job", "since": "2026-11-21T12:00:00.123Z"}
+    desk.execute(
+        "UPDATE hub.session SET state = 'stopping', state_reason = %s, meaning = %s WHERE id = %s",
+        job_end.REASON,
+        json.dumps(waits),
+        session,
+    )
+    assert desk.session(session)["meaning"] == waits
+    published.clear()
+    response = desk.scene.writer.browser.post(f"/v1/sessions/{session}/control", json={"action": "stop"})
+    assert (response.status_code, response.json()) == (200, {})
+    assert desk.rows("SELECT state, state_reason FROM hub.session WHERE id = %s", session) == [("stopping", None)]
+    # it waits for no job any more, and everybody who looks at it reads that
+    ends = {"kind": "end", "cause": None, "since": None}
+    assert desk.session(session)["meaning"] == ends
+    assert [frame["session"]["meaning"] for frame in frames(published, "session")] == [ends]
+    assert hints(published) == [{"type": "session.control", "session_id": session, "action": "stop"}]
 
 
 def device_state(fleet: Fleet, device: Actor) -> Json:

@@ -295,6 +295,8 @@ The derivation of the task writes it in the statement that stores the waits of t
 - Every row of a session of the browser API serves the field: `session_row`, the monitoring overview, the consumption of a task and the sessions of a pull request; so does the task answer of the device API.
   Subagents are sessions, so their rows carry it as well.
 - An end is read from the state itself, so the sessions of a closed task need no write.
+  (Amended 2027-01-02, PR-5819:) one end has a meaning of its own: a `stopping` subagent whose end waits for a running job is `wait` with the cause `running_job`, written with the order of that end ([ADR-088](088-full-subagents-and-limits-as-settings.md), amendment PR-5819).
+  It is no part of the task and no cause of `waits`.
 - A row without a stored meaning, written by a hub of the version before, is served as resting in a state of rest and as `unknown` without a cause in every other state, never as working.
 - An operation of a resting session does not change the meaning of that session: its turn has ended, and the operation stands in the `waits` of the task.
 - The web client maps the field to a word (`web/src/core/sessions/shown.ts`) and derives nothing from the task.

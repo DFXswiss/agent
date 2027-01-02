@@ -1075,6 +1075,7 @@ A test the hub placed is judged by its attempt (`run_placement`), and one the ru
 A `mail.send` or `telegram.send` with an open row of `vault_send` (`confirm_by` set, `decided_at` NULL, `until` not passed) waits with the cause `confirmation` since `asked_at`, and `task_attention` names the person of `confirm_by` (`ref_kind` `user`, `needs_decision/confirmation`).
 `task.waits` (jsonb, hub migration `20261231131318_task_waits`) holds every part that waits or is unknown, the oldest first and at most 20 (always the oldest of every cause), also while another part works: `{cause, since, until, session_id, operation_id}`, the causes of `contracts/common.json#/$defs/wait_cause`.
 `session.meaning` (jsonb NULL, hub migration `20261231161500_session_meaning`) holds what a session does, `{kind, cause, since}` with `work`, `wait`, `rest`, `end` or `unknown`, written in the statement that stores the waits of its task and only where it changed.
+The order of an end that keeps the jobs writes the wait `running_job` with the transition itself (`agent_hub.sessions.job_end`, ADR-088 amendment PR-5819).
 A row without it is read as resting or ended by its state and as unknown in every other state.
 The partial index `task_active` (hub migration `20261231131418_task_active`) holds every task that works, waits or is unknown.
 An operation of an ended or interrupted session, or of one on a retired device, counts as nothing.
@@ -5219,6 +5220,11 @@ session ID, never the ID; of a verdict `repo`, `number`, `head_sha`, `outcome`, 
 `created_at`), written by the wipe before it deletes the task's rows and read by `agent_runner.reviews.store` next to
 the live `runner.operation` rows) and added columns are listed in
 [`../spec-deviations.md`](../spec-deviations.md#02-data-model).
+Runner migration `20270102123400_subagent_kept_result` (ADR-088 amendment PR-5819) adds two columns.
+`subagent_instruction.final_text` (`text`, nullable) is the result text of the instruction as `get_subagent_result` answers it, cut to 64 KiB and sealed with the key of the child's task (`agent_runner.taskseal.wrap_text`).
+It is written when the end of the instruction's turn is handled and is NULL for a turn without a message and for an older row; it is the only text of a row, and the instruction's prompt is never kept.
+`session.guest_stop_owed` (`boolean`, not null, default false) marks a child session that ended while its VM did not run, until its guest was told of the end once the VM runs again (`05-runner.md` §13).
+The wipe of a closed task deletes both with the rows of its sessions; it finds an instruction by its operation or by the subagent's session (`child_session_id`), which alone names it on the device of a subagent whose parent runs elsewhere.
 
 ## 5. Guest journal (SQLite, `/var/lib/agent-guest/journal.db`, owner root (the `agent-guest-control` process), 0600; the unprivileged `agent-guest-api` process writes only through `api.sock`)
 

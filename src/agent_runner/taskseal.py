@@ -17,6 +17,8 @@ content is sealed once more with the key of the event's task (`taskkeys`, purpos
   longer opens the local copy; `unwrap_event` restores it.
 - An event without a task (`header.task` empty) stays as it is, and so does a copy written before this change (no
   `task_ct`): both open as before.
+- `wrap_text`: a text of a task that is kept outside an event - the result text of a subagent's instruction
+  (`runner.subagent_instruction.final_text`, `subagents.results.keep`) - sealed as a whole; `unwrap_text` restores it.
 
 Once the wipe destroyed the task's key (`taskkeys.TaskKeys.destroy`), no key the device still holds opens such a copy:
 `unwrap_*` answers None. The key is taken from the process's memory (`TaskKeys.cached`); the daemon loads every key at
@@ -142,3 +144,15 @@ def unwrap_event(stored: object) -> dict[str, Any] | None:
     opened = _open(task_id, f"event:{header.get('id')}", stored[TASK_CT])
     # the header in the clear is the one sealed with the event: a changed copy opens no more
     return opened if isinstance(opened, dict) and opened.get("header") == header else None
+
+
+def wrap_text(task_id: str, context: str, text: str) -> str:
+    """`text` of the task sealed with the task's key; `context` names what it is (it is authenticated, so a sealed
+    text opens only as what it was kept as)."""
+    return _seal(task_id, context, text)
+
+
+def unwrap_text(task_id: str, context: str, sealed: object) -> str | None:
+    """The text of `wrap_text`; None when the task's key is gone, is another one or the copy was changed."""
+    opened = _open(task_id, context, sealed)
+    return opened if isinstance(opened, str) else None

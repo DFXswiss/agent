@@ -1811,6 +1811,65 @@ def test_all_vms_are_asked_for_their_jobs_at_once() -> None:
     assert asyncio.run(body()) == [False, True, False]
 
 
+@pytest.mark.parametrize(
+    ("listed", "answers", "ended", "asked"),
+    [
+        ([{"job_id": "a", "state": "running"}], ["exited"], True, ["a"]),
+        ([{"job_id": "a", "state": "exited"}], [], True, []),  # none runs
+        ([{"job_id": "a", "state": "running"}], ["running"], False, ["a"]),  # answered long before its time
+        ([{"job_id": "a", "state": "running"}], [jobs.WorkVmError("workvm_unreachable")], False, ["a"]),
+        (jobs.WorkVmError("workvm_unreachable"), [], False, []),
+        ([{"job_id": "a", "state": "exited"}] * jobs.LISTED, [], False, []),  # a list that may leave a job out
+    ],
+)
+def test_the_end_of_a_job_is_waited_for_with_one_open_question(
+    listed: Any, answers: list[Any], ended: bool, asked: list[str]
+) -> None:
+    found: list[str] = []
+
+    async def jobs_of(_vm: Any) -> Any:
+        if isinstance(listed, Exception):
+            raise listed
+        return listed
+
+    async def wait(_vm: Any, arguments: dict[str, Any], _command: str) -> Any:
+        found.append(arguments["job_id"])
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return SimpleNamespace(state=answer)
+
+    async def old_list(_vm: Any, jobs_found: Any) -> bool:
+        return len(jobs_found) == jobs.LISTED
+
+    vms = bare(_jobs=jobs_of, _wait=wait, _leaves_out=old_list)
+    running: Any = [SimpleNamespace(id="wvm-off", state="stopped"), SimpleNamespace(id="wvm-own", state="running")]
+    assert asyncio.run(vms.job_ended({CHILD}, running)) is ended
+    assert found == asked
+
+
+def test_a_known_job_is_followed_wherever_it_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A job of the session in a VM that does not go with it; a question that reached its time is asked again."""
+    clock = iter([0.0, manager.FOLLOW_SECONDS, 100.0])
+    monkeypatch.setattr(manager, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    recorded: list[str] = []
+    answers = ["running", "exited"]
+
+    async def get(_db: Any, workvm_id: str) -> Any:
+        return SimpleNamespace(id=workvm_id, state="running")
+
+    async def wait(vm: Any, arguments: dict[str, Any], _command: str) -> Any:
+        assert (vm.id, arguments["job_id"]) == ("wvm-other", "j")
+        return SimpleNamespace(state=answers.pop(0))
+
+    monkeypatch.setattr(records, "get", get)
+    runs = {"i": run_of(SESSION, "wvm-other"), "j": run_of(CHILD, "wvm-other")}
+    vms = bare(runs=runs, _wait=wait, _record=lambda job_id, _view: recorded.append(job_id))
+    vms.deps = SimpleNamespace(db=None)
+    assert asyncio.run(vms.job_ended({CHILD}, [])) is True
+    assert recorded == ["j"]
+
+
 def test_the_slot_pass_leaves_vms_alone_that_are_busy_or_whose_slot_it_cannot_list(world: World) -> None:
     world.settings = dataclasses.replace(world.settings, slots=3)
     for task_id in (TASK, TASK_B, TASK_C):

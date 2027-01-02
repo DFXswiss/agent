@@ -147,6 +147,8 @@
   "sessions.device.reachable": "(erreichbar)",
   "sessions.device.unreachable": "(nicht erreichbar)",
   "sessions.runtime": "Laufzeit {duration}",
+  "state.running_job": "Endet nach dem laufenden Job",
+  "sessions.end_waits": "Auftrag erledigt; das Ende wartet auf einen laufenden Job, Beginn:",
   "sessions.device_failed": "Abgebrochen, weil das Gerät ausgefallen ist oder mit einem Runner unter der Mindestversion läuft",
   "sessions.runner_not_updated": "Nach einem Release umgezogen: das Gerät wurde nicht rechtzeitig aktualisiert; es ist nicht ausgefallen",
   "sessions.tmux": "tmux starten",

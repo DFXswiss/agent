@@ -16,6 +16,13 @@ numbered item and are read first; both are read in one snapshot.
   2026-12-04) and that later turn's answer is no instruction's result - without a message there, the child's newest
   message when the next prompt was accepted (`ceiling_message`); once known, its `message_id` is kept on the
   instruction and read again (`message`).
+- `keep` / `kept`: the drafts last only until the retention prunes them, an hour after the hub acknowledged them
+  (`sync.outbox.prune`). So the result text is kept with the instruction once the end of its turn was handled
+  (`turns.Turns._turn_ended`, `remote.Remote.tick`) or its child was stopped before that (`turns.Turns.keep_ended`,
+  `remote.keep_dropped`): the text as the answer carries it (cut to 64 KiB), sealed with the key of the child's task
+  (`taskseal.wrap_text`, `runner.subagent_instruction.final_text`). `get_subagent_result` reads it from there at any
+  later time, also after the child ended; the wipe of the closed task deletes the row and destroys the key (ADR-776).
+  A turn that ended without a message keeps nothing, and its answer is read from the drafts as before.
 - `newest`: the transcript turn (each `session.output` names it, `turn`) and the `message_id` of the child's newest
   message.
 - `turn_end`: `Stop` or `StopFailure` of the newest such `session.hook` record of the child (None without one).
@@ -31,7 +38,9 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from agent_runner import taskseal
 from agent_runner.sessions.records import LocalSession
+from agent_runner.subagents import instructions
 from agent_runner.subagents.rules import cut_text
 from agent_runner.sync.outbox import event_drafts
 
@@ -39,6 +48,21 @@ BATCH = 256
 MARGIN = timedelta(minutes=1)
 TURN_ENDS = frozenset({"Stop", "StopFailure"})
 _PART_RE = re.compile(r"^(.+)-[0-9]+$")
+KEPT = "result:"
+"""Prefix of the name a kept result text is sealed under (`keep`): the instruction's ID follows."""
+
+
+async def keep(conn: AsyncConnection[Any], task_id: str, operation_id: str, text: str, *, renew: bool = False) -> None:
+    """Keep `text` as the result of the instruction `operation_id` of a child of the task (module docstring); the
+    first kept text stays, unless `renew` puts the fuller one in its place (`remote.keep_dropped`)."""
+    sealed = taskseal.wrap_text(task_id, KEPT + operation_id, cut_text(text))
+    await instructions.keep_text(conn, operation_id, sealed, renew=renew)
+
+
+async def kept(conn: AsyncConnection[Any], task_id: str, operation_id: str) -> str | None:
+    """The kept result text of the instruction; None when none is kept or the task's key no longer opens it."""
+    sealed = await instructions.kept_text(conn, operation_id)
+    return None if sealed is None else taskseal.unwrap_text(task_id, KEPT + operation_id, sealed)
 
 
 async def drafts(

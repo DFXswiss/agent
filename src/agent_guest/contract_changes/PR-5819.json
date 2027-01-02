@@ -1,0 +1,6 @@
+{
+  "summary": "The meaning of a session may name the cause running_job: a subagent whose job is done ends once no job runs that its end would end (ADR-088, amendment PR-5819).",
+  "parts": [
+    "contracts/common.json#/$defs/session_meaning"
+  ]
+}

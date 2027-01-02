@@ -1247,6 +1247,31 @@ def test_a_remote_child_that_waits_is_answered_idle_with_its_cause(
     run(rig, body)
 
 
+def test_a_remote_child_whose_end_waits_for_a_job_says_so(rig: Rig) -> None:
+    """ADR-088 amendment PR-5819: the hub names the wait of the end, the parent reads it with its beginning; an older
+    guest reads the plain state, and so does everyone for an end that waits for nothing."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, _request = await placed_elsewhere(found)
+        wait = {"reason": "running_job", "since": SINCE}
+        cause = retries.CAUSE_KEPT_END.format(code="running_job", since=SINCE)
+        plain = {"session_id": child, "state": "stopping"}
+        for changes, more, expected in (
+            ((CAUSES,), {"wait": wait}, {**plain, "cause": cause}),
+            ((), {"wait": wait}, plain),
+            ((CAUSES,), {}, plain),
+        ):
+            await guest_knows(env, *changes)
+            state(found, remote_children=[{**listed(child, parent, "stopping"), **more}])
+            await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
+            answer = await found.read(parent, {"session_id": child})
+            assert answer["result"] == expected
+            assert SCHEMAS.errors("mcp/tools/get_subagent_result.output.json", answer["result"]) == []
+
+    run(rig, body)
+
+
 @pytest.mark.parametrize("child_state", ["idle", "suspended"])
 def test_a_resting_remote_child_without_a_listed_wait_is_unknown_and_never_working(rig: Rig, child_state: str) -> None:
     """ADR-4686: an older hub sends no `wait`, and a child's older runner reports no refusal the hub could name. A guest
@@ -2951,11 +2976,117 @@ def test_kept_params_the_hub_lists_are_never_dropped_and_missing_ones_are_refuse
     run(rig, body)
 
 
+def test_the_result_of_a_closed_remote_turn_outlasts_its_kept_events_and_the_child(rig: Rig) -> None:
+    """ADR-088 amendment PR-5819 (step 3 of #5806): the parent's device keeps the result text with the instruction when
+    it closes the turn, sealed with the task's key. The answer is the same after the child ended, its device removed it
+    and its kept events were dropped an hour later; once the task's key is destroyed nothing opens the text."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        state(found, remote_children=[listed(child, parent)])
+        remote_ = found.controller.remote
+        desired = found.ops.kit.session_env
+        await remote_.reconcile(desired.desired)
+        await events.mark(child, request)
+        await events.output(child, "A secret answer.", "msg_a")
+        await events.end(child, request)
+        kept = "SELECT final_text FROM runner.subagent_instruction WHERE operation_id = %s"
+        assert await env.rows(kept, request) == [(None,)]
+        await settle_remote(found)
+        await remote_.tick()
+        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request)]
+        [(sealed,)] = await env.rows(kept, request)
+        assert sealed is not None
+        assert "secret" not in sealed
+
+        async def view() -> dict[str, Any]:
+            answer = await found.read(parent, {"session_id": child})
+            assert answer["status"] == "ok", answer
+            assert SCHEMAS.errors("mcp/tools/get_subagent_result.output.json", answer["result"]) == []
+            return dict(answer["result"])
+
+        assert (await view())["final_text"] == "A secret answer."
+        state(found, remote_children=[listed(child, parent, "stopped")])
+        await remote_.reconcile(desired.desired)
+        await settle_remote(found)
+        await sql(env, "UPDATE runner.remote_child SET ended_at = ended_at - interval '65 minutes'")
+        await remote_.reconcile(desired.desired)
+        assert await env.rows("SELECT session_id::text FROM runner.remote_child_event") == []
+        stopped = await view()
+        assert (stopped["state"], stopped["final_text"], stopped["instruction_id"]) == (
+            "stopped",
+            "A secret answer.",
+            request,
+        )
+        row = await _row(found, child)
+        key = env.sync.storage_key
+        async with env.pool.connection() as conn:
+            newest = (await instructions.newest(conn, [child]))[child]
+            assert await remote.final_text(conn, key, row, newest) == "A secret answer."
+        assert taskkeys.current().destroy(TASK)
+        async with env.pool.connection() as conn:
+            assert await remote.final_text(conn, key, row, newest) == ""
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("message", [True, False])
+def test_records_that_arrive_after_a_remote_turn_closed_renew_its_kept_text(rig: Rig, message: bool) -> None:
+    """A record of the result's message that arrives after the turn was closed is part of the answer, and of the text
+    kept when the events are dropped; one that arrives after that takes nothing away. A turn without a message keeps
+    nothing."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        state(found, remote_children=[listed(child, parent)])
+        remote_ = found.controller.remote
+        desired = found.ops.kit.session_env
+        await remote_.reconcile(desired.desired)
+        await events.mark(child, request)
+        if message:
+            await events.output(child, "The first part.", "msg_a")
+        await events.end(child, request)
+        await settle_remote(found)
+
+        async def text() -> str:
+            answer = await found.read(parent, {"session_id": child})
+            assert answer["status"] == "ok", answer
+            return str(answer["result"]["final_text"])
+
+        assert await text() == ("The first part." if message else "")
+        if message:
+            await events.output(child, "The second part.", "msg_a-2")
+        whole = "The first part.\n\nThe second part." if message else ""
+        assert await text() == whole
+        state(found, remote_children=[listed(child, parent, "stopped")])
+        await remote_.reconcile(desired.desired)
+        await settle_remote(found)
+        await sql(env, "UPDATE runner.remote_child SET ended_at = ended_at - interval '65 minutes'")
+        await remote_.reconcile(desired.desired)
+        assert await env.rows("SELECT session_id::text FROM runner.remote_child_event") == []
+        [(sealed,)] = await env.rows(
+            "SELECT final_text FROM runner.subagent_instruction WHERE operation_id = %s", request
+        )
+        assert (sealed is not None) == message
+        assert await text() == whole
+        if message:
+            await events.output(child, "Too late.", "msg_a-3")
+            await remote_.reconcile(desired.desired)
+            assert await text() == whole
+
+    run(rig, body)
+
+
 def test_a_remote_child_that_ended_an_hour_ago_keeps_its_row_and_drops_its_events(rig: Rig) -> None:
     """Review 2 of #675: `runner.remote_child_event` never grows without bound on the parent's device; the kept events
     of a child that ended longer ago than `MAX_ENDED_AGE` are dropped, a younger end's and a running child's stay. The
-    child's own row stays (ADR-631 section 7.4): `get_subagent_result` answers its final state for good, with an empty
-    `final_text` once the events are gone, never `requested`, and `store.counts` keeps counting it."""
+    child's own row stays (ADR-631 section 7.4): `get_subagent_result` answers its final state for good, never
+    `requested`, and `store.counts` keeps counting it. It was stopped within its turn, which was never closed: its
+    `final_text` is kept when the events are dropped (ADR-088 amendment PR-5819)."""
 
     async def body(env: Any) -> None:
         found = await setup(env)
@@ -2999,7 +3130,7 @@ def test_a_remote_child_that_ended_an_hour_ago_keeps_its_row_and_drops_its_event
         # restart of the daemon)
         assert child not in found.controller.remote.done
         stopped = await view()
-        assert (stopped["state"], stopped["final_text"], stopped["instruction_id"]) == ("stopped", "", request)
+        assert (stopped["state"], stopped["final_text"], stopped["instruction_id"]) == ("stopped", "Done.", request)
         assert await counted() == before
         await sql(env, "UPDATE runner.remote_child SET state = 'failed' WHERE session_id = %s", child)
         failed = await view()
@@ -3061,8 +3192,15 @@ def test_the_device_of_a_placed_child_reports_whether_a_job_runs_for_it(rig: Rig
         assert await reported() == [True, False, False]
         hub_lists(False)
         await remote_.report_jobs()
-        # an ending child reports nothing more, and neither does a listed child this device has not started
+        # a child whose end the hub ordered and a job keeps (ADR-088 amendment PR-5819) reports none: the hub holds it
+        # `stopping` and refuses a transition to the state it rests in
         vms.runs = {"job-2": SimpleNamespace(identity=SimpleNamespace(session_id=child))}  # type: ignore[dict-item]
+        kept = {"session_id": child, "parent_elsewhere": True, "state": "stopping", "end_keeps_jobs": True}
+        state(found, sessions=[kept])
+        await remote_.report_jobs()
+        assert await reported() == [True, False, False]
+        hub_lists(False)
+        # an ending child reports nothing more, and neither does a listed child this device has not started
         await sql(env, "UPDATE runner.session SET state = 'stopping' WHERE id = %s", child)
         await remote_.report_jobs()
         hub_lists(True, uuid7())

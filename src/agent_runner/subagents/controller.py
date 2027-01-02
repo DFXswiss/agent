@@ -80,7 +80,12 @@
   record's time (`requested_at`) the answer is measured for the alarm of slow reads (`sessions.readwatch`).
 - **Reconcile** (`reconcile`, step 55): what RUN-04's step leaves to this area for `depth` > 0 - stop a child the hub
   no longer lists (unless it was created within `FRESH_S`: the desired state may predate its start) or marks
-  `stopping`, or whose workgroup is no longer assigned (`unassigned`); fail a child left in a start state without a
+  `stopping`, or whose workgroup is no longer assigned (`unassigned`); a child it marks `stopping` with
+  `end_keeps_jobs` - it ends it because its job is done, ADR-088 amendment PR-5819 - is stopped only once no job runs
+  that its end would end (`turns.Turns.end_ordered`; one whose stop began already goes on as every stop), as soon as
+  the last such job ended (`_follow`); stop in its
+  guest a child that ended while its VM did not run, once that VM runs again (`stop_left`); fail a child left in a
+  start state without a
   start task (`device_shutdown`) and stop its guest session, unless its request still executes and takes the start up
   again (`_take_up`, PR 3021); fail a child the hub lists as `requested` that this
   device never started and no pending request of its task can still start (`agent_start_failed`); end a child the hub
@@ -159,6 +164,8 @@ ATTRIBUTE = "subagent_controller"
 STARTING = "agent_starting"
 """The start state in which a child's request is kept (`forget_started`)."""
 TICK_S = 1.0
+FOLLOW_S = 0.5
+"""The pause before a kept end is followed again after a look that still found a job (`Subagents._follow`)."""
 GRACE_S = 2.0
 SETTLE_S = 2.0
 SETTLE_MAX_S = 30.0
@@ -381,6 +388,8 @@ class Subagents:
         """When a person's terminal was last seen on a child's pane (`terminal.attached`, KONZEPT E-56): the idle
         suspension counts the child's rest from then (`_full`)."""
         self.ending: dict[str, asyncio.Task[None]] = {}
+        self.following: dict[str, asyncio.Task[None]] = {}
+        """Per child whose ordered end a job keeps the task that waits for the end of that job (`_follow`)."""
         self.final_seen: dict[str, float] = {}
         self.texts: dict[str, str] = {}
         self.notified: set[str] = set()
@@ -646,8 +655,31 @@ class Subagents:
 
     def _ended_task(self, child_id: str, task: asyncio.Task[None]) -> None:
         self.ending.pop(child_id, None)
-        if not task.cancelled() and task.exception() is not None:
+        if task.cancelled():
+            return
+        if task.exception() is not None:
             self.line(f"end_failed child_session_id={child_id} error={type(task.exception()).__name__}")
+        if child_id in self.turns.end_waits and child_id not in self.following:
+            self.following[child_id] = follower = asyncio.ensure_future(self._follow(child_id))
+            follower.add_done_callback(functools.partial(self._followed, child_id))
+
+    async def _follow(self, child_id: str) -> None:
+        """Carry out the end of a child that a job keeps (`turns.Turns.end_ordered`) as soon as that job ended, not with
+        the next periodic reconcile: wait for the end of a job or test run that may keep it, then look again, until the
+        child ended or only the hub's word keeps it (`turns.Turns.job_ended`). It takes no place in `ending`, so every
+        other stop of the child goes on meanwhile."""
+        while child_id in self.turns.end_waits and await self.turns.job_ended(child_id):
+            if child_id not in self.service.tasks and child_id not in self.ending:
+                self._spawn_end(child_id, self.turns.end_ordered(child_id))
+            if child_id in self.ending:
+                await asyncio.wait({self.ending[child_id]})
+            if child_id in self.turns.end_waits:
+                await self.sleep(FOLLOW_S)
+
+    def _followed(self, child_id: str, task: asyncio.Task[None]) -> None:
+        self.following.pop(child_id, None)
+        if not task.cancelled() and task.exception() is not None:  # the next reconcile looks again
+            self.line(f"follow_failed child_session_id={child_id} error={type(task.exception()).__name__}")
 
     async def tick(self) -> None:
         """One pass over the children (see the module docstring)."""
@@ -735,8 +767,13 @@ class Subagents:
 
     async def _ended(self, child: LocalSession) -> None:
         """Ping once per daemon; a child that ended before a restart is pinged again with the same stable ping ID,
-        which the guest recognises."""
-        if child.id in self.notified or not await self.settled(child):
+        which the guest recognises. Before the ping the result text of a child stopped within its turn is kept
+        (`turns.Turns.keep_ended`; tried again each tick while the store failed)."""
+        if child.id in self.notified:
+            if child.id in self.turns.unkept:
+                await self.turns.keep_ended(child)
+            return
+        if not await self.settled(child):
             return
         # refused for capacity before it started, or withdrawn because its start did not end: the hub's decision, kept
         # with the session (`retries`) - an attempt pings on its own, no end while the hub has not decided, and without
@@ -751,6 +788,7 @@ class Subagents:
         if retries.waits(child, self.env.desired):
             return
         self.notified.add(child.id)
+        await self.turns.keep_ended(child)
         await self._notify(child)
 
     async def _notify(self, child: LocalSession) -> None:
@@ -785,7 +823,7 @@ class Subagents:
                     self.line(f"tick_failed error={type(exc).__name__}")
                 await self._wait(stopping)
         finally:
-            pending = [*self.ending.values(), *self.queries]
+            pending = [*self.ending.values(), *self.following.values(), *self.queries]
             for task in pending:
                 task.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
@@ -1107,6 +1145,8 @@ class Subagents:
         local_ids = {session.id for session in local}
         self._forget_ended(recorded, {session.id: session.state for session in local})
         placed = remote.placed(self.env.desired)
+        keeping = remote.ends_keeping_jobs(self.env.desired)
+        begun = {session.id for session in local if session.state == "stopping"}
         for item in wanted.values():
             if (item.org_id, item.wg_id) not in assigned or self._placed(item, placed, known):
                 continue
@@ -1114,7 +1154,7 @@ class Subagents:
                 if item.task_id not in busy and item.session_id not in self.specs:
                     await self.orphan(item)
             elif item.state == "stopping" and item.session_id in local_ids:
-                self.service.schedule_stop(item.session_id)
+                self._end_listed(item.session_id, keeps=item.session_id in keeping - begun)
             elif (
                 item.state not in NO_LOCAL
                 and item.session_id not in known
@@ -1134,7 +1174,37 @@ class Subagents:
                 self.service.schedule_stop(session.id, "unassigned")
             elif session.state in INTERRUPTED and session.id not in starting:
                 await self._interrupted(session)
+        await self.stop_left()
         await self.remote.reconcile(self.env.desired)
+
+    def _end_listed(self, child_id: str, *, keeps: bool) -> None:
+        """Carry out the end of a child the hub lists `stopping`: at once, or - `keeps`: the hub orders that this end
+        ends no running job, and no stop of the child began - with the look at its jobs (`turns.Turns.end_ordered`), in
+        the background like every end of this controller; nothing while a start, a stop or an end of the child runs."""
+        if not keeps:
+            self.service.schedule_stop(child_id)
+        elif child_id not in self.service.tasks and child_id not in self.ending:
+            self._spawn_end(child_id, self.turns.end_ordered(child_id))
+
+    async def stop_left(self) -> None:
+        """Stop in their guest the children that ended while their VM did not run, now that it runs again
+        (`store.guest_stops_owed`, `sessions.stop.OWED`): the runner recorded their end without asking a guest, so the
+        guest still holds each one as it was and its cleanup, which removes ended sessions only, never takes its user,
+        its directories and its transcript. In the background, one stop per child at a time."""
+        async with store_session(self.env.db) as conn:
+            owed = await store.guest_stops_owed(conn)
+        for child_id, vm_id in owed:
+            if child_id not in self.ending:
+                self._spawn_end(child_id, self._stop_left(child_id, vm_id))
+
+    async def _stop_left(self, child_id: str, vm_id: str) -> None:
+        """One stop of `stop_left`. A guest that ended the session, or does not know it, owes nothing any more; a VM
+        that stopped again and a guest that does not answer or refuses are asked again by the next reconcile."""
+        if await stop_guest(self.env, child_id, vm_id) != "stopped":
+            return
+        async with self.env.transaction() as conn:
+            await store.guest_stopped(conn, child_id)
+        self.line(f"guest_left_stopped child_session_id={child_id} vm_id={vm_id}")
 
     def _placed(self, item: Desired, placed: Mapping[str, list[remote.ChildPrompt]], known: set[str]) -> bool:
         """A child the hub placed here itself, for a parent on another device (ADR-631 section 7) or beside its parent
