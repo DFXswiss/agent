@@ -81,6 +81,9 @@ These guards belong to the same pull request:
   The guard knows no exception: a step of section 4 is a strict expected failure that names its group, and it turns red when the step is opened, so that the mark goes with the defect.
   Its parts beside it are `route_parity_table.py` (the routes and the kept steps), `route_parity_cases.py`, `route_parity_kept.py` and `route_parity_stage.py`.
 - **The list of section 4:** `tests/platform/test_agent_route_parity_table.py` holds the table of the hub's guard to the entries of section 4 without a database, among the light checks.
+- **The steps that ask for the person:** `tests/platform/test_person_steps.py` reads the source of the hub, among the light checks, and finds every place that asks for a confirmation, a passkey or an approval of the person.
+  Such a place is open to the agent with full access, or its row in `tests/platform/hub/agents/person_steps.py` names the pull request that opens it; a place added in the code alone fails.
+  The [list of these places](../agent-parity-inventory/person-steps.md) is held to the register by the same check.
 - **The web client:** `web/tests/core/swallowed.test.ts` with `web/tests/core/swallowed/scan.ts` fails when a write the hub refused is turned into nothing.
 - **The tool:** `tests/platform/tool/test_refusal_guard.py` fails when a command answers success although a part of its effect was refused; `src/agent_platform/refusals.py` is what every command reports with.
 
