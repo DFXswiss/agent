@@ -84,6 +84,8 @@ HANDED_ON = (
     # the signs of the default branch's ancestry, kept also when the hand-off fails (`handoff.signs`, #4526)
     "savepoint of the signs",
     "read of the listed repositories the signs are for",
+    # whether the pushed branch is there, kept for every push of a branch (`handoff.PLACE`, #4995)
+    "place of the pushed branch",
     "release of the signs",
     # the hand-off to the pull reader, rolled back alone when it fails (`handoff.hand_off_safely`)
     "savepoint of the hand-off",

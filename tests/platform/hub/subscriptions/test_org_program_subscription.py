@@ -2093,11 +2093,11 @@ def test_two_writes_of_one_login_request_are_serialized_by_the_owners_lock(desk:
 
 def test_two_writers_of_the_organization_never_deadlock_on_its_row(desk: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 2 of #2401 at 4f20202b, finding 2: two writes of the organization's record both pass the preliminary
-    writer check before either takes the organization's row `FOR UPDATE` (`records.lock_owner`, held at a barrier
-    until both arrived). The preliminary check reads the organization without a lock, so neither holds its row shared
-    and no deadlock arises (a read `FOR SHARE` there would deadlock both upgrades): one write is stored, the other one
-    waits for it on the organization's row (`_lock_wait`), checks the writer and the request again under the lock and
-    is refused as a stale version."""
+    writer check before either takes the organization's row `FOR NO KEY UPDATE` (`records.lock_owner`, held at a
+    barrier until both arrived). The preliminary check reads the organization without a lock, so neither holds its
+    row shared and no deadlock arises (a read `FOR SHARE` there would deadlock both upgrades): one write is stored,
+    the other one waits for it on the organization's row (`_lock_wait`), checks the writer and the request again
+    under the lock and is refused as a stale version."""
     studio = Studio(desk)
     scene = studio.scene
     second = studio.promote(scene.writer)
