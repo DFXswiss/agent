@@ -13,6 +13,8 @@ The fast path of an idle or suspended session on its own VM falls away, because 
 §§1, 4 and 6 mark the three sentences this replaces, and they describe the built state until steps 4, 5 and 8 of ADR-5806 are merged.
 Pointed by [ADR-5855](5855-no-large-data-in-a-database.md) (2027-01-02, rule [E-111](../KONZEPT.md#e-111)) to pull request #5846: §5: where the bytes of a new context object lie is decided there.
 §5 describes the built state until it is merged, and after that the chunks stored before it, which stay in their rows until their retention or a later move that is not yet ordered.
+Amended by [ADR-5898](5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (2027-01-02, rule [E-112](../KONZEPT.md#e-112)) for the target design: the local files of a session are synchronized to the central store, so what git does not hold is no longer lost with the VM, and a restored session gets its local files back.
+The addendum of 2026-12-12 ("a checkpoint holds no workspace") describes the built state until steps 8, 9 and 10 of ADR-5898 are merged.
 
 - [KONZEPT](../KONZEPT.md): [Idee 39](../KONZEPT.md#k-idee-39), [Idee 40](../KONZEPT.md#k-idee-40), [Idee 43](../KONZEPT.md#k-idee-43), [Idee 44](../KONZEPT.md#k-idee-44), [§16](../KONZEPT.md#k-16)
 - Deviates from DESIGN.md: no

@@ -1944,6 +1944,12 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     The hub database stays within 2 GB with its indexes, and every endpoint and statement keeps its maximum.
   - Status: offen
   - Where: [ADR-5855](../adr/5855-no-large-data-in-a-database.md) (the measure, the measured state, the order of the moves, the open cases); the guard `tests/platform/test_column_sizes.py`; the built state is in [KONZEPT part D](../KONZEPT.md#d-offen)
+- ID: E-112
+  - Ref: [E-112](../KONZEPT.md#e-112)
+  - Rule (short): A test VM and a work VM are deleted completely when their work has ended; a work VM its session expressly ordered kept is stored centrally and opens again on any device; context, history and local files of every agent session are synchronized to the central store automatically and always.
+    Git data lies in the Git mirror, and nothing is stored twice.
+  - Status: offen
+  - Where: [ADR-5898](../adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (the readings, the ten ordered steps, the open points); the built state is in [KONZEPT part D](../KONZEPT.md#d-offen)
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 
