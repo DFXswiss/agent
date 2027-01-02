@@ -1347,8 +1347,9 @@ def test_the_reduced_read_answers_as_the_full_read_over_random_rows(rig: Rig, se
 
 def test_the_pull_requests_of_a_number_do_not_depend_on_the_order_of_their_rows() -> None:
     """#5626: two pull requests of one number begin at the same moment, a third one later. Whether the third one ends
-    the first is the same for every order the store gives the rows in. Red before: the one whose rows came last stood
-    next to the third, so in half of the orders the first one was over at its beginning."""
+    the first is the same for every order the store gives the rows in. Red before: in the 8 of 24 orders where the row of
+    the first came after both rows of the second, it stood next to the third and was over at the third one's
+    beginning."""
     start = datetime(2027, 1, 1, tzinfo=UTC)
 
     def read(at: int, branch: str, head: str) -> store._Known:

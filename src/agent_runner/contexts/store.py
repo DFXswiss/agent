@@ -1135,7 +1135,7 @@ def _spans(rows: list[_Known]) -> tuple[list[_Span], list[_Known]]:
             opened = any(row.at == begun and row in opening for row in proving)
             facts = sorted({tuple(fact or "" for fact in _facts(row)) for row in proving})
             found.append((facts, (begun, opened, max(row.at for row in proving), members if sound else None)))
-    found.sort(key=lambda entry: (entry[1][0], entry[1][2], entry[0]))
+    found.sort(key=lambda pull: (pull[1][0], pull[1][2], pull[0]))
     return [span for _facts_named, span in found], bare
 
 
