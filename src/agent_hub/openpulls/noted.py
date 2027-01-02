@@ -14,8 +14,8 @@ the earliest one (`Deadlines.arm`), so the next decision follows the time itself
 request is due where that matters (`PARKED`, `RETRY`), and which ones waited for their facts as long as they may.
 
 Both live in the hub process only. A restart loses them: the first pass of `openpulls.sweep`, within seconds of the
-start, decides every open pull request and sets the deadlines again. What is dropped at the bound waits for that pass as
-well.
+start, decides every open pull request and sets the deadlines again, and one whose facts are still to come waits for
+them as before (`agent_hub.openpulls.jobs._park`). What is dropped at the bound waits for that pass as well.
 """
 
 from __future__ import annotations

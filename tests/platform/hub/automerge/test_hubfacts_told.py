@@ -754,8 +754,7 @@ def test_the_facts_of_a_pull_request_from_a_fork_wake_the_job_that_marks_its_lin
     scene = told_scene(checkpoints, monkeypatch)
     _row(scene, support.NUMBER, **FINISHED)
     woken: list[str] = []
-    monkeypatch.setattr(hubfacts, "wake", woken.append)
-    assert hubfacts.LINK_STATES_JOB == linkstates.JOB
+    monkeypatch.setattr(linkstates, "wake_job", woken.append)
     assert lane(scene, built({**built().facts, "fork": fork})) == 1
     assert (linkstates.JOB in woken) is fork
 

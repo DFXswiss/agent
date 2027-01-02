@@ -37,7 +37,8 @@ that waits asks nothing and an attempt asks at most once, so these questions fol
 (`state` `waiting`, `reason` the first one that holds) while the desired state still lists a session of the task
 (`listed`), while one of its sessions has not ended, while one of its work, browser or test VMs, a workgroup VM made
 for it (ADR-112) or a dedicated Mac is live, while one of its operations runs, while a context checkpoint of it is due
-or not uploaded, while the hub does not hold its newest checkpoint (a checkpoint or log the hub refused, for a quota
+(not one of a session that is or was the main orchestrator: it is never taken) or not uploaded, while the hub does not
+hold its newest checkpoint (a checkpoint or log the hub refused, for a quota
 or a hub without the route, is the only copy: `upload` holds, it is never deleted silently), while usage or measured
 runtime (`runtime`, `runner.billing_item`) of its sessions is not written to the outbox, while the outbox still holds
 an item of the task (`outbox`: by its `task_tag`;
@@ -141,6 +142,7 @@ from psycopg.rows import dict_row
 
 from agent_runner import bulkio, sealfile, taskkeys, taskseal
 from agent_runner.contexts import gitpart
+from agent_runner.contexts import store as context_store
 from agent_runner.errors import RunnerError
 from agent_runner.queries import refetch
 from agent_runner.reviews import gate_facts
@@ -217,7 +219,11 @@ GATES: tuple[tuple[str, str], ...] = (
         "operation",
         "SELECT 1 FROM runner.operation WHERE task_id = %(task)s AND state IN ('received', 'accepted', 'executing')",
     ),
-    ("checkpoint", "SELECT 1 FROM runner.context_session WHERE task_id = %(task)s AND due_at IS NOT NULL"),
+    (
+        "checkpoint",
+        "SELECT 1 FROM runner.context_session c WHERE c.task_id = %(task)s AND c.due_at IS NOT NULL"
+        f" AND NOT {context_store.NEVER_TAKEN}",
+    ),
     (
         "upload",
         # not uploaded yet, a log the hub refused, or a refused checkpoint without a newer one the hub holds: the local

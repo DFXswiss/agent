@@ -976,11 +976,17 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         ),
         # the repositories an organization's installation reaches as GitHub last answered (ADR-1316 D-2, migration
         # 20261222193000_pr_link_pull): a new list is kept, an answer or failed ask that moves only its times is not
-        "installation_reach": (Kept(ORG, ("org_id",), bumped=("read_at", "failed_at")),),
+        "installation_reach": (Kept(ORG, ("org_id",), bumped=("read_at", "failed_at", "writes_at")),),
         "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
         # whether a branch is in the repository (HOT-33, 20270101060000_core_branch_place): a push to a branch that is
         # there moves only the times
-        "core_branch_place": (Kept(ORG, ("repo_id", "name"), bumped=("at", "pushed_at")),),
+        "core_branch_place": (
+            Kept(
+                ORG,
+                ("repo_id", "name"),
+                bumped=("at", "pushed_at", "pushed_from", "pushed_until", "deleted_from", "deleted_until", "judged_at"),
+            ),
+        ),
         # the red branches (ADR-4679, 20261231070500_core_branch_red): the judge writes only what changed
         "core_branch_head": (Kept(ORG, ("branch_id", "head_sha")),),
         "core_branch_red": (Kept(ORG, ("id",)),),
@@ -1105,6 +1111,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the check run that shows a dispatched run (ADR-3794, 20261228095911_core_run_check): a change of only its
         # retry keeps nothing
         "core_run_check": (Kept(ORG, ("repo_id", "run_id"), bumped=("posted_at", "tries", "next_at", "failure")),),
+        # the newest move of a branch (ADR-3826, 20261231205000_core_base_move): a count and its time, which no earlier
+        # one explains
+        "core_base_move": (Kept(ORG, ("repo_id", "name"), bumped=("moved", "moved_at")),),
         # the stages of a merged core pull request (TASK-GLANCE, 20261214173809_core_pull_stages): the job
         # `glance.stages` overwrites the current row; a re-check that changes only its time and the branch head it saw
         # keeps nothing; `core_pull_revert` is append-only
@@ -1380,6 +1389,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " told; each access stays in support_access, what was told in notification (ADR-096 section 5, migration"
             " 20261227101518_support_access_due)",
         ),
+        "support_people_due": (
+            "3c",
+            "the organizations still to be told that a person joined or left support: the job support.tell_people takes"
+            " off what it told; the change stays in platform_entry, what was told in audit and notification (ADR-096"
+            " section 5, migration 20270102014000_support_people_due)",
+        ),
         "task_count_job": (
             "3c",
             "the one row of the job tasks.counts: its watermark and failures (20261223094944_task_counts_kept)",
@@ -1439,6 +1454,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "one row per model with its name in the catalog of the configuration, written by the job models.names"
             " (20261229060700_model_name)",
+        ),
+        "org_model_list": (
+            "3c",
+            "the model list of an organization for each of its members, computed from the model catalog, the settings,"
+            " the records of model access, their readings and limits by the job models.lists"
+            " (20270101113202_org_model_list)",
         ),
         "task_figure": (
             "3c",

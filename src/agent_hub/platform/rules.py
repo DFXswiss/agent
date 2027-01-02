@@ -14,6 +14,9 @@ log itself (`agent_hub.log.platform`) does not know:
 breaks a rule decides the refusal. What the rules ask of the database is read before, for the whole batch at once: at
 most four statements and one per feature, however many entries the batch has (ADR-1191: five hundred invitations asked
 five hundred times whether their ID is used). Nobody else appends meanwhile (`PLATFORM_LOG_LOCK`).
+
+Before all that `check_size` refuses a batch with more than `MAX_CERTIFICATIONS` entries `device_certify`
+(`request_invalid`, named by the first one too many); the operator CLI sends more of them in several batches.
 """
 
 from __future__ import annotations
@@ -45,6 +48,9 @@ POLICY_TYPES = frozenset({"platform_policy", "org_operator_subscriptions"})
 """ADR-079: entries an older runner does not know; like `USER_TYPES` they wait for the runners' feature `log.policy`
 (also a `role_grant` / `role_revoke` of the new role `operator`)."""
 MAX_DETAIL_DEVICES = 64
+MAX_CERTIFICATIONS = 250
+"""The entries `device_certify` of one batch: each has three signatures to verify, any other entry one, and the request
+answers within its maximum (ADR-1191; `tests/platform/hub/platform/test_append_timing.py`)."""
 
 
 @dataclass(frozen=True)
@@ -54,6 +60,19 @@ class _Device:
     kind: str
     active: bool
     retired: bool
+
+
+def _claims_certification(entry: object) -> bool:
+    """The entry, not checked yet, says it is a `device_certify`."""
+    body = entry.get("body") if isinstance(entry, dict) else None
+    return isinstance(body, dict) and body.get("type") == "device_certify"
+
+
+def check_size(entries: Sequence[object]) -> None:
+    """Refuse a batch with more certifications than `MAX_CERTIFICATIONS`, before any of it is verified."""
+    certifications = [index for index, entry in enumerate(entries) if _claims_certification(entry)]
+    if len(certifications) > MAX_CERTIFICATIONS:
+        raise HubError("request_invalid", detail={"pointers": [f"/entries/{certifications[MAX_CERTIFICATIONS]}"]})
 
 
 def _waits_for(body: Body) -> tuple[str, str | None] | None:
