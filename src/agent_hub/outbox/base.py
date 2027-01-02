@@ -88,8 +88,9 @@ class AuditFirst(Exception):
 
 class SavepointsFirst(Exception):
     """A part that runs its items without a savepoint each (`PushContext.bare`) met an item that is refused for its
-    content: what the item wrote before its refusal cannot be undone alone. The caller rolls the part back and runs it
-    again with a savepoint per item (`process(..., bare=False)`), which rejects exactly that item."""
+    content and may have written: what it wrote before its refusal cannot be undone alone. The caller rolls the part
+    back and runs it again with a savepoint per item (`process(..., bare=False)`), which rejects exactly that item. An
+    item that only read is refused in its place instead (`agent_hub.outbox.process`, rule 3)."""
 
 
 class TurnFirst(Exception):
@@ -173,7 +174,7 @@ class PushContext:
     bare: bool = False
     """Whether the part runs its items without a savepoint each (`agent_hub.outbox.process`, rule 3): a savepoint costs
     two statements per item while the part holds the audit lock the pushes of all devices wait for, and it is needed
-    only for an item that is refused, which ends such a part (`SavepointsFirst`)."""
+    only for an item that is refused after it may have written, which ends such a part (`SavepointsFirst`)."""
     turn: bool = True
     """Whether the part may wait for the audit lock: its push has its turn (`agent_hub.audit.turns`). One without takes
     the lock only without waiting (`before_refusal`)."""
@@ -304,6 +305,9 @@ class ItemContext:
     taken: bool = False
     """The hub took what the item reports before, in another push: the step of a start that came ahead of the queue
     (`agent_hub.outbox.ahead`). It changed nothing now."""
+    unwritten: bool = False
+    """The handler only read so far: a refusal (`HubError`) raised now leaves nothing to undo
+    (`agent_hub.outbox.process`, rule 3). A handler sets it for its checks and clears it before its first write."""
 
     @property
     def status(self) -> str:

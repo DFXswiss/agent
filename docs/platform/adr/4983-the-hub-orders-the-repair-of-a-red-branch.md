@@ -22,9 +22,10 @@ Nobody acted on it: on 2026-12-31 `develop` of DFXswiss/agent stayed red for hou
    A cause that changes its commit or its checks is the same row, so it gets no second order.
    Every decision of a repository runs under one advisory lock, which is tried and never waited for; two hubs at once therefore order once.
 2. **The job `redrepair.sweep` decides** (`agent_hub.redrepair`).
-   The judge of the branches wakes it after each change of a cause.
+   The judge of the branches wakes it after each change of a cause and names the causes.
+   What else a repair waits for wakes it as well, after its commit: the start of the session of an order, a re-run that GitHub did not take, a step or the end of a measuring run, and a new owner of the tasks.
    Every minute it looks at the open causes again, because an attempt fails and a pause ends by time alone.
-   A cause it finds there although no event announced it is logged as a defect of the event's path.
+   A cause it finds there and no event announces within ten seconds is logged as a defect of the event's path; the announcement of another cause explains nothing.
    A branch that leaves the list gets no order from that moment on, and an open one is handed to nobody any more; the judge ends its causes within a minute, and their repairs end with them.
 3. **Who gets the order.**
    The first attempt goes to the task of the causing pull request when exactly one is named, every commit is known, and that task is open and no person stopped it.

@@ -194,6 +194,15 @@ def test_an_admin_names_themself_and_takes_it_back(red: Red) -> None:
     ]
 
 
+def test_a_cause_that_waits_for_an_owner_gets_its_order_without_the_timer(red: Red) -> None:
+    red.broken()
+    assert red.pass_() == {"waiting": 1}
+    before = red.wakes()
+    assert _put(red, str(red.ops.desk.wg))[0] == 200
+    assert red.wakes() == before + 1
+    assert red.pass_() == {"ordered": 1}
+
+
 def test_nobody_else_sets_the_owner_and_no_session(red: Red) -> None:
     scene, wg = red.ops.scene, str(red.ops.desk.wg)
     for actor in (scene.writer, scene.reader):
