@@ -479,6 +479,19 @@ Size limits from `04-crypto.md` E8.
     A model that left the catalog keeps its row, so a session that ran on it keeps its name.
   - Writer gets `SELECT`, `INSERT` and `UPDATE`; derived, so no export carries it (`agent_hub.backup.tables.EXCLUDED`): a restored hub fills it at its start.
   - Notes: every answer with `model_label` reads the name in the statement that reads the model.
+- Table: `org_model_list` (KONZEPT E-101, ADR-5092, hub migration `20270101113202_org_model_list`)
+  - Columns: (`org_id`, `user_id`) PK, `listed` jsonb object, `due_at` null, `computed_at`, `access_keys` jsonb array (default `[]`).
+  - Notes: the model list of an organization for one of its members as `GET /v1/orgs/{org}/models` shows it, one row per organization and active human member.
+    The jobs `models.lists_named` and `models.lists` alone write it (`agent_hub.models.lists`).
+    The first computes a row when a write that changes it is committed (KONZEPT E-105): a change of the person's settings or records of model access, an entry of an organization's log, a reading or a limit of an access the row read, a device of the organization that goes online or offline, connects anew or changes its state, a DFX key issued or revoked.
+    It also computes a row at the time `due_at`, the earliest time the answer names (an `until` or the day a model is retired), for which its loop waits.
+    The second computes every row after the start of the hub and after a write of a record, its use, the epoch of an owner's key, the platform log, a central certificate or a platform device (ADR-5092 decision 13 holds the table of every input), and every 60 s the rows older than that: the safety net, which logs a change no event named (`models.lists_event_missed`).
+    `access_keys` holds the access keys whose readings and limits the computation read (`own:<owner>`, the ID of a subscription record): a write that names one of them names the rows that depend on it.
+    The request shows the row as it is while it is younger than five minutes.
+    After the commit of a row that is new, says something else than the one before or follows one too old to be answered, the job sends the frame `org_models` to the person (03-api.md §5), so an open page reads the list again; the statement that stores the row compares it with the one before.
+    The same migration adds the index `access_pending_personal` on `access_pending` (`user_id`, `requested_at`) for the occasions `owner` and `credential`, by which the job finds a person's kept changes.
+    Hub migration `20270101235528_model_list_indexes` adds the partial index `org_model_list_due` (`due_at`, where it is set), by which the job reads the earliest time a row names, and the index `access_candidate_owner` on `access_candidate` (`owner_id`), by which it finds the organizations that show a record of a named organization or of its members.
+  - Writer gets `SELECT`, `INSERT` and `UPDATE`; derived, no history, in no export (`agent_hub.backup.tables.EXCLUDED`): the job's first passes fill it again.
 - Table: `session_open_count` (V57, #2093, hub migration `20261222182519_session_active_order`)
   - Columns: (`wg_id`,`vm_id`) PK, `vm_id` text (`''`: the sessions without a VM), `sessions` integer: the folded number of open sessions (`ended_at` IS NULL) of the workgroup with that VM.
   - The number of open sessions is this total plus the rows of `session_open_delta` of the same workgroup and VM.
@@ -4515,6 +4528,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables (ADR-2880): `token_usage_person_day`, `token_usage_access_day`, `subscription_usage_org_day`, `subscription_usage_person_day` (the sums of `token_usage` and `subscription_usage` per day), `token_usage_late`, `subscription_usage_late` (differences on their way into them; the job `subscriptions.sum_usage_days` moves both)
   - Tables (V54): `session_figure`, `session_figure_delta` (summed by triggers and the job `analysis.session_figures` from `session`, `usage_counter`, `charge` and `operation`)
   - Tables (KONZEPT E-101): `model_name` (written by the job `models.names` from the model catalog of the configuration)
+  - Tables (ADR-5092): `org_model_list` (computed by the jobs `models.lists_named` and `models.lists` from the model catalog of the configuration, `user_settings`, the records of model access, their readings and limits)
   - Tables (KONZEPT E-101): `list_total` (counted by the job `workgroups.list_totals` from `device`, `org_member`, `wg_device` and `vm`) and `list_total_due` (the marks of the totals a change moved, removed with their count)
   - Tables (KONZEPT E-101): `release_total` (counted by the job `release.totals` from `org_member`, `core_repo`, `core_pull`, `core_pull_facts`, `wg`, `wg_access` and `merge_grant`) and `release_total_due` (the marks of the totals a change moved, removed with their count)
   - Tables (KONZEPT E-101): `wg_merge_constraints_state` (written by the triggers of `event` and `wg_merge_constraints` from the two; what the admins were told is in `notification`, what was taken up again in `merge_request`)

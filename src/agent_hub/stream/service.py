@@ -23,6 +23,10 @@ reaches it. All registries live on the event loop; publishers and the bus thread
 - A `close_keys` frame (`agent_hub.stream.publish.CLOSE_KEYS`, from any process) ends the user's streams opened with
   one of its keys (a revoked agent, an ended browser session; KOR-24) and the screens held with one of them (ADR-106
   section 3b, `agent_hub.vnc.relay`); it is never sent to a browser.
+- An `org_models_named` frame (`agent_hub.stream.publish.LISTS_NAMED`) is for the hub processes themselves: one that
+  runs no job of the stored model lists names what a committed write concerns, and each process that receives it hands
+  the data to the area that computes those rows (`publish.TAKERS`, `agent_hub.models.listnames`, ADR-5092); it is
+  never sent to a browser and never delivered in the process that published it.
 - The streams of placed VMs and runs (`agent_hub.stream.backlog`): a device socket handles the frames of its streams and
   its heartbeats side by side, the admissions of all sockets are judged together, and their audit rows are written by
   one task. None of the two takes a thread or a connection of the device calls.
@@ -82,7 +86,9 @@ from agent_hub.stream.bus import NO_INSTANCE, RELAY_JOB, Bus, BusMessage, Connec
 from agent_hub.stream.publish import (
     BROWSER_LIVE_REF,
     CLOSE_KEYS,
+    LISTS_NAMED,
     LIVE,
+    TAKERS,
     UNCONSUMED,
     UNUSABLE,
     Audience,
@@ -348,6 +354,8 @@ class StreamService:
         if item.audience.kind != "device" and item.frame in EVENT_FRAMES:
             return  # events reach every process through hub_events (agent_hub.stream.bus)
         self.bus.send(encode(self.instance, item))
+        if item.frame == LISTS_NAMED:
+            return  # for the other hub processes alone: this one has no job for it (`agent_hub.models.listnames`)
         if item.frame == BROWSER_LIVE_REF:
             self._read_live(item)  # the publisher's worker thread (agent_hub.stream.routes)
             return
@@ -392,6 +400,12 @@ class StreamService:
             places[scope] = Place(place.first, seq)
 
     def _on_message(self, message: BusMessage) -> None:
+        if message.item.frame == LISTS_NAMED:
+            # a write of a process without the jobs of the stored model lists: the jobs here compute what it names
+            taker = TAKERS.get(LISTS_NAMED)
+            if taker is not None and not message.oversized:
+                taker(message.item.data)
+            return
         if not message.oversized and message.item.frame == BROWSER_LIVE_REF:
             self._read_live(message.item)
             return
