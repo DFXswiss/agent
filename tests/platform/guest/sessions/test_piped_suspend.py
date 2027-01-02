@@ -319,6 +319,27 @@ def test_an_interrupt_holds_the_next_prompt_only_where_a_suspend_can_follow(
     assert (worker.settle_until is not None) is (taken and program == "second")
 
 
+@pytest.mark.parametrize("cleared", [True, False])
+def test_a_refused_interrupt_takes_back_only_its_own_note(
+    manager: sessions.SessionManager, context: ControlContext, cleared: bool
+) -> None:
+    """A prompt accepted while the program was asked has cleared the field: the older note does not come back."""
+    worker = idle_worker(manager, context)
+    worker.settle_until = 7.0
+
+    def refuses() -> SimpleNamespace:
+        if cleared:
+            worker.settle_until = None
+        return SimpleNamespace(failure="refused")
+
+    protocol: Any = SimpleNamespace(interrupt=refuses)
+    worker.protocol = protocol
+    with pytest.raises(sessions.SessionError, match="state_conflict"):
+        manager.interrupt_codex(SESSION)
+    del manager._codex[SESSION]
+    assert worker.settle_until == (None if cleared else 7.0)
+
+
 def test_a_used_up_subscription_ends_the_turn_idle_and_the_next_turn_runs(
     manager: sessions.SessionManager, context: ControlContext
 ) -> None:

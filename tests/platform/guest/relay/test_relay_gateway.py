@@ -216,6 +216,7 @@ class Provisioned:
         self.asked: list[str] = []
         self.slots = Slots()
         self.confirmed = True
+        self.compacting = False
         self.journaled: list[tuple[str, dict[str, Any], str]] = []
         self.control: Any = None
         """The control process of the last request, which takes the records of answered requests."""
@@ -228,7 +229,7 @@ class Provisioned:
         return self.slots.slot()
 
     def turn(self, session_id: str) -> tuple[bool, bool]:
-        return self.confirmed, False
+        return self.confirmed, self.compacting
 
     def journal(self, kind: str, body: dict[str, Any], session_id: str) -> int | None:
         self.journaled.append((kind, body, session_id))
@@ -1393,6 +1394,246 @@ def test_the_direct_form_forwards_an_acting_request_only_in_a_confirmed_turn(
     while found.slots.given < 3 and time.monotonic() < deadline:
         time.sleep(0.01)
     assert (found.slots.taken, found.slots.given, found.slots.free) == (3, 3, 4)  # every slot came back
+
+
+SUMMARY = {**RESPONSES, "tools": [], "tool_choice": "auto"}
+"""The program's request for a summary of the conversation, as the pinned version sends it."""
+
+
+def spoken(*items: dict[str, Any]) -> bytes:
+    """A streamed answer with ``items``, in the provider's own spelling (spaces, a comment, CRLF)."""
+    lines = [b": keep-alive\r\n\r\n"]
+    for found in items:
+        done = json.dumps({"type": "response.output_item.done", "item": found})
+        lines.append(f"event: response.output_item.done\r\ndata: {done}\r\n\r\n".encode())
+    last = json.dumps({"type": "response.completed", "response": {"usage": USAGE, "output": list(items)}})
+    return b"".join([*lines, f"data: {last}\r\n\r\n".encode()])
+
+
+TEXT = {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "the summary"}]}
+THOUGHT = {"type": "reasoning", "summary": []}
+
+
+@pytest.fixture(params=["direct", "relay"])
+def shortened(request: pytest.FixtureRequest, relayed: Relayed, monkeypatch: pytest.MonkeyPatch) -> Provisioned:
+    """The gateway of a session without a confirmed turn whose program shortens the conversation."""
+    form = (
+        provisioning(relayed.port, "openai-responses") if request.param == "relay" else direct(relayed.port, "api_key")
+    )
+    found = gateway(monkeypatch, form)
+    found.confirmed = False
+    found.compacting = True
+    return found
+
+
+def slots_back(found: Provisioned) -> bool:
+    deadline = time.monotonic() + 5
+    while found.slots.given < found.slots.taken and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return found.slots.free == 4
+
+
+def test_the_request_for_a_summary_goes_out_while_the_guest_has_the_conversation_shortened(
+    *, api_port: int, session: Session, relayed: Relayed, shortened: Provisioned, context: Any
+) -> None:
+    """Unchanged, and the program gets the gateway's own serialization of the checked answer with the upstream's
+    end-to-end headers."""
+    relayed.answer = spoken(THOUGHT, TEXT)
+    status, headers, raw = post_full(api_port, OPENAI, SUMMARY, SENT)
+    assert status == 200
+    [(_path, _headers, body)] = relayed.seen
+    assert body == json.dumps(SUMMARY).encode()
+    named = {name.lower(): value for name, value in headers}
+    assert named["content-type"] == "text/event-stream"
+    assert named["x-request-id"] == "req_1"
+    events = [json.loads(line[6:]) for line in raw.decode().splitlines() if line.startswith("data: ")]
+    assert [found["type"] for found in events] == ["response.output_item.done"] * 2 + ["response.completed"]
+    assert [found["item"] for found in events[:2]] == [THOUGHT, TEXT]
+    assert b"keep-alive" not in raw
+    assert b"\r" not in raw
+    assert shortened.journaled == []  # no error, no answer of the gateway's own
+    [(_, usage)] = usage_records(context)
+    assert (usage["status"], usage["output_tokens"]) == (200, 30)
+    assert slots_back(shortened)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        ACTING,
+        {**ACTING, "tool_choice": "auto"},
+        {**SUMMARY, "tool_choice": "required"},
+        {**SUMMARY, "tool_choice": {"type": "function", "name": "exec_command"}},
+        {**SUMMARY, "prompt": {"id": "pmpt_1"}},
+    ],
+    ids=["tools", "tools and auto", "required", "a named tool", "a stored prompt"],
+)
+def test_every_other_acting_request_is_refused_during_a_shortening(
+    api_port: int, session: Session, relayed: Relayed, shortened: Provisioned, body: dict[str, Any]
+) -> None:
+    status, raw = post(api_port, OPENAI, body, SENT)
+    assert status in (400, 403)
+    if status == 403:
+        assert error(raw)["code"] == "turn_unconfirmed"
+        assert shortened.journaled[0][:2] == ("guest.error", {"code": "turn_unconfirmed"})
+    assert relayed.seen == []
+
+
+def test_the_request_for_a_summary_is_refused_without_a_shortening(
+    api_port: int, session: Session, relayed: Relayed, shortened: Provisioned
+) -> None:
+    shortened.compacting = False
+    status, raw = post(api_port, OPENAI, SUMMARY, SENT)
+    assert (status, error(raw)["code"]) == (403, "turn_unconfirmed")
+    assert relayed.seen == []
+    shortened.confirmed = True  # inside a turn it is streamed as it comes
+    assert post(api_port, OPENAI, SUMMARY, SENT) == (200, relayed.answer)
+
+
+def test_what_is_the_programs_request_for_a_summary() -> None:
+    assert relay_gateway._summary(json.dumps(SUMMARY).encode())
+    for raw in (b"no json", b"\xff", b"[1]", json.dumps(RESPONSES).encode()):
+        assert not relay_gateway._summary(raw)
+    others: list[dict[str, Any]] = [
+        {"tools": [{}]},
+        {"prompt": None},
+        {"tool_choice": "none"},
+        {"tool_choice": ["auto"]},
+    ]
+    for changes in others:
+        assert not relay_gateway._summary(json.dumps({**SUMMARY, **changes}).encode())
+
+
+def test_an_event_without_data_is_left_out_of_an_answer_during_a_shortening() -> None:
+    meter = responses_usage.WindowMeter(status=200)
+    meter.feed(b'event: ping\n\ndata: {"type":"response.created"}\n\n')
+    meter.finish()
+    assert not meter.unread
+    assert meter.events == [{"type": "response.created"}]
+
+
+def test_an_event_too_large_to_read_makes_the_answer_unread(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(responses_usage, "MAX_ANSWER_BYTES", 40)
+    meter = responses_usage.WindowMeter(status=200)
+    meter.feed(b'data: {"type":"response.created","text":"' + b"x" * 80 + b'"}\n\ndata: {"type":"a"}\n\n')
+    meter.finish()
+    assert meter.unread
+    assert meter.events == [{"type": "a"}]
+
+
+def refused_answer(found: Provisioned, status: int, raw: bytes, reason: str, told: str) -> None:
+    assert (status, error(raw)["code"]) == (502, "turn_unconfirmed")
+    assert found.journaled == [("guest.error", {"code": "turn_unconfirmed"}, SESSION_ID)]
+    assert f"window answer refused session_id={SESSION_ID} reason={reason}\n" in told
+    assert slots_back(found)
+
+
+CALL = {"type": "function_call", "name": "exec_command", "arguments": "{}", "call_id": "c"}
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        (spoken(TEXT, CALL), "tool_call"),
+        (spoken({"type": "custom_tool_call", "name": "apply_patch", "input": ""}), "tool_call"),
+        (spoken({"type": "mcp_call"}), "tool_call"),
+        (spoken({"type": "something_new"}), "tool_call"),
+        (b'data: {"type":"response.completed","response":{"output":[{"type":"function_call"}]}}\n\n', "tool_call"),
+        (b'data: {"type":"response.completed","response":{"output":"function_call"}}\n\n', "tool_call"),
+        (b'data: {"type":"response.function_call_arguments.delta","delta":"{"}\n\n', "tool_call"),
+        (b'data: {"type":"response.mcp_list_tools.completed"}\n\n', "tool_call"),
+        (b'data: {"type":"response.output_item.added","item":null}\n\n', "tool_call"),
+        (b"data: no json\n\n", "unread"),
+        (b'data: {"item":1}\n\n', "unread"),
+        (b'data: {"type":"Not A Type"}\n\n', "unread"),
+        (b'data: {"type":"response.completed"}', "unread"),
+    ],
+)
+def test_an_answer_that_may_call_a_tool_never_reaches_the_program_during_a_shortening(
+    *,
+    api_port: int,
+    session: Session,
+    relayed: Relayed,
+    shortened: Provisioned,
+    capsys: pytest.CaptureFixture[str],
+    answer: bytes,
+    reason: str,
+) -> None:
+    relayed.answer = answer
+    status, raw = post(api_port, OPENAI, SUMMARY, SENT)
+    refused_answer(shortened, status, raw, reason, capsys.readouterr().err)
+
+
+def test_a_json_answer_during_a_shortening_is_checked_as_well(
+    *,
+    api_port: int,
+    session: Session,
+    relayed: Relayed,
+    shortened: Provisioned,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    relayed.content_type = "application/json"
+    relayed.answer = json.dumps({"output": [TEXT], "usage": USAGE}, indent=2).encode()
+    status, raw = post(api_port, OPENAI, SUMMARY, SENT)
+    assert (status, json.loads(raw)) == (200, {"output": [TEXT], "usage": USAGE})
+    assert raw != relayed.answer
+    # an error keeps its status, so the program knows that the conversation is still too long
+    relayed.status, relayed.answer = 400, json.dumps(OVERFLOW).encode()
+    status, raw = post(api_port, OPENAI, SUMMARY, SENT)
+    assert (status, json.loads(raw)) == (400, OVERFLOW)
+    assert shortened.journaled == []
+    relayed.status = 200
+    relayed.answer = json.dumps({"output": [CALL]}).encode()
+    status, raw = post(api_port, OPENAI, SUMMARY, SENT)
+    refused_answer(shortened, status, raw, "tool_call", capsys.readouterr().err)
+    for unread in (MARK + json.dumps({"output": []}).encode(), b'{"output": [', b"{}"):
+        shortened.journaled.clear()
+        relayed.answer = unread
+        status, raw = post(api_port, OPENAI, SUMMARY, SENT)
+        refused_answer(shortened, status, raw, "unread", capsys.readouterr().err)
+
+
+@pytest.mark.parametrize(
+    ("head", "reason"),
+    [
+        (b"Content-Encoding: gzip\r\nContent-Length: 2\r\n\r\nxx", "encoding"),
+        (b"Content-Length: 900\r\n\r\ndata: {}\n\n", "incomplete"),
+        (b"Transfer-Encoding: chunked\r\n\r\n5\r\nda", "read_error"),
+        (b'Content-Length: 41\r\n\r\ndata: {"type":"response.created","n":NaN}\n', "unread"),
+    ],
+)
+def test_an_answer_that_did_not_arrive_whole_or_plain_is_refused_during_a_shortening(
+    *,
+    api_port: int,
+    session: Session,
+    relayed: Relayed,
+    shortened: Provisioned,
+    capsys: pytest.CaptureFixture[str],
+    head: bytes,
+    reason: str,
+) -> None:
+    relayed.broken = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n" + head
+    status, raw = post(api_port, OPENAI, SUMMARY, SENT)
+    refused_answer(shortened, status, raw, reason, capsys.readouterr().err)
+
+
+@pytest.mark.parametrize(("limit", "number", "reason"), [(10, b"1", "too_large"), (1000, b"NaN", "unrepresentable")])
+def test_an_answer_too_large_or_not_to_be_written_again_is_refused_during_a_shortening(
+    *,
+    api_port: int,
+    session: Session,
+    relayed: Relayed,
+    shortened: Provisioned,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    limit: int,
+    number: bytes,
+    reason: str,
+) -> None:
+    monkeypatch.setattr(relay_gateway, "WINDOW_ANSWER_BYTES", limit)
+    relayed.answer = b'data: {"type":"response.created","n":' + number + b"}\n\n"
+    status, raw = post(api_port, OPENAI, SUMMARY, SENT)
+    refused_answer(shortened, status, raw, reason, capsys.readouterr().err)
 
 
 def test_the_direct_form_refuses_a_spent_budget(

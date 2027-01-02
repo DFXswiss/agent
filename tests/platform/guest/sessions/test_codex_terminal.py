@@ -342,6 +342,14 @@ def test_the_guest_reads_what_it_read_before_and_a_screen_what_it_shows() -> Non
     assert screen.sent == [json.loads(delta), json.loads(shown)]  # never the program's own question
 
 
+def test_of_the_completed_items_the_guest_reads_only_a_shortening() -> None:
+    shortened = line(method="item/completed", params={"item": {"type": "contextCompaction", "id": "one"}})
+    unread: list[Any] = [{"item": {"type": "agentMessage"}}, {"item": "contextCompaction"}, {}, []]
+    others = [line(method="item/completed", params=params) for params in unread]
+    other = line(method="thread/other", params={"item": {"type": "contextCompaction"}})
+    assert drained(Tap(Pipe([b"".join(others) + other + shortened]))) == shortened
+
+
 def test_a_client_gets_the_answer_to_its_question_under_its_own_id() -> None:
     pipe = Pipe()
     tap, asking, other = Tap(pipe), Seen(), Seen()

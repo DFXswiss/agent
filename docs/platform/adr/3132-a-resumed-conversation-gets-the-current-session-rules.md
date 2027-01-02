@@ -48,7 +48,7 @@ Status: Accepted (2026-12-27).
    The end of the compaction window alone does not: an accepted prompt closes it as well.
 6. **The second agent program** has no hook, so all of the rules go in front of a prompt.
    It refuses a prompt above 64 KiB, so rules that do not fit wait for the next prompt instead of failing the turn.
-   The guest sees no compaction of that program and does nothing after one.
+   After a finished compaction of that program, which its own notification names, the conversation gets the current rules again as in point 5 (added 2027-01-02).
    The guest hands it the current text as its developer instructions with every `thread/resume` as well.
 7. **The third agent program** resumes no conversation (`sessions.further_limit`) and needs nothing.
 8. **Inside the guest.**

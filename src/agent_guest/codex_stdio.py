@@ -68,6 +68,15 @@ REMEMBERED_PROMPTS = 256
 """Outcomes kept for the replay of a repeated prompt ID: a bound of memory, not of the session - the oldest outcome is
 forgotten for a new one, and no prompt is ever refused for the count."""
 MAX_REQUEST_ID = 9007199254740991
+COMPACTION_ITEM = "contextCompaction"
+"""The ``type`` of the thread item the program announces a shortening of the conversation with: ``item/started`` when it
+begins and ``item/completed`` with the same item ID when the conversation is shorter. Source:
+``ContextCompactionThreadItem`` in ``v2/ItemStartedNotification.json`` and ``v2/ItemCompletedNotification.json`` of the
+schema the pinned 0.166.0 writes with ``app-server generate-json-schema``, which marks ``thread/compacted`` as
+deprecated. Run against a stand-in provider, that version announced no end of one that failed or was interrupted."""
+COMPACTION_SECONDS = 600.0
+"""How long after its start a shortening may ask the model (``CodexStdioSession.shortening``): as long as the gateway
+waits for one answer (``relay_gateway.READ_TIMEOUT``)."""
 DEFAULT_TIMEOUT = 30.0
 UNSUPPORTED_CODE = -32601
 UNSUPPORTED_MESSAGE = "Unsupported"
@@ -256,6 +265,13 @@ class _ActiveTurn:
     turn_index: int
     turn_id: str | None = None
     interrupt_request_id: int | None = None
+    asked: bool = False
+    """The exchange is the shortening ``compact`` asked for."""
+    asks_until: float | None = None
+    """Until when this exchange may ask the model for the shorter conversation (``CodexStdioSession.shortening``); None
+    for a turn, and from the first interrupt on."""
+    compaction: str | None = None
+    """The item of a shortening the program began inside this turn and has not completed (``_note_compaction``)."""
 
 
 @dataclass
@@ -271,6 +287,9 @@ class CodexStdioSession:
     turn_timeout: float | None = None
     paths: PathCheck | None = None
     """The session policy's check of a file change's locations; None refuses every file change (fail closed)."""
+    on_compaction: Callable[[bool], None] | None = None
+    """Told of a shortening the program makes by itself inside a turn: False when it begins, True when it is done. The
+    caller of ``compact`` knows both of the one it asked for."""
     initialized: dict[str, Any] | None = field(default=None, init=False)
     """The program's answer to ``initialize``: the session's terminal client gets it for its own."""
     opened: dict[str, Any] | None = field(default=None, init=False)
@@ -387,7 +406,8 @@ class CodexStdioSession:
                 if failure is not None or self._thread_id is None:
                     return TurnResult(prompt_id=prompt_id, failure=failure)
                 self._turns += 1
-                active = _ActiveTurn(self._thread_id, prompt_id, self._turns)
+                asks_until = self.clock() + COMPACTION_SECONDS
+                active = _ActiveTurn(self._thread_id, prompt_id, self._turns, asked=True, asks_until=asks_until)
                 self._active = active
                 self._started_turn = None
                 self._remember(prompt_id, ("", TurnResult(prompt_id=prompt_id, thread_id=self._thread_id)))
@@ -401,6 +421,17 @@ class CodexStdioSession:
                 self._turn_ids.add(turn_id)
             turn_timeout = self.timeout if self.turn_timeout is None else self.turn_timeout
             return self._run_turn(active, None, self.clock() + turn_timeout)
+
+    @property
+    def shortening(self) -> bool:
+        """Whether the exchange ``compact`` began may ask the model now: the only time at which the gateway forwards
+        the program's request for a summary outside a turn (``sessions.SessionManager.shortening``). It is read from
+        the exchange itself, so its end, its failure and the end of the connection close it without a further step;
+        an interrupt, whether the program takes it or not, and ``COMPACTION_SECONDS`` close it as well. Nothing the
+        program sends opens it."""
+        with self._state_lock:
+            until = None if self._active is None or self._unavailable() is not None else self._active.asks_until
+            return until is not None and self.clock() < until
 
     def _start_compaction(
         self, active: _ActiveTurn, deadline: float, on_started: Callable[[dict[str, Any]], None] | None
@@ -551,6 +582,7 @@ class CodexStdioSession:
             active = self._active
             if active is None:
                 return InterruptResult(failure=ProtocolFailure(FailureCode.NO_ACTIVE_TURN))
+            active.asks_until = None
             if active.turn_id is None:
                 return InterruptResult(
                     thread_id=active.thread_id,
@@ -647,6 +679,7 @@ class CodexStdioSession:
                             failure = ProtocolFailure(FailureCode.CALLBACK_FAILED)
                             return self._finish_turn(active, failure, truncated=truncated, terminal=True)
                 continue
+            self._note_compaction(active, method, params)
             if method == "turn/completed":
                 if not self._matches(params, active):
                     continue
@@ -669,6 +702,21 @@ class CodexStdioSession:
             # notification are data for another exchange and have no effect on this turn.
         failure = ProtocolFailure(FailureCode.MESSAGE_LIMIT)
         return self._finish_turn(active, failure, truncated=truncated, terminal=True)
+
+    def _note_compaction(self, active: _ActiveTurn, method: object, params: object) -> None:
+        """Tell ``on_compaction`` when the notification is a shortening inside a turn, each beginning and each end
+        once: an end counts only for the one that began last, so one that failed has none."""
+        if active.asked or self.on_compaction is None or method not in ("item/started", "item/completed"):
+            return
+        item = params.get("item") if isinstance(params, dict) and self._matches(params, active) else None
+        item_id = item.get("id") if isinstance(item, dict) and item.get("type") == COMPACTION_ITEM else None
+        if not isinstance(item_id, str):
+            return
+        done = method == "item/completed"
+        if (active.compaction == item_id) is not done:
+            return  # begun already, or the end of one that is not the last
+        active.compaction = None if done else item_id
+        self.on_compaction(done)
 
     def _finish_turn(
         self,

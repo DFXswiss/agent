@@ -43,7 +43,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from agent_guest.codex_stdio import MAX_LINE, READ_CHUNK, StdioTransport
+from agent_guest.codex_stdio import COMPACTION_ITEM, MAX_LINE, READ_CHUNK, StdioTransport
 
 MAX_CLIENT_LINE = 16 * 1024 * 1024
 MAX_TYPED = 256 * 1024
@@ -68,7 +68,8 @@ GUEST_METHODS = frozenset(
         "turn/completed",
     }
 )
-"""The notifications ``CodexStdioSession`` reads; every other one is only for a screen."""
+"""The notifications ``CodexStdioSession`` reads, with the end of a shortening (``_for_guest``); every other one is only
+for a screen."""
 WEBSOCKET_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 REFUSED_CODE = -32601
 INVALID_CODE = -32600
@@ -138,6 +139,13 @@ class Handler(Protocol):
 
 def _encode(message: Mapping[str, Any]) -> bytes:
     return json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace")
+
+
+def _for_guest(method: str, params: object) -> bool:
+    """Whether the guest's protocol reads the notification. Of the completed items only a shortening is for it: every
+    other one would only count against the messages it reads in a turn (``codex_stdio.MAX_MESSAGES``)."""
+    item = params.get("item") if method == "item/completed" and isinstance(params, dict) else None
+    return method in GUEST_METHODS or (isinstance(item, dict) and item.get("type") == COMPACTION_ITEM)
 
 
 def _told_earlier(answer: dict[str, Any]) -> dict[str, Any]:
@@ -459,7 +467,7 @@ class Tap:
         if isinstance(method, str) and "id" in message:
             self._to_guest(line + b"\n")  # an approval or another request of the program: the guest alone answers
         elif isinstance(method, str):
-            if method in GUEST_METHODS:
+            if _for_guest(method, message.get("params")):
                 self._to_guest(line + b"\n")
             for client in list(self.clients):
                 client.send(line)

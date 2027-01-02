@@ -32,7 +32,11 @@ Each request goes through these steps; the first that fails answers ``{"error": 
    (ADR-538 section 3a, steps 5 and 7); one it answered itself (``400 model_not_allowed``, ``403
    turn_unconfirmed``, ``429 budget_exceeded``, ``502 unavailable``,
    ``503 combination_unavailable``) carries ``gateway_refusal: true``, as every answer
-   the first program's gateway gives itself. A request the provider refused as too long is ``guest.error
+   the first program's gateway gives itself. Outside a confirmed turn one acting request goes out: the program's
+   request for a summary while the guest has it shorten the conversation a person asked to shorten
+   (``_in_window``). It offers no tools, so it goes unchanged - a ``tool_choice`` ``none`` without tools is a form this
+   program never sends -, and its answer reaches the program only whole and without a tool call
+   (``_window_answer``). A request the provider refused as too long is ``guest.error
    context_overflow``, and the first accepted one with tools after it carries ``context_answered``, as the first
    program's (``gateway`` module docstring; ``_journal``). Known gap, issue #1398: the relay form of the relay-only
    program skips the slot, the turn gate and the budget and journals no usage, and the relay reports no usage either.
@@ -61,16 +65,24 @@ from agent_guest import peer
 from agent_guest.apisock import ApiClient, AuthLimited
 from agent_guest.gateway import (
     GATEWAY_REFUSAL,
+    IDENTITY_ENCODINGS,
     RESPONSE_DROPPED,
+    WINDOW_ANSWER_BYTES,
+    WINDOW_DROPPED,
+    WINDOW_JSON_TYPE,
+    WINDOW_REFUSED,
+    WINDOW_STREAM_TYPE,
     Gateway,
     attempted,
     gateway_for,
     guarded,
     provider_wait,
+    window_json,
+    window_stream,
 )
 from agent_guest.gateway_credentials import SUBSCRIPTION_HEADER, Credential
 from agent_guest.relay import DETAIL_RELAY, DIRECT_WIRES, UNAVAILABLE
-from agent_guest.responses_usage import ResponsesMeter
+from agent_guest.responses_usage import ResponsesMeter, WindowMeter
 from agent_guest.routing import Request, Response, json_response
 from agent_guest.wires import Wire, WireRefused, WireRequest, wire_for
 
@@ -363,15 +375,42 @@ def _acts(raw: bytes) -> bool:
     return bool(data.get("tools")) or (choice is not None and choice != "none")
 
 
-def _direct_refusal(gateway: Gateway, call: RelayCall, credential: Credential, observed: float) -> Response | None:
+def _summary(raw: bytes) -> bool:
+    """The Responses request is the program's own for a summary of the conversation (``_offers_tools``), the only acting
+    one that may leave outside a confirmed turn: it offers no tools, neither itself nor by a ``prompt`` the provider
+    keeps, and its ``tool_choice`` is ``auto``."""
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return False
+    return (
+        isinstance(data, dict) and not data.get("tools") and "prompt" not in data and data.get("tool_choice") == "auto"
+    )
+
+
+def _in_window(gateway: Gateway, call: RelayCall) -> bool | None:
+    """The turn gate of a gated request: False when it goes on as it is, because it cannot make the agent act or the
+    session's turn is confirmed (op ``turn.check``); True for the request for a summary while the guest itself has the
+    program shorten the conversation (``sessions.SessionManager.shortening``), whose answer is checked
+    (``_window_answer``); None when it is refused."""
+    if not _acts(call.raw):
+        return False
+    confirmed, compacting = gateway.turn(call.session_id)
+    if confirmed:
+        return False
+    return True if compacting and _summary(call.raw) else None
+
+
+def _direct_refusal(
+    gateway: Gateway, call: RelayCall, credential: Credential, observed: float, window: bool | None
+) -> Response | None:
     """The checks of the first program's gateway before it forwards (``gateway`` module docstring, steps 4 and 5) for
-    the direct path: a request that can make the agent act only while the session's turn is confirmed (op
-    ``turn.check``; else ``403 turn_unconfirmed`` and ``guest.error turn_unconfirmed``) - this program has no
-    compaction window of its own, so nothing is forwarded outside a turn -, and the provisioning's budget (``429
-    budget_exceeded``). A refusal is the direct path's own answer and journaled with ``gateway_refusal``
+    the direct path: a request the turn gate refuses (``window`` None, ``_in_window``) is ``403 turn_unconfirmed`` and
+    ``guest.error turn_unconfirmed``, one above the provisioning's budget ``429 budget_exceeded``. A refusal is the
+    direct path's own answer and journaled with ``gateway_refusal``
     (``_own_refusal``), like every answer the first program's gateway gives itself."""
     refused: Response | None = None
-    if _acts(call.raw) and not gateway.turn(call.session_id)[0]:
+    if window is None:
         gateway.journal("guest.error", {"code": "turn_unconfirmed"}, call.session_id)
         refused = relay_error(403, "turn_unconfirmed", "The platform did not confirm a prompt for this turn.")
     elif not credential.policy.within_budget(observed):
@@ -393,10 +432,10 @@ def through_relay(call: RelayCall) -> Response:
     docstring, step 3). A gated call (``_gated``: the direct form, and the relay form of the second program) holds one
     of the VM's model-request slots of the first program's gateway from its checks until its answer ended
     (``gateway.Gateway.model_slot``; none free: ``529 overloaded``), passes the turn and budget checks
-    (``_direct_refusal``) and journals one ``usage`` record per request (``_Metered``), as the first program's requests
-    do; its own ``400 model_not_allowed`` and ``502 unavailable``, and the ``503`` of the second program's route
-    without a usable provisioning, are journaled with ``gateway_refusal``
-    (``_own_refusal``). Known gap, issue #1398: the relay form of a relay-only program gets none of this."""
+    (``_in_window``, ``_direct_refusal``) and journals one ``usage`` record per request (``_Metered``), as the first
+    program's requests do; its own ``400 model_not_allowed`` and ``502 unavailable``, and the ``503`` of the second
+    program's route without a usable provisioning, are journaled with ``gateway_refusal`` (``_own_refusal``). Known gap,
+    issue #1398: the relay form of a relay-only program gets none of this."""
     gateway = gateway_for(call.control, call.peer_table)
     found = gateway.provisioned(call.session_id)
     if found is None or not (found[0].relay or _direct(found[0], call)):
@@ -415,7 +454,9 @@ def through_relay(call: RelayCall) -> Response:
         return relay_error(529, "overloaded", "Too many model requests in this VM; retry shortly.")
     answer: Response | None = None
     try:
-        answer = _direct_refusal(gateway, call, credential, observed) or _forward(gateway, call, credential, slot)
+        window = _in_window(gateway, call)
+        answer = _direct_refusal(gateway, call, credential, observed, window)
+        answer = answer or _forward(gateway, call, credential, slot, window=window is True)
         return answer
     finally:
         if answer is None or not isinstance(answer.body, _Metered):
@@ -430,10 +471,63 @@ def _content_type(call: RelayCall, upstream: http.client.HTTPResponse) -> str:
     return upstream.getheader("Content-Type") or ("text/event-stream" if streamed else "application/json")
 
 
-def _forward(gateway: Gateway, call: RelayCall, credential: Credential, slot: Any) -> Response:
+def _window_answer(
+    gateway: Gateway, call: RelayCall, upstream: http.client.HTTPResponse, body: _Metered, meter: WindowMeter
+) -> Response:
+    """The answer to a request for a summary outside a confirmed turn (``_in_window``), read to its end before anything
+    reaches the program, by the rule of the first program's (``gateway.Gateway._window_answer``, ADR-064 section 1a):
+    ``502 turn_unconfirmed`` and ``guest.error turn_unconfirmed`` when it is compressed, too large, did not arrive
+    whole, could not be read or holds anything but text and reasoning; else the program gets the gateway's own
+    serialization of what it checked, never the upstream's bytes. The ``usage`` is journaled as for every forwarded
+    request."""
+    why: str | None = None
+    size = 0
+    try:
+        if (upstream.getheader("Content-Encoding") or "").strip().lower() not in IDENTITY_ENCODINGS:
+            why = "encoding"
+        for chunk in body if why is None else ():
+            size += len(chunk)
+            if size > WINDOW_ANSWER_BYTES:
+                why = "too_large"
+                break
+    except (OSError, http.client.HTTPException):
+        why = "read_error"
+    finally:
+        body.close()
+    if why is None and upstream.length:
+        why = "incomplete"
+    if why is None and (meter.tool_call or meter.unread):
+        why = "tool_call" if meter.tool_call else "unread"
+    checked = b""
+    if why is None:
+        try:
+            checked = window_stream(meter.events) if meter.answer is None else window_json(meter.answer)
+        except ValueError:  # a value JSON cannot carry again
+            why = "unrepresentable"
+    if why is not None:
+        sys.stderr.write(f"{WINDOW_REFUSED} session_id={call.session_id} reason={why}\n")
+        gateway.journal("guest.error", {"code": "turn_unconfirmed"}, call.session_id)
+        message = "The answer to a request outside a confirmed turn was not passed on: it may call a tool."
+        return relay_error(502, "turn_unconfirmed", message)
+    kind = WINDOW_STREAM_TYPE if meter.answer is None else WINDOW_JSON_TYPE
+    headers = {name: value for name, value in _passed_on(upstream).items() if name.lower() not in WINDOW_DROPPED}
+    return Response(status=upstream.status, body=checked, content_type=kind, headers=headers)
+
+
+def _passed_on(upstream: http.client.HTTPResponse) -> dict[str, str]:
+    """The upstream's end-to-end headers, which the program gets."""
+    headers: dict[str, str] = {}
+    for name, value in upstream.getheaders():
+        if name.lower() not in RESPONSE_DROPPED:
+            headers[name] = f"{headers[name]}, {value}" if name in headers else value
+    return headers
+
+
+def _forward(gateway: Gateway, call: RelayCall, credential: Credential, slot: Any, *, window: bool = False) -> Response:
     """The checked request to its upstream and the answer streamed back (module docstring, step 3); `slot`: the
-    model-request slot of a gated request (``_gated``), given back when its answer ended, None for an ungated one. An
-    upstream a gated request cannot reach is its own ``502`` (``_own_refusal``)."""
+    model-request slot of a gated request (``_gated``), given back when its answer ended, None for an ungated one;
+    `window`: its answer is checked whole first (``_window_answer``). An upstream a gated request cannot reach is its
+    own ``502`` (``_own_refusal``)."""
     query = {name: value for name, value in call.request.query.items() if name in call.checked.forwarded_query}
     path = UPSTREAM_PATHS.get((str(credential.wire), credential.policy.access, call.path), call.path)
     target = credential.base_path + path + (f"?{urlencode(query)}" if query else "")
@@ -455,10 +549,11 @@ def _forward(gateway: Gateway, call: RelayCall, credential: Credential, slot: An
         else:
             unreached = relay_error(502, "unavailable", "The model provider could not be reached.")
         return unreached if slot is None else _own_refusal(gateway, call, credential, unreached)
-    headers: dict[str, str] = {}
-    for name, value in upstream.getheaders():
-        if name.lower() not in RESPONSE_DROPPED:
-            headers[name] = f"{headers[name]}, {value}" if name in headers else value
+    if window:
+        checked = WindowMeter(status=upstream.status)
+        journal = _journal(gateway, call, credential, upstream)
+        return _window_answer(gateway, call, upstream, _Metered(connection, upstream, checked, journal, slot), checked)
+    headers = _passed_on(upstream)
     body: _Body
     if slot is None:
         body = _Body(connection, upstream)  # a relay-only program: unmetered, known gap (issue #1398)

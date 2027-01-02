@@ -102,6 +102,16 @@ def test_the_compaction_window_opens_and_closes(manager: sessions.SessionManager
     assert turns.check(context, {"session_id": "unknown"}) == CLOSED
 
 
+def test_a_record_of_an_unknown_program_gets_no_window(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    working(manager, context, "idle")
+    manager._write_meta(SESSION, {"program": "another"})
+    with pytest.raises(StateError, match="state_conflict"):
+        turns.compaction(context, {"session_id": SESSION, "open": True})
+    assert turns.check(context, {"session_id": SESSION}) == CLOSED
+
+
 def test_closing_the_window_of_a_confirmed_turn(manager: sessions.SessionManager, context: ControlContext) -> None:
     working(manager, context)
     turns.compaction(context, {"session_id": SESSION, "open": True})

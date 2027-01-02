@@ -458,6 +458,34 @@ def test_a_compaction_that_breaks_ends_the_exchange(monkeypatch: pytest.MonkeyPa
     assert code(flooded.compact("c").failure) == FailureCode.MESSAGE_LIMIT
 
 
+def test_only_the_asked_for_shortening_may_ask_the_model_and_only_while_it_runs() -> None:
+    seen: list[bool] = []
+    told: list[bool] = []
+    session: CodexStdioSession
+
+    def look(_item: bytes) -> None:
+        seen.append(session.shortening)
+
+    transport = FakeTransport(
+        [*opening(), response(3, {}), began(), completed(THREAD, TURN_1), response(4, {"turn": {"id": TURN_2}})],
+    )
+    session = CodexStdioSession(transport, CONFIG, on_compaction=told.append)
+    assert not session.shortening
+    assert session.start().failure is None
+    transport.before_read = look
+    assert session.compact("compact-1").failure is None
+    assert seen == [True, True, True]
+    assert not session.shortening
+    begun = {"id": "one", "type": codex.COMPACTION_ITEM}
+    for method in ("item/started", "item/completed"):
+        params = {"threadId": THREAD, "turnId": TURN_2, "item": begun}
+        transport.items.append(encoded({"method": method, "params": params}))
+    transport.items.append(completed(THREAD, TURN_2))
+    assert session.turn("prompt-1", "next").failure is None
+    assert seen[3:] == [False] * 4
+    assert told == [False, True]
+
+
 def test_a_resume_answered_with_another_thread_fails_closed() -> None:
     config = ThreadConfig(CONFIG.model_id, CONFIG.workspace, resume_thread_id="thread-2")
     transport = FakeTransport(opening())  # the program answers with THREAD

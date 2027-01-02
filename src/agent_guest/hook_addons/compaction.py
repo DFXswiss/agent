@@ -11,6 +11,7 @@ cannot make the agent act (ADR-064 section 1a). The addon calls the api.sock op 
 returns no text; ``PostCompact`` also makes a conversation on an old system prompt get the current rules again
 (ADR-3132). The answer to Claude Code stays ``{}``. A failure of the call is counted by ``hooks.py`` as
 ``guest.error hook_handler_failed``; the window then stays as it was (a compaction outside a turn is refused as before).
+Only the first program has hooks: for a session of another one the op opens no window.
 """
 
 from __future__ import annotations

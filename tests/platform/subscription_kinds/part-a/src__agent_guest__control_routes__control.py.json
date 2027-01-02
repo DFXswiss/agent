@@ -1,6 +1,6 @@
 {
   "source": "src/agent_guest/control_routes/control.py",
-  "why": "Interrupt and suspend work for one program only.",
+  "why": "Interrupt and suspend act in the pane of the first program and through the session's worker for the others.",
   "found": {
     "provider": 2
   }
