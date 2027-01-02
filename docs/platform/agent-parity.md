@@ -2612,7 +2612,7 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
   - Way without a person: `subscriptions mailbox --id --mailbox-password-stdin` stores a mailbox password the agent was given; replacing or showing the passwords at the mail provider needs the account's own identity, which only the agent of an account of an agent alone holds (ADR-418), and stays a step of the person (ADR-1528 §3) – defect to be opened, group D, ADR-4749 D5
   - Kind: outside
 - Step: action:screen-take-over
-  - Way without a person: `browser show`, `browser frames` (an agent watches the screen); `vnc --session` opens it in the native viewer on the person's computer when the person is needed (ADR-106 §3b), and `vnc --join`, `vnc --pass` take the screen the person opened (ADR-5429); `vnc --session --output --key --type --click` opens and uses it without a viewer, also from the hosted orchestrator (ADR-5546)
+  - Way without a person: `browser show`, `browser frames` (an agent watches the screen); `vnc --session` opens it in the native viewer on the person's computer when the person is needed (ADR-106 §3b), and `vnc --join`, `vnc --pass` take the screen the person opened (ADR-5429); `vnc --session --output --key --click` uses it without a viewer, also from the hosted orchestrator (ADR-5546)
   - Kind: outside
 - Step: next:screen_not_opened
   - Way without a person: `browser show`, `browser frames` (an agent watches the screen); `vnc --pass` takes the pass the person's click on the page takes, and `vnc --join` opens the screen the person opened (ADR-106 §3a, ADR-5429), from the hosted orchestrator with `vnc --join --output` (ADR-5546)

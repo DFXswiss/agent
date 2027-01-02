@@ -132,9 +132,7 @@ def parse(body: Mapping[str, Any]) -> Relay:
     assert isinstance(method, str)  # checked above
     assert isinstance(target, str)
     assert isinstance(headers, dict)
-    return Relay(
-        pending_id=pending_id, method=method, target=target, headers=dict(headers), body=data, upgrade=upgrade
-    )
+    return Relay(pending_id=pending_id, method=method, target=target, headers=dict(headers), body=data, upgrade=upgrade)
 
 
 def _error(code: str) -> dict[str, Any]:
@@ -229,7 +227,7 @@ class Relays:
                 env.line(f"relay_refused session_id={session_id} reason=busy")
                 await post(_error("refused"))
                 return
-            await stream.serve(env, vm, relay.pending_id, relay.target, relay.headers, post)
+            await stream.serve(env, vm, relay.pending_id, relay.target, relay.headers, post=post)
         finally:
             self.streaming[session_id] -= 1
 

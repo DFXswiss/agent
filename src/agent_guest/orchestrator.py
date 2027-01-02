@@ -886,7 +886,9 @@ class Orchestrator:
         """Op ``stream.recv {stream, wait}``: ``{messages, end}``, the hub's next messages of a stream the tool opened
         (waiting up to ``wait`` seconds) and, after the last one, why it ended."""
         stream_id, wait = args.get("stream"), args.get("wait")
-        if set(args) != {"stream", "wait"} or not isinstance(stream_id, str) or type(wait) not in (int, float):
+        if set(args) != {"stream", "wait"} or not isinstance(stream_id, str):
+            raise OrchestratorError("request_invalid")
+        if isinstance(wait, bool) or not isinstance(wait, int | float):
             raise OrchestratorError("request_invalid")
         try:
             return self.streams.recv(stream_id, float(wait))

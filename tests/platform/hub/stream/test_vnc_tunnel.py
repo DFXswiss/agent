@@ -17,6 +17,7 @@ from websockets.exceptions import ConnectionClosed, InvalidStatus
 from websockets.sync.client import ClientConnection
 from websockets.sync.client import connect as ws_connect
 
+from agent_hub.agents import notify
 from agent_hub.crypto.ids import uuid7
 from agent_hub.requests import routes as request_routes
 from agent_hub.vnc import relay, routes
@@ -520,7 +521,7 @@ def test_a_hosted_orchestrator_revoked_during_the_request_opens_nothing(
     own_agent, admin = admin_agent(desk), desk.scene.admin
     agent, actor = own_agent.agent, own_agent.actor
     _hosted(hub, desk, agent, admin)
-    real = request_routes.account_change
+    real = notify.account_change
 
     def revoked_meanwhile(*args: Any, **kwargs: Any) -> Any:
         found = real(*args, **kwargs)

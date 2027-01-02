@@ -1,6 +1,9 @@
 # ADR-5546: The hosted orchestrator's agent with full access opens and uses a screen
 
-Status: Accepted (opens step D3 of [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4 on the base of [ADR-4880](4880-a-full-access-agent-proves-an-act-with-its-own-key.md) and [ADR-5429](5429-screens-and-the-laptop-bridge-for-an-agent-with-full-access.md)); amends [ADR-106](106-vnc-when-a-human-is-needed.md) section 3b, [ADR-320](320-hosted-orchestrator.md) section 3 and [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) section 3.
+Status: Accepted.
+It opens step D3 of [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4.
+Its base is [ADR-4880](4880-a-full-access-agent-proves-an-act-with-its-own-key.md) and [ADR-5429](5429-screens-and-the-laptop-bridge-for-an-agent-with-full-access.md).
+It amends [ADR-106](106-vnc-when-a-human-is-needed.md) section 3b, [ADR-320](320-hosted-orchestrator.md) section 3 and [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) section 3.
 
 - [KONZEPT](../KONZEPT.md): [E-107](../KONZEPT.md#e-107), [E-91](../KONZEPT.md#e-91)
 - Deviates from DESIGN.md: no

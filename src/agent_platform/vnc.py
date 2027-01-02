@@ -814,8 +814,8 @@ async def viewed(
     key: bytes,
     request_id: str,
     password: str,
-    view: View,
     *,
+    view: View,
     connect: Connect,
     pair_seconds: float = PAIR_SECONDS,
 ) -> tuple[dict[str, Any], bytes | None]:
@@ -849,7 +849,7 @@ def view_offered(
     file."""
     url, headers = account.upgrade(f"/v1/vnc/{segment(prepared['id'])}", relayed=True)
     key, password = b64u_decode(offered["key"], 32), offered["password"]
-    found, data = asyncio.run(viewed(url, headers, key, prepared["id"], password, view, connect=connect))
+    found, data = asyncio.run(viewed(url, headers, key, prepared["id"], password, view=view, connect=connect))
     return vncview.written(found, data, view)
 
 
@@ -987,13 +987,13 @@ def command(account: Account, args: Any, context: Context) -> dict[str, Any]:
     if view is None and relay.relay_path() is not None:
         raise PlatformError("invalid_argument", reason="vnc_view")  # a session has no viewer of a person to start
     if chosen == "join":
-        run: Callable[[Trace | None], dict[str, Any]] = partial(_joined, account, args.join, args.wait, view)
+        run: Callable[[Trace | None], dict[str, Any]] = partial(_joined, account, args.join, args.wait, view=view)
     else:
         kind, target, device, org = target_of(account, args)
         keys = device_keys(account, device) if org is None else org_device_keys(account, org, device)
         if keys is None:
             raise PlatformError("no_device", reason="device_not_assigned")
-        run = partial(_taken, account, (kind, target, device, org), keys, args.wait, view)
+        run = partial(_taken, account, (kind, target, device, org), keys, args.wait, view=view)
     if path is None:
         return run(None)
     descriptor = create(path)
@@ -1026,7 +1026,7 @@ class _Event(argparse.Action):
         namespace.events = events
 
 
-def _joined(account: Account, request: str, seconds: int, view: View | None, trace: Trace | None) -> dict[str, Any]:
+def _joined(account: Account, request: str, seconds: int, trace: Trace | None, *, view: View | None) -> dict[str, Any]:
     return join_opened(account, request, seconds=seconds, trace=trace, view=view)
 
 
@@ -1035,8 +1035,9 @@ def _taken(
     found: tuple[str, str, str, str | None],
     keys: Keys,
     seconds: int,
-    view: View | None,
     trace: Trace | None,
+    *,
+    view: View | None,
 ) -> dict[str, Any]:
     kind, target, device, org = found
     return take_over(account, kind, target, device, keys, seconds=seconds, org=org, trace=trace, view=view)

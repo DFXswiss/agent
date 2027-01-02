@@ -65,7 +65,7 @@ def decoded(message: Message) -> bytes | str:
     if set(message) == {"t"} and isinstance(message["t"], str):
         return message["t"]
     if set(message) == {"b"} and isinstance(message["b"], str):
-        return b64u_decode(message["b"])
+        return b64u_decode(message["b"]) if message["b"] else b""
     raise ValueError("stream message")
 
 
@@ -139,7 +139,7 @@ async def pump(raw: Any, clients: Callable[[], Awaitable[Any]], pending_id: str)
             await asyncio.gather(*tasks.values(), return_exceptions=True)
 
 
-async def serve(env: Any, vm: Any, pending_id: str, target: str, headers: dict[str, str], post: Post) -> None:
+async def serve(env: Any, vm: Any, pending_id: str, target: str, headers: dict[str, str], *, post: Post) -> None:
     """Open the socket of an admitted stream, answer its pending call through `post` and carry it (module
     docstring)."""
     connect = env.connect if env.connect is not None else websocket_connect

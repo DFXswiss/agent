@@ -33,6 +33,7 @@ from agent_platform.hub import AgentClient
 from agent_platform.vnc import vnc_response
 from agent_platform.vncview import Event, View
 from agent_platform.wsclient import HandshakeFailed
+from agent_platform.wsclient import connect as websocket_connect
 from agent_runner.crypto.encoding import b64u_decode, b64u_encode
 from agent_runner.crypto.ids import uuid7
 from agent_runner.vnc.tunnel import DEVICE, SocketClosed, Tunnel, new_key
@@ -78,23 +79,26 @@ class Server:
         data, self.buffer = self.buffer[:size], self.buffer[size:]
         return data
 
+    def greet(self) -> bool:
+        """One step of the handshake up to ServerInit; False while its message is incomplete."""
+        data = self.cut((12, 1, 16, 1)[self.step])
+        if data is None:
+            return False
+        right = data == vnc_response(PASSWORD, self.challenge)
+        answers = (
+            bytes([1, vnc.VNC_AUTH]),
+            self.challenge,
+            struct.pack(">I", 0 if right else 1),
+            struct.pack(">HH16xI", WIDTH, HEIGHT, 4) + b"test",
+        )
+        self.say(answers[self.step])
+        self.step += 1
+        return True
+
     def advance(self) -> bool:
         """Read one whole message of the client and answer it; False while one is incomplete."""
         if self.step < 4:
-            data = self.cut((12, 1, 16, 1)[self.step])
-            if data is None:
-                return False
-            if self.step == 0:
-                self.say(bytes([1, vnc.VNC_AUTH]))
-            elif self.step == 1:
-                self.say(self.challenge)
-            elif self.step == 2:
-                right = data == vnc_response(PASSWORD, self.challenge)
-                self.say(struct.pack(">I", 0 if right else 1))
-            else:
-                self.say(struct.pack(">HH16xI", WIDTH, HEIGHT, 4) + b"test")
-            self.step += 1
-            return True
+            return self.greet()
         if not self.buffer:
             return False
         kind = self.buffer[0]
@@ -171,7 +175,8 @@ class Relay:
             if args.get("end") == "closed":
                 self.closed.set()
             return {}
-        assert op == "stream.recv" and 0 <= args["wait"] <= 25
+        assert op == "stream.recv"
+        assert 0 <= args["wait"] <= 25
         try:
             first = server.out.get(timeout=0.02)
         except queue.Empty:
@@ -224,7 +229,7 @@ def look(view: View, request: str | None = None) -> tuple[dict[str, Any], bytes 
     request = request or uuid7()
     url = f"wss://hub.example/v1/vnc/{request}"
     return asyncio.run(
-        vnc.viewed(url, HEADERS, KEY, request, PASSWORD, view, connect=vnc.tunnel_connect(), pair_seconds=5)
+        vnc.viewed(url, HEADERS, KEY, request, PASSWORD, view=view, connect=vnc.tunnel_connect(), pair_seconds=5)
     )
 
 
@@ -337,7 +342,7 @@ def test_the_command_of_a_session_opens_the_screen_and_writes_its_picture(
     assert decoded(output.read_bytes())[2][:3] == bytes([255, 0, 0])
     assert paths == [(f"/v1/vnc/{taken['request_id']}", True)]  # the upgrade is asked for as a relayed one
     assert PASSWORD not in repr(taken)
-    assert OFFER["key"] not in repr(taken)
+    assert b64u_encode(KEY) not in repr(taken)
     keys = [event for event in orch_relay.server_of["stream-1"].events if event[0] == "key"]
     assert [code for _kind, down, code in keys if down] == [ord("o"), ord("k"), 0xFF0D]
 
@@ -394,7 +399,8 @@ def test_in_a_session_the_command_needs_a_view(orch_relay: Relay, monkeypatch: p
         with pytest.raises(PlatformError) as wrong:
             vnc.command(_agent([]), _parsed(*argv), cast(Any, None))
         assert (wrong.value.code, wrong.value.fields.get("reason")) == ("invalid_argument", "vnc_view")
-    assert sent == [] and orch_relay.calls == []
+    assert sent == []
+    assert orch_relay.calls == []
 
 
 def test_a_view_takes_neither_a_trace_nor_a_pass(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -406,7 +412,8 @@ def test_a_view_takes_neither_a_trace_nor_a_pass(tmp_path: Path, monkeypatch: py
     with pytest.raises(PlatformError) as wrong:
         vnc.command(_agent([]), _parsed("--pass", uuid7(), "--output", "x.png"), cast(Any, None))
     assert (wrong.value.code, wrong.value.fields.get("reason")) == ("invalid_argument", "vnc_target")
-    assert sent == [] and not (tmp_path / "trace").exists()
+    assert sent == []
+    assert not (tmp_path / "trace").exists()
 
 
 @pytest.mark.parametrize(
@@ -493,9 +500,9 @@ def test_a_hub_that_was_not_reached_is_reported_as_that_never_as_a_refusal(code:
 
 
 def test_a_relay_socket_that_is_gone_is_unreachable(tmp_path: Path) -> None:
-    with relay.session_mode({relay.RELAY_ENV: str(tmp_path / "none.sock")}):
-        with pytest.raises(PlatformError) as unreachable:
-            look(View((), "screen.png"))
+    gone = {relay.RELAY_ENV: str(tmp_path / "none.sock")}
+    with relay.session_mode(gone), pytest.raises(PlatformError) as unreachable:
+        look(View((), "screen.png"))
     assert unreachable.value.code == "hub_unreachable"
 
 
@@ -561,7 +568,7 @@ def test_outside_a_session_there_is_no_stream_through_a_relay() -> None:
     assert relay.relay_path() is None
     with pytest.raises(ValueError, match="session mode"):
         asyncio.run(main())
-    assert vnc.tunnel_connect() is vnc.websocket_connect
+    assert vnc.tunnel_connect() is websocket_connect
 
 
 def test_the_upgrade_of_a_session_is_signed_only_for_the_relay(monkeypatch: pytest.MonkeyPatch) -> None:

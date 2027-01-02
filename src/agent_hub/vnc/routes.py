@@ -89,9 +89,9 @@ def screen_asked(
       (`ownact.acted`, ADR-5546): the root asks a device for a screen (`screen_open`), the follow-up for the key of a
       screen that is offered already (`screen_key`). The agent of every other session is `403 forbidden`, a revoked one
       `401 key_revoked`, and the transaction keeps nothing of the request.
-    - An agent on a computer of the person with its own identity sends the follow-up only with full access (`screen_key`,
-      ADR-5429); its root is the person's own act there (ADR-106 section 3b). The key that holds the person's identity
-      asks as the person.
+    - An agent on a computer of the person with its own identity sends the follow-up only with full access
+      (`screen_key`, ADR-5429); its root is the person's own act there (ADR-106 section 3b). The key that holds the
+      person's identity asks as the person.
     - A request the hub stored before (`replayed`) is decided again and leaves no second row."""
     if row.kind != KIND or principal.kind != "agent":
         return []

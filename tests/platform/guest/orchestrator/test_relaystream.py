@@ -226,17 +226,18 @@ def test_the_hubs_own_status_is_the_answer_and_leaves_no_stream(
 
 
 @pytest.mark.parametrize(
-    ("answer", "expected"),
+    "case",
     [({"error": "hub_unreachable"}, "hub_unreachable"), ({"error": "refused"}, "refused"), (None, "timeout")],
+    ids=["hub_unreachable", "refused", "timeout"],
 )
 def test_a_hub_that_was_not_reached_is_told_as_that_never_as_a_refusal(
     orch: Orchestrator,
     context: ControlContext,
     session: Session,
     monkeypatch: pytest.MonkeyPatch,
-    answer: dict[str, Any] | None,
-    expected: str,
+    case: tuple[dict[str, Any] | None, str],
 ) -> None:
+    answer, expected = case
     claimed(orch, context, session)
     monkeypatch.setattr(orchestrator, "RELAY_WAIT_SECONDS", 0.05 if answer is None else 5.0)
     thread = None if answer is None else answer_next(context, answer)
@@ -314,7 +315,7 @@ def test_the_streams_end_with_the_orchestrator(orch: Orchestrator, context: Cont
     thread = answer_next(context, OPENED)
     stream = orch.stream_open(OPEN)["stream"]
     thread.join(5)
-    orch.end_pairing(SESSION_ID, KEYS["pairing_id"])  # revoked at the hub: the runner ends the orchestrator
+    orch.end_pairing(SESSION_ID, str(KEYS["pairing_id"]))  # revoked at the hub: the runner ends the orchestrator
     assert orch.stream_recv({"stream": stream, "wait": 0}) == {"messages": [], "end": "ended"}
     with pytest.raises(StreamError):
         orch.streams.down(stream, [ONE])

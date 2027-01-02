@@ -217,7 +217,7 @@ async def served(hub: Hub, guest: Guest, *, target: str = TARGET, allowed: bool 
     env, lines = environment(hub, guest)
     relays = journal.Relays()
     relay = journal.parse(upgrade_body(target=target))
-    vm = SimpleNamespace(id="vm-1")
+    vm: Any = SimpleNamespace(id="vm-1")
     task = relays.spawn(env, vm, relay, session_id=SESSION, sessions=env.sessions, allowed=allowed)
     assert task is not None
     await asyncio.wait_for(task, 10)
