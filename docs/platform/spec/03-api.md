@@ -6483,7 +6483,8 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - `repo` and `not_repo` each name up to 20 repositories separated by commas, only theirs and every one but theirs (contracts/changes/PULLS-OPEN-ROWS.md).
   - `limit`, optional as well: the pull requests of the page, 1 to 50 (default 50; contracts/changes/LISTS-OPEN-PULLS.md).
   - Answer: `{total, uncounted, pulls:[{id, repo, number, url, title, author, draft, base, release, created_at, updated_at, changed_at, state, blockers, merge_hold, unknown_reason, age, task, task_hidden, person_id, next, work}], more, next, counted_at}` (read resource `org.pull_open_all`; histogram label `open_all`).
-  - `url` is the address at GitHub. `unknown_reason` is null while the hub knows how the pull request stands there, else `not_read_yet`, `read_failed` or `read_throttled`, for every member; `state`, `blockers` and `next` are then the last stored ones.
+  - `url` is the address at GitHub.
+  - `unknown_reason` is null while the hub knows how the pull request stands there, else `not_read_yet`, `read_failed` or `read_throttled`, for every member; `state`, `blockers` and `next` are then the last stored ones.
   - `work` (`{kind, step, unknown, by, since, until, overdue, place?, repeats?}`, ADR-3368, contracts/changes/PULLS-NEXT-STEP.md) says what happens next on the pull request, who has the step, since when and until when.
     - `kind` is `running`, `ordered`, `waiting`, `owner` (only the owner's merge is missing), `idle` (none of these: nothing works on it) or `hidden` (its task lies in a workgroup the caller does not read).
     - The job `coordinator.next_steps` works it out every five seconds and stores it with the row (`hub.core_pull_shown`); the request reads the stored answer.

@@ -37,11 +37,12 @@ other reads of the page: that client means the person's pull requests of every w
 kind, alone or with one of `state`, `next`, `repo` and `person=none`; null for any other set of filters, for a `repo`
 without a current count and while no repository has a current count, when a page goes on by `more` and `next` alone.
 `uncounted` names the repositories of the setting without a current count, whose pull requests no row holds. The filters
-are the hub's, checked by the route: `kind`, `repo` and `not_repo` (only, or without, these entries of the setting, up to
-`REPOS_MAX` each, any case, else `404 not_found`: a misspelled name never answers a wider list), `state`, `next`, the scope `wg` and `person` (the scopes of `agent_hub.pulls.overview`, with `form=3` a person over every
-workgroup the caller reads, `none` or `hidden`), `person=none` (without a responsible task), `age` (`AGES`: open
-for longer than a day, a week or 30 days; while the feature `pulls_age_filter` is on instead `PAGE_AGES`, the page's age
-filter at the top, ADR-1516 section 11) and the order `sort` (`SORTS`: `newest` and `oldest` by GitHub's creation time,
+are the hub's, checked by the route: `kind`, `repo` and `not_repo` (only, or without, these entries of the setting, up
+to `REPOS_MAX` each, any case, else `404 not_found`: a misspelled name never answers a wider list), `state`, `next`, the
+scope `wg` and `person` (the scopes of `agent_hub.pulls.overview`, with `form=3` a person over every workgroup the
+caller reads, `none` or `hidden`), `person=none` (without a responsible task), `age` (`AGES`: open for longer
+than a day, a week or 30 days; while the feature `pulls_age_filter` is on instead `PAGE_AGES`, the page's age filter at
+the top, ADR-1516 section 11) and the order `sort` (`SORTS`: `newest` and `oldest` by GitHub's creation time,
 `changed` by the newest change, `state` by the order of precedence of `state`, then newest first).
 
 A page holds at most `OPEN_ALL_MAX` rows, or the `limit` of the request (1 to `OPEN_ALL_MAX`: the preview of a page

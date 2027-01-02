@@ -104,8 +104,8 @@ INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, 
 SELECT {TASK}, %(org)s, %(wg)s, (ARRAY[%(reader)s, %(writer)s, %(admin)s]::uuid[])[1 + p.number %% 3], 'working',
   %(now)s, %(now)s, %(now)s FROM {OWNED};
 INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source, at)
-SELECT {V7}, %(org)s, p.repo_id, p.number, {TASK}, {MAIN_TEXT}::uuid, {V7}, 'created', 'operation', %(now)s
-FROM {OWNED};
+SELECT {V7}, %(org)s, p.repo_id, p.number, {TASK}, {MAIN_TEXT}::uuid, {V7}, 'created', 'operation',
+  %(now)s - interval '1 hour' FROM {OWNED};
 INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source, at)
 SELECT {V7}, %(org)s, p.repo_id, n, {TASK}, {MAIN_TEXT}::uuid, {V7}, CASE WHEN n %% 2 = 0 THEN 'pushed' ELSE 'read' END,
   'operation', %(now)s - interval '1 day' FROM generate_series(1, {LINKS}) n CROSS JOIN {OWNED};
@@ -147,7 +147,9 @@ that leads them, with a kept state of 20 further pull requests, links to 40 ende
 with 20 state changes each and 200 operations, one of which ended in each of the last minutes, so nearly each row of a
 page is another task. Every second main session and one subagent of most tasks run. Every second task has a delivered
 fix job, which the machine orders again when nobody works on it, so its ended work and the 60 check runs of its head
-are read too; every fourth one waits for a delivered Review 2, so the time of the result of Review 1 is read."""
+are read too; every fourth one waits for a delivered Review 2, so the time of the result of Review 1 is read. The main
+session created the pull request before it got the job, so a subagent that runs since the job works on it
+(`agent_hub.coordinator.store.Touches.fixes`) and the job waits for that subagent."""
 RESULTS = (
     "CROSS JOIN LATERAL (VALUES (1, p.review1_result), (2, p.review2_result)) v(run, result) WHERE p.org_id = %(org)s"
 )
