@@ -22,6 +22,11 @@
         "since": "2026-12-26T14:56:00.000Z",
         "reason": "check_violation"
       },
+      "lacks": {
+        "repo": null,
+        "alias": "api",
+        "reason": "source_http_404"
+      },
       "vms": {
         "waiting": 1,
         "placed": 1,

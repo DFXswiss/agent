@@ -143,6 +143,35 @@
               }
             ]
           },
+          "lacks": {
+            "description": "the repository, the measured one or one beside it, whose source GitHub refused for good, and the code of that refusal: the hub ended the VMs of the run that had no source yet, and a run without any result fails with the reason source_missing; null for every other run, absent from a hub before this field",
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "repo": {
+                    "$ref": "#/$defs/repo"
+                  },
+                  "alias": {
+                    "$ref": "#/$defs/alias"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                  }
+                },
+                "required": [
+                  "repo",
+                  "alias",
+                  "reason"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "vms": {
             "type": "object",
             "properties": {

@@ -60,6 +60,11 @@ export interface StandsFailure {
   readonly reason: string;
 }
 
+/** The repository whose source GitHub refused for good, and the code of that refusal. */
+export interface Lacking extends Measured {
+  readonly reason: string;
+}
+
 export interface Run extends Measured {
   readonly id: string;
   readonly head: string;
@@ -78,6 +83,8 @@ export interface Run extends Measured {
   readonly stands: Standstill | null;
   /** Null while the hub can write it, once the run ended, and from a hub that names none. */
   readonly standsFailed: StandsFailure | null;
+  /** Null for a run that got every source, and from a hub that names none. */
+  readonly lacks: Lacking | null;
   readonly vms: Readonly<Record<'waiting' | 'placed' | 'done' | 'unfinished', number>>;
   readonly rows: Readonly<Record<'total' | 'passed' | 'failed', number>>;
 }
@@ -194,6 +201,11 @@ function standsFailure(value: unknown): StandsFailure {
   return { since: str(found.since), reason: str(found.reason) };
 }
 
+function lacking(value: unknown): Lacking {
+  const found = record(value);
+  return { ...measured(found), reason: str(found.reason) };
+}
+
 function run(value: unknown): Run {
   const found = record(value);
   const state = RUN_STATES.find((name) => name === found.state);
@@ -211,6 +223,7 @@ function run(value: unknown): Run {
     endedAt: orNull(found.ended_at, str),
     stands: orNull(found.stands ?? null, standstill),
     standsFailed: orNull(found.stands_failed ?? null, standsFailure),
+    lacks: orNull(found.lacks ?? null, lacking),
     vms: counts(found.vms, ['waiting', 'placed', 'done', 'unfinished']),
     rows: counts(found.rows, ['total', 'passed', 'failed']),
   };

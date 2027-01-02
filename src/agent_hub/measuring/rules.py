@@ -30,6 +30,9 @@ NOTHING_MEASURED = "nothing_measured"
 NIGHT_BEGAN = "night_began"
 """The reason of a renewal the night took over from, because it still ran at `night.LAST`: the night's run measures its
 rows with all the others (`agent_hub.measuring.night`)."""
+SOURCE_MISSING = "source_missing"
+"""The reason of the jobs the hub ended because GitHub refused a source of their run for good, and of the run when none
+of its results can be entered (`agent_hub.measuring.sources`); the run names the repository and why (`lacks`)."""
 NO_ORDER = "no_order"
 """The hub itself gave a placed VM back: it had no order for it (`agent_hub.measuring.orders.order`)."""
 VERDICTS = ("pass", "fail")

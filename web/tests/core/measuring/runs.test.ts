@@ -67,6 +67,16 @@ describe('the reads of the measuring runs', () => {
     await expect(broken.read()).rejects.toMatchObject({ code: 'response_invalid' });
   });
 
+  it('reads which repository gave a run no source and why, also from a hub without it', async () => {
+    const lacks = { repo: null, alias: 'api', reason: 'source_http_404' };
+    const { read } = await served(runPage([runRow(RUN, { lacks }), runRow(OLDER, { lacks: null }), runRow(TASK)]));
+    expect((await read()).runs.map((run) => run.lacks)).toEqual([lacks, null, null]);
+    for (const over of [{ alias: null }, { reason: undefined }]) {
+      const broken = await served(runPage([runRow(RUN, { lacks: { ...lacks, ...over } })]));
+      await expect(broken.read()).rejects.toMatchObject({ code: 'response_invalid' });
+    }
+  });
+
   it('reads the nights without a run, with the page after them', async () => {
     const nights = { nights: [nightRow(OLDER, { repo: null, alias: 'api' })], next_nights_before: OLDER };
     const { t, asked, read } = await served(runPage([], nights));

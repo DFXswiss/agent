@@ -1,12 +1,13 @@
 """The rows of the measuring runs (ADR-2852, migrations `20261226105500_measuring_runs`,
 `20261226190000_measuring_placements`, `20261227073000_measuring_sources`, `20261230155500_measuring_refresh`,
-`20261230232000_measuring_pull_text` and `20261231074000_measuring_text_again`).
+`20261230232000_measuring_pull_text`, `20261231074000_measuring_text_again` and `20270102031500_measuring_lacks`).
 
 Every function writes in the transaction of its caller. **Locks:** what a device reports locks the row of its own job
 and nothing of the run, so the reports of one run never wait for each other; the job of the hub alone moves a run on
-(`settle`). Only `stop` and `overtaken` lock more than one job and wait for one: a report and each step of the watcher
-hold a single job, and `place`, `give_up` and `settle` skip a row another transaction holds, so no two wait for each
-other in a circle. `start` holds the lock of the repository, so two starts at the same time give one run.
+(`settle`). Only `stop`, `overtaken` and `unsourced` lock more than one job and wait for one, each after the run: a
+report and each step of the watcher hold a single job, and `place`, `give_up` and `settle` skip a row another
+transaction holds, so no two wait for each other in a circle. `start` holds the lock of the repository, so two starts at
+the same time give one run.
 
 A report names its job, the device and the placement (`Placement`, the number `place` gave). One that does not fit - of
 an ended run, of another device, of a placement before the current one, also on the same device - changes nothing: it is
@@ -52,11 +53,29 @@ _LATE = "(r.created_at <= CASE WHEN j.kind = %(enter)s THEN %(entered)s ELSE %(m
 """Whether the run `r` of the job `j` is past its last limit (`_limits`): such a job is ended and never placed."""
 _FIRST = "(text_base IS NOT NULL OR text_again_at IS NULL)"
 """Whether GitHub takes the text of the run's commit for the first time (`told`)."""
+_SOURCED = (
+    "(j.state = 'placed' AND EXISTS (SELECT FROM hub.measuring_source s WHERE s.job_id = j.id"
+    " AND s.placement = j.attempts AND NOT s.wanted AND s.fetched_at IS NOT NULL))"
+)
+"""Whether the placed VM of the job `j` has the links of its source (`unsourced`)."""
 NONE_URGENT: tuple[str, Mapping[str, Any]] = (
     "SELECT NULL::uuid AS job_id, NULL::timestamptz AS due_at WHERE false",
     {},
 )
 """The statement of `waiting` that names no job as urgent."""
+_TURNS = (
+    "SELECT r.id AS run_id, max(greatest(p.placed_at, p.refused_at, p.lost_started_at)) AS turn_at"
+    " FROM hub.measuring_run r JOIN hub.measuring_job p ON p.run_id = r.id WHERE r.ended_at IS NULL GROUP BY r.id"
+)
+"""When each run under way had its last turn: a VM of it was placed, also one a device gave back or the platform lost."""
+_AGES = (
+    "SELECT w.job_id, min(CASE WHEN l.repo_id IS NOT NULL THEN coalesce(l.at, '-infinity') END) AS oldest"
+    " FROM hub.measuring_run r JOIN hub.measuring_row w ON w.run_id = r.id LEFT JOIN hub.core_list_row l"
+    " ON l.repo_id = r.repo_id AND l.branch = 'develop' AND l.list = w.list AND l.entry = w.entry AND l.gone_at IS NULL"
+    " WHERE r.ended_at IS NULL AND w.report IS NULL GROUP BY w.job_id"
+)
+"""When the oldest row of develop ran that each job still has to measure, `-infinity` for one that never did; no time
+for a job whose rows all left the lists of develop."""
 
 
 @dataclass(frozen=True)
@@ -69,7 +88,8 @@ class Started:
 
 @dataclass(frozen=True)
 class Planned:
-    """One VM of a run and the rows `(list, entry)` it renews; `seconds` is how long it is expected to take."""
+    """One VM of a run and the rows `(list, entry)` it renews; `seconds` is how long it is expected to take (`waiting`:
+    of two with equally old rows the longer one is placed first)."""
 
     kind: str
     cores: int
@@ -243,11 +263,31 @@ def overtaken(connection: Connection, repo_id: UUID, run_id: UUID, now: datetime
     return devices
 
 
-def _end_jobs(connection: Connection, run_id: UUID, reason: str, now: datetime) -> list[UUID]:
-    """End the open jobs of a run without a result; the devices that hold a VM of it."""
+def unsourced(
+    connection: Connection, job_id: UUID, placement: int, lacks: UUID, why: str, now: datetime
+) -> list[UUID] | None:
+    """A placed VM cannot get the source of the repository `lacks`, for the reason `why`, and so no later VM of its run
+    can: keep both at the run and end its jobs but for the VMs that have their source, whose results count as ever. The
+    next `settle` moves the run on. The devices that hold an ended VM, as `stop` names them; None, and nothing done,
+    when the job is not placed so any more."""
+    found = connection.execute(
+        "SELECT run_id FROM hub.measuring_job WHERE id = %s AND attempts = %s AND state = 'placed'", (job_id, placement)
+    ).fetchone()
+    run = None if found is None else _run(connection, found[0])
+    if run is None or run[2] not in (rules.MEASURING, rules.ENTERING):
+        return None
+    connection.execute("UPDATE hub.measuring_run SET lacks = %s, lacks_why = %s WHERE id = %s", (lacks, why, run[0]))
+    devices = _end_jobs(connection, run[0], rules.SOURCE_MISSING, now, but=_SOURCED)
+    page_changed(connection, run[1])
+    return devices
+
+
+def _end_jobs(connection: Connection, run_id: UUID, reason: str, now: datetime, *, but: str = "false") -> list[UUID]:
+    """End the open jobs of a run without a result, `but` those this condition names; the devices that hold a VM of
+    one that ended."""
     ended = connection.execute(
-        f"UPDATE hub.measuring_job SET state = %s, reason = %s, ended_at = %s, {_LEFT}"
-        " WHERE run_id = %s AND ended_at IS NULL RETURNING device_id",
+        f"UPDATE hub.measuring_job AS j SET state = %s, reason = %s, ended_at = %s, {_LEFT}"
+        f" WHERE run_id = %s AND ended_at IS NULL AND NOT {but} RETURNING device_id",
         (rules.UNFINISHED, reason, now, run_id),
     ).fetchall()
     return sorted({row[0] for row in ended if row[0] is not None})
@@ -271,20 +311,24 @@ def waiting(
     urgent: tuple[str, Mapping[str, Any]] = NONE_URGENT,
 ) -> list[Job]:
     """The jobs that wait for a device: first the urgent ones, the one whose row is too old first before the others,
-    then those that enter the results of a finished run, so that no run waits for the tests of another one, then the
-    longest. At most `limit` of the same organization, kind and size that the same devices refused after `held_since`:
-    the same devices take them, so many that find none never hide one that fits. The urgent ones of each run count for
-    themselves, as they may take other devices (`agent_hub.measuring.place`). `urgent` is the statement that names them
-    (`job_id`, `due_at`) with its values, part of this one."""
+    then those that enter the results of a finished run, so that no run waits for the tests of another one. The others
+    come run by run, the one that had its turn longest ago first (`_TURNS`): a repository has one run under way, so
+    these are the repositories, and the caller takes them in turn (`agent_hub.measuring.place`). Within a run the job
+    whose oldest row is oldest comes first (`_AGES`), then the longest. At most `limit` of the same run, kind and size
+    that the same devices refused after `held_since`: the same devices take them, so many that find none never hide one
+    that fits. The urgent ones count for themselves, as they may take other devices. `urgent` is the statement that
+    names them (`job_id`, `due_at`) with its values, part of this one."""
     named, values = urgent
     rows = connection.execute(
-        f"WITH urgent AS ({named})"
-        " SELECT id, run_id, org_id, kind, cores, refused, refused_at, due_at FROM (SELECT j.*, u.due_at,"
-        " row_number() OVER (PARTITION BY j.org_id, j.kind, j.cores,"
-        " CASE WHEN j.refused_at > %(held_since)s::timestamptz THEN j.refused ELSE '{}' END,"
-        " CASE WHEN u.due_at IS NOT NULL THEN j.run_id END ORDER BY u.due_at, j.seconds DESC, j.id) AS place"
-        " FROM hub.measuring_job j LEFT JOIN urgent u ON u.job_id = j.id WHERE j.state = 'waiting') w"
-        " WHERE place <= %(limit)s ORDER BY due_at NULLS LAST, kind = %(enter)s DESC, seconds DESC, id",
+        f"WITH urgent AS ({named}), turns AS ({_TURNS}), ages AS ({_AGES})"
+        " SELECT id, run_id, org_id, kind, cores, refused, refused_at, due_at FROM (SELECT j.*, u.due_at, t.turn_at,"
+        " a.oldest, row_number() OVER (PARTITION BY j.run_id, j.kind, j.cores,"
+        " CASE WHEN j.refused_at > %(held_since)s::timestamptz THEN j.refused ELSE '{}' END, u.due_at IS NOT NULL"
+        " ORDER BY u.due_at, a.oldest NULLS LAST, j.seconds DESC, j.id) AS place"
+        " FROM hub.measuring_job j LEFT JOIN urgent u ON u.job_id = j.id LEFT JOIN turns t ON t.run_id = j.run_id"
+        " LEFT JOIN ages a ON a.job_id = j.id WHERE j.state = 'waiting') w"
+        " WHERE place <= %(limit)s ORDER BY due_at NULLS LAST, kind = %(enter)s DESC, turn_at NULLS FIRST, run_id,"
+        " oldest NULLS LAST, seconds DESC, id",
         {**values, "held_since": held_since, "limit": limit, "enter": rules.ENTER},
     ).fetchall()
     return [Job(row[0], row[1], row[2], row[3], row[4], tuple(row[5]), row[6], row[7]) for row in rows]
@@ -646,7 +690,7 @@ def _set(connection: Connection, run_id: UUID, state: str, reason: str | None, n
 
 def page_changed(connection: Connection, org_id: UUID) -> None:
     """The organization's browsers read the page of the runs again once this transaction is committed, at every hub
-    process (`agent_hub.stream.bus.tell`); for the few changes of a standstill alone."""
+    process (`agent_hub.stream.bus.tell`); for the few changes of a standstill and a missing source alone."""
     tell(connection, Published(Audience("org", org_id), FRAME, {"org_id": str(org_id), "measuring": True}))
 
 
@@ -687,14 +731,21 @@ def _insert_jobs(connection: Connection, org_id: UUID, run_id: UUID, jobs: Seque
 
 
 def _advance(connection: Connection, run: Run, now: datetime) -> None:
-    """Move a run on whose jobs have all ended (`rules.following`); `entering` gets its jobs here."""
+    """Move a run on whose jobs have all ended (`rules.following`); `entering` gets its jobs here. One that fails after
+    the hub ended jobs of its present state for a missing source fails for that (`unsourced`)."""
     run_id, org_id, state = run
-    jobs = connection.execute("SELECT kind, state FROM hub.measuring_job WHERE run_id = %s", (run_id,)).fetchall()
+    found = connection.execute("SELECT kind, state, reason FROM hub.measuring_job WHERE run_id = %s", (run_id,))
+    jobs, lacking = [], False
+    for kind, ended_as, why in found.fetchall():
+        jobs.append((kind, ended_as))
+        lacking |= why == rules.SOURCE_MISSING and (kind == rules.ENTER) == (state == rules.ENTERING)
     measured = connection.execute(
         "SELECT EXISTS (SELECT FROM hub.measuring_row WHERE run_id = %s AND report IS NOT NULL)", (run_id,)
     ).fetchone()
     assert measured is not None
     following, reason = rules.following(state, jobs, measured=measured[0])
+    if following == rules.FAILED and lacking:
+        reason = rules.SOURCE_MISSING
     _set(connection, run_id, following, reason, now)
     if following == rules.ENTERING:
         _enter(connection, org_id, run_id, now)
