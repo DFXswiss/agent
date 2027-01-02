@@ -95,9 +95,11 @@ def gates(monkeypatch: pytest.MonkeyPatch) -> Gates:
 
 @pytest.fixture
 def no_claim(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The push without its lock of the work VMs (`process.CLAIM`), so two pushes can check before either writes: what
-    the upsert's claim (`handlers_metrics.LATEST`) decides alone, the second guard behind the lock."""
+    """The push without its lock of the work VMs (`process.CLAIM`, and `handlers_metrics.CLAIM` of an item that finds
+    a work VM open only at its own read), so two pushes can check before either writes: what the upsert's claim
+    (`handlers_metrics.LATEST`) decides alone, the second guard behind the lock."""
     monkeypatch.setattr(process, "CLAIM", "SELECT id FROM unnest(%s::text[]) AS id WHERE false")
+    monkeypatch.setattr(handlers_metrics, "CLAIM", "SELECT id FROM unnest(%s::text[]) AS id WHERE false")
 
 
 @pytest.fixture
