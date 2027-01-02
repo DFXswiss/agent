@@ -1444,6 +1444,29 @@ describe('the page "Task handling"', () => {
     expect(t.client.of(`PUT /v1/orgs/${t.org}/task-handling`)).toHaveLength(0);
   });
 
+  it('keeps the stored models while the hub has stored no model list, and saves them unchanged', async () => {
+    // the hub stores the list before it is asked for (ADR-5092): without one yet it names no model and no time
+    const t = await page({ models: () => ({ default: MODELS.default, models: [], withheld: [], computed_at: null }) });
+    await screen.findByTestId('task-handling.form');
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/models`)).toHaveLength(1));
+    await act(async () => undefined);
+    expect(screen.queryByTestId('task-handling.models-failed')).toBeNull();
+    // each stored model stays the shown value, by its ID
+    expect(select('orchestratorModel')).toHaveValue('claude-fable-5-2');
+    expect(select('orchestratorModel')).toHaveDisplayValue('claude-fable-5-2 (not in the list)');
+    expect(select('executorModel')).toHaveValue('claude-opus-5-5');
+    expect(select('sessionModel')).toHaveValue('claude-opus-5-5');
+    fireEvent.click(screen.getByTestId('task-handling.save'));
+    await screen.findByTestId('task-handling.saved');
+    expect(t.client.of(`PUT /v1/orgs/${t.org}/task-handling`)[0]!.body).toEqual({
+      orchestrator_model: 'claude-fable-5-2',
+      executor_model: 'claude-opus-5-5',
+      session_model: 'claude-opus-5-5',
+      default_handling: 'session',
+      default_modes: [],
+    });
+  });
+
   it('says while it loads and when it cannot be read, with "Reload"; a list of models that fails is said', async () => {
     let fail = true;
     let release: (value: unknown) => void = () => undefined;
