@@ -510,16 +510,50 @@ def test_a_change_of_an_installation_has_the_hub_ask_github_at_once(
     before: the answer came with the ask of every 300 seconds."""
     woken: list[str] = []
     monkeypatch.setattr(linked, "wake_job", woken.append)
-    linked.TOLD.clear()
+    linked.TOLD.take()
     secret = secret_of(create_app(admin(watch)))
     bind(watch, BOUND)
     assert post(watch, gh.deliver("push", app_push("DFX-Org", BOUND), secret)).status_code == 200
-    assert (relayed(watch), woken, linked.TOLD.is_set()) == (1, [], False)
+    assert (relayed(watch), woken, linked.TOLD.take()) == (1, [], None)
     accepted = installation_event("installation", BOUND, "DFX-Org")
     accepted["action"] = "new_permissions_accepted"
     assert post(watch, gh.deliver("installation", accepted, secret)).status_code == 200
-    assert (relayed(watch), woken, linked.TOLD.is_set()) == (1, ["pulls.linked"], True)
-    linked.TOLD.clear()
+    assert (relayed(watch), woken) == (1, ["pulls.linked"])
+    assert linked.TOLD.take() == {("right", "dfx-org")}
+
+
+@pytest.mark.parametrize(
+    ("event", "payload", "tells"),
+    [
+        ("installation", {"action": "new_permissions_accepted"}, {("right", "dfx-org")}),
+        ("installation", {"action": "suspend"}, {("right", "dfx-org"), ("name", "dfx-org")}),
+        ("installation", {"action": "of_tomorrow"}, set()),
+        ("installation", {"action": ["created"]}, set()),
+        (
+            "installation_target",
+            {"action": "renamed", "changes": {"login": {"from": "Old-Org"}}},
+            {("name", "dfx-org"), ("name", "old-org")},
+        ),
+        ("installation_target", {"action": "renamed", "changes": ["login"]}, {("name", "dfx-org")}),
+        (
+            "installation_repositories",
+            {
+                "action": "added",
+                "repositories_added": [{"full_name": "DFX-Org/One"}, {"full_name": 1}, "two"],
+                "repositories_removed": [{"full_name": "DFX-Org/Gone"}],
+            },
+            {("name", "dfx-org/one"), ("name", "dfx-org/gone")},
+        ),
+        ("installation_repositories", {"action": "added", "repositories_added": None}, set()),
+    ],
+)
+def test_an_installation_delivery_tells_only_of_what_it_names(
+    event: str, payload: dict[str, Any], tells: set[tuple[str, str]]
+) -> None:
+    """Review 2 of #5535: a change the timed ask finds is told only by a delivery that names it, and an action the hub
+    does not know tells of nothing."""
+    installation = {"installation": {"id": BOUND, "account": {"login": "DFX-Org"}}}
+    assert deliveries.installation_tells(event, {**payload, **installation}) == tells
 
 
 @pytest.mark.parametrize("value", [2**63, True, 0, -1, "4242", None])

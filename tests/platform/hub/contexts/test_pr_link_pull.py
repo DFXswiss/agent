@@ -12,6 +12,7 @@ import itertools
 import json
 import random
 import re
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -74,12 +75,12 @@ def fresh_budget() -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def fresh_state() -> Iterator[None]:
     linked.STATE.app, linked.STATE.scope, linked.STATE.made, linked.STATE.kept = None, None, False, (0, 0)
-    linked.STATE.known, linked.STATE.untold, linked.STATE.owed = None, 0, False
-    linked.TOLD.clear()
+    linked.STATE.known, linked.STATE.untold, linked.STATE.owed = None, frozenset(), frozenset()
+    linked.TOLD.take()
     yield
     linked.STATE.app, linked.STATE.scope, linked.STATE.made, linked.STATE.kept = None, None, False, (0, 0)
-    linked.STATE.known, linked.STATE.untold, linked.STATE.owed = None, 0, False
-    linked.TOLD.clear()
+    linked.STATE.known, linked.STATE.untold, linked.STATE.owed = None, frozenset(), frozenset()
+    linked.TOLD.take()
 
 
 @pytest.fixture
@@ -2762,7 +2763,7 @@ def test_a_change_of_an_installation_is_asked_for_and_kept_at_once(ops: Ops, cor
         renew=renew,
     )
     kept = "SELECT read_only, writable FROM hub.installation_reach"
-    linked.TOLD.clear()
+    linked.TOLD.take()
     for told, expected, asked in (
         (False, [([NAME], [])], []),
         (False, [([NAME], [])], []),  # not due: nothing is asked
@@ -2772,10 +2773,10 @@ def test_a_change_of_an_installation_is_asked_for_and_kept_at_once(ops: Ops, cor
     ):
         ops.hub.clock.advance(1)
         if told:
-            linked.installation_told()
+            linked.installation_told(frozenset({("right", NAME.partition("/")[0])}))
         job(ops, GitHub(), scope)
         assert (ops.desk.rows(kept), renewed) == (expected, asked)
-    assert not linked.TOLD.is_set()
+    assert linked.TOLD.take() is None
 
 
 @pytest.mark.parametrize("change", ["a right", "a repository"])
@@ -2816,10 +2817,12 @@ def test_a_change_of_an_installation_only_the_timed_ask_found_is_logged(
     assert timed() == []
     if change == "a right":
         answers[NAME] = replace(fact, writes=True)
+        tells = frozenset({("right", NAME.partition("/")[0])})
     else:
         answers["example-org/more"] = fact
+        tells = frozenset({("name", "example-org/more")})
     if told.startswith("before"):
-        linked.installation_told()
+        linked.installation_told(tells)
     if told == "before an answer that lacks some":
         partial[0] = True
         assert timed() == []
@@ -2828,10 +2831,99 @@ def test_a_change_of_an_installation_only_the_timed_ask_found_is_logged(
     rows = ops.desk.rows("SELECT repos, writable FROM hub.installation_reach")
     assert rows == [([NAME], [NAME]) if change == "a right" else (sorted([NAME, "example-org/more"]), [])]
     if told == "right behind":
-        linked.installation_told()
+        linked.installation_told(tells)
     expected = [linked.UNTOLD % (ops.scene.org, 1)] if told == "never" else []
     assert timed() == expected
     assert timed() == expected
+
+
+@pytest.mark.parametrize("when", ["before", "right behind"])
+@pytest.mark.parametrize(
+    "tells",
+    [
+        frozenset({("right", "another-org"), ("name", "another-org")}),
+        frozenset({("name", NAME.partition("/")[0])}),
+        frozenset({("name", "example-org/more")}),
+        frozenset(),
+    ],
+    ids=["another account", "the names of the account", "another repository", "an action the hub does not know"],
+)
+def test_a_delivery_about_something_else_hides_no_missed_change(
+    ops: Ops, core_org: CoreOrg, caplog: pytest.LogCaptureFixture, tells: frozenset[tuple[str, str]], when: str
+) -> None:
+    """Review 2 of #5535 (KONZEPT E-105 point 6): GitHub's delivery of an accepted right is lost and the timed ask finds
+    it; a delivery about something else, before that ask or right behind it, is no word of it. Red before: any delivery
+    of an installation took the warning away."""
+    core_org(ops.scene.org)
+    fact = RepositoryFacts(1, False, False, "main", writes=False)
+    answers = {NAME: fact}
+    clock = [0.0]
+    scope = github_access.Scope(
+        ops.scene.org,
+        reach=lambda: (frozenset(answers), False, dict(answers)),
+        clock=lambda: clock[0],
+        wall=wall_of(ops),
+    )
+
+    def timed() -> list[str]:
+        clock[0] += github_access.INSTALLED_SECONDS
+        ops.hub.clock.advance(github_access.INSTALLED_SECONDS)
+        job(ops, GitHub(), scope)
+        return [record.getMessage() for record in caplog.records if "event path" in record.getMessage()]
+
+    assert timed() == []
+    answers[NAME] = replace(fact, writes=True)
+    if when == "before":
+        linked.installation_told(tells)
+    assert timed() == []  # judged by the next pass
+    if when == "right behind":
+        linked.installation_told(tells)
+    assert timed() == [linked.UNTOLD % (ops.scene.org, 1)]
+    assert len(timed()) == 1
+
+
+def test_a_delivery_at_any_moment_of_a_pass_is_asked_for(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 2 of #5535: a delivery arrives before any line of `_keep`, each once, and GitHub is asked anew after it,
+    by this pass or the next. Red before: one between the look at the flag and its clearing was lost, and both passes
+    asked nothing until the timer."""
+    core_org(ops.scene.org)
+    asked: list[int] = []
+    scope = github_access.Scope(
+        ops.scene.org,
+        reach=lambda: (frozenset({NAME}), False, {}),
+        clock=lambda: 0.0,
+        wall=wall_of(ops),
+        renew=lambda: asked.append(1) is None,
+    )
+    code = linked._keep.__code__
+    moments = sorted(
+        {line for _start, _end, line in code.co_lines() if line is not None and line > code.co_firstlineno}
+    )
+    heard: dict[int, int] = {}
+
+    def deliver_at(moment: int) -> Callable[..., Any]:
+        def line(frame: Any, event: str, _argument: Any) -> Any:
+            if event == "line" and frame.f_lineno == moment and moment not in heard:
+                heard[moment] = len(asked)
+                linked.installation_told(frozenset())
+            return line
+
+        return lambda frame, _event, _argument: line if frame.f_code is code else None
+
+    for moment in moments:
+        ops.hub.clock.advance(1)
+        before = sys.gettrace()
+        sys.settrace(deliver_at(moment))
+        try:
+            job(ops, GitHub(), scope)
+        finally:
+            sys.settrace(before)
+        ops.hub.clock.advance(1)
+        job(ops, GitHub(), scope)
+        if moment in heard:
+            assert len(asked) > heard[moment], f"a delivery before line {moment} was lost"
+        linked.TOLD.take()
+    assert len(heard) > 5
 
 
 STEPS = (
