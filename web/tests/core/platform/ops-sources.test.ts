@@ -1,9 +1,10 @@
 // U-WEB-ops-sources (06-web.md section 7.7, ADR-4755): the reader of the operations sources refuses every answer out
-// of form, a result is never green once its `stale_at` has passed or without one, its end is counted by the hub's clock
-// from when the answer was asked for, and when the next one ends.
+// of form, a result is never green once its `stale_at` has passed or without one, every time stays the hub's beside its
+// clock from when the answer was asked for, and when the next one ends.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { endTime, moment } from '../../../src/core/platform/hub-clock';
 import {
   COLOURS,
   nextEnd,
@@ -51,7 +52,7 @@ describe('readOpsSources', () => {
       ],
       truncated: false,
     }));
-    expect(await readOpsSources({ request: request as never })).toEqual([
+    expect((await readOpsSources({ request: request as never })).sources).toEqual([
       {
         id: 's1',
         name: 'hub-env-a',
@@ -78,25 +79,26 @@ describe('readOpsSources', () => {
     ['behind', -2 * 3_600_000],
     ['ahead of', 2 * 3_600_000],
   ])('ends a result on time in a browser whose clock is %s that of the hub', async (_, wrong) => {
-    const begun = Date.parse(AT) + wrong;
-    vi.useFakeTimers({ toFake: ['Date'], now: begun });
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout'], now: Date.parse(AT) + wrong });
     // the answer takes 20 seconds: the hub's clock is one within them, so the time counts from before the request
     const request = async () => {
-      vi.setSystemTime(begun + 20_000);
+      vi.advanceTimersByTime(20_000);
       return { as_of: AT, sources: [source()] };
     };
-    const [found] = await readOpsSources({ request: request as never });
-    const [hub] = found!.items;
-    expect(hub!.staleAt).toBe(begun + 3 * 60_000);
-    expect(hub!.measuredAt).toBe(Date.parse(AT)); // shown, so it stays the hub's
-    expect(shownResult(hub!, begun + 3 * 60_000 - 1).colour).toBe('green');
-    expect(shownResult(hub!, begun + 3 * 60_000)).toEqual({ state: 'outdated', colour: 'grey' });
+    const { clock, sources } = await readOpsSources({ request: request as never });
+    const [hub] = sources[0]!.items;
+    expect([hub!.measuredAt, hub!.staleAt]).toEqual([Date.parse(AT), Date.parse(AT) + 3 * 60_000]); // the hub's own
+    vi.advanceTimersByTime(3 * 60_000 - 20_000 - 1);
+    expect(shownResult(hub!, endTime(clock, moment())).colour).toBe('green');
+    vi.advanceTimersByTime(1);
+    expect(shownResult(hub!, endTime(clock, moment()))).toEqual({ state: 'outdated', colour: 'grey' });
   });
 
   it('reads the single tests of a run, the failed ones apart', async () => {
     const single = (name: string) => ({ name, group: 'pages', duration_ms: 5 });
     const value = { failed_tests: [single('a')], passed_tests: [single('b'), single('c')] };
-    const [found] = await readSources(source({ items: [item({ value })] }));
+    const { sources } = await readSources(source({ items: [item({ value })] }));
+    const [found] = sources;
     expect(found!.items[0]!.failedTests).toEqual([{ name: 'a', group: 'pages', durationMs: 5 }]);
     expect(found!.items[0]!.passedTests.map(({ name }) => name)).toEqual(['b', 'c']);
   });

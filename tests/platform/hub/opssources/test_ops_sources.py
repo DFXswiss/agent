@@ -129,6 +129,17 @@ def test_the_list_of_an_empty_database_is_empty_and_the_job_reads_nothing(
     assert frames(published) == []
 
 
+def test_what_this_hub_answers_about_its_health_is_good_for_the_probe(watch: Watch, network: Network) -> None:
+    """The real body of the route: a field it gets and the probe does not know would show every hub as unreachable."""
+    answer = watch.hub.anon.get("/v1/health")
+    assert (answer.status_code, answer.json().keys()) == (200, probe.HEALTH_FIELDS)
+    operator = admin(watch)
+    add(operator)
+    network(lambda request: httpx.Response(200, json=answer.json()))
+    assert job(watch) is True
+    assert (items(operator)["hub"]["state"], items(operator)["hub"]["colour"]) == ("ok", "green")
+
+
 def test_a_new_source_answers_its_token_once_and_begins_grey(watch: Watch) -> None:
     operator = admin(watch)
     source = add(operator)
@@ -493,6 +504,48 @@ def test_the_list_never_answers_a_result_past_its_end_as_good(watch: Watch) -> N
     assert ended["stale_at"] == format_time(watch.now())
     assert watch.desk.rows("SELECT state, colour FROM hub.ops_report WHERE kind = 'host'") == [("ok", "green")]
     assert items(operator)["log_access"]["colour"] == "red"  # it counts for 15 minutes
+
+
+def test_a_result_that_ended_changed_at_its_end_before_and_after_a_late_pass(watch: Watch) -> None:
+    operator = admin(watch)
+    source = add(operator)
+    assert send(watch, source["token"], host(watch)).status_code == 200
+    end = format_time(watch.now() + timedelta(minutes=3))
+    assert items(operator)["host"]["stale_at"] == end != items(operator)["host"]["changed_at"]
+    watch.desk.execute("UPDATE hub.ops_source SET retired_at = %s", watch.now())  # no probe renews its other rows
+    for wait in (3 * 60, 60):  # the moment of the end, then a job that is a minute late
+        watch.hub.clock.advance(wait)
+        assert (items(operator)["host"]["state"], items(operator)["host"]["changed_at"]) == ("outdated", end)
+    assert job(watch) is True
+    stored = "SELECT state, changed_at = stale_at FROM hub.ops_report WHERE kind = 'host'"
+    assert watch.desk.rows(stored) == [("outdated", True)]
+    watch.hub.clock.advance(60)
+    assert job(watch) is False
+    found = items(operator)["host"]
+    assert (found["state"], found["stale_at"], found["changed_at"]) == ("outdated", end, end)
+    assert items(operator)["hub"]["changed_at"] != end  # a result that never came has no end
+
+
+@pytest.mark.parametrize("passed", [False, True])
+def test_a_result_that_arrives_after_its_end_changed_at_that_end(watch: Watch, *, passed: bool) -> None:
+    """Also in place of one that had ended, with and without a pass of the job in between."""
+    operator = admin(watch)
+    token = add(operator)["token"]
+    assert send(watch, token, host(watch)).status_code == 200
+    watch.hub.clock.advance(10 * 60)
+    if passed:
+        assert job(watch) is True
+    end = watch.now() - timedelta(minutes=1)
+    late = host(watch, at=format_time(end - timedelta(minutes=3)))
+    assert send(watch, token, late).json() == {"status": "stored"}
+    found = items(operator)["host"]
+    assert (found["state"], found["changed_at"]) == ("outdated", format_time(end))
+    stored = "SELECT state, colour, stale_at, changed_at FROM hub.ops_report WHERE kind = 'host'"
+    assert watch.desk.rows(stored) == [("outdated", "grey", end, end)]
+    # an older one that ended as well takes no place
+    older = host(watch, at=format_time(end - timedelta(minutes=4)))
+    assert send(watch, token, older).json() == {"status": "superseded"}
+    assert watch.desk.rows(stored) == [("outdated", "grey", end, end)]
 
 
 @pytest.mark.parametrize("passed", [False, True])

@@ -26,6 +26,7 @@ Narrowed on 2027-01-01, both as `400 request_invalid`:
 Added on 2027-01-02:
 
 - `GET /v1/platform/ops-sources` answers `as_of`, the hub's clock at the answer, which a reader that keeps the answer needs to count to `stale_at` whatever its own clock says.
+- `changed_at` of an item that is `outdated` is its `stale_at`, the moment it ended; before, it was the time of the pass that found it, and until that pass the change before.
 
 Decisions:
 

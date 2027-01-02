@@ -1,12 +1,16 @@
 // U-WEB-ui-platform-ops-sources (06-web.md section 7.7, ADR-4755): the page and its menu entry only for platform
 // admins, with no read for anyone else; every result with its words and values, the age of the last good backup among
-// them; how a source is registered; the empty list; a failed read, which keeps the rows unless the access is lost; a
-// result that turns grey when it ends, without a read and whatever the browser's clock says; and the reads - on a frame, after a reconnect and when the page is shown again, and never by a timer.
+// them; how a source is registered; the empty list; a failed read, which keeps the rows unless the access is lost,
+// whichever read learns of that; a result that turns grey when it ends, without a read, and ages, both whatever the
+// browser's clock says and whenever it is set; and the reads - on a frame, after a reconnect and when the page is shown
+// again, and never by a timer.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { exactTime } from '../../src/core/calm/time';
 import { formatTime } from '../../src/core/encoding/time';
+import { localTimeZone } from '../../src/core/i18n';
 import { VerifiedPlatformLog } from '../../src/core/log/platform';
 import { pairKey } from '../../src/core/log/state';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -65,7 +69,8 @@ const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeA
 const rows = () => screen.queryAllByTestId('platform-ops-sources.item');
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'], now: NOW });
+  const toFake = ['Date', 'performance', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] as const;
+  vi.useFakeTimers({ toFake: [...toFake], now: NOW });
 });
 
 afterEach(() => {
@@ -282,6 +287,199 @@ describe('the operations sources', () => {
     expect(rows()[0]).toHaveAttribute('data-colour', 'green');
     await pass(1);
     expect(rows()[0]).toHaveAttribute('data-colour', 'grey');
+  });
+
+  it.each([
+    ['back', -60 * MINUTE],
+    ['back by a little', -MINUTE],
+  ])('ends each of two results on time when the browser’s clock is set %s after the page loaded', async (_, step) => {
+    const w = await world();
+    w.client.on(READ, () =>
+      answer(source('hub-env-a', [item('hub', 'ok', 'green'), item('host', 'ok', 'green', {}, 5 * MINUTE)])),
+    );
+    mount(w, at, PATH);
+    await settle();
+    const colours = () => rows().map((row) => row.dataset.colour);
+    vi.setSystemTime(NOW + step);
+    await pass(3 * MINUTE - 1);
+    expect(colours()).toEqual(['green', 'green']);
+    await pass(1);
+    expect(colours()).toEqual(['grey', 'green']);
+    await pass(2 * MINUTE - 1);
+    expect(colours()).toEqual(['grey', 'green']);
+    await pass(1);
+    expect(colours()).toEqual(['grey', 'grey']);
+    expect(w.client.of(READ)).toHaveLength(1);
+  });
+
+  it('ends a result that ended while the device slept, which only the browser’s clock knows of', async () => {
+    const w = await world();
+    w.client.on(READ, () =>
+      answer(source('hub-env-a', [item('hub', 'ok', 'green', {}, 1000), item('host', 'ok', 'green')])),
+    );
+    mount(w, at, PATH);
+    await settle();
+    vi.setSystemTime(NOW + 60 * MINUTE);
+    await pass(1000);
+    expect(rows().map((row) => row.dataset.colour)).toEqual(['grey', 'grey']);
+  });
+
+  it.each([
+    ['two hours behind', -120 * MINUTE, 0],
+    ['two hours ahead', 120 * MINUTE, 0],
+    ['set back by an hour after the page loaded', 0, -60 * MINUTE],
+    ['set ahead by an hour after the page loaded', 0, 60 * MINUTE],
+  ])('counts every age on the hub’s clock while the browser’s is %s', async (_, wrong, step) => {
+    const w = await world();
+    const hub = (after: number) => formatTime(NOW - wrong + after);
+    const times = { measured_at: hub(-5 * MINUTE), stale_at: hub(180 * MINUTE), changed_at: hub(0) };
+    const last = hub(-7 * 60 * MINUTE);
+    const backup = { ...item('backup', 'ok', 'green', { last_success_at: last }), ...times };
+    w.client.on(READ, () => ({ ...answer(source('hub-env-a', [backup])), as_of: hub(0) }));
+    mount(w, at, PATH);
+    await settle();
+    const label = (part: string) => within(rows()[0]!).getByTestId(`platform-ops-sources.item.${part}`);
+    const ages = () => ['measured', 'backup'].map((part) => label(part).querySelector('time')!.textContent);
+    expect(ages()).toEqual(['5 min ago', '7 h ago']);
+    vi.setSystemTime(NOW + step);
+    await pass(60 * MINUTE);
+    expect(ages()).toEqual(['1 h ago', '8 h ago']);
+    // the exact time is the one the hub stored, not one moved by the difference of the clocks
+    for (const [part, stored] of [
+      ['measured', times.measured_at],
+      ['backup', last],
+    ] as const) {
+      fireEvent.click(within(label(part)).getByTestId(`platform-ops-sources.item.${part}.toggle`));
+      expect(label(part).querySelector('time')).toHaveAttribute('datetime', stored);
+      const exact = exactTime(Date.parse(stored), { locale: 'en', timeZone: localTimeZone() });
+      expect(within(label(part)).getByTestId(`platform-ops-sources.item.${part}.exact`)).toHaveTextContent(exact);
+    }
+  });
+
+  it('names the exact time of what lies in the hub’s future, never a time to come', async () => {
+    const w = await world();
+    const ahead = formatTime(NOW + 30 * MINUTE);
+    const backup = { ...item('backup', 'ok', 'green', { last_success_at: ahead }), measured_at: ahead };
+    w.client.on(READ, () => answer(source('hub-env-a', [backup])));
+    mount(w, at, PATH);
+    await settle();
+    const exact = exactTime(Date.parse(ahead), { locale: 'en', timeZone: localTimeZone() });
+    for (const part of ['measured', 'backup'])
+      expect(within(rows()[0]!).getByTestId(`platform-ops-sources.item.${part}`)).toHaveTextContent(exact);
+    expect(rows()[0]).not.toHaveTextContent(/\bin \d/);
+  });
+
+  /** Every further read waits in the list until it is answered here. */
+  const held = (w: OrgWorld) => {
+    const reads: { resolve: (body: unknown) => void; reject: (reason: unknown) => void }[] = [];
+    w.client.on(READ, () => new Promise((resolve, reject) => reads.push({ resolve, reject })));
+    return reads;
+  };
+  const frame = (w: OrgWorld) => act(() => frames.platform_ops_sources(w.store));
+  const show = (state: 'hidden' | 'visible') => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(state);
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+  };
+  const hide = () => {
+    show('hidden');
+    show('visible');
+  };
+
+  it.each([
+    ['a frame', 401, 'session_expired', frame],
+    ['a frame', 403, 'forbidden', frame],
+    ['hiding the tab', 401, 'unauthorized', hide],
+    ['hiding the tab', 403, 'forbidden', hide],
+  ] as const)('takes the rows away when a read %s replaced is refused with %i', async (_, status, code, replace) => {
+    const w = await world();
+    w.client.on(READ, () => answer(source('hub-env-a', [item('hub', 'ok', 'green')])));
+    mount(w, at, PATH);
+    await settle();
+    expect(rows()).toHaveLength(1);
+    const reads = held(w);
+    frame(w);
+    replace(w);
+    expect(reads).toHaveLength(2);
+    reads[0]!.reject(new HubError(code, status));
+    // an answer to what was asked for before the refusal brings nothing back, also right behind it
+    reads[1]!.resolve(answer(source('hub-env-a', [item('hub', 'ok', 'green')])));
+    await settle();
+    expect(rows()).toEqual([]);
+    expect(document.body.textContent).not.toContain('hub-env-a');
+    expect(screen.getByTestId('platform-ops-sources.failed')).toHaveAttribute('data-code', code);
+    // and neither does a failure after it
+    expect(reads).toHaveLength(3);
+    reads[2]!.reject(new HubError('unavailable', 503));
+    await settle();
+    expect(rows()).toEqual([]);
+    expect(screen.getByTestId('platform-ops-sources.failed')).toHaveAttribute('data-code', 'unavailable');
+    // a read that was asked for afterwards and succeeds shows them again
+    frame(w);
+    reads[3]!.resolve(answer(source('hub-env-a', [item('hub', 'ok', 'green')])));
+    await settle();
+    expect(rows()).toHaveLength(1);
+    expect(reads).toHaveLength(4);
+  });
+
+  it('takes the rows away when the refusal of a replaced read follows a newer success, and reads once more', async () => {
+    const w = await world();
+    const reads = held(w);
+    mount(w, at, PATH);
+    frame(w);
+    reads[1]!.resolve(answer(source('hub-env-a', [item('hub', 'ok', 'green')])));
+    await settle();
+    expect(rows()).toHaveLength(1);
+    reads[0]!.reject(new HubError('forbidden', 403));
+    await settle();
+    expect(rows()).toEqual([]);
+    expect(reads).toHaveLength(3);
+    reads[2]!.reject(new HubError('forbidden', 403));
+    await settle();
+    expect(rows()).toEqual([]);
+    expect(reads).toHaveLength(3); // a refused newest read asks for no other one
+  });
+
+  it('keeps the read asked for after a refusal when an older one is refused behind it', async () => {
+    const w = await world();
+    w.client.on(READ, () => answer(source('hub-env-a', [item('hub', 'ok', 'green')])));
+    mount(w, at, PATH);
+    await settle();
+    const reads = held(w);
+    for (let count = 0; count < 3; count += 1) frame(w);
+    reads[0]!.reject(new HubError('forbidden', 403));
+    await settle();
+    expect(reads).toHaveLength(4);
+    reads[1]!.reject(new HubError('forbidden', 403));
+    await settle();
+    expect(rows()).toEqual([]);
+    expect(reads).toHaveLength(4);
+    reads[3]!.resolve(answer(source('hub-env-a', [item('hub', 'ok', 'green')])));
+    await settle();
+    expect(rows()).toHaveLength(1);
+  });
+
+  it('asks once more however many of the waiting reads are refused, and not at all while hidden', async () => {
+    const w = await world();
+    w.client.on(READ, () => answer(source('hub-env-a', [item('hub', 'ok', 'green')])));
+    mount(w, at, PATH);
+    await settle();
+    const reads = held(w);
+    for (let count = 0; count < 3; count += 1) frame(w);
+    show('hidden');
+    for (const read of reads) read.reject(new HubError('forbidden', 403));
+    await settle();
+    expect(rows()).toEqual([]);
+    expect(reads).toHaveLength(3);
+    show('visible');
+    frame(w);
+    expect(reads).toHaveLength(5);
+    for (const read of reads.slice(3)) read.reject(new HubError('forbidden', 403));
+    await settle();
+    expect(reads).toHaveLength(6);
+    reads[5]!.reject(new HubError('forbidden', 403));
+    await settle();
+    expect(reads).toHaveLength(6);
+    expect(rows()).toEqual([]);
   });
 
   it.each([

@@ -21,9 +21,11 @@ default threads of the event loop would hold the end of the pass until it does.
   a tunnel that is down and a hub that is down look the same, so both say "not reachable through its public address" and
   neither says which one it is; the database and the backup are `unknown`, grey, and the backup is not asked for.
 - The backup by the `status` of its answer, `404` (no status directory configured) as `not_measured`, grey. An answer
-  that contradicts itself is `unknown`, grey: a healthy status in a refusal or an unhealthy one in a `200`, a healthy
-  one without one of its fields, beside a reason that stands for a worse one, or with a last good backup that is too
-  old or lies in the future (`_healthy`).
+  that contradicts itself is `unknown`, grey: a healthy status in a refusal or an unhealthy one in a `200`, or a healthy
+  one the rule of the hub would not give for the rest of the answer (`_healthy`). An unhealthy status needs no proof.
+
+Every body is closed, as its contract and `agent_hub.errors.error_body` have it: one with any other field is not the
+hub's.
 """
 
 from __future__ import annotations
@@ -31,9 +33,10 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
+import math
 import re
 import socket
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -45,6 +48,7 @@ import httpx
 
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.errors import DETAIL_KEYS
 from agent_hub.health import backup
 from agent_hub.loki.client import tls_context
 from agent_hub.opssources.store import (
@@ -76,6 +80,9 @@ BACKUP_COLOURS: Mapping[str, str] = {"ok": GREEN, "degraded": YELLOW, "stale": R
 VERSION_RE = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}")
 COMMIT_RE = re.compile(r"[0-9a-f]{40}|unknown")
 """`version` and `commit` of `GET /v1/health`, as its contract has them."""
+HEALTH_FIELDS = frozenset({"ok", "version", "commit"})
+BACKUP_FIELDS = frozenset(backup.UNREADABLE.body())
+"""Every field of the two answers; neither has another one."""
 REFUSALS = frozenset({(503, "unavailable"), (429, "rate_limited")})
 """The refusals the hub gives on `GET /v1/health`; every other one comes from something in front of it."""
 BACKUP_AGE = timedelta(seconds=backup.STALE_AFTER_SECONDS)
@@ -131,9 +138,12 @@ class Answer:
 
     @property
     def error(self) -> str | None:
-        """The code of an answer in the hub's error form (`error` and maybe `detail`, nothing else), None for any
-        other."""
+        """The code of an answer in the hub's error form (`error` and maybe `detail`, an object of the known keys, and
+        nothing else), None for any other."""
         if self.body is None or self.status < 400 or not self.body.keys() <= {"error", "detail"}:
+            return None
+        detail = self.body.get("detail", {})
+        if not isinstance(detail, dict) or not detail.keys() <= DETAIL_KEYS:
             return None
         code = self.body.get("error")
         return code if isinstance(code, str) else None
@@ -185,11 +195,12 @@ def _matches(pattern: re.Pattern[str], value: object) -> bool:
 
 
 def _good(answer: Answer) -> bool:
-    """The `200` of `GET /v1/health` with every field of its contract."""
+    """The `200` of `GET /v1/health` with every field of its contract and no other."""
     body = answer.body
     return (
         answer.status == 200
         and body is not None
+        and body.keys() == HEALTH_FIELDS
         and body.get("ok") is True
         and _matches(VERSION_RE, body.get("version"))
         and _matches(COMMIT_RE, body.get("commit"))
@@ -221,20 +232,37 @@ def _backup_time(text: object) -> datetime | None:
 
 
 def _healthy(state: Mapping[str, Any], status: str, now: datetime) -> bool:
-    """A healthy `status` of the backup is borne out by the rest of its answer: every field of the contract is there, no
-    reason stands for a worse status, and the last good backup is neither too old nor in the future."""
+    """A healthy `status` of the backup is borne out by the rest of its answer, by the rule `agent_hub.health.backup`
+    gives it: the fields are those of the contract, each reason is a known one, named once and for no worse status, the
+    last good backup is neither too old nor in the future, the last dump not in the future, and the space says the same
+    (`_space_told`)."""
     reasons, last, dump = state.get("reasons"), _backup_time(state.get("last_success_at")), state.get("last_dump_at")
-    fit = state.get("generations_fit", False)
+    dumped = _backup_time(dump)
+    latest = now + BACKUP_SLACK
     return (
-        isinstance(reasons, list)
+        state.keys() == BACKUP_FIELDS
+        and isinstance(reasons, list)
         and all(isinstance(reason, str) and reason in backup.REASON_STATE for reason in reasons)
+        and len(set(reasons)) == len(reasons)
         and all(_rank(backup.REASON_STATE[reason]) <= _rank(status) for reason in reasons)
         and last is not None
-        and now - BACKUP_AGE - BACKUP_SLACK <= last <= now + BACKUP_SLACK
-        and "last_dump_at" in state
-        and (dump is None or _backup_time(dump) is not None)
-        and (fit is None or (isinstance(fit, int | float) and not isinstance(fit, bool) and fit >= 0))
+        and now - BACKUP_AGE - BACKUP_SLACK <= last <= latest
+        and (dump is None or (dumped is not None and dumped <= latest))
+        and _space_told(status, reasons, state["generations_fit"])
     )
+
+
+def _space_told(status: str, reasons: Sequence[str], fit: object) -> bool:
+    """Whether a healthy `status` follows from the further full backups that `fit`: `ok` from at least
+    `backup.MIN_GENERATIONS`, `degraded` from fewer, which is `space_low`. Where their number is not known,
+    `space_unknown` says so, and either status may follow."""
+    if fit is None:
+        return backup.SPACE_UNKNOWN in reasons
+    # the JSON of Python may hold `NaN` and `Infinity`
+    if isinstance(fit, bool) or not isinstance(fit, int | float) or not 0 <= fit < math.inf:
+        return False
+    enough = fit >= backup.MIN_GENERATIONS
+    return enough if status == backup.OK else not enough and backup.SPACE_LOW in reasons
 
 
 def _rank(status: str) -> int:

@@ -8,6 +8,7 @@
 import '../../../core/i18n/lazy/platform-ops-sources';
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { formatNumber } from '../../../core/i18n';
+import { type HubClock, hubTime, isAhead, steadyNow } from '../../../core/platform/hub-clock';
 import {
   type Colour,
   type OpsResult,
@@ -24,9 +25,10 @@ import { Info } from '../../calm/Info';
 import { ReadState, type ReadStateProps, StaleFailure } from '../../calm/ReadState';
 import type { Column } from '../../calm/ResponsiveTable';
 import { StateLabel } from '../../calm/StateLabel';
-import { TimeLabel } from '../../calm/TimeLabel';
+import { CLOCK_MS, TimeLabel, type TimeLabelProps } from '../../calm/TimeLabel';
 import { TimeSentence } from '../../calm/TimeSentence';
 import type { Tone } from '../../calm/tone';
+import { useNow } from '../../countdown/useNow';
 import { useI18n } from '../../i18n';
 import { NotAvailable } from '../errors/pages';
 import { sameValue } from '../members/lists';
@@ -43,6 +45,8 @@ const TONE: Readonly<Record<Colour, Tone>> = { green: 'good', yellow: 'warn', re
 interface Row {
   readonly source: OpsSource;
   readonly item: OpsResult;
+  /** The hub's clock, which its ages count to. */
+  readonly clock: HubClock;
   readonly state: ResultState;
   readonly colour: Colour;
   /** The passed tests of the source stand below its result. */
@@ -64,26 +68,47 @@ const itemAttributes = ({ row }: Item) => ({
 
 /** The rows of one result: the result, its failed tests and, asked for, its passed ones. The tests of a result that is
  *  out of date are out of date as well. */
-function rowsOf(source: OpsSource, item: OpsResult, now: number, open: boolean): readonly Row[] {
+function rowsOf(of: Pick<Row, 'source' | 'item' | 'clock' | 'open'>, now: number): readonly Row[] {
+  const { item, open } = of;
   const shown = shownResult(item, now);
   const tests = (list: readonly SingleTest[], state: ResultState, colour: Colour) =>
     list.map((test, index): Row => ({
-      source,
-      item,
-      open,
+      ...of,
       test,
       testKey: `${state}-${index}`,
       ...(shown.state === OUTDATED ? shown : { state, colour }),
     }));
   return [
-    { source, item, open, ...shown },
+    { ...of, ...shown },
     ...tests(item.failedTests, 'failed', 'red'),
     ...(open ? tests(item.passedTests, 'passed', 'green') : []),
   ];
 }
 
-/** The measured values of a result in words, null where it has none; of a backup the age of the last good one, which
- *  the time label counts on in the browser from the stored time; of a single test how long it took. */
+/** How a time of the hub is shown: how long ago it was on the hub's clock, for this browser's may be wrong and may be set
+ *  while the page stands open. One in the hub's future has no age, so it stands as the exact time it names. */
+function useAge(at: number, clock: HubClock): Pick<TimeLabelProps, 'at' | 'now' | 'variant'> {
+  const now = hubTime(clock, useNow(true, CLOCK_MS, steadyNow));
+  return { at, now, variant: isAhead(at, now) ? 'exact' : 'relative' };
+}
+
+interface AgeProps {
+  readonly at: number;
+  readonly clock: HubClock;
+}
+
+function Measured({ at, clock }: AgeProps) {
+  return <TimeLabel {...useAge(at, clock)} testId="platform-ops-sources.item.measured" />;
+}
+
+function LastGood({ at, clock }: AgeProps) {
+  const { t } = useI18n();
+  const text = (time: string) => t('platform-ops-sources.value.backup', { time });
+  return <TimeSentence text={text} {...useAge(at, clock)} testId="platform-ops-sources.item.backup" />;
+}
+
+/** The measured values of a result in words, null where it has none; of a backup the age of the last good one; of a
+ *  single test how long it took. */
 function useValue(): (row: Row) => ReactNode {
   const { t, locale } = useI18n();
   return useMemo(() => {
@@ -93,20 +118,14 @@ function useValue(): (row: Row) => ReactNode {
         ? Object.fromEntries(keys.map((key, index) => [key, formatNumber(found[index] as number, locale)]))
         : null;
     };
-    return ({ test, item: { kind, value } }) => {
+    return ({ test, clock, item: { kind, value } }) => {
       if (test !== undefined)
         return t('platform-ops-sources.value.test', {
           seconds: formatNumber(Math.round(test.durationMs / 10) / 100, locale),
         });
       if (kind === 'backup') {
         const last = typeof value.last_success_at === 'string' ? Date.parse(value.last_success_at) : Number.NaN;
-        return Number.isNaN(last) ? null : (
-          <TimeSentence
-            text={(time) => t('platform-ops-sources.value.backup', { time })}
-            at={last}
-            testId="platform-ops-sources.item.backup"
-          />
-        );
+        return Number.isNaN(last) ? null : <LastGood at={last} clock={clock} />;
       }
       if (kind === 'host') {
         const used = numbers(value, 'cpu_percent', 'mem_percent', 'disk_percent');
@@ -155,10 +174,8 @@ function useColumns(toggle: (source: string) => void): readonly Column<Row>[] {
         id: 'measured',
         header: t('platform-ops-sources.column.measured'),
         kind: 'time',
-        cell: ({ item, test }) =>
-          item.measuredAt === null || test !== undefined ? null : (
-            <TimeLabel at={item.measuredAt} testId="platform-ops-sources.item.measured" />
-          ),
+        cell: ({ item, clock, test }) =>
+          item.measuredAt === null || test !== undefined ? null : <Measured at={item.measuredAt} clock={clock} />,
       },
       {
         id: 'tests',
@@ -200,7 +217,7 @@ function Manage() {
 export function PlatformOpsSourcesScreen() {
   const { t } = useI18n();
   const admin = usePlatformAdmin();
-  const { sources, error, now, reload } = useOpsSources(admin === true);
+  const { sources, clock, error, now, reload } = useOpsSources(admin === true);
   const [opened, setOpened] = useState<readonly string[]>([]);
   const toggle = useCallback(
     (source: string) =>
@@ -210,12 +227,14 @@ export function PlatformOpsSourcesScreen() {
   const columns = useColumns(toggle);
   const items = useMemo(
     () =>
-      (sources ?? []).flatMap((source) =>
-        source.items
-          .flatMap((item) => rowsOf(source, item, now, opened.includes(source.id)))
-          .map((row): Item => ({ row, columns })),
-      ),
-    [sources, now, opened, columns],
+      clock === null || sources === null
+        ? []
+        : sources.flatMap((source) =>
+            source.items
+              .flatMap((item) => rowsOf({ source, item, clock, open: opened.includes(source.id) }, now))
+              .map((row): Item => ({ row, columns })),
+          ),
+    [sources, clock, now, opened, columns],
   );
   if (admin === null)
     return (

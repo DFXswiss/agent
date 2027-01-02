@@ -5440,6 +5440,7 @@ No request contacts an environment: the job `ops.probe` does, and the list reads
   - An item is `{kind, state, colour, value, measured_at, stale_at, changed_at}`; every result a source should have is there from the start, grey and `not_reported`.
   - An item whose `stale_at` has passed is answered `outdated` and grey, whatever is stored and whether or not the job has turned its row yet; a reader that keeps an answer shows it so from `stale_at` on.
   - `changed_at` is when the state or the colour last changed; the first result after one that had ended is a change, also with the same state.
+    An `outdated` item changed at its `stale_at`, whether or not the job has turned its row yet and however late it does.
   - After every stored result, also an unchanged one, and after a register, a retire and an expiry the hub sends the frame `platform_ops_sources` (§5).
 - `POST /v1/platform/ops-sources/{id}/retire` (browser, `platform:operator`): `{}` → `{id, retired:true}`; an unknown or ended source is `404 not_found`; audit `ops_source.retire {kind}`.
 - `POST /v1/ops/reports` (`anon`, with the report token as `Authorization: Bearer <token>`, body at most 64 KiB): one of three closed bodies → `{status}`, `stored`, or `superseded` when the hub has a newer measurement.
@@ -5454,10 +5455,15 @@ No request contacts an environment: the job `ops.probe` does, and the list reads
 States and colours:
 
 - `hub` and `tunnel`: `ok` green, `unreachable` red (not reachable through its public address; from outside a dead tunnel and a dead hub look the same).
-  Green needs the whole body of `GET /v1/health`, or its refusal `503 unavailable` or `429 rate_limited` in the error form of §1; every other answer comes from something in front of the hub, and then the backup is not asked for and `unknown`.
+  Green needs the whole body of `GET /v1/health` and no other field, or its refusal `503 unavailable` or `429 rate_limited` in the error form of §1, whose `detail` is an object.
+  Every other answer comes from something in front of the hub, and then the backup is not asked for and `unknown`.
 - `postgres`: `ok` green, `failing` red, `unknown` grey while the hub cannot be asked.
 - `backup`: `ok` green, `degraded` yellow, `stale` and `failed` red, `unknown` and `not_measured` grey; `value.last_success_at` names the last good one.
-  An answer that contradicts itself is `unknown`: `ok` or `degraded` in a refusal, without a field of its contract, beside a reason of a worse state, or with a last good backup older than 27 hours or more than an hour ahead.
+  An answer that contradicts itself is `unknown`: `ok` or `degraded` in a refusal, without a field of its contract or with another one, or beside a reason that stands twice or for a worse state.
+  So is one with a last good backup older than 27 hours, or with that or the last dump more than an hour ahead.
+  So is one whose space says something else by the rule of §4.1.
+  With the number of further backups that fit, `ok` needs at least 2, and `degraded` fewer than 2 and `space_low`.
+  Without that number either one needs `space_unknown` and nothing more, so `degraded` counts then without `space_low` too.
 - `host`: `ok` green, `high` yellow from 80 %, `full` red from 90 %; `value` holds `cpu_percent`, `mem_percent` and `disk_percent`.
 - `log_access`: `ok` green, `failed` red.
 - `live_tests`: `passed` green, `failed` red, `not_checked` grey (exit code 3, or no test at all with any exit code).

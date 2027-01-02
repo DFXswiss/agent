@@ -1575,7 +1575,7 @@ The slowest single request of any range took 44 ms with 20 people and 62 ms with
 The page `/platform/operations/sources` shows for each registered hub environment its hub, database, tunnel, backup, log access and host, and the last run of the live tests ([03-api.md](03-api.md) section 4.11c).
 
 - Two ways bring the results into `hub.ops_report`: the job `ops.probe` reads the public health routes of each environment every 60 seconds, and a reporter on the host sends what cannot be seen from outside.
-- The hub stores state, colour and `stale_at` with each result; the page shows them, turns a result grey at the moment `stale_at` passes and counts ages from the stored times.
+- The hub stores state, colour and `stale_at` with each result; the page shows them, turns a result grey at the moment `stale_at` passes and counts ages on the hub's clock from the stored times.
 - Every stored result, also an unchanged one, reaches the open pages by the frame `platform_ops_sources`; nothing reads on a period.
 - A source whose read or store fails with an unexpected error is logged by its ID; the other sources and the expiry of old results go on.
 - Probe and host count for 3 minutes, the log access for 15 minutes, the live tests for three of the intervals their source was registered with, at most 26 hours.
