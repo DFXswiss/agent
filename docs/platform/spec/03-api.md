@@ -5449,7 +5449,7 @@ No request contacts an environment: the job `ops.probe` does, and the list reads
 States and colours:
 
 - `hub` and `tunnel`: `ok` green, `unreachable` red (not reachable through its public address; from outside a dead tunnel and a dead hub look the same).
-  Green needs the whole body of `GET /v1/health`, or its refusal `503 unavailable` or `429 rate_limited` in the error form of §1; every other answer comes from something in front of the hub.
+  Green needs the whole body of `GET /v1/health`, or its refusal `503 unavailable` or `429 rate_limited` in the error form of §1; every other answer comes from something in front of the hub, and then the backup is not asked for and `unknown`.
 - `postgres`: `ok` green, `failing` red, `unknown` grey while the hub cannot be asked.
 - `backup`: `ok` green, `degraded` yellow, `stale` and `failed` red, `unknown` and `not_measured` grey; `value.last_success_at` names the last good one.
   An answer that contradicts itself is `unknown`: `ok` or `degraded` in a refusal, without a field of its contract, beside a reason of a worse state, or with a last good backup older than 27 hours or more than an hour ahead.

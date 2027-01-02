@@ -19,7 +19,7 @@ default threads of the event loop would hold the end of the pass until it does.
 - No connection, or an answer that is not the hub's (the page or the JSON of a gateway, a redirect, a body without one
   of the fields, a refusal this route of the hub never gives): hub and tunnel are `unreachable`, red. Seen from outside,
   a tunnel that is down and a hub that is down look the same, so both say "not reachable through its public address" and
-  neither says which one it is; the database is `unknown`, grey.
+  neither says which one it is; the database and the backup are `unknown`, grey, and the backup is not asked for.
 - The backup by the `status` of its answer, `404` (no status directory configured) as `not_measured`, grey. An answer
   that contradicts itself is `unknown`, grey: a healthy status in a refusal or an unhealthy one in a `200`, a healthy
   one without one of its fields, beside a reason that stands for a worse one, or with a last good backup that is too
@@ -271,8 +271,9 @@ async def probe(origins: list[str], clock: Callable[[], datetime]) -> list[list[
         try:
             health = await fetch(origin, HEALTH_PATH, resolver)
             results = health_results(health, clock())
-            kept = None if health is None else await fetch(origin, BACKUP_PATH, resolver)
-            return [*results, backup_result(kept, clock())]
+            # behind an address that does not answer as the hub, no word about its backup is the hub's either
+            reached = results[0].state == OK
+            return [*results, backup_result(await fetch(origin, BACKUP_PATH, resolver) if reached else None, clock())]
         except Exception as failure:
             return failure
 

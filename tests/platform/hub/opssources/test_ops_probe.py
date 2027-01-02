@@ -204,6 +204,18 @@ def test_an_answer_that_is_not_the_hub_s_is_unreachable(network: Network, answer
     assert set(seen) == {"hub-a.example"}  # a redirect is not followed
 
 
+def test_a_good_backup_behind_an_address_that_is_not_the_hub_s_counts_for_nothing(network: Network) -> None:
+    asked: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        return httpx.Response(200, json={"ok": True} if request.url.path == probe.HEALTH_PATH else backup())
+
+    network(answer)
+    assert read() == UNREACHABLE
+    assert asked == [probe.HEALTH_PATH]
+
+
 class Body(httpx.AsyncByteStream):
     """A body that keeps what was read of it."""
 
@@ -233,7 +245,7 @@ def test_a_packed_answer_is_none_and_is_neither_read_nor_unpacked(network: Netwo
 
     network(respond(gzip.compress(plain), **{"content-encoding": encoding}))
     assert read() == UNREACHABLE
-    assert [(body.read, body.closed) for body in sent] == [(b"", True)] * 2
+    assert [(body.read, body.closed) for body in sent] == [(b"", True)]
     sent.clear()
     network(respond(plain))
     assert read()["hub"][:2] == ("ok", "green")
