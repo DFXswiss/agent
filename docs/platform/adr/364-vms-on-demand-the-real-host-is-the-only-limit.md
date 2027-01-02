@@ -6,6 +6,7 @@ the session VM takes the cores of its workgroup and the pools take `VM_POOL_CPUS
 Amended by the [addendum of 2026-12-15](#addendum-2026-12-15-while-the-memory-is-measured-the-measured-room-alone-decides): while the host's memory is measured, the bound of §3.3 holds back nothing.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the settings below (`VM_POOL_CPUS`, `VM_CPUS`, `VM_MEMORY_MIB`, `POOL_SIZE`, `WORKVM_POOL_SIZE`, `WORKVM_IDLE_SECONDS`, `WORKVM_MAX_CPUS`, `WORKVM_MAX_SIZE`) are the hub's `vm_size`, `pool.session`, `pool.workvm`, `idle.workvm_s` and `workvm.max_size`, sent in the device state's `decisions`.
 Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) and DFXswiss/agent#3088 (2026-12-27, `contracts/changes/VM-SLOTS.md`): §5 and the addendum of 2026-12-04: `vm_slots_total`, `vm_slots_free`, `session_limit` and the reason `slots` are gone, which ends the last part of step F1; a runner that reports no free memory has the reason `unreported`.
+Amended by [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): addendum 1, point 7: the refusal `vm_full` and the wait of a resume tied to its VM fall away with the last suspend (step 9 of ADR-5806), because no session is resumed on its own VM any more.
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§5](../KONZEPT.md#k-5), [§8](../KONZEPT.md#k-8)
 - Deviates from DESIGN.md: no
@@ -414,6 +415,8 @@ of this section.
 >      undelivered prompts bounds the wait as for any prompt (a `resuming`/`suspended` flip per attempt would reset
 >      it): the prompt stays queued (`resume_deferred reason=vm_full`, not counted as an attempt; a child's instruction
 >      fails retryable), alert line `runner.alert vm_full_wait`.
+>      (Amended 2027-01-02 by [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md), rule [E-109](../KONZEPT.md#e-109):) the passage from "A resume tied to its VM" to this alert line is replaced for the target design.
+>      With the last suspend no resume is tied to a VM: a successor is a new session the hub places, and `vm_full` is removed with its deferral and its alert line.
 >      Only a lack of room
 >      (`capacity_exhausted`) is such a wait; a real failure of a resume that left its VM fails it.
 >    - Concurrent placements all saw the same room: a resume keeps its row's VM until its guest took it, and the guest

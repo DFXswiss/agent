@@ -24,11 +24,21 @@ when half of the larger one is in the other, and a branch that removed a file co
 a renamed one. git compares in pieces, each a line or `PIECE` bytes of one, and only by a hash of each piece with
 107,927 values: two pieces that differ count as equal about once in 108,000 pairs. An entry of one short line is one
 piece, so that chance alone made a removed entry and any new one a renamed file, and the folders held such pairs. So
-the first line of a new entry has random characters behind its mark, as many pieces of them as it takes (`salted`)
-until the entry is apart from every other file (`apart`): what another entry can repeat, which is every piece without
-the mark, and its two largest pieces with the mark are less than half of it. git then takes it for another file only
-when three of its pieces meet the hash of that file's pieces at once, and for an entry of one line from before this,
-which is smaller than half of it, never. A reader passes over these characters as over the mark.
+each line of a new entry has random characters behind its mark, as many pieces of them as it takes (`salted`) until
+the entry is apart from every other file (`apart`): what another entry can repeat, which is every piece without the
+mark, and the largest of its pieces with the mark that chance can give another file are less than half of it. For a
+small entry these are two, so git takes it for another file only when three of its pieces meet the hash of that
+file's pieces at once, and for an entry of one line from before this, which is smaller than half of it, never. A
+reader passes over these characters as over the mark.
+
+The chance grows with the entry: each of its pieces meets one of the pieces of a file of its size by their number
+in 107,927, so a large entry has many such pieces and one of 107,927 pieces could never be apart. So the rows of one
+call are as many entries as it takes for the lines of each to be at most `ENTRY` bytes (`_parts`), and `apart` counts
+as many pieces for chance as an entry of its size may meet. Each line gets its own random characters, every line one
+piece more at a time and none more than `SALTED`: all of them behind one mark made that field longer than a CSV
+reader takes (131,072 characters) once an entry had some hundred long lines. So no field grows with the number of
+lines, and the random characters of an entry are at most as many as its lines have bytes, twice the room for chance
+and one piece a line: an entry of 151,776 bytes for 64,800 bytes of rows of 900.
 
 A line that sets a time may say in its first field, after the mark, why its row is ignored: the ID of the task that
 repairs it, or the statement or call that took over `FORMER_BOUND_MS`, as `106.2 ms: <statement>` (ADR-3374, `repairs`).
@@ -94,7 +104,15 @@ PIECES = 2 * PIECE
 """From this length on a line from before the random characters can be half the same as a new one."""
 MARK = 8
 """The characters of a mark, and how many random ones a piece needs to be one of its entry alone."""
-HEX = frozenset(b"0123456789abcdef")
+HEX = b"0123456789abcdef"
+HASHES = 107927
+"""The values of the hash git compares two pieces by."""
+ENTRY = 1024 * PIECE
+"""The bytes the lines of one entry have together at most, before their random characters; a longer line stands
+alone. Of so many pieces one meets a piece of another such entry by chance about once in 50."""
+SALTED = 512
+"""The most pieces of random characters one line gets, a quarter of the longest field a CSV reader takes. A line
+of about that many pieces, which no list has, keeps what it got and may be less than `apart`."""
 TIDIED = 10
 READS = 100
 """How often a reader starts again because a call changed the folder meanwhile."""
@@ -570,9 +588,25 @@ def _named(
     """The texts of new entries by their names, each later than every one before it, so that of two calls in one second
     the second one decides."""
     at = max([now.astimezone(UTC).replace(microsecond=0), *(_entered(name) + timedelta(seconds=1) for name in files)])
-    marks = ((number, secrets.token_hex(MARK // 2), rows) for number, rows in enumerate(filter(None, entries)))
+    parts = (part for rows in filter(None, entries) for part in _parts(form, rows, tasks))
+    marks = ((number, secrets.token_hex(MARK // 2), rows) for number, rows in enumerate(parts))
     texts = ((number, mark, salted(mark, text_of(form, mark, rows, tasks))) for number, mark, rows in marks)
     return {f"{(at + timedelta(seconds=number)).strftime(STAMP)}-{mark}.csv": text for number, mark, text in texts}
+
+
+def _parts(form: Form, rows: Rows, tasks: Mapping[str, str]) -> list[Rows]:
+    """`rows` as the rows of so many entries that the lines of each are at most `ENTRY` bytes, a longer line alone:
+    a larger entry would meet too many pieces of another file by chance to be apart from it (module docstring)."""
+    found: list[Rows] = []
+    size = ENTRY
+    for name in sorted(rows):
+        line = len(text_of(form, "0" * MARK, {name: rows[name]}, tasks).encode())
+        if size + line > ENTRY:
+            found.append({})
+            size = 0
+        found[-1][name] = rows[name]
+        size += line
+    return found
 
 
 def _mark(file: str) -> str:
@@ -583,39 +617,70 @@ def _mark(file: str) -> str:
 
 
 def apart(mark: str, text: str) -> bool:
-    """Whether git takes the entry `text` of the file with this mark for another file only when three of its pieces
-    meet the hash of a piece of that file at once (module docstring). A piece is one of this entry alone when it has
-    `MARK` of the random characters its line starts with, the mark first; every other piece may stand in another entry
-    as well. What such pieces and the two largest of its own hold is less than half of the entry."""
+    """Whether git takes the entry `text` of the file with this mark for another file only when more of its pieces
+    meet the hash of a piece of that file at once than chance gives (module docstring). A piece is one of this entry
+    alone when it has `MARK` of the random characters its line starts with, the mark first; every other piece may
+    stand in another entry as well. What such pieces and the largest of its own that chance may give hold is less than
+    half of the entry. These are two and, for the `met` ones that a file with as many pieces meets on average (a
+    larger file needs more of them than it meets), twice as many and twenty times their root more: three at once for a
+    small entry, and for every other one more than one pair in 10^8 meets."""
     start_of, data = mark.encode(), text.encode()
-    same, own = 0, [0, 0]
+    same, count = 0, 0
+    own: list[int] = []
     for line in re.findall(rb"[^\n]*\n|[^\n]+", data):  # as git ends a piece: with a line feed alone
         start = end = int(line.startswith(b'"'))
         if line.startswith(start_of, start):
-            while end < len(line) and line[end] in HEX:
-                end += 1
+            end = len(line) - len(line[start:].lstrip(HEX))
         for at in range(0, len(line), PIECE):
             size = min(PIECE, len(line) - at)
+            count += 1
             if min(end, at + size) - max(start, at) < MARK:
                 same += size
             else:
                 own.append(size)
-    return 2 * (same + sum(sorted(own)[-2:])) < len(data)
+    met = len(own) * count / HASHES
+    by_chance = 2 + int(2 * met + 20 * math.sqrt(met))
+    return 2 * (same + sum(sorted(own)[-by_chance:])) < len(data)
+
+
+def _records(text: str) -> list[str]:
+    """The lines of an entry as a CSV reader takes them: each with the further lines a quoted field of it has."""
+    found: list[str] = []
+    whole = True
+    for line in re.findall(r"[^\n]*\n|[^\n]+", text):
+        if whole:
+            found.append(line)
+        else:
+            found[-1] += line
+        whole ^= line.count('"') % 2 == 1
+    return found
 
 
 def salted(mark: str, text: str) -> str:
-    """The text of a new entry with random characters behind the mark of its first line: as many pieces of them as it
-    takes until the entry is apart (`apart`), none for one that is so by its lines."""
-    found, at, pieces = text, text.index(mark) + len(mark), 0
-    while not apart(mark, found):
+    """The text of a new entry with random characters behind the mark of each line: one piece more for every line
+    until the entry is apart (`apart`), none for one that is so by its lines, and never more than `SALTED`. So no
+    field grows with the number of lines: a line has about as many random characters as the lines of its entry are
+    long on average."""
+    records = _records(text)
+    heads = [
+        at + len(mark) if record.startswith(mark, at) else 0
+        for record, at in ((record, int(record.startswith('"'))) for record in records)
+    ]
+    found, pieces = text, 0
+    while pieces < SALTED and any(heads) and not apart(mark, found):
         pieces += 1
-        found = text[:at] + secrets.token_hex(PIECE * pieces // 2)[len(mark) :] + text[at:]
+        random = io.StringIO(secrets.token_hex(PIECE * pieces * sum(map(bool, heads)) // 2))
+        found = "".join(
+            record[:head] + random.read(PIECE * pieces)[len(mark) :] + record[head:] if head else record
+            for record, head in zip(records, heads, strict=True)
+        )
     return found
 
 
 def _plain(mark: str, text: str) -> str:
-    """The entry without the random characters behind the mark of its first line."""
-    return re.sub(rf'^("?{re.escape(mark)})[0-9a-f]*', r"\1", text, count=1)
+    """The entry without the random characters behind the mark of each line, or of its first one alone."""
+    start = re.compile(rf'^("?{re.escape(mark)})[0-9a-f]*')
+    return "".join(start.sub(r"\1", record, count=1) for record in _records(text))
 
 
 def _short(text: str) -> bool:
