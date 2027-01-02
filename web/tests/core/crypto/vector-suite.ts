@@ -196,6 +196,15 @@ const accountFields = (a: Any): agent.AccountFields => ({
   userKem: b(a.pub.kem),
   userSig: b(a.pub.sig),
 });
+const actFields = (a: Any) => ({
+  act: a.act,
+  agentId: a.agent_id,
+  challenge: b(a.challenge),
+  content: b(a.content),
+  expires: a.expires,
+  person: a.person,
+  target: a.target,
+});
 const recoverFields = (a: Any): agent.RecoverFields => ({
   agentId: a.agent_id,
   agentKem: b(a.agent_pub.kem),
@@ -264,6 +273,10 @@ export const OPS: Record<string, (a: Any) => Promise<unknown>> = {
       { agent: a.agent_id, pub: a.pub, user: a.user_id, gen: a.gen },
       a.versions ?? agent.CERT_VERSIONS,
     ),
+  cert_access: async (a) =>
+    agent.certAccess(b(a.signer), a.cert, { agent: a.agent_id, pub: a.pub, user: a.user_id, gen: a.gen }),
+  verify_act: async (a) => agent.verifyText(b(a.signer), a.signature, agent.actText(actFields(a))),
+  act_target: async (a) => agent.actTarget(a.org, a.name),
   open_user: async (a) => agent.openUser(await kem(a.agent_kem_sk), b(a.secret), a.agent_id, a.user_id, a.sealed),
   verify_orchestrator_key: async (a) =>
     agent.verifyText(b(a.signer), a.signature, agent.orchestratorKeyText(a.fp, a.pairing_id, a.session_id)),
@@ -537,6 +550,28 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
     same(await agent.signCert(alice.sig.privateKey, certified, old.v), old.cert, 'replacing cert');
     same(await agent.certVersion(b(user.sig), old.cert, certified), agent.CERT_VERSION_REPLACING, 'replacing form');
     const anchorVector = data.own_identity.user_anchor;
+    // ADR-4880: the form that names the kind of access; the kind shown comes from the bytes that are signed
+    same(
+      data.own_identity.cert_access.map((item: Any) => item.access),
+      [...agent.ACCESS],
+      'kinds of access',
+    );
+    for (const named of data.own_identity.cert_access) {
+      const text = agent.certText(certified, named.v, named.access);
+      same(text, named.text, `cert text ${named.access}`);
+      same(agent.certTextAccess(text), named.access, `access of the signed text ${named.access}`);
+      same(await agent.signCert(alice.sig.privateKey, certified, named.v, named.access), named.cert, 'named cert');
+      same(await agent.certAccess(b(user.sig), named.cert, certified), named.access, `cert access ${named.access}`);
+    }
+    same(await agent.certAccess(b(user.sig), cert.cert, certified), null, 'no kind in the current form');
+    same(await agent.certAccess(b(user.sig), old.cert, certified), null, 'no kind in the replacing form');
+    same(agent.certTextAccess(b(cert.text)), null, 'no kind in the text of the current form');
+    // ADR-4880: the statement an agent with full access signs for an act
+    const actCase = data.act;
+    const actStatement = agent.actText(actFields(actCase));
+    same(actStatement, actCase.text, 'act text');
+    await agent.verifyText(b(actCase.signer), actCase.signature, actStatement);
+    same(agent.actTarget(actCase.in_org.org, actCase.in_org.name), actCase.in_org.target, 'act target in an org');
     const anchor = { cert: cert.cert, kem: user.kem, sig: user.sig };
     same(agent.userInfo(ag.id, user.id), anchorVector.info, 'user info');
     same(fromUtf8(agent.userPlaintext(anchor)), anchorVector.plaintext, 'user plaintext');

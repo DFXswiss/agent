@@ -15,7 +15,7 @@ from psycopg_pool import PoolTimeout
 
 from agent_hub.events.notify import CHANNEL as EVENT_CHANNEL
 from agent_hub.http.context import HubContext
-from agent_hub.notifications.rules import direct_message_rule, tell_rows
+from agent_hub.notifications.rules import direct_message_rule, tell_rows, with_counts
 from agent_hub.stream import bus as bus_module
 from agent_hub.stream import service as service_module
 from agent_hub.stream.bus import GAP, tell, wake_job
@@ -206,6 +206,51 @@ def test_a_notice_whose_recount_fails_keeps_the_count_of_its_transaction(
     assert (frame.event, frame.data["unread"]) == ("notification", 2)  # type: ignore[union-attr]
     assert "counted_at" not in frame.data  # type: ignore[union-attr]
     assert asked == [person]
+
+
+def test_notices_counted_by_their_sender_wait_for_no_connection_of_the_hub_that_delivers_them(
+    scene: Scene, hub: HubHarness, live: LiveHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rows were committed before, so the sender counts them rightly. Two people are connected and the pool lends
+    nothing for a count: both frames go out as they were sent, and so does the event behind them. Red on the old state:
+    the one listener asked the pool once per person, and every later message waited. A frame without the time of its
+    count is still counted again."""
+    org, asked, lend = uuid.UUID(scene.org), list[float](), hub.pool.connection
+    people = [(actor, uuid.UUID(actor.id)) for actor in (scene.reader, scene.writer)]
+    streams = [live.stream(browser_key(actor), org=scene.org) for actor, _person in people]
+    for stream in streams:
+        assert stream.frame().event == "hello"  # type: ignore[union-attr]
+
+    def lending(timeout: float | None = None) -> Any:
+        if timeout == service_module.RECOUNT_SECONDS:
+            asked.append(timeout)
+            raise PoolTimeout("every connection is lent")
+        return lend(timeout)
+
+    monkeypatch.setattr(hub.pool, "connection", lending)
+    with lend() as connection:
+        with connection.transaction():
+            rows = [
+                row
+                for _actor, person in people
+                for row in direct_message_rule(
+                    connection, person, org, sender=person, message_id=uuid.UUID(new_id()), at=hub.clock()
+                )
+            ]
+        with connection.transaction():
+            counted = with_counts(connection, rows)
+            tell_rows(connection, counted)
+            tell(connection, Published(Audience("org", org), "pulls", {"org_id": scene.org}))
+        for stream, row in zip(streams, counted, strict=True):
+            notice, event = stream.frames(2)
+            assert (notice.event, notice.data["notification_id"]) == ("notification", str(row.id))
+            assert (notice.data["unread"], notice.data["counted_at"]) == (row.unread, row.counted_at)
+            assert event.event == "pulls"
+        assert asked == []
+        with connection.transaction():
+            tell_rows(connection, rows[:1])
+        assert "counted_at" not in streams[0].frame().data  # type: ignore[union-attr]
+        assert len(asked) == 1
 
 
 def test_a_gap_ends_the_streams_and_screens_of_ended_keys(

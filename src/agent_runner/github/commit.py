@@ -1288,8 +1288,9 @@ async def _record(
     executable: frozenset[str] = frozenset()
     try:
         listing = (await _parent_files(github, repo, parent))[1]
-        files: dict[str, str] | None = gittree.checked_out(listing)
-        executable = merge_base.executables(listing)
+        # walks over every path of the repository: never on the event loop
+        files: dict[str, str] | None = await bulkio.run(gittree.checked_out, listing)
+        executable = await bulkio.run(merge_base.executables, listing)
     except Exception as error:  # the commit exists: no failure of its own, only its tree is not known
         ctx.env.log(f"runner.github commit_tree_unknown operation_id={ctx.operation.id} error={type(error).__name__}")
         files = None

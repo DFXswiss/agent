@@ -960,7 +960,8 @@ def held_by(
     found = set()
     for run, moment in ran.items():
         name, at = map(re.escape, run)
-        lines = rf'^("?{name}"?,([^,]*,){{{form.time}}}{at}|[0-9a-f]{{8}},{at},(.*,)?"?{name}"?$)'
+        # the mark of an entry, with the random characters the first line of a new one has behind it (`list_entries`)
+        lines = rf'^("?{name}"?,([^,]*,){{{form.time}}}{at}|[0-9a-f]{{8,}},{at},(.*,)?"?{name}"?$)'
         search = (*every, "--text", since(moment), f"-G{lines}")
         if git("log", "-1", "--format=%H", *search, base, "--", *places):
             found.add(run)
