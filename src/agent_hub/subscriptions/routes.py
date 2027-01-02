@@ -109,6 +109,7 @@ from starlette.background import BackgroundTask
 
 from agent_hub.agents.notify import account_change
 from agent_hub.agents.scope import session_paired
+from agent_hub.analysis.reads import period
 from agent_hub.central.renewals import may_hand_over
 from agent_hub.central.store import measuring
 from agent_hub.credentials import claims, notices, orgkas, records, renewal
@@ -2008,9 +2009,10 @@ async def get_org_usage_cache(
 ) -> dict[str, Any]:
     """The prompt cache measurement of the sessions of the workspace `org` over a span (`cache.of_org`, contract change
     CACHE-LIFETIME): per model, gap, change of the subscription and cache lifetime the requests and their cache tokens.
-    `since` is required, `until` is now without one, and the span is at most `cache.SPAN_DAYS` days (`cache.asked`:
-    `400 request_invalid` with the pointer otherwise). Every active member reads it; anybody else gets `404
-    not_found`, as for an unknown organization."""
+    `since` is required, `until` is now without one, and the span is at most `cache.SPAN` long
+    (`agent_hub.analysis.reads.period`: `400 request_invalid` with the pointer otherwise). Every active member reads
+    it; anybody else gets `404 not_found`, as for an unknown organization."""
     user, found = user_id(principal), path_id(org)
-    begins, ends = cache.asked(since, until, context.clock())
-    return await asyncio.to_thread(_org_cache, context, user, found, begins, ends)
+    query = {"since": since, "until": until}
+    span = period(query, context.clock(), since_required=True, max_span=cache.SPAN)
+    return await asyncio.to_thread(_org_cache, context, user, found, span.since, span.until)

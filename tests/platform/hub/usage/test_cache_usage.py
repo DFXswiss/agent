@@ -7,7 +7,7 @@ anybody else gets `404 not_found`."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlencode
@@ -15,13 +15,14 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.analysis.reads import period
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.subscriptions import cache
 from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.orgs.support import Actor, new_id
-from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.outbox.support import item, usage_body
+from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.usage.support import Meter
 
 HOUR = datetime(2026, 11, 21, 12, tzinfo=UTC)  # the hour of the fixed clock (2026-11-21T12:00:00.123Z)
@@ -50,20 +51,6 @@ def kept(meter: Meter, session: str) -> dict[tuple[str, str, str, str], tuple[in
 
 
 # ------------------------------------------------------------------------------------------------------ the rows
-
-
-@pytest.mark.parametrize(
-    ("at", "hour"),
-    [
-        (datetime(2026, 11, 21, 12, 0, 0, 123000, tzinfo=UTC), HOUR),
-        (datetime(2026, 11, 21, 12, 59, 59, 999999, tzinfo=UTC), HOUR),
-        (HOUR, HOUR),
-        # the hour is the UTC one, also for a time of a zone that is half an hour off
-        (datetime(2026, 11, 21, 18, 15, tzinfo=timezone(timedelta(hours=5, minutes=30))), HOUR),
-    ],
-)
-def test_the_hour_of_a_time(at: datetime, hour: datetime) -> None:
-    assert cache.hour_of(at) == hour
 
 
 def test_the_rows_of_an_item() -> None:
@@ -148,7 +135,7 @@ def test_the_measurement_of_a_usage_item_is_added_to_its_rows(meter: Meter) -> N
     # every row in the hour of its request time, of the session, its organization and its task
     placed = "SELECT DISTINCT slot, org_id::text, task_id::text FROM hub.cache_usage WHERE session_id = %s"
     rows = meter.rows(placed, session)
-    assert rows == [(cache.hour_of(meter.hub.clock()), meter.desk.org, task)]
+    assert rows == [(HOUR, meter.desk.org, task)]
 
 
 def test_the_items_of_one_push_add_to_the_same_row_once(meter: Meter) -> None:
@@ -380,7 +367,8 @@ NOW = datetime(2026, 11, 21, 12, 0, 0, 123000, tzinfo=UTC)
     ],
 )
 def test_the_span_of_a_request(since: str, until: str | None, span: tuple[datetime, datetime]) -> None:
-    assert cache.asked(since, until, NOW) == span
+    found = period({"since": since, "until": until}, NOW, since_required=True, max_span=cache.SPAN)
+    assert (found.since, found.until) == span
 
 
 @pytest.mark.parametrize(
@@ -401,7 +389,7 @@ def test_the_span_of_a_request(since: str, until: str | None, span: tuple[dateti
 def test_a_span_outside_the_bound_is_refused(since: str | None, until: str | None, pointer: str) -> None:
     """The query the contract refuses (the test client checks requests against it) is refused by the hub too."""
     with pytest.raises(HubError) as refused:
-        cache.asked(since, until, NOW)
+        period({"since": since, "until": until}, NOW, since_required=True, max_span=cache.SPAN)
     assert refused.value.code == "request_invalid"
     assert refused.value.detail == {"pointers": [pointer]}
 

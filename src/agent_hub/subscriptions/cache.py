@@ -7,15 +7,15 @@ than the one before. The runner carries these classes on the `usage` item (`cach
 `subscriptions.usage_cache`). Every row of an item adds its counts to the row of the session, the full UTC hour of the
 item's request time (`at`, never after the receive time), its model (the item's, else the session's, the model of
 `hub.token_usage`), its gap, its change and its lifetime (`rows_of`, `add`). `changed` is the text of the item's
-`subscription_changed`: `yes`, `no`, or `unknown` for null. An item without `cache` - an older runner, an agent program
-whose requests the gateway does not classify - adds nothing. The rows are a measurement beside the billing: no charge,
+`subscription_changed`: `yes`, `no`, or `unknown` for null. An item without `cache` - an older runner or guest, requests
+the gateway did not classify - adds nothing. The rows are a measurement beside the billing: no charge,
 limit or counter reads them, and the item's other counters are written as before.
 
 The rule is one for every subscription kind (KONZEPT E-100): a row names no kind of record and no record, and no kind
 decides whether a row is written.
 
 **The answers.** `of_session`: the sums of one session per gap, change and lifetime, over the rows of the primary
-key's prefix. `of_org`: the sums of an organization's sessions over a span of at most `SPAN_DAYS` days per model, gap,
+key's prefix. `of_org`: the sums of an organization's sessions over a span of at most seven days (`SPAN`) per model, gap,
 change and lifetime, over the rows of the index `cache_usage_org`. Each is one statement that reads one bounded range
 and sums in the database; a row of the table is one session's hour, so a span holds few rows.
 """
@@ -23,15 +23,14 @@ and sums in the database; a row of the table is one session's hour, so a span ho
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 import psycopg
 
-from agent_hub.crypto.encoding import format_time, parse_time
-from agent_hub.crypto.errors import CryptoError
-from agent_hub.errors import HubError
+from agent_hub.crypto.encoding import format_time
+from agent_hub.subscriptions.usagedays import hour_of
 
 Connection = psycopg.Connection[Any]
 COUNTS = ("requests", "cache_read_tokens", "cache_write_tokens", "cache_write_5m_tokens", "cache_write_1h_tokens")
@@ -40,8 +39,8 @@ KEY = ("session_id", "slot", "model_id", "gap", "changed", "ttl")
 CHANGED = {True: "yes", False: "no", None: "unknown"}
 """The stored text of an item's `subscription_changed`."""
 _SHOWN = {text: value for value, text in CHANGED.items()}
-SPAN_DAYS = 7
-"""The longest span of `of_org`."""
+SPAN = timedelta(days=7)
+"""The longest span of `of_org`, which its route asks of `agent_hub.analysis.reads.period`."""
 ORG_ROWS_MAX = 2000
 """The rows of one answer of `of_org`: 48 classes per model; an answer that would hold more says so (`complete`)."""
 _ADD = ", ".join(f"{name} = hub.cache_usage.{name} + EXCLUDED.{name}" for name in COUNTS)
@@ -66,11 +65,6 @@ bytes, the order `of_session` gives its rows."""
 Key = tuple[UUID, datetime, str, str, str, str, UUID, UUID]
 """The session, hour, model, gap, change and lifetime of a row of `hub.cache_usage`, then its organization and task,
 which follow from the session."""
-
-
-def hour_of(at: datetime) -> datetime:
-    """The start of the full UTC hour of `at`."""
-    return at.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
 
 
 def rows_of(
@@ -121,29 +115,8 @@ def _order(row: Mapping[str, Any]) -> tuple[str, str, str]:
     return (row["gap"], CHANGED[row["subscription_changed"]], row["cache_ttl"])
 
 
-def _moment(text: str, name: str) -> datetime:
-    """A time of a query in the form of the contract (`400 request_invalid` with its pointer otherwise)."""
-    try:
-        return parse_time(text)
-    except CryptoError:
-        raise HubError("request_invalid", detail={"pointers": [f"/{name}"]}) from None
-
-
-def asked(since: str | None, until: str | None, now: datetime) -> tuple[datetime, datetime]:
-    """The span of a request of `of_org`: `since` is required, `until` is `now` without one, and the span ends after it
-    begins and is at most `SPAN_DAYS` days long (`400 request_invalid` with the pointer of a missing or malformed
-    value, and `/since` for a span outside the bound)."""
-    if since is None:
-        raise HubError("request_invalid", detail={"pointers": ["/since"]})
-    begins = _moment(since, "since")
-    ends = now if until is None else _moment(until, "until")
-    if not begins < ends <= begins + timedelta(days=SPAN_DAYS):
-        raise HubError("request_invalid", detail={"pointers": ["/since"]})
-    return begins, ends
-
-
 def of_org(connection: Connection, org: UUID, since: datetime, until: datetime) -> dict[str, Any]:
-    """The answer of `GET /v1/orgs/{org}/usage/cache` (module docstring) for a span `asked` admits: the rows of the
+    """The answer of `GET /v1/orgs/{org}/usage/cache` (module docstring) for a span of at most `SPAN`: the rows of the
     hours that begin in it, by model, gap, change and lifetime. `since` is the full hour the span begins in, as the
     rows are stored. `complete` is false when more than `ORG_ROWS_MAX` rows exist; the answer then holds the first."""
     first = hour_of(since)
