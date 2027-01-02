@@ -105,6 +105,10 @@ The request text names the target, the commit, a nonce and its end, so one signa
 The hub takes a signature entry from an agent only when its `fingerprint` is the one of that agent's own active approval key (`403 forbidden`, `key_not_own`).
 An agent therefore never stores an entry in the name of a passkey.
 
+The own key of an agent signs one request of a target once.
+A target holds one signature entry of that key per request: a further one is refused (`409 conflict`, `key_signed`), whoever counts the first one, and the same entry sent again answers its `seq`.
+The agent tool refuses the second signature before it signs (`deploy_refused`, `key_signed`).
+
 ### 7. A release approval (B1) and its canary (B5)
 
 The agent sends the same body as the person without `credential_id`, in two rounds on the same route.
@@ -165,9 +169,10 @@ The hub hands out no signature entry of a revoked agent (section 3).
 A device that verifies approvals itself reads its mailbox again right before it acts and acts only on the entries of that answer; without an answer it does not act.
 Its own list of keys and its own clock decide as before, and its operator removes the line of an agent's key when the agent is revoked.
 
-**A reader of a mailbox** (`agent_hub.deploy.approval`, the agent tool's `deploy pending`, `deploy sign` and `deploy sign-own`).
+**A reader of a mailbox** (`agent_hub.deploy.approval`, the agent tool's `deploy pending`, `deploy sign` and `deploy sign-own`, and the approval page of the web client, `web/src/core/deploy/approval.ts`).
 The signature of an agent's own key counts only for an agent with full access that the reader's own verified log proves as active and unrevoked (`agent_unproven` otherwise).
 While a log of the person is missing, no key of an agent counts, and the reason is `log_unavailable`, never `agent_unproven`.
+The approval page counts its "signatures on the platform" by the same rule, from the verified logs of the person in front of it and never from an answer of the hub.
 
 **No answer is never a refusal of the agent.**
 A receiver that gets no answer does not act, and it names what it could not reach as the reason: the central executor ends `review_unreachable` when the hub does not answer or when it holds no verified log of its organization, and a reader of a mailbox says `log_unavailable`.
@@ -188,15 +193,25 @@ The agent takes every step of this group with its own key, without a prompt on a
 The tool signs a challenge of the hub only when its act, its target, its person, its agent and the SHA-256 of its content are the tool's own values for the step.
 `release approve` stores the agent's sealed signature entry in the device's mailbox, answers the challenge and hands in the request of the GitHub approval, sealed to the central executor the hub prefers and signed by the agent.
 
+### 11. Who states the kind of access
+
+The receivers of section 9 take the signature of an agent once the log of their organization states its kind of access.
+Only the person's own key states it, and the person states it once at most, never per step:
+
+- The person's browser signs the entry `agent_access {subject, access: full}` with the person's own key, log by log (`grantFullAccess`, `web/src/core/agents/grant.ts`): with the confirmation of a pairing itself (`web/src/ui/screens/connect/ConnectScreen.tsx`), and for the agents whose access no log names with the one dialog "Confirm full access" under the connected agents (`web/src/ui/settings/sections/agents/FullAccess.tsx`).
+  That one confirmation covers every such agent of the person, the hosted orchestrator among them, and it asks for no passkey.
+- An agent that holds its person's identity states the access of the person's other agents (`agent-platform agents access --id`, `src/agent_platform/stateaccess.py`; the hub's rule in `src/agent_hub/agents/statement.py`).
+- An agent that converts itself to a key of its own carries the certificate `v: 3` that names `full` (`src/agent_platform/delegate.py` with `src/agent_platform/convert.py`).
+
+These statements come with the pull requests #4990 and #5003, and this pull request merges after them.
+For an agent whose log states no kind, every receiver of section 9 answers as it answers a log without a kind (`review_invalid` at the central executor, `agent_unproven` at a reader).
+The hub's own steps (sections 4 to 7) read the hub's own record of the agent.
+
 ## What stays open
 
-- **The kind of access in the log.**
-  The central executor and a reader of a mailbox take an agent only when the log proves the kind `full` (ADR-4880 section 1).
-  Only the person's own key states it, in the certificate of a pairing (`v: 3`) or with `agent_access`.
-  No client writes either yet, so at those two receivers every agent is refused today; the hub's own steps (sections 4 to 7) do not depend on it.
-- **The approval page of the web client** counts the signatures of a deploy request without the check of the reader's log.
 - **The web view of what an agent made.**
-  `GET /v1/me/approval-passkeys?agent_keys=true` lists the keys of the person's agents, and `PUT /v1/deploy-targets/{id}/ask` with `take_over` takes a device over; the web client shows neither yet.
+  The view of the devices, keys and approvals of the person's agents, with the take-over of a device, is open work that follows this pull request in a pull request of its own, together with the fields of the hub it reads.
+  The routes it builds on are `GET /v1/me/approval-passkeys?agent_keys=true` and `PUT /v1/deploy-targets/{id}/ask` with `take_over`.
 
 ## Rejected
 
@@ -216,6 +231,6 @@ The tool signs a challenge of the hub only when its act, its target, its person,
 ## Consequences
 
 - `agents.scope.EXCEPTIONS` no longer names the release approval, and `ORCHESTRATOR_EXCEPTIONS` no longer names a route of this group.
-- The entries B2 to B5 leave ADR-4749 section 4, and their marks leave the route guard; B1 keeps the entry of the kind of access in the log.
+- The entries B2 to B5 leave ADR-4749 section 4, and their marks leave the route guard; the entry B1 names the statement of the kind of access its GitHub approval reads (section 11).
 - A deploy gate outside this repository takes an agent's signature once its operator lists the agent's key, and reads its mailbox again before it acts (section 9).
 - The central executor needs the runner version of this pull request to take the request of an agent (`runner_raises/PR-5312.json`); an older one answers it `review_invalid`.

@@ -221,6 +221,23 @@ def test_the_agent_signs_a_deploy_request_with_its_own_key(
     assert len(device.entries) == before + 1
 
 
+def test_the_own_key_of_the_agent_signs_a_request_once_whoever_counts_the_entry(
+    tool: Tool, hub: HubFake, account: User, steps: Steps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-5312 section 6: the mailbox holds one signature entry of the agent's own key per request. A reader whose
+    logs do not prove the agent counts no signature of it, and the key has signed the request all the same."""
+    monkeypatch.setattr(deploy, "_agents", lambda _account, _org: lambda _raw: False)
+    device = Device(tool, hub, account)
+    rid = device.propose(request_text())
+    fingerprint = registered(tool)["fingerprint"]
+    code, signed = tool.run("deploy", "sign-own", rid)
+    assert (code, signed["seq"], signed["signatures"]) == (0, 2, 1), signed
+    code, again = tool.run("deploy", "sign-own", rid)
+    assert (code, again["error"], again["reason"]) == (1, "deploy_refused", "key_signed"), again
+    kinds = [(entry["header"]["kind"], entry["header"]["meta"].get("fingerprint")) for entry in device.entries]
+    assert kinds == [("proposal", None), ("signature", fingerprint)]
+
+
 def test_a_log_the_reader_could_not_read_is_named_as_that_and_never_as_the_agents_fault() -> None:
     """ADR-5312 section 9: while a log of the user could not be read (the hub did not answer), the reader counts no key
     of an agent, and says why: `log_unavailable`, never `agent_unproven`. A key of no agent is judged as before."""

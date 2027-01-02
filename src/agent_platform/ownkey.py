@@ -34,6 +34,7 @@ and nothing is signed.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -203,6 +204,19 @@ def store_signature(account: Account, shown: dict[str, Any], request_id: str, ar
     return seq
 
 
+def _own_entry(entries: Sequence[tuple[int, object]], fingerprint: str, request_id: str) -> bool:
+    """Whether the mailbox holds a signature entry of the key `fingerprint` for the request, by the header the hub
+    stored it under."""
+    mine = {"fingerprint": fingerprint, "request": request_id}
+    return any(
+        isinstance(item, dict)
+        and isinstance(item.get("header"), dict)
+        and item["header"].get("kind") == "signature"
+        and item["header"].get("meta") == mine
+        for _seq, item in entries
+    )
+
+
 def deploy_sign_own(
     account: Account, request_id: str, *, wg: str | None = None, now: datetime | None = None
 ) -> dict[str, Any]:
@@ -215,6 +229,10 @@ def deploy_sign_own(
     fingerprint = own_fingerprint(account)
     try:
         approval.check_signable(state, fingerprint)
+        # the agent's own key signs a request once: an entry of it in the mailbox is its signature, whoever counts it
+        entries, _cut, _received = deploy._entries(account, str(place.target.shown["id"]))
+        if _own_entry(entries, fingerprint, request_id):
+            raise approval.Refused("key_signed")
     except approval.Refused as error:
         raise deploy._refused(error) from None
     armored = sign_own(account, state.request.text)
@@ -258,14 +276,7 @@ def _proposed(account: Account, wg: str, pull: int, now: datetime) -> tuple[depl
         raise PlatformError("deploy_refused", reason=reason)
     entry = next(entry for seq, entry in entries if seq == seen["seq"])
     _meta, text, sig = deploy.open_proposal(entry, str(target.shown["id"]), reader)
-    mine = {"fingerprint": own_fingerprint(account), "request": seen["request_id"]}
-    stored = any(
-        isinstance(item, dict)
-        and isinstance(item.get("header"), dict)
-        and item["header"].get("kind") == "signature"
-        and item["header"].get("meta") == mine
-        for _seq, item in entries
-    )
+    stored = _own_entry(entries, own_fingerprint(account), str(seen["request_id"]))
     return target, int(seen["seq"]), text, sig, str(seen["request_id"]), stored
 
 

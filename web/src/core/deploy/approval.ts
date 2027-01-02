@@ -17,7 +17,10 @@
 // - Counting follows the gate's T7 as far as the page sees it: distinct fingerprints of the signatures that verify over
 //   exactly the text (a passkey with WebCrypto, an Ed25519 key of the agent tool); the same key twice is one, two keys of
 //   one person are two. The number is "signatures on the platform"; what the device counted against its own list is in
-//   its status.
+//   its status. The own key of an agent counts only for an active agent with full access that the verified logs of the
+//   person in front of the page prove (`Agents`, `agentsOf`; ADR-5312 section 9), read here and never taken from an
+//   answer of the hub; while a log the answer needs is not verified, the signature is not counted and the reason names
+//   the missing log (`log_unavailable`), never the agent (`agent_unproven`).
 // - `sign`: the person's gesture with one of their keys (a passkey they sign in with, or a dedicated one) that has not
 //   signed, over exactly the shown text (the options of `release/releaseApproval.ts`: the signed-data blob, that one
 //   credential, user verification required, no extensions), wrapped unchanged and verified here (P-256 with
@@ -26,11 +29,12 @@
 //   and no key is counted twice.
 import { meOrgs } from '../account/session';
 import { getAssertion, type Credentials } from '../account/ceremony';
-import { b64uDecode } from '../encoding/b64u';
+import { b64uDecode, b64uEncode } from '../encoding/b64u';
 import { sha256 } from '../crypto/subtle';
 import { bytesOf, equalBytes, toHex, utf8 } from '../encoding/bytes';
 import { isPlainObject } from '../encoding/json';
 import { WG } from '../log/state';
+import { requireFullAgent } from '../log/wraps';
 import { HubError } from '../net/signedFetch';
 import type { ApprovalKey } from '../release/approvalKeys';
 import { approvalOptions } from '../release/releaseApproval';
@@ -55,7 +59,15 @@ import {
   type RequestReason,
   type RequestRefused,
 } from './request';
-import { NS_PROPOSAL, NS_STATUS, verifyApproval, verifyDeviceSignature, wrapAssertion } from './sshsig';
+import {
+  NS_PROPOSAL,
+  NS_STATUS,
+  parseSshsig,
+  skKeyOf,
+  verifyApproval,
+  verifyDeviceSignature,
+  wrapAssertion,
+} from './sshsig';
 import { type DeployTarget, openTarget } from './targets';
 
 /** The signatures one deploy needs on the device (the gate's `REQUIRED_KEYS`). */
@@ -97,7 +109,20 @@ export interface SignatureView {
   readonly fingerprint: string | null;
   /** The fingerprint `meta` names (what the entry claims). */
   readonly claimed: string;
+  /** Why a signature that verified is not counted: the reader's logs do not prove the agent whose key it is
+   *  (`agent_unproven`), or a log the answer needs could not be read (`log_unavailable`); else null. */
+  readonly reason: 'agent_unproven' | 'log_unavailable' | null;
 }
+
+/**
+ * What the reader's own verified logs say of an Ed25519 key that signed (ADR-5312 section 9, the twin of `Agents` in
+ * `agent_hub/deploy/approval.py`): `none` when it is the key of no agent, `proven` for the own key of an active agent
+ * with full access that no log of the reader revokes (`requireFullAgent`), `unproven` for the key of any other agent,
+ * and `unread` while a log the answer needs is not verified here. Only `none` and `proven` count; `unread` names the
+ * missing log and never the agent, because what could not be read proves nothing against anybody.
+ */
+export type Standing = 'none' | 'proven' | 'unproven' | 'unread';
+export type Agents = (raw: Uint8Array) => Promise<Standing>;
 
 /** The device's newest status that verified, with its lines about this request. */
 export interface StatusView {
@@ -210,31 +235,75 @@ export async function newestStatus(target: DeployTarget, entries: readonly Liste
   return null;
 }
 
-/** The signatures of the request, each verified over exactly `text` (null: nothing can be verified). */
+/** The reader of the logs of the person in front of the page: the organization `org` of the target, whose verified log
+ *  says whose key an Ed25519 key is, and every other log of the person, which may revoke an agent (`Agents`). A log
+ *  that is not verified yet is asked for once, and only when a key of an agent signed. */
+export function agentsOf(context: Pick<TasksContext, 'store' | 'refreshLog'>, org: string): Agents {
+  return async (raw) => {
+    const entryOf = (id: string) => orgEntry(context.store.getState().orgs, id);
+    const unread = (id: string) => entryOf(id).log === null || entryOf(id).blocked !== null;
+    if (unread(org)) return 'unread';
+    const { state } = entryOf(org).log!;
+    const key = b64uEncode(raw);
+    const owners = [...state.principals.values()].filter((found) => found.parent !== null && found.sig === key);
+    if (owners.length === 0) return 'none';
+    const rest = meOrgs(context.store.getState().me.profile)
+      .map((item) => item.org_id)
+      .filter((id) => id !== org);
+    for (const id of rest) {
+      if (entryOf(id).log === null && entryOf(id).blocked === null) await context.refreshLog(id).catch(() => false);
+    }
+    if (rest.some(unread)) return 'unread';
+    const others = rest.map((id) => entryOf(id).log!.state);
+    const proven = owners.some((found) => {
+      try {
+        requireFullAgent(state, org, found.parent!, found.id, others);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    return proven ? 'proven' : 'unproven';
+  };
+}
+
+/** Why a signature that verified does not count, from what the reader's logs say of its key. */
+const UNCOUNTED = { unproven: 'agent_unproven', unread: 'log_unavailable' } as const;
+
+/** The signatures of the request, each verified over exactly `text` (null: nothing can be verified); the key of an
+ *  agent counts only as `agents` says (`Agents`). */
 async function signaturesOf(
   target: DeployTarget,
   entries: readonly Listed[],
   requestId: string,
   text: string | null,
   origin: string,
+  agents: Agents,
 ): Promise<SignatureView[]> {
   const out: SignatureView[] = [];
   for (const item of entries) {
     if (kindOf(item) !== 'signature' || requestOf(item) !== requestId) continue;
     let claimed = '';
     let fingerprint: string | null = null;
+    let reason: SignatureView['reason'] = null;
     try {
       const { header, body } = await openEntry(item.entry, 'signature', target.id, 'reader', target.reader!);
       claimed = header.meta.fingerprint!;
       if (text !== null) {
         const verified = await verifyApproval(body.sig, utf8(text), origin);
         // `meta.fingerprint` is the fingerprint of the key inside the signature (section 3.4)
-        if (verified === claimed) fingerprint = verified;
+        if (verified === claimed) {
+          // a key that verified and is no passkey is an Ed25519 key: the last 32 bytes of its blob (`verifyApproval`)
+          const { keyBlob } = parseSshsig(body.sig);
+          const standing = skKeyOf(keyBlob) === null ? await agents(keyBlob.slice(-32)) : 'none';
+          if (standing === 'unproven' || standing === 'unread') reason = UNCOUNTED[standing];
+          else fingerprint = verified;
+        }
       }
     } catch {
       fingerprint = null;
     }
-    out.push({ seq: item.seq, fingerprint, claimed });
+    out.push({ seq: item.seq, fingerprint, claimed, reason });
   }
   return out;
 }
@@ -246,6 +315,7 @@ export async function assemble(
   requestId: string,
   now: number,
   origin: string,
+  agents: Agents,
   cut = false,
 ): Promise<ApprovalView> {
   const refusals: Refusal[] = [];
@@ -297,7 +367,7 @@ export async function assemble(
   // the read stopped before it had everything of the request: a proposal, status or signature may be among the rest
   if (cut) refusals.push({ kind: 'cut' });
   const verifiedText = proposal?.request !== null && proposal?.request !== undefined ? proposal.text : null;
-  const signatures = await signaturesOf(target, entries, requestId, verifiedText, origin);
+  const signatures = await signaturesOf(target, entries, requestId, verifiedText, origin, agents);
   const fingerprints = [
     ...new Set(signatures.flatMap((item) => (item.fingerprint === null ? [] : [item.fingerprint]))),
   ];
@@ -385,7 +455,8 @@ export async function loadApproval(
   reading.catch(() => undefined);
   const { place, target } = await opening;
   const mailbox = await reading;
-  const view = await assemble(target, mailbox.entries, requestId, context.now(), origin, mailbox.cut);
+  const agents = agentsOf(context, place.org);
+  const view = await assemble(target, mailbox.entries, requestId, context.now(), origin, agents, mailbox.cut);
   return { place, view, mailbox };
 }
 

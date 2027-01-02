@@ -183,6 +183,28 @@ def test_an_agent_signs_a_deploy_with_its_own_approval_key_alone(bench: Bench) -
     assert len(bench.rows(own.ACTED, production.SIGN)) == 1
 
 
+def test_the_own_key_of_an_agent_signs_one_request_of_a_target_once(bench: Bench) -> None:
+    writer, agent = bench.desk.scene.writer, _agent(bench)
+    target, device = bench.created(writer)
+    text = _proposed(bench, target, device)
+    key = own.own_key(agent.identity)
+    own.register(agent.browser, agent.identity)
+    entry = bench.signature(target, device, text, key)
+    path = f"/v1/deploy-targets/{target}/signatures"
+    assert agent.browser.post(path, json=entry).status_code == 201
+    # the same entry again is the repeat of a lost answer, a further entry of the key for the request is none
+    again = agent.browser.post(path, json=entry)
+    assert (again.status_code, again.json()) == (200, {"seq": 2})
+    further = _sign(bench, agent, target, device, text, key)
+    assert (further.status_code, further.json()) == (409, {"error": "conflict", "detail": {"reason": "key_signed"}})
+    assert bench.rows(ENTRIES, target) == [("proposal", None, None), ("signature", writer.id, agent.id)]
+    assert len(bench.rows(own.ACTED, production.SIGN)) == 1
+    # the next request of the target takes its signature
+    later = _proposed(bench, target, device)
+    assert later != text
+    assert _sign(bench, agent, target, device, later, key).status_code == 201
+
+
 def test_the_signature_of_a_revoked_agent_is_handed_to_nobody(bench: Bench) -> None:
     writer, agent = bench.desk.scene.writer, _agent(bench)
     target, device = bench.created(writer)

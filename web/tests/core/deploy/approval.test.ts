@@ -4,8 +4,12 @@
 // device's newest status, and one signature end to end: the gesture with one approval passkey over exactly the shown
 // text, verified, sealed to the device and the reader, and stored - again with the same bytes after a lost reply.
 import { describe, expect, it, vi } from 'vitest';
-import { x25519KeyPair } from '../../../src/core/crypto/keys';
+import { CERT_VERSION_ACCESS, CERT_VERSION_REPLACING, signCert } from '../../../src/core/crypto/agent';
+import { Identity, x25519KeyPair } from '../../../src/core/crypto/keys';
+import { sha256 } from '../../../src/core/crypto/subtle';
 import {
+  type Agents,
+  agentsOf,
   assemble,
   covers,
   loadApproval,
@@ -34,7 +38,9 @@ import { HubError } from '../../../src/core/net/signedFetch';
 import type { ApprovalKey } from '../../../src/core/release/approvalKeys';
 import { setProfile } from '../../../src/core/store/slices/me';
 import type { TasksContext } from '../../../src/core/tasks/pull';
-import { T0 } from '../log/world';
+import type { LogFields } from '../../../src/core/log/entries';
+import type { VerifiedLog } from '../../../src/core/log/verify';
+import { type Actor, actors, idOf, seed, T0, World } from '../log/world';
 import { FakeClient, taskWorld } from '../tasks/world';
 import { TargetsHub } from './targets-hub';
 import {
@@ -55,6 +61,8 @@ const WG = '0193d5c4-8f00-7000-8000-0000000000a1';
 const ME = '0193d5c4-8f00-7000-8000-0000000000a2';
 const RP = 'agent.dfx.swiss';
 const ORIGIN = 'https://agent.dfx.swiss';
+/** The logs of a reader that name no agent: every Ed25519 key is the key of a person. */
+const NO_AGENT: Agents = async () => 'none';
 
 async function targetOf(by: Device, changes: Partial<DeployTarget> = {}): Promise<DeployTarget> {
   const reader = await x25519KeyPair(new Uint8Array(32).fill(8));
@@ -118,7 +126,8 @@ async function world() {
     const print = claimed ?? (await fingerprint(ed25519KeyBlob(approver.sig.publicKey)));
     return box.add(await signatureEntry(target, request, print, sig, NOW));
   };
-  const view = (now = NOW, changed = target) => assemble(changed, box.entries, id, now, ORIGIN);
+  const view = (now = NOW, changed = target, agents = NO_AGENT) =>
+    assemble(changed, box.entries, id, now, ORIGIN, agents);
   return { by, target, box, text, id, put, status, signature, view };
 }
 
@@ -178,7 +187,7 @@ describe('the request of the page', () => {
     const made = await world();
     const text = approvalText({ branch: 'develop' });
     await made.put(text);
-    const found = await assemble(made.target, made.box.entries, await requestIdOf(text), NOW, ORIGIN);
+    const found = await assemble(made.target, made.box.entries, await requestIdOf(text), NOW, ORIGIN, NO_AGENT);
     expect(found.refusals).toEqual([{ kind: 'text', reason: 'environment_branch' }]);
     expect(found.proposal?.text).toBe(text);
     expect(offered(found)).toBe(false);
@@ -189,7 +198,7 @@ describe('the request of the page', () => {
       const made = await world();
       const text = approvalText(change);
       await made.put(text);
-      const found = await assemble(made.target, made.box.entries, await requestIdOf(text), NOW, ORIGIN);
+      const found = await assemble(made.target, made.box.entries, await requestIdOf(text), NOW, ORIGIN, NO_AGENT);
       expect(kinds(found.refusals)).toEqual(['target_mismatch']);
     }
   });
@@ -316,7 +325,7 @@ describe('the request of the page', () => {
   it('refuses while the read of the mailbox stopped before it had everything of the request', async () => {
     const made = await world();
     await made.put(made.text);
-    const found = await assemble(made.target, made.box.entries, made.id, NOW, ORIGIN, true);
+    const found = await assemble(made.target, made.box.entries, made.id, NOW, ORIGIN, NO_AGENT, true);
     expect(kinds(found.refusals)).toEqual(['cut']);
     expect(found.cut).toBe(true);
     expect(offered(found)).toBe(false);
@@ -352,6 +361,40 @@ describe('the signatures on the platform', () => {
     // the signatures of another request are not this request's
     await made.signature(approver, made.text, 'a'.repeat(64));
     expect((await made.view()).signatures).toHaveLength(2);
+  });
+
+  it('counts the key of an agent only as the logs of the reader prove it, and names an unread log', async () => {
+    const made = await world();
+    await made.put(made.text);
+    const agent = await device('agent');
+    const person = await device('person');
+    await made.signature(agent);
+    await made.signature(person);
+    const print = await fingerprint(ed25519KeyBlob(agent.sig.publicKey));
+    const own = await fingerprint(ed25519KeyBlob(person.sig.publicKey));
+    const asked: string[] = [];
+    const saying =
+      (standing: 'proven' | 'unproven' | 'unread'): Agents =>
+      async (raw) => {
+        asked.push(b64uEncode(raw));
+        return b64uEncode(raw) === b64uEncode(agent.sig.publicKey) ? standing : 'none';
+      };
+    const proven = await made.view(NOW, made.target, saying('proven'));
+    expect(proven.fingerprints).toEqual([print, own]);
+    expect(proven.signatures.map((item) => item.reason)).toEqual([null, null]);
+    // the reader is asked for exactly the keys that signed
+    expect(asked).toEqual([b64uEncode(agent.sig.publicKey), b64uEncode(person.sig.publicKey)]);
+    for (const [standing, reason] of [
+      ['unproven', 'agent_unproven'],
+      ['unread', 'log_unavailable'],
+    ] as const) {
+      const found = await made.view(NOW, made.target, saying(standing));
+      expect(found.fingerprints).toEqual([own]);
+      expect(found.signatures).toEqual([
+        { seq: 2, fingerprint: null, claimed: print, reason },
+        { seq: 3, fingerprint: own, claimed: own, reason: null },
+      ]);
+    }
   });
 
   it('counts nothing while the proposal does not verify', async () => {
@@ -477,9 +520,113 @@ describe('one signature with an approval passkey', () => {
       'signature_invalid',
     );
     made.box.add(kept.entry);
-    expect((await assemble(made.target, made.box.entries, made.id, NOW, 'https://example.org')).fingerprints).toEqual(
-      [],
-    );
+    const elsewhere = await assemble(made.target, made.box.entries, made.id, NOW, 'https://example.org', NO_AGENT);
+    expect(elsewhere.fingerprints).toEqual([]);
+  });
+});
+
+describe('what the verified logs of the reader say of an Ed25519 key that signed', () => {
+  const ELSEWHERE = '0193d5c4-8f00-7000-8000-0000000000fe';
+
+  /** alice with bob, whose agent `bot` has full access and whose agent `plain` has no kind in the log; the agent keys
+   *  are those of the signers `device('bot')` and `device('plain')`. */
+  async function logs() {
+    const [alice, bob] = await actors('alice', 'bob');
+    const agentOf = async (name: string): Promise<Actor> => ({
+      name,
+      id: await idOf(name),
+      identity: await Identity.fromRaw(await seed(`kem ${name}`), await sha256(utf8(`${name} sig`))),
+    });
+    const [bot, plain] = [await agentOf('bot'), await agentOf('plain')];
+    const made = await World.create(alice);
+    await made.admitUser(alice, bob);
+    made.add(bot, plain);
+    const certified = async (agent: Actor, gen: number, version: number, access?: 'full') => {
+      const pub = agent.identity.public();
+      const named = { agent: agent.id, pub, user: bob.id, gen };
+      const cert = await signCert(bob.identity.sig.privateKey, named, version, access);
+      return { type: 'agent_add', subject: agent.id, user: bob.id, pub, gen, cert, alongside: true } as const;
+    };
+    const full = { ...(await certified(bot, 1, CERT_VERSION_ACCESS, 'full')), access: 'full' } as const;
+    await made.batch(bob, [full]);
+    await made.batch(bob, [(await certified(plain, 2, CERT_VERSION_REPLACING)) as LogFields]);
+    // another organization of bob, in which the agent is revoked
+    const other = new World(ELSEWHERE, await idOf('wg elsewhere'));
+    other.add(bob, bot);
+    await other.batch(bob, [
+      { type: 'genesis', subject: bob.id, pub: bob.identity.public(), default_wg: other.defaultWg, private: true },
+    ]);
+    await other.batch(bob, [full]);
+    const kept = other.log!;
+    await other.batch(bob, [{ type: 'remove', subject: bot.id }]);
+    return { made, kept, revoked: other.log!, alice, keys: [await device('bot'), await device('plain')] as const };
+  }
+
+  type Held = Record<string, { log: VerifiedLog | null; blocked: object | null }>;
+  /** What a read of a log does: it may verify the log into the store `byId`. */
+  type Refresh = (org: string, byId: Held) => Promise<boolean>;
+
+  function reader(org: string, held: Held, refresh: Refresh = async () => false) {
+    const refreshed: string[] = [];
+    const byId: Held = Object.fromEntries(Object.entries(held).map(([id, entry]) => [id, { id, ...entry }]));
+    const orgs = Object.keys(held).map((id) => ({ org_id: id, default_wg: id, private: true }));
+    const context = {
+      refreshLog: (id: string) => {
+        refreshed.push(id);
+        return refresh(id, byId);
+      },
+      store: { getState: () => ({ me: { userId: ME, profile: { orgs } }, orgs: { byId, platform: null } }) },
+    } as unknown as TasksContext;
+    return { agents: agentsOf(context, org), refreshed };
+  }
+
+  it('counts the own key of an active agent with full access that no log of the reader revokes', async () => {
+    const { made, kept, alice, keys } = await logs();
+    const [bot, plain] = keys;
+    const held = { [made.org]: { log: made.log, blocked: null }, [ELSEWHERE]: { log: kept, blocked: null } };
+    const both = reader(made.org, held);
+    expect(await both.agents(bot.sig.publicKey)).toBe('proven');
+    // an agent whose kind of access no log states, and the key of a person
+    expect(await both.agents(plain.sig.publicKey)).toBe('unproven');
+    expect(await both.agents(alice.identity.sig.publicKey)).toBe('none');
+    expect(both.refreshed).toEqual([]);
+  });
+
+  it('counts no agent that another log of the reader revokes', async () => {
+    const { made, revoked, keys } = await logs();
+    const held = { [made.org]: { log: made.log, blocked: null }, [ELSEWHERE]: { log: revoked, blocked: null } };
+    expect(await reader(made.org, held).agents(keys[0].sig.publicKey)).toBe('unproven');
+  });
+
+  it('names a log it could not read as that, and asks for it only when the key of an agent signed', async () => {
+    const { made, kept, alice, keys } = await logs();
+    const [bot] = keys;
+    const own = { log: made.log, blocked: null };
+    // the log of the organization of the target itself
+    const none = reader(made.org, { [made.org]: { log: null, blocked: null } });
+    expect(await none.agents(bot.sig.publicKey)).toBe('unread');
+    // another log of the reader that is not verified: asked for once, and it stays missing or the read fails
+    const stays: Refresh = async () => false;
+    const fails: Refresh = async () => Promise.reject(new HubError('unavailable', 503));
+    for (const refresh of [stays, fails]) {
+      const missing = reader(made.org, { [made.org]: own, [ELSEWHERE]: { log: null, blocked: null } }, refresh);
+      expect(await missing.agents(alice.identity.sig.publicKey)).toBe('none');
+      expect(missing.refreshed).toEqual([]);
+      expect(await missing.agents(bot.sig.publicKey)).toBe('unread');
+      expect(missing.refreshed).toEqual([ELSEWHERE]);
+    }
+    // it is verified by that read
+    const verifies: Refresh = async (id, byId) => {
+      byId[id] = { log: kept, blocked: null };
+      return true;
+    };
+    const late = reader(made.org, { [made.org]: own, [ELSEWHERE]: { log: null, blocked: null } }, verifies);
+    expect(await late.agents(bot.sig.publicKey)).toBe('proven');
+    expect(late.refreshed).toEqual([ELSEWHERE]);
+    // a log that is blocked is not asked for again
+    const blocked = reader(made.org, { [made.org]: own, [ELSEWHERE]: { log: null, blocked: { code: 'log_fork' } } });
+    expect(await blocked.agents(bot.sig.publicKey)).toBe('unread');
+    expect(blocked.refreshed).toEqual([]);
   });
 });
 

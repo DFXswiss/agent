@@ -11,7 +11,7 @@
 // - The device's newest signed status: its time, the deployed commit and what its last run said about this request
 //   (the keys it counted against its own list, or its reason).
 // - "Signatures on the platform": the distinct keys whose signatures verify over exactly this text, of the two the
-//   device needs.
+//   device needs; the key of an agent counts as the page's own verified logs prove it (`agentsOf`).
 // - Signing is offered only when nothing refuses it; otherwise each reason is named. Each key of the person that can
 //   approve (their sign-in passkeys first, then their dedicated keys) and has not signed gets its own button; one that
 //   signed is shown as such and never offered again. The page reads the first ten keys, before them the one the person
@@ -26,6 +26,7 @@ import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { CeremonyCancelled } from '../../../core/account/ceremony';
 import {
+  agentsOf,
   type ApprovalView,
   assemble,
   type Kept,
@@ -201,7 +202,8 @@ function Approval({
   const recount = async (ready: ReadyLoad): Promise<ReadyLoad> => {
     const mailbox = await readOn(app.tasks, ready.view.target.id, ready.mailbox);
     const { entries, cut } = mailbox;
-    const view = await assemble(ready.view.target, entries, requestId, app.tasks.now(), origin, cut);
+    const agents = agentsOf(app.tasks, ready.place.org);
+    const view = await assemble(ready.view.target, entries, requestId, app.tasks.now(), origin, agents, cut);
     const next = { ...ready, view, mailbox };
     setLoad(next);
     return next;

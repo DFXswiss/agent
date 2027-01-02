@@ -171,8 +171,12 @@ What is left:
 
 - **B1, approving a release.**
   Place: `agent_runner/github/release_review.py`, `approved_by_agent`; the hub's approval and the merge it orders are open.
-  Blocks: the platform's approving review on GitHub for a release an agent approved, while the log of the organization proves no kind of access for that agent; no client writes the kind yet (ADR-5312, "What stays open").
+  Blocks: nothing at the hub; the central executor writes the platform's approving review on GitHub for a release an agent approved once the log of its organization states the agent's kind of access.
+  The person states it once at most, with the statements of the pull requests #4990 and #5003 (ADR-5312 section 11); with them merged this entry leaves the list.
   Set by: [ADR-4880](4880-a-full-access-agent-proves-an-act-with-its-own-key.md) sections 1 and 7.
+- **The web view of what an agent made.**
+  The view of the devices, keys and approvals of the person's agents in the web client, with the take-over of a device, is open work that follows ADR-5312 in a pull request of its own, together with the fields of the hub it reads (ADR-5312, "What stays open").
+  Until then the agent tool lists and takes over (`release keys`, `deploy target-add`, `PUT /v1/deploy-targets/{id}/ask` with `take_over`).
 - **B6, starting the reviews of a release.**
   Place: `tasks/service.py`, `_check_review`, repaired at the hub by pull request #4749 itself: only an agent that acts as a session is refused.
   Blocks today: the hub nothing more; the tool has no command of its own yet, only the signed call `api POST /v1/tasks`.

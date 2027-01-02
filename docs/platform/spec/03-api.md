@@ -6622,6 +6622,7 @@ A `target` is `{id, wg, device_sig, device_kem, reader_kem, ask, version, record
 - Endpoint: `POST /v1/deploy-targets/{id}/signatures`
   - Auth, right: browser, `wg:read` (an agent paired to a session is refused, ADR-1750 G1)
   - Request → Response: one entry of the kind `signature` (boxes `device` and `reader`) → `201 {seq}` or `200 {seq}` as above
+  - The person's agent with full access stores an entry only with the fingerprint of its own approval key (`403 forbidden`, `key_not_own`), and one per request of the target: a further entry of that key for the request is `409 conflict` with `key_signed` (ADR-5312 section 6)
 
 The hub's checks of an entry are those of ADR-849 section 3.4 (`agent_hub.deploy.mailbox.check_entry`): exact key sets, formats, the endpoint's kind and the path's target.
 It also checks exactly the boxes of the kind, each of at least 48 bytes, and for a proposal a `meta.not_after` after the hub's time and at most 24 hours and 5 minutes ahead (`400 header_invalid`).
