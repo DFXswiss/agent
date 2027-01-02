@@ -38,7 +38,8 @@ from tests.platform.hub.orgs.support import Actor, World, new_id
 EXTRA_WGS = 4
 """Workgroups of the device beyond the scene's: with the org scope and the scene's workgroup it reads six scopes."""
 HUB_LINE = re.compile(
-    r"hub\.request method=GET route=/v1/device/pull kind=plain status=200 ms=[0-9.]+ budget=\w+ statements=(\d+) "
+    r"hub\.request method=GET route=/v1/device/pull kind=plain status=200 ms=[0-9.]+ max_ms=[0-9.]+ budget=\w+"
+    r" statements=(\d+) "
 )
 """The hub's line of one pull (`agent_hub.http.timing.RequestClock`)."""
 

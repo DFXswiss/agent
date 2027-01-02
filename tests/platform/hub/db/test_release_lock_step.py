@@ -111,7 +111,8 @@ def test_the_pending_migrations_take_no_lock_the_step_did_not_take(hub_db: HubDa
         tables = "SELECT oid FROM pg_catalog.pg_class WHERE relkind = 'r' AND relnamespace = 'hub'::regnamespace"
         known = [row[0] for row in owner.execute(tables).fetchall()]
         earlier = [migration for migration in migrate.load_migrations() if _pending(migration.stem, EARLIER)]
-        assert len(earlier) == len(EARLIER) and earlier[-1].stem < STEP
+        assert len(earlier) == len(EARLIER)
+        assert earlier[-1].stem < STEP
         for migration in earlier:
             owner.execute(migrate.compose(migration, hub_db.name, hub_db.writer_role))
             assert (migration.stem, owner.execute(taken, (known,)).fetchall()) == (migration.stem, [])

@@ -31,7 +31,7 @@ from agent_hub.db.pool import DEVICE_POOL_MAX, HubPool, open_served_pool
 from agent_hub.device import rehearsal, routes, state
 from agent_hub.device.rehearsal import DEVICES, prepare
 from agent_hub.device.routes import STATE_SNAPSHOT
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.operations import rehearsal as registration
 from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.device.support import Fleet
@@ -297,6 +297,11 @@ def test_every_statement_is_bounded_and_reads_only(
     done = prepare(lane, fleet.hub.config, fleet.hub.clock)
     assert (done.prepared, done.failed, done.error) == (0, DEVICE_POOL_MAX, "QueryCanceled:57014")
     assert set(found) == {("20ms", rehearsal.LOCK_TIMEOUT, "off", "on", "repeatable read", "force_generic_plan")}
+
+
+def test_a_statement_is_stopped_at_its_maximum_and_not_before() -> None:
+    """A statement within its maximum never leaves a connection unprepared, and none runs longer than it."""
+    assert f"{maximum.DEFAULT_MS:g}ms" == rehearsal.STATEMENT_TIMEOUT
 
 
 # --- a connection that is not prepared while the hub serves ----------------------------------------------------------

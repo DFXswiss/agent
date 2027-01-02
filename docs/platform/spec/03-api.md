@@ -4408,7 +4408,7 @@ the same decision again changes nothing; another decision of a decided one `409 
   - Request → Response: `?before=&limit=&account=1&unread=1` → newest first; `unread=1`: only the unread rows; each row with the hub's `detail` and `target` (below)
 - Endpoint: `POST /v1/notifications/read`
   - Right: user
-  - Request → Response: `{ids:[…]}` or `{all:true}` → `{unread}`: the caller's unread count after the marking (as `unread_notifications` of `GET /v1/me`)
+  - Request → Response: `{ids:[…]}` or `{all:true}` → `{unread, counted_at}`: the caller's unread count after the commit of the marking (as `unread_notifications` of `GET /v1/me`) and when it was counted (below)
 - Endpoint: `GET /v1/push/key`
   - Right: user
   - Request → Response: → `{public_key}` (b64u of the hub's VAPID P-256 point, RFC 8292; created on first use, used for nothing but push)
@@ -4459,6 +4459,9 @@ The unread count is the hub's as well: `unread_notifications` of `GET /v1/me`, `
 of the answer of `POST /v1/notifications/read` and of every `notification` frame (the recipient's count read after the
 commit of the row, once per recipient, and the same number as the row's push payload); clients show the latest and
 count nothing themselves.
+The answer and the frame also say when the hub counted: `counted_at`, in microseconds of the database's clock at the start of a transaction that began after the commit.
+So of two counts the one with the later time is right, in whatever order they arrive, and a client keeps that one.
+A frame has no `counted_at` when the hub could not count after the commit; its count is then the one of the transaction that wrote the row, and replaces the shown one.
 A notification the hub marks read by itself, such as the notice of a refused login once the login works again
 (ADR-4686), is sent once more as such a frame, now with `read_at`; it gives no push.
 
@@ -6739,7 +6742,7 @@ A refused client waits the
 - Frame: `wraps`
   - Data: `{}` (new wraps for me; pull `GET /v1/wraps`)
 - Frame: `notification`
-  - Data: notification row (with `detail` and `target`, §4.9) and `unread`, the recipient's unread count
+  - Data: notification row (with `detail` and `target`, §4.9), `unread`, the recipient's unread count, and `counted_at`, when the hub counted it (§4.9)
 - Frame: `device_response`
   - Data: `{request_id,seq}`
 - Frame: `metrics`
@@ -7926,6 +7929,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     text of each turn without the lines `Other work worth doing: <what>` that park nothing on a person (version 5; a line `Open for a person: ...`, an offered choice and work parked on a person are open) and names only the rule's version and the kind (`session.state idle` `early_stop {rule, cause}`, carried as the outbox audit `session.stopped_early {rule, cause, at, turn?}`, `turn` since #2310).
     Where it applied the rule and found nothing, the record names `early_stop_checked`, the rule's version, and `early_stop_scope`, whether that instruction asked for work (`work`) or only for an answer, a plan or a stop (`only`), carried as the outbox audit `session.turn_checked {rule, scope?}` right after that turn's `idle` transition;
     a turn with neither report counts as unchecked (ADR-4681 section 7).
+    The record names no `early_stop_scope` while the guest does not know that instruction, for example after a restored checkpoint (`contracts/changes/EARLY-STOP-KEPT-SCOPE.md`).
     The audit's `at` is the device time of that turn end's `idle` transition: the hub binds the case to exactly that transition and stores one case per turn end, and refuses a version of the rule it never wrote (`request_invalid`).
     No statement; read-logged `read.device.early_stop_rule`; while the switch is off the route does not exist (`404`).
 - Endpoint: `POST /v1/device/auto-merge-attempts` **(ADR-695)**

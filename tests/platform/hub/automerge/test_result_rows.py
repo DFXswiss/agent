@@ -8,7 +8,9 @@ Red on the old state: no such exemption; `review1` held the head until a review 
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -27,6 +29,33 @@ ENTRY = "docs/platform/test-results/01a2ce43-unit.csv"
 
 def _files(*names: str) -> list[dict[str, Any]]:
     return [{"filename": name, "status": "modified"} for name in names]
+
+
+ROOT = Path(__file__).resolve().parents[4]
+MERGED = re.compile(r"is merged (into `develop` directly|once)|Ready and the merge need no review")
+"""The sentences of the rule texts that say when a pull request of result rows alone is merged."""
+
+
+@pytest.mark.parametrize("path", ["CONTRIBUTING.md", "REVIEW.md", "docs/a38.md"])
+def test_the_rule_texts_keep_the_check_of_the_rows_for_a_merge_of_result_rows_alone(path: str) -> None:
+    """Only the reviews are waived: each sentence that says when such a pull request is merged names the check
+    `heavy test rows`, in itself or in the two lines after it, since that check is no light check and can be red while
+    the light checks are green.
+
+    Red on the old state: "merged once its light checks pass", which reads as a merge past a red row."""
+    lines = (ROOT / path).read_text(encoding="utf-8").splitlines()
+    said = [at for at, line in enumerate(lines) if "result rows" in line and MERGED.search(line)]
+    assert said, path
+    for at in said:
+        assert "`heavy test rows`" in "\n".join(lines[at : at + 3]), (path, at + 1)
+
+
+def test_the_kept_fact_counts_only_for_the_base_it_was_built_for() -> None:
+    """The statement asks the base of the facts as well as their head (`result_rows.KEPT`); the scenes of the light
+    checks show what it decides (tests/platform/hub/cicontrol/test_controller.py).
+
+    Red on the old state: the head alone, so a pull request moved to another base kept the fact."""
+    assert "f.base_ref = p.base" in result_rows.KEPT
 
 
 def test_the_rule_names_the_list_of_test_runs_the_hub_keeps() -> None:

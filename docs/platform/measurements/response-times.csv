@@ -1883,6 +1883,8 @@ WORK merge_releases.store,0,0,,500,
 
 WORK merge_releases.unlinked_reviewed,0,0,,500,
 
+WORK models.access_queue,0,0,,500,
+
 WORK models.refused_logins,0,0,,500,
 
 WORK models.unserved_child,0,0,,500,
@@ -1936,6 +1938,8 @@ WORK review_carry.outside_statements,0,0,,500,
 WORK review_carry.statements,0,0,,500,
 
 WORK run_placements.beside_audit_lock,0,0,,500,
+
+WORK sessions.start_waits,0,0,,500,
 
 WORK step_wake.attention,0,0,,500,
 

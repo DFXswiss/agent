@@ -584,6 +584,9 @@ def test_a_refused_publication_fails_every_command_that_saves(
         assert "The person who made the newest save, or their connected agent with full access, runs" in text
         assert "Everybody else with write access to the workgroup" in text
         assert SAVE_AGAIN in text
+        # no publication settles a dispute: there the author saves again too
+        assert "While `merge_constraints` is `disputed`, the hub takes no publication for that save" in text
+        assert "then the person who made it saves the settings once more as well." in text
     elif reason == "not_settings_author":
         # the author's publication is refused too for a save that names no constraints: the text names the fresh save
         assert "unless the hub answers that with `settings_event_unbound`" in text

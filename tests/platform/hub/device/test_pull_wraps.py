@@ -194,7 +194,8 @@ def test_a_pull_reads_the_wraps_once_and_no_head(estate: Estate, monkeypatch: py
 
 
 HUB_LINE = re.compile(
-    r"hub\.request method=GET route=/v1/device/pull kind=plain status=200 ms=[0-9.]+ budget=\w+ statements=(\d+) "
+    r"hub\.request method=GET route=/v1/device/pull kind=plain status=200 ms=[0-9.]+ max_ms=[0-9.]+ budget=\w+"
+    r" statements=(\d+) "
 )
 """The hub's line of one pull (`agent_hub.http.timing.RequestClock`)."""
 
