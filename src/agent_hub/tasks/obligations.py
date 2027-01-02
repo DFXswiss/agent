@@ -1369,8 +1369,8 @@ def sweep_job(context: Any) -> int:
     of open obligations of the core pull requests it looked at. It looks at `LOOKED` due ones together, and one that
     would write nothing takes no lock (`moves`). Every other one is a step in a transaction of its own, so a pass holds
     one task's lock at a time; a step waits for a lock only for a moment and comes first in the next pass otherwise
-    (`SWEEP`, `agent_hub.jobs.turns`). One that opened or moved on begins the pass of the links' stored states after its commit
-    (`agent_hub.contexts.linkstates.wake`): their lists and figures show it."""
+    (`SWEEP`, `agent_hub.jobs.turns`). One that opened or moved on begins the pass of the links' stored states after
+    its commit (`agent_hub.contexts.linkstates.wake`): their lists and figures show it."""
     from agent_hub.contexts import linkstates  # noqa: PLC0415 - the job imports this module
 
     with transaction(context.pool) as connection:
