@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from datetime import datetime, timedelta
+from itertools import product
 from typing import Any
 from uuid import UUID
 
@@ -428,12 +429,9 @@ def _model(keys: Keys, session: str) -> str:
 
 @each_kind()
 @pytest.mark.parametrize("dated", [59, 0, -700, 60], ids=["second-59", "first-order", "long-before", "past-the-grace"])
-@pytest.mark.parametrize(
-    ("status", "effect"),
-    [("401", "blocked"), ("403", "blocked"), ("model_not_in_plan", "refused_model"), ("429", "grace")],
-)
+@pytest.mark.parametrize("status", ["401", "403", "model_not_in_plan", "429"])
 def test_a_refusal_dated_long_before_the_order_it_names_means_what_it_meant(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch, status: str, effect: str, dated: int, subscription_kind: str
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, status: str, dated: int, subscription_kind: str
 ) -> None:
     """A subagent on its only subscription is told at once to wait for 240 s, waits without an access and resumes there.
     Its next refusal is dated `dated` s after its first order, so 181 s or more before the order it names. It ran on
@@ -464,11 +462,79 @@ def test_a_refusal_dated_long_before_the_order_it_names_means_what_it_meant(
         assert sorted(_effects(keys, child)) == (["deferred", "grace"] if past else ["grace", "grace"])
         assert [row[0] for row in _held(keys, only)] == (["deferred"] if past else [])
         return
+    effect = limits.REFUSED_MODEL if status == "model_not_in_plan" else limits.BLOCKED
     assert sorted(_effects(keys, child)) == sorted(["grace", effect])
     assert [row[0] for row in _held(keys, only)] == [effect]
     # the decision the push left was made: the child waits again and has no access
     assert _current(keys, child)[0] == 4
     assert _on(keys, child) == [None]
+
+
+STEP = timedelta(seconds=50)
+"""The time between two orders of `_histories`: two of them are within `limits.GRACE`, three are not."""
+OFF = (61, 60, 59, 0, -60, -130, -240, -700)
+"""When an observation is made, in seconds after the order it names: also far beyond any clock's error."""
+
+
+def _histories(keys: Keys, session: str, only: str, other: str) -> list[tuple[str | None, bool, datetime]]:
+    """`(key, applied, decided_at)` of the orders of a session, in which every three kinds of order follow each other:
+    on a subscription, without an access, on another one, and on the first one but not carried out."""
+    named = {"stays": (only, True), "waits": (None, False), "other": (other, True), "not carried out": (only, False)}
+    made = []
+    for seq, name in enumerate([*["stays"] * 6, *(one for three in product(named, repeat=3) for one in three)], 1):
+        key, applied = named[name]
+        made.append((key, applied, _now(keys) + seq * STEP))
+        keys.execute(
+            "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen,"
+            " candidates, applied, decided_at) VALUES (gen_random_uuid(), %s, %s, %s, %s, 'start', %s, %s, %s, '[]',"
+            " %s, %s)",
+            session,
+            seq,
+            keys.org,
+            keys.device.id,
+            None if key is None else "subscription",
+            None if key is None else SHARED,
+            *made[-1],
+        )
+    return made
+
+
+def _whole(orders: list[tuple[str | None, bool, datetime]]) -> tuple[str | None, datetime, bool]:
+    """What `limits.ordered_before` gives for the last of `orders` when it reads every one of them."""
+    key, applied, decided = orders[-1]
+    others = [n for n, (one, done, _at) in enumerate(orders[:-1]) if one is not None and (not done or one != key)]
+    after = orders[others[-1] + 1 :] if others else orders
+    provisioned = min([decided, *(at for one, _done, at in after if one is not None)])
+    return key if applied else None, provisioned, bool(others)
+
+
+@each_kind()
+def test_the_bounded_read_gives_every_observation_the_grace_of_the_whole_log(
+    keys: Keys, subscription_kind: str
+) -> None:
+    """For every order of `_histories` and every time of `OFF`: within the grace the read gives exactly the time and
+    the `before` of the whole log, and past the grace a time that is past it as well, where `before` is not asked
+    (`limits._judge`). Without a time it gives what the whole log gives."""
+    keys.kind = subscription_kind
+    writer = keys.bill.scene.writer.id
+    session = _session(keys)
+    orders = _histories(keys, session, _further(keys, writer, 20), _further(keys, writer, 65))
+    differ = 0
+    with keys.hub.pool.connection() as connection:
+        for seq in range(1, len(orders) + 1):
+            whole = _whole(orders[:seq])
+            assert limits.ordered_before(connection, UUID(session), seq) == whole, seq
+            for off in OFF:
+                at = orders[seq - 1][2] + timedelta(seconds=off)
+                found = limits.ordered_before(connection, UUID(session), seq, at)
+                assert found is not None
+                assert found[0] == whole[0]
+                if at - whole[1] < limits.GRACE:
+                    assert found == whole, (seq, off)
+                else:
+                    assert at - found[1] >= limits.GRACE, (seq, off)
+                    differ += found != whole
+    assert differ  # the read did end early for some
 
 
 # --- the reading that ends a provider's wait ---
