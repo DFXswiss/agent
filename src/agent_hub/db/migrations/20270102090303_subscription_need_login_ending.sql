@@ -10,7 +10,8 @@
 --
 -- Additive: no row changes, and the previous hub code runs on this schema; it reads a kept `login_ending` as every
 -- cause it does not know, and its devices report none. It never names the column, so the former time outlasts a new
--- login it stores, until the next reading a hub of this change takes.
+-- login it stores, until the next reading a hub of this change takes. 20270101060001_credential_lock_order locks both
+-- tables together with those the other pending migrations change.
 
 ALTER TABLE hub.credential ADD COLUMN login_ends_at timestamptz NULL;
 ALTER TABLE hub.subscription_need DROP CONSTRAINT subscription_need_cause_check;

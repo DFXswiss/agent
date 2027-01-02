@@ -210,16 +210,20 @@ def test_the_list_names_the_end_of_a_login_only_as_read_in_the_stored_record(
     record = _record(meter, writer, kind, further=True)
     ends, other = meter.time(20 * 86_400), meter.time(30 * 86_400)
     copied = {"read_copy": {"id": record, "sig": b64u_encode(bytes(64))}}  # of another version than the stored one
-    steps: list[tuple[dict[str, Any], str | None]] = [
-        ({}, None),
-        ({"login_ends_at": ends}, ends),
-        ({}, ends),  # an item that says nothing of it
-        ({"login_ends_at": other, **copied}, ends),
-        ({"login_ends_at": None}, None),
+    steps: list[tuple[dict[str, Any], str | None, int]] = [
+        ({}, None, 0),
+        ({"login_ends_at": None}, None, 0),  # as the record has it already
+        ({"login_ends_at": ends}, ends, 1),
+        ({"login_ends_at": ends}, ends, 1),  # every reading names the end: the same one writes nothing
+        ({}, ends, 1),  # an item that says nothing of it
+        ({"login_ends_at": other, **copied}, ends, 1),
+        ({"login_ends_at": None}, None, 2),
     ]
-    for step, (said, shown) in enumerate(steps):
-        _report(meter, kind, record, meter.time(-50 + 10 * step), worked=True, **said)
+    for step, (said, shown, kept) in enumerate(steps):
+        _report(meter, kind, record, meter.time(-80 + 10 * step), worked=True, **said)
         assert [(item["id"], item["login_ends_at"]) for item in _items(writer, kind)] == [(record, shown)], said
+        former = [old for _op, _key, old, *_ in history(meter.hub.pool, "credential", "update")]
+        assert sum("login_ends_at" in old for old in former) == kept, said  # a write leaves its former value
     _report(meter, kind, record, meter.time(-1), worked=False, login_ends_at=other)  # a refused reading opened it too
     assert [item["login_ends_at"] for item in _items(writer, kind)] == [other]
 

@@ -455,6 +455,28 @@ def test_the_end_of_a_login_never_takes_the_place_of_another_cause(store_dsn: st
 
 
 @EVERY_LOGIN
+def test_the_end_of_a_login_is_told_after_the_reading_that_worked(store_dsn: str, kind: str, owner: str) -> None:
+    """The hub drops `login_ending` while it keeps the refused reading before (`unreadable`), and a device tells a need
+    once. So the reading that ends the refusal never leaves after the need, nor with a later time, also where the need
+    is an item of its own."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        scene.lead = 5 * 86_400
+        provider.refused, provider.forbidden = set(), {"access-0"}
+        await scene.tick(NOW)
+        before = len(await quota_items(scene.env))
+        provider.forbidden.clear()
+        await scene.tick(NOW + 3600)
+        sent = (await quota_items(scene.env))[before:]
+        [worked] = [place for place, item in enumerate(sent) if "windows" in item]
+        [told] = [place for place, item in enumerate(sent) if item.get("need", {}).get("cause") == "login_ending"]
+        assert worked <= told
+        assert sent[worked]["fetched_at"] <= sent[told]["fetched_at"]
+
+    run(store_dsn, kind, owner, body, login={**login_of(kind, "0"), "login_ends_at": time_text(NOW + DAY)})
+
+
+@EVERY_LOGIN
 def test_the_end_a_renewal_tells_counts_from_its_own_request(store_dsn: str, kind: str, owner: str) -> None:
     """What comes before the request in its round - here a slow reading - is no part of the lifetime."""
 
