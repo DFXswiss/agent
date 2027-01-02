@@ -14,6 +14,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.autofix import store as autofix
 from agent_hub.coordinator import enrol, jobs, light, light_begun, machine, noted, store, texts
+from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app import display
@@ -845,6 +846,40 @@ def test_a_light_run_only_its_time_limit_or_a_runner_ended_is_no_fix_job_yet(ops
     _checks(ops, repo, "failure", built=later, red=True, more=details)
     _sweep(ops, later)
     ordered = _state(ops, task).order
+    assert ordered is not None
+    assert ordered.kind == "fix_checks"
+
+
+def test_a_second_start_the_hub_carried_out_late_has_its_own_time(ops: Ops) -> None:
+    """From the recorded starts (`prflow.live.restarted`). Red before: the fix job 15 minutes after the first loss, six
+    minutes after the start."""
+    task, session = ops.session()
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    now, minute = _now(ops), timedelta(minutes=1)
+    ops.desk.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)"
+        " SELECT %s, org_id, repo_id, head_sha, 'check_run', 'unit', 'completed', 'cancelled', 91, now()"
+        " FROM hub.core_pull WHERE repo_id = %s",
+        str(uuid7()),
+        repo,
+    )
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+    details = {"check_details": {"not_started": [], "helpers": [], "time_limit": [91]}}
+
+    def swept(later: timedelta) -> machine.State:
+        _checks(ops, repo, "failure", built=now + later, red=True, more=details)
+        _sweep(ops, now + later)
+        found: machine.State = _state(ops, task)
+        return found
+
+    assert swept(timedelta()).limited == (91,)
+    _start(ops, repo, "ci_recover", now + 10 * minute, records="true", reason="time_limit")
+    waiting = swept(16 * minute)
+    assert (waiting.order, waiting.wait_reason) == (None, "rerun_pending")
+    assert waiting.wait_until is not None
+    assert format_time(waiting.wait_until) == format_time(now + 10 * minute + machine.RERUN_WAIT)
+    ordered = swept(26 * minute).order
     assert ordered is not None
     assert ordered.kind == "fix_checks"
 

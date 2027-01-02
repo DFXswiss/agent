@@ -733,6 +733,11 @@ def test_the_wait_for_a_rerun_names_only_the_time_the_hub_knows() -> None:
     assert rerun(own) == ("waiting", "rerun_pending", "hub", *times(at, None))
     assert rerun(job("rerun", at)) == ("waiting", "rerun_pending", "checks", *times(at, at + machine.RERUN_WAIT))
     assert rerun(state("checks", at)) == ("waiting", "rerun_pending", "checks", *times(at, at + machine.RERUN_WAIT))
+    # one no session got waits from the pass that hid it until the end the machine named
+    until = at + machine.CHECKS_WAIT
+    undelivered = state("rerun", ago(hours=1), order=order("rerun", ago(hours=1)))
+    hidden = {**undelivered, "hidden_since": format_time(at), "wait_until": format_time(until)}
+    assert rerun(hidden) == ("waiting", "rerun_pending", "checks", *times(at, until))
     # the same while a review works on: the end of the hub's own re-run is unknown, not that of the review
     review = {**job("review_2", ago(hours=1)), "wait_reason": "rerun_pending", "rerun_since": format_time(at)}
     works = derive(Pull(HEAD), review, LIVE, NOW)

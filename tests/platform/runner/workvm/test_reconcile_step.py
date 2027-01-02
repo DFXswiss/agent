@@ -60,7 +60,7 @@ def test_closed_tasks_of_the_desired_state() -> None:
     assert reconcile.closed_tasks({}) == []
 
 
-def test_the_step_closes_tasks_and_stops_the_vms_of_an_exhausted_organization(
+def test_the_step_closes_tasks_and_ends_the_vms_of_an_exhausted_organization(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cancelled: list[dict[str, Any]] = []
@@ -105,5 +105,5 @@ def test_the_step_closes_tasks_and_stops_the_vms_of_an_exhausted_organization(
     assert browsers == [f"task_closed:{TASK}", "credit"]  # the browser sessions close with the same causes
     found = {(row["task"], row["scope"]): (row["state"], row["delete_reason"]) for row in rows(world)}
     assert found[(TASK, "task")] == ("deleted", "task_closed")
-    assert found[(TASK_B, "task")] == ("stopped", None)  # credit: stopped, not deleted
+    assert found[(TASK_B, "task")] == ("deleted", "credit_exhausted")  # ADR-5782: never kept stopped
     assert found[(TASK_B, "run")] == ("running", None)  # a run ends through its own run (cancelled within one poll)

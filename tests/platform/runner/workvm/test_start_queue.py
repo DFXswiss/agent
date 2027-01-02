@@ -118,8 +118,9 @@ def test_a_start_is_not_held_by_blocking_calls_in_the_default_pool(world: World)
 
 def test_after_a_restart_a_vm_idle_before_it_gives_its_slot_to_a_new_request_at_once(world: World) -> None:
     """Every slot is held by a VM the restart took up; both were last used long before it. A new request gets a slot
-    at once: the least recently used VM is stopped (`idle`, its disk stays). Red before: the restart gave both VMs
-    another 10 minutes (`last_used_at` = the restart) and no idle VM gave a slot back - the request timed out."""
+    at once: the least recently used VM gives way and is deleted (`idle`, ADR-5782). Red before: the restart gave
+    both VMs another 10 minutes (`last_used_at` = the restart) and no idle VM gave a slot back - the request timed
+    out."""
     working(world, TASK, TASK_B, TASK_C)
 
     async def body(vms: WorkVms) -> list[Any]:
@@ -132,12 +133,13 @@ def test_after_a_restart_a_vm_idle_before_it_gives_its_slot_to_a_new_request_at_
         adopted = [(await vm_of(restarted, task)).last_used_at for task in (TASK, TASK_B)]
         world.sleeps.clear()
         created = await restarted.request(of(TASK_C), {"cpus": 4})
-        return [adopted, created["created"], (await vm_of(restarted, TASK)).state, list(world.sleeps)]
+        gone = await records.for_scope(restarted.deps.db, task_id=TASK, session_id=None)
+        return [adopted, created["created"], gone, list(world.sleeps)]
 
     adopted, created, first, sleeps = world.run(body)
     assert adopted == [START, START + timedelta(seconds=30)]  # their real last use, not the restart
-    assert (created, first, sleeps) == (True, "stopped", [])  # no poll: it never waited
-    assert ("stopped", "idle") in states(world)
+    assert (created, first, sleeps) == (True, None, [])  # no poll: it never waited
+    assert ("deleted", "idle") in states(world)
     assert any(line.startswith("runner.workvm gave_slot slot=0 workvm_id=") for line in world.logs)
     assert phases(world)[-1].endswith("held_back=none")
 
@@ -380,8 +382,8 @@ def test_a_ready_pool_entry_gives_its_slot_to_a_larger_request(world: World) -> 
 def test_a_stopped_vm_whose_own_slot_an_idle_vm_holds_starts_at_once(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A stopped VM starts again only in its own slot: an idle VM there gives way (`idle`, disk kept). A wait above
-    the bound raises the alarm for a resumed VM as well."""
+    """A stopped VM starts again only in its own slot: an idle VM there gives way (`idle`: deleted, ADR-5782). A wait
+    above the bound raises the alarm for a resumed VM as well."""
     world.settings = dataclasses.replace(world.settings, slots=1)
     working(world, TASK, TASK_B)
     monkeypatch.setattr(manager, "SLOW_QUEUE_SECONDS", -1.0)
@@ -394,9 +396,10 @@ def test_a_stopped_vm_whose_own_slot_an_idle_vm_holds_starts_at_once(
         world.sleeps.clear()
         again = await vms.request(of(TASK), {"cpus": 4})
         await asyncio.gather(*vms.alarms)
-        return [again["workvm_id"] == first["workvm_id"], (await vm_of(vms, TASK_B)).state, list(world.sleeps)]
+        gone = await records.for_scope(vms.deps.db, task_id=TASK_B, session_id=None)
+        return [again["workvm_id"] == first["workvm_id"], gone, list(world.sleeps)]
 
-    assert world.run(body) == [True, "stopped", []]
+    assert world.run(body) == [True, None, []]
     assert any(line.startswith("runner.alert workvm_start_wait") for line in world.logs)
 
 

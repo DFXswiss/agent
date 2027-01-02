@@ -187,7 +187,18 @@ from agent_hub.jobs import Job
 from . import measured, runs, store, unled
 from .assessors import Assessor
 from .facts import FactsAssessor
-from .plan import CARRIED, CONTEXT, NO_RUN, PROVEN, RECORDS, TIME_LIMIT, Assessment, IntentKind, further_from
+from .plan import (
+    CARRIED,
+    CONTEXT,
+    LIMITED_TRIES,
+    NO_RUN,
+    PROVEN,
+    RECORDS,
+    TIME_LIMIT,
+    Assessment,
+    IntentKind,
+    further_from,
+)
 
 LOG = logging.getLogger("agent_hub.prflow")
 ORG_REFUSED = "org_not_authorized"
@@ -388,6 +399,22 @@ STARTS = (
 )
 """Whether the planner asked `ci_lost` for the head in its present open cycle, and when the hub claimed its newest start
 of the light checks there (`starts_of`), by the indexes `TRIED` reads and `core_pull_change_cycle`."""
+RESTARTED = (
+    "SELECT max(s.ran_at), count(*) FROM (SELECT r.ran_at, r.good, r.limited,"
+    "   count(*) FILTER (WHERE r.limited) OVER (ORDER BY i.recorded_at, i.id) AS nth FROM hub.core_pull_intent i"
+    "   JOIN LATERAL (SELECT min(x.ran_at) AS ran_at, bool_or(x.outcome LIKE 'refused:limited%%') AS limited,"
+    "     bool_or(x.outcome = 'claimed') AND NOT bool_or(x.outcome LIKE 'refused:unsent%%') AS good"
+    "     FROM hub.core_pull_intent_run x WHERE x.org_id = i.org_id AND x.key = i.key) r ON true"
+    "   WHERE i.repo_id = %(repo)s AND i.number = %(number)s AND i.head_sha = %(head)s AND i.kind = 'ci_recover'"
+    "   AND i.detail ->> 'reason' = %(reason)s AND i.detail ->> 'records' = 'true'"
+    "   AND coalesce(i.detail ->> 'cycle', '0') = (SELECT count(*)::text FROM hub.core_pull_change o"
+    "     WHERE o.repo_id = %(repo)s AND o.number = %(number)s AND o.kind = 'reopened')) s"
+    " WHERE s.good AND NOT (s.limited AND s.nth <= %(tries)s)"
+)
+"""When the hub carried out the newest second start of light runs only their time limit or a runner ended, and how many
+it did (`restarted`), of the head in its present open cycle, by the same indexes: without one that never left the hub,
+and without the first `plan.LIMITED_TRIES` that GitHub's rate limit refused, which are repeated; every later one counts
+as carried out, as the planner reads it (`store._lost_limited`)."""
 ORDERED = (
     "SELECT tm.driver_state FROM hub.core_pull_task ct JOIN hub.task_mode tm ON tm.task_id = ct.task_id"
     " WHERE ct.repo_id = %s AND ct.number = %s AND tm.mode = 'coordinator'"
@@ -975,6 +1002,14 @@ def starts_of(connection: Any, repo_id: UUID, number: int, head_sha: str) -> tup
     the hub claimed the newest of them (`STARTS`); None without one."""
     row = connection.execute(STARTS, {"repo": repo_id, "number": number, "head": head_sha}).fetchone()
     return bool(row[0]), cast("datetime | None", row[1])
+
+
+def restarted(connection: Any, repo_id: UUID, number: int, head_sha: str) -> tuple[datetime | None, int]:
+    """When the hub carried out its newest second start of lost light runs of the head, None without one, and how many
+    it carried out (`RESTARTED`, as `plan.Done.restarted_at` and `restarts`)."""
+    place = {"repo": repo_id, "number": number, "head": head_sha, "reason": TIME_LIMIT, "tries": LIMITED_TRIES}
+    row = connection.execute(RESTARTED, place).fetchone()
+    return cast("datetime | None", row[0]), int(row[1])
 
 
 def _ordered(connection: Any, repo_id: UUID, number: int, head_sha: str) -> bool | None:

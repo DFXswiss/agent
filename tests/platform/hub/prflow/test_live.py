@@ -1338,6 +1338,53 @@ def test_the_hub_says_when_it_re_ran_a_head_itself(owner: psycopg.Connection[Any
     assert live.reran_at(owner, repo, 7, NEXT) is None
 
 
+def test_the_hub_says_when_it_carried_out_a_second_start_of_lost_light_runs(
+    owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """`restarted`: the newest claim of a start that may have reached GitHub, and how many there were."""
+    repo = _seed(owner)
+
+    def start(outcome: str | None, at: datetime, *, records: bool = True, **marks: Any) -> None:
+        named = {"reason": "time_limit", "cycle": "0", **marks}
+        key = _intent(owner, repo, "ci_recover", at, records=records, **named)
+        if outcome is not None:
+            _ran(owner, key, outcome, at)
+
+    later = clock() + timedelta(minutes=9)
+    start(None, later)  # planned, not carried out
+    start("refused:unsent_timeout", later)
+    start("refused:limited_until", later)
+    start("done", later, records=False)  # one the comments asked for
+    start("done", later, reason=None)  # a recovery of a start that brought no run
+    start("done", later, cycle="1")
+    start("done", later, head=NEXT)
+    assert live.restarted(owner, repo, 7, HEAD) == (None, 0)
+    start("done", clock())
+    assert live.restarted(owner, repo, 7, HEAD) == (clock(), 1)
+    start("refused:again_timeout", clock() + timedelta(minutes=2))
+    assert live.restarted(owner, repo, 7, HEAD) == (clock() + timedelta(minutes=2), 2)
+    _reopened(owner, repo, clock())
+    assert live.restarted(owner, repo, 7, HEAD) == (later, 1)  # the one of the cycle that is open now
+
+
+def test_a_second_start_beyond_the_tries_of_the_rate_limit_counts_for_both_as_carried_out(
+    owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """Red on the old state: the planner waited for the run of such a start, and the coordinator knew of none."""
+    repo = _seed(owner)
+    last = clock()
+    for number in range(1, plan.LIMITED_TRIES + 2):
+        last = clock() + timedelta(minutes=number)
+        key = _intent(owner, repo, "ci_recover", last, records=True, reason="time_limit", cycle="0")
+        _ran(owner, key, "refused:limited_until", last)
+        pull = store.read_pull(owner, repo, 7)
+        assert pull is not None
+        done = store.read_done(owner, pull, last, records=True, live=True)
+        expected = (last, 1) if number > plan.LIMITED_TRIES else (None, 0)
+        assert (done.restarted_at, done.restarts) == expected
+        assert live.restarted(owner, repo, 7, HEAD) == expected
+
+
 def test_the_hub_owns_the_re_run_only_with_both_switches_and_a_registered_writer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from itertools import count as numbered
 from types import SimpleNamespace
@@ -63,6 +63,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
     NUMBER,
     REPO,
     _ended,
+    _hidden_rerun,
     _now,
     _on,
     _pull,
@@ -275,15 +276,30 @@ def _rows(ops: Ops) -> None:
     )
 
 
+def _hidden(ops: Ops) -> None:
+    """`JOBS` further tasks on the measured device whose newest pull request and an older one each keep a job `rerun`
+    the facts hide, an hour older than every other job: the listing leaves them out before its limit."""
+    at = store.in_ms(_now(ops)) - timedelta(hours=1)
+    for number in range(5_000, 5_000 + JOBS):
+        task, session = _on(ops)
+        _session(ops, session, "idle")
+        older = {store.key_of(REPO, number + JOBS): _hidden_rerun(number + JOBS, at)}
+        value = {**_hidden_rerun(number, at), store.OTHERS: older}
+        ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(value), task)
+
+
 @pytest.mark.timing
 def test_the_listing_of_jobs_for_the_rows_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The listing reads the kept facts of every job for the rows of the heavy runs once more (`store._ROWS_NOW`,
-    ADR-3478): the whole route and that statement by itself, with 200 such jobs that stand (Review 1 of #4539)."""
+    ADR-3478): the whole route and that statement by itself, with 200 such jobs that stand (Review 1 of #4539), beside
+    200 older hidden jobs `rerun` of `JOBS` further tasks (`_hidden`). Red while those counted for the limit: no job was
+    listed."""
     _seed(ops, owner, monkeypatch)
     _jobs(ops)
     _rows(ops)
+    _hidden(ops)
     quiet(migrated_db, *(f"hub.{table}" for table in (*SEEDED, *JOBS_SEEDED, "core_pull_facts")))
     device = ops.fleet.client(ops.device)
     notices = ok(device.get("/v1/device/notices"))["notices"]
@@ -297,6 +313,7 @@ def test_the_listing_of_jobs_for_the_rows_stays_below_the_maximum(
             "SELECT task_id::text, driver_state FROM hub.task_mode WHERE mode = %s", store.MODE
         )
         for state in coordinator_notices._states(value)
+        if state.hidden_since is None
     ]
 
     def standing() -> None:

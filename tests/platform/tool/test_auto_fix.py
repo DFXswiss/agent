@@ -251,6 +251,7 @@ def test_pr_show_and_list_read_the_auto_fix_by_repository_and_number(tool: Tool,
     assert (listed["auto_fix_unverified"], listed["auto_fix_error"], reads(hub)) == (0, None, [])
     assert all("pull_id" not in i for i in listed["links"])
     switch(hub, True)
+    tool.forget_kept()
     # pr show: the pull request's own fields and its link's, named in lower case (an unquoted `#` would end the
     # address before the number, which the double refuses)
     shown = tool.run("pr", "show", "Octo/Repo#5", "--no-status")[1]

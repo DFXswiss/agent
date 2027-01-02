@@ -166,6 +166,7 @@ The workflow files of the other core repositories are not scanned here; part 5 c
   The claim of the further start asks for the proof until the end of the wait again (`live._waited_out`), so one planned before #5601 on an earlier proof waits for newer facts.
   A workflow counts as running also while a stopped run of it may be the newest as well (no time tells which one is) and another that may be it still runs.
   The coordinator waits `RERUN_WAIT` for it as for the first one before it orders a fix (`machine._second_start`).
+  Amended on 2027-01-02 (#5808): that wait lasts at least as long as the planner waits for the newest start it carried out (`plan.restart_end`, `machine._second_end`), so no fix comes beside a run that start just began.
   Amended on 2026-12-28 ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "Whether the hub leads is a setting of the workgroup"): the switch `hub_leads_pulls` is gone, and the setting `hub_leads` of the workgroup of the pull request's responsible task decides in its place.
   A pull request without a responsible task counts as not led.
 - `ready` marks a draft ready when the assessment allows it under ADR-1298.

@@ -1229,6 +1229,51 @@ def test_a_run_of_the_migrations_takes_the_kept_rows_before_the_stored_state(
         assert owner.execute(SELECTED, (wg,)).fetchall()[0][:3] == ("current", 0, None)
 
 
+STATE_LOCKS = (
+    "SELECT count(*) FROM pg_catalog.pg_locks l JOIN pg_catalog.pg_class c ON c.oid = l.relation"
+    " WHERE c.relname = 'wg_merge_constraints_state' AND l.pid NOT IN (pg_backend_pid(), %s)"
+    " AND l.database = (SELECT d.oid FROM pg_catalog.pg_database d WHERE d.datname = current_database())"
+)
+"""The locks on the table of the stored state, held or asked for, of every other transaction than the asking one and
+the one named."""
+
+
+def test_a_publication_beside_a_run_of_the_migrations_takes_the_kept_rows_first(
+    checkpoints: Checkpoints, migrated_db: HubDatabase
+) -> None:
+    """A transaction takes the two tables as a run of the migrations does that stands before
+    `20270101124100_merge_constraints_dispute_told`: the kept rows against writes
+    (`20270101115900_merge_constraints_kept_rows_first`), then the table of the stored state as a change of its columns
+    takes it. A publication that begins in between waits at the kept rows and has nothing of the stored state, so the
+    run gets that table at once, and the publication is kept when the run ends. Red without `constraints.KEPT_FIRST`:
+    the waiting publication has read the stored state and holds its table."""
+    seq, event = settings_event(checkpoints)
+    answers: list[tuple[int, Any]] = []
+    worker = threading.Thread(target=lambda: answers.append(publish(checkpoints, body(seq, event))))
+    owner_role = migrated_db.owner_role
+    with migrated_db.connect(owner_role, autocommit=True) as watch, migrated_db.connect(owner_role) as run:
+        try:
+            run.execute("SET LOCAL lock_timeout = '5s'")  # a regression fails an assertion below, it never hangs
+            run.execute("LOCK TABLE hub.wg_merge_constraints IN SHARE ROW EXCLUSIVE MODE")
+            worker.start()
+            deadline = time.monotonic() + 30
+            while worker.is_alive() and watch.execute(LOCK_WAITS).fetchall() == [] and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert worker.is_alive()
+            assert watch.execute(LOCK_WAITS).fetchall() == [("wg_merge_constraints", 1)]
+            assert watch.execute(STATE_LOCKS, (run.info.backend_pid,)).fetchall() == [(0,)]
+            run.execute("LOCK TABLE hub.wg_merge_constraints_state IN ACCESS EXCLUSIVE MODE")
+            assert answers == []
+            run.commit()
+        finally:
+            run.rollback()
+            if worker.ident is not None:
+                worker.join(60)
+    [(status, kept)] = answers
+    assert (status, kept["scope_seq"], kept["current"]) == (200, seq, True), kept
+    assert state(checkpoints) == "current"
+
+
 # ---------------------------------------------------------------------------------------------- the check
 
 

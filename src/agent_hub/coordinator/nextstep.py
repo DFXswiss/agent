@@ -544,8 +544,8 @@ def _ordered(kept: Kept, session: Session | None, main: Session | None, now: dat
     turn of the main session `main` (`machine.Order.parked`, ADR-3486) is a wait for that session, and the time of its
     delivery begins with that end (`machine.Order.offered`, ADR-4700 point 6), as in `machine.retold`. One the session
     does not take while the hub cannot replace it yet is a wait for what holds it (`Kept.untaken`). A kept job beside a
-    first review job that is held (`Kept.held`) is done. A job stale facts hide (`machine.State.hidden_since`) is not on
-    its way: the machine waits for the reader and names that reason (`_wait`)."""
+    first review job that is held (`Kept.held`) is done. A job the facts hide (`machine.State.hidden_since`) is not on
+    its way: the machine waits for the facts and names that reason (`_wait`)."""
     order = kept.order
     if order is None or kept.held or (kept.delivered is None and kept.value.get("hidden_since") is not None):
         return None
@@ -573,7 +573,8 @@ def _rerun(kept: Kept) -> Next:
         return Next(WAITING, machine.RERUN_PENDING, HUB, None, limited, kept.until or limited + machine.RERUN_WAIT)
     if own is not None:
         return Next(WAITING, machine.RERUN_PENDING, HUB, None, own, kept.until)
-    given = kept.delivered if kept.kind == machine.RERUN else kept.began
+    # one no session got waits from the pass that hid it (`machine._rerun_hidden`)
+    given = (kept.delivered or _at(kept.value.get("hidden_since"))) if kept.kind == machine.RERUN else kept.began
     until = kept.until or _after(given, machine.RERUN_WAIT)
     return Next(WAITING, machine.RERUN_PENDING, CHECKS, None, given, until)
 

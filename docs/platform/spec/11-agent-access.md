@@ -575,6 +575,20 @@ Keys and pairing that live only on this computer: Contradicts [E-50](../KONZEPT.
 Files with other modes, owners or symlinks are refused (`state_damaged`).
 On `key_revoked` the tool
 deletes both files.
+`kept/` (`0700`, its files `0600`, `agent_platform.kept`) keeps what the hub answered to the commands `task show`, `task list`, `session show` and `pr list|show|who|responsible`: the membership logs, the platform log, the sealed wraps and `GET /v1/config`.
+No opened key is ever in it, a file counts only for the agent and the hub it was read for, and the directory goes with the state.
+A kept membership log is the whole log while its head is the `log_head` the same command read from `GET /v1/me`; with another head the tool asks only for the entries after the kept ones.
+The kept platform log never counts by its age: every command that uses it asks the hub for the entries after the kept ones, in one request, and verifies the kept and the new entries to the head the hub names.
+So what the platform log says, a decertified platform device, a withdrawn platform access or a decertified user, is in these commands what the hub answers in the same command.
+Who is a member and what a member may read is never taken from an older state either: a removed member, a revoked agent or a withdrawn right moves the head `GET /v1/me` names or takes the organization out of that answer, so the next command asks the hub.
+Every use verifies a kept log from its first entry and every kept wrap by its signature and against the log of the same command (§8.3); what does not verify, also a kept log that is longer than the hub's or has another head at the same position, is dropped and read from the hub again.
+The wraps and the configuration count for 60 s.
+What these commands can show at most 60 s late is therefore only a changed configuration of the hub, such as a feature switch, and a wrap of an earlier epoch of an organization or workgroup key made since, whose events show as locked until then.
+Wraps that lack the current key of a scope the user reads are read again at once.
+The credential keys of the user and of an organization are never taken from kept wraps, because no log names their current epoch: a command that needs one reads the wraps from the hub.
+A kept wrap never opens more than the hub's answer would, because each one is checked against the log of the same command.
+A link in the place of `kept/` is refused like every other (`state_damaged`) and removed with the state, never followed.
+Every other command reads all of this from the hub, and with its first write a command forgets everything it took from a kept file and reads it from the hub again.
 Every command prints exactly one JSON object on stdout: `{"ok":true,…}` or
 `{"ok":false,"error":"<code>","next":"<what to do>"}`; exit code 0 or 1; a top-level handler turns every unexpected
 failure into `{"ok":false,"error":"internal"}` without a traceback.
@@ -807,6 +821,7 @@ commands and options as `agent-platform <group> --help` lists them):
     after the login was sent, a failure while the login still runs (also a failed `vnc.open` of `--vnc`) names `subscription_id`, the login's `request_id` and `resume` `subscriptions check --request`, a failed login of an existing record (`login --id`) `subscription_id` and `resume` `subscriptions login --id`, and a failed login of a new one nothing, as nothing is left behind;
     so a caller goes on instead of adding a second subscription (§8.3); every root says `extended: true`; `add-many` checks every entry, starts all logins, then follows them (one result per subscription, each with its `provider`, `claude` or `openai`);
     `check` writes the newest picture of a check for humans (`verify`) and sends a **person's** click (only when the tool signs as the user, else `invalid_argument` `human_only`) or `relay`;
+    while the login waits for free memory on its device, the step is `queued` with its `place` and `since` (`waits` of `GET /v1/device-requests/{id}`, 03-api.md §4.10);
     `mailbox --check` sends `mailbox.check {subscription_id}`.
     `mailbox --from-kas` (only the user's own identity, else `invalid_argument` `owner_only`, and never in a session;
     the KAS login of `credentials set-kas`, else `invalid_argument` `kas_missing`, on the organization's path `org_kas_login_missing`;

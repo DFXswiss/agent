@@ -90,17 +90,18 @@ def _session(ops: Ops, session: str, state: str) -> None:
     ops.desk.execute("UPDATE hub.session SET state = %s WHERE id = %s", state, session)
 
 
-def _tied(ops: Ops, task: str, at: datetime | None = None) -> str:
+def _tied(ops: Ops, task: str, at: datetime | None = None, *, listed: datetime | None = None) -> str:
     """A listed repository of the hub's state and the task's link by the title to its pull request `NUMBER`, which the
-    reader has not read yet (ADR-1137); the link is of `at`, by default of the database's time. No test can move it
-    later: `hub.core_pull_task` is append-only."""
+    reader has not read yet (ADR-1137); the link is of `at` and the repository `listed` then, by default both of the
+    database's time. No test can move the link later: `hub.core_pull_task` is append-only."""
     repo = str(uuid7())
     ops.desk.execute(
         "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
-        " VALUES (%s, %s, %s, now(), 'ok', 60, false)",
+        " VALUES (%s, %s, %s, coalesce(%s::timestamptz, now()), 'ok', 60, false)",
         repo,
         ops.desk.org,
         REPO,
+        listed,
     )
     ops.desk.execute(
         "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at) VALUES (%s, %s, %s, %s, %s,"
@@ -1857,6 +1858,157 @@ def test_a_job_for_the_rows_is_listed_only_while_its_head_waits_for_them(ops: Op
     assert again is not None
     assert (again.id != order.id, again.reason, _state(ops, task).rounds) == (True, machine.ROWS_OPEN, 1)
     assert [item["id"] for item in _jobs(ops)] == [str(again.id)]
+
+
+@pytest.mark.parametrize("unknown", ["unread", "pending"])
+def test_a_rerun_is_listed_only_while_a_run_of_it_is_proven_red(ops: Ops, unknown: str) -> None:
+    """Red before: the device got the job with all its runs whatever the facts said, so a session that took it over
+    could start a third attempt. A hidden job is listed again only from the pass on that tells the device."""
+    task, session = _on(ops)
+    repo, now = _pull(ops, task), _now(ops)
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+    _session(ops, session, "idle")
+    red: dict[str, Any] = {"stale": 0, "red": True, "checks": "failure", "rerun": [[77, 1]]}
+    nobody_knows: dict[str, dict[str, Any]] = {
+        "unread": {**red, "rerun": [], "unread": True},
+        "pending": {"stale": 0, "red": False, "checks": "pending", "rerun": []},
+    }
+
+    def built(triage: dict[str, Any]) -> None:
+        _checks(ops, repo, "failure", built=_now(ops), red=True, triage=triage)
+
+    built(red)
+    _sweep(ops, _now(ops))
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, order.runs) == ("rerun", ((77, 1),))
+    assert [item["id"] for item in _jobs(ops)] == [str(order.id)]
+    built(nobody_knows[unknown])
+    assert _jobs(ops) == []  # no pass ran yet
+    assert _sweep(ops, _now(ops)) == 0
+    hidden = _state(ops, task)
+    assert hidden.order is not None
+    assert (hidden.order.id, hidden.hidden_since is not None, _jobs(ops)) == (order.id, True, [])
+    built(red)
+    assert _jobs(ops) == []  # the pass that shows it is still to come
+    assert _sweep(ops, _now(ops)) == 1
+    assert [item["id"] for item in _jobs(ops)] == [str(order.id)]  # the same job
+    # once its wait for that proof is over it is listed without it (`machine._rerun_hidden`), until a pass has it
+    offered = "UPDATE hub.task_mode SET driver_state = jsonb_set(driver_state, '{order,unproven}', 'true')"
+    ops.desk.execute(f"{offered} WHERE task_id = %s", task)
+    built(nobody_knows[unknown])
+    assert [item["id"] for item in _jobs(ops)] == [str(order.id)]
+    _sweep(ops, _now(ops))
+    assert (_state(ops, task).hidden_since, [item["id"] for item in _jobs(ops)]) == (None, [str(order.id)])
+    built(red)
+    _sweep(ops, _now(ops))
+    assert "unproven" not in _driver(ops, task)["order"]
+    built({**red, "rerun": [[77, 2]]})
+    assert _jobs(ops) == []
+    _sweep(ops, _now(ops))
+    after = _state(ops, task).order
+    assert after is not None
+    assert (after.kind, [item["id"] for item in _jobs(ops)]) == ("fix_checks", [str(after.id)])
+
+
+@pytest.mark.parametrize("unproven", [False, True], ids=["proven", "after its wait"])
+def test_a_rerun_of_which_a_part_is_red_waits_for_the_pass_that_takes_the_others_out(
+    ops: Ops, *, unproven: bool
+) -> None:
+    """Red before: the red run alone let the device have the job with both, so the one that had passed was retried."""
+    task, session = _on(ops)
+    repo, now = _pull(ops, task), _now(ops)
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+    _session(ops, session, "idle")
+
+    def built(*runs: int) -> None:
+        triage = {"stale": 0, "red": True, "checks": "failure", "rerun": [[run, 1] for run in runs]}
+        _checks(ops, repo, "failure", built=_now(ops), red=True, triage=triage)
+
+    built(77, 78)
+    _sweep(ops, _now(ops))
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, order.runs) == ("rerun", ((77, 1), (78, 1)))
+    if unproven:
+        offered = "UPDATE hub.task_mode SET driver_state = jsonb_set(driver_state, '{order,unproven}', 'true')"
+        ops.desk.execute(f"{offered} WHERE task_id = %s", task)
+    assert [item["id"] for item in _jobs(ops)] == [str(order.id)]
+    built(77)
+    assert _jobs(ops) == []  # no pass ran yet
+    assert _sweep(ops, _now(ops)) == 1  # the device found nothing since, so it is told of the job again
+    after = _state(ops, task).order
+    assert after is not None
+    assert (after.id, after.runs) == (order.id, ((77, 1),))
+    assert [item["id"] for item in _jobs(ops)] == [str(order.id)]
+    assert _sweep(ops, _now(ops)) == 0
+
+
+def test_a_rerun_that_waits_for_no_proof_any_more_is_not_listed_for_an_older_head(ops: Ops) -> None:
+    """Red before: a push between the pass and the device's fetch left no facts for the job's head, which counted as
+    unknown checks, so the device got the retry of the old head."""
+    task, session = _on(ops)
+    repo, now = _pull(ops, task), _now(ops)
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+    _session(ops, session, "idle")
+    red: dict[str, Any] = {"stale": 0, "red": True, "checks": "failure", "rerun": [[77, 1]]}
+    _checks(ops, repo, "failure", built=now, red=True, triage=red)
+    _sweep(ops, now)
+    offered = "UPDATE hub.task_mode SET driver_state = jsonb_set(driver_state, '{order,unproven}', 'true')"
+    ops.desk.execute(f"{offered} WHERE task_id = %s", task)
+    _checks(ops, repo, "failure", built=_now(ops), red=True, triage={**red, "rerun": [], "unread": True})
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, [item["id"] for item in _jobs(ops)]) == ("rerun", [str(order.id)])  # nobody knows the attempts
+    _set(ops, repo, head_sha="d" * 40)
+    assert _jobs(ops) == []
+    assert _state(ops, task).order == order  # no pass ran yet
+
+
+def _hidden_rerun(number: int, at: datetime) -> dict[str, Any]:
+    """The kept state of a pull request whose job `rerun` was lost, offered again at `at` and hidden since."""
+    order = machine.Order(id=UUID(uuid7()), kind=machine.RERUN, head=HEAD, at=at, runs=((77, 1),), reoffered=1)
+    state = machine.State(step=machine.RERUN, repo=REPO, number=number, head=HEAD, since=at, order=order)
+    return dataclasses.replace(state, reran=order.runs, hidden_since=at).json(at)
+
+
+def test_hidden_jobs_take_no_place_in_the_list(ops: Ops) -> None:
+    """Red before: the limit cut the list before the hidden jobs were left out, so the oldest of them, which may wait
+    for hours, kept every other task's job from the device."""
+    now = _now(ops)
+    task, session = _on(ops)
+    _pull(ops, task)
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    job = _state(ops, task).order
+    assert job is not None
+    for index in range(3):  # each with an older job than that one, the last under `others` alone
+        other, resting = _on(ops)
+        _session(ops, resting, "idle")
+        hidden = _hidden_rerun(100 + index, store.in_ms(now - timedelta(hours=1)))
+        beside = {**machine.State().json(now), store.OTHERS: {store.key_of(REPO, 100 + index): hidden}}
+        kept = hidden if index < 2 else beside
+        ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(kept), other)
+    with transaction(ops.hub.pool) as connection:
+        found = coordinator_notices.listed(connection, UUID(str(ops.device.id)), 1, now)
+    assert [item["id"] for item in found] == [str(job.id)]
+
+
+def test_a_hidden_job_is_not_listed_beside_another_one_of_its_task(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The facts may prove the hidden job before a pass shows it: the device gets it with that pass, which tells it."""
+    now = _now(ops)
+    task, session = _on(ops)
+    _pull(ops, task)
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    own = _driver(ops, task)
+    hidden = _hidden_rerun(NUMBER + 1, store.in_ms(now))
+    value = {**own, store.OTHERS: {store.key_of(REPO, NUMBER + 1): hidden}}
+    ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(value), task)
+    monkeypatch.setattr(store, "rows_waited", lambda *_args, **_options: {UUID(hidden["order"]["id"])})
+    with transaction(ops.hub.pool) as connection:
+        [found] = coordinator_notices.listed(connection, UUID(str(ops.device.id)), 10, now)
+    assert found["covers"] == [own["order"]["id"]]
 
 
 @pytest.mark.parametrize("cause", ["push", "age", "failure"])

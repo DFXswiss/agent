@@ -42,13 +42,18 @@ final class WindowController: NSObject, NSWindowDelegate {
             state = model
             let host = NSHostingView(rootView: WindowView(state: model))
             host.sizingOptions = []
-            window.contentView = host
+            // As the content view itself, the host would replace the smallest size of the window at its layout.
+            let content = NSView(frame: host.frame)
+            host.autoresizingMask = [.width, .height]
+            content.addSubview(host)
+            window.contentView = content
+            host.frame = content.bounds
             model.load()
         }
         if window.isMiniaturized { window.deminiaturize(nil) }
         NSApplication.shared.activate()
         window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(window.contentView)
+        window.makeFirstResponder(window.contentView?.subviews.first)
     }
 
     private func createWindow() -> NSWindow {
