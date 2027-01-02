@@ -264,6 +264,7 @@ Decision:
 2. No state a transition brought is skipped.
    Before a transition that takes a session of such a task to another state than the ones before it, the tasks left so far are derived.
    So a turn that begins and ends in one part still ends for the people who wait for it, and a task its agent reported done is booked before its next turn.
+   The same holds before a step of an operation of such a task, unless the transitions left its session at work (PR #5604): an accepted operation that begins to execute puts a task at rest to work again.
 3. They are also derived before an item whose handler may read the derived task (`agent_hub.outbox.process.READS_NO_TASK` names those that do not).
 4. A transition that ends its session, and an `idle` after which the task may move, derive their task at once, because what follows them reads it.
    A start sent ahead does so as well.

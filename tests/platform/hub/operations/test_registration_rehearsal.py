@@ -26,7 +26,7 @@ READS = 25
 
 def planned(connection: psycopg.Connection[Any]) -> dict[str, tuple[int, int]]:
     """The prepared statements of the connection with their uses of the one plan for all values and of plans of their
-    own; committed, because a rollback drops them."""
+    own; committed, so the connection is idle."""
     found = {str(text): (int(one), int(own)) for text, one, own in connection.execute(PREPARED, prepare=False)}
     connection.commit()
     return found
@@ -74,7 +74,8 @@ def test_a_request_takes_the_prepared_plans(ops: Ops) -> None:
     with pool_module.prepared_at_first_use(warmed[0]), every_list():
         access.rehearse(warmed[0], uuid4(), datetime.now(UTC))
     decision = {str(text) for text, _one, _own in warmed[0].execute(PREPARED, prepare=False)}
-    warmed[0].rollback()  # drops them again
+    warmed[0].execute("DEALLOCATE ALL", prepare=False)
+    warmed[0].rollback()
     for connection in warmed:
         pool_module.configure_warm(connection)
     prepared = {text for text, _uses in planned(warmed[0]).items()}
@@ -86,7 +87,6 @@ def test_a_request_takes_the_prepared_plans(ops: Ops) -> None:
     for connection in [pool.getconn() for _ in lent]:
         others = {query.decode() for query, _types in connection._prepared._counts}
         assert sorted(prepared & others) == []
-        # a transaction that rolled back, for example one of the hub's own jobs, has dropped them for its connection
         uses = {text: found for text, found in planned(connection).items() if text in prepared}
         assert {own for _one, own in uses.values()} <= {0}
         used |= {text for text, (one, _own) in uses.items() if one > 1}
@@ -120,7 +120,7 @@ def test_a_failure_leaves_the_connection_usable(
     with caplog.at_level(logging.WARNING, logger="agent_hub.db"), psycopg.connect(migrated_db.writer_url) as connection:
         pool_module.configure_warm(connection)
         assert connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
-        assert planned(connection) == {}
+        assert len(planned(connection)) < READS  # those before the failure stay
     assert [item.getMessage() for item in caplog.records] == [f"rehearsal of a registration's reads failed: {named}"]
 
 
