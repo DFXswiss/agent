@@ -6,14 +6,15 @@ ended main sessions and 2,000 hosted orchestrators of other users) and `ENDED_OR
 that ended (they stay stored, E-66, and the listing must not read them), measured by the same timer around the hub
 app's whole ASGI stack. `delivered` is measured from an undelivered order each time: the reset sets it undelivered
 again outside the timer. The notice record the guard's sweep writes with an order or a count is measured per call
-(its own test), and so are the two statements that find and take back the orders of formerly responsible tasks."""
+(its own test), and so are the two statements that find and take back the orders of formerly responsible tasks, and
+every statement that asks for the word that the hub stopped leading."""
 
 from __future__ import annotations
 
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import replace
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
@@ -22,11 +23,13 @@ import pytest
 from agent_hub.attention import jobs as attention_jobs
 from agent_hub.attention import store as attention_store
 from agent_hub.attention.derive import BEFORE_4759
+from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.http import maximum
 from agent_hub.openpulls import jobs, store, wakes
 from agent_hub.records import kinds
+from agent_hub.sessions.taskstate import read_task
 from tests.platform.hub.autofix.test_autofix_timing import ok
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitorops.test_notices_timing import SEEDED, _measure, _seed
@@ -561,9 +564,10 @@ Read = tuple[str, Callable[[Any], object], object]
 """A read of the guard: its name, what it asks a connection, and what it must answer."""
 
 
-def _within_the_maximum(pool: Any, reads: Sequence[Read]) -> None:
+def _within_the_maximum(pool: Any, reads: Sequence[Read], reset: Callable[[], None] = lambda: None) -> None:
     """Every one of `CALLS` calls of each read below the maximum, each in a transaction of its own with the wait for the
-    pool's connection (ADR-1191 section 6), and with the answer the scene gives."""
+    pool's connection (ADR-1191 section 6), and with the answer the scene gives. `reset` follows each call, outside the
+    timer."""
     for name, read, expected in reads:
         spent: list[float] = []
         for _ in range(CALLS):
@@ -572,6 +576,7 @@ def _within_the_maximum(pool: Any, reads: Sequence[Read]) -> None:
                 found = read(connection)
             spent.append(time.perf_counter() - started)
             assert found == expected, name
+            reset()
         spent.sort()
         print(f"\n{name}: median {spent[CALLS // 2] * 1000:.1f} ms, max {spent[-1] * 1000:.1f} ms over {CALLS} calls")
         assert spent[-1] < BOUND_S, f"{name} took {spent[-1] * 1000:.1f} ms"
@@ -764,4 +769,115 @@ def test_the_lookups_at_a_head_of_other_tasks_stay_below_the_maximum(
             ("_OFFERED (none)", offered(task), 0),
             ("_OFFERED", offered(other), EACH // 2),
         ),
+    )
+
+
+STALE = "invented-model"
+"""The model for Review 2 the word of pull request 1 names (`_words`); none is due there."""
+
+
+def _words(owner: psycopg.Connection[Any], repo: str, device: object) -> None:
+    """The hub stopped leading every pull request of `_orders` a minute before its notice was ordered (ADR-1517 section
+    13), so that notice is the word of it; the one of pull request 1 names `STALE`. At the head of each `EARLIER` orders
+    from before (`_history`), and after the word `EARLIER_HEADS` notices of other heads no device took: each of them has
+    to be told from the word."""
+    _history(owner, repo, device)
+    name = "'invented-org/invented-volume'"
+    owner.execute(
+        "UPDATE hub.task_mode m SET state = 'off', reason = 'person', changed_at = w.ordered_at - interval '1 minute',"
+        f" driver_state = jsonb_build_object('others', jsonb_build_object({name} || '#' || w.number,"
+        f" jsonb_build_object('repo', {name}, 'number', w.number)))"
+        f" FROM (SELECT o.task_id, o.number, o.ordered_at{_OWN}) w WHERE m.task_id = w.task_id",
+        (repo,),
+    )
+    owner.execute(
+        f"UPDATE hub.core_pull_order SET review2_model = %s WHERE id = (SELECT o.id{_OWN} AND o.number = 1)",
+        (STALE, repo),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, session_id, ordered_at,"
+        " next_step) SELECT gen_random_uuid(), e.org_id, e.repo_id, e.number,"
+        " lpad(to_hex(e.number * 1000000 + k), 40, '0'), e.task_id, 'notice', e.session_id,"
+        " e.ordered_at + make_interval(secs => k), e.next_step FROM generate_series(1, %s) k,"
+        f" LATERAL (SELECT *{_OWN}) e",
+        (EARLIER_HEADS, repo),
+    )
+
+
+@pytest.mark.timing
+def test_the_lookups_of_the_word_stay_below_the_maximum(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """Every statement that asks which order is the word that the hub stopped leading (`store._word`, `store._left`), on
+    the scene of `_words`: whether it is still owed (`_LEFT_BY_HUB`), whether it waits for the session (`_WORD_WAITS`),
+    which of the orders of a listing carry it (`_WORDS`, also within `on_offer`), and the two that find one to take back
+    - it names another model than is due (`_OFFERED_WORDS`), or the head moved (`_LOST_WORDS`, for none and for one).
+    Then the whole of `_retire_words` for both, with the wait for the global audit lock and the commit, as a pass asks
+    it; the word is put on offer again outside the timer."""
+    repo = _orders(ops, owner)
+    found = ops.desk.rows(
+        f"SELECT o.id, o.session_id, o.number, o.next_step, o.ordered_at{_OWN} ORDER BY o.number", repo
+    )
+    assert len(found) == ORDERS
+    _words(owner, repo, ops.device.id)
+    quiet(migrated_db, *(f"hub.{name}" for name in (*ORDERS_SEEDED, "task", "session")))
+    pool, now = ops.hub.pool, _now(ops) + LATER
+    offered = []
+    for order, session, number, word, ordered_at in found:
+        with pool.connection() as connection:
+            pull = store.read_pull(connection, UUID(repo), number)
+        assert pull is not None
+        offered.append(store.Offered(order, session, pull, word, None, ordered_at))
+    first, plain = offered[0], offered[1:]  # the first one's word names a model
+    own, orders = first.pull, [one.order for one in offered]
+    moved = replace(own, head_sha=CROWD)
+    place = (list(store.TURN_ENDED), own.repo_id, own.number, own.head_sha, own.task_id)
+
+    def lost(of: store.Pull) -> Callable[[Any], object]:
+        asked = (of.repo_id, of.number, of.task_id, of.head_sha, list(store.ENDED))
+        return lambda connection: [row[0] for row in connection.execute(store._LOST_WORDS, asked).fetchall()]
+
+    def stale(connection: Any) -> object:
+        return [row[0] for row in connection.execute(store._OFFERED_WORDS, place).fetchall()]
+
+    def carried(connection: Any) -> object:
+        return len(connection.execute(store._WORDS, (orders,)).fetchall())
+
+    def taken_back(of: store.Pull) -> Callable[[Any], object]:
+        def read(connection: Any) -> object:
+            wait_audit_lock(connection)
+            task = cast(Any, read_task(connection, cast(UUID, of.task_id)))
+            return store._retire_words(connection, of, task, now)
+
+        return read
+
+    def on_offer_again() -> None:
+        retired = "SELECT id FROM hub.core_pull_order WHERE repo_id = %s AND number = 1 AND retired_at = %s"
+        assert ops.desk.rows(retired, repo, now) == [(first.order,)]
+        ops.desk.execute(
+            "UPDATE hub.core_pull_order SET retired_at = NULL, session_id = retired_session, retired_session = NULL"
+            " WHERE id = %s",
+            first.order,
+        )
+
+    _within_the_maximum(
+        pool,
+        (
+            ("_LEFT_BY_HUB", lambda connection: store._left_by_hub(connection, own), False),
+            ("_WORD_WAITS", lambda connection: store._word_waits(connection, own, first.session), True),
+            (f"_WORDS ({ORDERS})", carried, ORDERS),
+            (
+                f"on_offer ({len(plain)} words)",
+                lambda connection: store.on_offer(connection, plain, now),
+                {one.order for one in plain},
+            ),
+            ("_OFFERED_WORDS", stale, [first.order]),
+            ("_LOST_WORDS (none)", lost(own), []),
+            ("_LOST_WORDS", lost(moved), [first.order]),
+        ),
+    )
+    _within_the_maximum(
+        pool,
+        (("_retire_words (model)", taken_back(own), own), ("_retire_words (head)", taken_back(moved), moved)),
+        on_offer_again,
     )

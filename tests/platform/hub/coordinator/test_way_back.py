@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import math
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from threading import Event
@@ -1714,6 +1715,34 @@ def test_a_value_python_cannot_read_or_keep_undoes_no_switch(ops: Ops, value: st
         task,
     )
     _off_and_on(ops, task, own=own, ended=False, waits=False)
+
+
+@pytest.mark.parametrize("own", [True, False], ids=["the newest", "beside"])
+def test_a_count_that_grows_past_the_digits_python_writes_undoes_no_switch(ops: Ops, *, own: bool) -> None:
+    """Red before: the kept rounds are the lowest number Python reads, the one of the withdrawn job is taken back from
+    it, and the JSON of the result failed, so the switch-on was undone."""
+    unused = _held(machine.FIX_REVIEW, delivered=False).json(SWITCHED)["order"]
+    task = _keep(ops, {"order": unused}, own=own)
+    place = [] if own else [store.OTHERS, store.key_of(REPO, BROKEN)]
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = jsonb_set(driver_state, %s::text[], %s::jsonb) WHERE task_id = %s",
+        [*place, "rounds"],
+        "-" + "9" * sys.get_int_max_str_digits(),
+        task,
+    )
+    _off_and_on(ops, task, own=own, ended=True, waits=False)
+    kept = "SELECT driver_state #> %s::text[] FROM hub.task_mode WHERE task_id = %s"
+    assert [ops.desk.rows(kept, [*place, name], task) for name in ("rounds", "order")] == [[(None,)], [(None,)]]
+
+
+def test_the_cut_lies_right_below_the_deepest_level() -> None:
+    """`store.stored_of`: the object is level 1, so a value in `_DEEPEST` - 1 arrays stands at the deepest level and is
+    kept, and the array one level deeper is null. Red without the cut, and with another depth of it."""
+    for arrays, innermost in ((store._DEEPEST - 1, [1]), (store._DEEPEST, [None])):
+        found = store.stored_of(f'{{"deep": {"[" * arrays}1{"]" * arrays}}}')["deep"]
+        for _level in range(store._DEEPEST - 2):
+            [found] = found
+        assert found == innermost
 
 
 def test_only_what_lies_too_deep_is_left_out() -> None:

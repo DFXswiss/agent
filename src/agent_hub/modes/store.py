@@ -130,8 +130,8 @@ def _current(connection: Connection, task_id: UUID, name: str) -> dict[str, Any]
 
 def _resumed(connection: Connection, task_id: UUID, name: str, now: datetime) -> dict[str, Any] | None:
     """The driver state a mode that goes on starts from: none, but for the mode `coordinator` whose end was the hub's
-    own (`ENDED_BY_HUB`) the kept one, without the jobs no session got (`agent_hub.coordinator.store.resumed`). The
-    caller holds the mode's row (`_current`)."""
+    own (`ENDED_BY_HUB`) the kept one, without the jobs no session got (`agent_hub.coordinator.store.resumed`) and
+    without a number that cannot be written (`_writable`). The caller holds the mode's row (`_current`)."""
     if name != COORDINATOR:
         return None
     row = connection.execute(
@@ -143,7 +143,24 @@ def _resumed(connection: Connection, task_id: UUID, name: str, now: datetime) ->
         return None
     from agent_hub.coordinator import store as coordinator  # noqa: PLC0415 - the coordinator reads this module
 
-    return coordinator.resumed(coordinator.stored_of(row[0]), now)
+    return cast(dict[str, Any], _writable(coordinator.resumed(coordinator.stored_of(row[0]), now)))
+
+
+def _writable(value: Any) -> Any:
+    """The driver state `value` with None for each integer of more digits than Python writes
+    (`sys.get_int_max_str_digits`), as `agent_hub.coordinator.store.stored_of` reads one of too many: a count at that
+    limit gets a digit more when the round of a withdrawn job is taken back, and its JSON would undo the whole switch.
+    `stored_of` bounds how deep the value is."""
+    if isinstance(value, dict):
+        return {key: _writable(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_writable(item) for item in value]
+    if isinstance(value, int):
+        try:
+            str(value)
+        except ValueError:
+            return None
+    return value
 
 
 def _tell_went_on(connection: Connection, task: TaskRow, state: dict[str, Any], now: datetime) -> None:

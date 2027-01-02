@@ -366,17 +366,68 @@ def test_two_passes_at_once_replace_the_stale_word_once(ops: Ops) -> None:
     assert _steps(ops, scene.task) == ["notice", "retired", "notice"]
 
 
-def test_the_stale_word_of_a_session_the_hub_started_is_replaced(ops: Ops) -> None:
-    """The word came with the start of a new session, whose notice no device took yet: that session gets the new one."""
+@pytest.mark.parametrize("lost", ["moved", "failed"])
+def test_a_word_with_a_model_that_can_no_longer_be_handed_is_still_owed(ops: Ops, lost: str) -> None:
+    """A person has the next step meanwhile. Red before: the word was never taken back, so it counted as told."""
+    scene, at = _told_of_the_model(ops)
+    if lost == "moved":  # the new head has no Review 2, so the word comes without a model
+        ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", NEXT_HEAD, scene.repo)
+    else:
+        _session(ops, scene.session, "failed", at)
+        at += LATER
+    _shown(ops, scene, "release", actor="person", kind="owner")
+    assert _sweep_with(ops, at) == ({"notice": 1} if lost == "moved" else {"left": 1})
+    assert _steps(ops, scene.task)[:2] == ["notice", "retired"]
+    if lost == "failed":  # no start while a person has the step; the session itself is told once it is back
+        _session(ops, scene.session, "idle", at)
+        assert _sweep_with(ops, at) == {"notice": 1}
+    [notice] = _notices(ops)
+    assert notice["session_id"] == scene.session
+    assert pull.LEFT_BY_HUB in notice["text"]
+    assert _steps(ops, scene.task) == ["notice", "retired", "notice"]
+
+
+def _started_with_the_model(ops: Ops) -> tuple[Scene, str, datetime]:
+    """The hub stopped leading the pull request of a task without a session, and the start of its new session names the
+    preferred model; that session rests, and no device took its notice yet."""
     scene = _own_with_another_model(ops)
     _shown(ops, scene, "draft")
     _session(ops, scene.session, "stopped", scene.ended)
     at = scene.ended + LATER
     _left_by_the_hub(ops, scene, at, SERVED)
     assert _sweep_with(ops, at) == {"start": 1}
-    started = _main_sessions(ops, scene.task)[1][0]
+    started = str(_main_sessions(ops, scene.task)[1][0])
     ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", ops.device.id, started)
     _session(ops, started, "idle", at)
+    return scene, started, at
+
+
+def test_a_start_with_the_right_model_taken_back_for_its_step_is_no_debt(ops: Ops) -> None:
+    """Also once that Review 2 is there. Red before: the session got the word while the checks ran."""
+    scene, _started, at = _started_with_the_model(ops)
+    _shown(ops, scene, "draft", "checks_running", actor="ci", kind="running")
+    at += LATER
+    assert _sweep_with(ops, at) == {"left": 1}
+    assert _steps(ops, scene.task) == ["start", "retired"]
+    _reviewed_with(ops, scene, PREFERRED)
+    _shown(ops, scene, "release", actor="person", kind="owner")
+    assert _sweep_with(ops, at + timedelta(minutes=1)) == {"left": 1}
+    assert _notices(ops) == []
+
+
+def test_a_start_with_another_model_is_not_replaced_beyond_the_next_step(ops: Ops) -> None:
+    """Red before: the new session got a notice although only a person had the next step."""
+    scene, _started, at = _started_with_the_model(ops)
+    _reviewed_with(ops, scene, PREFERRED)
+    _shown(ops, scene, "release", actor="person", kind="owner")
+    assert _sweep_with(ops, at + timedelta(minutes=1)) == {"left": 1}
+    assert _steps(ops, scene.task) == ["start", "retired"]
+    assert _notices(ops) == []
+
+
+def test_the_stale_word_of_a_session_the_hub_started_is_replaced(ops: Ops) -> None:
+    """The word came with the start of a new session, whose notice no device took yet: that session gets the new one."""
+    scene, started, at = _started_with_the_model(ops)
     [word] = _notices(ops)
     assert pull.LEFT_BY_HUB in word["text"]
     assert PREFERRED in word["text"]

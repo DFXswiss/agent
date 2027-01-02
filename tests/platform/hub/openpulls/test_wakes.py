@@ -1447,6 +1447,128 @@ def test_a_word_taken_back_with_its_former_task_is_still_owed(ops: Ops) -> None:
     assert "notice" not in _sweep(ops, at + timedelta(minutes=1))
 
 
+def test_a_word_whose_head_moved_before_it_was_handed_is_still_owed(ops: Ops) -> None:
+    """Red before: the word of the earlier head counted as told, so while a person had the next step the session never
+    learnt that the hub no longer leads."""
+    scene = _idle(ops)
+    _shown(ops, scene, "release", actor="person", kind="owner")
+    at = scene.ended + LATER
+    _left_by_the_hub(ops, scene, at)
+    assert _sweep(ops, at) == {"notice": 1}
+    _moved(ops, scene)
+    _shown(ops, scene, "release", actor="person", kind="owner")
+    at += timedelta(minutes=1)
+    assert _sweep(ops, at) == {"notice": 1}
+    assert _steps(ops, scene.task) == ["notice", "retired", "notice"]
+    notice = _delivered(ops, scene.session, at)
+    assert pull.LEFT_BY_HUB in notice["text"]
+    assert NEXT_HEAD[:12] in notice["text"]
+    assert "notice" not in _sweep(ops, at + timedelta(minutes=1))
+
+
+def _started(ops: Ops, scene: Scene, at: datetime) -> str:
+    """The newest session of the task, which the hub started, rests on the measured device since `at`."""
+    session = str(_main_sessions(ops, scene.task)[-1][0])
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", ops.device.id, session)
+    _session(ops, session, "idle", at)
+    return session
+
+
+def test_a_word_whose_session_failed_before_it_was_handed_is_still_owed(ops: Ops) -> None:
+    """The new session does not wait for the hour of the start before. Red before: the word of the failed session
+    counted as told."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    _session(ops, scene.session, "stopped", scene.ended)
+    at = scene.ended + LATER
+    assert _sweep(ops, at) == {"start": 1}
+    session = _started(ops, scene, at)
+    _delivered(ops, session, at)
+    at += timedelta(minutes=1)
+    _left_by_the_hub(ops, scene, at)
+    assert _sweep(ops, at) == {"notice": 1}
+    _session(ops, session, "failed", at)
+    at += LATER
+    assert _sweep(ops, at) == {"gave_up": 1}
+    assert _sweep(ops, at) == {"start": 1}
+    assert _steps(ops, scene.task) == ["start", "delivered", "notice", "retired", "gave_up", "start"]
+    assert _sweep(ops, at + timedelta(minutes=1)) != {"start": 1}
+
+
+@pytest.mark.parametrize("over", ["done", "runs"])
+def test_a_start_taken_back_for_its_step_gives_its_session_no_word(ops: Ops, over: str) -> None:
+    """A new session never believed that the hub leads (ADR-1517 section 13). Red before: once its start was taken back
+    it got the word, although a person had the next step or something ran."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    _session(ops, scene.session, "stopped", scene.ended)
+    at = scene.ended + LATER
+    _left_by_the_hub(ops, scene, at)
+    assert _sweep(ops, at) == {"start": 1}
+    _started(ops, scene, at)
+    if over == "done":
+        _shown(ops, scene, "release", actor="person", kind="owner")
+    else:
+        _shown(ops, scene, "draft", "checks_running", actor="ci", kind="running")
+    assert _sweep(ops, at + LATER) == {"left": 1}
+    assert _steps(ops, scene.task) == ["start", "retired"]
+    assert _notices(ops) == []
+
+
+def _start_taken_back(ops: Ops, scene: Scene, at: datetime) -> datetime:
+    """The guard starts a session for the task at `at`, and takes its start back before a device took it, since checks
+    run by then: the time of that."""
+    assert _sweep(ops, at) == {"start": 1}
+    _started(ops, scene, at)
+    _shown(ops, scene, "draft", "checks_running", actor="ci", kind="running")
+    at += LATER
+    assert _sweep(ops, at) == {"left": 1}
+    assert _steps(ops, scene.task) == ["start", "retired"]
+    return at
+
+
+def test_a_start_of_another_task_taken_back_leaves_the_word_owed(ops: Ops) -> None:
+    """The hub stopped leading the pull request for a task while another one was responsible, whose start was taken
+    back. Once the first task is responsible again it gets the word, although a person has the step, and the next pass
+    leaves it on offer. Red before: the start of the other task counted as told."""
+    scene = _titled(ops)
+    other, session = _adopted(ops, scene)
+    _session(ops, session, "stopped", scene.ended)
+    _shown(ops, scene, "draft")
+    at = scene.ended + LATER
+    _left_by_the_hub(ops, scene, at)
+    at = _start_taken_back(ops, Scene(other, session, scene.repo, scene.ended), at)
+    _closed(ops, other)
+    _shown(ops, scene, "release", actor="person", kind="owner")
+    at += timedelta(minutes=1)
+    assert _sweep(ops, at) == {"notice": 1}
+    at += timedelta(minutes=1)
+    assert _sweep(ops, at) == {"told": 1}
+    assert _steps(ops, scene.task) == ["notice"]
+    notice = _delivered(ops, scene.session, at)
+    assert notice["session_id"] == scene.session
+    assert pull.LEFT_BY_HUB in notice["text"]
+    assert "notice" not in _sweep(ops, at + timedelta(minutes=1))
+
+
+def test_a_start_of_the_task_itself_taken_back_ends_its_debt(ops: Ops) -> None:
+    """Also after another task was responsible in between: the new session never believed that the hub leads, so it gets
+    no word while a person has the step."""
+    scene = _titled(ops)
+    _session(ops, scene.session, "stopped", scene.ended)
+    _shown(ops, scene, "draft")
+    at = scene.ended + LATER
+    _left_by_the_hub(ops, scene, at)
+    at = _start_taken_back(ops, scene, at)
+    other, session = _adopted(ops, scene)
+    _session(ops, session, "idle", at)
+    _closed(ops, other)
+    _shown(ops, scene, "release", actor="person", kind="owner")
+    assert _sweep(ops, at + timedelta(minutes=1)) == {"left": 1}
+    assert _steps(ops, scene.task) == ["start", "retired"]
+    assert _notices(ops) == []
+
+
 def test_the_device_is_told_again_of_the_word_also_while_something_runs(ops: Ops, published: MemoryPublisher) -> None:
     """The word that the hub stopped leading stays on offer whoever has the step, so a pass that finds it not taken
     names its device again, where every other notice would be kept back."""
