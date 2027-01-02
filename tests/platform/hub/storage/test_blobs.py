@@ -7,6 +7,7 @@ import hashlib
 import os
 import stat
 from pathlib import Path
+from typing import IO
 from uuid import UUID
 
 import pytest
@@ -61,11 +62,68 @@ def test_a_write_is_synced_before_it_is_renamed_and_its_directories_after(
     monkeypatch.setattr(os, "replace", renamed)
     store = blobs.DirectoryStore(tmp_path)
     store.put(KIND, NAME, 0, b"first")
-    assert calls[:3] == ["file", "rename", "dir"]
-    assert calls[3:] == ["dir"] * 4  # the new directories up to the root, once
+    # the new directories up to the root, once and before the value
+    assert calls == ["dir"] * 4 + ["file", "rename", "dir"]
     calls.clear()
     store.put(KIND, NAME, 1, b"second")
     assert calls == ["file", "rename", "dir"]
+    # another process may have made the directory and ended before it synced the parents: a process that has not
+    # synced them itself does, although the directory is there
+    blobs._ENTERED.clear()
+    calls.clear()
+    store.put(KIND, NAME, 2, b"third")
+    assert calls == ["dir"] * 4 + ["file", "rename", "dir"]
+    # one the sweep removed meanwhile is made and synced again
+    calls.clear()
+    for index in range(3):
+        store.path(KIND, NAME, index).unlink()
+    assert store.remove_empty(KIND, NAME) is True
+    store.put(KIND, NAME, 0, b"fourth")
+    assert calls == ["dir"] * 4 + ["file", "rename", "dir"]
+
+
+def test_the_memory_of_synced_directories_is_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(blobs, "ENTERED_MAX", 1)
+    store = blobs.DirectoryStore(tmp_path)
+    store.put(KIND, NAME, 0, b"one")
+    store.put(KIND, OTHER, 0, b"other")
+    assert blobs._ENTERED == {store.directory(KIND, OTHER)}
+
+
+def test_files_and_directories_belong_to_the_hub_alone(tmp_path: Path) -> None:
+    store = blobs.DirectoryStore(tmp_path)
+    store.put(KIND, NAME, 0, b"sealed")
+    path = store.path(KIND, NAME, 0)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    for directory in path.parents:
+        if directory == tmp_path:
+            break
+        assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+
+
+def test_a_root_that_is_gone_is_never_made(tmp_path: Path) -> None:
+    """A volume that is not mounted fails the write instead of filling another file system."""
+    with pytest.raises(FileNotFoundError):
+        blobs.DirectoryStore(tmp_path / "gone").put(KIND, NAME, 0, b"sealed")
+    assert files(tmp_path) == []
+    assert not (tmp_path / "gone").exists()
+
+
+def test_a_read_finds_a_value_taken_back_between_its_two_looks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = blobs.DirectoryStore(tmp_path)
+    store.put(KIND, NAME, 0, b"sealed")
+    store.forget(KIND, NAME, 0, 1.0)
+    path, opened = store.path(KIND, NAME, 0), open
+
+    def looked(name: Path, mode: str) -> IO[bytes]:
+        try:
+            return opened(name, mode)
+        finally:
+            if name == path:  # the sweep or the check takes the value back right after the first look
+                store.recall(KIND, NAME, 0)
+
+    monkeypatch.setattr(blobs, "open", looked, raising=False)
+    assert store.get(KIND, NAME, 0) == b"sealed"
 
 
 def test_a_failed_write_leaves_no_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

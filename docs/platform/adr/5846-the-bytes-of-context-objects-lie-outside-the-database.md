@@ -79,7 +79,17 @@ Folding the hashes of a committed object into its own row would save most of tha
 
 `put_chunk` takes the lock of the object's name (`blobs.hold`, an advisory lock until the end of its transaction), writes the bytes, and then inserts the row.
 The write is durable before it returns: a temporary name in the value's directory, `fsync`, a rename in one step, `fsync` of the directory.
-No distributed transaction is needed, because the order leaves only one kind of difference:
+The entry of that directory is durable before the first value lies in it: each process syncs the parents once for every name it writes, also when another process made the directory and may have ended before it synced them.
+Directories are made with mode 0700 and files with 0600; the root is never made, so a volume that is not mounted fails the write.
+
+The lock of the organization's quota is taken only after the bytes are on the disk, and the sum is judged under it.
+Before, each upload of an organization waited for the whole write of the one before it, and uploads stacked up behind a slow disk.
+The sum is also read once before the write, without the lock, so an organization at its quota writes no file.
+An upload that loses the quota to another during its write leaves a file without a row.
+
+An index whose file an archived row of the same object still names takes only the same bytes again; other bytes are a conflict (`409 id_conflict`), because they would replace the file of that row.
+
+ distributed transaction is needed, because the order leaves only one kind of difference:
 
 - the process or the host ends before the rename: a temporary file, which the sweep removes after an hour;
 - it ends, or the transaction fails, after the rename and before the commit: a file without a row, which the sweep sets aside and removes a day later; the retry of the device writes the file again and then the row;
@@ -103,7 +113,7 @@ Bytes are kept exactly as long as the rows were: those of a removed object stay 
 
 A read takes the row, then the bytes by their address, and returns them only when they have the size and the SHA-256 of the row.
 A piece stored before is read from `ct` and checked the same way.
-Bytes that are missing or differ fail the request as an error of the hub, logged and counted (`agent_hub_blob_store_read_failures_total`); they are never answered as a piece that does not exist, and the contracts get no new error code.
+Bytes that are missing or differ fail the request as an error of the hub (`503 unavailable`, which a device tries again), logged and counted (`agent_hub_blob_store_read_failures_total`); they are never answered as a piece that does not exist, and the contracts get no new error code.
 
 ### 6. Backup and restore
 
@@ -153,7 +163,7 @@ The column `ct` can be dropped when both gauges are zero on every environment, w
 
 The four routes keep their maximum of 500 ms, and no statement reads or writes piece bytes any more.
 
-- `PUT /v1/device/contexts/{object}/chunks/{index}`: one statement less that carries 2 MiB, one file write of at most 2 MiB and 28 bytes with two `fsync` instead.
+- `PUT /v1/device/contexts/{object}/chunks/{index}`: one statement less that carries 2 MiB, one file write of at most 2 MiB and 28 bytes with two `fsync` instead, and four more of directories for the first piece of an object in a process; no lock another object's upload waits for is held during them.
 - `GET /v1/device/contexts/{object}/chunks/{index}` and `GET /v1/tasks/{task}/logs/{object}/chunks/{index}`: one small row, one file read of at most that size, one SHA-256.
 - `POST /v1/device/contexts/{object}/commit` and the reads of a task's contexts: rows only, unchanged.
 

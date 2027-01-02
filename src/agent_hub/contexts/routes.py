@@ -36,7 +36,8 @@ A chunk upload carries up to 2 MiB of ciphertext as b64u, so it may use the batc
 read the device's view from the verified logs (`agent_hub.device.access`) in their transaction.
 The bytes of a chunk are written to and read from the hub's store outside the database (ADR-5846,
 `agent_hub.storage.blobs`) in the worker thread of the request, never on the event loop: one file of at most 2 MiB
-and 28 bytes per request, written with one `fsync` of the file and one of its directory.
+and 28 bytes per request, written with one `fsync` of the file and one of its directory (and of the parents, for the
+first chunk of an object a process writes).
 """
 
 from __future__ import annotations

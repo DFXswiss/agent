@@ -10,7 +10,8 @@ at least 29 bytes (`400 request_invalid` at `/ct`) and at most `CHUNK_CT_BYTES` 
 (`413 quota_exceeded` with `detail.quota {scope, limit, used}`): the sealed bytes of one checkpoint stay within
 `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (the only kind the hub takes since 2026-12-12; a log or a workspace copy is
 refused, ADR-080 and ADR-631, addenda), those of every checkpoint of the organisation within
-`AGENT_HUB_CONTEXT_ORG_BYTES` (checked under a per-organisation advisory lock, so parallel uploads cannot overshoot).
+`AGENT_HUB_CONTEXT_ORG_BYTES` (checked under a per-organisation advisory lock, so parallel uploads cannot overshoot;
+the lock is taken after the bytes are on the disk, so no upload waits for the disk of another, ADR-5846).
 A refusal for a quota is recorded: the route writes the audit row `session.context_refused {reason, scope, limit, used,
 requested, piece, declared?}` (actor the device, result `denied`) in a transaction of its own, after the refused one was
 rolled back.
@@ -52,7 +53,8 @@ them, the checkpoints this commit supersedes do not (decision B of 2026-12-14, m
 `ct`. `put_chunk` writes the bytes first - under the object's lock (`blobs.hold`), durably - and the row after them, so
 a row never names bytes that are not there; a transaction that fails after the write leaves a file without a row, which
 the sweep sets aside and removes later (`agent_hub.storage.blob_check`). A stored index is compared by its SHA-256,
-so a replay reads no bytes. A read returns the bytes only when they have the SHA-256 (and the size) of the row; bytes
+so a replay reads no bytes. Other bytes at an index whose file an archived row of the same object still names are
+`409 id_conflict` as well: they would replace that file. A read returns the bytes only when they have the SHA-256 (and the size) of the row; bytes
 that are missing or differ fail the request loudly (`blobs.Missing`, `blobs.Damaged`: an error of the hub, counted in
 `agent_hub_blob_store_read_failures_total`), never as `404`. A piece stored before keeps its bytes in `ct` (`place`
 `column`) and is read from there. Nothing here deletes a file: every removal removes rows as before, and the file of a
@@ -379,10 +381,15 @@ def put_chunk(
     # an object of another kind (a log or a workspace copy a runner began before 2026-12-12) takes no chunk
     if row[0] != session.session_id or row[1] != device or row[4] != CONTEXT:
         raise HubError("id_conflict")
-    stored = connection.execute(
-        "SELECT sha256 FROM hub.context_chunk WHERE object_id = %s AND chunk_index = %s", (object_id, index)
-    ).fetchone()
     digest = context.chunk_hash(ct)
+    # the archived row of an earlier upload of the same object names the same file (ADR-5846)
+    found = connection.execute(
+        "SELECT sha256, true FROM hub.context_chunk WHERE object_id = %(object)s AND chunk_index = %(index)s"
+        " UNION ALL SELECT sha256, false FROM hub.context_chunk_removed WHERE object_id = %(object)s"
+        " AND chunk_index = %(index)s AND place = 'store' AND sha256 <> %(digest)s",
+        {"object": object_id, "index": index, "digest": digest},
+    ).fetchall()
+    stored = next((row for row in found if row[1]), None)
     upload = pieces.Upload(
         route=pieces.CHECKPOINT,
         object_id=object_id,
@@ -399,7 +406,7 @@ def put_chunk(
             raise HubError("id_conflict")
         pieces.record(connection, upload, index, now)
         return True
-    if row[2] != "uploading":
+    if row[2] != "uploading" or found:  # other bytes would replace those the archive still names
         raise HubError("id_conflict")
     object_limit = limits.max_object_bytes
     # a declared size above the limit is refused at the first chunk sent, so nothing of the object is stored
@@ -414,24 +421,30 @@ def put_chunk(
             piece=index,
             declared=size,
         )
-    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s, hashtext(%s))", (CONTEXT_LOCK, str(session.org_id)))
-    used = int(
-        cast(
-            tuple[int],
-            connection.execute(
-                "SELECT COALESCE(SUM(size), 0) FROM hub.context_object WHERE org_id = %s AND kind = %s",
-                (session.org_id, CONTEXT),
-            ).fetchone(),
-        )[0]
-    )
-    org_limit = limits.org_bytes
-    if used + len(ct) > org_limit:
-        raise QuotaRefused(
-            session, object_id, scope="org", limit=org_limit, used=used, requested=len(ct), piece=index, declared=size
+
+    def within_org() -> None:
+        used = int(
+            cast(
+                tuple[int],
+                connection.execute(
+                    "SELECT COALESCE(SUM(size), 0) FROM hub.context_object WHERE org_id = %s AND kind = %s",
+                    (session.org_id, CONTEXT),
+                ).fetchone(),
+            )[0]
         )
+        limit = limits.org_bytes
+        if used + len(ct) > limit:
+            raise QuotaRefused(
+                session, object_id, scope="org", limit=limit, used=used, requested=len(ct), piece=index, declared=size
+            )
+
+    within_org()  # before the write, so a full organization writes no file; what counts is the one under the lock
     # Bytes first, then the row: a failure after the write leaves a file without a row, never a row without bytes.
     blobs.hold(connection, blobs.CONTEXT.name, str(object_id))
     blob.put(blobs.CONTEXT.name, str(object_id), index, ct)
+    # The organization's lock only after the write: no other upload of the organization waits for this one's disk.
+    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s, hashtext(%s))", (CONTEXT_LOCK, str(session.org_id)))
+    within_org()
     connection.execute(
         "INSERT INTO hub.context_chunk (object_id, chunk_index, sha256, size, place) VALUES (%s, %s, %s, %s, %s)",
         (object_id, index, digest, len(ct), blobs.STORE),

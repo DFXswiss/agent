@@ -31,11 +31,12 @@ object store, and the decision adds no service and no vendor.
 `<xx>` are the last two hex digits of the name: the random part of a UUIDv7, whose first digits are a time, and two
 digits of a hash. So the 256 directories of a kind fill evenly, and one of them is listed in one call.
 
-**Write** (`put`): the bytes go to a temporary name in the name's directory, are synced (`fsync`), and are renamed onto
-the value's name in one step; then the directory is synced, and its parents when they were created. A reader never
-sees half a value, and after `put` returns the value survives a crash of the host. The caller writes the row only
-then, so a row never names bytes that are not there; a crash in between leaves a file without a row, which the sweep
-finds. A value is at most `LARGEST_BYTES`, so one call reads or writes a bounded number of bytes.
+**Write** (`put`): the name's directory is made where it is missing (mode 0700, the root never), and its parents are
+synced before the first value this process writes into it. The bytes go to a temporary name in that directory (mode
+0600), are synced (`fsync`), and are renamed onto the value's name in one step; then the directory is synced. A reader
+never sees half a value, and after `put` returns the value survives a crash of the host. The caller writes the row
+only then, so a row never names bytes that are not there; a crash in between leaves a file without a row, which the
+sweep finds. A value is at most `LARGEST_BYTES`, so one call reads or writes a bounded number of bytes.
 
 **Set aside, not deleted**: the sweep renames a file without a row to `.orphan` and sets its time to that moment; it
 removes it `ORPHAN_KEEP_SECONDS` later. Until then `get` still finds it, and `recall` takes it back. That window is
@@ -82,6 +83,10 @@ STORE = "store"
 """The `place` of a row whose bytes lie here."""
 LOCK_KEY = 742180236
 """First key of the two-key advisory lock of one name of one kind (`hold`)."""
+ENTERED_MAX = 4096
+"""The most directories `_ENTERED` remembers; forgetting one costs its next write four syncs of directories."""
+_ENTERED: set[Path] = set()
+"""The directories of names whose entries, up to the root, this process has synced (`DirectoryStore.put`)."""
 _INDEX_RE = re.compile(r"[0-9]{8}")
 _NAME_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{64}")
 
@@ -240,19 +245,34 @@ class DirectoryStore:
         _named(kind, name, index)
         if not 0 < len(data) <= LARGEST_BYTES:
             raise StoreError("a stored value is from 1 byte to the largest sealed chunk")
+        _write_synced(self._entered(kind, name), self.path(kind, name, index), data)
+
+    def _entered(self, kind: str, name: str) -> Path:
+        """The directory of a name, there and with its entry on the disk. A directory that is already there may be one
+        whose maker ended before it synced the parents, so this process syncs them once for each name it writes
+        (`_ENTERED`) and not only for a directory it made. The root itself is never made: a volume that is not mounted
+        fails the write."""
         directory = self.directory(kind, name)
-        created = not directory.is_dir()
-        directory.mkdir(parents=True, exist_ok=True)
-        _write_synced(directory, self.path(kind, name, index), data)
-        if created:  # the names of the new directories, up to the root
-            for parent in (directory.parent, directory.parent.parent, self.base, self.root):
+        parents = (directory.parent, directory.parent.parent, self.base, self.root)
+        made = False
+        for path in (self.base, directory.parent.parent, directory.parent, directory):
+            with suppress(FileExistsError):
+                os.mkdir(path, 0o700)
+                made = True
+        if made or directory not in _ENTERED:
+            for parent in parents:
                 _sync_dir(parent)
+            if len(_ENTERED) >= ENTERED_MAX:
+                _ENTERED.clear()
+            _ENTERED.add(directory)
+        return directory
 
     def get(self, kind: str, name: str, index: int) -> bytes:
         _named(kind, name, index)
-        for path in (self.path(kind, name, index), self._orphan(kind, name, index)):
+        path, orphan = self.path(kind, name, index), self._orphan(kind, name, index)
+        for place in (path, orphan, path):  # the last one: a value taken back (`recall`) between the two looks
             try:
-                with open(path, "rb") as file:
+                with open(place, "rb") as file:
                     data = file.read(LARGEST_BYTES + 1)
             except FileNotFoundError:
                 continue
@@ -370,7 +390,7 @@ def unusable(root: Path | None) -> str | None:
     store = DirectoryStore(root)
     probe = store.base / f"{TMP_PREFIX}start-{os.getpid()}"
     try:
-        store.base.mkdir(exist_ok=True)
+        store.base.mkdir(0o700, exist_ok=True)
         _write_synced(store.base, probe, b"agent-hub")
         os.unlink(probe)
     except OSError as error:

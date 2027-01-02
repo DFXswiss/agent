@@ -5,20 +5,19 @@ their column."""
 
 from __future__ import annotations
 
+import importlib
 import logging
-from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
-import httpx
 import pytest
 
 from agent_hub.contexts import jobs, store
 from agent_hub.crypto import context
-from agent_hub.crypto.encoding import b64u_encode
+from agent_hub.crypto.encoding import b64u_decode, b64u_encode
 from agent_hub.storage import blob_check, blobs
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints, Sealed, error
@@ -62,13 +61,9 @@ def swept(checkpoints: Checkpoints, now: float = NOW) -> None:
         blob_check.sweep(checkpoints.outbox.hub.pool, directory(checkpoints), blobs.CONTEXT, state, now)
 
 
-def answered(call: Callable[[], httpx.Response]) -> int | type[Exception]:
-    """The status of a request, or the kind of the failure the hub did not answer (an error of the hub: the test
-    client hands the exception on, a served hub answers `500`)."""
-    try:
-        return call().status_code
-    except (blobs.StoreError, OSError) as failure:
-        return type(failure)
+FAILED = (503, {"error": "unavailable"})
+"""How the hub answers a request whose route failed (`agent_hub.http.pipeline`): an error of the hub, which a device
+tries again, and never `404`."""
 
 
 def read(checkpoints: Checkpoints, object_id: str, index: int, blob: blobs.Store | None) -> bytes | None:
@@ -125,7 +120,7 @@ def test_bytes_written_before_a_failed_request_are_written_again(
         raise OSError("the request ends after its bytes were written")
 
     monkeypatch.setattr(blobs.DirectoryStore, "put", put_then_fail)
-    assert answered(lambda: checkpoints.put(sealed.object_id, 1, session, second)) in (500, OSError)
+    assert error(checkpoints.put(sealed.object_id, 1, session, second)) == FAILED
     monkeypatch.setattr(blobs.DirectoryStore, "put", put)
     assert [row[0] for row in pieces(checkpoints, sealed)] == [0]  # no row names the second piece
     assert checkpoints.outbox.desk.rows(
@@ -143,6 +138,53 @@ def test_bytes_written_before_a_failed_request_are_written_again(
     assert names(checkpoints, sealed) == ["00000000", "00000001"]
 
 
+def test_no_upload_of_the_organization_waits_for_the_disk_of_another(
+    checkpoints: Checkpoints, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The lock of the organization's quota is free while the bytes are written, and that of the object's name is
+    held, so the sweep judges no file whose row is on its way."""
+    task, session = checkpoints.outbox.session()
+    sealed = checkpoints.seal(task, session)
+    put = blobs.DirectoryStore.put
+    free: list[Any] = []
+
+    def looked(self: blobs.DirectoryStore, kind: str, name: str, index: int, data: bytes) -> None:
+        with migrated_db.admin(autocommit=False) as other:
+            for key, held in ((store.CONTEXT_LOCK, checkpoints.scene.org), (blobs.LOCK_KEY, f"{kind}/{name}")):
+                found = other.execute("SELECT pg_try_advisory_xact_lock(%s, hashtext(%s))", (key, held)).fetchone()
+                free.append(found)
+        put(self, kind, name, index, data)
+
+    monkeypatch.setattr(blobs.DirectoryStore, "put", looked)
+    assert error(checkpoints.put(sealed.object_id, 0, session, sealed.chunks[0])) == (200, {"replayed": False})
+    assert free == [(True,), (False,)]
+
+
+def test_the_quota_counts_what_was_stored_while_the_bytes_were_written(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two uploads that fit one by one cannot overshoot together: the sum is taken again under the lock."""
+    task, session = checkpoints.outbox.session()
+    other, sealed = checkpoints.saved(task, session), checkpoints.seal(task, session)
+    limit = checkpoints.outbox.hub.config.context_org_bytes
+    put = blobs.DirectoryStore.put
+
+    def put_beside(self: blobs.DirectoryStore, kind: str, name: str, index: int, data: bytes) -> None:
+        put(self, kind, name, index, data)
+        checkpoints.outbox.desk.execute(
+            "UPDATE hub.context_object SET size = %s WHERE id = %s", limit, other.object_id
+        )
+
+    monkeypatch.setattr(blobs.DirectoryStore, "put", put_beside)
+    status, body = error(checkpoints.put(sealed.object_id, 0, session, sealed.chunks[0]))
+    assert (status, body["error"]) == (413, "quota_exceeded")
+    assert body["detail"]["quota"] == {"scope": "org", "limit": limit, "used": limit}
+    assert pieces(checkpoints, sealed) == []
+    assert names(checkpoints, sealed) == ["00000000"]  # a file without a row
+    swept(checkpoints)
+    assert names(checkpoints, sealed) == ["00000000.orphan"]
+
+
 def test_a_hub_process_without_a_store_stores_no_piece(checkpoints: Checkpoints) -> None:
     """No fallback to the database: the request fails, and nothing is stored."""
     task, session = checkpoints.outbox.session()
@@ -151,10 +193,10 @@ def test_a_hub_process_without_a_store_stores_no_piece(checkpoints: Checkpoints)
     original = state.hub
     state.hub = replace(original, config=replace(original.config, blob_store_dir=None))
     try:
-        refused = answered(lambda: checkpoints.put(sealed.object_id, 0, session, sealed.chunks[0]))
+        refused = error(checkpoints.put(sealed.object_id, 0, session, sealed.chunks[0]))
     finally:
         state.hub = original
-    assert refused in (500, blobs.NotConfigured)
+    assert refused == FAILED
     assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.context_chunk") == [(0,)]
     assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.context_object") == [(0,)]
 
@@ -179,7 +221,7 @@ def test_read_bytes_must_have_the_hash_and_the_size_of_their_row(
     blob.path(KIND, object_id, 0).write_bytes(bytes(len(first)))
     with pytest.raises(blobs.Damaged, match="SHA-256"):
         read(checkpoints, object_id, 0, blob)
-    assert answered(lambda: client.get(f"{url}/0")) in (500, blobs.Damaged)
+    assert error(client.get(f"{url}/0")) == FAILED
     # bytes of another length
     blob.path(KIND, object_id, 0).write_bytes(first + b"\x00")
     with pytest.raises(blobs.Damaged, match="size"):
@@ -188,7 +230,7 @@ def test_read_bytes_must_have_the_hash_and_the_size_of_their_row(
     blob.path(KIND, object_id, 0).unlink()
     with pytest.raises(blobs.Missing):
         read(checkpoints, object_id, 0, blob)
-    assert answered(lambda: client.get(f"{url}/0")) in (500, blobs.Missing)
+    assert error(client.get(f"{url}/0")) == FAILED
     # a process without a store reads no piece of the store
     with pytest.raises(blobs.NotConfigured):
         read(checkpoints, object_id, 1, None)
@@ -238,19 +280,14 @@ def test_a_piece_stored_before_is_read_from_its_column(checkpoints: Checkpoints,
 def test_a_log_piece_of_the_store_is_read_through_the_task(checkpoints: Checkpoints) -> None:
     """The second reader of a piece (`store.task_log_chunk`) reads the store as the device route does."""
     task, session = checkpoints.outbox.session()
-    log = checkpoints.logged(task, session)
+    log = checkpoints.outside(checkpoints.logged(task, session))
     blob, chunk = directory(checkpoints), log.chunks[0]
-    blob.put(KIND, log.object_id, 0, chunk)
-    checkpoints.outbox.desk.execute(
-        "UPDATE hub.context_chunk SET place = 'store', ct = NULL, size = %s WHERE object_id = %s",
-        len(chunk),
-        log.object_id,
-    )
+    assert [(row[1], row[3]) for row in pieces(checkpoints, log)] == [("store", None)]
     browser = checkpoints.scene.reader.browser
     url = f"/v1/tasks/{task}/logs/{log.object_id}/chunks/0"
     assert browser.get(url).json() == {"ct": b64u_encode(chunk)}
     blob.path(KIND, log.object_id, 0).unlink()
-    assert answered(lambda: browser.get(url)) in (500, blobs.Missing)
+    assert error(browser.get(url)) == FAILED
 
 
 # --- removal: rows by the rules of before, files by the sweep ---------------------------------------------------------
@@ -290,6 +327,9 @@ def test_an_expired_upload_keeps_its_files_while_the_archive_names_them(checkpoi
     ) == [(0, "store", len(left.chunks[0]), None)]
     swept(checkpoints, NOW + 10 * blobs.ORPHAN_KEEP_SECONDS)
     assert names(checkpoints, left) == ["00000000"]
+    # other bytes under the same object and index would replace those the archive still names: refused, nothing written
+    assert error(checkpoints.put(left.object_id, 0, session, left.chunks[1])) == (409, {"error": "id_conflict"})
+    assert directory(checkpoints).get(KIND, left.object_id, 0) == left.chunks[0]
     # the abandoned object can be uploaded again from the start, onto the same files
     checkpoints.upload(left, session)
     assert checkpoints.commit(left).status_code == 200
@@ -313,6 +353,33 @@ def test_the_files_of_a_deleted_task_follow_its_rows(checkpoints: Checkpoints, m
     assert archived == [(2,)]
     assert names(checkpoints, gone) == ["00000000", "00000001"]
     assert names(checkpoints, kept) == ["00000000", "00000001"]
+
+
+def test_the_end_to_end_hook_makes_the_hub_hand_out_other_bytes(
+    checkpoints: Checkpoints, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`corrupt` of `e2e/platform/orchestrator/routes/session_context.py`, whose own tests have no database: for a piece
+    of the store and one of the column the hub answers other bytes of the same length, which its check lets pass and
+    the signed manifest does not."""
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[4] / "e2e" / "platform"))
+    hook = importlib.import_module("orchestrator.routes.session_context")
+    for before in (False, True):
+        task, session = checkpoints.outbox.session()
+        if before:
+            sealed = checkpoints.stored(checkpoints.seal(task, session))
+        else:
+            sealed = checkpoints.saved(task, session)
+        with migrated_db.admin() as connection:
+            found = connection.execute(hook.tamper_sql(task, "corrupt", [])).fetchall()
+        assert [str(row[0]) for row in found] == [sealed.object_id]
+        url = f"/v1/device/contexts/{sealed.object_id}"
+        client = checkpoints.client()
+        handed = [b64u_decode(client.get(f"{url}/chunks/{index}").json()["ct"]) for index in (0, 1)]
+        assert len(handed[0]) == len(sealed.chunks[0])
+        assert handed[0] != sealed.chunks[0]
+        assert handed[1] == sealed.chunks[1]
+        manifest = client.get(url).json()["manifest"]
+        assert manifest["digest"] == context.digest(sealed.chunks) != context.digest(handed)
 
 
 def test_the_store_directory_of_the_test_hub_is_its_own(checkpoints: Checkpoints) -> None:
