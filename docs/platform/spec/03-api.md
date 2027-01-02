@@ -8152,6 +8152,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     `settled` is true when the record is `current` and the controller runs for at least 120 seconds, so it holds everything the App wrote before.
     The hub decides what the controller does with each creation (E-76) and keeps it in `ci_creation`:
     - `adopt` with `run`: a check run of that name, newer than `known`, whose time is at most 60 seconds before the creation, and that shows what `sent` says, its phase or its conclusion.
+      None is named under a newer one that ended and does not fit itself, by its result or its time, since GitHub shows that newer one; then the creation counts as missing **(ADR-4550 amendment 7, #5566)**.
     - `create` with `reason` `absent`: the record is `current` and the hub has known the newest attempt for 120 seconds, and no lost delivery is younger than the creation, however old both are; so no check run exists.
     - `create` with `reason` `unproven`: nothing proves that after 600 seconds; granted once per creation and `report`.
     - `stop`: the attempt without a proof for this `report` is spent and its answer did not come either.
