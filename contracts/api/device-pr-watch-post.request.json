@@ -103,6 +103,10 @@
               }
             ]
           },
+          "reminded": {
+            "description": "ADR-608 section 7: only with conflict, and only for an item whose assignment carried remind: the device handed the session the prompt that names this conflict again, so its time starts anew; absent: false",
+            "type": "boolean"
+          },
           "pull": {
             "description": "ADR-1316 P3 (contracts/changes/ADR-608.md, \"The state from the hub's reader\"): the link's pull request in the clear, as POST /v1/device/pr-involvement names it (ADR-1137 section 6); the hub keeps it with the link's watch only for a link of the core organization and a listed coordinated core repository, and ignores it otherwise",
             "type": "object",

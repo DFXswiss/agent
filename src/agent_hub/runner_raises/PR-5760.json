@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner tells a resting session the same conflict again after every commit of the base, beside the hub's order for it, and hands over no reminder of a conflict that stands still"}

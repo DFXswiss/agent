@@ -194,6 +194,7 @@ class WatchItem(BaseModel):
     reason: watch.DeviceReason | None = None
     text: list[watch.TextCode] | None = Field(default=None, max_length=len(watch.TEXT_CODES))
     pull: WatchPull | None = None
+    reminded: bool = False
 
 
 class WatchRequest(BaseModel):
@@ -561,6 +562,7 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
             None if item.text is None else tuple(item.text),
             None if item.pull is None else (item.pull.repo, item.pull.number),
             None if item.pull is None else item.pull.text_mark,
+            item.reminded,
         )
         for item in body.items
     ]
@@ -576,6 +578,8 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
             raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/state"]})
         if item.reason is not None and item.state not in ("conflict", "checking"):
             raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/reason"]})
+        if item.reminded and item.state != "conflict":
+            raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/reminded"]})
     # the sessions the report starts are placed by the scheduler's worker right after the answer (`watch._start` with
     # `later`, ADR-2431), with this hub's context as `PUT /v1/tasks/{task}/placement` binds it
     scheduler_signals.bind(context)

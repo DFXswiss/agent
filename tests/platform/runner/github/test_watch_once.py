@@ -1,7 +1,7 @@
-"""U-RUN-github ADR-608 section 10 (one prompt per conflict): `agent_runner.github.watch` tells a resting session a
+"""U-RUN-github ADR-608 section 7 (one prompt per conflict): `agent_runner.github.watch` tells a resting session a
 conflict once however often the base moves, tells a new head and a conflict that returns after a clean read again, keeps
-that over a restart of the daemon, reminds a session of conflicts that stand still at a fixed time (step 4a), and never
-tells a conflict the hub's order told, nor hands an order for a conflict the watch told (`claim_order`,
+that over a restart of the daemon, hands one reminder of the conflicts the hub names as standing still (step 4a), and
+never tells a conflict the hub's order told, nor hands an order for a conflict the watch told (`claim_order`,
 `agent_runner.github.autofix`).
 
 Red on the old state: every new base tip wrote a row of its own and a notice of its own to an idle or suspended session,
@@ -15,10 +15,8 @@ from typing import Any
 
 import pytest
 
-from agent_runner.crypto.ids import uuid7
 from agent_runner.github import autofix, watch
 
-from ..operations.kit import TASK, WG
 from .conftest import REPO
 from .run10_kit import R10, run10
 from .test_autofix import FirstGuest, OrderHub, fixes, guest_of, order, with_orders
@@ -42,14 +40,9 @@ def restarted(r: R10) -> None:
             delattr(context, name)
 
 
-async def aged(r: R10, seconds: int) -> None:
-    """Every told conflict was last told `seconds` ago."""
-    async with r.ok.env.pool.connection() as conn:
-        await conn.execute(
-            "UPDATE runner.branch_keeper SET notified_at = now() - make_interval(secs => %s)"
-            " WHERE notified_at IS NOT NULL",
-            (seconds,),
-        )
+def reminded(hub: Hub) -> list[bool]:
+    """Whether each pull request of the last round (two of them) was reported `reminded`."""
+    return [bool(entry.get("reminded")) for entry in hub.reports[-2:]]
 
 
 def reminders(files: FirstGuest) -> list[str]:
@@ -127,12 +120,12 @@ def test_a_conflict_that_returns_after_a_clean_read_is_told_again_also_over_a_re
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
-def test_conflicts_that_stand_still_are_named_in_one_reminder_at_a_fixed_time(
+def test_conflicts_the_hub_names_as_standing_still_give_one_reminder(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Two conflicts told and not fixed: no reminder before `REMIND_AFTER_S`, whatever the base does; then one prompt
-    that names both, over a restart; none while the session, another session or an operation of the task works; the time
-    starts anew with the reminder."""
+    """Two conflicts told and not fixed: no reminder without the hub's `remind`, whatever the base does; with it one
+    prompt that names both, also over a restart and a report the hub did not keep; none while the session works; another
+    time of the hub is another reminder. A reminder that fails ends only itself."""
     found = world()
     found["repositories"][0]["pulls"].append(
         {"title": "Topic", "head": "topic", "base": "main", "draft": False, "user": "octo-user"}
@@ -151,50 +144,49 @@ def test_conflicts_that_stand_still_are_named_in_one_reminder_at_a_fixed_time(
         await watch.run_once(deliverer)
         assert len(files.prompts) == 2
         await taken(r)
-        await aged(r, watch.REMIND_AFTER_S - 60)
         advance(github, "main", {"docs/a.md": "x\n"})
         await watch.run_once(deliverer)
-        assert reminders(files) == []
-        await aged(r, watch.REMIND_AFTER_S + 1)
-        await state(r, sid, "working")  # it works: not reminded
+        assert (reminders(files), reminded(hub)) == ([], [False, False])
+
+        def due(at: str) -> None:
+            for entry in hub.items:
+                entry["remind"] = at
+
+        due("2027-01-02T08:00:00.000Z")
+        await state(r, sid, "working")  # it began to work since the hub read it
         await watch.run_once(deliverer)
+        assert (reminders(files), reminded(hub)) == ([], [False, False])
         await state(r, sid, "idle")
-        other = await r.session(2)
-        await state(r, other, "working")  # another session of the task works
-        await watch.run_once(deliverer)
-        await state(r, other, "stopped")
-        operation = uuid7()
-        async with r.ok.env.pool.connection() as conn:
-            await conn.execute(
-                "INSERT INTO runner.operation (id, session_id, task_id, wg_id, type, state, params)"
-                " VALUES (%s, %s, %s, %s, 'test.run', 'executing', '{}')",
-                (operation, sid, TASK, WG),
-            )
-        await watch.run_once(deliverer)
-        assert reminders(files) == []
-        async with r.ok.env.pool.connection() as conn:
-            await conn.execute("DELETE FROM runner.operation WHERE id = %s", (operation,))
-        restarted(r)
         await watch.run_once(deliverer)
         [text] = reminders(files)
         assert f"{REPO}#1 (branch feature into main), {REPO}#2 (branch topic into main)" in text
+        assert reminded(hub) == [True, True]
         await taken(r)
+        restarted(r)
         advance(github, "main", {"docs/b.md": "x\n"})
+        await watch.run_once(deliverer)  # the hub still names the time: its report was lost
+        assert (len(reminders(files)), reminded(hub)) == (1, [True, True])
+        due("2027-01-02T09:00:00.000Z")
         await watch.run_once(deliverer)
-        assert len(reminders(files)) == 1
-        await aged(r, watch.REMIND_AFTER_S + 1)
-        await watch.run_once(deliverer)
-        assert len(reminders(files)) == 2
+        assert (len(reminders(files)), reminded(hub)) == (2, [True, True])
         assert len({prompt[1] for prompt in files.prompts}) == 4  # two notices and two reminders, each its own prompt
+
+        async def broken(*_args: Any) -> bool:
+            raise RuntimeError("store gone")
+
+        monkeypatch.setattr(watch, "_remind", broken)
+        await watch.run_once(deliverer)
+        assert reminded(hub) == [False, False]
+        assert any(f"watch reminder_failed session_id={sid} error=RuntimeError" in line for line in r.ok.lines)
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
-def test_the_watch_reminds_of_no_pull_request_the_hubs_guard_reminds_of(
+def test_many_base_tips_of_the_hubs_reader_give_one_notice(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A pull request of a core repository is the guard's (ADR-1517): told once by the watch, never reminded by it. A
-    reminder that fails ends only itself."""
+    """The state the hub's reader names carries each new base tip: a pull request of a core repository is told once
+    too."""
     github = start_github(world=world())
     hub = CoreHub()
     with_hub(monkeypatch, hub)
@@ -208,18 +200,10 @@ def test_the_watch_reminds_of_no_pull_request_the_hubs_guard_reminds_of(
         await watch.run_once(deliverer)
         assert len(files.prompts) == 1
         await taken(r)
-        await aged(r, watch.REMIND_AFTER_S + 1)
-        pull["base_sha"] = "d" * 40
-        await watch.run_once(deliverer)
-        assert (len(files.prompts), hub.reports[-1]["told_session_id"]) == (1, sid)
-
-        async def broken(*_args: Any) -> None:
-            raise RuntimeError("store gone")
-
-        monkeypatch.setattr(watch, "lists_core", lambda *_args: False)
-        monkeypatch.setattr(watch, "_remind", broken)
-        await watch.run_once(deliverer)
-        assert any(f"watch reminder_failed session_id={sid} error=RuntimeError" in line for line in r.ok.lines)
+        for tip in "def":
+            pull["base_sha"] = tip * 40
+            await watch.run_once(deliverer)
+            assert (len(files.prompts), hub.reports[-1]["told_session_id"]) == (1, sid)
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 

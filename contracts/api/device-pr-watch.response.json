@@ -78,6 +78,10 @@
             "description": "ADR-608 (amendment of 2026-12-12): the hub orders the device to tell the session this conflict itself, in every live state (an idle or suspended one too, instead of the branch keeper's round): the stored state is a conflict of an open task whose current key no session of the task was told of, for which a notice waits or that is untold for 5 minutes; false otherwise (absent from an older hub: false)",
             "type": "boolean"
           },
+          "remind": {
+            "description": "ADR-608 section 7: the conflict was told and stands still on the same head while the task rests, so the hub orders it told again: the hub's time of its last prompt, present only while it is due (60 minutes after the last prompt of the oldest told conflict of the task). The device hands the session one prompt that names every pull request whose item carries remind and reports each with reminded. Never for a pull request of a core repository, which the guard of open pull requests tells (ADR-1517); absent from an older hub, and ignored by an older runner",
+            "$ref": "../common.json#/$defs/time"
+          },
           "auto_merge": {
             "$ref": "objects.json#/$defs/auto_merge_assignment"
           },

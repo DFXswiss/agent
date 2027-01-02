@@ -100,6 +100,11 @@ itself. It decides centrally **who** watches what and keeps the result:
   only while the link is in a conflict (also a
   newer one: the device then takes only the person sealed into it), of an open task whose link has no final outcome.
   The device dedupes its own notices the same way (`agent_runner.github.watch`).
+- **A conflict that stands still** (`_reminders`): while a task rests, its told conflicts are due again `REMIND_AFTER_S`
+  after the last prompt of the oldest of them (`told_at`), whatever the base does. The item of each of them then carries
+  `remind`, and the device hands one prompt that names all of the session's (`agent_runner.github.watch`, step 4a) and
+  reports them `reminded`, which starts their time anew. The hub decides the time, the device none. A pull request of a
+  core repository gets none here: the guard of open pull requests tells those (`agent_hub.openpulls`, ADR-1517).
 - **Ended pull requests**: the device reports `merged` or `closed` for every link it watches, also for links nobody's
   `pr-outcomes` covers (a person's link). A merged pull request is no longer assigned (unless its auto-merge outcome
   is pending, below); a closed one stays (it may be reopened) and moves to the end of the assignment with every
@@ -614,6 +619,9 @@ class Item:
     text_mark: str | None = None
     """The `text_mark` of the assignment's `pull` the device judged the title and text under this round (module
     docstring, "The state from the hub's reader"), None when it judged none so."""
+    reminded: bool = False
+    """The device handed the session the prompt the assignment's `remind` asked for, which names this conflict (module
+    docstring, "A conflict that stands still")."""
 
 
 def _derived(
@@ -710,6 +718,67 @@ def _tell(row: tuple[Any, ...], now: datetime) -> bool:
     return bool(noticed) or cast(datetime, since) <= now - timedelta(seconds=TELL_AFTER_S)
 
 
+REMIND_AFTER_S = 3600
+"""How long after the last prompt of a conflict a resting task is told of it again (module docstring, "A conflict that
+stands still"): the interval of the guard of open pull requests (`agent_hub.openpulls.store.REPEAT_AFTER`)."""
+REMIND_NAMED = 50
+"""The most conflicts one prompt names, those told longest ago first."""
+RESTING = ("idle", "suspended")
+PENDING_OPERATIONS = ("accepted", "executing")
+"""The states of an operation a session waits for, as the guard counts them (`agent_hub.openpulls.store`, which builds
+on this module)."""
+_STANDING = (
+    "SELECT k.wg, k.epoch, k.tag, k.task, w.told_at"
+    " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[], %(tasks)s::uuid[], %(mains)s::uuid[])"
+    " k(wg, epoch, tag, task, main)"
+    " CROSS JOIN LATERAL (SELECT o.told_at FROM hub.pr_link_watch o WHERE o.wg_id = k.wg AND o.epoch = k.epoch"
+    " AND o.tag = k.tag AND o.repo_id IS NULL AND o.told_at IS NOT NULL LIMIT 1) w"
+    " CROSS JOIN LATERAL (" + failover.HELD_SQL.replace("%s", "k.main") + ") h(stopped, interrupted)"
+    " WHERE NOT (h.stopped OR h.interrupted)"
+    " AND (SELECT 1 FROM hub.session r WHERE r.task_id = k.task AND r.state = ANY(%(running)s) LIMIT 1) IS NULL"
+    " AND (SELECT 1 FROM hub.operation c WHERE c.task_id = k.task AND c.state = ANY(%(pending)s) LIMIT 1) IS NULL"
+    ' ORDER BY w.told_at, k.wg, k.epoch, k.tag COLLATE "C"'
+)
+"""The told conflicts of `_reminders` with the time of their last prompt, the oldest first: none of a pull request of a
+core repository, and none while an agent or an operation of the task works or after a person stopped or interrupted its
+newest main session, as the guard leaves such a task alone (`agent_hub.openpulls.store._LEFT`). Scalar subqueries with
+`LIMIT 1`, so each is one probe by the task and never a hash over every running session or operation."""
+
+
+def _reminders(connection: Connection, rows: Sequence[tuple[Any, ...]], now: datetime) -> dict[tuple[Any, ...], str]:
+    """`remind` of the assignment's rows that are due, by `(wg, epoch, tag)` (module docstring, "A conflict that stands
+    still"): the time of the conflict's last prompt. The conflicts of a task are due together, once the oldest of them
+    is. Without a told conflict of a resting session outside the core repositories this reads nothing."""
+    from agent_hub.tasks.completion import RUNNING  # noqa: PLC0415 - the tasks area imports this one
+
+    standing = [
+        row
+        for row in rows
+        if row[14] and row[8] in RESTING and row[9] == "conflict" and row[10] and row[10] == row[12] and not row[16]
+    ]
+    if not standing:
+        return {}
+    parameters = {
+        "wgs": [row[0] for row in standing],
+        "epochs": [row[1] for row in standing],
+        "tags": [row[2] for row in standing],
+        "tasks": [row[4] for row in standing],
+        "mains": [row[7] for row in standing],
+        "running": list(RUNNING),
+        "pending": list(PENDING_OPERATIONS),
+    }
+    named: dict[UUID, list[tuple[Any, ...]]] = {}
+    for found in connection.execute(_STANDING, parameters).fetchall():
+        named.setdefault(found[3], []).append(found)
+    due = now - timedelta(seconds=REMIND_AFTER_S)
+    return {
+        tuple(found[:3]): format_time(found[4])
+        for conflicts in named.values()
+        if conflicts[0][4] <= due
+        for found in conflicts[:REMIND_NAMED]
+    }
+
+
 _CORE_REPOS = (
     "SELECT full_name FROM hub.core_repo WHERE org_id = %s AND unlisted_at IS NULL AND full_name IS NOT NULL"
     " AND coordinated ORDER BY full_name"
@@ -730,7 +799,8 @@ def assigned(
 ) -> dict[str, Any]:
     """`{items, notices, core_repos}` of `GET /v1/device/pr-watch` (module docstring, "Assignment"); the item of a
     candidate for auto-merge carries `auto_merge` (`agent_hub.automerge.store.assignments`, ADR-695 section 10 point 2);
-    every item carries `tell` (`_tell`, module docstring, "Bound"), and `auto_fix {open, fixing}` while auto-fix is on
+    every item carries `tell` (`_tell`, module docstring, "Bound"), one whose conflict stands still `remind`
+    (`_reminders`), and `auto_fix {open, fixing}` while auto-fix is on
     (`switches`, module docstring "Auto-fix"). Every item carries `core` (its workgroup belongs to the core organization
     `core_org`) and, while the hub's reader keeps the link's pull request, `pull` with the hub's state of it
     (`_pull_state`); a kept pull request the hub's records do not tie to the watching task gets none, so the device
@@ -763,10 +833,13 @@ def assigned(
         }
         for row in rows
     ]
+    reminders = _reminders(connection, rows, now)
     for item, row in zip(items, rows, strict=True):
         pull = _pull_state(row, now=now if rounds else None, covered=covered)
         if pull is not None:
             item["pull"] = pull
+        if tuple(row[:3]) in reminders:
+            item["remind"] = reminders[tuple(row[:3])]
     for item in items:
         candidate = candidates.get((item["wg_id"], item["epoch"], item["tag"]))
         if candidate is not None:
@@ -1649,7 +1722,12 @@ def _conflict(
 ) -> str | None:
     """The `wake` of a conflict item (module docstring), None for one without `told_session_id` and `notice`; a notice
     the report kept before its first item (`kept`, `_kept_notices`: True, or False when the task row was held) is not
-    probed and kept again here."""
+    probed and kept again here. A reminder of the told conflict starts its time anew (`Item.reminded`)."""
+    if item.reminded and told_key == item.conflict_key:
+        connection.execute(
+            "UPDATE hub.pr_link_watch SET told_at = %s WHERE wg_id = %s AND epoch = %s AND tag = %s",
+            (now, item.wg_id, item.epoch, item.tag),
+        )
     if item.told_session_id is not None:
         if told_key == item.conflict_key:
             return "told"  # told before: nothing changes
@@ -1773,14 +1851,15 @@ def _rest(
             locked=locked,
             kept=kept,
         )
-    return answer, events, merged, Framed(item, scope.org_id, _shown_anew(previous, item, now) or texted)
+    changed = _shown_anew(previous, item, now) or texted or item.reminded
+    return answer, events, merged, Framed(item, scope.org_id, changed)
 
 
 @dataclass(frozen=True)
 class Framed:
     """An item of an open task whose live frame `report` decides after its last item (`_frames`): its organization,
-    and whether the item changed its kept state or its text (`_shown_anew`, `_text`), which sends the frame whatever
-    its `untold`."""
+    and whether the item changed its kept state, its text or the time it was last told (`_shown_anew`, `_text`,
+    `Item.reminded`), which sends the frame whatever its `untold`."""
 
     item: Item
     org_id: UUID
