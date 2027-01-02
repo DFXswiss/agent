@@ -33,8 +33,9 @@ ended when the last save of the phase is answered.
 The save waits for neither advisory lock, but it can wait for a row another transaction changed: another save of the
 same organization, which holds the setting's row or inserts its first one until it commits (Review 2 of #1889), and on
 the first setting a pass of `coordinator.next_steps` that writes the organization's row of `hub.core_pull_counted`
-(Review 2 of #4622). `test_concurrent_saves_of_one_organization_wait_for_each_other_within_100_ms` runs the first kind
-with `WRITERS` concurrent requests of one admin's session."""
+(Review 2 of #4622).
+`test_concurrent_saves_of_one_organization_wait_for_each_other_within_the_maximum` runs the first kind with `WRITERS`
+concurrent requests of one admin's session."""
 
 from __future__ import annotations
 
@@ -493,7 +494,7 @@ class Writers:
 
 
 @pytest.mark.timing
-def test_concurrent_saves_of_one_organization_wait_for_each_other_within_100_ms(
+def test_concurrent_saves_of_one_organization_wait_for_each_other_within_the_maximum(
     desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 2 of #1889: the save waits for neither advisory lock, but two saves of one organization meet at the
@@ -869,7 +870,7 @@ def test_after_a_pass_that_rolled_back_the_reads_name_the_uncounted_repositories
 
 @pytest.mark.timing
 @pytest.mark.parametrize("kind", ["insert", "update"])
-def test_the_first_save_beside_a_pass_that_holds_the_counted_row_is_answered_within_100_ms(
+def test_the_first_save_beside_a_pass_that_holds_the_counted_row_is_answered_within_the_maximum(
     desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
     """The figure of the first save's wait for a pass (Review 2 of #4622, ADR-1191 V51): the pass holds the
