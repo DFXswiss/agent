@@ -149,7 +149,7 @@ class PushContext:
     """The sessions of `audit_bodies`, read by the first of these items; None until then."""
     open_reads: dict[tuple[UUID, str, str], list[tuple[Any, ...]]] | None = None
     """What the reads among `audit_bodies` prove as told (`agent_hub.notifications.steps.reads_open`), read by the first
-    of them behind the audit lock, which every writer of a ping holds; None until then."""
+    of them behind the audit lock, which every writer of a step's ping holds; None until then."""
     session_frames: dict[UUID, tuple[UUID, UUID]] = field(default_factory=dict)
     """The sessions whose `session` frame the push's `usage` items leave for after the commit, with their org and
     task (`agent_hub.usage.outbox.frame_later`): built once for all of them, however many items name a session."""
