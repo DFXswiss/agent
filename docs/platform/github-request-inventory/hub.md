@@ -638,7 +638,8 @@ At most `CONCURRENT` 4 builds read at once, so at most 4 of their requests are i
 Amended on 2026-12-24 (follow-up of #2576): B is at most `hubfacts.at_once` × 3,600 divided by the seconds of one build, 4 with the reader App's client and 1 with the client of the one App of DFX Agent.
 A rebuild of a head that did not move sends none of the commit and comparison reads of note 7 again, only the files of its pull, one counted read per rebuild.
 Amended on 2026-12-26 (#3054): also the files of its pull are no longer read again, and a rebuild of a draft while its checks run reads none of the lists of its head (note 7).
-Amended on 2027-01-01 (Review 2 of #5132): this holds for the reads that `hubfacts.SETTLED` keeps, not for the comparisons of H-54, up to two of which every build of a conflicting coordinator pull sends while `coordinator_base_merge` is on (the second only after the first answered), nor for GitHub's own file list of a fork or of a pull whose comparison does not read or does not fit (note 7), which every rebuild reads again.
+Amended on 2027-01-01 (Review 2 of #5132): this holds for the reads that `hubfacts.SETTLED` keeps, not for GitHub's own file list of a fork or of a pull whose comparison does not read or does not fit (note 7), which every rebuild reads again.
+Nor does it hold for the comparisons of H-54: every build of a conflicting coordinator pull sends up to two of them while `coordinator_base_merge` is on, the second only after the first answered.
 
 ### Formulas
 
