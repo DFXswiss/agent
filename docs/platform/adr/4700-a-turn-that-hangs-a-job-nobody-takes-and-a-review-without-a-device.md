@@ -54,7 +54,7 @@ There is no feature switch.
    It is named so also beside an operation of the task that goes on, because no reviewer runs; that operation still keeps the run open as before, at the latest for its four hours.
    Only the refused start of the review counts: a review that was refused a subagent of its own ran, so its end without a verdict is a try (`store.Touches.reviewer`).
    The entry on GitHub (ADR-2915) names this wait and the one of point 3 for Review 1 as the page does.
-5. **The hub ends a finished review subagent** (`agent_hub.coordinator.given`).
+5. **The hub ends a finished review subagent** (since the amendment PR-5811 below: every finished subagent, `agent_hub.sessions.finished`).
    It gave its verdict in its newest turn, rests for 15 minutes, and has no operation and no subagent that goes on.
    Its answer and its record stay; only its place among the live sessions of the task becomes free.
    None ends while its parent has a `subagent.instruct` that goes on or ended less than 15 minutes ago, because the hub cannot read which subagent it is for.
@@ -134,3 +134,37 @@ There is no feature switch.
 - **End the session in the watchdog of the failover**: it would also end sessions of tasks the hub does not lead, and there would be two ways to replace a main session.
 - **Order a second review beside one that waits**: both would run once devices are free, and both would be paid.
 - **Raise the limit of live sessions**: finished reviews would fill the new one as well.
+
+## Amendment (2027-01-02, pull request #5811): the hub ends every finished subagent
+
+Point 5 ended only a review subagent that gave its verdict, and only in a task whose workgroup the hub leads.
+Every other subagent that had delivered its result rested until its parent stopped it, its parent ended or its task closed.
+Measured in production on 2027-01-01 and 2027-01-02: 437 subagents that had delivered their result sat idle until the runtime limit of their unit ended them as `failed` with `agent_exited`, and of the 95 subagents of one task the 53 that ended regularly lived a median of 596 minutes after the end of their last turn.
+This amendment is step 2 of the rule that an agent ends with its job, which pull request #5806 records; its KONZEPT entry and its decision record land with that pull request.
+
+1. **One rule for every subagent.**
+   The rule of point 5 becomes the hub job `sessions.end_finished` (`agent_hub.sessions.finished`), outside the pass of the coordinator and whoever leads the pull requests.
+   A review subagent is ended by it as before; the verdict is no condition any more, the regular end of the turn is.
+   The hub decides, and the device carries it out ([E-76](../KONZEPT.md#e-76), [E-88](../KONZEPT.md#e-88)): the subagent moves to `stopping` with the reason `job_done`, and every runner stops a child the hub lists so.
+2. **Finished** is a subagent that rests (`idle` or `suspended`) and whose newest turn ended regularly at least 15 minutes ago (`supervision.rules.DELIVERY_BOUND`, the bound of point 5), counted from the time the hub heard of that end.
+   A turn the model provider refused and the platform continues ([ADR-4686](4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md)), and one a credit or model pause cut, is no end of the job.
+3. **Nothing of it is open.**
+   No operation of it goes on, its device reported no running job in one of its work VMs, no subagent of its own lives, no instruction routed to it is open, and no person's terminal tunnel to it is open.
+   Its parent has no `subagent.instruct` that goes on, or was created or ended less than 15 minutes ago, because the hub cannot read which subagent it is for.
+   Its parent has neither ended nor is ending, and its device is online.
+4. **The result reached the parent.**
+   The runner tells the parent the end of a turn on the device, and the hub gets no receipt of that.
+   What the hub knows is the ping it writes itself when that path failed ([ADR-4685](4685-the-end-or-the-loss-of-a-step-wakes-its-task-once.md)): while such a ping is undelivered, the subagent stays.
+   Otherwise the 15 minutes since the end of the turn stand for the delivery, as they did in point 5.
+5. **A subagent that may save work stays for now.**
+   The hub has no report of what the workspace of a subagent holds, so it cannot know that a subagent that may commit and push left nothing unsaved.
+   Until that is decided with the rule of #5806, the job ends only a subagent whose rights profile allows no operation of the class `write`; one that may write, and one without a profile, end as before.
+6. **The texts of the sessions** say that a subagent is ended once its job is done and that a further job goes to a new one, which gets everything it needs in its instruction (the topic `subagents`, the entry of `subagent.instruct`, the review jobs, the refusal `not_found`).
+
+Consequences:
+
+- One migration with five partial indexes, built concurrently (`20270102122142_finished_subagents`); no table and no column changes.
+- `state_reason` of a session row may be `job_done` while the session is `stopping` (contracts/changes/PR-5811.md).
+- The answer of an ended subagent is read from the outbox of its device as for every stopped one, which keeps it for about an hour after the hub acknowledged it; keeping it longer is a later step of #5806.
+- A job in a work VM that no report names to the hub, and a background process in the subagent's own VM, end with the subagent, as they do for `subagent.stop`.
+- The bound is a time that passes, not an event of a source, so a pass of the job every 30 seconds finds it, as the coordinator's pass found it before; the transition itself reaches the open pages with its commit ([E-105](../KONZEPT.md#e-105)).
