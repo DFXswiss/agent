@@ -273,6 +273,7 @@ DAY, RETRY = lives.AGAIN.total_seconds(), lives.RETRY.total_seconds()
 def test_a_read_that_asked_later_counts_after_the_one_before(
     story: Story,
     monkeypatch: pytest.MonkeyPatch,
+    *,
     failed: bool,
     ends: Exception | None,
     kept: tuple[bool, float, str | None],
