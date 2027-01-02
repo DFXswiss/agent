@@ -103,8 +103,8 @@ INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, 
 SELECT {TASK}, %(org)s, %(wg)s, (ARRAY[%(reader)s, %(writer)s, %(admin)s]::uuid[])[1 + p.number %% 3], 'working',
   %(now)s, %(now)s, %(now)s FROM {OWNED};
 INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source, at)
-SELECT {V7}, %(org)s, p.repo_id, p.number, {TASK}, {MAIN_TEXT}::uuid, {V7}, 'created', 'operation', %(now)s
-FROM {OWNED};
+SELECT {V7}, %(org)s, p.repo_id, p.number, {TASK}, {MAIN_TEXT}::uuid, {V7}, 'created', 'operation',
+  %(now)s - interval '1 hour' FROM {OWNED};
 INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source, at)
 SELECT {V7}, %(org)s, p.repo_id, n, {TASK}, {MAIN_TEXT}::uuid, {V7}, CASE WHEN n %% 2 = 0 THEN 'pushed' ELSE 'read' END,
   'operation', %(now)s - interval '1 day' FROM generate_series(1, {LINKS}) n CROSS JOIN {OWNED};
@@ -146,7 +146,9 @@ that leads them, with a kept state of 20 further pull requests, links to 40 ende
 with 20 state changes each and 200 operations, one of which ended in each of the last minutes, so nearly each row of a
 page is another task. Every second main session and one subagent of most tasks run. Every second task has a delivered
 fix job, which the machine orders again when nobody works on it, so its ended work and the 60 check runs of its head
-are read too; every fourth one waits for a delivered Review 2, so the time of the result of Review 1 is read."""
+are read too; every fourth one waits for a delivered Review 2, so the time of the result of Review 1 is read. Each main
+session created its pull request before its job was delivered and its subagents after it, so a running subagent counts
+as started for a fix job, which waits for it (`agent_hub.coordinator.store.Touches.fixes`, ADR-4700 point 8)."""
 RESULTS = (
     "CROSS JOIN LATERAL (VALUES (1, p.review1_result), (2, p.review2_result)) v(run, result) WHERE p.org_id = %(org)s"
 )
@@ -439,6 +441,7 @@ def test_every_request_of_every_open_pull_request_stays_below_the_maximum(
     # the field `work` is read for real: tasks that run a test or a session, that rest, and none at all
     assert {row["work"]["kind"] for row in whole} >= {"running", "waiting", "idle"}
     assert {row["work"]["step"] for row in whole if row["work"]["kind"] == "idle"} >= {"fix_review"}
+    assert {row["work"]["step"] for row in whole if row["work"]["kind"] == "waiting"} >= {"work_running"}
     assert {(row["work"]["by"] or {}).get("kind") for row in whole} >= {"test_run", "session", None}
     for query in queries:
         rows, found, _took = pages(query)

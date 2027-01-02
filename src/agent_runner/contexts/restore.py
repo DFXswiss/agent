@@ -70,7 +70,7 @@ decisions/KOR-33.md, review KOR-33 nos. 1, 3, 6, 10, 16-18, 20 and 22). Replaces
    out, and the workspace counts as `partial`; it never fails the restore. The note also names the rebuildable
    directories such a checkpoint left out, and the bundles of `github.bundle` it left out (`archive.Context.bundles`).
    Such a restored session gets the complete repositories as its git bases (`gittree.adopt`).
-6. `POST /v1/contexts/{session}/stage` to the session's VM (its own timeout: the guest does the heavy rewriting there,
+6. `POST /v1/contexts/{session}/stage` to the session's VM (its own timeout: the guest reads the whole transcript there,
    not in the create, review no. 9), then the request gets `restore {claude_session_id, object_id, note}`: `note` is the
    one sentence about what changed (`restored_line`: same VM, another VM of this device, the new version of a VM
    switched to a newer golden (ADR-093) or a VM of another device - review no. 22 -, the checkpoint time, the workspace

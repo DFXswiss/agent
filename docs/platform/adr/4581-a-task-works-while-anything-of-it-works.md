@@ -65,7 +65,7 @@ What the platform does after a refusal (unchanged by this decision):
   These are states and frames of the task: the session itself stays `idle` with the meaning `rest` (`agent_hub.sessions.work.parts`).
   Signals of one device that arrive while its work still waits in the queue are one work, and a batch that fails is logged (`sessions.follow_device_failed`) while the batches after it still run.
   Beside that path the job of the operations compares, every 30 seconds, the stored states with the derivation and derives the tasks that differ again (`agent_hub.operations.jobs.settle_lagging`).
-  One pass corrects all it found, in short transactions that leave the audit lock to other writers in between ([ADR-4759](4759-a-wait-has-a-state-of-its-own.md) section 6).
+  One pass corrects all it found unless its time to try for the audit lock runs out, in short transactions that leave that lock to other writers in between ([ADR-4759](4759-a-wait-has-a-state-of-its-own.md) section 6).
   It logs a task (`agent_task_state_lagging_total`) only when it really corrected it: once, after its transaction ended and the audit lock is free, and never a task that an event settled between the search and the lock.
   A change of a device's presence has its signal: a disconnect that ends the device's connection, the sweep that ends a connection whose heartbeat stopped (`agent_hub.stream.jobs.expire_presence`), a connect that finds no live connection of it, a retirement and a heartbeat that clears an offline time.
   A connect that takes the place of a live connection emits none, since it changes no presence, and neither does the disconnect of a socket the hub refuses while it shuts down, whose tasks the comparison of the following process finds.
@@ -185,7 +185,8 @@ What the platform does after a refusal (unchanged by this decision):
 - The hub and the runner are released together or the hub first; the CLI names `stop` as soon as it is released.
 - No migration and no backfill: a task stored `idle` with a running operation becomes `working` at the next step of that operation, the next transition of one of its sessions or the next pass of the job of the operations, each logged once.
 - The first pass after the release therefore changes stored states: every task stored `idle` that has an operation in `accepted` or `executing` of a live session on an online device turns `working`, each named once in a line `agent_task_state_lagging_total`.
-  A pass corrects them in parts of one to ten tasks and goes on until nothing it found is left; only when the audit lock stays held for one second in a row does it leave the rest to the next pass, 30 seconds later ([ADR-4759](4759-a-wait-has-a-state-of-its-own.md) section 6).
+  A pass corrects them in parts of one to ten tasks and goes on until nothing it found is left or its time to try for the audit lock runs out.
+  That time is one second, counted from the end of its search and anew from each part; a try that then finds the lock held ends the pass, also when the lock was free between two tries, and the rest is left to the next pass, 30 seconds later ([ADR-4759](4759-a-wait-has-a-state-of-its-own.md) section 6).
   That includes an operation that never ended and stays `executing` (Bounds): its task stays `working` until its session ends or the hub ends the operation, 4 hours after its start, 10 hours for a test run and 24 hours for the types that wait for a subagent, a person or an ordered machine (ADR-4685).
   As under Bounds, that expiry leaves out a task whose working mode has a driver of its own: the hub ends no `executing` operation of such a task by these bounds.
 - How many tasks that are is not known: the pull requests of this decision were written without access to the production database of the hub, so nobody counted them.
@@ -206,7 +207,7 @@ What the platform does after a refusal (unchanged by this decision):
                         AND (d.offline_since IS NOT NULL OR d.retired_at IS NOT NULL));
   ```
 
-  One pass derives all of `tasks`, in parts of one to ten tasks, unless the audit lock stays held for one second in a row (above), and `oldest` shows whether operations that never ended are among them.
+  One pass derives all of `tasks`, in parts of one to ten tasks, unless its time to try for the audit lock runs out (above), and `oldest` shows whether operations that never ended are among them.
   The statement counts an operation of a live session without a device as the derivation does: only a device that is offline or retired takes an operation out.
   The count is an upper bound by one condition the statement leaves out: a task whose live main session is interrupted does not turn.
 

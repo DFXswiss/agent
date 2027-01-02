@@ -1189,8 +1189,8 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: fallback, policy-check
-  - Where: `src/agent_runner/sessions/service.py` `vm_unreachable`, `vm_lost`, `vms_lost`, `vms_stopped` (262-329)
-  - Decides: the fate of each session when its VM is unreachable, gone or found stopped: `suspended` (to continue from a checkpoint) or `failed` with `guest_unreachable` / `device_shutdown`, by state and depth.
+  - Where: `src/agent_runner/sessions/service.py` `vm_unreachable`, `vm_lost`, `vms_lost`, `vms_stopped` (295-378)
+  - Decides: the fate of each session when its VM is unreachable, gone or found stopped: left as it is (a session that rests), `suspended` (to continue from a checkpoint) or `failed` with `guest_unreachable` / `device_shutdown`, by state and depth; on an unreachable VM, until its handling ended, every session fails that is not suspended or being resumed.
   - Package: WP-06
 - ID: SE-35
   - Risk: high
@@ -2870,8 +2870,8 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: measure-decide, retry-policy, local-state
-  - Where: `src/agent_runner/vm/lifecycle.py` `VmManager.health_pass` (1675), `_unhealthy` (1707); `src/agent_runner/vm/tasks.py` (51)
-  - Decides: after three failed probes (5 s apart) the VM's sessions are failed `guest_unreachable` and the VM restarted once; a second time it is stopped.
+  - Where: `src/agent_runner/vm/lifecycle.py` `VmManager.health_pass` (2340), `_unhealthy` (2400), `handles_unhealthy` (2425), `_restart_unhealthy` (2431), `_left_stopped` (2452); `src/agent_runner/vm/tasks.py` (69)
+  - Decides: after three failed probes (5 s apart) the VM's sessions are handed to the session area (SE-16: a suspended or resuming session is left as it is, every other one fails `guest_unreachable`) and the VM restarted once; a second time it is stopped; the sessions of a VM that does not run afterwards are handed over once more.
   - Package: WP-01
 - ID: VM-27
   - Risk: medium
@@ -3409,6 +3409,8 @@ covers that.
   - Kind: threshold
   - Where: `src/agent_runner/login/relay.py` `LoginOptions` (61), `LoginSession._complete` (202); `src/agent_runner/login/program_login.py` `ProgramLogin.start`, `ProgramLogin.finish`, `login_body` (the second agent program's device-code login, which takes `url_wait` and `code_margin` of `LoginOptions` and maps its outcome to `timeout`, `login_cli_failed`, `token_invalid`)
   - Decides: `url_wait` 30 s, `prompt_wait` 30 s, `token_wait` 60 s, `code_margin` 5 s, `page_timeout` 30 s, `mail_poll` 5 s, `mail_wait` 600 s, `mail_turn_hold` 11 s, `mail_from`, `verify_wait` 180 s, and the mapping of the program's outcome to `timeout`, `code_invalid`, `login_cli_failed`, `token_invalid`.
+    No login container starts with less than 512 MiB free (`src/agent_runner/login/memory.py` `low`, `LAST_MIB`, a plain bound of the device's memory).
+    How many automatic logins run, and in which order, the hub decides (`agent_hub.requests.places`); the device reports them and waits for the answer (`src/agent_runner/login/slots.py` `place`).
   - Package: WP-25
 - ID: CR-22
   - Risk: low
@@ -5284,6 +5286,8 @@ covers that.
   - Items: GU-14
 - Module: `src/agent_guest/sessions.py`
   - Items: GU-15, GU-20, GU-22, GU-24, GU-25, GU-30, RV-08
+- Module: `src/agent_guest/shown.py`
+  - Items: none - carries out the restore: the session directory a restored session's program is shown comes from the `cwd` of its archive (one form, no choice), and paths of that form are mapped back to the directory on disk (ADR-072 amendment of 2027-01-02)
 - Module: `src/agent_guest/skills.py`
   - Items: AD-04
 - Module: `src/agent_guest/state.py`
@@ -6048,6 +6052,8 @@ covers that.
   - Items: CR-22
 - Module: `src/agent_runner/login/mailcode.py`
   - Items: CR-24
+- Module: `src/agent_runner/login/memory.py`
+  - Items: CR-21
 - Module: `src/agent_runner/login/pages.py`
   - Items: CR-25
 - Module: `src/agent_runner/login/profile.py`
@@ -6066,6 +6072,8 @@ covers that.
   - Items: none - terminal emulation only
 - Module: `src/agent_runner/login/setup_token.py`
   - Items: none - screen parsing only
+- Module: `src/agent_runner/login/slots.py`
+  - Items: CR-21
 - Module: `src/agent_runner/login/unattended.py`
   - Items: CR-23, CR-60
 - Module: `src/agent_runner/logrepeat.py`
