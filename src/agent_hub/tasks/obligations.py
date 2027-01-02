@@ -1370,7 +1370,7 @@ def sweep_job(context: Any) -> int:
     would write nothing takes no lock (`moves`). Every other one is a step in a transaction of its own, so a pass holds
     one task's lock at a time; a step waits for a lock only for a moment and comes first in the next pass otherwise
     (`SWEEP`, `agent_hub.jobs.turns`). One that opened or moved on begins the pass of the links' stored states after
-    its commit (`agent_hub.contexts.linkstates.wake_named`): their lists and figures show it."""
+    its commit (`agent_hub.contexts.linkstates.wake`): their lists and figures show it."""
     from agent_hub.contexts import linkstates  # noqa: PLC0415 - the job imports this module
 
     with transaction(context.pool) as connection:
@@ -1392,6 +1392,6 @@ def sweep_job(context: Any) -> int:
                 bound(connection, wait_ms)
                 found, stepped = sweep_pull(connection, pull, context.clock())
             if stepped:
-                linkstates.wake_named()
+                linkstates.wake()
             still += found is not None and found.state in OPEN_STATES
     return still

@@ -612,10 +612,11 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
         _answer, first = done
         if first is not None:
             context.read_log.opened(first)  # after the commit: a report that is rolled back opens no window
-        if renamed:
-            linkstates.wake_to_tell(renamed)  # as below, and the lists' pages learn of the new reason, event or not
-        elif counted or moved or any(frame == watch.FRAME for _to, frame, _data, _wg in effects.frames):
-            linkstates.wake()  # what the report changed of a link is in the lists after the next pass: begin it now
+        if renamed or counted or moved or any(frame == watch.FRAME for _to, frame, _data, _wg in effects.frames):
+            # what the report changed of a link is in the lists after the next pass: begin it now; the lists' pages
+            # learn of a new reason, event or not. A link that moved may show its `off` on a link of any pull request
+            named = None if moved else [(UUID(item.wg_id), (item.epoch, item.tag)) for item in items]
+            linkstates.wake_to_tell(renamed, named)
         if moved:
             outside_hold.wake()  # an `off` of a link without a name holds only the pull request its watch row says now
         effects.flush()
@@ -1137,9 +1138,8 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
     counted = contained.on(context.config.features)
 
     def announce(replayed: bool) -> None:
-        effects.flush()  # the frames of a link the row made (`store.new_link`)
+        effects.flush()  # the frames of a link the row made (`store.new_link`), and the pass of its state
         if not replayed:
-            linkstates.wake()  # the row may have made a link or named its pull request
             outside_hold.wake()  # and its task worked on it
             if pull is not None:
                 merge_asked.linked(*pull)  # the task's release and its person count for the pull request from now on

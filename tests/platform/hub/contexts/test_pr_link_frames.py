@@ -551,6 +551,11 @@ def owing(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> tuple[st
     _task, session = checkpoints.outbox.session()
     assert device_link(checkpoints, session, tag=TAG)[0] == 200
     assert report(checkpoints, owed.merged(session, review2="missing"))[0] == 200
+    return session, looking(checkpoints, monkeypatch)
+
+
+def looking(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> Callable[[float], list[Any]]:
+    """`owing`'s `looked`, of a job that worked out every link already."""
     monkeypatch.setattr(linkstates, "ASKED", linkstates.Asked())
     job, context, refresh = linkstates.LinkStates(), job_context(checkpoints), linkstates.refresh
     now, keys = [context.clock()], []
@@ -570,7 +575,7 @@ def owing(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> tuple[st
 
     looked(0)
     assert looked(0) == []
-    return session, looked
+    return looked
 
 
 @pytest.mark.parametrize("by", ["person", "device"])
@@ -589,6 +594,46 @@ def test_a_task_that_takes_part_reaches_an_ended_link_with_an_obligation(
         assert involved.involve(ops, main, read, "read", tag=TAG) == (200, {"replayed": False})
     assert looked(0) == [(1, TAG)]
     assert looked(0) == []
+
+
+def test_a_replay_that_marks_two_ended_links_same_reaches_the_one_with_the_obligation(
+    checkpoints: Checkpoints, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The task of the replay never worked on the other link, which another task made under an older key."""
+    ops = Ops(checkpoints.outbox, fleet)
+    first = ops.session()[1]
+    assert rotated.link(ops, first, 1)[0] == 200
+    rotated.rotate(ops, 2)
+    second = ops.session()[1]
+    assert rotated.link(ops, second, 2)[0] == 200
+    assert report(checkpoints, owed.merged(first, review2="missing", tag=rotated.tag(1)))[0] == 200
+    assert report(checkpoints, owed.merged(second, tag=rotated.tag(2), epoch=2))[0] == 200
+    looked = looking(checkpoints, monkeypatch)
+    assert rotated.link(ops, second, 2, aliases=rotated.aliases(1)) == (200, {"replayed": True})
+    assert (1, rotated.tag(1)) in looked(0)
+    assert looked(0) == []
+
+
+@pytest.mark.parametrize(
+    ("operation", "role", "all_of_them"),
+    [("github.get_pull_request", "read", False), ("github.merge_base", "resolved_conflicts", True)],
+)
+def test_a_row_of_another_pull_request_reaches_an_ended_link_only_when_it_may_change_a_link(
+    checkpoints: Checkpoints,
+    fleet: Fleet,
+    owing: tuple[str, Callable[[float], list[Any]]],
+    operation: str,
+    role: str,
+    all_of_them: bool,
+) -> None:
+    """Rows come many times a minute, so one that only says who read a pull request leaves the other ended links out;
+    one that links the pull request names none of those it may concern."""
+    _session, looked = owing
+    _other, main = checkpoints.outbox.session()
+    ops = Ops(checkpoints.outbox, fleet)
+    done = involved.done(ops, main, operation)
+    assert involved.involve(ops, main, done, role, tag=OTHER) == (200, {"replayed": False})
+    assert ((1, TAG) in looked(0)) is all_of_them
 
 
 def test_a_merge_order_shows_on_an_ended_link_with_an_obligation_at_once(
@@ -686,10 +731,8 @@ def test_another_person_of_a_task_reaches_an_ended_link_with_an_obligation(
 
     # a second process, which remembers nothing of this one, stores the person in between
     given(other)
-    waiting = linkstates.TASKS.take()
     linkstates.LinkStates()(context)
     assert shown() == other
-    linkstates.TASKS.add(waiting)
     given(first)
     passes()
     assert (shown(), told(published)) == (first, one(checkpoints))
@@ -711,24 +754,23 @@ def test_another_person_of_a_task_reaches_an_ended_link_with_an_obligation(
     assert shown() == other
 
 
-def test_a_failed_look_for_the_links_of_a_task_is_made_again(
-    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+def test_a_run_without_the_lock_asks_soon_for_the_pass_of_a_change_that_names_no_link(
+    monkeypatch: pytest.MonkeyPatch, woken: list[str]
 ) -> None:
-    """The tasks stay for the next pass, and a run without the lock asks for one soon."""
-    task, _session = checkpoints.outbox.session()
-    monkeypatch.setattr(linkstates, "TASKS", linkstates.Tasks())
-    linkstates.TASKS.add([UUID(str(task))])
-    job, context = linkstates.LinkStates(), job_context(checkpoints)
-    with monkeypatch.context() as broken:
-        broken.setattr(linkstates, "_OF_TASKS", "SELECT 1 / 0 WHERE %(tasks)s::uuid[] IS NOT NULL")
-        job(context)
-    assert linkstates.TASKS.waiting() == {UUID(str(task))}
+    """The process that holds the lock knows nothing of the change."""
     asked: list[str] = []
     monkeypatch.setattr(linkstates, "next_pass", lambda name, _seconds: asked.append(name))
+    for other in ("ASKED", "SETTINGS", "MARKED"):
+        monkeypatch.setattr(linkstates, other, linkstates.Asked())
+    monkeypatch.setattr(linkstates, "TELL", linkstates.Tell())
+    monkeypatch.setattr(linkstates, "MOVED", Event())
+    job = linkstates.LinkStates()
+    linkstates.wake_named()
+    job._again()
+    assert (asked, woken) == ([], [linkstates.JOB])
+    linkstates.wake()
     job._again()
     assert asked == [linkstates.JOB]
-    job(context)
-    assert linkstates.TASKS.waiting() == set()
 
 
 def test_an_obligation_the_hub_opens_begins_the_pass(checkpoints: Checkpoints, woken: list[str]) -> None:

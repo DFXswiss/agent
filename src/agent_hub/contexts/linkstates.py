@@ -71,12 +71,11 @@ which of the two times `opened_at` is: GitHub's opening, or the time of a link.
 moved on or was met since this process worked it out (`_OWED`), every one that owes an obligation once in `WALK_SECONDS`
 and after a change whose caller names no link (`wake`, `UNNAMED`), every link stored as closed whose pull request the
 hub holds as open again while none of its links goes on (`_REOPENED`) and every link it was asked for (`ASKED`, "What is
-left to the pass"), among them those with an open obligation of every task whose person or state changed (`TASKS`). At
-most every `WALK_SECONDS` a pass also takes the next `WALK` links of a walk over all links, which brings what an ended
-link shows up to date. It reads in batches of whole pull requests, at most about `PASS_BATCH` links a statement, each
-batch from one snapshot. One process passes at a time (`LOCK_KEY`); a second one does not wait, and while a change of
-its own waits for its pass it asks again soon (`MISSED`), since the process that passes knows nothing of it. A failure
-of one workgroup is logged and leaves the others.
+left to the pass"). At most every `WALK_SECONDS` a pass also takes the next `WALK` links of a walk over all links, which
+brings what an ended link shows up to date. It reads in batches of whole pull requests, at most about `PASS_BATCH` links
+a statement, each batch from one snapshot. One process passes at a time (`LOCK_KEY`); a second one does not wait, and
+while a change of its own waits for its pass it asks again soon (`MISSED`), since the process that passes knows nothing
+of it. A failure of one workgroup is logged and leaves the others.
 
 **Whole pull requests.** The batches are planned before the snapshots of their facts are taken, and links can be marked
 the same in between. So each snapshot reads the links of its pull requests again and works out only those that have
@@ -781,15 +780,6 @@ _OWED = (
 )
 """The links with an open obligation, each with its obligations and the last step of each. Steps are only added, so the
 same text says that nothing of them changed."""
-_OF_TASKS = (
-    "SELECT q.wg_id, q.epoch, q.tag FROM hub.merge_obligation_open q"
-    " JOIN hub.pr_link l ON l.wg_id = q.wg_id AND l.epoch = q.epoch AND l.tag = q.tag"
-    " WHERE l.task_id = ANY(%(tasks)s::uuid[]) OR EXISTS (SELECT 1 FROM hub.pr_involvement i"
-    " WHERE i.wg_id = q.wg_id AND i.epoch = q.epoch AND i.tag = q.tag AND i.task_id = ANY(%(tasks)s::uuid[]))"
-    " GROUP BY q.wg_id, q.epoch, q.tag"
-)
-"""The links with an open obligation of the tasks of `TASKS`: their own, and those they took part in, for which such
-a task may be the watching one (`watch.watching_sql`)."""
 _WG = "(SELECT %(wg)s::uuid)"
 """The workgroup where its links are looked up by key. As a subquery the planner cannot compare the ID with its
 statistics: it took a workgroup newer than them for empty, read every link of it to find those of a batch and passed
@@ -1440,29 +1430,6 @@ class Tell:
 TELL = Tell()
 
 
-class Tasks:
-    """The tasks whose person or state changed since the last pass of this process took them (the signal `task.links`):
-    the next pass works out their links with an open obligation (`_OF_TASKS`), which it would leave out once ended."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._tasks: set[UUID] = set()
-
-    def add(self, tasks: Iterable[UUID]) -> None:
-        with self._lock:
-            self._tasks.update(tasks)
-
-    def take(self) -> set[UUID]:
-        with self._lock:
-            found, self._tasks = self._tasks, set()
-        return found
-
-    def waiting(self) -> set[UUID]:
-        with self._lock:
-            return set(self._tasks)
-
-
-TASKS = Tasks()
 MOVED = threading.Event()
 """A pull request opened, ended or got its task by a title since the last pass of this process began to read
 (`wake_moved`): the next pass finds its links itself, so nothing else here names them."""
@@ -1772,9 +1739,9 @@ class LinkStates:
 
     def _again(self) -> None:
         """The run got no lock: no other process knows what a change of this one left to it (`SETTINGS`, `ASKED`,
-        `MARKED`, `TELL`, `MOVED`, `UNNAMED`, `TASKS`), and no event comes when the lock is free, so the next run comes
+        `MARKED`, `TELL`, `MOVED`, `UNNAMED`), and no event comes when the lock is free, so the next run comes
         soon (`MISSED`). The other process may have read the links before that change."""
-        if MOVED.is_set() or UNNAMED.is_set() or any(each.waiting() for each in (SETTINGS, ASKED, MARKED, TELL, TASKS)):
+        if MOVED.is_set() or UNNAMED.is_set() or any(each.waiting() for each in (SETTINGS, ASKED, MARKED, TELL)):
             next_pass(JOB, MISSED[min(self._missed, len(MISSED) - 1)])
             self._missed += 1
 
@@ -1811,7 +1778,6 @@ class LinkStates:
                 found = connection.execute(_WGS, (NOBODY,)).fetchall()
                 connection.commit()
                 peers = self._peers(connection)
-                self._of_tasks(connection)
                 asked = ASKED.take()  # after the statements above: what they fail with leaves the links asked for
                 for wg, keys in peers.items():
                     asked[wg] = list(dict.fromkeys(asked.get(wg, []) + keys))
@@ -1865,24 +1831,6 @@ class LinkStates:
         for wg, keys in back.items():
             ASKED.leave(wg, keys)
         return back
-
-    def _of_tasks(self, connection: Connection) -> None:
-        """Ask this pass for the links the changed tasks concern (`TASKS`). They are named, not found by a comparison
-        with what an earlier pass read: a task changed twice may be again as that pass read it, while the row holds what
-        was true in between. When the statement fails, the tasks are left to the next pass."""
-        tasks = TASKS.take()
-        if not tasks:
-            return
-        try:
-            with connection.transaction():
-                connection.execute(store.NO_JIT)
-                found = connection.execute(_OF_TASKS, {"tasks": list(tasks)}, prepare=False).fetchall()
-        except psycopg.Error:
-            TASKS.add(tasks)
-            LOG.exception("%s looks for the links of changed tasks: failed", JOB)
-            return
-        for wg, keys in _by_workgroup(found).items():
-            ASKED.leave(wg, keys)
 
     def _peers(self, connection: Connection) -> dict[UUID, list[Key]]:
         """Every link of the pull requests of the links whose setting changed (`SETTINGS`), by workgroup; those of a
@@ -2083,8 +2031,9 @@ def wake() -> None:
 
 
 def wake_named() -> None:
-    """`wake` for a caller that named each ended link its change shows on (`ASKED`, `TASKS`), or whose change is a new
-    step of an obligation, which the pass finds itself (`_OWED`): the other ended links stay out of that pass."""
+    """`wake` for a caller that named each ended link its change shows on (`ASKED`): the other ended ones stay out of
+    that pass. Only for the changes that come many times a minute - a decision of the auto-merge, a task that takes part
+    in a pull request and a device's report of its watches; every other one is a `wake`, which needs no such care."""
     wake_job(JOB)
 
 
