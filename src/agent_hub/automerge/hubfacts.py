@@ -97,8 +97,8 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   all causes, and for how long at most as unread, `Doubt`. The end of the build reads those tips again, and where one
   is another commit or does not read, or where the repository has another default branch now, the build is `Moved`
   (`_still`): the head stays held until the next build, which judges the new state. The workflow runs are read for a
-  head with a skipped check run whatever the lifecycle names. A push to the base makes the kept facts due like every change of it ("Due"),
-  so a held pull request needs no push of its own.
+  head with a skipped check run whatever the lifecycle names. A push to the base makes the kept facts due like every
+  change of it ("Due"), so a held pull request needs no push of its own.
 - **Light checks the platform runs** (ADR-3826, amendment of 2026-12-28): a head of a repository of
   `coordinator.light.PLATFORM` needs the aggregate status of the CI controller (`light.STATUS`, `agent/ci`) on the head
   itself, whatever its lifecycle requires. It counts only from the controller's account (`light.controller`) and only
@@ -2037,10 +2037,10 @@ def _place(gone: Mapping[int, frozenset[str]], said: Collection[Said]) -> tuple[
 
 async def _base_workflows(read: Any, repo: str, tip: str) -> Said:
     """The paths of the workflow files the base has at `tip`, the commit its branch points to. `OPEN` for a listing that
-    does not read (`_unread_at`), a first `404` among them (`AppRead._defines`); `NEVER` for one the commit fixes and that
-    proves no file deleted: a `404` GitHub said twice (it does not tell a base without workflows from a failure of the
-    access), one that is empty, may be cut (`LISTING_MAX`) or is out of form: each entry names one file of its own by
-    its bare name, in form (`_is_path`), and by the path of exactly that name, as GitHub does, since any other name
+    does not read (`_unread_at`), a first `404` among them (`AppRead._defines`); `NEVER` for one the commit fixes and
+    that proves no file deleted: a `404` GitHub said twice (it does not tell a base without workflows from a failure of
+    the access), one that is empty, may be cut (`LISTING_MAX`) or is out of form: each entry names one file of its own
+    by its bare name, in form (`_is_path`), and by the path of exactly that name, as GitHub does, since any other name
     could make a workflow the base has look deleted.
     Read at the SHA, never by the base's name, as `_definition_file` says; kept in `SETTLED`, so all pull requests of
     the base share one request per commit of it."""
@@ -3041,8 +3041,7 @@ async def _check_facts(
     left = LeftOut()  # the suites that are no check of the head
     rows = heavyrows.UNJUDGED  # the state of the check of the rows of the heavy runs (`heavyrows`)
     required_workflows: str | None = None  # the state of the required workflows; None: the lifecycle requires none
-    workflows: tuple[str, ...] = ()
-    names: tuple[str, ...] = ()
+    workflows, names = tuple[str, ...](), tuple[str, ...]()
     runs: list[dict[str, Any]] | None = None
     still_open: dict[str, Any] | None = None
     details: dict[str, Any] = {"not_started": [], "helpers": [], "time_limit": []}
