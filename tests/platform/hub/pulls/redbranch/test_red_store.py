@@ -5,6 +5,7 @@ this platform's own repository."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -799,6 +800,54 @@ def test_a_late_delivery_completes_the_origin(world: World) -> None:
     assert len(world.audit()) == 1
 
 
+def test_a_late_merge_is_named_in_a_cause_of_the_rows_while_a_newer_head_waits(world: World) -> None:
+    """Red on the old state: the cause of the rows got no pull request until the newer head had a verdict."""
+    world.rule()
+    world.push("a")
+    world.light_checks("a")
+    assert world.step(60)
+    world.push("b", "a")  # the delivery of its merge is late
+    world.runs(one=None)
+    world.light_checks("b", runs="failure")
+    assert world.step(60)
+    first = world.causes()["rows"]
+    assert first.came == Origin(sha("b"), sha("a"), pulls=(), unnamed=1)
+    world.push("c", "b", pull=13)
+    world.check("c", types=None)
+    assert not world.step(1)
+    world.merged(12, "b")
+    assert world.step(1)
+    named = world.causes()["rows"]
+    assert named == replace(first, came=Origin(sha("b"), sha("a"), pulls=(12,)), pulls_total=1)
+    assert not world.step(1)
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_a_late_merge_of_an_unjudged_commit_is_named_only_while_the_hub_knows_the_way(
+    world: World, *, known: bool
+) -> None:
+    world.rule()
+    world.push("a")
+    world.light_checks("a")
+    assert world.step(60)
+    world.push("b", "a")
+    world.light_checks("b", runs="failure")
+    assert world.step(60)
+    world.push("c", "b", pull=13)
+    world.runs(one=None)
+    world.light_checks("c", runs="failure")
+    assert world.step(60)
+    first = world.causes()["rows"].came
+    assert first == Origin(sha("c"), sha("a"), unjudged=1, pulls=(13,), unnamed=1)
+    world.push("d", "c", pull=14)
+    world.check("d", types=None)
+    world.merged(12, "b")
+    if not known:
+        world.writer.execute("UPDATE hub.core_branch_head SET before_sha = NULL WHERE head_sha = %s", (sha("c"),))
+    assert world.step(1) is known
+    assert world.causes()["rows"].came == (replace(first, pulls=(12, 13), unnamed=0) if known else first)
+
+
 def test_a_branch_a_delivery_writes_is_left_to_the_next_pass(world: World, owner: psycopg.Connection[Any]) -> None:
     world.push("a")
     world.check("a", types="success")
@@ -1144,6 +1193,23 @@ def test_the_length_of_each_list_is_kept_when_it_is_written(world: World) -> Non
     shown = store.shown(light, {})["red"]
     assert (shown["checks_total"], shown["causes"][0]["pulls_total"]) == (1, 3)
     assert world.rows(pulls.format("pulls = NULL")) == [(None,)]
+
+
+@pytest.mark.parametrize("whole", [False, True])
+def test_the_answer_names_the_stored_numbers_and_counts_no_list(world: World, *, whole: bool) -> None:
+    """Numbers no length of the lists gives: an answer that counts them again fails here."""
+    world.green("a")
+    world.push("b", "a", pull=12)
+    world.check("b", types="failure")
+    assert world.step(1)
+    light = world.light()
+    assert light is not None
+    assert light.red is not None
+    (cause,) = light.red.causes
+    red = replace(light.red, checks_total=250, causes=(replace(cause, pulls_total=240),))
+    shown = store.shown(replace(light, red=red), {}, whole=whole)["red"]
+    assert (shown["checks"], shown["checks_total"]) == (["types"], 250)
+    assert (shown["causes"][0]["pulls"], shown["causes"][0]["pulls_total"]) == ([12], 240)
 
 
 def test_the_answer_of_the_summary_names_each_cause(world: World) -> None:

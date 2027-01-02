@@ -20,7 +20,8 @@ alias has no mapping (`read_error` `alias_unmapped`: kept, never skipped). A pas
 4. lists the branches of each entry the same way in `hub.core_branch`: new ones `listed_at`, removed ones
    `unlisted_at`, returning ones listed again. Once the pass committed, the job `pulls.red_branches` is told of the
    repositories with such a branch (`agent_hub.pulls.redbranch.told`): it ends the red phase of an unlisted one. The
-   organization's browsers get the frame `pulls` with it (`agent_hub.pulls.frames`), also where no branch was red.
+   organization's browsers get the frame `pulls` with the commit itself (`agent_hub.pulls.frames.tell_org`), also where
+   no branch was red: no later pass finds the change again.
 
 An entry with `when: reached` (ADR-2869) takes part in a pass only while the App reaches its repository: while
 `hub.installation_reach` of the organization names it, GitHub's last answer that the job `pulls.linked` keeps. A
@@ -516,14 +517,18 @@ def write_list(
     )
 
 
-def _tell(org_id: UUID | str, result: SyncResult) -> None:
-    """After the commit of a pass: where it listed or unlisted a branch, whatever its verdict, the organization's pages
-    read the branches again, and the job of the red branches ends the red phases of the ones it unlisted and judges the
-    ones it listed."""
+def _show(connection: Any, org_id: UUID | str, result: SyncResult) -> None:
+    """With the commit of a pass that listed or unlisted a branch, whatever its verdict, the organization's pages read
+    the branches again."""
+    if result.moved:
+        frames.tell_org(connection, UUID(str(org_id)))
+
+
+def _announce(result: SyncResult) -> None:
+    """After the commit of a pass: the job of the red branches ends the red phases of the branches it unlisted and
+    judges the ones it listed."""
     from agent_hub.pulls.redbranch import told  # noqa: PLC0415 - its job imports this module
 
-    if result.moved:
-        frames.send([org_id])
     told.announce(result.moved, lists=True)  # a repository that came back has the lists it had
 
 
@@ -553,8 +558,9 @@ def sync_repos(context: Any) -> SyncResult | None:
             now,
             overview_names=_locked_setting(connection, org_id),
         )
+        _show(connection, org_id, result)
         _measured(connection, org_id, result, now, effects)
-    _tell(org_id, result)
+    _announce(result)
     effects.flush()
     _written(org_id, result)
     return result
@@ -618,8 +624,9 @@ def sync_overview(context: Any) -> SyncResult | None:
             now,
             overview_names=names,
         )
+        _show(connection, org_id, result)
         _measured(connection, org_id, result, now, effects)
-    _tell(org_id, result)
+    _announce(result)
     effects.flush()
     _written(org_id, result)
     return result

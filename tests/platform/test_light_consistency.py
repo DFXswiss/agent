@@ -135,6 +135,7 @@ LISTED = {
         "tests/platform/test_ci_pins.py",
         "tests/platform/test_ci_plan.py::test_the_committed_tables_name_every_test_file_of_the_plan",
         "tests/platform/test_ci_token_apart.py",
+        "tests/platform/test_ci_workflow_table.py",
         "tests/platform/test_ci_workflows.py",
         "tests/platform/test_contracts_version.py",
         "tests/platform/test_coverage_config.py",
