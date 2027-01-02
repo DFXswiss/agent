@@ -28,6 +28,8 @@ of `sessions.extensions`.
   and never started again (HOT-34): the next prompt of a main session of it continues on another VM from the newest
   checkpoint, and a child of it fails `vm_start_failed` at its next instruction (`prompts.resume`). When the VM stays
   stopped, the VM manager calls this once more after the stop: a session resumed since the first call fails as well.
+  Until that call is done (`Vms.handles_unhealthy`) `vms_stopped` and `vm_lost` suspend no session of the VM, which
+  that call would then take for a resting one: `vms_stopped` leaves them to it, `vm_lost` fails those that run.
 - `vms_lost()` (task `guestlink`, once after the startup reconciliation of the VM area, ADR-087 section 3.7): a
   session that has not ended and ran in a VM whose instance is gone (a host reboot or a deleted instance: its row is
   `deleted` or missing) fails with `guest_unreachable`, so the hub places a successor instead of showing the task
@@ -45,7 +47,8 @@ of `sessions.extensions`.
   monitor itself had started it; no other wake-up starts it yet (ADR-076, addendum of 2026-12-14).
   A start cut off after `agent_starting` (the hub does not lead a start state back) fails
   `device_shutdown` like an earlier interrupted start, so the next follow-up starts a new main session. Sessions with
-  a start or stop task are left to it.
+  a start or stop task are left to it, and those of an unhealthy VM being handled to `vm_unreachable`. That handling
+  is known in memory only: after a restart of the daemon in the middle of it, its sessions are suspended here.
 - `run_journals(stopping)` (task `guestlink`): one journal loop (`consume.VmJournal`) per running VM, started when a
   VM becomes running (at the latest after `POLL_S`, at once for a session start) and cancelled when it no longer
   runs; a loop that fails is restarted with backoff (1 s doubling to 30 s).
@@ -309,13 +312,16 @@ class SessionService:
         resting child are left as they are; a
         working or idle main session is suspended like in a stopped VM (`vms_stopped`, reason `vm_lost`); only a
         session still starting, or a child that was not resting (its conversation exists only on its VM), fails
-        `guest_unreachable`. Returns the number of sessions changed."""
+        `guest_unreachable`. When the instance goes while the VM is handled as unhealthy, the rule of `vm_unreachable`
+        holds: only a suspended or resuming session is left. Returns the number of sessions changed."""
         env = self.env
+        unhealthy = env.vms.handles_unhealthy(row.id)
         ended: list[tuple[str, str]] = []
         async for conn, session in self._each(row.id):
-            if session.state in ("suspended", "resuming") or (session.depth > 0 and session.state in RESTING):
+            rests = session.depth > 0 and session.state in RESTING and not unhealthy
+            if session.state in ("suspended", "resuming") or rests:
                 continue  # resting, or being resumed right now (on another VM: `prompts.resume`)
-            if session.depth == 0 and session.state in ("working", "idle"):
+            if session.depth == 0 and session.state in ("working", "idle") and not unhealthy:
                 if session.state == "working":
                     await records.advance(conn, env.outbox, session.id, "idle", at=env.at(), reason=VM_LOST)
                 await records.advance(conn, env.outbox, session.id, "suspended", at=env.at(), reason=VM_LOST)
@@ -355,6 +361,9 @@ class SessionService:
                 continue
             row = await vm_records.get(Lent(conn), session.vm_id)  # no second connection while one is held
             if row is None or row.state != "stopped":
+                continue
+            # asked after the row: the handling that stopped the VM runs still, or its last report is done
+            if env.vms.handles_unhealthy(row.id):
                 continue
             if session.state in STRANDED_START:
                 if await fail(conn, env.outbox, session.id, "device_shutdown", at=env.at()):

@@ -65,6 +65,9 @@ class PathVms:
     async def wait_reconciled(self) -> None:
         await self.manager.wait_reconciled()
 
+    def handles_unhealthy(self, vm_id: str) -> bool:
+        return self.manager.handles_unhealthy(vm_id)
+
 
 def run(rig: Rig, harness: Any, body: Any) -> None:
     async def main() -> None:
@@ -335,6 +338,62 @@ def test_a_suspended_child_of_a_vm_set_aside_ends_at_its_next_instruction(rig: R
         found.session_env.desired = deciding({"sessions": [wire(desired(1, state="suspended", depth=1))]})
         assert await Resumer(found.session_env).resume(await found.stored(sid)) == "vm_start_failed"
         assert (await found.transitions(sid))[-1] == ("failed", "vm_start_failed")
+
+    run(rig, harness, body)
+
+
+@pytest.mark.parametrize("case", ["reconcile", "instance lost"])
+def test_nobody_suspends_a_session_that_runs_while_its_unhealthy_vm_is_handled(
+    rig: Rig, harness: Any, case: str
+) -> None:
+    """A main session and a child resumed after the first report of the failed probes fail `guest_unreachable`, also
+    when a reconcile looks for the sessions of stopped VMs between the stop and the second report, or when the
+    instance goes before the stop: suspended, their accepted prompt would stay unanswered. The session still suspended
+    stays, and after the handling a reconcile suspends what runs in the stopped VM as before."""
+
+    async def body(env: Any, found: Any, manager: VmManager, starter: Starter) -> None:
+        service = wired(found, manager, env)
+        for n in (1, 2, 3):
+            assert (await starter.start(desired(n))).started
+        ids = [desired(n).session_id for n in (1, 2, 3)]
+        vm_id = (await found.stored(ids[0])).vm_id
+        assert vm_id is not None
+        assert {(await found.stored(sid)).vm_id for sid in ids} == {vm_id}
+        row = await vm_records.get(env.pool, vm_id)
+        assert row is not None
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET state = 'suspended' WHERE id = ANY(%s)", (ids,))
+            await conn.execute("UPDATE runner.session SET depth = 1, parent_id = %s WHERE id = %s", (ids[0], ids[2]))
+        seen: list[str] = []
+
+        async def on_unreachable(reported: VmRow) -> None:
+            seen.append(reported.state)
+            if reported.state == "stopped":
+                await service.vms_stopped()  # the reconcile's last step, before the second report
+            await service.vm_unreachable(reported)
+            if len(seen) == 1:
+                async with env.pool.connection() as conn:
+                    for sid, state in zip(ids[1:], ("working", "idle"), strict=True):
+                        await conn.execute("UPDATE runner.session SET state = %s WHERE id = %s", (state, sid))
+                if case == "instance lost":
+                    harness.fake.instances.pop(row.lima_name)
+
+        manager.on_unreachable = on_unreachable
+        manager._recovered.add(vm_id)  # it was restarted once already: it stays stopped now
+        harness.fake.farm.halt(row.lima_name)
+        for _ in range(UNHEALTHY_LIMIT):
+            await manager.health_pass()
+        lost = case == "instance lost"
+        assert seen == (["running"] if lost else ["running", "stopped"])
+        assert ((await vm_records.get(env.pool, vm_id)) or row).state == ("deleted" if lost else "stopped")
+        assert [await state_of(env, sid) for sid in ids] == ["suspended", "failed", "failed"]
+        for sid in ids[1:]:
+            assert (await found.transitions(sid))[-1] == ("failed", "guest_unreachable")
+        if not lost:
+            async with env.pool.connection() as conn:
+                await conn.execute("UPDATE runner.session SET state = 'working' WHERE id = %s", (ids[0],))
+            assert await service.vms_stopped() == 1
+            assert (await found.transitions(ids[0]))[-1] == ("suspended", "device_restart")
 
     run(rig, harness, body)
 

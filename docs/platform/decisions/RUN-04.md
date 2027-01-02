@@ -133,6 +133,10 @@ a start transition waits at most for the current page's commit.
     The VM is stopped and started again with its own disk, so a session its guest had suspended is still `suspended` there and its next prompt or instruction resumes it on that VM.
     When the VM does not run after that (a second failure, no room for the restart, a restart that failed), the VM manager calls it once more after the stop.
     A session resumed between the two calls then fails `guest_unreachable` too: its agent ended with the VM, and no guest reports that.
+    Until that call is done (`VmManager.handles_unhealthy`) nothing else suspends a session that runs in the VM, because the call would then take it for a resting one and its accepted prompt would stay unanswered.
+    So `vms_stopped` leaves the sessions of such a VM to the call, and `vm_lost`, when the instance goes meanwhile, fails them by the same rule.
+    The pauses (idle, credit, model) need no such check: each suspends a session only after its guest carried out the pause.
+    The mark is held in memory: after a restart of the daemon in the middle of the handling, `vms_stopped` suspends the main sessions of the stopped VM with `device_restart`, as after every restart of the device.
     One still `suspended` or `resuming` stays; a resume that does not get through is tried again at most ten times and then fails, and the hub's watchdog ends a `resuming` session, also a child's, after 20 minutes.
     A VM that stays `stopped` (a second failure, no room for the restart) is started again by the next prompt or instruction of a suspended session of it.
     Without room for any VM that resume fails `capacity_exhausted`: the hub places the next attempt of a main session with the prompt, and a child ends with it.

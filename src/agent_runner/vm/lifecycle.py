@@ -148,7 +148,8 @@ Further rules:
   idle one, `SessionService.vm_unreachable`) and restarted once; when it fails
   again after that restart, or the restart fails, it stays stopped and is reported (`vm.unhealthy_stopped`). A VM left
   stopped is reported through `on_unreachable` once more after the stop, before anybody may start it again: a session
-  that was suspended or resuming at the first report and ran by then fails like the others (`_left_stopped`).
+  that was suspended or resuming at the first report and ran by then fails like the others (`_left_stopped`). Until
+  that report is done the session area suspends no session that runs in the VM (`handles_unhealthy`).
 - A VM whose instance is gone when it is stopped (`LimaNotFound`, HOT-38) is never put back to `running`: its row is
   deleted at once (`_lost`, `vm.instance_missing`) and `rebuild_pass()` (task `vm-pool`) makes a fresh VM of the
   newest golden for its workgroup; the sessions continue from their checkpoints at their next prompt. A lost VM without
@@ -515,6 +516,7 @@ class VmManager:
         self._refill_wanted = asyncio.Event()
         self._failures: dict[str, int] = {}
         self._recovered: set[str] = set()
+        self._in_handling: set[str] = set()  # the unhealthy VMs handled right now (`handles_unhealthy`)
         # Workgroup VMs whose instance was found missing, waiting for their fresh successor (`rebuild_pass`).
         self._rebuild: dict[str, VmRow] = {}
         self._implausible = False  # the last listing of `missing_pass` was not believed (logged once)
@@ -2406,15 +2408,25 @@ class VmManager:
                 if current is not None and current.state != "deleted":
                     await self._lost(current)
             return
-        await self.on_unreachable(row)
-        async with self.claims.alone(row.wg_id, row.id, "restart", cpus=row.cpus):
-            try:
-                await self._restart_unhealthy(row)
-            except BaseException:  # also on cancellation: the VM may be stopped already
-                with contextlib.suppress(Exception):  # the failure itself is raised, never one of the report
-                    await self._left_stopped(row)
-                raise
-            await self._left_stopped(row)
+        self._in_handling.add(row.id)
+        try:
+            await self.on_unreachable(row)
+            async with self.claims.alone(row.wg_id, row.id, "restart", cpus=row.cpus):
+                try:
+                    await self._restart_unhealthy(row)
+                except BaseException:  # also on cancellation: the VM may be stopped already
+                    with contextlib.suppress(Exception):  # the failure itself is raised, never one of the report
+                        await self._left_stopped(row)
+                    raise
+                await self._left_stopped(row)
+        finally:
+            self._in_handling.discard(row.id)
+
+    def handles_unhealthy(self, vm_id: str) -> bool:
+        """Whether the handling of the unhealthy VM runs, from before its first `on_unreachable` until after its last:
+        a session that runs in the VM meanwhile is failed by that report, and nobody else suspends it
+        (`SessionService.vms_stopped`, `vm_lost`). Only in memory: a restarted daemon handles no VM."""
+        return vm_id in self._in_handling
 
     async def _restart_unhealthy(self, row: VmRow) -> None:
         """Stop the VM and start it again once; at the second failure it stays stopped (the caller holds the VM)."""

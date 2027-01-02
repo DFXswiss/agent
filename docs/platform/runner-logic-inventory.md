@@ -1189,8 +1189,8 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: fallback, policy-check
-  - Where: `src/agent_runner/sessions/service.py` `vm_unreachable`, `vm_lost`, `vms_lost`, `vms_stopped` (292-369)
-  - Decides: the fate of each session when its VM is unreachable, gone or found stopped: left as it is (a session that rests), `suspended` (to continue from a checkpoint) or `failed` with `guest_unreachable` / `device_shutdown`, by state and depth; on an unreachable VM every session fails that is not suspended or being resumed.
+  - Where: `src/agent_runner/sessions/service.py` `vm_unreachable`, `vm_lost`, `vms_lost`, `vms_stopped` (295-378)
+  - Decides: the fate of each session when its VM is unreachable, gone or found stopped: left as it is (a session that rests), `suspended` (to continue from a checkpoint) or `failed` with `guest_unreachable` / `device_shutdown`, by state and depth; on an unreachable VM, until its handling ended, every session fails that is not suspended or being resumed.
   - Package: WP-06
 - ID: SE-35
   - Risk: high
@@ -2870,7 +2870,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: measure-decide, retry-policy, local-state
-  - Where: `src/agent_runner/vm/lifecycle.py` `VmManager.health_pass` (2338), `_unhealthy` (2398), `_restart_unhealthy` (2419), `_left_stopped` (2440); `src/agent_runner/vm/tasks.py` (69)
+  - Where: `src/agent_runner/vm/lifecycle.py` `VmManager.health_pass` (2340), `_unhealthy` (2400), `handles_unhealthy` (2425), `_restart_unhealthy` (2431), `_left_stopped` (2452); `src/agent_runner/vm/tasks.py` (69)
   - Decides: after three failed probes (5 s apart) the VM's sessions are handed to the session area (SE-16: a suspended or resuming session is left as it is, every other one fails `guest_unreachable`) and the VM restarted once; a second time it is stopped; the sessions of a VM that does not run afterwards are handed over once more.
   - Package: WP-01
 - ID: VM-27

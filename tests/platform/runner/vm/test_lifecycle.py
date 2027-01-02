@@ -1275,11 +1275,13 @@ def test_a_vm_that_does_not_run_after_its_handling_is_reported_once_more(
 
     async def body(manager: VmManager) -> Any:
         reports: list[tuple[str, bool]] = []
+        handled: list[bool] = []
 
         async def on_unreachable(reported: Any) -> None:
             current = await records.get(manager.env.db, reported.id)
             assert current is not None
             reports.append((current.state, manager.claims.holder(row.id) is not None))
+            handled.append(manager.handles_unhealthy(row.id))
             if case == "instance lost":
                 harness.fake.instances.pop(row.lima_name)
             if raised is not None and len(reports) == 2:
@@ -1307,6 +1309,8 @@ def test_a_vm_that_does_not_run_after_its_handling_is_reported_once_more(
                 await manager._unhealthy(row)
         final = await records.get(manager.env.db, row.id)
         assert final is not None
+        assert all(handled)  # the session area is told that the handling runs, and that it ended
+        assert manager.handles_unhealthy(row.id) is False
         return reports, final.state
 
     reports, final = harness.run(body)
