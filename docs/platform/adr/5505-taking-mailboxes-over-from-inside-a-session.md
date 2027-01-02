@@ -38,6 +38,8 @@ A command of the agent tool that calls an external provider works from every pla
    `done` and `fault` carry `delay`, the time the provider asks to wait before the next call of the login, which the sender keeps.
 3. A provider that cannot be reached, answers with a server error or answers in a form the client does not read is `fault` with `unreachable`, `response_invalid` or `fault`: the provider's own failure, never a refusal of the platform and never a failure of the request.
 4. The runner's handler (`agent_runner.login.kas_call`) checks the opened body against the contract, asks the hub once more whether it still serves the request directly before the call (`Flow.confirm`), and makes the call with the tool's client (`agent_platform.kas`), so the person's computer and the device send the same calls.
+   A hub that gives no answer to that question (`429`, a `5xx`, no answer or one that does not verify) refused nobody: the device makes no call, sends nothing to the provider and answers `failed` with `upstream_unreachable`.
+   The tool reads that failure as nothing sent (`kas_device.NOT_SENT`), so `password_replaced` is false for it.
 5. The request travels on the routes of every device request, `POST /v1/device-requests` and `GET /v1/device-requests/{id}`.
    No route is added, so the list of the response times and the hub call inventory get no row: the hub stores and relays the sealed request within the maximum of these routes, and the call of the provider runs outside every request of the hub, with its status read through `GET /v1/device-requests/{id}`.
 6. One call of a person is open on a device at a time, like every device request without a subject: the command sends its calls one after the other and waits for each answer.
