@@ -4,7 +4,8 @@ that ended, every link named in the clear, 20 involvement rows per link. On top 
 core ones a reader keeps (`hub.core_repo`), 200 open links of closed tasks are marked same with a link that ended
 (`groups`) - in two distributions, each test once with either (`DISTRIBUTIONS`): 200 pairs, and one pull request of all
 200 links with one root, whose links each find 200 others -, and every link has a watch row that names the pull
-request of its group's root, which `hub.core_pull_task` ties to the link's task - but the roots in `Tied.untied`, which stay without a tie.
+request of its group's root, which `hub.core_pull_task` ties to the link's task - but the roots in
+`Tied.untied`, which stay without a tie.
 
 - `WORK pulls.linked_tied`: the transactions of `agent_hub.pulls.linked` that read the ties of a group, each from its
   begin to the end of its commit - `spread` naming `SETTLE_MAX` links (`_SPREAD_FOUND`, `_SPREAD`), `settle` settling

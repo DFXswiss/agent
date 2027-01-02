@@ -636,8 +636,7 @@ _ASKED = "(l.wg_id, l.epoch, l.tag) IN (SELECT * FROM unnest(%(wgs)s::uuid[], %(
 """The links `l` a call of `links` asks for."""
 _LINKS = (
     # what `PULL_OFF` asks of the group of a link, once per group and not once per link (`merge_requests.read_groups`)
-    merge_requests.read_groups(_ASKED)
-    + " SELECT l.wg_id, l.epoch, l.tag, l.task_id, t.org_id, t.state <> 'closed',"
+    merge_requests.read_groups(_ASKED) + " SELECT l.wg_id, l.epoch, l.tag, l.task_id, t.org_id, t.state <> 'closed',"
     " l.outcome IS NOT NULL OR w.state IS NOT DISTINCT FROM 'merged', s.setting, s.conditions,"
     " EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = l.task_id AND m.mode = %(mode)s AND m.state = 'on'),"
     " COALESCE(r.enabled, true), r.identity_id,"
@@ -660,7 +659,7 @@ _LINKS = (
     " LEFT JOIN hub.auto_merge_state a ON a.wg_id = l.wg_id AND a.epoch = l.epoch AND a.tag = l.tag"
     " WHERE " + _ASKED
 )
-NO_JIT ="SELECT pg_catalog.set_config('jit', 'off', %s)"
+NO_JIT = "SELECT pg_catalog.set_config('jit', 'off', %s)"
 """JIT off before `_LINKS` (`links`), for the rest of the transaction (true) or, where each statement runs on its own,
 of the session, which the pool resets after its borrower (false). As `contexts.linkstates` has it for its pass: the
 planner counts every branch of `PULL_OFF` for every link, most of which no link takes, so its estimate passes
