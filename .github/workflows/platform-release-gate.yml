@@ -620,8 +620,8 @@ jobs:
 
 
           def wait_for_older(repo):
-              """Wait until no older run of this workflow runs with a job that was not skipped, so the newest judging run
-              judges last. A queued one is not waited for: it looks for a newer run first and finds this one. An older
+              """Wait until no older run of this workflow is in progress with a job that was not skipped, so the newest
+              judging run judges last. A queued one is not waited for: it looks for a newer run first and finds this one. An older
               run that runs finds this one within seconds as well; past ORDER_WAIT_SECONDS this run judges all the same,
               since a verdict an older run began to post before it could see this run has landed by then
               (POST_SECONDS), and every later post of it looks first."""
