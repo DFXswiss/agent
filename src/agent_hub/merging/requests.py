@@ -1164,6 +1164,64 @@ GROUP_TIE = (
 )
 """The pull request of a link without a name or a tie of its own by the ties of the links marked same with it: nothing,
 and no tie read, for a link marked same with no other one."""
+_READ_ROOT = {"wg": "r.wg_id", "root": "(r.root_epoch, r.root_tag)"}
+
+
+def read_groups(asked: str) -> str:
+    """The `WITH` of a statement that reads many links `l` of `hub.pr_link` at once (`asked`: the condition that holds
+    for them): `named_pull`, the rows of `NAMED_PULL` of each of these links by its key, and `group_tie`, the row of
+    `GROUP_TIE` of each of their groups by its root (`READ_NAMED_PULL`, `READ_GROUP_TIE`). What holds for a group - the
+    name its links agree on, whether a tie contradicts a name, the pull request its ties say - is worked out once per
+    group and name and not once per link: the ties of a group are read for all its links, so asked for each of 200
+    links of one pull request they took 1.3 s (`tests/platform/hub/contexts/test_pr_link_tied_timing.py`)."""
+    root = "coalesce(l.same_epoch, l.epoch) AS root_epoch, coalesce(l.same_tag, l.tag) AS root_tag"
+    names = (
+        held.MEMBERS.format(**_READ_ROOT)
+        + " JOIN hub.pr_link_pull n ON n.wg_id = g.wg_id AND n.epoch = g.epoch AND n.tag = g.tag"
+    )
+    roots = "SELECT DISTINCT wg_id, root_epoch, root_tag FROM asked"
+    same_root = "d.wg_id = a.wg_id AND d.root_epoch = a.root_epoch AND d.root_tag = a.root_tag"
+    return (
+        # the links asked for, each with its group's root and its own name
+        f"WITH asked AS MATERIALIZED (SELECT l.wg_id, l.epoch, l.tag, {root}, n.tag IS NOT NULL AS named, n.org_id,"
+        " n.repo, n.number FROM hub.pr_link l LEFT JOIN hub.pr_link_pull n ON n.wg_id = l.wg_id AND n.epoch = l.epoch"
+        f" AND n.tag = l.tag WHERE {asked}),"
+        # the one name the links of a group agree on, for the groups of the links without a name of their own
+        " agreed AS MATERIALIZED (SELECT r.wg_id, r.root_epoch, r.root_tag, min(n.org_id::text)::uuid AS org_id,"
+        f" min(n.repo) AS repo, min(n.number) AS number FROM ({roots} WHERE NOT named) r"
+        f" CROSS JOIN LATERAL (SELECT n.org_id, n.repo, n.number FROM {names}) n"
+        " GROUP BY r.wg_id, r.root_epoch, r.root_tag HAVING count(DISTINCT (n.org_id, n.repo, n.number)) = 1),"
+        # what each link says by a name: its own one, else the one of its group
+        " said AS MATERIALIZED (SELECT a.wg_id, a.epoch, a.tag, a.root_epoch, a.root_tag, a.org_id, a.repo, a.number"
+        " FROM asked a WHERE a.named UNION ALL SELECT a.wg_id, a.epoch, a.tag, a.root_epoch, a.root_tag, d.org_id,"
+        f" d.repo, d.number FROM asked a JOIN agreed d ON {same_root} WHERE NOT a.named),"
+        # no name that a tie of the group contradicts: once per group and name
+        " allowed AS MATERIALIZED (SELECT r.* FROM (SELECT DISTINCT wg_id, root_epoch, root_tag, org_id, repo, number"
+        " FROM said) r WHERE "
+        + held.TIED.format(**_READ_ROOT, pull="r.org_id, r.repo, r.number").replace("{newest}", _TIE_OF)
+        + " IS NOT FALSE),"
+        " named_pull AS MATERIALIZED (SELECT a.wg_id, a.epoch, a.tag, a.org_id, a.repo, a.number FROM said a"
+        f" JOIN allowed d ON {same_root} AND (d.org_id, d.repo, d.number) = (a.org_id, a.repo, a.number)),"
+        # the pull request the ties of a group say, for the groups of more than one link and without a name; `OFFSET 0`
+        # keeps the ties from being read for the other groups
+        f" group_tie AS MATERIALIZED (SELECT r.wg_id, r.root_epoch, r.root_tag, z.org_id, z.repo, z.number FROM"
+        f" (SELECT r.* FROM ({roots}) r WHERE (SELECT count(*) FROM (SELECT 1 FROM {held.MEMBERS.format(**_READ_ROOT)}"
+        f" LIMIT 2) two) > 1 AND NOT EXISTS (SELECT 1 FROM {names}) OFFSET 0) r CROSS JOIN LATERAL "
+        + held.TIED_PULL.format(**_READ_ROOT).replace("{newest}", _TIE_OF)
+        + " z(org_id, repo, number))"
+    )
+
+
+READ_NAMED_PULL = (
+    "(SELECT a.org_id, a.repo, a.number FROM named_pull a"
+    " WHERE a.wg_id = {link}.wg_id AND a.epoch = {link}.epoch AND a.tag = {link}.tag)"
+)
+"""`NAMED_PULL` of the link `{link}` in a statement that begins with `read_groups`."""
+READ_GROUP_TIE = (
+    "(SELECT a.org_id, a.repo, a.number FROM group_tie a"
+    f" WHERE a.wg_id = {{link}}.wg_id AND (a.root_epoch, a.root_tag) = ({_ROOT.format(a='{link}')}))"
+)
+"""`GROUP_TIE` of the link `{link}` in a statement that begins with `read_groups`."""
 _AMONG = f"(fm.wg_id, {_ROOT.format(a='fm')}) IN (SELECT o.wg_id, o.root_epoch, o.root_tag FROM offs o)"
 _ITSELF_OFF = (
     "(fm.outcome IS DISTINCT FROM 'merged' AND EXISTS (SELECT 1 FROM hub.pr_link_auto_merge fs"

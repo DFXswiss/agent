@@ -597,21 +597,27 @@ class Link:
         return self.task_open and self.state is not None and self.state.untold is not None
 
 
-PULL_OFF = (
-    "EXISTS (SELECT 1 FROM (SELECT {link}.wg_id, {link}.epoch, {link}.tag, {link}.task_id) g LEFT JOIN LATERAL ("
-    + merge_requests.TIE
-    + ") mp(repo_id, number) ON true WHERE "
-    + merge_requests.off_at("q", "mp.repo_id", "mp.number")
-    # one question of every pull request the link may be: `OFFSET 0` keeps it from being planned for each of the three
-    + " OR EXISTS (SELECT 1 FROM (SELECT u.org_id, u.full_name, mp.number FROM hub.core_repo u"
-    " WHERE u.id = mp.repo_id AND u.unlisted_at IS NOT NULL UNION ALL SELECT gt.org_id, gt.repo, gt.number FROM "
-    + merge_requests.GROUP_TIE
-    + " gt WHERE mp.repo_id IS NULL UNION ALL SELECT np.org_id, np.repo, np.number FROM "
-    + merge_requests.NAMED_PULL
-    + " np OFFSET 0) p(org_id, repo, number) WHERE "
-    + merge_requests.LINKS_OFF
-    + "))"
-)
+def _pull_off(group_tie: str, named_pull: str) -> str:
+    """`PULL_OFF` with the pull request the ties of the link's group say (`group_tie`) and the one the link says by a
+    name (`named_pull`), each a sub-select of `(org_id, repo, number)` for the link `{link}`."""
+    return (
+        "EXISTS (SELECT 1 FROM (SELECT {link}.wg_id, {link}.epoch, {link}.tag, {link}.task_id) g LEFT JOIN LATERAL ("
+        + merge_requests.TIE
+        + ") mp(repo_id, number) ON true WHERE "
+        + merge_requests.off_at("q", "mp.repo_id", "mp.number")
+        # one question of every pull request the link may be: `OFFSET 0` keeps it from being planned for each of them
+        + " OR EXISTS (SELECT 1 FROM (SELECT u.org_id, u.full_name, mp.number FROM hub.core_repo u"
+        " WHERE u.id = mp.repo_id AND u.unlisted_at IS NOT NULL UNION ALL SELECT gt.org_id, gt.repo, gt.number FROM "
+        + group_tie
+        + " gt WHERE mp.repo_id IS NULL UNION ALL SELECT np.org_id, np.repo, np.number FROM "
+        + named_pull
+        + " np OFFSET 0) p(org_id, repo, number) WHERE "
+        + merge_requests.LINKS_OFF
+        + "))"
+    )
+
+
+PULL_OFF = _pull_off(merge_requests.GROUP_TIE, merge_requests.NAMED_PULL)
 """Whether any link of the pull request the `hub.pr_link` row aliased `{link}` names is set `off` (`_link`):
 the link's pull request (that of its newest involvement row with a task link among its `NEWEST_ROWS` newest, else the
 one its watch row names and its task worked on, `merging.requests.TIE`), probed for a link not `merged` set `off` of any
@@ -626,8 +632,11 @@ only shares a task: that one may be another pull request's, so no other link sho
 core pull request nor a name. An opt-out holds for the pull request, the strictest setting wins (incident of
 2026-12-22: DFXswiss/app#1981 was merged under a merge order through an older session's link left `inherit` while
 the newest one was `off`)."""
+_ASKED = "(l.wg_id, l.epoch, l.tag) IN (SELECT * FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]))"
+"""The links `l` a call of `links` asks for."""
 _LINKS = (
-    "SELECT l.wg_id, l.epoch, l.tag, l.task_id, t.org_id, t.state <> 'closed',"
+    # what `PULL_OFF` asks of the group of a link, once per group and not once per link (`merge_requests.read_groups`)
+    merge_requests.read_groups(_ASKED) + " SELECT l.wg_id, l.epoch, l.tag, l.task_id, t.org_id, t.state <> 'closed',"
     " l.outcome IS NOT NULL OR w.state IS NOT DISTINCT FROM 'merged', s.setting, s.conditions,"
     " EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = l.task_id AND m.mode = %(mode)s AND m.state = 'on'),"
     " COALESCE(r.enabled, true), r.identity_id,"
@@ -638,7 +647,7 @@ _LINKS = (
     " a.untold, a.noted, "
     + orders.COVERING.format(link="l", task="t")
     + ", "
-    + PULL_OFF.format(link="l")
+    + _pull_off(merge_requests.READ_GROUP_TIE, merge_requests.READ_NAMED_PULL).format(link="l")
     + ", CASE WHEN a.state = 'stopped' THEN EXISTS (SELECT 1 FROM ("
     + merge_requests.NEWEST_ROW.format(alias="h", wg="l.wg_id", epoch="l.epoch", tag="l.tag")
     + ") hn WHERE "
@@ -648,7 +657,7 @@ _LINKS = (
     " LEFT JOIN hub.pr_link_auto_merge s ON s.wg_id = l.wg_id AND s.epoch = l.epoch AND s.tag = l.tag"
     " LEFT JOIN hub.auto_merge_release r ON r.wg_id = l.wg_id"
     " LEFT JOIN hub.auto_merge_state a ON a.wg_id = l.wg_id AND a.epoch = l.epoch AND a.tag = l.tag"
-    " WHERE (l.wg_id, l.epoch, l.tag) IN (SELECT * FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]))"
+    " WHERE " + _ASKED
 )
 NO_JIT = "SELECT pg_catalog.set_config('jit', 'off', %s)"
 """JIT off before `_LINKS` (`links`), for the rest of the transaction (true) or, where each statement runs on its own,
