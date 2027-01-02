@@ -12,6 +12,7 @@ import contextlib
 import json
 import re
 import time
+from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -1025,22 +1026,46 @@ async def put_back(env: Env, store: Step, hub: Step) -> None:
     restart(env)
 
 
+def on_day(session: str, day: int) -> dict[str, Any]:
+    """Three measurements of this session at the end of a day."""
+    span = {"from": f"2026-12-{day:02}T23:59:40.000Z", "to": f"2026-12-{day:02}T23:59:55.007Z"}
+    return combined_runtime(session_id=session) | span
+
+
+def ticks_of(*sent: dict[str, Any]) -> list[str]:
+    return [json.dumps(part, sort_keys=True) for body in sent for part in resync.per_tick(body)]
+
+
+def per_day(ticks: list[str]) -> Counter[tuple[str, str]]:
+    """The running time of each session and UTC day."""
+    sums: Counter[tuple[str, str]] = Counter()
+    for tick in map(json.loads, ticks):
+        sums[tick["session_id"], tick["from"][:10]] += tick["runtime_ms"]
+    return sums
+
+
 def runtimes(env: Env) -> list[str]:
-    """The `runtime` items the hub charged."""
-    return [json.dumps(one["body"], sort_keys=True) for one in env.hub.items() if one["item_kind"] == "runtime"]
+    """The measurements the hub charged, combined or one by one."""
+    return ticks_of(*(one["body"] for one in env.hub.items() if one["item_kind"] == "runtime"))
+
+
+async def in_store(env: Env) -> dict[str, int]:
+    """The measurements in the store, with the numbers of their items."""
+    async with env.pool.connection() as conn:
+        items = await outbox.load_batch(conn, env.sync.storage_key, 0, 999)
+    runtime = [one for one in items if one.item_kind == "runtime"]
+    return {tick: one.origin_seq for one in runtime for tick in ticks_of(one.sealed or one.body)}
 
 
 async def uncharged(env: Env) -> dict[str, int]:
-    """The `runtime` items of the store the hub never charged, with their numbers."""
-    async with env.pool.connection() as conn:
-        items = await outbox.load_batch(conn, env.sync.storage_key, 0, 999)
-    had = {json.dumps(one.body, sort_keys=True): one.origin_seq for one in items if one.item_kind == "runtime"}
-    return {one: number for one, number in had.items() if one not in runtimes(env)}
+    """Those of the store the hub never charged."""
+    return {tick: number for tick, number in (await in_store(env)).items() if tick not in runtimes(env)}
 
 
 def named(log: str) -> set[int]:
-    """The numbers of the items the log names as not proven."""
-    numbers = {int(number) for number in re.findall(r"item_unproven origin_seq=(\d+) ", log)}
+    """The numbers of the items the log names as not proven, or as taken with their first measurement only."""
+    numbers = {int(number) for number in re.findall(r"(?:item_unproven|runtime_undivided) origin_seq=(\d+)\b", log)}
+    numbers |= {int(number) for number in re.findall(r"runtime_taken origin_seq=(\d+) as=first\b", log)}
     for first, last in re.findall(r"conflict_range from=(\d+) to=(\d+) ", log):
         numbers |= set(range(int(first), int(last) + 1))
     return numbers
@@ -1080,17 +1105,21 @@ def restore(env: Env, position: int) -> None:
     env.hub.pruned = {number for number in env.hub.pruned if number < position}
 
 
-async def life_of_a_range(env: Env, hub: int, foreign: bool, restored: int | None) -> tuple[list[Step], set[str]]:
+async def life_of_a_range(
+    env: Env, hub: int, foreign: bool, restored: int | None, older: bool
+) -> tuple[list[Step], set[str], list[dict[str, Any]]]:
     """The hub is at `hub`, and the store gave number 2 and 3 to new items. Both met a conflict, and the receipt of
     item 2 is gone; that of item 3 is there when it is to be proven `foreign`. One more item is written while the range
-    is open and one after the stop; the hub may be `restored` in between. The hub stores one item per push. Returns
-    every step, and which items it never charges."""
-    await behind_two_lost(env)
+    is open and one after the stop, of the same session on other days; in between the hub may be `restored`, and give
+    way to an `older` one that takes only one measurement per item. The hub stores one item per push. Returns every
+    step, which measurements it never charges, and the items written."""
+    session = uuid()
+    sent = [await behind_two_lost(env), *(on_day(session, day) for day in (2, 3, 4))]
     for start in range(4, hub + 1, 100):
         numbers = range(start, min(start + 100, hub + 1))
         items = [{"origin_seq": n, "item_kind": "metrics", "body": METRICS} for n in numbers]
         assert env.hub.outbox({"items": items})[0] == 200
-    await env.enqueue("runtime", combined_runtime(session_id=uuid()))
+    await env.enqueue("runtime", sent[1])
     steps = Steps(env)
     env.sync.pusher.pool = steps
     env.hub.stores = 1
@@ -1105,13 +1134,14 @@ async def life_of_a_range(env: Env, hub: int, foreign: bool, restored: int | Non
             ended = True
         if not written and outbox.UNPROVEN in steps.kept[-1].state:
             written = True
-            await env.enqueue("runtime", combined_runtime(session_id=uuid()))
+            await env.enqueue("runtime", sent[2])
             await steps.keep()
+            env.hub.takes_ticks = not older
             if restored is not None:
                 restore(env, restored)
     assert written
     env.hub.outbox = push  # type: ignore[method-assign]
-    await env.enqueue("runtime", combined_runtime(session_id=uuid()))
+    await env.enqueue("runtime", sent[3])
     await steps.keep()
     async with env.pool.connection() as conn:
         await outbox.clear_fatal(conn)
@@ -1120,32 +1150,42 @@ async def life_of_a_range(env: Env, hub: int, foreign: bool, restored: int | Non
     await env.sync.pusher.drain()
     assert await state(env) == (env.hub.last, None)
     left = await uncharged(env)
-    assert len(left) == (0 if restored == 1 else 1 if foreign else 2)
-    return steps.kept, set(left)
+    assert len(left) == 3 * (0 if restored == 1 else 1 if foreign else 2)
+    return steps.kept, set(left), sent
 
 
 @pytest.mark.parametrize("receipts", ["as-they-were", "range-deleted", "all-deleted"])
 @pytest.mark.parametrize("written", [False, True], ids=["nothing-new", "written-since"])
 @pytest.mark.parametrize(
-    ("hub", "foreign", "restored"),
-    [(3, True, None), (5, True, None), (5, False, None), (501, True, None), *((5, True, at) for at in (4, 3, 2, 1))],
-    ids=["at-3", "foreign", "unproven", "far", "restored-to-4", "restored-to-3", "restored-to-2", "restored-to-1"],
+    ("hub", "foreign", "restored", "older"),
+    [
+        *((hub, True, None, False) for hub in (3, 5, 501)),
+        (5, False, None, False),
+        *((5, True, at, False) for at in (4, 3, 2, 1)),
+        *((5, True, at, True) for at in (None, 4, 2)),
+    ],
+    ids=[
+        *("at-3", "foreign", "far", "unproven"),
+        *("restored-to-4", "restored-to-3", "restored-to-2", "restored-to-1"),
+        *("older-hub", "older-hub-restored-to-4", "older-hub-restored-to-2"),
+    ],
 )
 def test_every_state_of_a_range_charges_no_item_twice(
-    harness: Harness, *, hub: int, foreign: bool, restored: int | None, written: bool, receipts: str
+    harness: Harness, *, hub: int, foreign: bool, restored: int | None, older: bool, written: bool, receipts: str
 ) -> None:
     """The table of 05-runner.md section 2.3: after every commit from the conflict to the last acknowledgement the
-    runner ends, and the store has that commit or only an earlier one, while the hub goes on with all it got. No item
-    is ever charged twice, and the log names each one that is not charged."""
+    runner ends, and the store has that commit or only an earlier one, while the hub goes on with all it got. No
+    measurement is ever charged twice, the log names the item of each one that is not charged while the hub has its
+    receipts, and both together are the running time of each session and day."""
 
     async def body() -> None:
         async with harness.env() as env:
-            steps, never = await life_of_a_range(env, hub, foreign, restored)
+            steps, never, sent = await life_of_a_range(env, hub, foreign, restored, older)
             is_open = [outbox.UNPROVEN in step.state for step in steps]
             found = is_open.index(True)
             closed = is_open.index(False, found)
             # the items behind the range went one by one: two, and the foreign one
-            assert restored or len({len(step.stored) for step in steps}) == (4 if foreign else 3)
+            assert restored or older or len({len(step.stored) for step in steps}) == (4 if foreign else 3)
             for at, store in enumerate(steps):
                 for later, had in enumerate(steps[at:], start=at):
                     if later > at and had.stored == steps[later - 1].stored:
@@ -1157,9 +1197,11 @@ def test_every_state_of_a_range_charges_no_item_twice(
                         env.hub.pruned = {n for n in env.hub.stored if n <= hub and n < env.hub.last}
                     elif receipts == "all-deleted":
                         env.hub.prune()
-                    before, new = len(env.log()), combined_runtime(session_id=uuid())
+                    before, new = len(env.log()), on_day(uuid(), 5)
                     if written:
                         await env.enqueue("runtime", new)
+                    # an older hub may have a part of an item the power cut took from the store with all that was left
+                    known = per_day([*(await in_store(env)), *([] if older else runtimes(env))])
                     await until_done(env)
                     case = f"store {at}, hub {later} of {len(steps)}, found {found}, closed {closed}"
                     charged = runtimes(env)
@@ -1169,12 +1211,280 @@ def test_every_state_of_a_range_charges_no_item_twice(
                     if at < found:
                         continue
                     left = await uncharged(env)
+                    sums, whole = per_day([*charged, *left]), per_day(ticks_of(*sent, new))
+                    assert {key: sums[key] for key in known} == {key: whole[key] for key in known}, case
                     if receipts == "all-deleted":  # an hour passed: a number the hub gave to another item says nothing
-                        left.pop(json.dumps(new, sort_keys=True), None)
+                        for tick in ticks_of(new):
+                            left.pop(tick, None)
+                        if older and later > at:  # nor of an item it has the start of, whose division the store lost
+                            begun = {number for tick, number in (await in_store(env)).items() if tick in charged}
+                            divided = {row["origin_seq"] for row in json.loads(store.items) if row["sealed"]}
+                            left = {tick: n for tick, n in left.items() if n not in begun - divided}
                     log = env.log()[: had.logged] + env.log()[before:]
                     assert set(left.values()) <= named(log), case
-                    if not restored and receipts == "as-they-were" and (at == later or at >= closed):
+                    proven = at == later or (at >= closed and not older)  # else which ticks followed may be lost
+                    if not restored and receipts == "as-they-were" and proven:
                         assert set(left) <= never, case
+
+    run(body)
+
+
+@pytest.mark.parametrize("code", ["outbox_corrupt", "origin_seq_conflict"], ids=["corrupt-tail", "not-contiguous"])
+def test_a_lost_tail_that_cannot_be_repaired_stops_and_charges_nothing(harness: Harness, code: str) -> None:
+    """The hub has foreign items 2 and 3. Item 3 of the store does not open once the conflict was narrowed to item 2,
+    or the store has no item 2: the outbox stops, and no item gets another number."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await behind_two_lost(env)
+            await env.enqueue("runtime", combined_runtime(session_id=uuid()))
+            charged, corrupt = book(env), code == "outbox_corrupt"
+            if corrupt:
+                await env.sync.pusher.push_once()
+                assert "runner.sync conflict_probe pushed=1 items=2\n" in env.log()
+            async with env.pool.connection() as conn:
+                await conn.execute(
+                    "UPDATE runner.outbox SET body_ct = (SELECT body_ct FROM runner.outbox WHERE origin_seq = 2)"
+                    " WHERE origin_seq = 3"
+                    if corrupt
+                    else "DELETE FROM runner.outbox WHERE origin_seq = 2"
+                )
+            with pytest.raises(SyncFatal, match=code):
+                await env.sync.pusher.drain()
+            assert await state(env) == (1, code)
+            assert ("conflict_fatal reason=not_contiguous\n" in env.log()) is not corrupt
+            async with env.pool.connection() as conn:
+                assert await outbox.kinds(conn, 2, 9) == [("runtime", 2 if corrupt else 1, 3)]
+            assert charged() == []
+
+    run(body)
+
+
+@pytest.mark.parametrize(
+    "lost", ["the-wait", "the-sealed-bytes", "the-sealed-bytes-and-the-key", "the-sealed-bytes-and-the-receipt"]
+)
+def test_an_event_that_lost_its_seal_may_have_the_running_time_behind_it_charged_twice(
+    harness: Harness, lost: str
+) -> None:
+    """Two cases 05-runner.md section 2.3 names. An event without its key left its number to the running time behind it,
+    and a power cut takes that commit once the hub has the latter; or the store lost the sealed bytes of an event the
+    hub has. Either way the event, or the item that took its number, meets a conflict like a lost tail. Without the
+    receipt there is no conflict, and the running time is charged once."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            scope, waits = Scope(), lost == "the-wait"
+            if not waits:
+                await scope.install(env)
+            await adopt(env)
+            charged, sent = book(env), combined_runtime(session_id=uuid())
+            await env.enqueue("event", scope.draft())
+            await env.enqueue("runtime", sent)
+            steps = Steps(env)
+            await steps.keep()
+            await env.sync.pusher.drain()
+            await steps.keep()
+            assert charged() == expected(sent)
+            assert env.hub.last == (1 if waits else 2)
+            async with env.pool.connection() as conn:
+                await conn.execute("DELETE FROM runner.outbox_held")
+                if lost == "the-sealed-bytes-and-the-key":
+                    await conn.execute("DELETE FROM runner.scope_key")
+            if waits:
+                await scope.install(env)
+            await put_back(env, steps.kept[0], steps.kept[-1])
+            pruned = lost == "the-sealed-bytes-and-the-receipt"
+            if pruned:
+                env.hub.prune()
+            await env.sync.pusher.drain()
+            assert charged() == expected(*[sent] * (1 if pruned else 2))
+            assert ("runner.alert outbox_conflict_recovered pushed=0 " in env.log()) is not pruned
+
+    run(body)
+
+
+def test_an_event_of_an_open_range_that_lost_its_sealed_bytes_moves_alone(harness: Harness) -> None:
+    """The same loss with a range open: the event gets a number behind the range, and the running time around it, which
+    the hub has, keeps its numbers and is charged once."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            scope = Scope()
+            await scope.install(env)
+            await adopt(env)
+            charged = book(env)
+            sent = [combined_runtime(session_id=uuid()) for _ in range(2)]
+            await env.enqueue("runtime", sent[0])
+            await env.enqueue("event", scope.draft())
+            await env.enqueue("runtime", sent[1])
+            steps = Steps(env)
+            await steps.keep()
+            await env.sync.pusher.drain()
+            await steps.keep()
+            await put_back(env, steps.kept[0], steps.kept[-1])
+            async with env.pool.connection() as conn:
+                await outbox.set_unproven(conn, 3)
+            with pytest.raises(SyncFatal, match="origin_seq_conflict"):
+                await env.sync.pusher.drain()
+            assert env.log().count("runner.sync item_moved ") == 1
+            assert "runner.sync item_moved origin_seq=2 to=4" in env.log()
+            async with env.pool.connection() as conn:
+                await outbox.clear_fatal(conn)
+            await env.sync.pusher.drain()
+            assert charged() == expected(*sent)
+
+    run(body)
+
+
+@pytest.mark.parametrize("new", [False, True], ids=["the-event", "a-later-item"])
+def test_an_item_gets_lost_when_the_hub_gave_its_number_to_another_one(harness: Harness, new: bool) -> None:
+    """Two cases 05-runner.md section 2.3 names, once the receipts are gone: an event whose wait the store lost goes
+    under the number the hub gave to the item behind it; or two events lost their sealed bytes and the key, the running
+    time takes their numbers, and an item written later gets one the hub has given already."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            scope = Scope()
+            if new:
+                await scope.install(env)
+            await adopt(env)
+            charged = book(env)
+            sent = [combined_runtime(session_id=uuid()) for _ in range(2)] if new else []
+            for _ in range(2 if new else 1):
+                await env.enqueue("event", scope.draft())
+            for kind, item in [("runtime", one) for one in sent] or [("metrics", METRICS)] * 2:
+                await env.enqueue(kind, item)
+            steps = Steps(env)
+            await steps.keep()
+            await env.sync.pusher.drain()
+            await steps.keep()
+            assert env.hub.last == (4 if new else 2)
+            async with env.pool.connection() as conn:
+                await conn.execute("DELETE FROM runner.outbox_held")
+                if new:
+                    await conn.execute("DELETE FROM runner.scope_key")
+            await put_back(env, steps.kept[0], steps.kept[-1])
+            env.hub.prune()
+            if new:
+                await env.enqueue("runtime", combined_runtime(session_id=uuid()))
+            else:
+                await scope.install(env)
+            before = len(env.log())
+            await env.sync.pusher.drain()
+            assert charged() == expected(*sent)
+            assert [one["item_kind"] for one in env.hub.items()].count("event") == (2 if new else 0)
+            assert not re.search("item_unproven|runtime_|conflict", env.log()[before:])
+
+    run(body)
+
+
+@pytest.mark.parametrize("key", [True, False], ids=["with-the-key", "without-the-key"])
+def test_of_the_running_time_behind_a_range_and_a_waiting_event_the_last_is_charged_twice(
+    harness: Harness, key: bool
+) -> None:
+    """The case 05-runner.md section 2.3 names: behind the range an event without its key left its number to two items
+    of running time, and a power cut takes that commit and the close once the hub has both. The hub's position covers
+    the former number of the first one, not that of the second. Still without the key, the event leaves its number again
+    before the range is closed, and nothing is charged twice."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            scope, sent = Scope(), [combined_runtime(session_id=uuid()) for _ in range(2)]
+            await behind_two_lost(env)
+            charged = book(env)
+            prune_at_a_conflict(env)
+            while "conflict_range" not in env.log():
+                await env.sync.pusher.push_once()
+            assert await env.enqueue("event", scope.draft()) == 4
+            assert [await env.enqueue("runtime", item) for item in sent] == [5, 6]
+            steps = Steps(env)
+            await steps.keep()
+            for lost, again in ((False, []), (True, sent[1:] if key else [])):
+                with pytest.raises(SyncFatal, match="origin_seq_conflict"):
+                    await env.sync.pusher.drain()
+                async with env.pool.connection() as conn:
+                    await outbox.clear_fatal(conn)
+                await env.sync.pusher.drain()
+                assert charged() == expected(*sent, *again)
+                assert env.hub.last == 5 + len(again)
+                if not lost:
+                    await steps.keep()
+                    async with env.pool.connection() as conn:
+                        await conn.execute("DELETE FROM runner.outbox_held")
+                    if key:
+                        await scope.install(env)
+                    await put_back(env, steps.kept[0], steps.kept[-1])
+            assert "conflict_recovered" not in env.log()
+
+    run(body)
+
+
+def test_a_range_closed_by_a_conflict_before_the_event_waits_again_charges_the_last_twice(harness: Harness) -> None:
+    """The same loss without the key: the foreign item 3 meets its conflict again before the runner comes to the two
+    events, and the hub is beyond the range, which closes with the running time under its former numbers."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            scope, sent = Scope(), [combined_runtime(session_id=uuid()) for _ in range(3)]
+            await behind_two_lost(env)
+            await env.enqueue("runtime", sent[0])
+            charged = book(env)
+            prune_once(env, {3})
+            while "conflict_range" not in env.log():
+                await env.sync.pusher.push_once()
+            for kind, item in (("event", scope.draft()), ("event", scope.draft()), *(("runtime", r) for r in sent[1:])):
+                await env.enqueue(kind, item)
+            steps = Steps(env)
+            await steps.keep()
+            for again in ([], sent[2:]):
+                with pytest.raises(SyncFatal, match="origin_seq_conflict"):
+                    await env.sync.pusher.drain()
+                async with env.pool.connection() as conn:
+                    await outbox.clear_fatal(conn)
+                await env.sync.pusher.drain()
+                assert charged() == expected(*sent, *again)
+                assert env.hub.last == (7 if again else 6)
+                if not again:
+                    await steps.keep()
+                    async with env.pool.connection() as conn:
+                        await conn.execute("DELETE FROM runner.outbox_held")
+                    await put_back(env, steps.kept[0], steps.kept[-1])
+
+    run(body)
+
+
+@pytest.mark.parametrize("updated", [False, True], ids=["older-runner", "updated-again"])
+def test_an_item_an_older_runner_numbers_inside_an_open_range_stays_uncharged(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, updated: bool
+) -> None:
+    """The way back runner-installation.md section 5 warns of: the release before the open range gives a new item a
+    number the hub has, and without its receipt the answer is `replayed`. That release says nothing of it; updated
+    again before the item was sent, the runner names it."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await behind_two_lost(env)
+            items = [{"origin_seq": n, "item_kind": "metrics", "body": METRICS} for n in (4, 5)]
+            assert env.hub.outbox({"items": items})[0] == 200
+            charged = book(env)
+            prune_at_a_conflict(env)
+            while "runner.sync runtime_taken origin_seq=2 " not in env.log():
+                await env.sync.pusher.push_once()
+            async with env.pool.connection() as conn:
+                assert await outbox.unproven(conn) == 5
+                if not updated:  # that release does not know the key
+                    await outbox.delete_state(conn, outbox.UNPROVEN)
+            with monkeypatch.context() as patch:
+                patch.setattr(outbox, "FLOOR", [outbox.PUSHED])
+                assert await env.enqueue("runtime", resync.per_tick(combined_runtime(session_id=uuid()))[0]) == 3
+            restart(env)
+            if updated:
+                with pytest.raises(SyncFatal, match="origin_seq_conflict"):
+                    await env.sync.pusher.drain()
+            else:
+                await env.sync.pusher.drain()
+            assert charged() == []
+            assert ("runner.sync item_unproven origin_seq=3 item_kind=runtime\n" in env.log()) is updated
 
     run(body)
 
@@ -1472,6 +1782,23 @@ async def nine_numbers(env: Env, bodies: list[tuple[str, dict[str, Any]]]) -> No
         await env.enqueue(kind, item)
     async with env.pool.connection() as conn, conn.transaction():
         await outbox.set_unproven(conn, len(bodies))
+
+
+def test_a_usage_item_goes_before_an_older_one_of_its_session_that_moved(harness: Harness) -> None:
+    """The decision 05-runner.md section 2.3 names: the newer item keeps its number, so nothing is charged twice, and
+    the hub gets the older one last, whose context fill it then shows until the session's next item."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            session = uuid()
+            await nine_numbers(env, [("usage", {"session_id": session, "at": at}) for at in ("older", "newer")])
+            key = env.sync.storage_key
+            async with env.pool.connection() as conn, conn.transaction():
+                assert await outbox.step_range(conn, key, 1, foreign=True) == (False, 3)
+                found = await outbox.load_batch(conn, key, 0, 99)
+                assert [(item.origin_seq, item.body["at"]) for item in found] == [(2, "newer"), (3, "older")]
+
+    run(body)
 
 
 def test_only_what_the_hub_does_not_have_moves_along_also_after_a_restore(harness: Harness) -> None:
