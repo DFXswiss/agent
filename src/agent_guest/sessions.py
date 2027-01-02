@@ -1784,7 +1784,9 @@ class SessionManager:
         (``_codex_ready``, ``_codex_idle``) as the first program's states name its conversation. A session that is past
         its start, and one whose person began the conversation (``renewed``), journals its current state again with the
         ID in the same transaction (decisions/GST-05.md no. 8, as ``transcript.tui_up``): the next state may be
-        ``suspended``, which names none, and the runner would go on with the former conversation. A thread ID that is
+        ``suspended``, which names none, and the runner would go on with the former conversation. Only the record of
+        the latter carries ``conversation_renewed`` (ADR-064 section 1a): a thread that replaces one without a turn
+        (``_codex_resumes``) leaves no conversation behind. A thread ID that is
         no UUID - the form every conversation ID of the platform has (``guest/objects.json``) - is not recorded: such a
         session runs, but has nothing a checkpoint could save."""
         if thread_id is None or not contexts.CONVERSATION_ID_RE.fullmatch(thread_id):
@@ -1799,6 +1801,8 @@ class SessionManager:
                 self.context.state.save_session(session, db)
                 if session.state in RUNNING_STATES and (renewed or session.state != "agent_starting"):
                     body = self._codex_state_body(session, session.state)
+                    if renewed:
+                        body["conversation_renewed"] = True
                     self.context.journal.insert(db, "session.state", body, session_id)
 
     def _codex_state_body(self, session: Session, state: str) -> dict[str, Any]:

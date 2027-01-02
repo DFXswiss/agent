@@ -1,0 +1,6 @@
+{
+  "summary": "The session.state record by which the guest names a conversation a person began in the session's terminal says so (conversation_renewed, ADR-064 section 1a), so the runner reports it whatever state it has committed for the session meanwhile, and only for such a guest it tells the hub that it would learn of one (renewal_watched).",
+  "parts": [
+    "contracts/guest/journal/record.json"
+  ]
+}

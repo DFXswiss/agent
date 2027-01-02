@@ -2373,8 +2373,9 @@ A row without it gets no line.
   start of the API process) carries `context_answered`; the runner carries them, the compaction hooks and the turn ends
   as the audit `session.context_fact`,
   and the hub ends a session whose conversation stays too long (`agent_hub.sessions.overflow`).
-  A new conversation a person begins in the terminal is the fact `conversation_renewed` (`sessions.journal.renewed`), for both agent programs.
-  With each overflow the runner sends `renewal_watched`, by which the hub knows that it would learn of one; only then it ends a suspended session for that overflow.
+  A new conversation a person begins in the terminal is the fact `conversation_renewed`, for both agent programs.
+  The guest marks the `session.state` record that names it, and the runner reports it whatever state it has committed for the session meanwhile (`sessions.journal.renewal`; `renewed` reads the unmarked record of an older guest).
+  With each overflow of a guest that sets the mark (guest change `CONVERSATION-RENEWED`) the runner sends `renewal_watched`, by which the hub knows that it would learn of one; only then it ends a suspended session for that overflow.
   The same two facts come from the second program's gateway route (`relay_gateway._journal`): the refusal is read by the provider's error code from the event that ends a stream or from an error answer, and only a request that offers tools counts as one of the agent's own loop, not the program's summary request.
   Each shortening of the second program's conversation is journaled as `PreCompact` and, once finished, `PostCompact`: one a person types in its terminal by the guest that starts it, one the program makes by itself inside a turn from the program's own notification (`codex_stdio.COMPACTION_ITEM`).
   While the guest has that program shorten the conversation a person asked to shorten, its request for a summary goes out without a confirmed turn, and its answer reaches the program only whole and without a tool call (ADR-064 section 1b).

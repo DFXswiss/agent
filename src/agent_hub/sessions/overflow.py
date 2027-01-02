@@ -16,11 +16,11 @@ restart of the guest's API process) - and the hub's receive time of the newest o
   for room a device pauses a resting session after `agent_hub.device.decisions.PRESSURE_IDLE_SECONDS`, before the grace
   below has passed. One paused for a reason of its own (a credit, budget, model-quota or model-switch pause, not in
   `recovery.REST_PAUSES`) is left: its device continues it. A suspended one is ended only when its newest overflow came
-  with the fact `renewal_watched` of the same time (`_WATCHED_SQL`, read from the audit rows): then its runner reports
-  a new conversation the person begins, and this hub takes the report. Without it - an overflow of an older runner,
-  also when the device was upgraded since, or one an older hub received - the person may have left that conversation
-  unnoticed, and the session could be resumed: it is left alone. The proof holds as long as neither the hub nor the
-  runner goes back to an older version between the overflow and the new conversation,
+  with the fact `renewal_watched` of the same time (`_WATCHED_SQL`, read from the audit rows): then its guest and its
+  runner report a new conversation the person begins, and this hub takes the report. Without it - an overflow of an
+  older runner or guest, also when the device was upgraded since, or one an older hub received - the person may have
+  left that conversation unnoticed, and the session could be resumed: it is left alone. The proof holds as long as
+  neither the hub nor the runner goes back to an older version between the overflow and the new conversation,
 - had an overflow and its newest turn end is a failure (`turn_failed_at` set, `turn_finished_at` absent or older).
   The failed turn may be older than the newest overflow: the agent program compacts after the failed turn, and when
   the provider refuses its summary request as too long as well, the gateway reports a newer overflow without a new

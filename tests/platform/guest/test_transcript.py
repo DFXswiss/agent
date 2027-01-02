@@ -688,6 +688,25 @@ def test_tui_up_never_moves_a_starting_session_and_only_names_its_claude_session
     assert transcript.tui_up(log, state, SID, CLAUDE) is False
     bodies = [record["body"] for record in journal(context, "session.state")]
     assert [(body["state"], body.get("claude_session_id")) for body in bodies] == [("working", OTHER_CLAUDE)]
+    assert bodies[0]["conversation_renewed"] is True
+
+
+@pytest.mark.parametrize("state", ["prompt_delivering", "working", "idle"])
+def test_only_a_further_conversation_is_marked_as_one_a_person_began(
+    context: ControlContext, starting: Session, state: str
+) -> None:
+    """ADR-064 section 1a: the runner reports the marked one whatever state it has for the session by then. The first
+    conversation of a session and the one that goes on after a resume are none."""
+    context.state.save_session(replace(starting, state=state, claude_session_id=None))
+    assert transcript.tui_up(context.journal, context.state, SID, CLAUDE) is True
+    assert transcript.tui_up(context.journal, context.state, SID, CLAUDE) is False
+    assert transcript.tui_up(context.journal, context.state, SID, OTHER_CLAUDE) is True
+    found = [record["body"] for record in journal(context, "session.state")]
+    assert [(body["state"], body["claude_session_id"], body.get("conversation_renewed")) for body in found] == [
+        (state, CLAUDE, None),
+        (state, OTHER_CLAUDE, True),
+    ]
+    assert [context.schemas.errors("guest/journal/session.state.json", body) for body in found] == [[], []]
 
 
 def test_the_follower_thread_polls_until_stopped(

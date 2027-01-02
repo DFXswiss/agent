@@ -1047,13 +1047,18 @@ def test_a_new_conversation_is_reported_at_once_and_not_lost_by_a_suspend(window
     screen.close()
     renewed, suspended = records(window.context, "session.state")[before:]
     assert (renewed["state"], renewed["claude_session_id"]) == (state, SECOND_THREAD)
+    assert renewed["conversation_renewed"] is True  # so the runner reports it also when it paused the session by then
     assert suspended["state"] == "suspended"
+    assert "conversation_renewed" not in suspended
+    resumed_from = len(records(window.context, "session.state"))
     window.manager.create(codex_request(initial_prompt=None, resume_claude_session_id=renewed["claude_session_id"]))
     assert window.manager.start(SESSION)
     wait_for(lambda: state_of(window.context) == "prompt_delivering")
     methods = [item.get("method") for item in window.program.requests]
     assert "thread/start" in methods
     assert "thread/resume" not in methods  # neither the former conversation nor one the program kept no file of
+    later = records(window.context, "session.state")[resumed_from:]
+    assert not any("conversation_renewed" in body for body in later)  # the platform's own new one is no person's
 
 
 def test_a_conversation_of_the_start_is_named_by_the_next_state_and_one_a_person_began_at_once(
@@ -1070,6 +1075,7 @@ def test_a_conversation_of_the_start_is_named_by_the_next_state_and_one_a_person
     manager._codex_thread(SESSION, SECOND_THREAD, renewed=True)
     [body] = records(context, "session.state")[before:]
     assert (body["state"], body["claude_session_id"]) == ("agent_starting", SECOND_THREAD)
+    assert body["conversation_renewed"] is True
 
 
 @pytest.mark.parametrize("fails", ["socket", "launch file"])

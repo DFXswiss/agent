@@ -13,9 +13,12 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+import pytest
+
 from agent_hub.contexts import outbox as handlers
 from agent_hub.crypto.encoding import format_time
 from agent_hub.sessions import overflow
+from agent_hub.sessions.effects import Effects
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -66,6 +69,27 @@ def test_a_new_conversation_ends_the_former_ones_overflow(checkpoints: Checkpoin
     again = [fact(checkpoints, 4, session, "overflow", LAST), fact(checkpoints, 5, session, "turn_failed", LAST)]
     assert [status for _seq, status, _error in outbox.statuses(*again)] == ["ok", "ok"]
     assert desk.rows(due, desk.hub.clock(), session) == [(True,)]
+
+
+@pytest.mark.parametrize("renewed", [False, True])
+def test_the_facts_of_a_session_that_is_paused_already_count(checkpoints: Checkpoints, renewed: bool) -> None:
+    """The runner reports a new conversation also after it paused the session: the hub stores the fact, twice without
+    harm, and leaves the session alone. The same overflow without a new conversation still ends it."""
+    outbox, desk = checkpoints.outbox, checkpoints.outbox.desk
+    task, session = outbox.session()
+    desk.execute("UPDATE hub.session SET state = 'suspended' WHERE id = %s", session)
+    desk.execute("UPDATE hub.task SET state = 'idle' WHERE id = %s", task)
+    values = [("overflow", FIRST), (handlers.RENEWAL_WATCHED, FIRST), ("turn_failed", FIRST)]
+    values += [("conversation_renewed", LATER)] * 2 if renewed else []
+    items = [fact(checkpoints, seq, session, value, at) for seq, (value, at) in enumerate(values, start=1)]
+    assert [status for _seq, status, _error in outbox.statuses(*items)] == ["ok"] * len(items)
+    assert stored(checkpoints, session)["compaction_finished_at"] == (LATER if renewed else None)
+    desk.hub.clock.advance(overflow.GRACE_SECONDS)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        ended = overflow.handle(connection, UUID(task), UUID(session), desk.hub.clock(), Effects())
+    assert ended is not renewed
+    found = desk.rows("SELECT state, state_reason FROM hub.session WHERE id = %s", session)
+    assert found == [("suspended", None) if renewed else ("failed", "context_overflow")]
 
 
 def test_each_fact_stores_the_guests_time_and_the_receive_time(checkpoints: Checkpoints) -> None:
