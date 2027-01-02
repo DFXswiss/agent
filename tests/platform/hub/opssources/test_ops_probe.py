@@ -22,6 +22,7 @@ from agent_hub.errors import error_body
 from agent_hub.health import backup as backup_rule
 from agent_hub.opssources import probe
 from agent_hub.opssources.probe import Answer
+from tests.platform.contracts.harness import CONTRACTS
 from tests.platform.hub.opssources.conftest import PUBLIC
 
 NOW = datetime(2026, 12, 31, 11, 0, tzinfo=UTC)
@@ -125,6 +126,16 @@ def test_an_address_that_is_not_public_is_refused(address: str) -> None:
 @pytest.mark.parametrize("address", [PUBLIC, "2606:2800:21f:cb07:6820:80da:af6b:8b2c"])
 def test_a_public_address_is_accepted(address: str) -> None:
     assert probe.public(address) is True
+
+
+@pytest.mark.parametrize(
+    ("contract", "fields"), [("health", probe.HEALTH_FIELDS), ("health-backup", probe.BACKUP_FIELDS)]
+)
+def test_the_probe_knows_exactly_the_fields_of_the_contract(contract: str, fields: frozenset[str]) -> None:
+    """A field only one of the two gets would show every environment as unreachable or its backup as unknown."""
+    body = json.loads((CONTRACTS / "api" / f"{contract}.response.json").read_text(encoding="utf-8"))
+    assert body["additionalProperties"] is False
+    assert body["properties"].keys() == set(body["required"]) == fields
 
 
 def test_a_healthy_environment_is_read_at_the_resolved_address_without_a_secret(network: Network) -> None:

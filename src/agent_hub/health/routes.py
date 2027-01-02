@@ -49,6 +49,9 @@ async def health(context: Context) -> dict[str, Any]:
         await asyncio.to_thread(_probe, context)
     except Exception:
         raise HubError("unavailable") from None
+    # Another hub probes this body and that of the backup below and takes them as closed (ADR-4755 point 2). A new field
+    # goes first into `HEALTH_FIELDS` or `BACKUP_FIELDS` of `agent_hub.opssources.probe` and out to the hub that probes,
+    # and only then into the answer of any other one, which would be shown as unreachable or its backup as unknown.
     return {"ok": True, "version": __version__, "commit": context.config.commit}
 
 

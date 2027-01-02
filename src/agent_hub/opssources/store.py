@@ -195,6 +195,17 @@ def environments(connection: Any) -> list[Source]:
     return [Source(row[0], str(row[1]), row[2]) for row in rows]
 
 
+PUT_ENDED = (
+    "UPDATE hub.ops_report r SET state = %(state)s, colour = %(colour)s, value = %(value)s,"
+    " passed_tests = %(passed)s, measured_at = %(measured)s, received_at = %(now)s, stale_at = %(stale)s,"
+    " changed_at = %(stale)s"
+    " FROM hub.ops_source s WHERE r.source_id = %(source)s AND r.kind = %(kind)s"
+    " AND s.id = r.source_id AND s.retired_at IS NULL"
+    " AND (r.measured_at IS NULL OR r.measured_at <= %(measured)s)"
+)
+"""`PUT` for a result that arrives after its end: it has been grey since that end, as `expire` stores and the list
+answers it, whatever the row held before."""
+
 PUT = (
     "UPDATE hub.ops_report r SET state = %(state)s, colour = %(colour)s, value = %(value)s,"
     " passed_tests = %(passed)s, measured_at = %(measured)s, received_at = %(now)s, stale_at = %(stale)s,"
@@ -214,7 +225,7 @@ def put(connection: Any, source: UUID, result: Result, now: datetime, *, interva
     stale = min(result.measured_at, now) + stale_after(result.kind, interval_seconds)
     fresh = now < stale
     found = connection.execute(
-        PUT,
+        PUT if fresh else PUT_ENDED,
         {
             "source": source,
             "kind": result.kind,

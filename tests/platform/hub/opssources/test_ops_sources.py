@@ -129,6 +129,17 @@ def test_the_list_of_an_empty_database_is_empty_and_the_job_reads_nothing(
     assert frames(published) == []
 
 
+def test_what_this_hub_answers_about_its_health_is_good_for_the_probe(watch: Watch, network: Network) -> None:
+    """The real body of the route: a field it gets and the probe does not know would show every hub as unreachable."""
+    answer = watch.hub.anon.get("/v1/health")
+    assert (answer.status_code, answer.json().keys()) == (200, probe.HEALTH_FIELDS)
+    operator = admin(watch)
+    add(operator)
+    network(lambda request: httpx.Response(200, json=answer.json()))
+    assert job(watch) is True
+    assert (items(operator)["hub"]["state"], items(operator)["hub"]["colour"]) == ("ok", "green")
+
+
 def test_a_new_source_answers_its_token_once_and_begins_grey(watch: Watch) -> None:
     operator = admin(watch)
     source = add(operator)
@@ -529,6 +540,12 @@ def test_a_result_that_arrives_after_its_end_changed_at_that_end(watch: Watch, *
     assert send(watch, token, late).json() == {"status": "stored"}
     found = items(operator)["host"]
     assert (found["state"], found["changed_at"]) == ("outdated", format_time(end))
+    stored = "SELECT state, colour, stale_at, changed_at FROM hub.ops_report WHERE kind = 'host'"
+    assert watch.desk.rows(stored) == [("outdated", "grey", end, end)]
+    # an older one that ended as well takes no place
+    older = host(watch, at=format_time(end - timedelta(minutes=4)))
+    assert send(watch, token, older).json() == {"status": "superseded"}
+    assert watch.desk.rows(stored) == [("outdated", "grey", end, end)]
 
 
 @pytest.mark.parametrize("passed", [False, True])

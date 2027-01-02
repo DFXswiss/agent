@@ -5458,7 +5458,9 @@ States and colours:
 - `backup`: `ok` green, `degraded` yellow, `stale` and `failed` red, `unknown` and `not_measured` grey; `value.last_success_at` names the last good one.
   An answer that contradicts itself is `unknown`: `ok` or `degraded` in a refusal, without a field of its contract or with another one, or beside a reason that stands twice or for a worse state.
   So is one with a last good backup older than 27 hours, or with that or the last dump more than an hour ahead.
-  So is one whose space says something else by the rule of §4.1: `ok` while fewer than 2 further backups fit, `degraded` without `space_low` or while 2 fit, and either one without their number and without `space_unknown`.
+  So is one whose space says something else by the rule of §4.1.
+  With the number of further backups that fit, `ok` needs at least 2, and `degraded` fewer than 2 and `space_low`.
+  Without that number either one needs `space_unknown` and nothing more, so `degraded` counts then without `space_low` too.
 - `host`: `ok` green, `high` yellow from 80 %, `full` red from 90 %; `value` holds `cpu_percent`, `mem_percent` and `disk_percent`.
 - `log_access`: `ok` green, `failed` red.
 - `live_tests`: `passed` green, `failed` red, `not_checked` grey (exit code 3, or no test at all with any exit code).
