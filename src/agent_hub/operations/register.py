@@ -376,10 +376,9 @@ REPLAY_AUDIT = (
     " detail->>'local_ci_record', detail->>'notice_record', detail->>'release_record', detail->>'review_ended',"
     " detail->>'review_record_head', detail->>'review_record_task', detail->>'review_record_admin',"
     " detail->>'review_record_moved'"
-    " FROM (SELECT seq, task_id, target_kind, action, detail FROM hub.audit WHERE org_id = %s AND target_id = %s"
-    "  OFFSET 0) AS a WHERE task_id = %s AND target_kind = 'operation'"
-    " AND action IN ('operation.accepted', 'operation.rejected', 'operation.denied', 'operation.duplicate')"
-    " ORDER BY seq LIMIT 1"
+    " FROM (SELECT seq, task_id, target_kind, detail FROM hub.audit WHERE org_id = %s AND target_id = %s"
+    "  AND action IN ('operation.accepted', 'operation.rejected', 'operation.denied', 'operation.duplicate')"
+    "  OFFSET 0) AS a WHERE task_id = %s AND target_kind = 'operation' ORDER BY seq LIMIT 1"
 )
 """The audit row of an operation's decision (none for most accepted ones, `_audited`), which keeps the `local_check` of
 its registration, the record it decided under
@@ -389,11 +388,11 @@ refused (`_replay`, #2328), whether check H3b ended its review comment (`review_
 contracts/changes/PULL-RECORDS-REVIEW-ENDED.md), and in its last four columns what a review record's row keeps beside
 its outcome (`review_records.NOTES`, contracts/changes/REVIEW-RECORD-NOT-STRICTER.md).
 
-The organization and the operation are the key the plan enters the audit by, through an index of the rows of a target
-(`audit_org_target_ranges` or `audit_org_target_action_newest`): it reads and sorts the few rows of one operation. The
-inner select stands for itself (`OFFSET 0`), so no plan enters by the task instead and reads its audit history
-(ADR-1191). The organization is the operation's own, the one `audit_step` wrote with its rows, so the result is the row
-the lookup by task, kind and operation read before."""
+The organization, the operation and the actions of a decision are the key the plan enters the audit by
+(`audit_org_target_action_newest`; `audit_org_target_ranges` has the first two): it reads and sorts the few rows of one
+operation. The inner select stands for itself (`OFFSET 0`), so no plan enters by the task instead and reads its audit
+history (ADR-1191). The organization is the operation's own, the one `audit_step` wrote with its rows, so the result is
+the row the lookup by task, kind and operation read before."""
 FUTURE_SKEW = timedelta(seconds=120)
 """How far `requested_at` may lie ahead of the hub clock (the signature window of 03-api.md section 1)."""
 CHILD_MODEL_REFUSAL = "model_not_allowed"
