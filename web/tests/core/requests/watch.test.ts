@@ -61,22 +61,53 @@ describe('watchRequest', () => {
     expect(seen).toHaveLength(3);
   });
 
-  it('reads again when the place of a waiting login changes, and not when it stays', async () => {
+  it('reads the first place and the end of a wait, and shows each place between as the frame names it', async () => {
     const t = await taskWorld();
-    t.client.on(`GET /v1/device-requests/${ID}`, () => view('pending'));
+    const since = '2026-11-21T12:00:00.000Z';
+    const answers: unknown[] = [view('pending'), { ...view('pending'), waits: { since, place: 9 } }];
+    t.client.on(`GET /v1/device-requests/${ID}`, () => answers.shift() ?? { ...view('pending'), waits: null });
     const reads = () => t.client.of(`GET /v1/device-requests/${ID}`).length;
-    const stop = watchRequest(t.context, prepared, { onView: () => undefined, timer: manualTimer().timer });
+    const seen: (number | null)[] = [];
+    const stop = watchRequest(t.context, prepared, {
+      onView: (v) => seen.push(v.waits?.place ?? null),
+      timer: manualTimer().timer,
+    });
     await settle();
-    for (const [place, expected] of [
-      [2, 2],
-      [2, 2],
-      [1, 3],
-      [0, 4],
+    expect([reads(), seen]).toEqual([1, [null]]);
+    for (const [place, read, places] of [
+      [9, 2, [null, 9]], // the first place: since when it waits comes with the read
+      [9, 2, [null, 9]],
+      [8, 2, [null, 9, 8]],
+      [1, 2, [null, 9, 8, 1]],
+      [0, 3, [null, 9, 8, 1, null]], // it waits no more
     ] as const) {
       applyFrame(t.store, 'device_response', { request_id: ID, seq: 0, place }, 0, frameHandlers());
       await settle();
-      expect(reads()).toBe(expected);
+      expect([reads(), seen]).toEqual([read, places]);
     }
+    stop();
+    applyFrame(t.store, 'device_response', { request_id: ID, seq: 1, place: 2 }, 0, frameHandlers());
+    await settle();
+    expect(reads()).toBe(3);
+  });
+
+  it('reads once more for a place that comes while a read runs', async () => {
+    const t = await taskWorld();
+    const waits = { since: '2026-11-21T12:00:00.000Z', place: 2 };
+    let release: () => void = () => undefined;
+    let calls = 0;
+    t.client.on(`GET /v1/device-requests/${ID}`, async () => {
+      calls += 1;
+      if (calls === 1) await new Promise<void>((resolve) => (release = resolve));
+      return { ...view('pending'), waits };
+    });
+    const stop = watchRequest(t.context, prepared, { onView: () => undefined, timer: manualTimer().timer });
+    await settle();
+    applyFrame(t.store, 'device_response', { request_id: ID, seq: 0, place: 1 }, 0, frameHandlers());
+    release();
+    await settle();
+    await settle();
+    expect(calls).toBe(2);
     stop();
   });
 

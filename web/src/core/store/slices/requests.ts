@@ -1,7 +1,7 @@
 // Slice `requests`: the newest response `seq` and the newest place in the queue the live channel announced per device
 // request (`device_response {request_id, seq, place?}` frames, 03-api.md section 5). The frame is only a hint: a flow
-// that waits for a request pulls `GET /v1/device-requests/{id}` when the number grows or the place changes (and on its
-// own timer, push may be lost).
+// that waits for a request pulls `GET /v1/device-requests/{id}` when the number grows (and on its own timer, push may be
+// lost); a new place of a login that waits is shown as the hub names it (`requests/watch.ts`).
 import { isRecord } from '../../registry';
 import type { Slice, Store } from '../store';
 
