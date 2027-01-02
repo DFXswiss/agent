@@ -757,9 +757,9 @@ class Delivery:
         return False, mark
 
     def _may_enter(self, name: str, session_id: str, text: str, tries: _Tries) -> bool:
-        """The input shows the text and nothing else, and the journal marks it as submitted (``prompts.submitted``): only
-        then ``Enter`` follows. A text with a prompt that was settled first, by a late hook or a withdrawal, is never
-        submitted and leaves the input."""
+        """The input shows the text and nothing else, and the journal marks it as submitted (``prompts.submitted``):
+        only then ``Enter`` follows. A text with a prompt that was settled first, by a late hook or a withdrawal, is
+        never submitted and leaves the input."""
         if not self._shows(session_id, text, not typed(text)) or self._closed.is_set():
             return False
         if submitted(self.context.journal, session_id, text, tries.together, shared=tries.shared):

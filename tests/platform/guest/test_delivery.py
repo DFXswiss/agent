@@ -1602,6 +1602,7 @@ def test_notices_of_a_session_that_takes_no_input_wait_for_its_agent(
     make: Callable[..., delivery.Delivery],
     tui: FakeTui,
     clock_: Clock,
+    *,
     state: str,
 ) -> None:
     """A restart finds the session at rest: queued at once they would be refused after the wait. They are queued once
