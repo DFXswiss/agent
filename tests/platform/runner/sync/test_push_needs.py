@@ -1200,6 +1200,8 @@ def test_every_state_of_a_range_charges_no_item_twice(
                     before, new = len(env.log()), on_day(uuid(), 5)
                     if written:
                         await env.enqueue("runtime", new)
+                    # an older hub may have a part of an item the power cut took from the store with all that was left
+                    known = per_day([*(await in_store(env)), *([] if older else runtimes(env))])
                     await until_done(env)
                     case = f"store {at}, hub {later} of {len(steps)}, found {found}, closed {closed}"
                     charged = runtimes(env)
@@ -1210,15 +1212,14 @@ def test_every_state_of_a_range_charges_no_item_twice(
                         continue
                     left = await uncharged(env)
                     sums, whole = per_day([*charged, *left]), per_day(ticks_of(*sent, new))
-                    # an older hub may have a part of an item the power cut took from the store with all that was left
-                    known = per_day([*(await in_store(env))]) if older else sums
                     assert {key: sums[key] for key in known} == {key: whole[key] for key in known}, case
                     if receipts == "all-deleted":  # an hour passed: a number the hub gave to another item says nothing
                         for tick in ticks_of(new):
                             left.pop(tick, None)
-                        if older and later > at:  # nor does the older hub that has only the first measurement of one
+                        if older and later > at:  # nor of an item it has the start of, whose division the store lost
                             begun = {number for tick, number in (await in_store(env)).items() if tick in charged}
-                            left = {tick: number for tick, number in left.items() if number not in begun}
+                            divided = {row["origin_seq"] for row in json.loads(store.items) if row["sealed"]}
+                            left = {tick: n for tick, n in left.items() if n not in begun - divided}
                     log = env.log()[: had.logged] + env.log()[before:]
                     assert set(left.values()) <= named(log), case
                     proven = at == later or (at >= closed and not older)  # else which ticks followed may be lost
@@ -1290,6 +1291,74 @@ def test_an_event_that_lost_its_seal_has_the_running_time_behind_it_charged_twic
             await env.sync.pusher.drain()
             assert charged() == expected(sent, sent)
             assert "runner.alert outbox_conflict_recovered pushed=0 " in env.log()
+
+    run(body)
+
+
+def test_an_event_of_an_open_range_that_lost_its_sealed_bytes_moves_alone(harness: Harness) -> None:
+    """The same loss with a range open: the event gets a number behind the range, and the running time around it, which
+    the hub has, keeps its numbers and is charged once."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            scope = Scope()
+            await scope.install(env)
+            await adopt(env)
+            charged = book(env)
+            sent = [combined_runtime(session_id=uuid()) for _ in range(2)]
+            await env.enqueue("runtime", sent[0])
+            await env.enqueue("event", scope.draft())
+            await env.enqueue("runtime", sent[1])
+            steps = Steps(env)
+            await steps.keep()
+            await env.sync.pusher.drain()
+            await steps.keep()
+            await put_back(env, steps.kept[0], steps.kept[-1])
+            async with env.pool.connection() as conn:
+                await outbox.set_unproven(conn, 3)
+            with pytest.raises(SyncFatal, match="origin_seq_conflict"):
+                await env.sync.pusher.drain()
+            assert env.log().count("runner.sync item_moved ") == 1
+            assert "runner.sync item_moved origin_seq=2 to=4" in env.log()
+            async with env.pool.connection() as conn:
+                await outbox.clear_fatal(conn)
+            await env.sync.pusher.drain()
+            assert charged() == expected(*sent)
+
+    run(body)
+
+
+def test_running_time_behind_a_range_that_took_the_number_of_a_waiting_event_is_charged_twice(harness: Harness) -> None:
+    """The case 05-runner.md section 2.3 names: behind the closed range an event without its key left its number to the
+    running time, and a power cut takes both commits once the hub has the latter."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            scope, sent = Scope(), combined_runtime(session_id=uuid())
+            await behind_two_lost(env)
+            charged = book(env)
+            prune_at_a_conflict(env)
+            while "conflict_range" not in env.log():
+                await env.sync.pusher.push_once()
+            assert await env.enqueue("event", scope.draft()) == 4
+            assert await env.enqueue("runtime", sent) == 5
+            steps = Steps(env)
+            await steps.keep()
+            for hub in (4, 5):
+                with pytest.raises(SyncFatal, match="origin_seq_conflict"):
+                    await env.sync.pusher.drain()
+                async with env.pool.connection() as conn:
+                    await outbox.clear_fatal(conn)
+                await env.sync.pusher.drain()
+                assert charged() == expected(*[sent] * (hub - 3))
+                assert env.hub.last == hub
+                if hub == 4:
+                    await steps.keep()
+                    async with env.pool.connection() as conn:
+                        await conn.execute("DELETE FROM runner.outbox_held")
+                    await scope.install(env)
+                    await put_back(env, steps.kept[0], steps.kept[-1])
+            assert "conflict_recovered" not in env.log()
 
     run(body)
 

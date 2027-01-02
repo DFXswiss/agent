@@ -141,6 +141,7 @@ device can therefore neither cause nor avoid a charge.
   A store that loses also the commits from before the conflict was found, or any other repair of a conflict after the items were sent, gives them new numbers once more, and they are charged twice.
   The same holds when the hub is restored to before the stop's position after the stop, the items follow the restored position, and the store then loses that commit too.
   Charged twice is also the running time behind an event whose sealed bytes, or whose wait for its key, a power cut takes from the store after the hub got the items behind it: the event then meets a conflict and is repaired like a lost tail, with all behind it.
+  Where the store still has the items of an earlier conflict to settle, this holds only for running time written behind them that took the number of a waiting event: it goes again under its former number.
   An item written after the stop is charged under the number it gets, however far ahead the hub is.
   When the hub is then restored to before that position, such an item follows the restored position; a push still under way under its former number that arrives after the hub reached that number again charges it twice, as after every other repaired conflict.
   The same questions follow when a conflict of several items is narrowed, also by a later process, and a combined one of them written less than half an hour ago is `replayed` without a receipt.
@@ -148,7 +149,7 @@ device can therefore neither cause nor avoid a charge.
   So an item stays uncharged when the hub has a foreign one under its number, the answer with that conflict was lost and the receipt was deleted before the next push.
   It also counts as acknowledged when only the item's first tick met a conflict: mostly that is the combined item of a push still under way, but a foreign item there leaves the ticks uncharged, because nothing tells the two apart once the receipt is gone.
   Ticks that were written and not yet pushed when such a commit is lost may stay uncharged, as nothing proves which of them the hub has.
-  They are never charged twice, and the runner's log names the item.
+  They are never charged twice, and the runner's log names the item, unless the store lost the division too and the hub has deleted the receipt.
   An item is written when it covers 120 s, and at the tick that does not continue it (another person, capacity, booking or number of sharers, a session that let go of the VM, a stopped VM, metering switched off).
   The tick that reaches a full UTC hour is an item of its own, so no combined item spans two hours or two days.
   The first interval of a dedicated Mac is written at once, because it starts a workgroup's booking.
