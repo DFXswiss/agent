@@ -1,5 +1,5 @@
 """U-HUB-coordinator (timing, ADR-1191 section 6, ADR-1417 addendum "The way back"): the statements and the two routes
-of the way back, each call within 100 ms on a real PostgreSQL, at a production-like volume. The rows are those of
+of the way back, each call within the maximum on a real PostgreSQL, at a production-like volume. The rows are those of
 `test_coordinator_timing._led_beside` - `ENROLLED` tasks of 100 workgroups that lead, each in the mode by the hub with a
 driver state of `KEPT` other pull requests, `JOBS` of them with the measured pull request too - and beside them
 (`_beside`):
@@ -10,8 +10,8 @@ driver state of `KEPT` other pull requests, `JOBS` of them with the measured pul
   undelivered notice of its pull request, and a delivered notice of every other pull request;
 - `JOBS` pull requests the measured task pushed to, half of them driven by the hub for another task.
 
-`test_coordinator_timing.test_the_way_back_stays_below_100_ms` measures the same reads for a task with one pull request.
-Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
+`test_coordinator_timing.test_the_way_back_stays_below_the_maximum` measures the same reads for a task with one pull
+request. Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
@@ -155,7 +155,7 @@ def _reader(ops: Ops, statement: Any, named: Any, rows: int) -> Callable[[], Non
 
 
 @pytest.mark.timing
-def test_the_statements_of_the_way_back_stay_below_100_ms(ops: Ops, migrated_db: HubDatabase) -> None:
+def test_the_statements_of_the_way_back_stay_below_the_maximum(ops: Ops, migrated_db: HubDatabase) -> None:
     """The page of the withdrawal, for the measured task alone and full (`withdraw._PAGE`); the states other tasks keep
     of its pull requests and whether one is still awaited (`store._ELSEWHERE`, `store._AWAITED`); the present heads of
     its pull requests (`store._OPEN_HEADS`); and the tasks a note makes due (`jobs._NOTED_TASKS`): of a task that left
@@ -199,7 +199,7 @@ def test_the_statements_of_the_way_back_stay_below_100_ms(ops: Ops, migrated_db:
 
 
 @pytest.mark.timing
-def test_the_readers_of_the_other_driving_task_stay_below_100_ms(ops: Ops, migrated_db: HubDatabase) -> None:
+def test_the_readers_of_the_other_driving_task_stay_below_the_maximum(ops: Ops, migrated_db: HubDatabase) -> None:
     """Whether the hub drives a pull request for another task (`store.driven_by_other`) in each statement that asks it:
     the guard's `_BUSY` (`openpulls.store._held`), what the guard owes `JOBS` tasks that left the mode (`owed`), the
     notices of a device (`notices.pull._OPEN`) and the supervision's pull requests of a task (`facts.pulls_of`); and
@@ -249,7 +249,9 @@ def test_the_readers_of_the_other_driving_task_stay_below_100_ms(ops: Ops, migra
 
 
 @pytest.mark.timing
-def test_the_mode_routes_stay_below_100_ms(ops: Ops, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_mode_routes_stay_below_the_maximum(
+    ops: Ops, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """`DELETE` and `PUT` of the mode `coordinator` by a person, for a task with `KEPT + 1` kept pull requests: the
     switch-off writes a row of each with its own, the switch-on after the hub's end names each reason again, and the one
     after a person's end starts afresh. The mode is set back outside the timer before each call."""
