@@ -316,7 +316,7 @@ def same(found: World) -> None:
     # with the version of the text check, which the pull request watch alone asks (ADR-702, amendment of 2026-12-26),
     # and that a check has no result yet, which the coordinator's wait alone asks (ADR-3478), and whether the head
     # changes workflow files, which the merge writer's token alone asks (ADR-1759 section 3), and what the changed files
-    # are of the repository's rules documents (ADR-4767)
+    # are of the repository's rules documents and whether the release automation opened the pull request (ADR-4767)
     own = {hubfacts.SUMMARY_BOTH, hubfacts.TEXT_CHECK, hubfacts.WORKFLOWS}
     own |= {"class_check", hubfacts.FORK_APPROVAL, hubfacts.READY_HOLD, hubfacts.REVIEW2_MODEL_READ, check_details.KEY}
     own |= {hubfacts.LIGHT_UNREAD, hubfacts.MIGRATIONS_UNREAD, hubfacts.CHANGES_BY, hubfacts.CHANGES_UNREAD}
@@ -331,8 +331,10 @@ def same(found: World) -> None:
         hubfacts.GITHUB_MERGE,
         holds.AFTER_PULLS,
         rulesrelease.RULES_FILES,
+        rulesrelease.AUTOMATION,
     }
     assert set(hub) - own <= set(device), sorted(set(hub) - set(device))
+    assert hub[rulesrelease.AUTOMATION] is False  # a person opened the pull request of these worlds
     assert hub[hubfacts.READY_HOLD]["state"] in ("none", "held", "unavailable")
 
 
