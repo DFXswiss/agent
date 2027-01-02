@@ -43,8 +43,10 @@ directories (0700), so it could not see a symlink there.
 
 A restored session's program names its session directory by another text than the directory has on disk
 (``agent_guest.shown``, ADR-072 amendment of 2027-01-02). ``Policy(..., shown=<the workspace as the program names it>)``
-maps such a path, and such a target of a symlink, to the directory on disk before anything is resolved, so every rule
-above judges the place the program's path means inside its unit. Without ``shown`` nothing is mapped.
+walks a path as the unit's mounts show it: whenever ``resolve`` reaches the shown session directory - by the program's
+text, by the target of a link or by climbing to it with ``..`` - it goes on in the directory on disk before it looks at
+the next component. So every rule above judges the place the path means inside the unit, and no file of the session
+that directory belongs to on this disk takes part in a decision. Without ``shown`` nothing is mapped.
 """
 
 from __future__ import annotations
@@ -226,8 +228,19 @@ def lexical(path: str) -> str:
 Lstat = Callable[[str], os.stat_result]
 
 
-def resolve(path: str, lstat: Lstat = os.lstat, readlink: Callable[[str], str] = os.readlink) -> str:
-    """Physical resolution of the absolute ``path`` (symlinks followed); a missing tail is appended as text."""
+def _as_it_is(path: str) -> str:
+    return path
+
+
+def resolve(
+    path: str,
+    lstat: Lstat = os.lstat,
+    readlink: Callable[[str], str] = os.readlink,
+    mounted: Callable[[str], str] = _as_it_is,
+) -> str:
+    """Physical resolution of the absolute ``path`` (symlinks followed); a missing tail is appended as text.
+    ``mounted`` names the directory that stands at each resolved prefix, asked before the prefix is looked at: like a
+    mount, it replaces what lies there on disk."""
     stack = list(reversed(path.split("/")))
     resolved = ""
     links = 0
@@ -240,7 +253,7 @@ def resolve(path: str, lstat: Lstat = os.lstat, readlink: Callable[[str], str] =
             resolved = resolved.rpartition("/")[0]
             missing = False
             continue
-        candidate = f"{resolved}/{part}"
+        candidate = mounted(f"{resolved}/{part}")
         if missing:
             resolved = candidate
             continue
@@ -326,16 +339,16 @@ class Policy:
         self._disk = workspace.rpartition("/")[0]
         self._seen = self._disk if shown is None else shown.rpartition("/")[0]
 
-    def _on_disk(self, path: str) -> str:
-        """``path`` of the program as the control process finds it (``shown.on_disk``)."""
-        return on_disk(path, self._seen, self._disk)
+    def _lexical(self, path: str) -> str:
+        """``lexical(path)`` as the control process finds it (``shown.on_disk``)."""
+        return on_disk(lexical(path), self._seen, self._disk)
 
-    def _link(self, path: str) -> str:
-        """The target of the link ``path``, one below the shown session directory as the place it means on disk."""
-        return self._on_disk(self._readlink(path))
+    def _mounted(self, path: str) -> str:
+        """The unit's mounts: at the shown session directory stands the one on disk."""
+        return self._disk if path == self._seen else path
 
     def _resolve(self, path: str) -> str:
-        return resolve(path, self._lstat, self._link)
+        return resolve(path, self._lstat, self._readlink, self._mounted)
 
     def evaluate(
         self, tool_name: str, tool_input: Mapping[str, object], *, main: bool = False, web_search: bool = False
@@ -366,9 +379,9 @@ class Policy:
         for value in values:
             if not isinstance(value, str) or not value or "\x00" in value or value.startswith("~") or padded(value):
                 raise Unresolvable("path")
-            joined = self._on_disk(value) if value.startswith("/") else f"{self.workspace}/{value}"
-            physical = self._resolve(joined)
-            candidates = (lexical(joined), physical, self._resolve(lexical(joined)))
+            joined = value if value.startswith("/") else f"{self.workspace}/{value}"
+            physical, flat = self._resolve(joined), self._lexical(joined)
+            candidates = (flat, physical, self._resolve(flat))
             first = first or physical
             denied = self._check(tool_name, candidates, root, harness)
             if denied is not None:

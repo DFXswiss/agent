@@ -658,6 +658,7 @@ This is derived from the code and from the way the cache works; it was not measu
    Every read-only bind below the session directory is made under both names.
    The Landlock rules are made for the shown name and hold for the directory itself, whichever name a path takes.
    A path the program hands to the control process is mapped from the shown name to the directory on disk before a rule judges it; a path that is not mapped lies outside the session's directory on disk and is refused, so a missing mapping is a refusal and never a way into the session the name belongs to.
+   The check of a tool call maps at every step of the walk, as the unit's mounts do, so a link that climbs to the shown name with `..` leads to the session's own directory and nothing of the other session takes part in the decision.
    An absolute path in a journal record is the shown one: the records of the program's tools hold the program's own text, so the path of a hook decision is mapped back to it before it is journaled, and the record's session ID says whose directory it is.
 5. **Every agent program.**
    The first program finds its conversation by the slug of its work directory; the second and the third get the work directory of their thread from the guest, which names the shown one ([E-100](../KONZEPT.md#e-100)).

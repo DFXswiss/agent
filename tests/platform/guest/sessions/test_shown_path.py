@@ -298,7 +298,7 @@ def test_the_control_process_takes_a_restored_programs_paths_as_its_own_director
     """The program of the restored session names its files below the shown directory; the hook decision, the scan hint
     and the pull request check work on the session's directory on disk, never on the session that name belongs to."""
     old, base = restored(manager, context, control_client)
-    (old / "work" / "only-old.txt").write_text("of the other session\n")
+    (old / "work" / "only-old.txt").symlink_to("/etc/passwd")
     seen, own = str(old / "work"), str(base / "work")
 
     def decide(path: str) -> str:
@@ -307,6 +307,8 @@ def test_the_control_process_takes_a_restored_programs_paths_as_its_own_director
 
     assert decide(f"{seen}/a.txt") == "allow"
     assert decide(f"{own}/a.txt") == "allow"
+    # judged as a missing file of its own: the link the session of that name has there is never followed
+    assert decide(f"{seen}/only-old.txt") == "allow"
     assert decide(f"{old}/home/.claude/settings.json") == "deny"  # its own home, by either name
     assert decide(f"{base.parent}/{FOREIGN}/work/a.txt") == "deny"
     control_hooks.FILE_HINTS.take(SESSION)
@@ -345,6 +347,11 @@ def test_the_journal_names_a_path_as_the_sessions_program_does(
     home = f"home/.claude/{CID}"
     for name in (f"{old}/{home}", f"{base}/{home}"):
         assert journaled(name) == ("deny", f"{old}/{home}")
+    # a link that climbs through the shown name is judged and journaled as the session's own place
+    (base / "work" / "climbs").symlink_to(f"../../{OLD}/work/a.txt")
+    (base / "work" / "climbs-home").symlink_to(f"../../{OLD}/{home}")
+    assert journaled("climbs") == ("allow", f"{old}/work/a.txt")
+    assert journaled("climbs-home") == ("deny", f"{old}/{home}")
     for outside in (f"{base.parent}/{FOREIGN}/work/a.txt", "/nowhere/passwd"):
         assert journaled(outside) == ("deny", os.path.realpath(outside))
     manager.stop(SESSION)

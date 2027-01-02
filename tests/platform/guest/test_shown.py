@@ -179,15 +179,54 @@ def test_a_link_the_restored_program_wrote_is_followed_as_its_unit_follows_it(tr
     assert rules.evaluate("Read", {"file_path": f"{tree.seen}/to-home"}).decision == "deny"  # own home, not workspace
 
 
-def test_a_path_that_reaches_the_shown_directory_another_way_stays_outside(tree: Tree) -> None:
-    """Only a path that begins with the shown directory is mapped; the session of that name is another session."""
+def test_a_path_that_climbs_to_the_shown_directory_is_the_sessions_own(tree: Tree) -> None:
+    """The unit has the session's own directory at the shown name whichever way a path comes there."""
     rules = tree.policy()
-    around = f"{tree.work}/../../{ROOT}/work/a.txt"
-    assert rules.evaluate("Read", {"file_path": around}).decision == "deny"
-    climbed = f"{tree.seen}/../../{ROOT}/work/a.txt"
-    assert rules.evaluate("Read", {"file_path": climbed}).decision == "deny"
-    assert rules.evaluate("Read", {"file_path": f"{tree.seen}x/a.txt"}).decision == "deny"
-    assert rules.evaluate("Read", {"file_path": f"{tree.seen.parent}x/work/a.txt"}).decision == "deny"
+    os.symlink(f"../../{ROOT}/work/sub", tree.work / "climbs")
+    os.symlink(f"../../{ROOT}/home/secret", tree.work / "climbs-home")
+    for path in (
+        f"{tree.work}/../../{ROOT}/work/sub/file.txt",
+        f"{tree.seen}/../../{ROOT}/work/sub/file.txt",
+        f"../../{ROOT}/work/sub/file.txt",
+        f"{tree.work}/climbs/file.txt",
+        f"{tree.seen}/climbs/file.txt",
+        "climbs/file.txt",
+    ):
+        for tool in ("Read", "Write"):
+            found = rules.evaluate(tool, {"file_path": path})
+            assert (found.decision, found.path) == ("allow", f"{tree.work}/sub/file.txt"), (tool, path)
+    home = rules.evaluate("Read", {"file_path": "climbs-home"})
+    assert (home.decision, home.path) == ("deny", f"{tree.work.parent}/home/secret")
+    for near in (f"{tree.seen}x/a.txt", f"{tree.seen.parent}x/work/a.txt", f"../../{OTHER}/work/a.txt"):
+        assert rules.evaluate("Read", {"file_path": near}).decision == "deny"
+
+
+def test_nothing_in_the_directory_of_the_session_the_name_belongs_to_decides(tree: Tree) -> None:
+    """That session may live on the same disk and plant links: a path through its name never meets them, and the record
+    of a refusal names the place that was judged."""
+    rules = tree.policy()
+    os.symlink(tree.work / "a.txt", tree.seen / "back")  # relays into the session and out of it
+    os.symlink(tree.other / "a.txt", tree.seen / "out")
+    os.symlink(tree.harness, tree.seen / "a-harness")
+    os.symlink(tree.other, tree.seen / "sub")
+    for name in ("back", "out", "a-harness"):
+        os.symlink(f"../../{ROOT}/work/{name}", tree.work / f"via-{name}")
+        for path in (f"via-{name}", f"{tree.seen}/{name}", f"../../{ROOT}/work/{name}"):
+            found = rules.evaluate("Read", {"file_path": path})
+            assert (found.decision, found.path) == ("allow", f"{tree.work}/{name}"), path  # a missing file of its own
+    os.symlink(f"../../{ROOT}/work/sub/file.txt", tree.work / "via-sub")
+    assert rules.evaluate("Read", {"file_path": "via-sub"}).path == f"{tree.work}/sub/file.txt"
+    # relays out of the workspace by the session's own links: refused, and journaled as the place they lead to
+    os.symlink(f"../../{ROOT}/work/to-other", tree.work / "via-own-link")
+    refused = rules.evaluate("Read", {"file_path": "via-own-link"})
+    assert (refused.decision, refused.path) == ("deny", f"{tree.other}/a.txt")
+    shown.write_root(str(tree.work.parent), ROOT)
+    for path in ("via-own-link", f"{tree.seen.parent}/back", "to-home"):
+        judged = rules.evaluate("Read", {"file_path": path})
+        assert judged.decision == "deny"
+        assert judged.path is not None
+        assert not judged.path.startswith(f"{tree.seen.parent}/")  # so the shown name in a record is its own directory
+        assert shown.disk_path(str(tree.work), shown.seen_path(str(tree.work), judged.path)) == judged.path
 
 
 def test_without_the_shown_name_its_paths_are_another_sessions(tree: Tree) -> None:

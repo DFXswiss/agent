@@ -2121,6 +2121,7 @@ Per session (created by `agent-guest-control`):
   The user, the unit name, the harness file and the token stay those of the session itself.
   A session that was not restored, or whose archive names no session directory of this guest, is shown under its own ID and its unit is unchanged.
   A path the session's program hands to the control process (PreToolUse input and the targets of the symlinks on its way, `file.changed`, `capture.file_written`) is mapped from the shown name to the directory on disk before any rule judges it; a path that is not mapped lies outside the session's directory and is refused.
+  The PreToolUse policy walks a path as the unit's mounts show it: where a path, a link target or a climb with `..` reaches the shown session directory, it goes on in the directory on disk, so nothing in the directory of the session that name belongs to takes part in a decision.
   An absolute path in a journal record is the one the session's program names, the shown one: the records of its tools hold the program's own text, and the record's session ID says whose directory it is.
   The path of a PreToolUse decision (`session.hook`) is judged on disk and mapped back before it is journaled; paths relative to the workspace (`session.file`) are the same under both names.
 - Harness file `/run/agent-guest/harness/<session_id>.md`, owner root, 0444 (directory 0711).
