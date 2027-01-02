@@ -22,7 +22,7 @@ from agent_hub.agents import acceptance, review2_fallback
 from agent_hub.automerge.rules import policy
 from agent_hub.crypto import context
 from agent_hub.db.pool import transaction
-from agent_hub.pulls import handoff, store
+from agent_hub.pulls import handoff, result_rows, store
 from agent_hub.pulls.graphql import Comment, Pull
 from agent_hub.tasks import obligations
 from tests.platform.fixtures.a38_review_comments import generate as reviews
@@ -1178,6 +1178,119 @@ def test_rows_the_real_reader_writes_at_a_merge_open_only_what_the_reviews_owe(c
     # the merge whose reviews were complete and clean at the merged head stays without an obligation
     assert sweep(checkpoints) == 1
     assert len(kept(checkpoints)) == 1
+
+
+ROWS: tuple[dict[str, Any], ...] = (
+    {"filename": "docs/platform/test-results.csv", "status": "modified"},
+    {"filename": "docs/platform/test-results/hub/contexts/test_merge_obligations.json", "status": "added"},
+)
+"""The changed files of a pull request of result rows alone, as GitHub lists them."""
+MIXED = (*ROWS, {"filename": "src/agent_hub/tasks/obligations.py", "status": "modified"})
+"""The same rows together with one other file."""
+
+
+def kept_facts(checkpoints: Checkpoints, repo: UUID, number: int, files: tuple[dict[str, Any], ...], head: str) -> None:
+    """The kept facts of a head of the pull request as the facts build writes them (`agent_hub.automerge.hubfacts`):
+    the fact `rows_only` only while its changed files are result rows alone (`result_rows.alone`)."""
+    facts = {result_rows.KEY: True} if result_rows.alone(files, "DFXswiss/agent") else {}
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT repo_id, number, org_id, %s, base, %s::jsonb, true, now(), now()"
+        " FROM hub.core_pull WHERE repo_id = %s AND number = %s ON CONFLICT (repo_id, number) DO UPDATE"
+        " SET head_sha = EXCLUDED.head_sha, facts = EXCLUDED.facts",
+        head,
+        json.dumps(facts),
+        repo,
+        number,
+    )
+
+
+def test_the_hub_opens_no_obligation_of_a_merged_pull_request_of_result_rows_alone(checkpoints: Checkpoints) -> None:
+    """A pull request whose whole change is result rows of test runs gets no review (CONTRIBUTING.md, "A merge never
+    waives Review 2 or any fix"), so its merge without any review leaves no obligation: the kept facts of exactly the
+    merged head say so. Rows together with any other file, and facts of another head, owe both reviews as before.
+
+    Red on the old state: the merge of rows alone opened "merged, review pending" and kept its task open."""
+    task, _session = checkpoints.outbox.session()
+    repo = core_repo(checkpoints, task)
+    core_pull(checkpoints, repo, 7, review1=NONE, review2=NONE)
+    core_task(checkpoints, repo, 7, task)
+    kept_facts(checkpoints, repo, 7, ROWS, HEAD)
+    assert sweep(checkpoints) == 0
+    assert kept(checkpoints) == []
+    assert owed_of(checkpoints, task) == []
+    kept_facts(checkpoints, repo, 7, ROWS, "e" * 40)  # the facts of an older head say nothing of the merged one
+    assert sweep(checkpoints) == 1
+    assert kinds(checkpoints) == [("facts", "hub", "missing", "missing", None, None)]
+
+
+def test_rows_together_with_any_other_file_still_open_the_hubs_obligation(checkpoints: Checkpoints) -> None:
+    task, _session = checkpoints.outbox.session()
+    repo = core_repo(checkpoints, task)
+    core_pull(checkpoints, repo, 7, review1=NONE, review2=NONE)
+    core_task(checkpoints, repo, 7, task)
+    kept_facts(checkpoints, repo, 7, MIXED, HEAD)
+    assert sweep(checkpoints) == 1
+    assert kept(checkpoints) == [(task, None, None, repo, 7)]
+    assert kinds(checkpoints) == [("facts", "hub", "missing", "missing", None, None)]
+
+
+def test_a_review_2_with_a_defect_of_a_pull_request_of_result_rows_alone_still_opens(checkpoints: Checkpoints) -> None:
+    """No review of it is owed, but one that was given all the same and names a defect holds as for any merge."""
+    task, _session = checkpoints.outbox.session()
+    repo = core_repo(checkpoints, task)
+    core_pull(checkpoints, repo, 7, review1=NONE, review2=FOUND)
+    core_task(checkpoints, repo, 7, task)
+    kept_facts(checkpoints, repo, 7, ROWS, HEAD)
+    assert sweep(checkpoints) == 1
+    assert kinds(checkpoints) == [("facts", "hub", "ok", "defects", None, None)]
+
+
+@pytest.mark.parametrize("facts", [("missing", "missing"), ("ok", "missing"), ("stale", "stale"), ("ok", "model")])
+def test_a_devices_report_of_a_merged_pull_request_of_result_rows_alone_opens_nothing(
+    checkpoints: Checkpoints, facts: tuple[str, str]
+) -> None:
+    """The device reads the reviews of the merged head as for every merge and names the core pull request; the hub
+    knows that its whole change is result rows, so nothing is owed: no obligation, no instruction, the task is booked.
+    The words are kept as the device read them.
+
+    Red on the old state: the report opened the obligation and ordered the instruction to run the reviews."""
+    task, session = checkpoints.outbox.session()
+    repo = core_repo(checkpoints, task)
+    assert link(checkpoints, session)[0] == 200
+    idle(checkpoints, task, session)
+    core_pull(checkpoints, repo, 7, review1=NONE, review2=NONE)
+    kept_facts(checkpoints, repo, 7, ROWS, HEAD)
+    status, body = report(checkpoints, merged(session, *facts, pull={"repo": REPO, "number": 7}))
+    assert (status, body["items"]) == (200, [answer(TAG, task, "completed")])
+    assert steps(checkpoints) == []
+    assert reviews_kept(checkpoints) == [(TAG, 1, *facts)]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (MIXED, ("missing", "missing"), "review", ("missing", "missing")),  # rows together with another file
+        (ROWS, ("missing", "defects"), "fix", ("ok", "defects")),  # a Review 2 given all the same names a defect
+    ],
+)
+def test_a_devices_report_still_opens_the_obligation_of_rows_with_another_file_or_with_a_defect(
+    checkpoints: Checkpoints, case: tuple[tuple[dict[str, Any], ...], tuple[str, str], str, tuple[str, str]]
+) -> None:
+    """`case`: the changed files, the facts the device read, the state of the obligation and the facts it is opened
+    with. Rows together with any other file owe both reviews as before; a defect holds whatever the files are."""
+    files, facts, state, opened = case
+    task, session = checkpoints.outbox.session()
+    repo = core_repo(checkpoints, task)
+    assert link(checkpoints, session)[0] == 200
+    idle(checkpoints, task, session)
+    core_pull(checkpoints, repo, 7, review1=NONE, review2=NONE)
+    kept_facts(checkpoints, repo, 7, files, HEAD)
+    status, body = report(checkpoints, merged(session, *facts, pull={"repo": REPO, "number": 7}))
+    assert status == 200
+    assert (obligation(body)["state"], obligation(body)["instruct"]) == (state, True)
+    assert [row[1:4] for row in steps(checkpoints)] == [("facts", *opened)]
+    assert reviews_kept(checkpoints) == [(TAG, 1, *facts)]
 
 
 def test_the_hub_names_the_bases_the_approval_policy_asks_reviews_for(repo_root: Any) -> None:
