@@ -1543,8 +1543,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "pr_same_tag": (
             "3c",
-            "the tags devices named as one pull request, each with the one that stands for all; every naming of links is"
-            " in the audit (pr.same), and a device names them again with each row (20270102100010_pr_same_part)",
+            "the tags devices named as one pull request, each with the one that stands for all; every naming of links"
+            " is in the audit (pr.same), and a device names them again with each row (20270102100010_pr_same_part)",
         ),
         "pr_same_part": (
             "3c",

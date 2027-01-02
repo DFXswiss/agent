@@ -314,9 +314,7 @@ def stored(ops: Ops) -> tuple[list[Any], list[Any]]:  # noqa: F811
         ops.desk.rows(f"SELECT wg_id, same_epoch, same_tag, task_id, max(at) FROM {of_named}, 4 ORDER BY 1, 2, 3, 4")
     )
     assert ops.desk.rows("SELECT wg_id, epoch, tag, tasks FROM hub.pr_same_total ORDER BY 1, 2, 3") == (
-        ops.desk.rows(
-            f"SELECT wg_id, same_epoch, same_tag, count(DISTINCT task_id) FROM {of_named} ORDER BY 1, 2, 3"
-        )
+        ops.desk.rows(f"SELECT wg_id, same_epoch, same_tag, count(DISTINCT task_id) FROM {of_named} ORDER BY 1, 2, 3")
     )
     return parts, totals
 

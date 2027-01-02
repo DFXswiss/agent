@@ -1462,8 +1462,8 @@ EXCLUDED: Mapping[str, str] = {
         " browser names its start with its next request"
     ),
     "attention_org_done": (
-        "the tasks closed since such a start per person and organization (same migration), derived from the records, the"
-        " memberships and the accesses: the job attention.organizations counts them once the start is named again"
+        "the tasks closed since such a start per person and organization (same migration), derived from the records,"
+        " the memberships and the accesses: the job attention.organizations counts them once the start is named again"
     ),
     "list_total_due": (
         "the scopes whose totals wait for that job (same migration): a restore's triggers mark every restored scope"

@@ -6821,7 +6821,8 @@ A refused client waits the
 - Frame: `platform_ops_sources`
   - Data: `{}`: an operations source was registered or retired, or results were stored, also unchanged ones, or ended (ADR-4755, §4.11c), to the user channel of each platform admin; the page reads the list again
 - Frame: `attention_orgs`
-  - Data: `{}`: how many tasks of a situation the organizations of the person have changed, the hub counted a day the person's browser named for the first time, or the person's memberships or accesses changed, then also when every number is the one before (LISTS-ELSEWHERE, LISTS-FOLLOW-UP, §4.6), to the person's user channel with the commit of the count; content-free, a page that shows `GET /v1/me/attention/organizations` reads it again
+  - Data: `{}`: how many tasks of a situation the organizations of the person have changed, the hub counted a day the person's browser named for the first time, or the person's memberships or accesses changed, then also when every number is the one before (LISTS-ELSEWHERE, LISTS-FOLLOW-UP, §4.6).
+    It goes to the person's user channel with the commit of the count; content-free, a page that shows `GET /v1/me/attention/organizations` reads it again
 - Frame: `device_waiting`
   - Data: `{device_id, operations_waiting}`: the operations of the device that wait for their start changed (§4.5), to the browsers of each organization that lists the device and to the user channel of each person who reads the platform overview.
     Of this value and that of a list the newer `at` counts; after a reconnect the client reads its list again

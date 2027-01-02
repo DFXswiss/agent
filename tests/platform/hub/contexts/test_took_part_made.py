@@ -145,8 +145,8 @@ def test_a_page_without_a_task_still_says_who_made_it(checkpoints: Checkpoints, 
         [],
         [],
     )
-    for name in ("made", "made_tasks", "first_review_at"):
-        assert page[name] == whole[name] != []
+    for part in ("made", "made_tasks", "first_review_at"):
+        assert page[part] == whole[part] != []
     assert post(ops, at(ops.scene.wg), limit=0, made=True) == page
 
 
@@ -199,10 +199,10 @@ def test_a_malformed_body_is_refused(ops: Ops, body: dict[str, Any], pointer: st
 
 
 def test_a_malformed_made_or_sort_is_refused(ops: Ops) -> None:  # noqa: F811
-    for name, value in (("made", "0"), ("sort", "title"), ("sort", "")):
-        params = {"at": at(ops.scene.wg), name: value}
+    for parameter, value in (("made", "0"), ("sort", "title"), ("sort", "")):
+        params = {"at": at(ops.scene.wg), parameter: value}
         answer = ops.scene.reader.browser.get(ROUTE, params=params, extensions=NOT_CONTRACT)
-        assert (answer.status_code, answer.json()["detail"]) == (400, {"pointers": [f"/{name}"]})
+        assert (answer.status_code, answer.json()["detail"]) == (400, {"pointers": [f"/{parameter}"]})
 
 
 def test_a_read_with_a_body_is_audited_like_every_post(ops: Ops) -> None:  # noqa: F811

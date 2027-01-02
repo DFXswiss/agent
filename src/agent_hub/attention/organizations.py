@@ -187,7 +187,9 @@ def _paged(table: LiteralString, key: LiteralString, start: LiteralString, sort:
         " page AS (SELECT o.id, o.created_at, t.tasks FROM " + table + " t JOIN hub.org o ON o.id = t.org_id"
         " JOIN hub.org_member m ON m.org_id = t.org_id AND m.principal_id = t.person_id"
         + _MEMBER
-        + " WHERE t.person_id = %(person)s AND " + key + " AND t.tasks > 0 AND t.org_id <> %(without)s"
+        + " WHERE t.person_id = %(person)s AND "
+        + key
+        + " AND t.tasks > 0 AND t.org_id <> %(without)s"
         " AND NOT (SELECT yes FROM waits) AND (%(at)s::timestamptz IS NULL OR " + behind + ")"
         " ORDER BY " + first + "o.created_at DESC, o.id DESC LIMIT %(limit)s),"
         " stored AS (SELECT w.known, (SELECT t.others FROM " + table + " t WHERE t.person_id = %(person)s"
