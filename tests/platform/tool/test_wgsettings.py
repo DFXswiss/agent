@@ -1025,6 +1025,21 @@ def test_a_contest_repeated_after_a_failure_that_passes_counts_once(
         assert [(item["step"], item["reason"]) for item in shown["refused"]] == [("contest_merge_constraints", last)]
 
 
+def test_a_contest_that_fails_in_every_attempt_is_named_once_with_the_last_failure(
+    tool: Tool, hub: HubFake, account: User, waits: list[float]
+) -> None:
+    wg = default_wg(hub, account)
+    assert tool.run("wg", "settings", "--wg", wg, "--protected-branch", "main")[0] == 0
+    kept_constraints(hub).rows[wg]["protected_branches"] = ["release/*"]
+    refuse(hub, wg, (503, {"error": "unavailable"}), (502, {"error": "unavailable"}))
+    code, shown = tool.run("wg", "settings", "--wg", wg)
+    assert (code, shown["error"], len(waits)) == (1, "partly_refused", wgsettings.PUBLISH_RETRIES), shown
+    [named] = shown["refused"]
+    assert (named["step"], named["status"]) == ("contest_merge_constraints", 502)
+    found = shown["merge_constraints"]
+    assert (found["state"], found["reason"]) == (None, "constraints_differ")
+
+
 def test_a_difference_that_is_not_contested_is_never_shown_as_current(
     tool: Tool, hub: HubFake, account: User, tmp_path: Path
 ) -> None:
