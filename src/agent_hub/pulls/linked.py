@@ -1246,13 +1246,14 @@ def _spare(app: GitHubApp, now: datetime) -> bool:
 
 
 _ANSWERED: LiteralString = (
-    "INSERT INTO hub.installation_reach AS r (org_id, repos, read_at, failed_at) VALUES (%s, %s, %s, %s)"
-    " ON CONFLICT (org_id) DO UPDATE SET repos = EXCLUDED.repos, read_at = EXCLUDED.read_at,"
-    " failed_at = GREATEST(r.failed_at, EXCLUDED.failed_at)"
+    "INSERT INTO hub.installation_reach AS r (org_id, repos, read_only, read_at, failed_at) VALUES (%s, %s, %s, %s, %s)"
+    " ON CONFLICT (org_id) DO UPDATE SET repos = EXCLUDED.repos, read_only = EXCLUDED.read_only,"
+    " read_at = EXCLUDED.read_at, failed_at = GREATEST(r.failed_at, EXCLUDED.failed_at)"
     " WHERE r.read_at IS NULL OR r.read_at < EXCLUDED.read_at"
 )
 """Keep a new answer of GitHub on the installation's repositories, only over an older one (another process may keep
-an older answer later): the list and its time; a failed ask keeps its newest time."""
+an older answer later): the list, those of it the installation may only read, and its time; a failed ask keeps its
+newest time."""
 _FAILED: LiteralString = (
     "INSERT INTO hub.installation_reach AS r (org_id, repos, read_at, failed_at) VALUES (%s, '{}', NULL, %s)"
     " ON CONFLICT (org_id) DO UPDATE SET failed_at = GREATEST(r.failed_at, EXCLUDED.failed_at)"
@@ -1271,11 +1272,15 @@ def keep_installed(connection: Connection, scope: github_access.Scope) -> None:
     answer is kept already (`_ANSWERED`), a failed ask records only its time and keeps the last answer. The times are
     those of GitHub's answer and of the failed ask (`Scope.answered_on`, `Scope.failed_on`), never the time of the pass
     that keeps them, so an answer kept late is no fresher than it is, and a failed ask after an answer this pass keeps
-    too stays recorded."""
+    too stays recorded. Beside the list stand the repositories of it whose installation lacks the right to write
+    contents or pull requests (`RepositoryFacts.writes` false, hub migration
+    `20270102001700_installation_reach_read_only`): the hub names no account to write them
+    (`agent_hub.pulls.device_writer`)."""
     if scope.answers > STATE.kept[0]:
-        connection.execute(
-            _ANSWERED, (scope.org_id, sorted(scope.installed), _on(scope.answered_on), _on(scope.failed_on))
-        )
+        facts = scope.facts()
+        read_only = sorted(name for name in scope.installed if getattr(facts.get(name), "writes", None) is False)
+        answer = (sorted(scope.installed), read_only, _on(scope.answered_on), _on(scope.failed_on))
+        connection.execute(_ANSWERED, (scope.org_id, *answer))
     else:  # the caller keeps only what changed: no new answer, so a new failed ask
         connection.execute(_FAILED, (scope.org_id, _on(scope.failed_on)))
 

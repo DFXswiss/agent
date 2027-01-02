@@ -12,9 +12,9 @@
 - `POST /v1/orgs/{org}/person-pulls` (`org:member`): `outside.name`, a pull request of a repository the hub does not
   keep, which the hub then reads in the background; it answers the page of `GET`, with the same `conditions`.
 - `POST /v1/orgs/{org}/pulls/{owner}/{name}/{number}/rules-release` (`org:member`): `rules.release`, the release of a
-  pull request that changes rules documents by an admin of its repository on GitHub (ADR-4767). The person's agents pass
-  it on for the person whose they are; a session is refused `403 mode_needs_instruction`. After the commit the hub
-  decides the repository's waiting pull requests again.
+  pull request that changes rules documents by an admin of the organization its repository belongs to, or by an admin of
+  the repository on GitHub (ADR-4767). The person's agents pass it on for the person whose they are; a session is
+  refused `403 mode_needs_instruction`. After the commit the hub decides the repository's waiting pull requests again.
 - `PUT /v1/me/github-account` (`user`): `rights.name`, the account of the caller's own sealed record, which the browser
   and the person's agents open. It takes the person's row first, as an order and an approval do (`rights`, "Held"), so
   no name comes between what they read.
