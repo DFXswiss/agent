@@ -172,19 +172,19 @@ def test_the_copy_of_an_answered_push_waits_for_no_turn(answered: bool) -> None:
         assert copies.announced(pushed)
         original, copy = Work(2), Work(2)
         original.outcome.results = [Result(seq, "ok") for seq in ((1, 2) if answered else (1,))]
-        busy = [Work(number) for number in range(turns.PUSHES.most)]
+        holding = [Work(number) for number in range(turns.PUSHES.most)]
         first = _start(original, pushed)
         await _begun(original)
-        others = [_start(work, items(1, kind="audit"), UUID(int=number)) for number, work in enumerate(busy, 1)]
+        others = [_start(work, items(1, kind="audit"), UUID(int=number)) for number, work in enumerate(holding, 1)]
         second = _start(copy, items(1, 2, kind="audit"))
         await _settle()
         original.release.set()
         await first
-        for work in busy:  # the waiting one got the original's turn
+        for work in holding:  # the waiting one got the original's turn
             await _begun(work)
         await _settle()
         assert copy.started.is_set() is answered
-        for work in (*busy, copy):
+        for work in (*holding, copy):
             work.release.set()
         assert await second is copy.outcome
         await asyncio.gather(*others)
