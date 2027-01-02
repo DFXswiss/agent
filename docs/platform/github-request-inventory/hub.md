@@ -677,7 +677,7 @@ Nor does it hold for the comparisons of H-54: every build of a conflicting coord
 | H-104 | About 6 per head of an open pull request: Review 1 ordered, runs, checks started, queued, run, ended; ≤ 18 per minute |
 | H-105 to H-110 | Once per head whose clean review names an earlier head; per pass ≤ 5 in and 5 outside the core repositories |
 | H-111, H-112 | One per request a user's agent stored, ≤ 20 per pass of 5 s |
-| H-113 | ≤ 12 per finished measuring run: one per repository and night, and those started by hand; 3 more for a run that ends without its text |
+| H-113 | ≤ 12 per finished measuring run: one per repository and night, and those by hand; 3 more when it ends without text |
 | H-114 | ≤ 1 per measuring VM and repository it needs |
 | H-115 | About 12 per hour and repository that hides its settings, no bound (note 24) |
 | H-116 | 30 per hour × repositories × pages, at most 1,500 repository reads per hour; unchanged pages answer `304` |
