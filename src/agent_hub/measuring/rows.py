@@ -131,7 +131,8 @@ def _line(held: str | None, change: Change, columns: int, *, entries: bool, unti
     line of the row there, None for a row without one, and `until` the end of the ignore the row has on develop, None
     without one or where the hub does not know it: the line as it is written never has a later one. By its maximum
     the line as it is written is good or not, as the change says (`Change.good`). Where it says nothing and the VM
-    reported no duration for it (`Change.measured`), the line as it is written is good exactly when the VM's own line is."""
+    reported no duration for it (`Change.measured`), the line as it is written is good exactly when the VM's own line
+    is."""
     if held is None or held == change.was:
         line = change.becomes if _fits(change, columns, new=held is None) else None
     elif _formed(change.list, change.becomes, len(lists.HEADERS[change.list])):
