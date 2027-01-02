@@ -43,6 +43,7 @@ CREATE FUNCTION hub.operation_event_expired(p_kind text, p_ref text, p_received_
 CREATE TABLE hub.event_expiry_cursor (id smallint PRIMARY KEY, received_at timestamptz NOT NULL, scope_id uuid NOT NULL,
   scope_seq bigint NOT NULL);
 INSERT INTO hub.event_expiry_cursor VALUES (1, '-infinity', '00000000-0000-0000-0000-000000000000', 0);
+GRANT SELECT ON hub.event_expiry_cursor TO PUBLIC;
 """
 """The retention that keeps a place (ADR-3022), as far as the swap asks it."""
 PLACE = "SELECT scope_id, scope_seq FROM hub.event_expiry_cursor WHERE id = 1"
@@ -431,7 +432,12 @@ def test_a_vacuum_is_awaited_and_never_ended(store: Store, migrated_db: HubDatab
             vacuum.rollback()
 
         threads = [threading.Timer(after, what) for after, what in ((1.5, append), (2.5, end))]
-        sleep = beside(vacuum, "SHARE UPDATE EXCLUSIVE", lambda: [thread.start() for thread in threads] and None)
+
+        def begin() -> None:
+            for thread in threads:
+                thread.start()
+
+        sleep = beside(vacuum, "SHARE UPDATE EXCLUSIVE", begin)
         with run_of(migrated_db, sleep, pages=1, attempts=1) as run:
             swap.swap(run, ROOM)
         for thread in threads:
