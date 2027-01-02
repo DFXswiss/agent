@@ -1395,8 +1395,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         # --- records kept by decision ---
         "audit": (
             "record",
-            "the audit chain (ADR-063: repeats within 300 s are one row; shortened only once, by the legacy read rows"
-            " of the owner's decision of 2026-12-15 behind a signed anchor)",
+            "the audit chain (ADR-063: repeats within one hour, of a write or a refusal within 300 s, are one row;"
+            " shortened once, by the legacy read rows of the owner's decision of 2026-12-15 behind a signed anchor)",
         ),
         "audit_read_wait": (
             "record",
