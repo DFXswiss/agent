@@ -82,8 +82,8 @@ def lint(
 def test_only_the_changed_files_are_read(
     web: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], program: str
 ) -> None:
-    """Also those of an earlier commit and a renamed one under its new name; a deleted file and one outside of the web client
-    are not read, and a link only by ESLint, as in a whole folder."""
+    """Also those of an earlier commit and a renamed one under its new name; a deleted file and one outside of the
+    web client are not read, and a link only by ESLint, as in a whole folder."""
     base = git(web, "rev-parse", "HEAD")
     write(web, "web/src/a.ts", "two\n")
     write(web, "src/a.ts", "two\n")
