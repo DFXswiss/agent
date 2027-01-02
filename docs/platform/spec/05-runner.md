@@ -5296,9 +5296,20 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
   Three more pages are recognised: `password` (the button that sends a code by mail instead is pressed, the platform holds no password of an account), `device_code` (the one-time code is typed; the consent page after it is `authorize`) and `device_off` (`device_code_off`: the account does not allow such a login, a setting only its holder or its workspace's administrator changes).
   Its mail counts from exactly `tm.openai.com` or `tm1.openai.com` and gives a code only; no link of it is opened.
   The login is through when the program ends by itself, whatever page is shown.
-- Progress `waiting`, `browser_started`, `email_entered`, `magic_link_received`, `mail_code_received`, `registered`,
-  `verified`, `authorized`; `waiting`, the last three, `mail_code_received` and the `reason` only for a root with `extended`.
-- At most three automated logins run on a device at the same time (`login/slots.py`, §11.7); `waiting` says that the login waits for its turn, and its program has not started yet.
+- Progress `browser_started`, `email_entered`, `magic_link_received`, `mail_code_received`, `registered`,
+  `verified`, `authorized`; the last three, `mail_code_received` and the `reason` only for a root with `extended`.
+- **Places** (`login/slots.py`, rule E-76): each automatic login holds a browser of its own, so it waits for a place before its program starts.
+  Any number may be asked for; the hub decides how many run and in which order the others follow.
+  The device reports every automatic sign-in it holds, its own renewals of §11.7 included, and its free memory (`login/memory.py`) with `POST /v1/device/sign-in-places`: at once when one comes or ends, and every 15 s while there are any.
+  The hub admits a login while 1 GiB is free for it and, when others run, 2 GiB beside it; one admitted less than 60 s ago counts with its whole 1 GiB, because the measurement does not show it yet.
+  A device that cannot measure its memory runs one at a time.
+  A login a person asked for comes before a renewal, among equals the older one.
+  The wait does not count: the expiry of the request moves while it waits, and its 15 minutes begin with its place.
+  The person sees since when the login waits and its place (`waits` of `GET /v1/device-requests/{id}`).
+  A login that falls back to the person gives its place back first, and a `manual` one needs none.
+- The device decides nothing of it and has no number of its own.
+  While the hub cannot be reached the logins wait; a hub that refuses the report ends them with `upstream_error`.
+  One plain bound stays on the device: with less than 512 MiB free it starts no login container (`memory_low`), whatever it was told.
 
 Any failure falls back to §11.2 step 3 with `{step:"authorize", url, automation:"failed", reason?}` (the web shows
 `login_automation_failed`); follow-ups `{click}`/`{relay}` that arrive while the runner waits for the code are passed
@@ -5785,8 +5796,8 @@ The primary record of either provider is logged in like a further one; its login
 `quota.own_logins` keeps the waits for both, also through a restart of the daemon.
 The poller tries again after 6 h (`human_check`)
 or 1 h (the others), one login per record at a time, in the background; the logins end with the daemon.
-A device runs these logins one after the other, and at most three automated logins at the same time, the ones a person asked for included, because each holds a browser of its own (`login/slots.py`).
-The others wait in the order they came; a login that runs without the automation never waits.
+Each of these logins waits for a place like an automatic login of §11.3 (`login/slots.py`); the hub decides which of them run, and a login a person asked for comes first.
+Nobody asked for such a login, so its wait stands in the log (`runner.unattended waits_for_a_place place=… id=…`).
 A login that succeeded but whose token the usage endpoint refuses counts as `login_failed` of the new version, so repeated refusals never start one login after the other.
 Logged:
 `runner.unattended started|renewed|failed id=… reason=…` - never a token, code, URL, address or password.

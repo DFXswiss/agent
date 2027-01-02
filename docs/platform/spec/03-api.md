@@ -4652,6 +4652,8 @@ and status only and not retried; the notification stays in the app.
 - Endpoint: `GET /v1/device-requests/{id}`
   - Right: user (owner)
   - Request → Response: → state + responses, and `picture {frame, envelope}` or null: the newest relayed picture of a check for humans of an active `claude.login` or `program.login`, from its arrival until the response after its own `verify`, the request's end or its expiry; else null (ADR-100 amendment of 2026-12-12; never a stored response)
+  - `waits {since, place}` or null: an automatic `claude.login` or `program.login` that waits for free memory on its device (05-runner.md §11.3), since when and at which place of the queue, both stored by the hub.
+    The wait does not count: `expires_at` moves while it waits, and the 15 minutes begin once it runs
   - `org_id`: the organization the request names (a company account, or ADR-1892 the organization's subscription of a `claude.login`, `mailbox.check` or `vnc.open`), null for the user's own; a client follows such a request, sends its follow-ups and opens its screen with the device of the organization's key
   - `subscription_id` (ADR-1882): the record a `program.login` or a `claude.login` wrote, null before its first stored write and for the primary record of a `claude.login`, so the client that started it can compare its account; a follow-up names the one of its root; absent for every other kind, and from an older hub for `claude.login`
 - ADR-1892 (switch `org_subscriptions`): an active admin's `claude.login`, `mailbox.check` and `vnc.open` of an organization's subscription name the organization (`org_id`, and `owner` in the sealed body, also in every follow-up).
@@ -4780,6 +4782,7 @@ If `GET /v1/me/devices` is empty (fresh private org), the web client first runs 
 The hub sets the request `answered` when
 a response with header `final:true` arrives (success or error – the outcome is inside the ciphertext);
 `expired` after 15 min without a final response (12 hours for `terminal.attach`, 10 minutes for `telegram.link`).
+The time an automatic login waits for a place on its device (05-runner.md §11.3) does not count.
 Follow-up requests
 (`follows` set) are accepted only while the original is `pending` or `delivered`.
 
@@ -6773,7 +6776,7 @@ A refused client waits the
 - Frame: `notification`
   - Data: notification row (with `detail` and `target`, §4.9), `unread`, the recipient's unread count, and `counted_at`, when the hub counted it (§4.9)
 - Frame: `device_response`
-  - Data: `{request_id,seq}`
+  - Data: `{request_id,seq,place?}`: a new response, or with `place` the new place of a login that waits for memory on its device (`waits` of §4.10), 0 once it waits no more; `seq` is then the newest response, 0 before the first
 - Frame: `metrics`
   - Data: latest samples of visible entities, each with the hub's `net_rx_rate`/`net_tx_rate`, shares and `stale_at` (every 15 s, only while `monitoring=1` query flag is set)
 - Frame: `attention`
@@ -7212,6 +7215,13 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     A granted claim has a `claim_id` of its own.
     `returned: true` with that `claim_id` gives exactly that claim back, because its request brought no new login or was not made: `claimed: false`, the next elected device may claim at once, and the device may no longer write by that claim.
     A return that arrives after the device claimed again changes nothing; one without `claim_id`, of an older runner, ends the claim the device holds.
+    Audit: the generic row of the request
+- Endpoint: `POST /v1/device/sign-in-places`
+  - Right: an active device; a login counts only for the device its request is addressed to
+  - Request → Response: `{memory_available_mib,sign_ins:[{id,kind,running}]}` → `{places:[{id,admitted,place,expires_at}]}`: the device reports every automatic sign-in it holds (`kind` `request` for a login a person asked for, `renewal` for its own) and its free memory, and the hub decides which of them run (05-runner.md §11.3, `agent_hub.requests.places`).
+    The report is the whole list, so a sign-in it does not name has ended; the same report again changes nothing.
+    `place` is the place in the queue while it waits; `expires_at` the new expiry of a login that did not run yet.
+    A waiting login whose request is not active any more is left out of the answer.
     Audit: the generic row of the request
 - Endpoint: `GET /v1/device/requests/{id}` / `POST /v1/device/requests/{id}/responses`
   - Right: device addressed

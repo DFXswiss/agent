@@ -61,6 +61,25 @@ describe('watchRequest', () => {
     expect(seen).toHaveLength(3);
   });
 
+  it('reads again when the place of a waiting login changes, and not when it stays', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/device-requests/${ID}`, () => view('pending'));
+    const reads = () => t.client.of(`GET /v1/device-requests/${ID}`).length;
+    const stop = watchRequest(t.context, prepared, { onView: () => undefined, timer: manualTimer().timer });
+    await settle();
+    for (const [place, expected] of [
+      [2, 2],
+      [2, 2],
+      [1, 3],
+      [0, 4],
+    ] as const) {
+      applyFrame(t.store, 'device_response', { request_id: ID, seq: 0, place }, 0, frameHandlers());
+      await settle();
+      expect(reads()).toBe(expected);
+    }
+    stop();
+  });
+
   it('runs one read at a time and repeats once for reads asked meanwhile', async () => {
     const t = await taskWorld();
     let release: () => void = () => undefined;
@@ -199,5 +218,12 @@ describe('requests slice', () => {
     applyFrame(t.store, 'device_response', { request_id: ID, seq: 'x' }, 0, frameHandlers());
     applyFrame(t.store, 'device_response', null, 0, frameHandlers());
     expect(t.store.getState().requests.seqs).toEqual({ [ID]: 2 });
+  });
+
+  it('keeps the place a frame names and ignores a malformed one', async () => {
+    const t = await taskWorld();
+    applyFrame(t.store, 'device_response', { request_id: ID, seq: 0, place: 3 }, 0, frameHandlers());
+    applyFrame(t.store, 'device_response', { request_id: ID, seq: 1, place: 'x' }, 0, frameHandlers());
+    expect(t.store.getState().requests).toMatchObject({ seqs: { [ID]: 1 }, places: { [ID]: 3 } });
   });
 });

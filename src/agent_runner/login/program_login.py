@@ -77,7 +77,6 @@ import re
 import shutil
 import time
 from collections.abc import Mapping
-from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -350,9 +349,8 @@ async def _login(flow: Flow, login: ProgramLogin, target: Mapping[str, object], 
     from agent_runner.login import requests  # noqa: PLC0415 - it registers this module's handler
 
     automatic = flow.body.get("mode") == "automatic"
-    waits = partial(requests._waits, flow, extended=target.get("extended") is True)
     plan = await _plan(flow, target) if automatic else None
-    async with slots.place(waits, needed=plan is not None):
+    async with slots.place(flow.context, None if plan is None else requests.sign_in(flow)):
         shown = await login.start(opts.url_wait)
         _line(flow, f"started kind={flow.body['kind']}" + (" mode=automatic" if automatic else ""))
         reason = None if plan is None else await _confirm(flow, login, shown, plan, opts=opts, target=target)

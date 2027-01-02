@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-sign-in-places.request.json",
+  "title": "POST /v1/device/sign-in-places request",
+  "description": "The device reports every automatic sign-in it holds and its free memory (03-api.md section 6.1, 05-runner.md section 11.3). The report is the whole list: a sign-in it does not name has ended.",
+  "type": "object",
+  "properties": {
+    "memory_available_mib": {
+      "description": "the memory the device measures as free for its sign-ins, null where it cannot measure it",
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "sign_ins": {
+      "type": "array",
+      "maxItems": 5000,
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "../common.json#/$defs/uuid",
+            "description": "the device request of a login a person asked for, else the device's own name of a renewal"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "request",
+              "renewal"
+            ]
+          },
+          "running": {
+            "type": "boolean",
+            "description": "the hub admitted it and the device runs it"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "running"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "memory_available_mib",
+    "sign_ins"
+  ],
+  "additionalProperties": false
+}

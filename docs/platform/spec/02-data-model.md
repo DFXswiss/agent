@@ -3586,6 +3586,12 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `request_picture` (UNLOGGED, ADR-100 amendment of 2026-12-12)
   - Columns: `request_id` uuid PK, `frame` int (1-100), `after_seq` int (the newest response `seq` when the picture came), `envelope` text (sealed to the requester), `received_at`
   - Notes: the newest picture of a check for humans of an active `claude.login` or `program.login` only: replaced by a newer frame, deleted with the next response after its `verify`, with the end of the request's chain and by `requests.expire` after its expiry; the hub stores no pictures (never in a backup or the write-ahead log)
+- Table: `sign_in_place` (UNLOGGED, migration `20270102090112_sign_in_places`)
+  - Columns: (`device_id`,`id`) PK, `kind` CHECK in (`request`,`renewal`), `since`, `admitted_at` NULL, `place` int NULL (from 1 on; set exactly while `admitted_at` is NULL), `seen_at`
+  - Notes: the automatic sign-ins of a device that run or wait for a place (05-runner.md §11.3, `agent_hub.requests.places`): the device's last report is the whole list, a sign-in it does not name is deleted.
+    `id` is the device request of a login a person asked for, else the device's name of a renewal; no foreign key.
+    `since` is the time of the request, or when the hub first heard of the renewal.
+    `requests.expire` deletes the rows of a device that reported nothing for 15 minutes.
 - Table: `vault_item` **(new, ADR-904 S1a)**
   - Columns: `id` PK, `scope` CHECK in (`cred`,`wg`,`org`), `scope_id`, `org_id` NULL (exactly for `cred`), `kind` CHECK in (`login`,`api_key`,`mailbox`,`ssh_key`,`totp`,`certificate`,`secure_note`,`telegram_account` - the last since hub migration `20261211193612_vault_telegram`, ADR-904 S2b), `version` int, `epoch` int, `header_text`, `ct`, `sig`, `expires_at` NULL, `policy_wgs` jsonb array,
     `policy_tasks` jsonb array NULL, `policy_tools` jsonb array NULL, `policy_set_at`, `policy_set_by`, `created_at`, `created_by`, `updated_at`, `updated_by`, `revoked_at` NULL, `revoked_by` NULL (both or neither);
@@ -4552,6 +4558,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables: `renewal_claim` and `quota_unopened` (short-lived state of the renewal and of the election; a renewal is a version of `credential`), `browser_watch` (audit `read.stream.browser`), `schema_version`, `dedupe_slot` (the operation keeps `dedupe_epoch`, `dedupe_tag` and `operation_transition`), `task_attention`, `metric_rollup_2h`, `device_capacity_step`,
     `runner_usage_entity`, `runner_usage_last`, `runner_usage_2h`, `runner_usage_day` (recomputed from `metric_rollup`, whose rows `metric_rollup_removed` keeps, and from `metric_rollup_2h`)
   - Tables (ADR-1049 §3): `milestone_pr_check` (the rows of `milestone_pr` whose kept state the job `milestones.evaluate` checks again; the state is in `pr_link` and `pr_link_watch`)
+  - Tables (#5741): `sign_in_place` (the automatic sign-ins of a device now, written anew by its next report; a login is its `device_request` or a version of `credential`)
   - Tables (#4724): `hub_wait` (a ring of 2,000 rows of what the hub's own work waited for, measured anew by the running process as its log is; `agent_hub.db.lockwatch`)
   - Tables (ADR-2852): `ci_wait` (when the hub last had no room for a waiting CI check; its controller asks again every few seconds)
   - Tables (ADR-103 section 6): `subscription_usage_hour` (the sums of `subscription_usage`, kept by its trigger and the job `subscriptions.fill_usage_hours`)

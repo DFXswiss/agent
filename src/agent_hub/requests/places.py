@@ -132,9 +132,7 @@ def _newest(connection: Connection, ids: Sequence[UUID]) -> dict[UUID, int]:
     return {row[0]: int(row[1]) for row in found}
 
 
-def _keep(
-    connection: Connection, device: UUID, kinds: dict[UUID, str], rows: dict[UUID, _Row], now: datetime
-) -> None:
+def _keep(connection: Connection, device: UUID, kinds: dict[UUID, str], rows: dict[UUID, _Row], now: datetime) -> None:
     """`rows` are the device's sign-ins from now on."""
     connection.execute(
         "DELETE FROM hub.sign_in_place WHERE device_id = %s AND id <> ALL(%s::uuid[])", (device, list(rows))
@@ -185,8 +183,8 @@ def _decided(
     young = sum(1 for row in rows.values() if row.admitted_at is not None and now - row.admitted_at < YOUNG)
     free = admissions(available_mib, running=len(rows), young=young, waiting=len(waiting))
     for index, entry in enumerate(waiting):
-        admitted_now = index < free
-        rows[entry.item.id] = _Row(entry.since, now if admitted_now else None, None if admitted_now else index - free + 1)
+        place = index - free + 1
+        rows[entry.item.id] = _Row(entry.since, now, None) if place < 1 else _Row(entry.since, None, place)
     return rows
 
 
@@ -207,7 +205,9 @@ def report(
     rows = _decided(sign_ins, known, requests, available_mib, now)
     expires = {item: row.expires_at for item, row in requests.items()}
     started = [
-        item for item in requests if rows[item].admitted_at == now and (item not in known or known[item].place is not None)
+        item
+        for item in requests
+        if rows[item].admitted_at == now and (item not in known or known[item].place is not None)
     ]
     moved = [
         item

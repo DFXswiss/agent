@@ -30,6 +30,7 @@ from agent_runner.login.relay import LoginFailed, LoginOptions, LoginSession
 from agent_runner.login.sandbox import SandboxError
 from agent_runner.quota import after_login
 
+from ..credentials.kit import every_place
 from ..credentials.subscription_kit import SubscriptionHub
 from ..model.kit import ALICE, Env, model_env, store_record
 
@@ -265,13 +266,21 @@ def test_a_subscription_with_its_own_mailbox_is_logged_in_again_by_the_platform(
 
 
 @both
-def test_the_logins_of_a_device_run_one_after_the_other(
+def test_every_login_of_a_device_waits_until_the_hub_gives_it_a_place(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
 ) -> None:
-    """Each login holds a browser of its own: several records that are due at once must not run theirs together. One
-    that fails gives its turn back."""
+    """Each login holds a browser of its own, and how many run the hub decides: here one at a time. One that fails gives
+    its place back."""
+
+    def one(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        status, answer = every_place(body)
+        running = [item["id"] for item in body["sign_ins"] if item["running"]] or [body["sign_ins"][0]["id"]]
+        for place, item in enumerate((item for item in answer["places"] if item["id"] not in running), 1):
+            item.update(admitted=False, place=place)
+        return status, answer
 
     async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
+        env.hub.places = lambda body: one(body) if body["sign_ins"] else every_place(body)
         items = [record(hub, kind, mailbox=MAILBOX) for _ in range(3)]
         running: list[str] = []
         most: list[int] = []
@@ -288,9 +297,16 @@ def test_the_logins_of_a_device_run_one_after_the_other(
 
         world.pages = pages
         found = await asyncio.gather(*(unattended.login(env.context, item) for item in items))
-        assert found == [unattended.LOGIN_FAILED, unattended.RENEWED, unattended.RENEWED]
+        assert sorted(found) == sorted([unattended.LOGIN_FAILED, unattended.RENEWED, unattended.RENEWED])
         assert most == [1, 1, 1]
         assert len(world.started) == world.closed == 3
+        assert {item["kind"] for report in env.hub.place_reports for item in report["sign_ins"]} == {"renewal"}
+        assert env.log().count("waits_for_a_place place=") == 2
+        # a hub that gives no place at all: nothing starts
+        env.hub.places = lambda _body: (404, {"error": "not_found"})
+        assert await unattended.login(env.context, record(hub, kind, mailbox=MAILBOX)) == unattended.LOGIN_FAILED
+        assert len(world.started) == 3
+        assert "no_place code=not_found" in env.log()
 
     run(store_dsn, body, monkeypatch, tmp_path, kind)
 

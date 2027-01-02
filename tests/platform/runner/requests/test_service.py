@@ -21,7 +21,7 @@ from agent_runner.requests.reconcile import STEPS
 from agent_runner.requests.service import Flow, RequestService, ResponseFormat, service_for
 from agent_runner.requests.tasks import TASKS
 
-from ..credentials.kit import WALL, Env, Stored, kit_env, pid, seal_request
+from ..credentials.kit import WALL, Env, Stored, kit_env, ms, pid, seal_request
 from ..reconcile.rig import CERT_SEQ, DEVICE, World, org_log
 from ..settle import settle as settle_tasks
 from ..settle import until
@@ -503,6 +503,37 @@ def test_a_flow_ends_with_timeout_when_its_request_expires(store_dsn: str) -> No
     run(store_dsn, body)
 
 
+def test_a_flow_lives_until_the_later_expiry_the_hub_names_and_never_shorter(store_dsn: str) -> None:
+    """05-runner.md section 11.3: while a login waits for a place, the hub moves the expiry of its request."""
+    kept: list[bool] = []
+
+    async def handler(flow: Flow) -> None:
+        before = flow.deadline
+        flow.lives_until(ms(WALL - 1))  # an earlier time never takes time away
+        assert flow.deadline == before
+        flow.lives_until(ms(WALL + 900))
+        assert 890 < flow.remaining() <= 900
+        await asyncio.sleep(0.6)  # past the first expiry
+        flow.lives_until(ms(WALL + 0.2))
+        assert flow.remaining() > 800
+        bound, flow.bound = flow.bound, None
+        flow.lives_until(ms(WALL + 1000))  # also where no time limit runs
+        assert flow.remaining() > 900
+        flow.bound = bound
+        kept.append(True)
+        await flow.respond({"step": "done"}, final=True)
+
+    async def body(env: Env) -> None:
+        service = make_service(env, {"github.connect": handler})
+        request_id = env.hub.add_request(seal_request("github.connect", {}, ts=WALL - 899.5))
+        await service.process(request_id)
+        await settle(service)
+        assert env.hub.bodies(request_id) == [{"step": "done"}]
+        assert kept == [True]
+
+    run(store_dsn, body)
+
+
 def test_a_hub_that_closed_the_request_ends_the_flow_failed(store_dsn: str) -> None:
     async def handler(flow: Flow) -> None:
         env_hub.stored_requests[flow.id].closed = True
@@ -571,10 +602,13 @@ def test_a_hub_that_stays_unreachable_ends_the_responses(store_dsn: str) -> None
     run(store_dsn, body)
 
 
-def test_a_request_active_before_a_restart_is_answered_device_shutdown(store_dsn: str) -> None:
+@pytest.mark.parametrize("age", [0, 3600])
+def test_a_request_active_before_a_restart_is_answered_device_shutdown(store_dsn: str, age: int) -> None:
+    """Also one that waited for a place longer than its first 15 minutes: the device took it in time."""
+
     async def body(env: Env) -> None:
         service = make_service(env, {"github.connect": two_steps})
-        request_id = env.hub.add_request(seal_request("github.connect", {}))
+        request_id = env.hub.add_request(seal_request("github.connect", {}, ts=WALL - age))
         async with env.pool.connection() as conn:
             await conn.execute(
                 "INSERT INTO runner.device_request (id, kind, user_id, state, last_seq) "

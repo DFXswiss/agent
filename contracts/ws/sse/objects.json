@@ -206,7 +206,11 @@
           "$ref": "../../common.json#/$defs/uuid"
         },
         "seq": {
-          "$ref": "../../common.json#/$defs/positive"
+          "$ref": "../../common.json#/$defs/count"
+        },
+        "place": {
+          "$ref": "../../common.json#/$defs/count",
+          "description": "the new place of a login that waits for memory on its device, 0 once it waits no more; seq is then the newest response, 0 before the first"
         }
       },
       "required": [

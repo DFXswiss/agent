@@ -1259,6 +1259,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the newest version of a record a device could not open, counted for an hour by the election of the"
             " measuring device alone (migration 20261228114003_renewal_claim)",
         ),
+        "sign_in_place": (
+            "3c",
+            "which automatic sign-ins of a device run or wait now, written anew by its next report; the login itself is"
+            " its device request with every transition in the audit, or a version of the record (migration"
+            " 20270102090112_sign_in_places)",
+        ),
         "ci_wait": (
             "3c",
             "a lease of 60 s: when a CI controller last asked for room and found none, renewed by its next question;"

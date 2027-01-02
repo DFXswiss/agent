@@ -1,6 +1,6 @@
 // Waiting for the responses of a device request (03-api.md sections 4.10 and 5): the `device_response` frame is a hint
 // (`requests` slice), pull is the truth. `watchRequest` reads the request once at start, again whenever the announced
-// `seq` grows and on a fallback timer (frames can be lost), one read at a time, and stops by itself when the request
+// `seq` grows or the announced place in the queue changes, and on a fallback timer (frames can be lost), one read at a time, and stops by itself when the request
 // is over: a final verified response, or a hub state that ends it (`answered`, `failed`, `expired`). A failed read is
 // reported and tried again on the next tick. The fallback reads of all open watches of a store together stay within
 // `FALLBACK_READS_PER_MINUTE` (2026-12-04: "add several" follows up to 200 logins at once): with many open watches each
@@ -90,7 +90,7 @@ export function watchRequest(context: RequestsContext, prepared: PreparedRequest
   const handle = timer.start(tick, pollMs);
   const unsubscribe = subscribe(
     context.store,
-    (state) => state.requests.seqs[prepared.id] ?? 0,
+    ({ requests }) => `${requests.seqs[prepared.id] ?? 0}/${requests.places[prepared.id] ?? 0}`,
     () => void read(),
   );
   function stop(): void {

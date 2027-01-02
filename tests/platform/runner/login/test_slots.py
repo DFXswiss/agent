@@ -1,106 +1,259 @@
-"""U-RUN-login: a device runs a bounded number of automated logins at once (`login.slots`); the others wait in the
-order they came, a person sees that theirs waits, and a login that falls back to the person holds no place."""
+"""U-RUN-login (rule E-76): a device reports its automatic sign-ins and its free memory and runs those the hub admits
+(`login.slots`); it has no number and no order of its own. A wait costs a request no time, and a login that falls back
+to the person holds no place."""
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
+import io
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from agent_doubles.login_cli.authpage import Scenario
-from agent_runner.login import slots
+from agent_runner.login import memory, slots
+from agent_runner.login.relay import LoginFailed
+from agent_runner.sync.http import HubRefusal, HubTransportError
 
-from ..credentials.kit import seal_request
+from ..credentials.kit import WALL, every_place, ms, seal_request
+from ..settle import until
 from .conftest import FAST, Login, Provider, Run, mailbox_body, run_request
 
-
-async def _silent() -> None:
-    return None
+Json = dict[str, Any]
 
 
-def test_no_more_logins_run_at_once_than_there_are_places_and_they_start_in_order() -> None:
+def waiting(place: int = 1, expires_at: str | None = None) -> Json:
+    return {"admitted": False, "place": place, "expires_at": expires_at}
+
+
+RUNS: Json = {"admitted": True, "place": None, "expires_at": None}
+
+
+class Hub:
+    """The hub's side: `decide` gives the answer per sign-in, an error in `errors` comes first."""
+
+    def __init__(self) -> None:
+        self.reports: list[Json] = []
+        self.errors: list[Exception] = []
+        self.decide: Callable[[Json], Json | None] = lambda _item: RUNS
+
+    async def request(self, method: str, target: str, body: Json) -> Json:
+        assert (method, target) == ("POST", "/v1/device/sign-in-places")
+        self.reports.append(body)
+        if self.errors:
+            raise self.errors.pop(0)
+        decided = [(item, self.decide(item)) for item in body["sign_ins"]]
+        return {"places": [{"id": item["id"], **found} for item, found in decided if found is not None]}
+
+
+class Device:
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.hub = Hub()
+        self.lines: list[str] = []
+        self.context = SimpleNamespace(log=io.StringIO())
+        self.free: int | None = 4096
+        monkeypatch.setattr(slots, "runtime", lambda _context: SimpleNamespace(client=self.hub))
+        monkeypatch.setattr(memory, "available_mib", lambda: self.free)
+        monkeypatch.setattr(slots, "PERIOD_S", 0.02)
+        monkeypatch.setattr(slots, "RETRY_S", 0.01)
+
+    def sign_in(self, name: str, kind: str = slots.RENEWAL, **options: Any) -> slots.SignIn:
+        return slots.SignIn(name, kind, self.lines.append, **options)
+
+    async def hold(self, name: str, free: asyncio.Event, started: list[str]) -> None:
+        async with slots.place(self.context, self.sign_in(name)):
+            started.append(name)
+            await free.wait()
+
+    async def idle(self) -> None:
+        """Nothing is held any more and the reports have ended."""
+        places = slots.places_for(self.context)
+        await until(lambda: places.task is not None and places.task.done(), "the reports ended")
+
+
+@pytest.fixture
+def device(monkeypatch: pytest.MonkeyPatch) -> Device:
+    return Device(monkeypatch)
+
+
+def run(main: Any) -> None:
+    async def bounded() -> None:
+        async with asyncio.timeout(20):
+            await main()
+
+    asyncio.run(bounded())
+
+
+def test_the_device_names_what_it_holds_and_runs_what_the_hub_admits(device: Device) -> None:
     async def main() -> None:
-        running: list[int] = []
-        started: list[int] = []
-        waited: list[int] = []
-        most = 0
-
-        async def login(number: int) -> None:
-            nonlocal most
-
-            async def waits() -> None:
-                waited.append(number)
-
-            async with slots.place(waits):
-                started.append(number)
-                running.append(number)
-                most = max(most, len(running))
-                await asyncio.sleep(0.01)
-                running.remove(number)
-                if number == 0:
-                    raise RuntimeError("a failed login")
-
-        count = 3 * slots.AT_ONCE
-        found = await asyncio.gather(*(login(number) for number in range(count)), return_exceptions=True)
-        assert [type(item) for item in found] == [RuntimeError, *[type(None)] * (count - 1)]
-        assert most == slots.AT_ONCE
-        assert started == list(range(count))
-        assert waited == list(range(slots.AT_ONCE, count))
-
-    asyncio.run(main())
-
-
-def test_a_waiting_login_that_ends_takes_no_place() -> None:
-    async def main() -> None:
-        async def hold(free: asyncio.Event) -> None:
-            async with slots.place(_silent):
-                await free.wait()
-
+        admitted: set[str] = {"b"}
+        order = {"a": 1, "c": 2}
+        device.hub.decide = lambda item: RUNS if item["id"] in admitted else waiting(order[item["id"]])
         free = asyncio.Event()
-        holders = [asyncio.create_task(hold(free)) for _ in range(slots.AT_ONCE)]
-        await asyncio.sleep(0)
-        gone = asyncio.create_task(hold(free))
-        await asyncio.sleep(0)
+        started: list[str] = []
+        tasks = [asyncio.create_task(device.hold(name, free, started)) for name in "abc"]
+        await until(lambda: started == ["b"], "the admitted one started")
+        named = {item["id"]: item["running"] for item in device.hub.reports[-1]["sign_ins"]}
+        await until(
+            lambda: {"id": "b", "kind": "renewal", "running": True} in device.hub.reports[-1]["sign_ins"],
+            "the running one named",
+        )
+        assert set(named) == {"a", "b", "c"}
+        assert device.hub.reports[0]["memory_available_mib"] == 4096
+        assert sorted(device.lines) == ["waits_for_a_place place=1", "waits_for_a_place place=2"]  # each once
+        admitted.update("c")  # the hub's order counts, whatever came first here
+        await until(lambda: started == ["b", "c"], "the next one the hub admits")
+        admitted.update("a")
+        await until(lambda: started == ["b", "c", "a"], "the last one")
+        free.set()
+        await asyncio.gather(*tasks)
+        await device.idle()
+        assert device.hub.reports[-1]["sign_ins"] == []
+
+    run(main)
+
+
+def test_a_sign_in_that_ends_gives_its_place_back_at_once(device: Device, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(slots, "PERIOD_S", 1000.0)
+
+    async def main() -> None:
+        device.hub.decide = lambda item: RUNS if item["id"] != "gone" else waiting()
+        with pytest.raises(RuntimeError, match="a failed login"):
+            async with slots.place(device.context, device.sign_in("failed")):
+                raise RuntimeError("a failed login")
+        await device.idle()
+        gone = asyncio.create_task(device.hold("gone", asyncio.Event(), []))
+        await until(lambda: bool(device.lines), "it waits")
         gone.cancel()
         await asyncio.wait([gone])
         assert gone.cancelled()
-        async with slots.place(_silent, needed=False):  # a login without a browser never waits
+        await device.idle()
+        assert device.hub.reports[-1]["sign_ins"] == []
+        # the next one starts the reports again
+        async with slots.place(device.context, device.sign_in("next")):
             pass
-        free.set()
-        await asyncio.gather(*holders)
-        async with asyncio.timeout(5):
-            await asyncio.gather(*(hold(free) for _ in range(slots.AT_ONCE)))
 
-    asyncio.run(main())
+    run(main)
 
 
-def test_a_person_sees_that_the_login_waits_and_a_fallen_back_login_holds_no_place(
+def test_a_sign_in_without_a_browser_needs_no_place(device: Device) -> None:
+    async def main() -> None:
+        async with slots.place(device.context, None):
+            pass
+        assert device.hub.reports == []
+
+    run(main)
+
+
+def test_a_sign_in_waits_while_the_hub_cannot_be_reached(device: Device) -> None:
+    async def main() -> None:
+        device.hub.errors = [
+            HubTransportError("hub_unreachable"),
+            HubRefusal(503, "unavailable"),
+            HubRefusal(429, "rate_limited", retry_after=0),
+        ]
+        async with slots.place(device.context, device.sign_in("a")):
+            assert len(device.hub.reports) == 4
+        assert device.lines == []
+
+    run(main)
+
+
+@pytest.mark.parametrize("error", [HubRefusal(404, "not_found"), KeyError("places")])
+def test_a_hub_that_refuses_the_report_fails_the_waiting_ones_and_no_running_one(
+    device: Device, error: Exception
+) -> None:
+    async def main() -> None:
+        code = error.code if isinstance(error, HubRefusal) else "KeyError"
+        async with slots.place(device.context, device.sign_in("runs")):
+            device.hub.errors = [error]
+            with pytest.raises(LoginFailed) as failed:
+                async with slots.place(device.context, device.sign_in("waits")):
+                    pytest.fail("no place was given")
+            assert failed.value.code == "upstream_error"
+            assert device.lines == [f"no_place code={code}"]
+
+    run(main)
+
+
+def test_without_a_connection_to_a_hub_nobody_waits_for_ever(device: Device, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(slots, "runtime", lambda _context: None)
+
+    async def main() -> None:
+        with pytest.raises(LoginFailed):
+            async with slots.place(device.context, device.sign_in("a")):
+                pytest.fail("no place was given")
+        assert device.lines == ["no_place code=LoginFailed"]
+
+    run(main)
+
+
+def test_a_wait_hands_the_new_expiry_on(device: Device) -> None:
+    async def main() -> None:
+        found: list[str] = []
+        answers = [waiting(1, "t1"), None, waiting(1), {**RUNS, "expires_at": "t2"}]
+        device.hub.decide = lambda _item: answers.pop(0) if answers else RUNS
+        async with slots.place(device.context, device.sign_in("a", slots.REQUEST, extend=found.append)):
+            assert found == ["t1", "t2"]
+        assert device.hub.reports[0]["sign_ins"] == [{"id": "a", "kind": "request", "running": False}]
+
+    run(main)
+
+
+def test_a_report_names_the_running_ones_first_and_no_more_than_the_hub_takes(
+    device: Device, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(slots, "MOST", 2)
+    places = slots.Places(device.context)
+    for name in "abc":
+        places.held[name] = device.sign_in(name)
+    places.held["c"].admitted = True
+    device.free = None
+    body = places.body()
+    assert [item["id"] for item in body["sign_ins"]] == ["c", "a"]
+    assert body["memory_available_mib"] is None
+
+
+def test_a_person_sees_no_stage_while_the_login_waits_and_its_time_begins_with_its_place(
     store_dsn: str,
     tmp_path: Path,
     doubles: Callable[..., Login],
     provider: Provider,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(slots, "AT_ONCE", 1)
+    monkeypatch.setattr(slots, "PERIOD_S", 0.05)
     login = doubles(Scenario(fault="email_page"))
 
     async def check(run: Run) -> None:
+        hub = run.env.hub
         await run.settle()  # the harness's own first request
-        async with slots.place(_silent):
-            body = provider.root(mode="automatic", extended=True)
-            request_id = run.env.hub.add_request(seal_request(provider.request, body))
-            await run.service.process(request_id)
-            await run.wait_bodies(1, request_id)
-            assert run.bodies(request_id) == [{"step": "progress", "stage": "waiting"}]
-            assert "runner.login started" not in run.env.log()
-        bodies = await run.wait_bodies(3, request_id)
-        assert bodies[1] == {"step": "progress", "stage": "browser_started"}
-        assert (bodies[2]["step"], bodies[2]["automation"]) == ("authorize", "failed")
-        async with asyncio.timeout(5), slots.place(_silent):  # the person's turn now: the place is free again
-            pass
+        # the request is almost 15 minutes old: without the hub's new expiry it would end with `timeout` in a second
+        later = ms(WALL + 900)
+        hub.places = lambda body: (
+            200,
+            {"places": [{"id": item["id"], **waiting(1, later)} for item in body["sign_ins"]]},
+        )
+        body = provider.root(mode="automatic", extended=True)
+        request_id = hub.add_request(seal_request(provider.request, body, ts=WALL - 899))
+        await run.service.process(request_id)
+        await asyncio.sleep(1.5)
+        flow = run.service.flows[request_id]
+        assert flow.remaining() > 800
+        assert run.bodies(request_id) == []
+        assert "runner.login started" not in run.env.log()
+        assert run.env.log().count("waits_for_a_place place=1") == 1
+        hub.places = every_place
+        bodies = await run.wait_bodies(2, request_id)
+        assert bodies[0] == {"step": "progress", "stage": "browser_started"}
+        assert (bodies[1]["step"], bodies[1]["automation"]) == ("authorize", "failed")
+        # the person's turn now: the place is free again
+        await until(lambda: hub.place_reports[-1]["sign_ins"] == [], "the place given back")
+        assert {item["kind"] for report in hub.place_reports for item in report["sign_ins"]} == {"request"}
 
     run_request(
         store_dsn,
@@ -113,3 +266,22 @@ def test_a_person_sees_that_the_login_waits_and_a_fallen_back_login_holds_no_pla
         records={"mailbox": mailbox_body(login)},
         opts=dataclasses.replace(FAST, page_timeout=1.5),
     )
+
+
+def test_the_end_of_a_sign_in_touches_no_other_one(device: Device) -> None:
+    async def main() -> None:
+        places = slots.places_for(device.context)
+        assert slots.places_for(device.context) is places
+        old, new = device.sign_in("a"), device.sign_in("a")
+        places.held["a"] = new
+        places.remove(old)
+        assert places.held == {"a": new}
+        places.remove(new)
+        assert places.held == {}
+        slots._unchanged("t")
+        if places.task is not None:
+            places.task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await places.task
+
+    run(main)
