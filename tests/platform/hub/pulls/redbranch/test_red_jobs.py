@@ -1058,10 +1058,9 @@ def test_a_held_branch_hides_no_figure_missed_because_of_another_one(
     world.branch = "staging"
     world.push("b")
     world.check("b", types="success")
-    told.announce([world.repo])
     with owner.transaction():
         owner.execute("SELECT 1 FROM hub.core_branch WHERE id = %s FOR UPDATE", (world.id(),))
-        passes.run(context)
+        announced(world, context, passes, 61)  # sooner there is no verdict, and the pass asks for no lock
         assert passes.held == {world.id()}
         world.branch = "develop"
         world.push("a")
