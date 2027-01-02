@@ -985,10 +985,13 @@ def test_kept_constraints_other_than_the_saved_ones_are_contested(tool: Tool, hu
     assert sent_constraints(hub, wg) == [own]  # the save's own publication: the read of equal ones sends none
     row = kept_constraints(hub).rows[wg]
     row["protected_branches"] = ["release/*", "main"]
-    found = tool.run("wg", "settings", "--wg", wg)[1]["merge_constraints"]
+    code, shown = tool.run("wg", "settings", "--wg", wg)
+    found = shown["merge_constraints"]
     assert (found["state"], found["scope_seq"], found["newest_seq"]) == ("disputed", saved["seq"], saved["seq"])
     assert SAVE_AGAIN in found["next"]
     assert (sent_constraints(hub, wg), row["disputed"]) == ([own, own], True)
+    # the dispute is the effect the read wanted: the hub's answer to its publication is no part left undone
+    assert (code, shown["ok"], "refused" in shown) == (0, True, False), shown
     code, failed = tool.run("repos", "disallow", "--wg", wg, "--repo", "acme/none")
     assert (code, failed["reason"], failed["changed"]) == (1, "constraints_mismatch", False)
     # the next save ends the dispute; a change of nothing finds a difference as well
@@ -1000,6 +1003,26 @@ def test_kept_constraints_other_than_the_saved_ones_are_contested(tool: Tool, hu
     assert tool.run("wg", "settings", "--wg", wg, "--pr-draft-default", "true")[0] == 0
     code, unchanged = tool.run("repos", "disallow", "--wg", wg, "--repo", "acme/none")
     assert (code, unchanged["merge_constraints"]["state"]) == (0, "current"), unchanged
+
+
+@pytest.mark.parametrize("last", ["constraints_mismatch", "not_settings_author"])
+def test_a_contest_repeated_after_a_failure_that_passes_counts_once(
+    tool: Tool, hub: HubFake, account: User, waits: list[float], last: str
+) -> None:
+    """The publication of a contest that first meets a busy hub is sent again, and only the answer to the repetition
+    stands for it: the dispute it reaches is a success, and a refusal is named once."""
+    wg = default_wg(hub, account)
+    assert tool.run("wg", "settings", "--wg", wg, "--protected-branch", "main")[0] == 0
+    kept_constraints(hub).rows[wg]["protected_branches"] = ["release/*"]
+    refuse(hub, wg, (503, {"error": "unavailable"}), conflict(last))
+    code, shown = tool.run("wg", "settings", "--wg", wg)
+    assert len(waits) == 1
+    if last == "constraints_mismatch":
+        assert (code, shown["ok"], "refused" in shown) == (0, True, False), shown
+        assert shown["merge_constraints"]["state"] == "disputed"
+    else:
+        assert (code, shown["error"]) == (1, "partly_refused"), shown
+        assert [(item["step"], item["reason"]) for item in shown["refused"]] == [("contest_merge_constraints", last)]
 
 
 def test_a_difference_that_is_not_contested_is_never_shown_as_current(
