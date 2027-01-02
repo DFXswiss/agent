@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
@@ -454,6 +455,33 @@ def test_a_run_between_that_ended_after_the_merge_leaves_the_check_unknown(
     assert _judged(ops, task) == judged
 
 
+@pytest.mark.parametrize(
+    ("runs", "judged"),
+    [
+        ([("failure", 95, "ci"), ("failure", 112, "ci")], [["checks"]]),  # whichever counted at the merge, it was red
+        ([("failure", 95, None)], [["checks"]]),  # and of whichever workflow it is
+        ([("failure", 95, "ci"), ("success", 112, "ci")], "not_stored"),
+        ([("success", 95, "ci"), ("failure", 112, "ci")], "not_stored"),
+        ([("success", 95, None)], "not_stored"),
+    ],
+)
+def test_a_check_whose_every_run_failed_was_red_at_the_merge(
+    ops: Ops, runs: list[tuple[str, int, str | None]], judged: Any
+) -> None:
+    """Each run: its conclusion, when it was last seen and its workflow. The merge is of 110 minutes, the hub's own row
+    of a green run begun after it."""
+    since, _until = _period(ops)
+    task, repo = _led(ops, since)
+    _rule(ops, since)
+    ops.desk.execute("DELETE FROM hub.core_check WHERE repo_id = %s", repo)
+    for number, (conclusion, minutes, workflow) in enumerate(runs, start=5):
+        _mirrored(ops, "check_run", number, conclusion, since + timedelta(minutes=minutes), workflow=workflow)
+    began, ended = since + timedelta(minutes=113), since + timedelta(minutes=115)
+    _check(ops, repo, SECOND, began, ended, kept=since + timedelta(minutes=81), id=9)
+    _check(ops, repo, SECOND, since + timedelta(minutes=90), since + timedelta(minutes=95), id=3, name="other")
+    assert _judged(ops, task) == judged
+
+
 @pytest.mark.parametrize("after", [True, False])
 @pytest.mark.parametrize(
     ("newer", "judged"),
@@ -718,37 +746,92 @@ def test_the_aggregate_of_the_platform_counts_only_from_its_controller(
     if facts is not None:
         _facts(ops, repo, since + timedelta(minutes=105), facts=facts)
     for number, state, minutes, account in entries:
-        seen = since + timedelta(minutes=minutes)
-        if form == "status":
-            ops.desk.execute(
-                "INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, as_of, written_at,"
-                " source, seq, owner) VALUES (%s, %s, %s, 'agent/ci', %s, %s, %s, %s, 'delivery', 1, %s)",
-                *(number, GITHUB, SECOND, state, account, seen, seen, OWNER),
-            )
-        else:
-            ops.desk.execute(
-                "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, status, conclusion, suite_id,"
-                " app_slug, as_of, written_at, source, seq, owner, fact_digest) VALUES (%s, %s, %s, 'agent/ci',"
-                " 'completed', %s, %s, %s, %s, %s, 'delivery', 1, %s, sha256('x'))",
-                *(number, GITHUB, SECOND, state, number),
-                *(None if account is None else account.removesuffix("[bot]"), seen, seen, OWNER),
-            )
+        _reported(ops, form, number, state, since + timedelta(minutes=minutes), account=account)
     late = form == "check_run" and any(minutes > 110 for _, _, minutes, _ in entries)
     assert _judged(ops, task) == ("not_stored" if late else judged)
 
 
-@pytest.mark.parametrize(("kept", "judged"), [(90, "not_stored"), (112, [["checks"]])])
-def test_an_aggregate_the_mirror_does_not_know_is_of_an_unknown_account(
-    ops: Ops, monkeypatch: pytest.MonkeyPatch, kept: int, judged: Any
+def _reported(ops: Ops, form: str, number: int, state: str, seen: datetime, *, account: str | None) -> None:
+    """The aggregate `agent/ci` of the merged head in the mirror, in one of its two forms."""
+    if form == "status":
+        ops.desk.execute(
+            "INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, as_of, written_at,"
+            " source, seq, owner) VALUES (%s, %s, %s, 'agent/ci', %s, %s, %s, %s, 'delivery', 1, %s)",
+            *(number, GITHUB, SECOND, state, account, seen, seen, OWNER),
+        )
+        return
+    ops.desk.execute(
+        "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, status, conclusion, suite_id,"
+        " app_slug, as_of, written_at, source, seq, owner, fact_digest) VALUES (%s, %s, %s, 'agent/ci',"
+        " 'completed', %s, %s, %s, %s, %s, 'delivery', 1, %s, sha256('x'))",
+        *(number, GITHUB, SECOND, state, number),
+        *(None if account is None else account.removesuffix("[bot]"), seen, seen, OWNER),
+    )
+
+
+@pytest.mark.parametrize(("other", "judged"), [("success", "not_stored"), ("failure", [["checks"]])])
+def test_an_unproven_aggregate_hides_no_other_red_check(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, other: str, judged: Any
 ) -> None:
-    """One the hub kept first after the merge did not stand at it."""
+    """Without the facts nobody knows whether the green aggregate counted; the other check stood either way."""
+    since, _until = _period(ops)
+    task, repo = _led(ops, since)
+    _rule(ops, since)
+    monkeypatch.setattr(light, "PLATFORM", {REPO.lower(): ("checks",)})
+    _reported(ops, "status", 7, "success", since + timedelta(minutes=100), account=CONTROLLER)
+    began, ended = since + timedelta(minutes=90), since + timedelta(minutes=95)
+    _check(ops, repo, SECOND, began, ended, id=5, name="other", conclusion=other)
+    assert _judged(ops, task) == judged
+
+
+@pytest.mark.parametrize(
+    ("entries", "facts", "judged"),
+    [
+        # nobody knows whose it is, but there is no green one
+        ([("status", "failure", 100, None)], False, [["checks"]]),
+        # both forms of one report: the red one counts, whichever was written last
+        ([("status", "failure", 100, CONTROLLER), ("check_run", "success", 100.5, CONTROLLER)], False, [["checks"]]),
+        ([("status", "success", 100, CONTROLLER), ("check_run", "failure", 100.5, CONTROLLER)], False, [["checks"]]),
+        # further apart the later one counts, and a green one needs the facts
+        ([("status", "success", 100, CONTROLLER), ("check_run", "failure", 104, CONTROLLER)], False, [["checks"]]),
+        ([("status", "failure", 100, CONTROLLER), ("check_run", "success", 104, CONTROLLER)], False, "not_stored"),
+        ([("status", "failure", 100, CONTROLLER), ("check_run", "success", 104, CONTROLLER)], True, []),
+        ([("status", "failure", 100, CONTROLLER), ("check_run", "success", 104, None)], True, "not_stored"),
+        # the check run may have been green at the merge, which was within a minute of the red status or long after it
+        ([("status", "failure", 109.5, CONTROLLER), ("check_run", "success", 112, CONTROLLER)], False, [["checks"]]),
+        ([("status", "failure", 100, CONTROLLER), ("check_run", "success", 112, CONTROLLER)], False, "not_stored"),
+    ],
+)
+def test_a_red_aggregate_is_known_without_the_facts(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, entries: Any, facts: bool, judged: Any
+) -> None:
+    """Each entry: its form, state, when it was seen and its account. The merge is of 110 minutes, the facts of 105."""
+    since, _until = _period(ops)
+    task, repo = _led(ops, since)
+    _rule(ops, since)
+    monkeypatch.setattr(light, "PLATFORM", {REPO.lower(): ("checks",)})
+    if facts:
+        _facts(ops, repo, since + timedelta(minutes=105))
+    for number, (form, state, minutes, account) in enumerate(entries, start=7):
+        _reported(ops, form, number, state, since + timedelta(minutes=minutes), account=account)
+    assert _judged(ops, task) == judged
+
+
+@pytest.mark.parametrize(
+    ("kept", "conclusion", "judged"),
+    [(90, "success", "not_stored"), (90, "failure", [["checks"]]), (112, "success", [["checks"]])],
+)
+def test_an_aggregate_the_mirror_does_not_know_is_of_an_unknown_account(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, kept: int, conclusion: str, judged: Any
+) -> None:
+    """One the hub kept first after the merge did not stand at it, and a red one passes for nobody."""
     since, _until = _period(ops)
     task, repo = _led(ops, since)
     _rule(ops, since)
     monkeypatch.setattr(light, "PLATFORM", {REPO.lower(): ("checks",)})
     _facts(ops, repo, since + timedelta(minutes=105))
     at = since + timedelta(minutes=kept)
-    _check(ops, repo, SECOND, at, at, kept=at, kind="status", name="agent/ci")
+    _check(ops, repo, SECOND, at, at, kept=at, kind="status", name="agent/ci", conclusion=conclusion)
     assert _judged(ops, task) == judged
 
 
@@ -902,6 +985,51 @@ def test_facts_built_after_the_merge_change_nothing_of_it(
     if before is not None:
         _facts(ops, repo, since + timedelta(minutes=105), **before)
     _facts(ops, repo, None, **after)
+    assert _judged(ops, task) == judged
+
+
+def test_facts_taken_before_the_merge_and_kept_after_it_give_way_to_those_before(
+    ops: Ops, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A build of 105 minutes that was kept only at 112: at the merge of 110 the hub held the facts of 104."""
+    since, _until = _period(ops)
+    task, repo = _led(ops, since)
+    monkeypatch.setattr(result_rows, "RULED", {REPO.lower(): "rows.csv"})
+    ops.desk.execute("UPDATE hub.core_review SET head_sha = %s WHERE repo_id = %s", FIRST, repo)
+    _facts(ops, repo, since + timedelta(minutes=105))
+    assert _judged(ops, task) == [BOTH]
+    before = {"checks": "success", "light_missing": False, "heavy_rows_v2": "success", "rows_only": True}
+    owner.execute(
+        "INSERT INTO hub.row_history (table_name, op, row_key, old_values, sel_kind, sel_id, changed_at) VALUES"
+        " ('core_pull_facts', 'update', jsonb_build_object('repo_id', %s::text, 'number', %s::integer),"
+        " jsonb_build_object('built_at', %s::timestamptz, 'facts', %s::jsonb), 'org', %s, %s)",
+        (repo, NUMBER, since + timedelta(minutes=104), Jsonb(before), ops.desk.org, since + timedelta(minutes=112)),
+    )
+    assert _judged(ops, task) == []
+
+
+@pytest.mark.parametrize(
+    ("conclusion", "reviewed", "judged"),
+    [
+        ("failure", False, [["checks"]]),
+        ("success", False, "not_stored"),  # it may have turned green after the facts were built
+        ("success", True, []),  # with its reviews the merge needs no proof that it was result rows alone
+    ],
+)
+def test_a_red_check_of_the_result_rows_is_known(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, *, conclusion: str, reviewed: bool, judged: Any
+) -> None:
+    """The facts name result rows alone and no green check of them."""
+    since, _until = _period(ops)
+    task, repo = _led(ops, since)
+    monkeypatch.setattr(result_rows, "RULED", {REPO.lower(): "rows.csv"})
+    if reviewed:
+        _review(ops, repo, 2, "no_defect", comment=88, at=since + timedelta(minutes=100), head=SECOND)
+    else:
+        ops.desk.execute("UPDATE hub.core_review SET head_sha = %s WHERE repo_id = %s", FIRST, repo)
+    _facts(ops, repo, since + timedelta(minutes=105), facts={"rows_only": True, "heavy_rows_v2": "failure"})
+    began, ended = since + timedelta(minutes=106), since + timedelta(minutes=107)
+    _check(ops, repo, SECOND, began, ended, id=5, name="heavy test rows", conclusion=conclusion)
     assert _judged(ops, task) == judged
 
 

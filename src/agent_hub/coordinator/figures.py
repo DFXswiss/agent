@@ -18,8 +18,9 @@ definitions follow docs/pr-process-measurement.md where that document has one.
   `_review_marks`, `_start_marks`) is `repeated`; every other one for the same head and kind is `doubled`.
 - **Skipped and permitted**: a merge that lacked a review or its checks is `skipped`, unless a rule of the repository
   allows exactly what it lacked (`Pull.later`, `Pull.measured`, `Pull.rows`): then it is `permitted`. While the hub does
-  not keep how a check stood at a merge (`Pull.unknown`), of which workflow it is (`_checked`), or whether a rule or a
-  carried review covered a missing review (`Pull.unsure`), neither can be counted.
+  not keep how a check stood at a merge (`Check.unknown`), of which workflow it is (`_checked`), or whether a rule or a
+  carried review covered a missing review (`Pull.unsure`), neither can be counted, unless what it does keep proves that
+  something else was lacking: then the merge is `skipped` all the same.
 - **Not measured**: a figure nothing can be computed for has `count` null and a code in `not_measured`, never a 0. One
   that a read which reached its bound may make too small is `cut`; one that needs a row of the coordinator nobody can
   give to one of two pull requests of the same number is `not_stored` (`OF_STEPS`).
@@ -120,6 +121,8 @@ class Check:
     (`agent_hub.pulls.derive.superseded_by`)."""
     counts: bool = True
     """False for an entry whose source is judged by another one (`figurestore._aggregate`): only an event."""
+    unknown: bool = False
+    """The hub keeps no longer how this check stood at the merge, or whether it was there: it may have been green."""
 
 
 @dataclass(frozen=True)
@@ -185,8 +188,6 @@ class Pull:
     """The light checks its repository requires, each the workflow its runs are of (`Check.workflow`), also for the
     aggregate `LIGHT_STATUS`; empty where the hub knows none."""
     checks: tuple[Check, ...] = ()
-    unknown: bool = False
-    """A check of the merged head stood at the merge in a way the hub keeps no longer."""
     starts: tuple[Start, ...] = ()
     restarts: tuple[tuple[str, datetime], ...] = ()
     """The starts of checks the hub itself recorded as another one of the head, and when."""
@@ -407,13 +408,15 @@ def _whole(sharing: Sequence[_One]) -> _One:
     if len(sharing) < 2:
         return one
     steps = (replace(step, task=other.task) for other in sharing for step in other.steps)
-    cut, unknown = any(other.pull.cut for other in sharing), any(other.pull.unknown for other in sharing)
+    cut = any(other.pull.cut for other in sharing)
     unsure = frozenset(run for other in sharing for run in other.pull.unsure)
+    unknown = (check for other in sharing for check in other.pull.checks if check.unknown)
+    checks = tuple(dict.fromkeys((*one.pull.checks, *unknown)))
     return replace(
         one,
         steps=tuple(sorted(steps, key=lambda step: step.at)),
         unclear=any(other.unclear for other in sharing),
-        pull=replace(one.pull, cut=cut, unknown=unknown, unsure=unsure),
+        pull=replace(one.pull, cut=cut, checks=checks, unsure=unsure),
     )
 
 
@@ -786,13 +789,17 @@ def _checked(one: _One, merged: datetime) -> bool | None:
     """Whether the merged head was checked at the merge: of the checks begun until then, without skipped and replaced
     runs, one at least succeeded, none was red or unfinished, and each light check of the repository (`Pull.light`)
     succeeded. Each run whose workflow the hub does not know is of exactly one (`_Runs`): False where the checks failed
-    whichever it is, True where they passed whichever it is, None where that depends on it."""
+    whichever it is, True where they passed whichever it is, None where that depends on it. A check of which the hub
+    does not keep how it stood (`Check.unknown`) is taken as green, the best it can have been: what fails all the same
+    failed in any case, and what passes only with it is None."""
     names: dict[tuple[str, str, str], _Runs] = {}
+    unknown = False
     for check in one.pull.checks:
         if check.counts and check.head == one.pull.head and (check.started is None or check.started <= merged):
+            unknown = unknown or check.unknown
             apart = check.workflow if check.workflow.startswith(APART) else ""  # it replaces none, and none replaces it
             runs = names.setdefault((check.kind, check.name, apart), _Runs())
-            run = check.id, _stood(check, merged)
+            run = check.id, GREEN if check.unknown else _stood(check, merged)
             if check.workflow:
                 runs.known[check.workflow] = max(run, runs.known.get(check.workflow, run))
             else:
@@ -800,7 +807,7 @@ def _checked(one: _One, merged: datetime) -> bool | None:
     found = list(names.values())
     if not _may_pass(found, one.pull.light):
         return False
-    return None if _may_fail(found, one.pull.light) else True
+    return None if unknown or _may_fail(found, one.pull.light) else True
 
 
 def _excused(one: _One, run: int, merged: datetime) -> bool | None:
@@ -826,7 +833,7 @@ def _lacks(one: _One) -> tuple[list[str], str | None]:
     missing = [run for run in (1, 2) if not _clean(one, run, merged)]
     excused = {run: _excused(one, run, merged) for run in missing}
     left = [f"review_{run}" for run in missing if excused[run] is False]
-    checked = None if pull.unknown else _checked(one, merged)
+    checked = _checked(one, merged)
     if checked is False:
         left.append("checks")
     if left:

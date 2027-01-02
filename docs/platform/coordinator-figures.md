@@ -94,9 +94,13 @@ A figure nothing can be computed for has `count` null and a code in `not_measure
   A check run never replaces a commit status of the same name, and a commit status never replaces a check run.
   Where the platform runs the light checks itself, only their aggregate `agent/ci` counts, and only from the account of the CI controller; one of another account neither passes nor fails the head.
   That a green aggregate was of the definition of the base stands only in the hub's facts of the head: without facts that stood at the merge and say so, it is unknown how it stood.
+  A red or missing aggregate needs no such proof; of its commit status and check run the later one counts, and the red one where they are at most a minute apart.
+  The facts count as those of the merge by when they were replaced; the very first facts of a pull request leave no such time, so they count when their build began before the merge.
   A review the visual baseline carry kept for the merged head counts when the facts at the merge name it; a later visual review with another result changes nothing.
   Where the hub holds no such facts and an approved visual review may have carried a missing review, the merge is not judged.
   Where the hub keeps no longer how a check stood then, the merge is not judged: `skipped` and `permitted` are `not_stored` and `left_out` says how many merges that are.
+  What is unknown hides nothing that is known: a merge with a red, unfinished or missing check counts as skipped when it failed however the unknown check stood.
+  One merge that is not judged leaves the two counts of its group `not_stored`; `items` still names every merge known to be skipped or permitted.
   A merge that lacked a review without a rule's permission counts as skipped whatever its checks were.
   A clean Review 2 of another model than the hub counts lacks too, when the hub's own record at the merge showed no clean Review 2 of the head.
   Without that record, or without a known model, the rule of that time is not known and the review counts; the model of a Review 1 is not judged.
@@ -109,6 +113,7 @@ A figure nothing can be computed for has `count` null and a code in `not_measure
   A release taken back before the merge permits nothing, and one taken back after it changes nothing.
   A release or a link of a task that names no ID of GitHub does not prove which pull request it is of: a merge it alone would permit is not judged.
   In a repository with that rule for result rows, a merge that lacked a review is not judged when the hub holds no facts of exactly the merged head from before the merge.
+  The same holds while those facts name result rows alone without a green check `heavy test rows`; where that check was red at the merge, it counts as skipped.
   The hub keeps that setting since 2026-12-27: an earlier merge without a Review 2 counts as skipped.
   A setting for the pull requests of admins alone (`pulls` is `admins`) is judged by today's roles: who became or ceased to be an admin after the merge is judged by the role of now.
 - `lost`: jobs nothing followed within 2 hours while their pull request stayed open at that head: neither a delivery nor another step or job.
