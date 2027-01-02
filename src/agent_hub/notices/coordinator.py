@@ -15,7 +15,9 @@
   continuation, and a hand-back, an urgent job or one ordered before the person's instruction does not wait for the end
   of the turn. A job for the rows of the heavy runs is listed only while
   the kept facts of its head still say that the head waits for these rows alone (`store.rows_waited`, ADR-3478): a light
-  check may have started again or gone red since the pass that ordered it, and the next pass withdraws it then.
+  check may have started again or gone red since the pass that ordered it, and the next pass withdraws it then. A job
+  `rerun` is listed only while they still name a run of it as red at the attempt the job names (ADR-4700 point 10): a
+  session that got it later could start a third attempt.
 - `outcome`: `delivered` sets the `delivered_at` of each job of `covers` once (`agent_hub.coordinator.store.delivered`);
   `held` and `refused` change nothing - the jobs stay listed. When none of them is a job of the task's newest or of
   another open pull request of it (ADR-1417 addendum "Every open pull request"), of a session the device runs, it is
@@ -51,7 +53,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.coordinator import store, texts
 from agent_hub.coordinator.failing import FAILED, readable
-from agent_hub.coordinator.machine import CLOSED, HANDED_BACK, QUICK, Order, State, outdated, rows_job
+from agent_hub.coordinator.machine import CLOSED, HANDED_BACK, QUICK, Order, State, outdated
 from agent_hub.earlystop import store as earlystop
 from agent_hub.errors import HubError, busy
 from agent_hub.supervision.rules import DELIVERY_BOUND
@@ -151,7 +153,7 @@ def listed(
             (order, texts.text(order, state.repo, state.number, classes=classes, outside=outside, hub=hub))
             for state in states
             if (order := _due(state, mid=mid, records=records)) is not None
-            and (not rows_job(order) or order.id in standing)
+            and (not store.proved(order) or order.id in standing)
         ]
         jobs.sort(key=lambda job: job[0].at)
         # a finished pull request still counts: its base may move or a check turn red while another job runs

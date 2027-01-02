@@ -318,7 +318,9 @@ _PULLS = (
     " AND w.head_sha = p.head_sha AND w.owner = split_part(r.full_name, '/', 1)"
     " AND w.workflow_file IS NOT NULL AND w.conclusion IS DISTINCT FROM 'skipped'),"
     # whose writer re-runs a red head (`_hub_reruns`)
-    " p.org_id"
+    " p.org_id,"
+    # until when the facts prove what GitHub did not show (`_before_loss`)
+    " f.proven_at"
     " FROM hub.core_pull_task ct"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
@@ -387,25 +389,32 @@ def rows_waited(
     connection: Connection, jobs: Collection[tuple[UUID, machine.State]], now: datetime, *, triage: bool
 ) -> set[UUID]:
     """The IDs of those jobs for the rows of the heavy runs (`machine.rows_job`) of the tasks' states whose head waits
-    for these rows alone by the facts the hub keeps at `now` (`checks_of`). The others are not listed. The next pass of
+    for these rows alone by the facts the hub keeps at `now` (`checks_of`), and of those jobs `rerun` of which a run is
+    still red at the attempt the job names by these facts. The others of both are not listed. The next pass of
     the coordinator withdraws one whose head waits for anything else by fresh facts (`machine._rows_over`): a light
-    check runs again or went red since, the verdict did not read, or the head moved. While the facts are only stale,
-    the job stays as it is and is listed again with fresh ones (`machine.hidden`). One statement, and none without such
+    check runs again or went red since, the verdict did not read, or the head moved; and it ends one `rerun` whose
+    retry has shown (`machine._rerun_over`). While the facts do not say it,
+    the job stays as it is and is listed again once they do (`machine.hidden`). One statement, and none without such
     a job; `triage` is the switch `coordinator_check_triage`."""
-    asked = [(task, state) for task, state in jobs if state.order is not None and machine.rows_job(state.order)]
+    asked = [(task, state, order) for task, state in jobs if (order := state.order) is not None and proved(order)]
     if not asked:
         return set()
-    params = ([task for task, _ in asked], [state.repo for _, state in asked], [state.number for _, state in asked])
-    waits: set[tuple[UUID, str, int, str]] = set()
+    params = ([one[0] for one in asked], [one[1].repo for one in asked], [one[1].number for one in asked])
+    found: dict[tuple[UUID, str, int, str], tuple[str, machine.Runs]] = {}
     for task, repo, number, head, read, *built in connection.execute(_ROWS_NOW, params).fetchall():
-        usable = read and hubfacts.fresh((head, *built), now, repo=str(repo))
-        if checks_of(built[1] if usable else None, triage) == machine.ROWS_OPEN:
-            waits.add((task, str(repo), int(number), str(head)))
-    return {
-        cast(machine.Order, state.order).id
-        for task, state in asked
-        if (task, state.repo, state.number, cast(machine.Order, state.order).head) in waits
-    }
+        kept = built[1] if read and hubfacts.fresh((head, *built), now, repo=str(repo)) else None
+        found[task, str(repo), int(number), str(head)] = (checks_of(kept, triage), triage_of(kept, triage)[0])
+    waits: set[UUID] = set()
+    for task, state, order in asked:
+        ci, red = found.get((task, str(state.repo), cast(int, state.number), order.head), ("pending", ()))
+        if (ci == machine.ROWS_OPEN) if machine.rows_job(order) else (ci == "failure" and set(order.runs) & set(red)):
+            waits.add(order.id)
+    return waits
+
+
+def proved(order: machine.Order) -> bool:
+    """The job `order` is listed only while the kept facts of its head still prove what it asks for (`rows_waited`)."""
+    return machine.rows_job(order) or order.kind == machine.RERUN
 
 
 def light_of(built: dict[str, Any] | None, repo: str, switches: Switches | None) -> tuple[str, ...]:
@@ -1851,6 +1860,7 @@ def _facts_of(
         # a job delivered to a session that ended comes again (machine docstring, "An interrupted job"), and a review
         # run is judged by the task's subagents ("A review that runs or ended", test (a) of 2026-12-23)
         gone=ended,
+        before_loss=kept is not None and _before_loss(pull[32], newest if ended else None, work),
         helpers_read=True,
         helper_busy_since=busy_since,
         helper_quiet_since=quiet_since,
@@ -1920,6 +1930,15 @@ def _facts_of(
     ):
         found = _unstarted(connection, found, repo_id)
     return _held(connection, task_id, found, pull, kept), device
+
+
+def _before_loss(proven_at: datetime | None, ended: Any, work: Work | None) -> bool:
+    """`machine.Facts.before_loss` of usable facts proven until `proven_at` (`hub.core_pull_facts`; None: facts of a
+    hub that kept no such time, which prove nothing): `ended` the task's newest main session once it is gone, `work`
+    the task's work on the pull request while the hub leads."""
+    times = [None if ended is None else ended[3], work.lost_at if work is not None and work.lost else None]
+    losses = [at for at in times if at is not None]
+    return bool(losses) and (proven_at is None or proven_at < max(losses))
 
 
 def _unstarted(connection: Connection, found: machine.Facts, repo_id: Any) -> machine.Facts:
@@ -2031,6 +2050,8 @@ def _led(
     from . import basered, finish  # noqa: PLC0415 - the merge area and the flow read the coordinator
 
     conflict, failed = merge == "conflict", kept if red else None
+    timed_out = timed_out_of(connection, pull[10], str(pull[4]), str(pull[23]), failed)
+    first_loss = failed is not None and check_details.first_loss(failed)
     return {
         "unfit": None if kept is None else finish.unfit(kept),
         "base_checks": basered.read(connection, pull[10], str(pull[4]), str(pull[23]), failed),
@@ -2044,9 +2065,19 @@ def _led(
         "lost_at": work.lost_at,
         "starting": work.starting,
         "held": personwaits.waits(connection, pull[0]),
-        "timed_out": timed_out_of(connection, pull[10], str(pull[4]), str(pull[23]), failed),
-        "first_loss": failed is not None and check_details.first_loss(failed),
+        "timed_out": timed_out,
+        "first_loss": first_loss,
+        "restart_until": _restart_until(connection, pull, first_loss=first_loss) if timed_out else None,
     }
+
+
+def _restart_until(connection: Connection, pull: Any, *, first_loss: bool) -> datetime | None:
+    """`machine.Facts.restart_until` of a pull request (a row of `_PULLS`) whose light runs were lost: as long as the
+    planner waits for the newest second start the hub carried out of them; None without one."""
+    from agent_hub.prflow import live, plan  # noqa: PLC0415 - the flow reads the coordinator's light checks
+
+    at, count = live.restarted(connection, pull[10], int(pull[2]), str(pull[4]))
+    return None if at is None else plan.restart_end(at, count, first_loss=first_loss)
 
 
 _WHY = (
@@ -3365,7 +3396,7 @@ def _one_job(
     two jobs of one pull request.
     One job waits for the others: a `hand_back`, whose session runs the whole process of its pull request itself, comes
     only while no other pull request of the task holds an undelivered job or one whose turn has not begun (`held`), so
-    it never takes the turn in which the machine's jobs are handed over. A job stale facts hide (`Decision.hidden`) is
+    it never takes the turn in which the machine's jobs are handed over. A job the facts hide (`Decision.hidden`) is
     handed over in no turn now, so it holds no `hand_back`. Its state stays as it was (`_behind`), a new place stays
     unkept, and the next pass decides it again; it holds no job of the machine.
     The turns of the delivered jobs are read for each pull request by itself (`failures`, `name` the key of the task's
@@ -3446,7 +3477,7 @@ class Decision:
     """One pull request's decision of a pass (`step`): its key in `others` (None: the task's newest), the extra of its
     audit rows (its `number`), its state before and after, for a place kept for a hand-back of this pass the key of
     that hand-back (`hand_backs`, `_followed`), whether the pass started a session for its job (`_one_wake`),
-    whether stale facts hide its job from the device (`machine.hidden`), whether the state before is another task's
+    whether the facts hide its job from the device (`machine.hidden`), whether the state before is another task's
     (`_taken_from`), the time a state kept for another task keeps (`_closed`, `_kept_as`), how far it is from its merge
     (`machine.distance`), whether its kept state could not be read and is given up (`machine.rebuilt`): its state
     before is then the empty one, `start` the one it was decided from, whose age the queue of the heavy runs reads
@@ -3538,7 +3569,7 @@ def _one_wake(
     session gets every job of the task, so each of them keeps the start (`_shared`), and its end counts for all, also
     once the pull request it was started for is closed: the next start waits the longest
     `machine.start_wait` of the jobs no session took, whichever job it is for; a job ordered after that end waits only
-    its own (`wake`), so a new conflict never waits for the failed starts of another job. A job stale facts hide
+    its own (`wake`), so a new conflict never waits for the failed starts of another job. A job the facts hide
     (`Decision.hidden`) wakes nothing: no session could take it now. Its time goes on, and so does the time a resting
     session has to take it (`Order.able_since`), unless the job was hidden for longer than `DELIVERY_BOUND` after the
     newest contact it keeps (`untaken._watched`). `wakes` holds `step`'s

@@ -799,9 +799,15 @@ def _restarted(view: View, assessment: Assessment, done: Done, now: datetime, wa
         return True
     if done.restarted_at is None or proven is not None:
         return True  # recorded, not carried out yet
-    unproven = assessment.light_first_loss and done.restarts < RESTARTS  # the further one is due but for its proof
-    wait = RERUN_WAIT_SECONDS + (CI_WAIT_SECONDS if unproven else 0)
-    return now - done.restarted_at < timedelta(seconds=wait)
+    return now < restart_end(done.restarted_at, done.restarts, first_loss=assessment.light_first_loss)
+
+
+def restart_end(restarted_at: datetime, restarts: int, *, first_loss: bool) -> datetime:
+    """Until when a red head waits for its newest second start, which the hub carried out at `restarted_at` as the one
+    with the number `restarts` (`_restarted`): `CI_WAIT_SECONDS` longer while the further one is due but for its proof
+    (`first_loss`: `Assessment.light_first_loss`). The coordinator waits as long (`coordinator.machine._second_end`)."""
+    unproven = first_loss and restarts < RESTARTS
+    return restarted_at + timedelta(seconds=RERUN_WAIT_SECONDS + (CI_WAIT_SECONDS if unproven else 0))
 
 
 def _lost_later(assessment: Assessment, done: Done, now: datetime) -> datetime | None:
