@@ -614,6 +614,16 @@ max_over_time((sum(increase(agent_hub_coordinator_pass_seconds_count{job="coordi
   ```
 
   Each rise by 1 is one long pass, at the minute that first shows it; where the number has no value at `<start>`, it began at 0.
+  A start of the hub sets the number back to 0, which the number alone does not always show, so the starts are read for the same minutes:
+
+  ```text
+  max(agent_hub_starts{window="1h"})
+  ```
+
+  Each rise of this second number is a start of the hub (section 6.1).
+  The first value of the long passes at or after that rise is compared with 0 and not with the value before: all of it are long passes since the start, at that minute.
+  For example, the long passes read 0, 1, 1 and the starts rise between the second and the third reading: the third one is a second long pass.
+  A long pass that ended in the last minute before a start can be missing in both numbers, so the log lines are still read as soon as somebody can.
   Two long passes within 10 minutes stop the stage here too, and two further apart do not.
   A minute shows a pass up to about two minutes late (section 6.1), so two rises at most 12 minutes apart count as within 10 minutes.
   A rise right after `<start>` can be a pass that ended just before it; it counts, which is the safe side.

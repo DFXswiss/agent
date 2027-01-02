@@ -22,7 +22,8 @@ Commands (entries they append):
   `invite_id` and `pk_inv`);
 - `invite-device [--expires-hours H]`: `device_invite` with `pk_inv`; prints the code;
 - `certify-pending [--device ID ...]`: one `device_certify` per verified pending enrollment (or the named devices), at
-  most `rules.MAX_CERTIFICATIONS` per append and as many appends as they need, then `key`;
+  most `rules.MAX_CERTIFICATIONS` per append and as many appends as they need, then `key`; a named device that the log
+  certifies already counts as done, so the same command can be repeated after a failure;
 - `key` (ADR-470): appends nothing to the log; creates the first epoch of the platform key, or the next one when a
   `device_decertify` follows the newest certificate, and wraps the newest epoch for every certified platform device
   without a wrap (`GET`/`POST /v1/platform/key`; the device keys from the log verified here, every epoch derived from
@@ -416,12 +417,15 @@ def invite(operator: Operator, kind: str, hours_ahead: int, out: TextIO) -> None
     print(f"invite_id {derived.invite_id} expires {expires} (seq {done.seqs[0]})", file=out)
 
 
-def certify_bodies(pending: list[dict[str, Any]], devices: Sequence[str]) -> list[dict[str, Any]]:
-    """`device_certify` bodies for the pending enrollments (all, or the named devices, which must all be pending)."""
+def certify_bodies(
+    log: VerifiedPlatformLog | None, pending: list[dict[str, Any]], devices: Sequence[str]
+) -> list[dict[str, Any]]:
+    """`device_certify` bodies for the pending enrollments: all, or those of the named devices. A named device without
+    one must be certified by the log verified here, which makes it done already; any other name is `not_found`."""
     chosen = [item for item in pending if not devices or item["device_id"] in devices]
-    missing = set(devices) - {item["device_id"] for item in chosen}
-    if missing:
-        raise Refused("not_found")
+    for device in set(devices) - {item["device_id"] for item in chosen}:
+        if log is None or log.state.status(device) != CERTIFIED:
+            raise Refused("not_found")
     return [
         {
             "type": "device_certify",
@@ -445,8 +449,8 @@ def _certify_batch(operator: Operator, devices: Sequence[str], out: TextIO) -> t
     built: list[dict[str, Any]] = []
     left: list[dict[str, Any]] = []
 
-    def build(_log: VerifiedPlatformLog | None, pending: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        chosen = certify_bodies(pending, devices)
+    def build(log: VerifiedPlatformLog | None, pending: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        chosen = certify_bodies(log, pending, devices)
         built[:], left[:] = chosen[:MAX_CERTIFICATIONS], chosen[MAX_CERTIFICATIONS:]
         return list(built)
 
@@ -460,7 +464,8 @@ def certify_pending(operator: Operator, devices: Sequence[str], out: TextIO) -> 
     """Certify pending enrollments; the enrollment signatures are verified locally before signing. More than the hub
     takes in one append (`MAX_CERTIFICATIONS`) go in several, each on the head the one before it made. With named
     devices the command ends with the last of them. When a later append fails, the devices certified before it still
-    get the platform key (`sync_key`), and the command ends with the failure of that append."""
+    get the platform key (`sync_key`), and the command ends with the failure of that append. The same command then
+    does the rest: a named device that is certified by now counts as done (`certify_bodies`)."""
     left = set(devices)
     certified, more = _certify_batch(operator, devices, out)
     if not certified:

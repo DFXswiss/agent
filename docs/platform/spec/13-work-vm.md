@@ -1444,6 +1444,7 @@ machine-id at first boot (cloud-init new instance-id).
   A session's or task's VM stays then only after an explicit request (`workvm.request`), for the next call or the idle end.
   An implicit start (the first call of a tool, such as `workvm_exec`) that is given up ends its VM, and a VM whose task volume does not open for the request that obtains it is deleted in every scope.
   Once a minute a device that announced `work.placed` also reports every placement it holds, one call per device, and the hub ends a running one that two reports in a row do not name (`source_forgot`, 03-api.md §6.1): a runner that crashed before it recorded the VM, or lost its store, leaves no VM behind on another device.
+  The report opens the daemon task's round, and its answer says how the named placements stand (`standing`); the round polls by itself only a placement the answer leaves out, or whose VM was stopped or resumed meanwhile.
   That task also asks the hub every 60 s how each placement stands, takes up the placed VMs again after a restart of the runner, and ends a VM whose placement ended with the reason `failed`, its running jobs `lost`; a stopped one whose keep time passed ends with `idle`.
   A running VM whose placement the hub names `stopped`, because its target reported so after a restart (section 12.2d), is stopped here too, and the next call resumes it.
   A command before that does not run: it fails `unavailable`, mostly because the volume of the VM cannot be opened, and its message says to try again.
@@ -2271,7 +2272,7 @@ answer is `ok:false` with "Automated
 search is not switched on: open a search page with url, like a person."
 
 ### 13.4a A person's tool operates the browser (`browser.operate`, ADR-5285)
-- Root `{session}`, `workvm/requests.py`.
+- Root `{session}`, `workvm/requests.py`; the rules of a step are `workvm/browser_rules.py`, which the tool checks with too.
   The session must run on the device and its task belong to the user, else `failed no_session`; a session placed there a moment ago is awaited up to 60 s.
 - The device answers `{step: "operate", key}`, joins `GET /v1/device/vnc/{request}` and reads messages (`vnc/messages.py`): four bytes of length, one JSON object of at most 4 MiB, then the bytes it announces.
 - A step is `{tool, arguments, files?: [{name, bytes}]}`.
@@ -2282,11 +2283,16 @@ search is not switched on: open a search page with url, like a person."
 - The answer is `{ok: true, result, file?: {name, bytes}}` or `{ok: false, error: {code, message}}`.
   `result` is the answer of §13.4 with `idle_seconds`, `closes_at` and `human_check` (`widget`, `page` or null).
 - `browser_type` takes `secret` instead of `text`: `{url, value}` sealed to the helper's key with HPKE (04-crypto.md §4.13a).
-  The helper reads the origin of `url` itself, types the value only into a field of that origin (a label stands for its field), masks it in every later answer and refuses a screenshot that would show it; the record's text is `"••••"`.
+  The helper reads the origin of `url` itself, types the value only into a field of that origin (a label stands for its field); the record's text is `"••••"`.
+  The field itself is covered from then on: in every snapshot it is a field with the value `"••••"`, whatever it holds or its type is, in every picture dots, and no name is read from it.
+  A field that holds fewer characters than the value, other than without its line breaks or the spaces around it, is emptied and the action fails.
+  Everywhere else the helper masks the value, and it refuses a screenshot that would show it.
   One browser takes either `browser_evaluate` or vault values, whichever comes first, and refuses the other one until it is closed and opened again.
   A helper that starts again in the same VM after a vault value was typed begins with an empty profile.
 - The files of `browser_upload` follow the step, at most 100 MiB together; a download or a screenshot follows its answer.
   Nothing of them reaches the session's workspace.
+  A download is `file` in the VM and on the command lines; its own name is only in the answer.
+  The idle time does not end the browser while the files of a step arrive, nor before the step that follows them has run.
 - An action without an open browser is `not_found`; it opens none.
 - The conversation ends `closed` (the tool left), `idle` (120 s without a step or a byte of its files), `timeout`, `unpaired`, `broken` or `unreachable`.
   Nothing of a step is logged; the log lines `runner.operate offered|closed|failed` name the session, the request and the reason.
