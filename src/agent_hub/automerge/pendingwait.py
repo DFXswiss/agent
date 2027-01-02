@@ -58,10 +58,10 @@ what writes and announces them does not know this module, which only `hubfacts` 
 no part of it. The queue and the build take the time they took before.
 
 **Limits.** A run is a light one only once the hub knows its workflow. Which running checks the facts leave out, only a
-build knows: a decision that becomes possible while nothing but such checks runs follows by up to `WAIT_S`. A change whose time is not later than the reader's newest time
-ends no running wait; the next step or the end of the wait takes it up. A change that moves `changed_at` alone and is
-followed by a step of a check before the job takes the pull request shows as that step; an act of a person, a Ready and
-a move of the base are seen all the same.
+build knows: a decision that becomes possible while nothing but such checks runs follows by up to `WAIT_S`. A change
+whose time is not later than the reader's newest time ends no running wait; the next step or the end of the wait takes
+it up. A change that moves `changed_at` alone and is followed by a step of a check before the job takes the pull
+request shows as that step; an act of a person, a Ready and a move of the base are seen all the same.
 
 **Whatever is not known builds.** The memory is the process's, as `unchanged.UNCHANGED`: after a restart, for a pull
 request the mirror does not hold or whose lists it is not sure of, for a base without a tip, and with the mirror's

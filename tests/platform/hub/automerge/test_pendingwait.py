@@ -85,8 +85,8 @@ def fresh_memory() -> None:
 
 
 def test_the_wait_is_what_makes_a_later_build_provable() -> None:
-    """The value itself is pinned: 95 seconds are the bound of the accepted exception (ADR-2939), and a longer wait needs
-    a new decision of the owner, not only another constant somewhere else."""
+    """The value itself is pinned: 95 seconds are the bound of the accepted exception (ADR-2939), and a longer wait
+    needs a new decision of the owner, not only another constant somewhere else."""
     assert pendingwait.WAIT_S == mirrored.PROVEN_S + ledger.PASS_SECONDS == 95
     assert min(hubfacts.LATE_S, hubfacts.REBUILD_S, hubfacts.MAX_AGE_S) > pendingwait.WAIT_S
 
