@@ -135,13 +135,13 @@ RELEASED: LiteralString = (
     + RELEASABLE
     + " AND (EXISTS (SELECT 1 "
     + PULL_RELEASE
-    + ") OR EXISTS (SELECT 1 "
+    + " OFFSET 0) OR EXISTS (SELECT 1 "
     + TASK_RELEASE
     + " OFFSET 0)))"
 )
 """An admin released the pull request `p` or a task of it: it merges after a clean Review 1 whatever the rule of its
-repository says. `OFFSET 0` keeps PostgreSQL from answering it by hashing every task link. `p` needs its `org_id`,
-`repo_id`, `number`, `base` and `release`."""
+repository says. `OFFSET 0` keeps PostgreSQL from answering either part by hashing, which reads every pull request or
+every task link. `p` needs its `org_id`, `repo_id`, `number`, `base` and `release`."""
 FACT: LiteralString = (
     "(SELECT p.base FROM hub.core_repo rr WHERE rr.id = p.repo_id AND rr.unlisted_at IS NULL AND rr.coordinated"
     " AND (EXISTS (SELECT 1 FROM hub.core_merge_rule mr WHERE mr.org_id = rr.org_id"

@@ -71,7 +71,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -724,7 +724,7 @@ async def load_batch(conn: AsyncConnection[Any], storage_key: bytes, after: int,
 
 
 START_STEPS = ("vm_assigning", "vm_ready")
-"""The steps of a start the hub takes ahead of the outbox, in their order (`starting`)."""
+"""The steps of a start up to the one it waits for, in their order (`starting`); `STEPS` names all that go ahead."""
 
 
 async def starting(
@@ -734,22 +734,117 @@ async def starting(
     items before them (`sync.push.Pusher.start_ahead`, ADR-048); nothing while `vm_ready` is not among them. Nothing
     either while any other transition of the session waits after `after`: the order within a session is the outbox's,
     so such a start goes with the outbox alone. Every waiting transition is opened for that, a batch at a time."""
-    found: list[StoredItem] = []
-    async with conn.transaction(), conn.cursor(name="outbox_starting") as cur:
-        await cur.execute(
-            "SELECT origin_seq, body_ct FROM runner.outbox WHERE origin_seq > %s AND item_kind = %s"
-            " ORDER BY origin_seq",
-            (after, SESSION_TRANSITION),
-        )
-        while rows := await cur.fetchmany(batch):
-            for seq, blob in rows:
-                body = open_item(storage_key, int(seq), SESSION_TRANSITION, bytes(blob))
-                if body.get("session_id") == session_id:
-                    found.append(StoredItem(int(seq), SESSION_TRANSITION, body, None))
+    found = [item async for item in _transitions(conn, storage_key, after, batch) if _session(item) == session_id]
     steps = tuple(item.body.get("state") for item in found)
     if steps not in (START_STEPS, START_STEPS[1:]) or any("resync" in item.body for item in found):
         return []
     return found
+
+
+async def _transitions(
+    conn: AsyncConnection[Any], storage_key: bytes, after: int, batch: int = 256
+) -> AsyncGenerator[StoredItem]:
+    """Every session transition after `after`, opened, ascending."""
+    async for item in _waiting(conn, storage_key, after, (SESSION_TRANSITION,), batch):
+        yield item
+
+
+async def _waiting(
+    conn: AsyncConnection[Any], storage_key: bytes, after: int, kinds: Sequence[str], batch: int = 256
+) -> AsyncGenerator[StoredItem]:
+    """Every item of `kinds` after `after`, opened, ascending; no kind of `kinds` is `event`."""
+    async with conn.transaction(), conn.cursor(name="outbox_starting") as cur:
+        await cur.execute(
+            "SELECT origin_seq, item_kind, body_ct FROM runner.outbox WHERE origin_seq > %s AND item_kind = ANY(%s)"
+            " ORDER BY origin_seq",
+            (after, list(kinds)),
+        )
+        while rows := await cur.fetchmany(batch):
+            for seq, kind, blob in rows:
+                yield StoredItem(int(seq), str(kind), open_item(storage_key, int(seq), kind, bytes(blob)), None)
+
+
+def _session(item: StoredItem) -> object:
+    return item.body.get("session_id")
+
+
+START_FAILED = "failed"
+STEPS = (*START_STEPS, "sandbox_ready", "agent_starting", "prompt_delivering")
+"""The steps of a start before its first turn or its failure (`START_FAILED`), in their order."""
+PROMPT_ENDS = frozenset({"session.prompt_refused", "session.prompt_withdrawn"})
+"""The audit actions that take a prompt out of the hub's queue of a task."""
+BEFORE_FAILURE = ("audit", "child_prompt", "access_refused")
+"""The kinds of the items the hub may need before the failure of a start (`_needed`)."""
+
+
+def passing(waiting: Sequence[StoredItem], session_id: str, task_id: str | None) -> list[StoredItem]:
+    """Which of the waiting items, ascending, go ahead of the outbox for the start of a session. This is the only place
+    that decides it; the table of ADR-048 names every order of events, and `test_steps_ahead.py` covers each.
+
+    - The steps of the start (`STEPS`) in their order, up to the first transition that is none.
+    - Its failure behind them, unless the hub needs an item before it (`_needed`).
+    - Never a turn, its end or what follows. The end stays in the outbox, because its readers need the outputs before
+      it; a turn ahead of its end would read as work for as long as the end waits (KONZEPT E-106)."""
+    found: list[StoredItem] = []
+    place = -1
+    needed = False
+    for item in waiting:
+        if item.item_kind != SESSION_TRANSITION:
+            needed = needed or _needed(item, session_id, task_id)
+            continue
+        if _session(item) != session_id:
+            continue
+        state = item.body.get("state")
+        if "resync" not in item.body and state == START_FAILED and not needed:
+            return [*found, item]
+        if "resync" in item.body or state not in STEPS or STEPS.index(str(state)) <= place:
+            break
+        place = STEPS.index(str(state))
+        found.append(item)
+    return found
+
+
+def _needed(item: StoredItem, session_id: str, task_id: str | None) -> bool:
+    """Whether the hub has to know the item before the failure of a start: a prompt of the task was withdrawn or
+    refused, or an instruction of the session refused, since it hands the prompts of a failed start to the next session;
+    or the device refused the ordered model access, by which it chooses the device of the next attempt. A withdrawal may
+    name another session of the task, or none, hence the task."""
+    if item.item_kind == "audit":
+        return item.body.get("action") in PROMPT_ENDS and item.body.get("task_id") in (task_id, None)
+    refused = item.item_kind == "access_refused" or item.body.get("step") == "refused"
+    return refused and _session(item) == session_id
+
+
+async def start_steps(conn: AsyncConnection[Any], storage_key: bytes, after: int, session_id: str) -> list[StoredItem]:
+    """The items `passing` has go ahead, for `sync.push.Pusher.steps_ahead`. The other kinds are read only where a
+    failure waits: they can be many, and only the failure depends on them."""
+    waiting = [item async for item in _transitions(conn, storage_key, after) if _session(item) == session_id]
+    if all(item.body.get("state") != START_FAILED for item in waiting):
+        return passing(waiting, session_id, None)
+    cur = await conn.execute("SELECT task_id::text FROM runner.session WHERE id = %s", (session_id,))
+    row = await cur.fetchone()
+    kinds = (SESSION_TRANSITION, *BEFORE_FAILURE)
+    waiting = [item async for item in _waiting(conn, storage_key, after, kinds)]
+    return passing(waiting, session_id, None if row is None else row[0])
+
+
+async def begun(conn: AsyncConnection[Any], storage_key: bytes, after: int) -> list[str]:
+    """The sessions with a step of `STEPS` among their waiting transitions: starts an earlier daemon made
+    (`sync.starts`)."""
+    found = {str(_session(item)): None async for item in _transitions(conn, storage_key, after) if _is_step(item)}
+    return list(found)
+
+
+def _is_step(item: StoredItem) -> bool:
+    return item.body.get("state") in STEPS
+
+
+async def session_states(conn: AsyncConnection[Any], session_ids: Sequence[str]) -> dict[str, str]:
+    """The local states of sessions, which a transaction changes together with the transition it writes here."""
+    cur = await conn.execute(
+        "SELECT id::text, state FROM runner.session WHERE id = ANY(%s::uuid[])", (list(session_ids),)
+    )
+    return {str(row[0]): str(row[1]) for row in await cur.fetchall()}
 
 
 async def store_sealed(conn: AsyncConnection[Any], origin_seq: int, sealed: Mapping[str, object]) -> None:

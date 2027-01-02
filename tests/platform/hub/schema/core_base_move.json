@@ -1,0 +1,37 @@
+{
+  "columns": [
+    ["repo_id", "uuid"],
+    ["name", "text"],
+    ["org_id", "uuid"],
+    ["moved", "bigint"],
+    ["moved_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["repo_id", "name"],
+  "indexes": [
+    "(repo_id, moved)"
+  ],
+  "plaintext_allowed": [
+    "repo_id",
+    "name"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the newest move of a branch of a core repository, counted up per repository (ADR-3826, migration",
+      "20261231205000_core_base_move)"
+    ],
+    "primary_key": [
+      "one per branch of a repository; its next move overwrites it (ADR-3826)"
+    ],
+    "plaintext_allowed": [
+      "the repository's row ID, never a name; the name of a branch, as hub.core_branch and the base of hub.core_pull hold it",
+      "(ADR-3826, migration 20261231205000_core_base_move)"
+    ],
+    "indexes": [
+      "the largest number of a repository (pulls/moves.py)"
+    ],
+    "writer": [
+      "overwritten, never deleted (E-66, migration 20261231205000_core_base_move)"
+    ]
+  }
+}

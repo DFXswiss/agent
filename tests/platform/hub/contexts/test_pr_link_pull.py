@@ -33,6 +33,7 @@ from agent_hub.contexts import store as context_store
 from agent_hub.crypto import context
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
+from agent_hub.dfx_app.provider import RepositoryFacts
 from agent_hub.errors import HubError
 from agent_hub.operations import limits
 from agent_hub.pulls import handoff, linked, tasks
@@ -73,8 +74,12 @@ def fresh_budget() -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def fresh_state() -> Iterator[None]:
     linked.STATE.app, linked.STATE.scope, linked.STATE.made, linked.STATE.kept = None, None, False, (0, 0)
+    linked.STATE.known, linked.STATE.untold, linked.STATE.owed = None, 0, False
+    linked.TOLD.clear()
     yield
     linked.STATE.app, linked.STATE.scope, linked.STATE.made, linked.STATE.kept = None, None, False, (0, 0)
+    linked.STATE.known, linked.STATE.untold, linked.STATE.owed = None, 0, False
+    linked.TOLD.clear()
 
 
 @pytest.fixture
@@ -2679,16 +2684,15 @@ def test_an_older_installation_list_never_replaces_a_newer_one(ops: Ops, core_or
     kept = "SELECT repos, read_at, failed_at FROM hub.installation_reach WHERE org_id = %s"
 
     def keep(answers: int, repos: set[str], answered: datetime | None, failed: datetime | None) -> None:
-        scope = SimpleNamespace(
-            org_id=ops.scene.org,
-            answers=answers,
+        answer = github_access.Answer(
             installed=frozenset(repos),
+            answers=answers,
             answered_on=None if answered is None else answered.timestamp(),
             failed_on=None if failed is None else failed.timestamp(),
         )
         linked.STATE.kept = (0, 0)
         with transaction(ops.hub.pool) as connection:
-            linked.keep_installed(connection, scope)  # type: ignore[arg-type]
+            linked.keep_installed(connection, ops.scene.org, answer)
 
     newer = at(ops).replace(microsecond=0)
     older = newer - timedelta(seconds=60)
@@ -2698,6 +2702,136 @@ def test_an_older_installation_list_never_replaces_a_newer_one(ops: Ops, core_or
     keep(0, set(), None, newer)
     keep(0, set(), None, older)
     assert ops.desk.rows(kept, ops.scene.org) == [(sorted([NAME, "example-org/more"]), newer, newer)]
+
+
+def test_the_rights_an_installation_has_in_its_repositories_are_kept_with_its_answer(
+    ops: Ops, core_org: CoreOrg
+) -> None:
+    """Review 2 of #4995: an installation with less than the right to write contents and pull requests lists the same
+    repositories (`RepositoryFacts.writes`). One whose grant nobody said is neither called read only nor writable, nor
+    is any by the facts of an earlier answer (Review 2 of #5300), and the next answer replaces both lists."""
+    core_org(ops.scene.org)
+    repos = {"example-org/reads", "example-org/writes", "example-org/unsaid", "example-org/without"}
+    fact = RepositoryFacts(1, False, False, "main")
+    said: dict[str, RepositoryFacts] = {
+        "example-org/reads": replace(fact, writes=False),
+        "example-org/writes": replace(fact, writes=True),
+        "example-org/unsaid": fact,
+        "example-org/gone": replace(fact, writes=False),  # of an earlier answer
+    }
+
+    def keep(facts: dict[str, RepositoryFacts], seconds: int, facts_seconds: int | None = None) -> tuple[Any, ...]:
+        now = at(ops).timestamp()
+        said_on = now + (seconds if facts_seconds is None else facts_seconds)
+        answer = github_access.Answer(
+            installed=frozenset(repos), answers=1, answered_on=now + seconds, facts=facts, facts_on=said_on
+        )
+        linked.STATE.kept = (0, 0)
+        with transaction(ops.hub.pool) as connection:
+            linked.keep_installed(connection, ops.scene.org, answer)
+        kept = "SELECT read_only, writable, writes_at = read_at FROM hub.installation_reach"
+        return tuple(ops.desk.rows(kept)[0])
+
+    assert keep(said, 0) == (["example-org/reads"], ["example-org/writes"], True)
+    both = ["example-org/reads", "example-org/writes"]
+    assert keep({**said, "example-org/reads": replace(fact, writes=True)}, 60) == ([], both, True)
+    assert keep(said, 120, facts_seconds=60) == ([], [], True)
+
+
+def test_a_change_of_an_installation_is_asked_for_and_kept_at_once(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 2 of #5300: an organization accepts the right to write. GitHub's delivery makes the next pass verify the
+    installation again and ask it at once; a check GitHub gave no definite answer to is made again by the pass after
+    it. Red before: the row kept the old right until the ask of every 300 seconds."""
+    core_org(ops.scene.org)
+    fact = RepositoryFacts(1, False, False, "main")
+    granted = {"writes": False}
+    definite = [False, True]
+    renewed: list[bool] = []
+
+    def renew() -> bool:
+        renewed.append(definite.pop(0))
+        if renewed[-1]:
+            granted["writes"] = True
+        return renewed[-1]
+
+    scope = github_access.Scope(
+        ops.scene.org,
+        reach=lambda: (frozenset({NAME}), False, {NAME: replace(fact, writes=granted["writes"])}),
+        clock=lambda: 0.0,
+        wall=wall_of(ops),
+        renew=renew,
+    )
+    kept = "SELECT read_only, writable FROM hub.installation_reach"
+    linked.TOLD.clear()
+    for told, expected, asked in (
+        (False, [([NAME], [])], []),
+        (False, [([NAME], [])], []),  # not due: nothing is asked
+        (True, [([NAME], [])], [False]),  # GitHub did not answer
+        (False, [([], [NAME])], [False, True]),
+        (False, [([], [NAME])], [False, True]),
+    ):
+        ops.hub.clock.advance(1)
+        if told:
+            linked.installation_told()
+        job(ops, GitHub(), scope)
+        assert (ops.desk.rows(kept), renewed) == (expected, asked)
+    assert not linked.TOLD.is_set()
+
+
+@pytest.mark.parametrize("change", ["a right", "a repository"])
+@pytest.mark.parametrize("told", ["never", "before", "before an answer that lacks some", "right behind"])
+def test_a_change_of_an_installation_only_the_timed_ask_found_is_logged(
+    ops: Ops, core_org: CoreOrg, caplog: pytest.LogCaptureFixture, told: str, change: str
+) -> None:
+    """Review 2 of #5535 (KONZEPT E-105 point 6): the ask of every 300 seconds is the safety net of GitHub's deliveries
+    about an installation. A changed answer it finds without one is a defect of the event path and logged once, by
+    its number and no name; with a delivery, also one that was on its way while GitHub was asked, nothing is. Red
+    before: the change was kept silently."""
+    core_org(ops.scene.org)
+    fact = RepositoryFacts(1, False, False, "main", writes=False)
+    answers: dict[str, RepositoryFacts] = {NAME: fact}
+    partial = [False]
+    clock = [0.0]
+    scope = github_access.Scope(
+        ops.scene.org,
+        reach=lambda: (frozenset(answers), partial[0], dict(answers)),
+        clock=lambda: clock[0],
+        wall=wall_of(ops),
+    )
+
+    def timed() -> list[str]:
+        """A pass whose ask is due; what was logged of the event path so far."""
+        clock[0] += github_access.INSTALLED_SECONDS
+        ops.hub.clock.advance(github_access.INSTALLED_SECONDS)
+        job(ops, GitHub(), scope)
+        return [record.getMessage() for record in caplog.records if "event path" in record.getMessage()]
+
+    assert timed() == []  # the first answer of the process
+    assert timed() == []  # nothing changed
+    partial[0], kept = True, dict(answers)
+    answers.clear()
+    assert timed() == []  # an answer that may lack repositories is not judged
+    partial[0] = False
+    answers.update(kept)
+    assert timed() == []
+    if change == "a right":
+        answers[NAME] = replace(fact, writes=True)
+    else:
+        answers["example-org/more"] = fact
+    if told.startswith("before"):
+        linked.installation_told()
+    if told == "before an answer that lacks some":
+        partial[0] = True
+        assert timed() == []
+        partial[0] = False
+    assert timed() == []  # judged by the next pass
+    rows = ops.desk.rows("SELECT repos, writable FROM hub.installation_reach")
+    assert rows == [([NAME], [NAME]) if change == "a right" else (sorted([NAME, "example-org/more"]), [])]
+    if told == "right behind":
+        linked.installation_told()
+    expected = [linked.UNTOLD % (ops.scene.org, 1)] if told == "never" else []
+    assert timed() == expected
+    assert timed() == expected
 
 
 STEPS = (

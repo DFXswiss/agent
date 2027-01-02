@@ -30,7 +30,7 @@ from agent_hub.prflow import dispatch, jobs, runs, start, store
 from agent_hub.prflow.assessors import Assessor
 from agent_hub.prflow.facts import FactsAssessor
 from agent_hub.prflow.live import Write, WriteRefused
-from agent_hub.prflow.plan import LIMITED_TRIES, TRIES, Assessment
+from agent_hub.prflow.plan import CI_WAIT_SECONDS, LIMITED_TRIES, TRIES, Assessment
 from agent_hub.records.store import Finding
 from tests.platform.hub.prflow.test_dispatch import Dispatching
 from tests.platform.hub.prflow.test_shadow import Pool
@@ -960,17 +960,22 @@ def test_a_second_start_leaves_out_the_workflow_that_passed_or_still_runs(  # no
     assert [(write.kind, write.begun) for write in dispatcher.writes] == [("ci_dispatch", ()), ("ci_recover", begun)]
 
 
-@pytest.mark.parametrize("first_loss", [True, False], ids=["its first loss", "it was started again already"])
+@pytest.mark.parametrize(
+    "later",
+    [{"passed": LIGHT, "first_loss": True}, {"retried": LIGHT, "first_loss": True}, {"passed": LIGHT}],
+    ids=["its first loss", "its first loss beside a lost second run", "it was started again already"],
+)
 def test_a_workflow_that_still_ran_at_the_second_start_and_is_lost_later_is_started_once_more(
     writer: psycopg.Connection[Any],
     owner: psycopg.Connection[Any],
     hub_pool: Pool,
     monkeypatch: pytest.MonkeyPatch,
-    first_loss: bool,
+    later: dict[str, Any],
 ) -> None:
     """The second start leaves out the workflow that still runs; later its runner is lost as well. Red before: the
     head's one second start was spent, so that workflow stayed behind. It is started once, without the other one, whose
-    second run passed meanwhile, and no later pass starts either of them again."""
+    second run passed meanwhile or was lost without a suite that ties it to its check (`check_details.RETRIED`; red
+    before: that one got a third run), and no later pass starts either of them again."""
     on = features.Switches("local", frozenset({features.RECORDS_DECIDE, features.HUB_PR_ORCHESTRATION}))
     monkeypatch.setitem(globals(), "FLOW", on)  # the passes of this module read it
     now = datetime.now(UTC)
@@ -1002,9 +1007,9 @@ def test_a_workflow_that_still_ran_at_the_second_start_and_is_lost_later_is_star
     _passes(hub_pool, now, monkeypatch, dispatcher, first=150, last=150)
     started = [("ci_dispatch", ()), ("ci_recover", ("other.yml",))]
     assert [(write.kind, write.begun) for write in dispatcher.writes] == started
-    lost(42, passed=LIGHT, **({"first_loss": True} if first_loss else {}))
+    lost(42, **later)
     _passes(hub_pool, now, monkeypatch, dispatcher, first=1200, last=3000)
-    further = [("ci_recover", ("ci.yml",))] if first_loss else []
+    further = [("ci_recover", ("ci.yml",))] if "first_loss" in later else []
     assert [(write.kind, write.begun) for write in dispatcher.writes] == [*started, *further]
 
 
@@ -1071,6 +1076,47 @@ class Refusing(Dispatching):
 
 def _unsent(code: str = "throttled") -> WriteRefused:
     return WriteRefused(code, unsent=True, limited=code == "throttled")
+
+
+def test_a_second_start_github_refused_is_followed_by_the_further_one_only_after_the_wait_for_its_run(
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    hub_pool: Pool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """GitHub refuses the second start of a lost workflow for a reason that does not pass by itself, so its workflow
+    stays lost for the first time. Red before: the further start sent it two minutes later; it follows once no run
+    came for `plan.CI_WAIT_SECONDS`, as the recovery of a start without a run, and it is the last one."""
+    on = features.Switches("local", frozenset({features.RECORDS_DECIDE, features.HUB_PR_ORCHESTRATION}))
+    monkeypatch.setitem(globals(), "FLOW", on)  # the passes of this module read it
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, WALLET)
+    led(owner, scene)
+    _facts(owner, scene)
+    decide(writer, review(scene, at=now), on, now=now)
+    dispatcher = Refusing()
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=60)
+    owner.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)"
+        " VALUES (%s, %s, %s, %s, 'check_run', 'unit', 'completed', 'cancelled', 41, now())",
+        (uuid7(), scene.org, scene.repo, HEAD),
+    )
+    _facts(owner, scene, checks="failure", red_checks=True, light_missing=False)
+    details = {"not_started": [], "helpers": [], "time_limit": [], "runner": [41], "first_loss": True}
+    owner.execute(
+        "UPDATE hub.core_pull_facts SET facts = facts || %s, proven_at = %s WHERE repo_id = %s",
+        (json.dumps({"check_details": details}), now + timedelta(hours=1), scene.repo),
+    )
+    at = now + timedelta(seconds=120)
+    jobs.sweep(SimpleNamespace(pool=hub_pool, clock=lambda: at, config=SimpleNamespace(features=on)))
+    dispatcher.answers.append(WriteRefused("github_422"))
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=150, last=150)
+    assert dispatcher.answers == []  # the second start was sent and refused
+    waited = 150 + CI_WAIT_SECONDS
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=180, last=waited - 30)
+    assert [write.kind for write in dispatcher.writes] == ["ci_dispatch"]
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=waited, last=3000)
+    assert [write.kind for write in dispatcher.writes] == ["ci_dispatch", "ci_recover"]
 
 
 @pytest.mark.parametrize("repo", [AGENT, WALLET])

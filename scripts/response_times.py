@@ -29,8 +29,9 @@ other than `Z` is turned into UTC. The person or session that operates the hub f
 
 Every `hub.request` line counts, and the maximum holds for every single request (ADR-1191): the slowest request of the
 fed log decides an endpoint (`<method> <route>`), never its newest line alone. Its row gets that duration and the time
-of the endpoint's newest line in the log, up to which it was judged. A line the hub flags `budget=over` with the
-duration of its `max_ms` (it writes one decimal) counts as `ROUNDED` more, over the maximum. An endpoint whose newest
+of the endpoint's newest line in the log, up to which it was judged. A line the hub flags `budget=over` with a
+duration that is not over its `max_ms` (it writes one decimal) counts as `ROUNDED` more than that maximum, so the hub's
+verdict holds for a maximum of any decimals. An endpoint whose newest
 line is not newer than its row keeps the row, except that the slower one of two logs that end with the same request
 stays; a measured route the file does not hold yet is added. So feeding the same log twice, in any order of its lines,
 or an older one, changes nothing (a time in the future, from a wrong clock, counts as older). What is no route of the
@@ -195,8 +196,9 @@ LINE = re.compile(
 OVER = re.compile(r"\smax_ms=(?P<max>\S+)\s+budget=over(?:\s|$)")
 """The hub's own flag of a request over its maximum, which also marks one its duration rounds down to it."""
 ROUNDED = 0.01
-"""What a flagged request written with the duration of its maximum gets more: the hub writes one decimal, so it took
-less than 0.05 ms more than the maximum, and this value in between keeps its row over it."""
+"""What a flagged request whose written duration is not over its maximum gets more than that maximum: the hub writes the
+duration with one decimal and the maximum as the list says it, so the request took less than 0.05 ms more than it
+wrote, and this value keeps its row over the maximum, whatever decimals that one has (`measurement`)."""
 WORK_LINE = re.compile(r"^(?P<at>\S+)\s.*?\bhub\.measured\s+work=(?P<route>\S+)\s.*?\bms=(?P<ms>\S+)")
 """A timestamped `hub.measured` line of a test: its timestamp, the name of the work and its duration in ms."""
 VOLUME_MARK = " scene=volume"
@@ -489,15 +491,17 @@ def duration(text: str) -> str | None:
 
 def measurement(line: str) -> Row | None:
     """The measurement of a timestamped `hub.request` or `hub.measured` line, else None. A request the hub flags over
-    its maximum (`budget=over`) is over it here too, also when its written duration rounds down to it (`ROUNDED`)."""
+    its maximum (`budget=over`) is over it here too, also when its written duration rounds down to that maximum or
+    below it (`ROUNDED`)."""
     found = LINE.match(line) or WORK_LINE.match(line)
     if found is None:
         return None
     moment, ms = timestamp(found.group("at")), duration(found.group("ms"))
     if moment is None or ms is None:
         return None
-    if (over := OVER.search(line)) is not None and entries.maximum(over.group("max")) == float(ms):
-        ms = f"{float(ms) + ROUNDED:.2f}"
+    limit = None if (over := OVER.search(line)) is None else entries.maximum(over.group("max"))
+    if limit is not None and float(ms) <= limit:
+        ms = f"{limit + ROUNDED:.2f}"  # two decimals take at most 0.005 off, so it stays over any maximum
     method = found.group("method") if found.re is LINE else WORK
     # `NEVER` is no duration in the file, so a whole `0` gets the decimal the hub writes
     return Row(f"{method} {found.group('route')}", "0.0" if ms == NEVER else ms, moment)

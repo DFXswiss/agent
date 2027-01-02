@@ -1,0 +1,7 @@
+{
+  "summary": "Repairs the change file of #4786, whose parts were not sorted; no field changes.",
+  "parts": [],
+  "covers": [
+    "ae8b7362b9cbd524d93685e467b9880c58e2487d"
+  ]
+}

@@ -36,7 +36,7 @@ from agent_hub.workplace.store import (
     TARGET_OUTDATED,
 )
 from tests.platform.hub.capacity.test_moves import Moves, _examined
-from tests.platform.hub.capacity.test_placements_held import held, later
+from tests.platform.hub.capacity.test_placements_held import held, later, standing
 from tests.platform.hub.capacity.test_work_start_placed import (
     CANCEL,
     FULL,
@@ -964,3 +964,40 @@ def test_a_stopped_vm_takes_disk_but_no_ram_and_no_cpu(scene: Moves) -> None:
     assert promised(measured) == (charged, memory, 1)
     assert report(scene, scene.room, placement, "accepted").json() == {"state": "accepted"}
     assert promised(measured) == (charged, memory, 1)
+
+
+def test_the_list_answers_how_each_placement_stands_as_its_poll_does(scene: Moves) -> None:
+    """A running, a stopped and an ended VM in one answer, each with the word of the poll of its closed ticket, and
+    none of them for another source."""
+    sessions = [_running(scene) for _ in range(3)]
+    (_, runs), (_, stops), (_, ends) = sessions
+    act(scene, "stop", stops)
+    assert report(scene, scene.room, ends, "ended").json() == {"state": "ended"}
+    found = standing(scene, runs, stops, ends)
+    assert [found[placement][0] for placement in (runs, stops, ends)] == ["running", "stopped", "ended"]
+    for session, placement in sessions:
+        polled = poll(scene, session)
+        assert (polled["placement_id"], polled["placement_state"], polled["reason"]) == (placement, *found[placement])
+    assert standing(scene, runs, stops, ends, device=scene.room) == {}
+    assert standing(scene) == {}
+
+
+def test_the_list_leaves_out_what_a_poll_has_to_judge(scene: Moves) -> None:
+    """A VM that did not start yet, one that resumes, one whose target fell silent past its lease and one whose session
+    is over: the source polls these, and the poll judges them as before."""
+    over, ended = _running(scene)
+    session, silent = _running(scene)
+    _session, resumes = _running(scene)
+    act(scene, "stop", resumes)
+    _session, starts = _placed(scene)
+    assert set(standing(scene, starts, resumes, ended, silent)) == {resumes, ended, silent}
+    assert report(scene, scene.room, starts, "accepted").json() == {"state": "accepted"}
+    act(scene, "resume", resumes)
+    assert set(standing(scene, starts, resumes, ended, silent)) == {ended, silent}
+    scene.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", over)
+    assert set(standing(scene, starts, resumes, ended, silent)) == {silent}
+    later(scene, LEASE_S + 1)
+    assert standing(scene, silent) == {}
+    assert placements(scene, session) == [(scene.room.id, "running", None)]  # the list judges no lease
+    assert poll(scene, session)["placement_state"] == "lost"
+    assert standing(scene, silent) == {silent: ("lost", REASON_LOST)}

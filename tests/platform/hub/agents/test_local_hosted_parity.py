@@ -45,6 +45,9 @@ ROOT = Path(__file__).resolve().parents[4]
 G1 = "G1"
 """ADR-1750 gap G1: a step of the account's security or a person's approval that a local agent takes with its signed
 request and the hosted orchestrator is refused. Closed only by one requirement for both sides (ADR-1750 section 3)."""
+G9 = "G9"
+"""ADR-1750 gap G9: operating a sandbox browser, which needs a live connection to the hub that the relay of a session
+does not carry (ADR-5285)."""
 
 STEP_ON = Switches(features.LOCAL, frozenset({features.STEP_CONFIRMATION}))
 """A hub with the feature `step_confirmation` on (ADR-1750 gap G1 closed behind the switch): a local agent and the
@@ -88,6 +91,7 @@ TOOL_GAPS: dict[tuple[str, ...], str] = {
     ("credentials", "reveal-kas"): G1,
     ("credentials", "move-kas"): G1,
     ("credentials", "delete-kas"): G1,
+    **{("browser", name): G9 for name in relay.OPERATE_COMMANDS},
 }
 """The commands of `relay.SESSION_REFUSED` that are platform actions of the open gap G1. The other commands of G1
 (passkey remove, agents confirm and revoke, credentials rotate, vault confirm, decide, send and vm, mailbox write) run
@@ -99,7 +103,9 @@ show-kas` and `delete-kas` read or remove it, `reveal-kas` shows its password to
 the person's own KAS record with the person's own key; the hub refuses its routes to an agent paired to a session
 (`agent_hub.credentials.orgkas.admit`). Two commands are refused there only in part, in the command itself like
 `agents revoke` of this agent (`relay.ORG_KAS_IN_SESSION`): `credentials set-kas` while both switches `org_kas` and
-`org_subscriptions` are on, and `subscriptions org-rotate` of an organization that holds its KAS login."""
+`org_subscriptions` are on, and `subscriptions org-rotate` of an organization that holds its KAS login.
+The commands that operate a browser are the gap G9: they need a live connection, which a session's relay does not carry
+(ADR-5285); the hub itself refuses the hosted orchestrator nothing there."""
 
 OUT_OF_SCOPE: dict[tuple[str, ...], str] = {
     ("pair",): "pairing an agent of this computer (ADR-1750 section 2)",
@@ -214,6 +220,11 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
         2,
         "a session rule (E-72): a session has its own narrower operations (ADR-1259) and never changes the release "
         "branches that hold its own re-runs; the hosted orchestrator is its user, like a local agent",
+    ),
+    "redrepair/routes.py": (
+        1,
+        "a session rule (E-72): a session never decides on whose accounts the repairs of a red branch run "
+        "(`PUT /v1/orgs/{org}/repair-owner`, ADR-4983); the hosted orchestrator is its user, like a local agent",
     ),
     "cistart/routes.py": (
         1,

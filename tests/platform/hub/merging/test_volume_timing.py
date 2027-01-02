@@ -9,7 +9,8 @@ work had no bound stay below the default maximum on every call at a volume far a
   `20261231094851_release_request_one_rollout_every_record`) in the write of a text that refers to the merge;
 - 50,000 queued requests with an attempt and without a proof: the executor's window (`executor._TRIED_AFTER`, partial
   index `merge_request_tried` in its order, no sort) at the start and in the middle, and the proof of one window
-  (`executor._TRIED_PROVEN`, `TRIED_WINDOW` IDs);
+  (`executor._TRIED_PROVEN`, `TRIED_WINDOW` IDs), also of a window of requests outside the core repositories, each
+  proven by its row among `OUTSIDE` ones (`hub.pull_record_pull` by its key);
 - 10,000 stored approvals of ONE key whose signature the database could not read (`parsed` false) beside 50,000 read
   ones of 500 other keys: the approval reads at most `approvals.UNPARSED_BOUND` + 1 of them (`approvals._UNPARSED`) and
   refuses the key beyond the bound (`approvals._used_unparsed`), so its work stays bounded; for a key without such
@@ -45,6 +46,8 @@ ORG = UUID("01a2c47a-0000-7000-8000-00000000b001")
 NOW = datetime(2026, 12, 30, 12, tzinfo=UTC)
 CALLS = 50
 TRIED = 50_000
+OUTSIDE = 20_000
+"""The merged pull requests outside the core repositories, of which a whole window has a request with an attempt."""
 UNPARSED = 10_000
 PARSED = 50_000
 SIGNATURES = 10_000
@@ -76,6 +79,14 @@ INSERT INTO hub.merge_request ({_COLUMNS}, reason, attempts, created_at, updated
 SELECT {V7}, %(org)s, {V7}, 'dfxswiss/tried', n, 't-' || (n %% 100), repeat('a', 40), 'user', {V7}, 'api', {V7}, 'v1',
   'tried-key-' || n, 'queued', 'lease_expired', 1, %(now)s - make_interval(secs => n), %(now)s
   FROM generate_series(1, {TRIED}) n;
+INSERT INTO hub.merge_request ({_COLUMNS}, reason, attempts, created_at, updated_at)
+SELECT {V7}, %(org)s, {V7}, 'example-org/outside', n, 'o-' || n, %(head)s, 'hub', NULL, 'records_outside', NULL, 'v1',
+  'outside-key-' || n, 'queued', 'unclear', 1, %(now)s, %(now)s FROM generate_series(1, {executor.TRIED_WINDOW}) n;
+INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, created_at, updated_at,
+  state, facts, read_at)
+SELECT {V7}, %(org)s, {V7}, 'example-org/outside', n, %(head)s, {V7}, %(now)s, %(now)s, %(now)s, 'merged',
+  jsonb_build_object('head_sha', %(head)s::text, 'merge_commit', repeat('c', 40)), %(now)s
+  FROM generate_series(1, {OUTSIDE}) n;
 INSERT INTO hub.release_gesture (fingerprint, gesture, approval_id, org_id, wg_id, at, parsed)
 SELECT %(fingerprint)s, sha256(convert_to('unparsed ' || n, 'UTF8')), gen_random_uuid(), %(org)s, %(org)s, %(now)s,
   false FROM generate_series(1, {UNPARSED}) n;
@@ -159,6 +170,8 @@ def _found(writer: psycopg.Connection[Any], statements: dict[str, tuple[str, Any
         timed("executor._TRIED_AFTER (start of 50,000 tried)")
         assert len(timed("executor._TRIED_AFTER (middle of 50,000 tried)")) == 200
         assert timed("executor._TRIED_PROVEN (a window of 50,000 tried)") == []
+        outside = timed("executor._TRIED_PROVEN (a proven window outside the core)")
+        assert [(row[2], row[4]) for row in outside] == [("example-org/outside", "c" * 40)] * executor.BASES_PER_PASS
         unread = timed("approvals._UNPARSED (10,000 unread of one key)")
         assert len(unread) == approvals.UNPARSED_BOUND + 1
         assert timed("approvals._UNPARSED (a key without unread, 60,000 stored)") == []
@@ -168,7 +181,7 @@ def _found(writer: psycopg.Connection[Any], statements: dict[str, tuple[str, Any
     return first
 
 
-WHOLE = ("merge_request", "release_gesture", "release_request")
+WHOLE = ("merge_request", "release_gesture", "release_request", "pull_record_pull")
 """The tables no measured statement reads whole."""
 
 
@@ -184,6 +197,8 @@ def _planned(writer: psycopg.Connection[Any], statements: dict[str, tuple[str, A
         if name.startswith("executor._TRIED_AFTER"):  # the index gives the order: the read stops after the window
             assert "merge_request_tried" in {node.get("Index Name") for node in nodes}, (name, nodes)
             assert [node for node in nodes if node["Node Type"] == "Sort"] == [], (name, nodes)
+        if name.endswith("outside the core)"):  # each request's own row, by its key
+            assert "pull_record_pull_key" in {node.get("Index Name") for node in nodes}, (name, nodes)
         if name.startswith("approvals._HOLDING"):  # the records of the head, then the texts of each by their index
             used = {node.get("Index Name") for node in nodes}
             assert {"merge_request_merged_head", "release_request_merge", "release_request_refers"} <= used, nodes
@@ -198,14 +213,18 @@ def _planned(writer: psycopg.Connection[Any], statements: dict[str, tuple[str, A
 def test_the_statements_without_a_bound_stay_below_the_default_maximum_at_volume(
     owner: psycopg.Connection[Any], writer: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
+    # the rows outside the core repositories name no kept task: this database is the test's own
+    owner.execute("ALTER TABLE hub.pull_record_pull DROP CONSTRAINT pull_record_pull_task_id_fkey")
     for statement in VOLUME.split(";"):
         owner.execute(statement, {"org": ORG, "now": NOW, "head": HEAD, "fingerprint": FINGERPRINT, "open": OPEN_TEXT})
-    quiet(migrated_db, "hub.merge_request", "hub.release_gesture", "hub.release_request")
+    quiet(migrated_db, "hub.merge_request", "hub.release_gesture", "hub.release_request", "hub.pull_record_pull")
     tried = owner.execute(
         "SELECT id, created_at FROM hub.merge_request WHERE repo = 'dfxswiss/tried' ORDER BY created_at, id"
     ).fetchall()
     middle = tried[TRIED // 2]
     window = [row[0] for row in tried[: executor.TRIED_WINDOW]]
+    outside = [row[0] for row in owner.execute("SELECT id FROM hub.merge_request WHERE repo = 'example-org/outside'")]
+    assert len(outside) == executor.TRIED_WINDOW
     pull = (ORG, "dfxswiss/onepull", 7)
     [record] = owner.execute(requests._MERGED_AT, (*pull, HEAD)).fetchall()
     holding = {"merge": record[0], "release": OPEN_TEXT}
@@ -226,6 +245,10 @@ def test_the_statements_without_a_bound_stay_below_the_default_maximum_at_volume
         "executor._TRIED_PROVEN (a window of 50,000 tried)": (
             executor._TRIED_PROVEN,
             {"ids": window, "limit": executor.BASES_PER_PASS},
+        ),
+        "executor._TRIED_PROVEN (a proven window outside the core)": (
+            executor._TRIED_PROVEN,
+            {"ids": outside, "limit": executor.BASES_PER_PASS},
         ),
         "approvals._UNPARSED (10,000 unread of one key)": (
             approvals._UNPARSED,

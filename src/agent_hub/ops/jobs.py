@@ -37,7 +37,7 @@ from typing import Any
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.jobs import Job, wake
 from agent_hub.ops import ALERTS_JOB, COLLECT_JOB, SOURCES_JOB, SPACING_SECONDS, alerts, collect, sources, store
-from agent_hub.ops.watch import Watch
+from agent_hub.ops.watch import Reported, Watch
 
 COLLECT_SECONDS = 15.0
 SOURCES_SECONDS = 60.0
@@ -48,9 +48,10 @@ LOG_ACCESS_JOB = "ops.log_access"
 """The job that asks the log store, and the audit action of a change it found."""
 
 
-WATCHES = {
+REPORTED = Reported(SOURCES_JOB)
+WATCHES: dict[str, Watch] = {
     COLLECT_JOB: Watch(COLLECT_JOB, sampled={"hub", "volume"}),
-    SOURCES_JOB: Watch(SOURCES_JOB),
+    SOURCES_JOB: REPORTED,
     ALERTS_JOB: Watch(ALERTS_JOB),
 }
 """How the passes of each wakeable job began, in this process. The version of the hub is what each process says of
@@ -87,12 +88,13 @@ def _first_end(found: Collection[store.Item]) -> datetime | None:
 def store_sources(context: Any) -> int:
     """One pass of `ops.sources`; how many sources it stored an item of. The hub's clock dated the results and their
     ends, so it also says which have ended and when the first one will."""
-    WATCHES[SOURCES_JOB].begin()
+    REPORTED.begin()
     with store.turn(context) as (connection, now):
         hub_now = context.clock()
-        found = sources.items(connection, hub_now)
+        live = sources.live(connection, hub_now)
+        found = [sources.source_item(source) for source in live]
         written = store.write(connection, found, now, owns=sources.KINDS)
-    WATCHES[SOURCES_JOB].ended(written)
+    REPORTED.stored(live)
     store.announce(written)
     _wake_at(SOURCES_JOB, SOURCES_SECONDS, _first_end(found), hub_now)
     return len(found)
