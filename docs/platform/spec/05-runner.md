@@ -1531,7 +1531,7 @@ ends when a later checkpoint is complete (the session commits and pushes) or the
 could not be counted, which ends only when the session ends - a person ends the session in its task to release the VM,
 and a switch by hand (`Switch now`, ADR-093 section 5) does not override this hold: a walk above 100 000 entries
 (`files.MAX_ENTRIES`), reference lists above the guest's request limits (`TREE_DIRS_MAX` directories or
-`TREE_FILES_MAX` paths), reference lists above `TREE_REQUEST_BYTES` encoded, an export the guest refused as too
+`TREE_FILES_MAX` paths), reference lists above `TREE_REQUEST_BYTES` encoded with the file modes in each form the guest takes, an export the guest refused as too
 large with them (`size_exceeded`, taken again without them), or a repository whose commit's tree the runner could not
 learn (`gittree.record_unknown`: the parent of a `github.commit` had no recorded tree and GitHub did not list it;
 as the one exception, this cause also ends before the session's end: the next `github.commit` on the commit whose
@@ -2156,11 +2156,13 @@ file, a file of another owner, an unreadable file or directory) is `unread` with
 A tree also names its `executable` files (change `CONTEXT-TREE-MODES`, ADR-4681 section 8) where the runner knows that
 the directory held git's modes (`runner.git_tree.executable`): a tracked file with another execute bit, or a link in its
 place, then counts as changed.
+A guest with the change `CONTEXT-MODE-BITS` gets them as `executable_bits`, one bit per path of the tree in code point order, because the paths by name can double the request.
 Without them only contents are compared, and the runner takes a clean workspace as no answer for the session's rest.
+When the request body with these bits exceeds `TREE_REQUEST_BYTES`, the runner sends the names instead where they fit; it never leaves known modes out to make a request fit, since a changed mode would then count as saved.
 A runner that
 sends no `trees` gets `workspace: "omitted_too_large"`; it sends none when it is a runner before
 `CONTEXT-NO-WORKSPACE`, when the session has more than `TREE_DIRS_MAX` repository directories or more than
-`TREE_FILES_MAX` paths in all, when the request body would exceed `TREE_REQUEST_BYTES`, when the tree of a
+`TREE_FILES_MAX` paths in all, when the request body would exceed `TREE_REQUEST_BYTES` with the modes in each form the guest takes, when the tree of a
 repository's commit is unknown to it (`gittree.record_unknown`), and when it asks again
 without them after the guest refused the request with them as too large (`413 size_exceeded`) - the one list of these
 causes is `workspace_incomplete` in §3.6.
@@ -2896,7 +2898,9 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   When a terminal left, a new checkpoint is due before the next report.
   The report names as `attaches` how many terminals it covers.
   `workspace` is the newest answer of this rest (`context_session.workspace_state`), also from an export refused for its conversation (section 4.4); a later request without an answer takes none away.
-  A request that was `dropped` without an answer is made again an hour later while the VM exists (`store.mark_unanswered`).
+  A request of an idle or suspended session that was `dropped` without an answer is made again an hour later while the VM exists (`store.mark_unanswered`).
+  It is never made again for a session that ended, nor for one that is or was the main orchestrator (section 17.6).
+  An answer an update took back is asked for again once the corrected report is queued (`context_session.recheck`), by no time.
   Only a hub with `contexts.api` 3 or more gets it; one with 3 gets no `attaches`, and `unknown` instead of `git`.
   No report proves that a terminal may be granted; only the hub's answer to the join does (section 11, `Agent-Terminal-Held`).
 - The daemon task `contexts` runs two loops: exports (up to four at a time, one per session, coalesced) and uploads.
@@ -2939,6 +2943,7 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   session whose sealed size is above it is not sent at all (`refused`, log line `upload_skipped`); `404` after
   accepted chunks
   or a commit refused for missing chunks (the hub expired the upload) makes the checkpoint due again as a new object.
+  A session marked as a former orchestrator (section 17.6) is exported no more: its cached archive is sealed again as a new object with the time of the checkpoint, and goes up.
   Tables `runner.context_session`, `runner.context_object`, `runner.context_pr_link` (migration `0017_context.sql`).
   KOR-43 (migration `0022_test_runs.sql`): `runner.context_object.kind` (`context`, `log`; since the ADR-080
   addendum of 2026-12-12 no log is sealed and one an older runner sealed is never sent, 13-work-vm.md §12.3),
