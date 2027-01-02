@@ -507,8 +507,9 @@ describe('monitoring slice', () => {
     });
     const tell = (data: unknown) => applyFrame(t.store, 'session', data, 0);
     const shown = () => orgMonitoring(t.store.getState().monitoring, ORG).overview!.sessions[0]!.vm_id;
-    tell({ ...frame('vm-00000009'), vm_corrected: true });
+    tell({ ...frame('vm-00000009'), vm_corrected: true, vm_correction: 2 });
     expect(shown()).toBe('vm-00000009');
+    tell({ ...frame('vm-00000007'), vm_corrected: true, vm_correction: 1 }); // an earlier correction
     tell(frame(null));
     tell(frame('vm-00000008'));
     expect(shown()).toBe('vm-00000009');
@@ -516,6 +517,41 @@ describe('monitoring slice', () => {
     applyFrame(t.store, 'hello', {}, 0);
     tell(frame('vm-00000008'));
     expect(shown()).toBe('vm-00000008');
+  });
+
+  it.each(['first', 'next'])('keeps the VM a frame named while the %s read was under way (#5875)', async (which) => {
+    const t = setup();
+    t.client.on('GET /v1/monitoring/overview', () => overviewBody());
+    setActiveOrg(t.store, ORG);
+    if (which === 'next') await loadOverview(t.context, ORG);
+    const vms = () => orgMonitoring(t.store.getState().monitoring, ORG).overview!.sessions.map((each) => each.vm_id);
+    const tell = (vm: string) => frames.session(t.store, { session: { session_id: S1, vm_id: vm } });
+    const reading = (answer: unknown = overviewBody()) => {
+      const gate = deferred<unknown>();
+      t.client.on('GET /v1/monitoring/overview', () => gate.promise);
+      const read = loadOverview(t.context, ORG);
+      return () => {
+        gate.resolve(answer);
+        return read;
+      };
+    };
+    const first = reading();
+    tell('vm-00000008');
+    tell('vm-00000009');
+    frames.session(t.store, { session: { session_id: 'unlisted', vm_id: 'vm-1' } });
+    await first();
+    expect(vms()[0]).toBe('vm-00000009');
+    // the next read was asked after them, so its answer knows better
+    await reading()();
+    expect(vms()[0]).toBe('vm-00000001');
+    // after a reconnect a later change may have been missed, which only the answer knows
+    for (const type of ['hello', 'resync']) {
+      const read = reading();
+      tell('vm-00000009');
+      applyFrame(t.store, type, {}, 0);
+      await read();
+      expect(vms()[0]).toBe('vm-00000001');
+    }
   });
 });
 

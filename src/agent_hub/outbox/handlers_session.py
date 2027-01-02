@@ -60,8 +60,12 @@ SET_VM = (
 FILL_VM = SET_VM + " AND s.vm_id IS NULL AND s.ended_at IS NULL RETURNING s.org_id"
 """`SET_VM` for a session without a VM alone, by its primary key. Nothing ever takes the VM of a session away, so a late
 copy of a step cannot bring a former one back with it."""
-CORRECT_VM = SET_VM + " AND s.vm_id IS DISTINCT FROM %s RETURNING s.org_id"
-"""`SET_VM` for a session with another VM or none, for the newest step alone (`_correct_vm`)."""
+CORRECT_VM = (
+    SET_VM + " AND s.vm_id IS DISTINCT FROM %s"
+    " RETURNING s.org_id, (extract(epoch FROM clock_timestamp()) * 1000000)::bigint"
+)
+"""`SET_VM` for a session with another VM or none, for the newest step alone (`_correct_vm`). The clock is read while the
+row is locked, so it puts the corrections of one session in their order, also those of two pushes at once."""
 
 
 def session_of(raw: RawItem) -> UUID | None:
@@ -129,12 +133,14 @@ def _fill_vm(item: ItemContext, body: SessionTransitionBody, *, newest: bool) ->
 def _correct_vm(item: ItemContext, body: SessionTransitionBody) -> None:
     """Give a session the VM the report of the state it is in names, and show it when it is another one (`CORRECT_VM`).
     Its frame names the same newest transition as the frame of the step itself, which `apply` read before:
-    `vm_corrected` tells the page which of the two is the newer one, in whatever order they arrive."""
+    `vm_corrected` tells the page which of the two is the newer one, in whatever order they arrive, and `vm_correction`
+    the same of two corrections."""
     values = (body.vm_id, body.session_id, item.device, body.vm_id, body.vm_id)
     corrected = item.connection.execute(CORRECT_VM, values).fetchone()
     if corrected is not None:
-        frame = {**rows.session_frame(item.connection, body.session_id), "vm_corrected": True}
-        item.effects.org_frame(corrected[0], "session", frame)
+        org, order = corrected
+        frame = rows.session_frame(item.connection, body.session_id)
+        item.effects.org_frame(org, "session", {**frame, "vm_corrected": True, "vm_correction": order})
 
 
 def handle(item: ItemContext, body: SessionTransitionBody) -> None:

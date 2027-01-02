@@ -4,7 +4,9 @@
 The audit chain is seeded with `AUDIT_ROWS` rows, `hub.session` and `hub.vm` with `SESSIONS` and `VMS` rows, and
 `hub.session_transition` with `PER_SESSION` rows of each seeded session, all quieted. Each form runs `CALLS` pushes of
 these steps, each of a session set back to `requested`, measured at the hub from the request handed to the application
-to its last byte; every step from `vm_ready` on names its VM, as the runner does. The second copies are those of steps
+to its last byte; every step from `vm_ready` on names its VM, as the runner does. The first report comes to a session with
+that VM, without one and with another one: in the last two it writes the VM and reads the session for a frame more
+(`handlers_session.CORRECT_VM`). The second copies are those of steps
 that came ahead: each is looked up among the transitions (`transitions.TAKEN`). Once the session works, they give it the
 VM it has not (`handlers_session.FILL_VM`); while it is still in the last of the steps, that one corrects its VM
 (`handlers_session.CORRECT_VM`). The pushes that only prepare a second copy count in no figure. Every push is held to
@@ -22,6 +24,7 @@ from agent_hub.http import timing
 from agent_hub.outbox.ahead import STATES as KNOWN
 from agent_hub.outbox.handlers_session import CORRECT_VM, FILL_VM
 from agent_hub.sessions.transitions import TAKEN
+from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.autofix.test_autofix_timing import Timer
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.events.support import Json
@@ -29,6 +32,7 @@ from tests.platform.hub.outbox.support import Outbox
 from tests.platform.hub.outbox.test_ahead import Start
 from tests.platform.hub.outbox.test_session_wait_timing import BOUND_SECONDS, _figures, seeded
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.tasks.support import frames
 
 __all__ = ["seeded"]
 
@@ -76,11 +80,13 @@ def history(seeded: Outbox, migrated_db: HubDatabase) -> Outbox:
 
 @pytest.mark.timing
 def test_the_steps_of_a_start_hold_the_bound_ahead_with_the_queue_and_again(
-    history: Outbox, monkeypatch: pytest.MonkeyPatch
+    history: Outbox, published: MemoryPublisher, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     outbox = history
     start = Start(outbox)
     outbox.desk.execute("UPDATE hub.vm SET device_id = %s WHERE id = ANY(%s)", start.device.id, [VM, FORMER])
+    # as every current runner: the hub gives a session without a VM none by itself
+    outbox.desk.execute("UPDATE hub.device SET features = '{vm.choice}' WHERE id = %s", start.device.id)
     timer = Timer(outbox.hub.app.middleware_stack)
     monkeypatch.setattr(outbox.hub.app, "middleware_stack", timer)
     position = 0
@@ -94,15 +100,24 @@ def test_the_steps_of_a_start_hold_the_bound_ahead_with_the_queue_and_again(
         position += 0 if ahead else len(STATES)
         return timer.seen[-1]
 
-    def steps() -> list[Json]:
+    def steps(vm: str | None = VM) -> list[Json]:
         outbox.hub.clock.advance(0.01)  # a start of its own each time: a step is known again by its device time
-        outbox.desk.execute("UPDATE hub.session SET state = 'requested' WHERE id = %s", start.session)
+        outbox.desk.execute("UPDATE hub.session SET state = 'requested', vm_id = %s WHERE id = %s", vm, start.session)
         return [
             outbox.transition(
                 position + place, start.session, state, **({} if state == "vm_assigning" else {"vm_id": VM})
             )
             for place, state in enumerate(STATES, start=1)
         ]
+
+    def first(ahead: bool, vm: str | None) -> float:
+        """The first report of the steps of a session with the VM `vm` before them."""
+        given = steps(vm)
+        published.clear()
+        seconds = push(given, ahead, "ok")
+        corrected = [frame["session"]["vm_id"] for frame in frames(published, "session") if "vm_corrected" in frame]
+        assert corrected == ([] if vm == VM else [VM])
+        return seconds
 
     def again(state: str, vm: str | None, last: str) -> float:
         copies = steps()
@@ -116,8 +131,12 @@ def test_the_steps_of_a_start_hold_the_bound_ahead_with_the_queue_and_again(
         return seconds
 
     forms: dict[str, tuple[Callable[[], float], tuple[str, ...]]] = {
-        "ahead": (lambda: push(steps(), True, "ok"), ()),
-        "with the queue": (lambda: push(steps(), False, "ok"), ()),
+        "ahead": (lambda: first(True, VM), (CORRECT_VM,)),
+        "ahead, no VM before": (lambda: first(True, None), (CORRECT_VM,)),
+        "ahead, another VM before": (lambda: first(True, FORMER), (CORRECT_VM,)),
+        "with the queue": (lambda: first(False, VM), (CORRECT_VM,)),
+        "with the queue, no VM before": (lambda: first(False, None), (CORRECT_VM,)),
+        "with the queue, another VM before": (lambda: first(False, FORMER), (CORRECT_VM,)),
         "again, VM missing": (lambda: again("working", None, "replayed"), (TAKEN, FILL_VM)),
         "again, VM corrected": (lambda: again(STATES[-1], FORMER, "ok"), (TAKEN, FILL_VM, CORRECT_VM)),
     }

@@ -286,19 +286,25 @@ describe('stale rows', () => {
       transition: step(seq, state),
     });
     const [old, next] = ['vm-0000e001', 'vm-0000e002'];
-    const correction = (vm: string) => ({ ...frame(vm), vm_corrected: true });
+    const correction = (vm: string, order?: number) => ({ ...frame(vm), vm_corrected: true, vm_correction: order });
     const shown = (...told: readonly unknown[]) => {
       const store = createStore();
       told.forEach((each, at) => frames.session!(store, each, at));
       const entry = store.getState().tasks.sessions[sessionRow(T).session_id as string]!;
       return [entry.row.vm_id, entry.vmCorrected];
     };
-    expect(shown(frame(old), correction(next))).toEqual([next, true]);
-    expect(shown(correction(next), frame(old))).toEqual([next, true]);
-    expect(shown(correction(next), frame(old), frame(next))).toEqual([next, true]);
-    // another correction of the same step takes its place, and so does the VM of the next step
-    expect(shown(correction(next), correction(old))).toEqual([old, true]);
-    expect(shown(correction(next), frame(old, 7, 'working'))).toEqual([old, undefined]);
+    expect(shown(frame(old), correction(next, 1))).toEqual([next, 1]);
+    expect(shown(correction(next, 1), frame(old))).toEqual([next, 1]);
+    expect(shown(correction(next, 1), frame(old), frame(next))).toEqual([next, 1]);
+    // of two corrections of the same step the later one holds, in whatever order they arrive
+    expect(shown(correction(next, 1), correction(old, 2))).toEqual([old, 2]);
+    expect(shown(correction(old, 2), correction(next, 1))).toEqual([old, 2]);
+    expect(shown(correction(next, 3), correction(next, 1), correction(old, 2))).toEqual([next, 3]);
+    expect(shown(correction(next, 1), correction(next, 3), correction(old, 2))).toEqual([next, 3]);
+    // an older hub gives them no number: the one that arrives last
+    expect(shown(correction(next), correction(old))).toEqual([old, 0]);
+    // the VM of the next step takes its place
+    expect(shown(correction(next, 1), frame(old, 7, 'working'))).toEqual([old, undefined]);
     // a correction of an earlier step says nothing any more
     expect(shown(frame(old, 7, 'working'), correction(next))).toEqual([old, undefined]);
   });
