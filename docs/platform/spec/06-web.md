@@ -1195,6 +1195,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The overview shows six figures, the situations that need a person (`answer`, `person`, `merge`, `decision`, `stuck`, `result`); the number is the switch of the list below.
   The other situations (`paused`, `pull`, `todo`, `unknown`, `pending`, `working`) and "Finished today" stand in the open below "More situations" (`overview.more`), each a line with its number and name; none is removed, and what each means stands behind the one i symbol beside "More situations" (`overview.more.info`, C15).
   The other organizations with tasks of the shown situation stand behind one link with their number, "In other organizations ({n})" (`overview.elsewhere`), to the sub-page `/o/:org/situation/organizations` of the same situation (list `home.situation.organizations`), whose every row leads to the same sub-page there.
+  The number of that link is the hub's own `total` of `GET /v1/me/attention/organizations`, and the sub-page reads the same route in pages of ten while the reader scrolls (LISTS-ELSEWHERE); the client counts nothing.
+  Both read again at once when the live frame `attention_orgs` arrives and after a reconnect.
+  An organization's name is sealed for the hub, so a search and every order but the hub's read all pages first and say so until the last one is there.
   That page finds an organization by its name and orders by the hub (`newest`), the most tasks first (`?sort=count`) or the name (`?sort=name`); `?show=person` is the situation "With a person", `?by=person` every open task for the view by person.
   The switch "By person" leads to `/o/:org/people` (§4.0a).
   For "Needs a decision" the introduction also holds the link "Show all {n} subscriptions that need you" (`home.situation.subscriptions`) to exactly them on the list of the subscriptions (`/subscriptions/all?waiting=1`) with the hub's number, and for an admin beside it the link to those of the organizations (`/subscriptions/orgs`, `home.situation.subscriptions.orgs`).
@@ -2309,7 +2312,7 @@ While that feature is on, the pages around it also keep what the start page offe
 - for an admin beside it "Show the subscriptions of your organizations that need an admin" (`home.situation.subscriptions.orgs`) leads to `/subscriptions/orgs` while the hub's `org_subscription_requests` names one;
   while that number is not known (its newest read failed, or an older hub) the link is the plain "Subscriptions of your organizations" while the tile counts a subscription;
   a user who is no active admin (any more) sees neither, whatever number was read before;
-- the sub-page `/o/:org/people` has above its list the link "In other organizations ({n})" (`overview.elsewhere`) to `/o/:org/situation/organizations?by=person`: there the other organizations with open tasks and the hub's `open_total` of each, each a link to `/o/<other>/people`, as the view "By person" of the situation view did;
+- the sub-page `/o/:org/people` has above its list the link "In other organizations ({n})" (`overview.elsewhere`) to `/o/:org/situation/organizations?by=person`: there the other organizations with open tasks and the number of each (`of=open` of `GET /v1/me/attention/organizations`), each a link to `/o/<other>/people`, as the view "By person" of the situation view did;
 
 The link of "Finished today" to the tasks of the default workgroup has no replacement on this page.
 The task list of every workgroup the user may read and that is not archived is a link in the sidebar's list of workgroups (`shell.sidebar.workgroup`, from `lg`, §12.1), and on the page "Workgroups" (`/o/:org/workgroups`, every width, §7.2) the name of every workgroup the user has an access to is such a link (`workgroups.item.name`).
@@ -4160,6 +4163,7 @@ A run of the hub between the nights says that it renews values soon too old, and
   Every list and figure of a workgroup's links on the screen is read again at the live frame `pr_links` (contracts/changes/PULLS-LINKS-FRAME.md), which the hub sends once it stored what they answer now, and after every new connection of the live channel (`core/pulls/queries.ts` `watchQuery`).
   The first read begins with the frame, at most four lists at the same time in the order they came onto the screen (`READS_AT_ONCE`) and as many pages as each holds; what arrives while it runs is one more read after it, and no timer has a part in it.
   So the last list of a view with one list per line follows after the longest reads, not after the sum of all: twelve lists whose reads take 100 ms each are all read after 300 ms instead of 1,200 ms (`web/tests/core/pulls/queries.test.ts`).
+  The four are the bound of the workgroup, not of one trigger: the reads a frame began and the ones after a link, an unlink or a change of a link's person on the page itself (`rereadQueries`) share them, and a read that finds none free begins when one that runs has ended, in the order they asked.
   A list that left the screen while the ones before it were read is not read, and none is after a sign-out; both are looked at again right before each read begins.
   A row of a list always stands as the hub answered it, also over a frame `pr_watch` that arrived before or during its read: that frame leaves before the hub stored what it says and may arrive late, so it decides no order against a row.
   Lists share their rows, and each list keeps only its own newest read: among the reads of different lists the one that began later decides a shared row, so a slow first read of one list never puts an older answer over the row a later read of another list brought (`core/pulls/state.ts` `listPage`).
@@ -5720,7 +5724,7 @@ German addresses the person as "du" and says "Session".
 - **Anthropic API key:** paste field (password type), stored as `anthropic_api_key` credential (encrypt with `CK`,
   `PUT /v1/me/credentials/anthropic_api_key`); optional "Check key" device request `credential.check`.
 - The device requests `credential.check` and `mailbox.check` below go to the central executor where one runs (the check of the second program's subscription to a runner device with `program_parallel`).
-  A login (`claude.login`, `program.login`) goes to a runner device, where it runs in an ordinary work VM ([ADR-538](../adr/538-a-runner-is-only-hardware.md) section 2a, rule [E-109](../KONZEPT.md#e-109)).
+  A login (`claude.login`, `program.login`) goes to a runner device, where it runs in an ordinary work VM ([ADR-538](../adr/538-a-runner-is-only-hardware.md) section 2a, rule [E-110](../KONZEPT.md#e-110)).
   The client chooses neither: it takes the device `GET /v1/me/devices?purpose=` prefers, and the button "Take over the screen" opens the screen of that work VM (ADR-106 section 3a).
 - **Claude subscription (setup-token relay):** the account's e-mail address (required: this login names no account, and no subscription is stored without its address, ADR-1892 §6e; the start stays off until it is valid) → device request `claude.login` → response shows the authorize link →
   user authorizes in a new tab and pastes the displayed code into the field → follow-up device request message with

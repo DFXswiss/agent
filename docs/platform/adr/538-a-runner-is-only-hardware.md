@@ -73,7 +73,7 @@ Amended 2026-12-28 (pull request #4027): the hub's feature switch `central_build
 Amended 2026-12-29 (pull request #4141): with that switch off the hub orders no new build and finishes every build that runs (section 4c point 12).
 Amended 2026-12-29 (pull request #4253): the renewals of further ChatGPT logins are handed over exactly like those of Claude ones, to an executor that announced `central.program_renewal` (section 7 step P2).
 Amended 2026-12-29 (pull request #4294): a handed renewal names its generation, the login it belongs to, and the row at the hub keeps its subscription kind (section 7 step P2).
-Amended 2027-01-02 (owner decision, rule [E-109](../KONZEPT.md#e-109), pull request #5756): a subscription login runs in an ordinary work VM of a runner device, never on the hub host; section 2a holds the decision and goes before every sentence below that places a login or its browser at the central executor, in a login VM of its host or in a container on the hub host.
+Amended 2027-01-02 (owner decision, rule [E-110](../KONZEPT.md#e-110), pull request #5756): a subscription login runs in an ordinary work VM of a runner device, never on the hub host; section 2a holds the decision and goes before every sentence below that places a login or its browser at the central executor, in a login VM of its host or in a container on the hub host.
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
@@ -289,7 +289,7 @@ sentence names devices of an organization itself, that sentence holds.
 
 ### 2a. A subscription login runs in an ordinary work VM (amendment of 2027-01-02)
 
-The owner decided on 2027-01-02 (rule [E-109](../KONZEPT.md#e-109)) that a login which renews a subscription runs where a session's work runs.
+The owner decided on 2027-01-02 (rule [E-110](../KONZEPT.md#e-110)) that a login which renews a subscription runs where a session's work runs.
 
 - **Why.**
   On the hub host every login started a browser in a container beside the hub, and many logins at once used up the memory of that host.

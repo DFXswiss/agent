@@ -7,7 +7,7 @@ Browser VMs of sessions keep their screen on the runner device; with the last st
 Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (2026-12-27, section "Amendment of 2026-12-27: one login for both programs"): the screen of a login is the same for `program.login`.
 Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): sections 3a and 3b are superseded where they keep the pass to a screen, joining a screen or opening one for the person against their own agent with full access, the hosted orchestrator included.
 Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, D1 to D3).
-Amended on 2027-01-02 by [ADR-538](538-a-runner-is-only-hardware.md) section 2a (owner decision, rule [E-109](../KONZEPT.md#e-109), pull request #5756): the screen of a login is that of its ordinary work VM on a runner device, served by `workvm-vnc` like the screen of a session's browser, and `vnc.open {kind: "login"}` goes to that device.
+Amended on 2027-01-02 by [ADR-538](538-a-runner-is-only-hardware.md) section 2a (owner decision, rule [E-110](../KONZEPT.md#e-110), pull request #5756): the screen of a login is that of its ordinary work VM on a runner device, served by `workvm-vnc` like the screen of a session's browser, and `vnc.open {kind: "login"}` goes to that device.
 This goes before the note above on ADR-538; the sentences below on the container of a login describe parts no login reaches any more, which a following pull request removes.
 
 - [KONZEPT](../KONZEPT.md): [E-39](../KONZEPT.md#e-39), [E-04](../KONZEPT.md#e-04), [E-25](../KONZEPT.md#e-25), [E-33](../KONZEPT.md#e-33)

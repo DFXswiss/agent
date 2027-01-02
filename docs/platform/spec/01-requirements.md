@@ -1869,7 +1869,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-97
   - Ref: [E-97](../KONZEPT.md#e-97)
   - Rule (short): While the switch `work_vm_one_core_all` is on, every work VM has exactly one core; a larger request or declaration is refused, never rounded, and the hub's admission of work starts refuses a larger start of the kind `work` whatever the device asks, unless the session has a running `test.run` of that device.
-    This rule does not touch the test VM of `test.run` (counted in by a wrong reading of the owner's words, corrected on 2026-12-24), or the VM of a CI check, which keep their cores; the VM of a login is an ordinary work VM (E-109).
+    This rule does not touch the test VM of `test.run` (counted in by a wrong reading of the owner's words, corrected on 2026-12-24), or the VM of a CI check, which keep their cores; the VM of a login is an ordinary work VM (E-110).
   - Status: gebaut
   - Where: [ADR-2054](../adr/2054-every-work-vm-has-one-core-test-run-included.md): `agent_hub.sessions.work_cap`, `agent_hub.capacity.starts`, `agent_runner.workvm.work_cap`, `agent_runner.workvm.session_request`; switch `work_vm_one_core_all` (`src/agent_hub/features.json`)
 - ID: E-98
@@ -1934,6 +1934,12 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Where: `docs/a38.md` ("Rules documents"); the hub's reasons `rules_mixed` and `rules_release` (pull request #4767)
 - ID: E-109
   - Ref: [E-109](../KONZEPT.md#e-109)
+  - Rule (short): An agent gets a job, does it and is ended by the hub; its conversation and its result lie in an archive at the hub, nothing is paused, the runner device is left as it was before the agent started, and a follow-up starts a new agent from the archive.
+    The rule holds for every agent, a subagent and a main session alike.
+  - Status: offen
+  - Where: [ADR-5806](../adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (the readings, the ten ordered steps, the open points); the built state is in [KONZEPT part D](../KONZEPT.md#d-offen)
+- ID: E-110
+  - Ref: [E-110](../KONZEPT.md#e-110)
   - Rule (short): A subscription login runs in an ordinary work VM of a runner device, never on the hub host, with no kind of VM and no proxy of its own; a check for humans opens its native screen to the person, and the VM is deleted after the login.
     It takes its room from the existing pool and queue of the work VMs, so logins have no capacity bound of their own (memory, how many run at the same time, a pool or a queue); a limit on how often the platform repeats its own login after failures is no such bound.
   - Status: teils

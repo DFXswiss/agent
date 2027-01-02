@@ -2042,6 +2042,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Solange ein Terminal an der Pane eines
   Unteragenten hängt, wird er nicht pausiert, und seine Leerlaufzeit zählt ab dem Moment, in dem das letzte Terminal
   gegangen ist, wie bei der Hauptsession.
+  **Geändert durch [E-109](#e-109)** (2027-01-02): Nothing is paused any more; an attached terminal holds the end of the agent while it is attached.
   Ein in die Pane eines Unteragenten getippter Turn folgt derselben Regel wie
   einer in der Hauptsession (Task 01a24211, Pull Request #636: der Agent handelt als Agent seines Tasks).
   Wortlaut:
@@ -3215,6 +3216,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Auslastung in Prozent entscheidet nur noch bei gleicher Belegung, und an die Stelle der kleinsten Geräte-ID tritt eine feste Reihum-Folge, sodass gleiche Geräte abwechselnd drankommen.
   Gleichzeitige Anfragen werden nacheinander gezählt und landen nicht alle auf einem Gerät.
   Ruhende Sessions ziehen über den Umzug von ADR-631 auf ein deutlich weniger belegtes Gerät, nie eine laufende Runde, eine laufende Arbeits-VM oder gebundene Arbeit.
+  **Geändert durch [E-109](#e-109)** (2027-01-02): Once nothing rests, no resting session moves; only the start of a successor is placed.
   Umsetzung: [ADR-1452](adr/1452-all-work-symmetric-across-eligible-runners.md); der Satz „Nichts anderes bestimmt die Reihenfolge“ oben gilt seither nur noch für die Auslastung unter Geräten gleicher Belegung.
 - **Umsetzung:** umgesetzt – [ADR-819](adr/819-one-load-score-per-device.md), geändert durch [ADR-1452](adr/1452-all-work-symmetric-across-eligible-runners.md) (siehe „Geändert am 2026-12-16“).
   Der Runner misst bei jedem
@@ -4313,6 +4315,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Arbeit eines Monitors (ein Weckruf, ein fälliger Lauf, eine Nachricht an den gehosteten Orchestrator) wartet nicht auf diese Frist: Eine ruhende Session mit solcher Arbeit zieht sofort um.
      Der Umzug wartet, bis der Checkpoint ihres letzten Arbeitsschritts vollständig ist, höchstens zehn Minuten (`agent_hub.failover.outdated.CHECKPOINT_WAIT`), und die Nachfolgerin stellt genau diesen wieder her.
      Was dort läuft, wird nicht beendet.
+     **Geändert durch [E-109](#e-109)** (2027-01-02): Once nothing rests, no resting session stays on or moves off such a device; a follow-up starts a successor on a device with the minimum version.
      Arbeit ohne anderes Gerät wartet sichtbar mit `device_outdated` und wird nie auf das alte Gerät gelegt.
   4. **Sichtbar.**
      Die Gerätelisten zeigen `below_minimum_version` mit der laufenden und der erwarteten Version.
@@ -4549,7 +4552,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Es gibt keine Übergangslösung: keine Rückübertragung an eine Person und kein Runner-Gerät mit dem Schlüssel einer Organisation, auch solange die Abos der Organisation nicht gemessen werden.
 - **Wortlaut:** „ich will jetzt die richtige lösung wo die abos auf dem hub gemanaged werden, nichts anderess“ (Entscheid des Auftraggebers vom 2026-12-21, etwa 20:45 UTC).
   Dieselben Worte sind die Freigabe des Container-Modus der Logins auf dem Hub-Host (central-executor.md §2).
-  Changed on 2027-01-02 by [E-109](#e-109): no login runs on the hub host any more.
+  Changed on 2027-01-02 by [E-110](#e-110): no login runs on the hub host any more.
 - **Bezug:** Schränkt die Ausnahme der Geräte einer Organisation bis D-538-1 ([E-62](#e-62), [A25](#a-25) Punkt 3, Zeile „E-62 Geräte einer Organisation“ in Teil D) für Abos ein.
   Ändert [ADR-1892](adr/1892-subscriptions-owned-by-an-organization.md) §6 und [ADR-538](adr/538-a-runner-is-only-hardware.md) (Nachtrag vom 2026-12-21) und KM-35 des Schlüsselmodells.
   Die `CK` der Personen, für den Plattformschlüssel versiegelt, verlassen die Runner-Geräte erst mit P5 und P6 von ADR-538.
@@ -4626,7 +4629,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Der Hub entscheidet ([E-76](#e-76)): Er nennt die Grenze im Gerätezustand, und seine Zulassung der Arbeits-VM-Starts lehnt einen grösseren Start der Art `work` ab, was immer das Gerät verlangt.
   Ausgenommen ist ein Start, während die Session auf diesem Gerät einen laufenden `test.run` hat: Er kann dessen Test-VM sein, und die übrigen VMs der Session hält dann der Runner auf 1 Kern.
   Die VM eines CI-Laufs und die Login-VM eines Anbieters sind keine Arbeits-VMs: Diese Regel berührt sie nicht, die VM eines CI-Laufs behält ihre Kerne.
-  Changed on 2027-01-02 by [E-109](#e-109): a login runs in an ordinary work VM and has its size.
+  Changed on 2027-01-02 by [E-110](#e-110): a login runs in an ordinary work VM and has its size.
   Eine grössere Arbeits-VM wird nirgends angeboten, unabhängig von den Schaltern: keine Beschreibung eines Werkzeugs, kein Schema, keine Regel der Session, kein Text des Agent-Werkzeugs, keine Fehlermeldung und kein Beispiel nennt eine Arbeits-VM über 1 Kern als erhältlich.
   Der Katalog `contracts/vm/packages.json` trennt dafür das Angebot der Arbeits-VMs (`work_vm`: nur 1 Kern) von der Grössentabelle der Klassen; die Session-VM einer Workgroup, die CI-Läufe und die Geschichte berührt diese Regel nicht.
   Die Eingabe `cpus` einer Arbeits-VM bleibt nur für die Verträglichkeit laufender Sessions bestehen und nimmt allein den Wert 1; gespeicherte Datensätze behalten die Grösse, die ihre VM wirklich hatte ([E-66](#e-66)).
@@ -5024,7 +5027,63 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-109"></a>
 
-### E-109 – A subscription login runs in an ordinary work VM of a runner device, never on the hub host
+### E-109 – An agent ends with its job: its history lies at the hub, and the runner device is left as it was
+
+- **Datum:** 2027-01-02
+- **Rule:**
+  1. **One job, then the end.**
+     An agent gets a job, does the job, and is then ended.
+  2. **Nothing is paused.**
+     No agent has a suspended state, and nothing of an agent is kept resting for a later use.
+  3. **The archive is central.**
+     The conversation history of an agent and everything else of it worth keeping is archived at the hub.
+  4. **The device looks as before.**
+     After the end the runner device looks exactly as it did before the agent started, and nothing of the agent is left on it.
+  5. **Every agent.**
+     The rule holds for every agent, a subagent and a main session alike.
+  6. **A follow-up starts a new agent.**
+     A further instruction, a wake-up, a review result or a merge starts a new agent from the archive at the hub.
+- **How it is read:**
+  - **The job of a subagent is done** when the turn of its newest instruction ended and settled and its result reached the parent.
+  - **The job of a main session is done** when its turn ended and its final archive is complete.
+  - **The hub decides every end**, and the device carries it out, because a device decides nothing ([E-76](#e-76)).
+  - **Nothing is lost by the end.**
+    The result text stays readable after the end.
+    The conversation history is archived at the hub before the device removes it.
+    The agent itself saves the work in its workspace by committing and pushing, because the hub stores no copies of code ([E-67](#e-67)).
+    The end names what was not saved and never drops it silently.
+  - **"The device looks as before"** means that the agent's user, its directories, its unit, its token, its journal rows and its own VMs are gone.
+    A session VM that a workgroup shares stays only while another live agent needs it, and it is deleted afterwards.
+  - **Removing remains is no deletion of received data.**
+    What an agent leaves on a device is not data the hub received, so removing it once the archive is complete is not a deletion in the sense of [E-66](#e-66).
+    The archive at the hub is received data, and the software does not delete it.
+  - **A follow-up starts a successor from the archive**, and the parent keeps the identifier it holds.
+    A person's attached terminal holds the end while it is attached.
+  - **Every agent program is treated the same** ([E-81](#e-81), [E-100](#e-100)).
+    A program that cannot restore a conversation yet starts fresh with a reported note, until it can.
+    That note is a defect to be closed and no second rule for that program.
+  - Neither the rule nor any step towards it has a feature switch.
+- **Not decided:**
+  - What happens when the final export reports unsaved files: the end waits, one ordered turn commits and pushes, or the agent ends with the loss named.
+  - Whether a device may keep a cache of git objects that belongs to no agent.
+  - How long the archives of children stay at the hub.
+  - Whether reopening a window on an ended agent starts a successor.
+  - The time between the end of a turn and the end of a main session, until the cost of a restore is measured.
+  - How the final archive of the hosted orchestrator's session is sealed; this point was found while ADR-5806 was written and is no part of the decision.
+- **Bezug:** Changes interpretation [A10](#a-10): a subagent no longer keeps running after its turn; a further instruction reaches a successor that continues its conversation.
+  Keeps [Idee 26](#k-idee-26), [Idee 40](#k-idee-40) and [Idee 43](#k-idee-43): the successor continues the original conversation with its complete history, on any suitable VM, and never from a summary.
+  Carries [Idee 39](#k-idee-39) further: the process ends and its sandbox is released with the end of each agent, not only at the confirmed close of the task, and logs, results and context stay.
+  Carries [E-62](#e-62) and [E-78](#e-78) further: a runner device holds nothing of an agent that has ended, not only nothing of a closed task.
+  Keeps [E-66](#e-66), [E-67](#e-67) and [E-76](#e-76) as read above.
+  Changes the sentence of [E-56](#e-56) on a terminal attached to the pane of a subagent: it no longer holds a pause, it holds the end.
+  Changes [E-71](#e-71) and [E-89](#e-89) where they move or continue a resting session: once nothing rests, only the start of a successor is placed.
+  Keeps [E-106](#e-106): an ended agent is shown as ended, and a follow-up the hub has ordered is shown as a wait with its cause.
+- **Umsetzung:** offen – [ADR-5806](adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) names ten ordered steps: step 1 is the pull request of this entry, #5806, which brings the rule texts only, and steps 2 to 10 are later pull requests.
+  The built state still lets agents rest, see [Offene Abweichungen](#d-offen).
+
+<a id="e-110"></a>
+
+### E-110 – A subscription login runs in an ordinary work VM of a runner device, never on the hub host
 
 - **Datum:** 2027-01-02
 - **Rule:**
@@ -5163,6 +5222,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - **A10 – Subagenten laufen weiter:** Ein Subagent bekommt Folge-Anweisungen seines Hauptagenten und läuft weiter,
   statt nach einem Turn zu enden ([Idee 26](#k-idee-26) „vollwertige Claude-Code-Session“, [E-11](#e-11),
   [A1](#a-1)).
+  **Geändert durch [E-109](#e-109)** (2027-01-02): A subagent is ended once its job is done; a further instruction starts a successor that continues its conversation from the archive at the hub.
 <a id="a-11"></a>
 - **A11 – Lesen über Workgroups:** Eine Session liest so weit, wie **sowohl** der Besitzer der Aufgabe **als auch**
   der Mensch lesen darf, dessen Anweisung sie gerade bearbeitet ([§8 Punkt 5](#k-8-b5), [Idee 43](#k-idee-43)).
@@ -5470,6 +5530,12 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute: The hub, the agent tool, the web client and the runner still treat such an agent differently from its person in many places; the [inventory](agent-parity-inventory/README.md) lists them as "unintended" or "kept for the person today, to be opened".
     [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4 names every step still kept for the person with its group.
   - Schließt: the repair of every place the inventory calls "unintended", the guards of ADR-4749 section 3, and one pull request per group A to D of its section 4
+- Regel / Stelle: [E-109](#e-109) An agent ends with its job
+  - Gebauter Stand heute: An agent outlives its job.
+    A subagent keeps running after its turn, is suspended when idle and is resumed by the next instruction, and a main session rests on its VM between two prompts.
+    The hub ends only a finished review subagent, and only where it leads the pull requests.
+    Subagents have no archive at the hub, a device keeps stopped VMs and the directories of resting agents, and the states `suspended` and `resuming` and the refusal `vm_full` exist.
+  - Schließt: the steps 2 to 10 of [ADR-5806](adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md), each a pull request of its own and none behind a feature switch
 - Regel / Stelle: [E-92](#e-92) In sich geschlossene VMs und unabhängige Platzierung
   - Gebauter Stand heute (`develop` 0e570ae): Die VMs einer Session hängen an deren Gerät: die Arbeits-VM (ihr Spiegel kommt vom Gerät der Session), die Browser-VM und, solange es nicht stärker belegt ist, der Subagent; eine Arbeits-VM, die dort nicht passt, kommt nur auf ein anderes Gerät, wenn die ganze Session umzieht, sonst bleibt sie auf dem Gerät der Session.
     Den `test.run` platziert der Hub auf dem am wenigsten belasteten geeigneten Gerät ([ADR-1776](adr/1776-placed-test-runs.md)), solange der Schalter `placed_test_runs` an ist (`src/agent_hub/features.json`); solange er aus ist, läuft der `test.run` wie bisher auf dem Gerät der Session.
@@ -5647,6 +5713,10 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     The picture of a check for humans in a subscription login ([E-39](#e-39), [ADR-100](adr/100-parallel-subscription-logins.md)) reaches the hub only while its login request is active; the relay table `hub.request_picture` holds only the newest one.
     [E-46](#e-46) forbids a recording of either, so their repair needs a way that meets both rules.
     Repaired since 2026-12-29: the open pull requests of the page "Pull Requests" (`open-counts`, `open-all`, `open-list`, `open-history`), whose states, figures and chart the hub stores in the background ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 13).
+    The tasks that took part in a pull request lie stored with their order and number per key epoch of a workgroup (migration `20270102011538_pr_task_part`); a request that names several of these places with tasks still merges their stored rows and counts each task once (`agent_hub.contexts.took_part`).
+    This is an open deviation: the hub cannot see from the tags alone that they are one pull request, but devices and clients already name tags that belong together (`agent_hub.contexts.same`), and no order and number per pull request is stored from that yet.
+    The other organizations with tasks "Finished today" are an open deviation too: they are counted while the hub answers (`of=done` of `GET /v1/me/attention/organizations`, `agent_hub.attention.organizations`), because their day begins at the local midnight of the asking browser, which the hub does not store.
+    The numbers of every other situation are stored (migration `20270102011540_attention_org_total`).
     No complete list of such places exists yet.
     Since #4393 every fact and every figure of the list of a workgroup's linked pull requests is stored ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 14).
   - Schließt: A list of every place that computes or fetches at request time, then one pull request per area

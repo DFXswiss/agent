@@ -7,7 +7,7 @@ the platform operates and is **never a runner device**: it provides no VM for se
 This runbook covers step P2 of
 ADR-538 §7: with it the central executor takes the checks (`credential.check`, `mailbox.check`), the measurement of every subscription's quota and the renewal of further
 subscriptions.
-**No subscription login runs on the hub host since 2027-01-02** (owner decision, [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2a, rule [E-109](../KONZEPT.md#e-109)): a login runs in an ordinary work VM of a runner device.
+**No subscription login runs on the hub host since 2027-01-02** (owner decision, [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2a, rule [E-110](../KONZEPT.md#e-110)): a login runs in an ordinary work VM of a runner device.
 Every sentence below about a login in a container on the hub host, its image or its Docker engine describes parts that no login reaches any more; a following pull request removes them.
 Until then the host keeps `LOGIN_SANDBOX=container` and `LOGIN_CONTAINER_IMAGE`, because the runner starts on Linux only with them and the release script checks the image.
 The later steps (P3 model relay, P4 operations, P5 central platform key) add to it and get their own
