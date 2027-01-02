@@ -500,6 +500,7 @@ def test_reports_behind_the_audit_lock_leave_connections_to_the_reads(
         assert [answer.result() for answer in answers] == [(200, {"replayed": False})] * len(operations)
 
 
+@pytest.mark.usefixtures("switches")  # the mark of the module sets them for every test
 def test_a_report_cancelled_in_the_queue_still_announces_its_commit(monkeypatch: pytest.MonkeyPatch) -> None:
     """A request that is cancelled while it waits for its turn leaves its work in the queue: it commits later, and what
     follows the commit (frames, wakes) goes out with it."""
