@@ -461,7 +461,7 @@ def test_a_place_that_is_held_anew_starves_nobody(world_: World) -> None:
     assert _line(world_, second)[:2] == (since, until)
     world_.step(_until(world_, second) - 1)
     assert _ended(world_, second) == ("queued", basetake.PLACE)
-    world_.step(1)
+    world_.step()  # the next pass
     assert _ended(world_, second) == ("queued", basetake.TAKING)
     assert [call[0] for call in world_.calls] == [1, 1, 2]
     assert world_.leads(1)  # 1 holds its place all the same
@@ -469,17 +469,22 @@ def test_a_place_that_is_held_anew_starves_nobody(world_: World) -> None:
     assert len(world_.writer.calls) == 2
 
 
+def _put_back(world: World) -> int:
+    """How often a request was put back to wait behind another one."""
+    return [(row["event"], row["reason"]) for row in _audits(world)].count(("requeued", basetake.PLACE))
+
+
 def test_two_holders_in_a_row_keep_the_place_and_the_bound_of_the_next(world_: World) -> None:
     second, third = _three(world_)
     before, until = _line(world_, third), _line(world_, second)[1]
     assert before[1] - until == timedelta(seconds=basetake.HELD_SECONDS)  # after the turn of the one ahead
-    told = [row["reason"] for row in _audits(world_)].count(basetake.PLACE)
+    told = _put_back(world_)
     _close(world_, 1)
     world_.step(basetake.HELD_SECONDS / 2)
     assert [call[0] for call in world_.calls] == [1, 2]
     assert _line(world_, third) == (*before[:2], _take(world_, 2)[0])
     # who goes first now is told, though the reason stays
-    assert [row["reason"] for row in _audits(world_)].count(basetake.PLACE) == told + 1
+    assert _put_back(world_) == told + 1
 
 
 def test_the_late_ones_never_take_their_turn_at_once(world_: World) -> None:
@@ -517,6 +522,9 @@ def test_the_new_head_of_a_late_one_waits_for_nobody(world_: World) -> None:
     second = _line_of(world_, 2)[2]
     _holds_anew(world_)
     world_.step(_until(world_, second))
+    assert _ended(world_, second) == ("queued", basetake.TAKING)
+    world_.step()
+    assert _ended(world_, second) == ("refused", "stale_head")
     assert world_.leads(1)
     new = world_.request(2)
     world_.step()
