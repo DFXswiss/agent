@@ -36,6 +36,9 @@ the hub included, ends in the whole build as before:
 
 The facts keep the time of their build (`built_at`): nothing but the pull request and its merge state was read again.
 A pull request that goes back to draft is always built: who holds it is another fact.
+
+After a Ready the hub wrote itself this way is only the fallback: the job that wrote it keeps the facts at once, from
+GitHub's answer to the write and the hub's rows alone (`agent_hub.automerge.ownready`).
 """
 
 from __future__ import annotations
@@ -57,6 +60,10 @@ from agent_hub.automerge.standing import Stood
 
 DRAFTED_MAX = 4096
 """The most drafts remembered (`tests/platform/fixed_limits.json`), the least recently built dropped first."""
+OWN_OPEN = "own_open"
+"""The kept fact of a draft that only the hub's own statuses and displays keep its head from green, if anything does
+(`checks.only_hub_statuses_open`). A draft has no merge state, so its build judges nothing by it; the hub's own Ready
+reads GitHub's word `unstable` with it (`ownready`). No fact of a decision (`hubfacts.facts_of`)."""
 Key = tuple[UUID, int]
 Times = tuple[datetime, datetime]
 """The row's `changed_at` before and after the delivery of the Ready (`pulls.told.Told.readied`)."""
@@ -176,7 +183,8 @@ def readied(facts: Mapping[str, Any], *, mergeable: bool) -> dict[str, Any]:
     """`facts` out of draft. Who made it ready was not read, so the fact names nobody and no newest event: the
     compensation of an unclear Ready (`prflow.ready`) waits for a build that names it, never for an older Ready."""
     hold = {name: value for name, value in dict(facts["ready_hold"]).items() if name != "ready"}
-    return {**facts, "draft": False, "mergeable": mergeable, "ready_hold": {**hold, "newest": None}}
+    rest = {name: value for name, value in facts.items() if name != OWN_OPEN}  # only a draft's facts say it
+    return {**rest, "draft": False, "mergeable": mergeable, "ready_hold": {**hold, "newest": None}}
 
 
 def carry(

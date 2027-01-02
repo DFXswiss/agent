@@ -1235,6 +1235,49 @@ def test_the_lifecycle_writer_answers_the_head_github_marked_ready() -> None:
     assert found == [NEXT, None, None, None]
 
 
+@pytest.mark.parametrize(
+    ("said", "state"),
+    [
+        ({"isDraft": False, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN"}, "clean"),
+        ({"isDraft": False, "mergeable": "MERGEABLE", "mergeStateStatus": "UNSTABLE"}, "unstable"),
+        ({"isDraft": False, "mergeable": "UNKNOWN", "mergeStateStatus": "UNKNOWN"}, None),
+        ({"isDraft": False, "mergeable": "MERGEABLE", "mergeStateStatus": "UNKNOWN"}, None),
+        ({"isDraft": False, "mergeable": "CONFLICTING", "mergeStateStatus": "DIRTY"}, None),
+        ({"isDraft": True, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN"}, None),
+        ({}, None),
+    ],
+)
+def test_the_answer_of_a_ready_names_the_merge_state_github_computed(said: dict[str, Any], state: str | None) -> None:
+    """ADR-3487 point 7: the Ready asks for it, and only one of a mergeable head out of draft is a state."""
+    asked: list[str] = []
+
+    def call(_method: str, _path: str, body: Any) -> tuple[int, Any]:
+        asked.append(body["query"])
+        return 200, {"data": {"markPullRequestReadyForReview": {"pullRequest": {"headRefOid": HEAD, **said}}}}
+
+    found = live.GitHubWriter(call, {}).write(live.Write(REPO, 7, "feature", HEAD, "ready", {"node_id": NODE}, org=ORG))
+    assert isinstance(found, live.Marked)
+    assert (found, found.state) == (HEAD, state)
+    assert "mergeable mergeStateStatus" in asked[0]
+
+
+@pytest.mark.parametrize(("marked", "refused"), [({"pullRequest": None}, False), (None, True)])
+def test_a_ready_carried_out_is_unclear_and_not_refused_when_github_cannot_answer_a_field(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, *, marked: Any, refused: bool
+) -> None:
+    """GitHub leaves the pull request out of an answer with a field it could not compute, although it is out of draft
+    by then: the Ready is `done` without its head, which records the compensation. One it refused answers null."""
+    repo = _seed(owner)
+    key = _intent(owner, repo, "ready", clock(), mode="hub")
+    answer = {"data": {"markPullRequestReadyForReview": marked}, "errors": [{"type": "FORBIDDEN"}]}
+    orgs = live.OrgWriters({ORG: live.GitHubWriter(lambda *_: (200, answer), {})})
+    outcome = "refused:graphql_error" if refused else "done"
+    assert ready.run_pass(hub_pool, clock(), orgs) == {outcome: 1}
+    assert _runs(owner) == {key: outcome}
+    kinds = owner.execute("SELECT kind FROM hub.core_pull_intent WHERE detail ->> 'unclear' = 'true'").fetchall()
+    assert kinds == ([] if refused else [("draft_hold",)])
+
+
 def test_the_lifecycle_writer_takes_the_readers_node_id() -> None:
     """`live.GitHubWriter` writes the hub's Ready and its compensation with the node ID the write names (the central
     reader's, E-93) and reads none of its own; a write without one is refused before any call."""

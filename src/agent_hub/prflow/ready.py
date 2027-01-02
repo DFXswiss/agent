@@ -50,6 +50,9 @@ as `prflow.live` carries out its writes (its lock class `live.LOCK`, its rows `l
    its detail): no call holds a row or a lock a request waits for (ADR-1191 section 3).
 3. A second transaction records the outcome - `done`, `refused:<code>` or `failed` - at the time the write ended, and
    for a Ready GitHub answered for another head the compensation of that head (`_reverted`).
+4. After that commit a Ready of exactly the decided head goes on to the merge in the same pass (`_followed`,
+   `agent_hub.automerge.ownready`, ADR-3487): the kept facts stay those of the head, the merge is decided at once and
+   handed to the merge executor, with no delivery, read or sweep between the two.
 
 A Ready that ends without the write - `stale`, `refused:<code>`, `failed`, or never run within `store.LIVE_WINDOW` -
 is told to the task and wanted again by auto-merge (`agent_hub.operations.readying.failed`,
@@ -558,7 +561,7 @@ def _one(
     *,
     pace: live.Pace | None = None,
 ) -> str:
-    """Steps 0 to 3 for one pending intent; the name it is counted by. The outcome's `ran_at` is the time the write
+    """Steps 0 to 4 for one pending intent; the name it is counted by. The outcome's `ran_at` is the time the write
     ended (`clock`, never before the pass's `now`), so `readying.revert` measures from the write, not the pass. `pace`
     books the write and never holds it (`live`, "Pace")."""
     from agent_hub.automerge import asked  # noqa: PLC0415 - `automerge` imports this package
@@ -576,15 +579,32 @@ def _one(
             with transaction(pool) as connection:
                 connection.execute(live._RUN, (uuid7(), cast(UUID, row[0]), row[5], outcome, ended))
                 if outcome == "done" and write.kind == READY and answered is not None and answered != write.head_sha:
-                    _reverted(connection, row, write, answered, ended)
+                    _reverted(connection, row, write, str(answered), ended)
                 elif write.kind == READY and (unclear(outcome) or (outcome == "done" and answered is None)):
                     # an outcome that does not say whether it wrote, or a Ready answered without its head (Review 1
                     # of 3879e59): the same unclear compensation, for every pull request
                     _reverted(connection, row, write, write.head_sha, ended, unsure=True)
+            if outcome == "done" and write.kind == READY and answered == write.head_sha:
+                _followed(pool, row, write, answered, clock or (lambda: ended))
     except Exception:  # one intent's failure is logged and never stops the others; a claim is never run again
         LOG.exception("prflow.ready key=%s failed", row[5])
         outcome = "error"
     return "locked" if outcome is None else outcome
+
+
+def _followed(
+    pool: Any, row: Sequence[Any], write: live.Write, answered: str | None, clock: Callable[[], datetime]
+) -> None:
+    """Step 4, after the commit of the outcome: the merge of the head the Ready just took out of draft is decided at
+    once (`automerge.ownready`). A failure is logged and changes nothing of the Ready: its delivery goes on."""
+    from agent_hub.automerge import ownready  # noqa: PLC0415 - `automerge` imports this package
+
+    if not isinstance(answered, live.Marked):
+        return  # a writer that knows no merge state
+    try:
+        ownready.follow(pool, clock, (cast(UUID, row[1]), write.number), write.repo, write.head_sha, answered.state)
+    except Exception:
+        LOG.exception("prflow.ready key=%s repo=%s number=%d not followed", row[5], write.repo, write.number)
 
 
 _HOLD = "SELECT pg_advisory_lock(%s, hashtext(%s))"

@@ -29,6 +29,8 @@ bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.fac
   title also writes the title's task link (`agent_hub.pulls.tasks.link_title`, ADR-1137 section 6), under the
   repository's claim lock taken before the row's (`tasks.lock_claims`). A payload that takes the pull request out of
   draft and changes nothing else is noted with the row's `changed_at` before and after it (`Read.readied`, ADR-3487).
+  Of a Ready the hub wrote itself the row may show the draft's end before its delivery (`own_ready`): that delivery
+  then says nothing new, and the kept facts that knew the row still know it (`still`).
 - `check_run`, `check_suite`, `status`: one row of `hub.core_check` per run, suite or status context of a head that is
   the head of a pull request or a listed branch, or that the payload names a pull request for; the newer `updated_at`
   wins (a run's completion, else its start). A run or suite the hub already holds is matched by GitHub's ID, so a
@@ -118,7 +120,7 @@ from agent_hub.automerge import asked
 from agent_hub.coordinator import light
 from agent_hub.dfx_app import display
 from agent_hub.github_access import IN_EFFECT
-from agent_hub.pulls import derive, linked, locks, moves, tasks, told
+from agent_hub.pulls import derive, linked, locks, moves, still, tasks, told
 from agent_hub.pulls.graphql import node_id_in
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Key
 from agent_hub.pulls.redbranch import heads as red_heads
@@ -456,12 +458,14 @@ def _state_change(old: str | None, new: str) -> str | None:
 
 
 def _change(
-    connection: Any, repo: Repo, number: int, kind: str, *, old: object, new: object, seq: int, now: datetime
+    connection: Any, repo: Repo, number: int, kind: str, *, old: object, new: object, seq: int | None, now: datetime
 ) -> None:
+    """One change row: of the delivery `seq`, or without one of GitHub's answer to the hub's own Ready (`own_ready`)."""
+    was, now_is, cause = derive.change_value(old), derive.change_value(new), "read" if seq is None else "delivery"
     connection.execute(
         "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause,"
-        " delivery_seq) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'delivery', %s)",
-        (new_id(now), repo.org_id, repo.id, number, now, kind, derive.change_value(old), derive.change_value(new), seq),
+        " delivery_seq) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (new_id(now), repo.org_id, repo.id, number, now, kind, was, now_is, cause, seq),
     )
 
 
@@ -497,7 +501,7 @@ def store_pull(
     old: Mapping[str, Any] | None,
     *,
     values: Mapping[str, Any],
-    seq: int,
+    seq: int | None,
     now: datetime,
     read: bool = True,
 ) -> None:
@@ -556,8 +560,32 @@ def _only_readied(old: Mapping[str, Any] | None, fields: Mapping[str, Any]) -> b
     (`IDENTITY`) the row did not hold yet is nothing new of the pull request; another one is."""
     if old is None or old["state"] != "open" or old["draft"] is not True or fields["draft"] is not False:
         return False
+    return _same(old, fields, "draft")
+
+
+def _same(old: Mapping[str, Any], fields: Mapping[str, Any], *apart: str) -> bool:
+    """Whether the payload says of the row what it holds already, GitHub's time, IDs it learns and `apart` aside."""
     learned = {name for name in IDENTITY if old[name] is None}
-    return all(old[name] == value for name, value in fields.items() if name not in {"draft", "updated_at", *learned})
+    return all(old[name] == value for name, value in fields.items() if name not in {"updated_at", *apart, *learned})
+
+
+def _ready_again(old: Mapping[str, Any] | None, fields: Mapping[str, Any]) -> bool:
+    """Whether the delivery of a Ready finds the open pull request out of draft already and names nothing else anew: the
+    hub's own Ready wrote the row before its delivery arrived (`own_ready`), or the reader did."""
+    return old is not None and old["state"] == "open" and old["draft"] is False and _same(old, fields)
+
+
+def own_ready(connection: Any, repo: UUID, full_name: str, number: int, now: datetime) -> bool:
+    """Take the open draft `number` out of draft by GitHub's answer to the hub's own Ready, before its delivery arrives
+    (ADR-3487): the draft, what is derived from it, `changed_at` and the change rows, as the delivery would write them
+    but for what only the payload says. The caller holds the lock of the head's checks (`lock_head`) and then the
+    row's. False, and nothing written, for a repository no longer listed."""
+    listed = next((found for found in listed_repos(connection, full_name) if found.id == repo), None)
+    rows = [] if listed is None else _pulls(connection, listed, "number = %s", (number,))
+    if listed is None or not rows:
+        return False
+    store_pull(connection, listed, number, rows[0], values={"draft": False}, seq=None, now=now, read=False)
+    return True
 
 
 def write_pull(
@@ -572,6 +600,7 @@ def write_pull(
     readied: list[tuple[datetime, datetime]] | None = None,
     titled: list[int] | None = None,
     effects: Effects | None = None,
+    ready: bool = False,
 ) -> bool:
     """The fast path of a `pull_request` payload (module docstring); False when the stored row is newer. A new pull
     request or a changed title writes the title's task link in the same transaction (`tasks.link_title`); the
@@ -582,7 +611,9 @@ def write_pull(
     merged pull request to a task by its title, queues the count of the repository's release pull requests at its end
     (`agent_hub.records.contained`). `readied` takes the row's `changed_at` before and after a write that only took the
     pull request out of draft (`Read.readied`), `titled` the number of one whose title the write tied to a task
-    (`Reads.moved`). A pull request of a measuring run that is new or changed its state or
+    (`Reads.moved`). `ready`: the payload is the one of a Ready; where the row shows that Ready already and the payload
+    names nothing else anew, the kept facts that knew the row still know it (`agent_hub.pulls.still`). A pull request of
+    a measuring run that is new or changed its state or
     base stores the rows that need a person anew (`agent_hub.measuring.renewal.moved`); `effects` takes the frame that
     tells it."""
     lock_head(connection, repo.id, fields["head_sha"])
@@ -601,11 +632,14 @@ def write_pull(
     if old is not None and (moved or reopened or old["base"] != fields["base"]):
         values["mergeable_current"] = False
     # read under the row's lock (`_pulls`), so no other write lies between the two times
-    before = _changed_at(connection, repo, number) if readied is not None and _only_readied(old, fields) else None
+    alone, repeated = readied is not None and _only_readied(old, fields), ready and _ready_again(old, fields)
+    before = _changed_at(connection, repo, number) if alone or repeated else None
     store_pull(connection, repo, number, old, values=values, seq=seq, now=now)
     after = None if before is None else _changed_at(connection, repo, number)
-    if readied is not None and before is not None and after is not None:
+    if readied is not None and alone and before is not None and after is not None:
         readied.append((before, after))
+    if repeated and before is not None:
+        still.known(connection, repo.id, number, before)
     linked = None
     if old is None or old["title"] != fields["title"]:
         linked = tasks.link_title(
@@ -959,7 +993,12 @@ def _pull_request(hand: Hand) -> list[Read]:
             readied=readied,
             titled=hand.titled,
             effects=hand.effects,
+            ready=hand.payload.get("action") == "ready_for_review",
         )
+        if readied:
+            # noted before the commit, so the job that wrote this Ready finds the note with the row
+            # (`automerge.ownready`); of a write that is rolled back no row ever has the time
+            told.TOLD.readied((hand.repo.id, number), *readied[0])
     closed = fields is not None and hand.payload.get("action") == "closed"
     pull = _obj(hand.payload.get("pull_request"))
     base = _text(_obj(pull.get("base")).get("ref"), BRANCH_MAX)

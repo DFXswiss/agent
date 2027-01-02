@@ -2038,6 +2038,43 @@ def test_a_pending_merge_state_whose_retry_was_lost_is_read_once_github_answers(
     assert "pull" not in scene.operations()[count:]
 
 
+@pytest.mark.parametrize("mergeable", [True, False])
+def test_a_merge_state_github_still_computes_makes_no_facts_of_a_mergeable_head_old(
+    scene: Scene, *, mergeable: bool
+) -> None:
+    """ADR-3487 point 8, the case DFXswiss/backend#7637: the read after a Ready finds the merge state not computed yet,
+    and the next one has it again. Both move the row's time and say nothing of the facts. Red before: the facts kept
+    across the Ready decided nothing until a whole build. Facts that wait for the merge state stay old."""
+    scene.run()
+    pull = scene.github.repos[NAME].pulls[11]
+    assert scene.pull(11, "state, draft, mergeable, mergeable_current") == ("open", False, "clean", True)
+    with scene.writer.transaction():
+        scene.writer.execute(
+            "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+            " source_read_at) SELECT repo_id, number, org_id, head_sha, base, %s::jsonb, true, now(), changed_at"
+            " FROM hub.core_pull WHERE number = 11",
+            (json.dumps({"draft": False, "mergeable": mergeable}),),
+        )
+    joined = "hub.core_pull_facts f JOIN hub.core_pull p USING (repo_id, number)"
+    knows = f"SELECT f.source_read_at >= p.changed_at FROM {joined}"
+
+    def read(answer: str, **change: Any) -> None:
+        [before] = scene.pull(11, "changed_at")
+        pull.mergeable = answer
+        for name, value in change.items():
+            setattr(pull, name, value)
+        scene.reader.queue.enqueue(Key.pull(scene.repo().id, 11), "pull_request")
+        scene.run(3)
+        assert scene.pull(11, "mergeable_pending_since IS NOT NULL") == (answer == "UNKNOWN",)
+        assert scene.pull(11, "changed_at")[0] > before
+
+    for answer in ("UNKNOWN", "MERGEABLE"):
+        read(answer)
+        assert scene.one(knows) == (mergeable,)
+    read("UNKNOWN", title="01a273cf - Another title")
+    assert scene.one(knows) == (False,)
+
+
 def test_the_reader_is_throttled_until_the_reset(scene: Scene, frames: MemoryPublisher) -> None:
     scene.github.remaining = 150
     scene.run()
