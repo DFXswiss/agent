@@ -1,6 +1,6 @@
 """The warning before a row of develop is too old and nobody renews it (ADR-2852, "The warning before a row is too
-old"): the admins hear of it in time, also in an organization without a setting, once per episode and with the reason,
-and of no row whose renewal is under way."""
+old"): the admins hear of it in time, of every repository whose lists the hub reads and also without a setting, once per
+episode and with the reason, and of no row a VM renews in time."""
 
 from __future__ import annotations
 
@@ -14,7 +14,9 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.measuring import expiry, jobs, night, renewal, rules
+from agent_hub.crypto.ids import uuid7
+from agent_hub.db.pool import transaction
+from agent_hub.measuring import expiry, jobs, night, renewal, repositories, rules, store
 from agent_hub.pulls import owner
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
@@ -31,15 +33,16 @@ from tests.platform.hub.measuring.test_renewal import (
     RED,
     ROW,
     RUN,
+    SESSION,
     TESTS,
     core,
     fail,
     finish,
     renewed,
 )
-from tests.platform.hub.measuring.test_routes import CORE, REFUSED, row, seed, stop
+from tests.platform.hub.measuring.test_routes import CORE, LISTS, REFUSED, lists, row, seed, start, stop
 from tests.platform.hub.measuring.test_standstill import frames
-from tests.platform.hub.pulls.routes.support import Seed
+from tests.platform.hub.pulls.routes.support import SHA_A, Seed
 from tests.platform.hub.quiet import quiet
 
 __all__ = ["core", "frames", "seed"]
@@ -47,6 +50,9 @@ SOON = RED - owner.SOON
 """When the admins are to hear of the row."""
 UNSET = "UPDATE hub.measuring_setting SET org_id = gen_random_uuid()"
 """The organization has no setting for its measuring runs."""
+FORGOTTEN = "DELETE FROM hub.notification"
+"""A new episode, whatever was told."""
+APP = "dfxswiss/app"
 MINUTE = timedelta(minutes=1)
 DAY = 24 * HOUR
 
@@ -117,20 +123,86 @@ def test_a_row_nobody_renews_silences_no_later_one(desk: Desk, seed: Seed, core:
     ]
 
 
-def test_a_renewal_under_way_is_no_reason(desk: Desk, seed: Seed, core: str) -> None:
-    assert renewed(desk) == 1
-    assert warned(desk, NOON + 5 * MINUTE) == 0
-    fail(seed, NOON + 10 * MINUTE)
-    assert warned(desk, NOON + 15 * MINUTE) == 0  # the next try begins within the hour
-    assert notices(desk) == []
+def test_one_notice_names_every_row_and_the_first_end(desk: Desk, seed: Seed, core: str) -> None:
+    """Never one notice per row: also the rows of the other list and of the hours after the warning time count."""
+    seed.run(UNSET, {})
+    for hours, entry in ((1, "long"), (3, "GET /a"), (6, "GET /b")):
+        seed.run(AGED, {"at": RUN + hours * HOUR, "row": entry})
+    assert warned(desk, SOON) == 1
+    assert warned(desk, SOON + 5 * MINUTE) == 0
+    assert notices(desk) == [(CORE, 4, "2026-12-31T00:20:48.000Z", ["no_task"])]
 
 
-def test_a_night_about_to_start_is_no_reason(desk: Desk, seed: Seed, core: str) -> None:
+@pytest.mark.parametrize("measures", [False, True])
+def test_every_repository_whose_lists_the_hub_reads_is_covered(
+    desk: Desk, seed: Seed, core: str, monkeypatch: pytest.MonkeyPatch, measures: bool
+) -> None:
+    """A row of another repository as on 2027-01-02, which the hub measures or not: no list of repositories decides."""
+    if measures:
+        names = (*repositories.measured(), repositories.Repository(APP, 2, 30))
+        monkeypatch.setattr(repositories, "measured", lambda: names)
+    app = seed.repo(APP)
+    seed.branch(app, "develop", head_sha=SHA_A, lists_sha=SHA_A)
+    for name in LISTS:
+        lists(seed, app, name)
+    row(seed, app, TESTS, "unit", at=RUN, result="pass")
+    assert warned(desk, SOON - timedelta(seconds=1)) == 0
+    assert warned(desk, SOON) == 2
+    due = "2026-12-31T00:20:48.000Z"
+    why = "not_started" if measures else "not_measured"
+    assert sorted(notices(desk)) == [(APP, 1, due, [why]), (CORE, 1, due, ["not_started"])]
+
+
+def test_the_rows_of_a_file_develop_no_longer_has_are_no_reason(desk: Desk, seed: Seed, core: str) -> None:
+    """They stay in the table and turn nothing red."""
+    seed.run(UNSET, {})
+    seed.run("UPDATE hub.core_list SET seen_sha = NULL WHERE list = %(list)s", {"list": TESTS})
+    assert warned(desk, SOON) == 0
+
+
+def begin(desk: Desk, now: datetime) -> None:
+    """A device starts every VM of the run under way."""
+    with transaction(desk.hub.pool) as connection:
+        for job in store.waiting(connection, 50):
+            placed = store.place(connection, job.id, DEVICE, now, SESSION)
+            assert placed is not None
+            assert store.claim(connection, placed, UUID(uuid7()), now) == "first"
+
+
+@pytest.mark.parametrize(("late", "told"), [(timedelta(0), 0), (MINUTE, 1)])
+def test_only_a_vm_that_ends_in_time_holds_the_warning_back(
+    desk: Desk, seed: Seed, core: str, late: timedelta, told: int
+) -> None:
+    now = RED - rules.SILENT + late
+    assert renewed(desk, now - 5 * MINUTE) == 1
+    begin(desk, now)
+    assert warned(desk, now) == told
+    assert reasons(desk) == [["no_result"]] * told
+
+
+def test_a_run_without_a_result_so_far_is_a_reason(desk: Desk, seed: Seed, core: str) -> None:
+    """Waiting for its plan, for a device, and ended with the next try to come."""
+    [by_hand] = start(desk, CORE)["runs"]
+    assert warned(desk, NOON) == 1
+    assert reasons(desk) == [["no_result"]]
+    stop(desk, by_hand["id"])
+    for ends in (False, True):
+        seed.run(FORGOTTEN, {})
+        if ends:
+            fail(seed, NOON + MINUTE)
+        else:
+            assert renewed(desk) == 1
+        assert warned(desk, NOON + 5 * MINUTE) == 1
+        assert reasons(desk) == [["no_result"]]
+
+
+def test_a_night_to_come_is_no_renewal(desk: Desk, seed: Seed, core: str) -> None:
     start = datetime(2026, 12, 31, 1, 0, tzinfo=UTC)
     seed.run(AGED, {"at": start + 2 * HOUR - owner.MAX_AGE, "row": ROW})
-    assert warned(desk, start) == 0
+    assert warned(desk, start) == 1
     assert begun(desk, start) == 1
-    assert warned(desk, start + MINUTE) == 0
+    assert warned(desk, start + MINUTE) == 0  # the same episode
+    assert reasons(desk) == [["not_started"]]
 
 
 @pytest.mark.parametrize("state", ["open", "merged"])
@@ -143,25 +215,31 @@ def test_a_result_is_told_only_while_it_waits_for_its_merge(desk: Desk, seed: Se
     assert reasons(desk) == ([["to_merge"]] if state == "open" else [])
 
 
-def test_a_row_an_open_pull_request_repairs_is_no_reason(desk: Desk, seed: Seed, core: str) -> None:
+def test_an_open_pull_request_that_repairs_a_row_is_named_before_it_is_too_old(
+    desk: Desk, seed: Seed, core: str
+) -> None:
     repair = {"org_id": seed.org, "repo_id": core, "list": TESTS, "entry": ROW, "number": 9}
     asked = {"asking_task_id": seed.id(), "operation_id": seed.id(), "assigned_at": seed.now}
     seed.insert("entry_repair", {**repair, **asked})
     seed.pull(core, 9)
-    assert warned(desk, NOON) == 0
+    assert warned(desk, SOON - timedelta(seconds=1)) == 0
+    assert warned(desk, SOON) == 1
+    assert reasons(desk) == [["to_merge"]]
+    seed.run(FORGOTTEN, {})
     seed.run("UPDATE hub.core_pull SET state = 'closed'", {})
-    assert warned(desk, NOON) == 1
+    assert warned(desk, SOON) == 1
     assert reasons(desk) == [["not_started"]]
 
 
 def test_the_tries_are_used_up(desk: Desk, seed: Seed, core: str) -> None:
     now = NOON
     for tries in range(1, renewal.TRIES + 1):
+        seed.run(FORGOTTEN, {})
         assert renewed(desk, now) == 1
         fail(seed, now + HOUR)
-        assert warned(desk, now + 1.5 * HOUR) == (1 if tries == renewal.TRIES else 0)
+        assert warned(desk, now + 1.5 * HOUR) == 1
+        assert reasons(desk) == [["tries_spent" if tries == renewal.TRIES else "no_result"]]
         now += 2 * HOUR
-    assert reasons(desk) == [["tries_spent"]]
 
 
 def stopped(desk: Desk, seed: Seed) -> None:
@@ -200,26 +278,26 @@ def test_a_run_that_renews_nothing_is_a_reason(
 
 
 def test_lists_the_hub_does_not_hold_are_a_reason(desk: Desk, seed: Seed, core: str) -> None:
-    """A refused list at once, one it has not read only after the time a push takes."""
     seed.run("UPDATE hub.core_branch SET lists_sha = NULL WHERE name = 'develop'", {})
-    assert warned(desk, SOON + 14 * MINUTE) == 0
-    assert warned(desk, SOON + 15 * MINUTE) == 1
+    assert warned(desk, SOON) == 1
+    assert reasons(desk) == [["lists_not_read"]]
     seed.run("UPDATE hub.core_branch SET lists_sha = head_sha WHERE name = 'develop'", {})
-    seed.run("DELETE FROM hub.notification", {})
+    seed.run(FORGOTTEN, {})
     seed.run(REFUSED, {})
     assert warned(desk, SOON) == 1
     assert reasons(desk) == [["lists_refused"]]
 
 
-def test_a_shorter_lead_time_is_the_warning_time(desk: Desk, seed: Seed, core: str) -> None:
+def test_a_shorter_lead_time_leaves_its_first_half_to_the_renewal(desk: Desk, seed: Seed, core: str) -> None:
     """No renewal begins earlier, so a row is not missed before."""
     seed.run(LEADS, {"hours": 4})
-    assert warned(desk, RED - 4 * HOUR - MINUTE) == 0
-    assert warned(desk, RED - 4 * HOUR) == 1
+    assert warned(desk, RED - 2 * HOUR - MINUTE) == 0
+    assert warned(desk, RED - 2 * HOUR) == 1
 
 
 def test_a_repository_known_by_its_alias_is_named_by_it(desk: Desk, seed: Seed, core: str) -> None:
     [back] = desk.fleet.rows("SELECT id FROM hub.core_repo WHERE alias = 'back'")
+    lists(seed, str(back[0]), TESTS)
     row(seed, str(back[0]), TESTS, "unit", at=RUN, result="pass")
     seed.run(UNSET, {})
     assert warned(desk, SOON) == 2
@@ -243,7 +321,8 @@ def test_the_job_warns_in_production_alone_and_after_its_starts(
 ) -> None:
     [job] = [job for job in jobs.JOBS if job.name == "measuring.renew"]
     assert job.run(context(desk, NOON)) == 1
-    assert notices(desk) == []  # the run it started renews the row
+    assert reasons(desk) == [["no_result"]]  # of the run it started just before
+    seed.run(FORGOTTEN, {})
     seed.run(UNSET, {})
     fail(seed, NOON)
     assert job.run(context(desk, NOON, "staging")) == 0
@@ -262,13 +341,14 @@ def test_an_error_holds_up_its_own_repository_alone(
     desk: Desk, seed: Seed, core: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     [back] = desk.fleet.rows("SELECT id FROM hub.core_repo WHERE alias = 'back'")
+    lists(seed, str(back[0]), TESTS)
     seed.run(UNSET, {})
     warn = expiry._warn
 
-    def half(connection: Any, org_id: UUID, repo_id: UUID, now: datetime) -> bool:
-        if repo_id == back[0]:
+    def half(connection: Any, read: expiry.Read, now: datetime) -> bool:
+        if read.id == back[0]:
             raise ValueError
-        return warn(connection, org_id, repo_id, now)
+        return warn(connection, read, now)
 
     monkeypatch.setattr(expiry, "_warn", half)
     assert warned(desk, SOON) == 1

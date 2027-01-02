@@ -117,14 +117,16 @@ function branchMessage(row: NotificationRow, names: Names, fallback: Names): Mes
   };
 }
 
-/** Why no renewal of a row is under way (`agent_hub.pulls.notification_kinds.REASONS`). */
+/** Why a row is not renewed in time (`agent_hub.pulls.notification_kinds.REASONS`). */
 export const EXPIRING_REASONS: readonly string[] = [
+  'not_measured',
   'no_task',
   'to_merge',
   'tries_spent',
   'stopped',
   'no_device',
   'stands_still',
+  'no_result',
   'lists_refused',
   'lists_not_read',
   'run_under_way',

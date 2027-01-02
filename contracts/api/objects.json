@@ -3079,7 +3079,7 @@
         },
         {
           "type": "string",
-          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:[1-9][0-9]{9}:[1-9][0-9]{0,5}:[1-9][0-9]{9}:(?:no_task|to_merge|tries_spent|stopped|no_device|stands_still|lists_refused|lists_not_read|run_under_way|not_started)(?:,(?:no_task|to_merge|tries_spent|stopped|no_device|stands_still|lists_refused|lists_not_read|run_under_way|not_started)){0,9}:(?:[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}|[a-z][a-z0-9_-]{0,31})$",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:[1-9][0-9]{9}:[1-9][0-9]{0,5}:[1-9][0-9]{9}:(?:not_measured|no_task|to_merge|tries_spent|stopped|no_device|stands_still|no_result|lists_refused|lists_not_read|run_under_way|not_started)(?:,(?:not_measured|no_task|to_merge|tries_spent|stopped|no_device|stands_still|no_result|lists_refused|lists_not_read|run_under_way|not_started)){0,11}:(?:[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}|[a-z][a-z0-9_-]{0,31})$",
           "description": "branch.expiring (ADR-2852): <repository>:<until>:<rows>:<first>:<reasons>:<owner>/<name> or the alias, both times in Unix seconds; null when a name has another form"
         }
       ],
@@ -3792,12 +3792,14 @@
               "items": {
                 "type": "string",
                 "enum": [
+                  "not_measured",
                   "no_task",
                   "to_merge",
                   "tries_spent",
                   "stopped",
                   "no_device",
                   "stands_still",
+                  "no_result",
                   "lists_refused",
                   "lists_not_read",
                   "run_under_way",
@@ -3805,7 +3807,7 @@
                 ]
               },
               "minItems": 1,
-              "maxItems": 10,
+              "maxItems": 12,
               "uniqueItems": true
             }
           },

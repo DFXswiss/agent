@@ -145,8 +145,8 @@ V4 = "6f1c1a52-3b5e-4c8f-9a0d-2d6c1e7b9f10"
         ),
         (
             "branch.expiring",
-            f"{ID}:1798884000:3:1798862400:no_device:back",
-            {"repo": "back", "rows": 3, "due_at": "2027-01-02T04:00:00.000Z", "reasons": ["no_device"]},
+            f"{ID}:1798884000:3:1798862400:not_measured:back",
+            {"repo": "back", "rows": 3, "due_at": "2027-01-02T04:00:00.000Z", "reasons": ["not_measured"]},
         ),
         ("branch.expiring", f"{ID}:1798884000:3:1798862400:other:dfxswiss/agent", None),
         ("branch.expiring", f"{ID}:1798884000:3:1798862400:no_task,no_task:dfxswiss/agent", None),
