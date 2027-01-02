@@ -1139,9 +1139,9 @@ _CLEAN_AT = (
     "clean_at = CASE WHEN EXCLUDED.state = 'clean' THEN hub.pr_link_watch.polled_at ELSE hub.pr_link_watch.clean_at END"
 )
 """From when the newest clean read of the link counts (`_guarded_sql`): the time of the report before it. A device
-reports each link once per assignment, so that report is older than the assignment this one answers, and a prompt the hub
-ordered since belongs to a conflict the device did not see yet. An older runner needs nothing for it. A link's first
-report has none before it and sets no time."""
+reports each link once per assignment, so that report is older than the assignment this one answers, and a prompt the
+hub ordered since belongs to a conflict the device did not see yet. An older runner needs nothing for it. A link's
+first report has none before it and sets no time."""
 _UPSERT_MANY = (
     "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, polled_at, conflict_since,"
     " conflict_at, reason, repo_id, number) SELECT k.wg, k.epoch, k.tag, k.state, k.conflict_key,"
