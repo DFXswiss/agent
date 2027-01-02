@@ -1026,7 +1026,10 @@ def _check(hand: Hand) -> list[Read]:
         and write_check(connection, repo, check, hand.now)
     ):
         changed, counted = recompute_head(connection, repo, check.head_sha, hand.seq, hand.now, branches=hand.branches)
-        if check.conclusion is not None:  # a check ended beside others that run: a merge may wait for this one alone
+        # a check ended beside others that run: a merge may wait for this one alone. Whether its facts are built at once
+        # says `agent_hub.automerge.pendingwait`: for a live merge request, an ordered Ready, a failure and the end of
+        # the light checks they are, for another single step they may follow later
+        if check.conclusion is not None:
             hand.unread.extend((repo.id, number) for number in counted)
     if event == "check_suite" and hand.payload.get("action") == "completed":
         sha = _sha(item.get("head_sha"))

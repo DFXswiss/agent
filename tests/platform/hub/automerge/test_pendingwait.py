@@ -24,6 +24,7 @@ import pytest
 from agent_hub.automerge import buildhours, hubfacts, mirrored, pendingwait
 from agent_hub.db import migrate
 from agent_hub.deliveryledger import ledger
+from agent_hub.pulls import metrics
 from agent_hub.pulls.told import TOLD
 from tests.platform.hub.automerge.test_hubfacts_requests import BASE, HEAD, NUMBER, Desk, stored
 from tests.platform.hub.automerge.test_hubfacts_unchanged import NEXT, Lane, label
@@ -43,6 +44,32 @@ REQUESTED = (
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id WHERE r.id = %s"
 )
 """A live merge request of the scene's pull request, as `test_hubfacts_requests` writes it."""
+ORDERED = (
+    "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+    " SELECT gen_random_uuid(), p.org_id, p.repo_id, p.number, p.head_sha, 'ready', repeat('e', 64), 'hub', '{}', now()"
+    " FROM hub.core_pull p WHERE p.repo_id = %s"
+)
+"""A Ready the hub ordered for the head of the scene's pull request."""
+WRITTEN = (
+    "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) SELECT gen_random_uuid(), i.org_id, i.key,"
+    " 'claimed', now() FROM hub.core_pull_intent i WHERE i.repo_id = %s"
+)
+"""The hub began to write it."""
+ACTED = (
+    "INSERT INTO hub.person_act (id, request_id, org_id, person_id, account_id, act, repo, number, base, head_sha,"
+    " passed_over, role, role_read_at, created_at, outcome, outcome_at) SELECT gen_random_uuid(), gen_random_uuid(),"
+    " p.org_id, gen_random_uuid(), 101, 'approve', r.full_name, p.number, p.base, p.head_sha, '{}', 'admin', now(),"
+    " now(), 'done', p.changed_at FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id WHERE r.id = %s"
+)
+"""An act of a person at the newest time of the scene's pull request."""
+CHECK = (
+    "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion, github_id,"
+    " read_at) SELECT gen_random_uuid(), p.org_id, p.repo_id, p.head_sha, %s::text, %s::text, %s::text, %s::text,"
+    " %s::text, 1, GREATEST(p.read_at, p.changed_at) + interval '1 second' FROM hub.core_pull p WHERE p.repo_id = %s"
+    " ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE SET status = EXCLUDED.status,"
+    " conclusion = EXCLUDED.conclusion, read_at = EXCLUDED.read_at"
+)
+"""A step of a check of the head, written as the reader does: the trigger gives the pull request its time."""
 TRIGGER = re.compile(r"CREATE (?:OR REPLACE )?FUNCTION hub\.core_pull_changed\(\).*?\$\$(.*?)\$\$", re.DOTALL)
 """The body of the trigger's function in a migration that defines it."""
 
@@ -98,6 +125,11 @@ def test_only_checks_changed_while_every_witness_is_the_same_and_the_checks_run(
     for name, value in others.items():
         change: dict[str, Any] = {name: value}
         assert not pendingwait.only_checks(last, later(**change)), change
+    for name in ("light", "failed"):  # the light checks all ended, a check failed: news since the last build
+        news: dict[str, Any] = {name: "other"}
+        assert not pendingwait.only_checks(last, later(**news)), news
+        assert pendingwait.only_checks(replace(last, **news), later(**news)), news  # the last build read them
+        assert pendingwait.only_checks(replace(last, **news), later()), news  # they run again
     for state in ("success", "failure", "none"):
         assert not pendingwait.only_checks(last, later(ci=state)), state
         # a head whose checks had ended and run again is built as well
@@ -109,21 +141,20 @@ def test_a_wait_holds_until_its_time_and_ends_with_the_next_build() -> None:
     last = pendingwait.ground("inputs", ROW, HELD, AT)
     assert last is not None
     waits.wait(KEY, AT, last.until())  # nothing is known of its last build: no wait
-    assert (waits.waiting(AT), waits.count) == ({}, 0)
+    assert (waits.waiting(AT), waits.until(KEY, AT)) == ({}, None)
     waits.built(KEY, last)
     assert waits.of(KEY) == last
     waits.wait(KEY, AT, last.until())
-    assert (waits.waiting(AT), waits.count) == ({KEY: AT}, 1)
     assert waits.waiting(last.until() - timedelta(seconds=1)) == {KEY: AT}
     assert waits.waiting(last.until()) == {}
-    assert waits.waiting(AT) == {}  # a wait that ended is forgotten
-    waits.wait(KEY, AT, last.until())
+    assert waits.until(KEY, AT) == last.until()  # known until the next build, for its lateness
+    assert waits.until(KEY, AT + timedelta(seconds=1)) is None  # a later change was not judged
     waits.built(KEY, None)
-    assert (waits.of(KEY), waits.waiting(AT), waits.count) == (None, {}, 2)
+    assert (waits.of(KEY), waits.waiting(AT), waits.until(KEY, AT)) == (None, {}, None)
     waits.built(KEY, last)
     waits.wait(KEY, AT, last.until())
     waits.clear()
-    assert (waits.of(KEY), waits.waiting(AT), waits.count) == (None, {}, 0)
+    assert (waits.of(KEY), waits.waiting(AT), waits.until(KEY, AT)) == (None, {}, None)
 
 
 def test_the_memory_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -137,6 +168,7 @@ def test_the_memory_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
         waits.wait(key, AT, last.until())
     assert [waits.of(key) is None for key in keys] == [True, False, False]
     assert waits.waiting(AT) == dict.fromkeys(keys[1:], AT)
+    assert waits.until(keys[0], AT) is None
 
 
 # ------------------------------------------------------------------------------------------------ a taken pull request
@@ -173,7 +205,11 @@ NEVER: dict[str, Callable[[], tuple[Any, bool]]] = {
     "aged facts": lambda: (taken(trigger=buildhours.AGED), False),
     "a renewal": lambda: (taken(trigger=buildhours.RENEWAL), False),
     "the mirror's switches are off": lambda: (taken(scene=None), False),
-    "a merge or a release waits": lambda: (taken(scene=replace(ROW, awaited=True)), False),
+    "the newest change is no step of a check": lambda: (taken(scene=replace(ROW, stepped=False)), False),
+    "only the verdict on the heavy runs is left": lambda: (taken(scene=replace(ROW, running=False)), False),
+    "the light checks ended": lambda: (taken(scene=replace(ROW, light="ended")), False),
+    "a check or a suite failed beside others": lambda: (taken(scene=replace(ROW, failed="one")), False),
+    "a merge, a Ready, a person or a release waits": lambda: (taken(scene=replace(ROW, awaited=True)), False),
     "the mirror does not hold it": lambda: (taken(held=None), False),
     "the mirror holds another head": lambda: (taken(held=replace(HELD, sha=NEXT)), False),
     "the row changed": lambda: (taken(scene=replace(ROW, row="other")), False),
@@ -208,15 +244,90 @@ def test_a_second_process_without_the_last_build_builds_at_once(monkeypatch: pyt
     monkeypatch.setattr(pendingwait, "WAITS", other)
     with buildhours.measured(buildhours.READ, job.pull.trigger) as build:
         assert not hubfacts._waits(CONTEXT, state, job)
-    assert (state.waited, build.counted, other.count, other.waiting(job.at)) == (0, True, 0, {})
+    assert (state.waited, build.counted, other.waiting(job.at)) == (0, True, {})
 
 
-def test_the_calls_log_what_they_left_to_wait(caplog: pytest.LogCaptureFixture) -> None:
+def deferred(job: str) -> int:
+    """What the counter of the pull requests `job` left to wait shows."""
+    line = f'{metrics.FACTS_DEFERRED}{{job="{job}"}} '
+    return int(next(found for found in metrics.FACTS.lines() if found.startswith(line)).removeprefix(line))
+
+
+def test_the_calls_count_and_log_what_they_left_to_wait(caplog: pytest.LogCaptureFixture) -> None:
+    assert metrics.FACTS_JOBS == (buildhours.READ, buildhours.READY)
+    before = [deferred(job) for job in metrics.FACTS_JOBS]
     caplog.set_level("INFO", logger="agent_hub.automerge")
     hubfacts._waited(buildhours.READY, hubfacts._Pass())
     assert caplog.messages == []
     hubfacts._waited(buildhours.READY, hubfacts._Pass(waited=2))
     assert caplog.messages == ["pulls.ready waited=2: only checks changed while they run"]
+    assert [deferred(job) for job in metrics.FACTS_JOBS] == [before[0], before[1] + 2]
+    with pytest.raises(ValueError, match="unknown job"):
+        metrics.FACTS.deferred("another", 1)
+
+
+def test_one_condition_says_where_facts_are_waited_for() -> None:
+    """A wait is judged, kept and its lateness counted by the same condition, so none of them forgets an ordered Ready
+    or an act of a person."""
+    for statement in (hubfacts._SCENE, hubfacts._WAITS, hubfacts._WAITING):
+        assert statement.count(hubfacts._AT_ONCE) == 1
+    for part in (hubfacts._REQUESTED, hubfacts._RELEASE, hubfacts._READY_OWED, hubfacts._ACTED):
+        assert part in hubfacts._AT_ONCE
+
+
+class Rows:
+    """A connection whose one statement finds these rows."""
+
+    def __init__(self, *rows: tuple[Any, ...]) -> None:
+        self.rows = list(rows)
+
+    def execute(self, *_: Any) -> Any:
+        return SimpleNamespace(fetchall=lambda: self.rows)
+
+
+CHANGED = AT + timedelta(seconds=30)
+"""The step of a check after the build at `AT`."""
+UNTIL = AT + timedelta(seconds=pendingwait.WAIT_S)
+
+
+def late(seconds: float, *, may_wait: bool = True, newest: datetime = CHANGED) -> list[float]:
+    """How long the late heads wait `seconds` after `AT`, measured the last time at `AT`."""
+    hubfacts._DUE_SEEN.clear()
+    hubfacts._REPO_MEASURED.update({KEY[0]: AT})
+    connection: Any = Rows((*KEY, "owner/name", newest, False, False, True, AT, newest, may_wait))
+    found = hubfacts.waiting(connection, AT + timedelta(seconds=seconds), [KEY[0]])
+    assert found.count == 1
+    return [waits for _, _, waits in found.late]
+
+
+@pytest.mark.usefixtures("built")
+def test_facts_left_to_wait_are_late_from_the_end_of_the_wait() -> None:
+    """Red before: a build that came right after its wait in a busy queue was late, 25 seconds after it became due."""
+    limit = hubfacts.LATE_S
+    assert late(30 + limit + 1) == [limit + 1]  # no wait was judged: late as before
+    pendingwait.WAITS.wait(KEY, CHANGED, UNTIL)
+    assert late(30 + limit + 1) == []
+    assert late(pendingwait.WAIT_S + limit) == []
+    assert late(pendingwait.WAIT_S + limit + 1) == [limit + 1]
+    assert late(30 + limit + 1, may_wait=False) == [limit + 1]  # something waits for the facts
+    step_after = CHANGED + timedelta(seconds=5)
+    assert late(35 + limit + 1, newest=step_after) == [limit + 1]  # a later change was not judged
+    pendingwait.WAITS.built(KEY, None)
+    assert late(30 + limit + 1) == [limit + 1]
+
+
+@pytest.mark.usefixtures("built")
+def test_the_lag_of_a_build_counts_from_the_end_of_its_wait() -> None:
+    hubfacts._DUE_SEEN[KEY] = AT
+    pull = hubfacts.Due(KEY[0], KEY[1], "owner/name", CHANGED, changed_at=CHANGED, changed=True)
+    after = UNTIL + timedelta(seconds=10)
+    assert hubfacts._since(pull, after) == CHANGED
+    pendingwait.WAITS.wait(KEY, CHANGED, UNTIL)
+    assert hubfacts._since(pull, after) == UNTIL
+    assert hubfacts._since(pull, after, awaited=True) == CHANGED
+    assert hubfacts._since(pull, UNTIL - timedelta(seconds=1)) == CHANGED  # taken before the wait ended
+    newer = replace(pull, source_read_at=after, changed_at=after)
+    assert hubfacts._since(newer, after) == after
 
 
 def test_outside_a_build_nothing_is_left_uncounted() -> None:
@@ -232,6 +343,7 @@ def test_outside_a_build_nothing_is_left_uncounted() -> None:
 def running(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> Lane:
     """A pull request whose check runs, with facts that stand: the first build asks before the base's tip settled."""
     lane = Lane(Scene(stored, monkeypatch, STATES["running"]), monkeypatch)
+    check(lane, "build", "in_progress")
     twice(lane)
     return lane
 
@@ -251,12 +363,20 @@ def passed(lane: Lane, *, told: bool = False) -> tuple[int, int]:
     return kept, lane.github.asked - before
 
 
+def check(
+    lane: Lane, name: str, status: str, conclusion: str | None = None, *, kind: str = "check_run", workflow: str = ""
+) -> None:
+    """A check of the head takes a step: the newest change of the pull request."""
+    lane.scene.execute(CHECK, kind, workflow, name, status, conclusion, str(lane.stored.repo))
+
+
 def step(lane: Lane, status: str = "queued", seconds: float = 30) -> None:
     """A second check of the head takes a step, and the reader's row follows it."""
     minute = 3 if status == "queued" else 4
     lane.stored.deliver(("check_run", checks.run(2, status, minute, name="test")))
     lane.scene.reader(ci="pending", ci_counts='{"pending": 2}')
     lane.due(seconds)
+    check(lane, "test", status)
 
 
 def comment(lane: Lane) -> None:
@@ -277,6 +397,7 @@ def test_the_scene_is_the_reader_s_row_without_its_checks(stored: Desk, monkeypa
     first = read(lane)
     assert first is not None
     assert (first.ci, first.sha, first.tip, first.awaited) == (pendingwait.PENDING, HEAD, BASE, False)
+    assert (first.stepped, first.running, first.light, first.failed) == (False, True, None, None)
     lane.scene.reader(ci="failure", ci_counts='{"failure": 1}')
     lane.changed()
     assert read(lane) == replace(first, ci="failure")
@@ -289,6 +410,32 @@ def test_the_scene_is_the_reader_s_row_without_its_checks(stored: Desk, monkeypa
     lane.scene.execute(REQUESTED, str(lane.stored.repo))
     assert read(lane) == replace(other, tip=NEXT, awaited=True)
     assert read(lane, NUMBER + 1) is None
+
+
+def scene_of(lane: Lane) -> pendingwait.Scene:
+    found = read(lane)
+    assert found is not None
+    return found
+
+
+def test_the_scene_says_what_the_checks_of_the_head_do(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    lane = running(stored, monkeypatch)
+    check(lane, "test", "queued")
+    assert scene_of(lane).steps_only
+    lane.changed()  # an act of a person or a push to the base: no check has this time
+    assert not scene_of(lane).stepped
+    check(lane, "lint", "in_progress", workflow="PR CI")  # the light workflow of the scene's repository
+    assert (scene_of(lane).stepped, scene_of(lane).light) == (True, None)
+    check(lane, "lint", "completed", "success", workflow="PR CI")
+    ended = scene_of(lane).light
+    assert ended is not None
+    check(lane, "test", "completed", "success")
+    assert (scene_of(lane).light, scene_of(lane).running) == (ended, True)
+    check(lane, "build", "completed", "success")
+    check(lane, "heavy test rows", "pending", kind="status")
+    assert (scene_of(lane).stepped, scene_of(lane).running, scene_of(lane).failed) == (True, False, None)
+    check(lane, "an app", "completed", "failure", kind="check_suite")
+    assert scene_of(lane).failed is not None
 
 
 def test_the_mirror_s_rows_apart_from_the_checks_follow_no_check(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -314,15 +461,17 @@ def test_the_steps_of_a_running_check_cost_one_build_per_wait(
     twice(lane, told=told)
     buildhours.BUILDS.drain()
     key = (lane.stored.repo, NUMBER)
+    job = buildhours.READY if told else buildhours.READ
+    before, decided = deferred(job), len(lane.decided)
     step(lane)
     TOLD.tell([key])
     assert passed(lane, told=told) == (0, 0)
-    assert (pendingwait.WAITS.count, TOLD.known() if told else {}) == (1, {})
+    assert (deferred(job) - before, TOLD.known() if told else {}) == (1, {})
     assert passed(lane, told=told) == (0, 0)  # left out of the due ones, not judged again
-    assert pendingwait.WAITS.count == 1
+    assert deferred(job) - before == 1
     step(lane, "in_progress", seconds=1)  # the next step: judged again, on the hub's own rows alone
     assert passed(lane, told=told) == (0, 0)
-    assert pendingwait.WAITS.count == 2
+    assert (deferred(job) - before, len(lane.decided) - decided) == (2, 0)
     assert buildhours.BUILDS.drain() == {}  # none of them is a build
     lane.scene.clock.advance(pendingwait.WAIT_S)
     lane.scene.healthy(ahead=0)
@@ -349,6 +498,78 @@ def test_every_other_change_is_built_at_once(stored: Desk, monkeypatch: pytest.M
     assert passed(lane) == (0, 0)
     CHANGES[name](lane)
     lane.due(1)
+    check(lane, "another", "queued")  # a step of a check right after it does not hide it
+    assert scene_of(lane).stepped
+    assert passed(lane)[0] == 1
+
+
+def test_a_change_that_is_no_step_of_a_check_is_built_at_once(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An act of a person on the page moves the time of the pull request alone: no row of it says so."""
+    lane = running(stored, monkeypatch)
+    step(lane)
+    assert passed(lane) == (0, 0)
+    lane.due(1)
+    assert passed(lane)[0] == 1
+
+
+def test_an_act_of_a_person_is_built_at_once_behind_a_step(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    lane = running(stored, monkeypatch)
+    step(lane)
+    assert passed(lane) == (0, 0)
+    lane.scene.execute(ACTED, str(lane.stored.repo))
+    assert due_now(lane) == [NUMBER]  # it ends the wait that runs
+    check(lane, "another", "queued")
+    assert (scene_of(lane).stepped, scene_of(lane).awaited) == (True, True)
+    assert passed(lane)[0] == 1
+    assert not scene_of(lane).awaited  # the build read it
+    step(lane, "in_progress", 1)
+    assert passed(lane) == (0, 0)
+
+
+def test_an_ordered_ready_never_waits(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub defers its Ready while the facts of the head are not current. Red before: each step of a check that
+    still ran put it off by up to `WAIT_S`."""
+    lane = running(stored, monkeypatch)
+    step(lane)
+    assert passed(lane) == (0, 0)
+    lane.scene.execute(ORDERED, str(lane.stored.repo))
+    assert due_now(lane) == [NUMBER]  # it ends the wait that runs
+    check(lane, "another", "queued")
+    assert passed(lane)[0] == 1  # and begins none
+    lane.scene.execute(WRITTEN, str(lane.stored.repo))
+    step(lane, "in_progress", 1)
+    assert passed(lane) == (0, 0)
+
+
+def test_the_end_of_the_light_checks_is_built_at_once(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    lane = Lane(Scene(stored, monkeypatch, STATES["running"]), monkeypatch)
+    check(lane, "build", "in_progress")
+    check(lane, "lint", "in_progress", workflow="PR CI")
+    twice(lane)
+    step(lane)
+    assert passed(lane) == (0, 0)
+    lane.due(1)
+    check(lane, "lint", "completed", "success", workflow="PR CI")
+    check(lane, "another", "queued")  # a later step does not hide it
+    assert passed(lane)[0] == 1
+    step(lane, "in_progress", 1)
+    assert passed(lane) == (0, 0)  # the build read it
+
+
+@pytest.mark.parametrize("name", ["only the verdict on the heavy runs is left", "a suite failed"])
+def test_the_end_of_what_a_build_waits_for_is_built_at_once(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    lane = running(stored, monkeypatch)
+    step(lane)
+    assert passed(lane) == (0, 0)
+    lane.due(1)
+    if name == "a suite failed":
+        check(lane, "an app", "completed", "failure", kind="check_suite")
+    else:
+        check(lane, "build", "completed", "success")
+        check(lane, "test", "completed", "success")
+        check(lane, "heavy test rows", "pending", kind="status")
     assert passed(lane)[0] == 1
 
 
@@ -395,4 +616,3 @@ def test_a_failed_build_leaves_nothing_to_wait_on(stored: Desk, monkeypatch: pyt
     pendingwait.WAITS.built(key, None)  # as `_build_one` does after a build that failed or is not sure
     step(lane)
     assert passed(lane)[0] == 1
-    assert pendingwait.WAITS.count == 0
