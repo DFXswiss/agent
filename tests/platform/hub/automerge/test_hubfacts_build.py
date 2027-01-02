@@ -533,14 +533,20 @@ def test_the_default_branch_of_the_repository_and_a_fork_and_a_release_head(rule
     assert build(read).facts["head_release"] is True
 
 
-@pytest.mark.parametrize(("kind", "automation"), [("Bot", True), ("User", False)])
-def test_a_release_names_whether_the_release_automation_opened_it(rules: Rules, kind: str, automation: bool) -> None:
-    """`develop` -> `main`, the release path of a configuration without a `staging` (ADR-4767)."""
+@pytest.mark.parametrize(
+    ("login", "kind", "automation"),
+    [("github-actions[bot]", "Bot", True), ("dfx-agent[bot]", "Bot", False), ("dev-one", "User", False)],
+)
+def test_a_release_names_whether_the_release_automation_opened_it(
+    rules: Rules, login: str, kind: str, automation: bool
+) -> None:
+    """`develop` -> `main`, the release path of a configuration without a `staging` (ADR-4767). The platform's App,
+    which opens the pull requests of the sessions, is not the release automation."""
     read = world()
     read.answers[f"/repos/{REPO}/rules/branches/main"] = []
     read.pulls = [
         pull(
-            user={"login": "someone", "type": kind},
+            user={"login": login, "type": kind},
             head={"sha": HEAD, "ref": "develop", "repo": {"full_name": "O/R"}},
             base={"ref": "main", "repo": {"default_branch": "develop"}},
         )

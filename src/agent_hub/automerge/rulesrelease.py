@@ -28,10 +28,11 @@ request moved to another base has none there.
 `agent_hub.automerge.conditions`), and the merge executor asks `held` once more, on its own and last before the write,
 whatever the assessment said (`agent_hub.merging.executor`).
 
-**Not asked**: a release pull request of the release automation (the kept fact `AUTOMATION`): a bot opened it from the
-repository's own branch, and it goes from one branch of the repository's release path into the next (`PAIRS`). It
-carries what was merged into the integration branch before, each change under these rules. One a person opened on the
-same pair, and one whose facts do not say so, is asked like every other.
+**Not asked**: a release pull request of the release automation (the kept fact `AUTOMATION`): its account (`AUTHOR`)
+opened it from the repository's own branch, and it goes from one branch of the repository's release path into the next
+(`PAIRS`). It carries what was merged into the integration branch before, each change under these rules. One that a
+person or a session of the platform opened on the same pair - a session's author is a bot too, the platform's App -, and
+one whose facts do not say so, is asked like every other.
 
 **Outside the core repositories** the hub reads nobody's right in advance, so no release is possible there: such a pull
 request waits for a person who merges it with their own account (ADR-3726).
@@ -66,6 +67,10 @@ RELEASED = "rules_released"
 """The fact that an admin released exactly this head, read by the deciding statement (`CORE`)."""
 AUTOMATION = "release_automation"
 """The kept fact that the release automation opened the pull request on a pair of `PAIRS` (`release_automation`)."""
+AUTHOR = "github-actions[bot]"
+"""The login of the release automation (ADR-758): `auto-release-pr.yaml` opens the release pull requests with the
+workflow token. It is the `AUTOMATION` of `.github/workflows/platform-release-source.yml`, which fails a release pull
+request of any other author."""
 PAIRS = RELEASE_PAIRS | {("develop", "main")}
 """The branch pairs `docs/a38.md` ("Rules documents") exempts, each only where it lies on the repository's release path:
 the last one only without a `staging`."""
@@ -108,12 +113,14 @@ _HELD_OUTSIDE: LiteralString = (
 def release_automation(
     pull: Mapping[str, Any], repo: str, config: Mapping[str, Any] | None, default_branch: str
 ) -> bool:
-    """The fact `AUTOMATION` of GitHub's answer `pull`: a bot opened it from the repository's own branch
-    (`pull_text.release_of`, the proof the rule on its text takes as well) on a pair of `PAIRS` that the repository's
-    trusted configuration names as its release path (`mergepolicy.profile`). A configuration that did not read names
-    none."""
+    """The fact `AUTOMATION` of GitHub's answer `pull`: the account `AUTHOR` opened it from the repository's own branch
+    on a pair of `PAIRS` that the repository's trusted configuration names as its release path (`mergepolicy.profile`).
+    A configuration that did not read names none. The rule on the text takes any bot (`pull_text.release_of`), which is
+    too wide here: the platform opens the pull requests of its sessions as a bot as well."""
+    user = pull.get("user")
+    author = user.get("login") if isinstance(user, Mapping) else None
     path = profile_of(config, default_branch, guard_removed=False).path
-    return release_of(pull, repo, PAIRS & frozenset(path))
+    return author == AUTHOR and release_of(pull, repo, PAIRS & frozenset(path))
 
 
 def held(

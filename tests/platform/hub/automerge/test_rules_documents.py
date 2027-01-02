@@ -13,6 +13,7 @@ import itertools
 import pkgutil
 from collections.abc import Iterator
 from dataclasses import fields, replace
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -23,6 +24,7 @@ from agent_hub.automerge.rules.paths import rules_document, rules_files
 from tests.platform.hub.automerge.test_conditions import NONE, NOW, broken, missing
 from tests.platform.hub.mergepolicy.corpus import REPOS, Repo
 
+ROOT = Path(__file__).resolve().parents[4]
 PACKAGES = (
     "agent_hub.automerge",
     "agent_hub.evaluation",
@@ -102,10 +104,16 @@ DIRECT = next(repo for repo in REPOS if repo.name == "DFXswiss/packages").config
 """One without a `staging`: `develop` -> `main`."""
 
 
-def opened(head: str, base: str, *, kind: str = "Bot", source: str = "DFXswiss/agent") -> dict[str, Any]:
-    """GitHub's answer of a pull request from `head` of `source` into `base` by an account of `kind`."""
+RELEASES, PLATFORM = "github-actions[bot]", "dfx-agent[bot]"
+"""The release automation's account, and the App as which the platform opens the pull requests of its sessions."""
+
+
+def opened(
+    head: str, base: str, *, login: str | None = RELEASES, kind: str = "Bot", source: str = "DFXswiss/agent"
+) -> dict[str, Any]:
+    """GitHub's answer of a pull request from `head` of `source` into `base` by the account `login` of `kind`."""
     return {
-        "user": {"login": "release-bot[bot]" if kind == "Bot" else "dev-one", "type": kind},
+        "user": {"login": login, "type": kind},
         "head": {"ref": head, "repo": {"full_name": source}},
         "base": {"ref": base, "repo": {"full_name": "DFXswiss/agent"}},
     }
@@ -122,10 +130,15 @@ def opened(head: str, base: str, *, kind: str = "Bot", source: str = "DFXswiss/a
         (CONFIG, opened("feature/x", "main"), False),
         (DIRECT, opened("staging", "main"), False),
         # opened by hand, from a fork, and under a configuration nobody read
-        (CONFIG, opened("develop", "staging", kind="User"), False),
+        (CONFIG, opened("develop", "staging", login="dev-one", kind="User"), False),
         (CONFIG, opened("develop", "staging", source="dev-one/agent"), False),
         (None, opened("develop", "staging"), False),
         ({}, opened("develop", "staging"), False),
+        # another bot, an account that only has the name, and an answer without the author
+        (CONFIG, opened("develop", "staging", login="release-bot[bot]"), False),
+        (CONFIG, opened("develop", "staging", kind="User"), False),
+        (CONFIG, opened("develop", "staging", login=None), False),
+        (CONFIG, opened("develop", "staging") | {"user": None}, False),
     ],
 )
 def test_only_the_release_automation_on_the_release_path_is_exempt(
@@ -133,6 +146,26 @@ def test_only_the_release_automation_on_the_release_path_is_exempt(
 ) -> None:
     """Red on the old state: a pull request a person opened on such a pair skipped both conditions."""
     assert rulesrelease.release_automation(pull, "DFXswiss/agent", config, "develop") is expected
+
+
+@pytest.mark.parametrize(
+    ("config", "head", "base"),
+    [(CONFIG, "develop", "staging"), (CONFIG, "staging", "main"), (DIRECT, "develop", "main")],
+)
+def test_a_session_of_the_platform_on_a_release_pair_is_not_exempt(
+    config: dict[str, Any], head: str, base: str
+) -> None:
+    """The platform's App opens the pull requests of the sessions and is a bot as well. Red while any bot counted as the
+    release automation: such a pull request skipped both conditions."""
+    pull = opened(head, base, login=PLATFORM)
+    assert rulesrelease.release_automation(pull, "DFXswiss/agent", config, "develop") is False
+    assert rulesrelease.release_automation(opened(head, base), "DFXswiss/agent", config, "develop") is True
+
+
+def test_the_release_automation_is_the_account_the_release_source_check_demands() -> None:
+    """One name in both places (ADR-758): another author of the release pull requests changes both together."""
+    workflow = ROOT / ".github" / "workflows" / "platform-release-source.yml"
+    assert f"AUTOMATION: '{rulesrelease.AUTHOR}'" in workflow.read_text("utf-8")
 
 
 def test_facts_of_a_release_that_do_not_say_who_opened_it_decide_nothing() -> None:

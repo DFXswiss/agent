@@ -77,8 +77,9 @@ Its text is `docs/a38.md`, "Rules documents", which [E-108](../KONZEPT.md#e-108)
 - The protected paths of ADR-695 section 4 stay as they are, beside this rule.
 - Ready and the light checks do not wait for the two conditions; only the merge does.
 - A release pull request of the release automation, from a branch of the repository itself, is not asked: it carries what was merged into the integration branch under this rule before.
-  Since 2027-01-01 the kept fact `release_automation` says so: a bot opened it from the repository's own branch, on a pair of `docs/a38.md` that lies on the repository's release path.
-  One a person opened on the same pair is asked like every other.
+  Since 2027-01-01 the kept fact `release_automation` says so: the release automation's account opened it from the repository's own branch, on a pair of `docs/a38.md` that lies on the repository's release path.
+  That account is `github-actions[bot]`, the author [ADR-758](758-three-environments-each-follows-its-branch.md) names and `platform-release-source.yml` demands.
+  One that a person or a session of the platform opened on the same pair is asked like every other, also when the session's author is the platform's App.
 - The coordinator waits for no person while the files are not known: the hub reads them again within its own hour, and then the session gets a job, since it alone can split a list GitHub never gives whole.
 
 ## Decisions and their reasons
