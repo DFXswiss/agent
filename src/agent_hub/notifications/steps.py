@@ -719,7 +719,9 @@ def _turn_params(org: UUID, session: UUID, kind: str, ref: str, created: datetim
     }
 
 
-def _turn_read(connection: Connection, org: UUID, session: UUID, kind: str, ref: str, created: datetime) -> bool | None:
+def _turn_read(
+    connection: Connection, org: UUID, session: UUID, kind: str, ref: str, *, created: datetime
+) -> bool | None:
     """Whether the session of the organization `org` read the result of the step `ref` in or after a turn of the
     platform that began after the ping was written at `created`; None when no such turn began (module docstring, "What
     proves")."""
@@ -756,7 +758,7 @@ def _give_up(connection: Connection, row: tuple[Any, ...], reason: str, now: dat
 
     ping, session, kind, ref, created, attempts = row[:6]
     device, org, wg, task = row[7:11]
-    read = _turn_read(connection, org, session, kind, ref, created)
+    read = _turn_read(connection, org, session, kind, ref, created=created)
     if read or (read is not None and ping != second_id(session, kind, ref, row[15])):
         asked = _settle(connection, row, read, now, effects)
         attention.refresh(connection, task, now, effects)

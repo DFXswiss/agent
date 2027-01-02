@@ -311,8 +311,8 @@ def test_the_lookup_of_a_turn_before_a_wake_is_given_up_at_volume(hub_pool: Pool
         plan = _plan(connection, steps._TURN_SQL, values)
         assert not [scan for scan in SCANNED if scan in plan], plan
         assert "audit_org_target_action_newest" in plan, plan
-        assert steps._turn_read(connection, org, session, steps.OPERATION, step, written) is False
-        read = partial(steps._turn_read, connection, org, session, steps.OPERATION, step, written)
+        assert steps._turn_read(connection, org, session, steps.OPERATION, step, created=written) is False
+        read = partial(steps._turn_read, connection, org, session, steps.OPERATION, step, created=written)
         figure(MISSED_WORK, _slowest(read), "the turn of a wake about to be given up")
         connection.execute("SET plan_cache_mode = force_generic_plan")
         try:

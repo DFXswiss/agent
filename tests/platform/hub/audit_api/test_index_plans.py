@@ -198,7 +198,8 @@ def _texts(tree: ast.AST) -> Iterator[tuple[int, str]]:
     for node in ast.walk(tree):
         if isinstance(node, ast.JoinedStr):
             parts = (
-                f"{{{ast.unparse(n.value)}}}" if isinstance(n, ast.FormattedValue) else n.value for n in node.values
+                f"{{{ast.unparse(n.value)}}}" if isinstance(n, ast.FormattedValue) else ast.literal_eval(n)
+                for n in node.values
             )
             yield node.lineno, "".join(str(part) for part in parts)
         elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in inner:

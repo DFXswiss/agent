@@ -1066,7 +1066,9 @@ def test_a_task_somebody_used_stays_open_when_its_order_reached_nobody(red: Red,
         fields = red.ops.scene.writer.browser.put(f"/v1/tasks/{task}/fields", json={"urgency": "normal"})
         assert fields.status_code == 200, fields.text
     elif used == "refused":
-        fields = red.ops.scene.writer.browser.put(f"/v1/tasks/{task}/fields", json={"urgency": "no such one"})
+        fields = red.ops.scene.writer.browser.put(
+            f"/v1/tasks/{task}/fields", json={"urgency": "no such one"}, extensions={"contract": False}
+        )
         assert fields.status_code == 400, fields.text
         rows = red.rows("SELECT org_id FROM hub.audit WHERE task_id = %s AND action = 'request.refused'", task)
         assert [row[0] for row in rows] == [None]
