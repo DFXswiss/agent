@@ -3089,7 +3089,7 @@ The backup exports none of them: a restored hub projects its audit again.
     It also counts one that a read which asked at the same time or later counted (`counted_at`): an earlier read that is written last takes no result of that one back.
     Of these only the newer one a delivery wrote after the reader asked supersedes a check of the answer: each older one of its name and workflow, or of its name alone where its own workflow is not known.
     Where its workflow is not known, it supersedes none that a read which asked later still counted beside it, and none at all where a read that asked earlier knew it already (`known_at`): GitHub still named the older one after that, so both have a place.
-    Nor does it where it did not pass and a still newer one of a known workflow supersedes it, since then no failure would be left to count.
+    Nor does it where it did not pass and a still newer one of a known workflow supersedes it, since then no failure would be left to count, also between runs the answer leaves out.
     The same holds between two runs the answer leaves out, and between one it leaves out and a newer one it names of another or no known workflow: what a read that asked later counted beside each other supersedes one another in no earlier read that is written last.
     Two runs the answer leaves out that both stood apart until the read took their ends from the mirror count beside each other as well, unless the newer one came after the reader asked.
     A read therefore marks each run it counts with the time it asked (`counted_at`, the newest), also one a delivery brought since.

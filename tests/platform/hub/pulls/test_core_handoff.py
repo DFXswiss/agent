@@ -2030,7 +2030,8 @@ def test_an_earlier_read_written_last_keeps_a_failure_a_later_one_counted(
 @pytest.mark.parametrize("kind", ["pull", "branch"])
 def test_a_failure_stays_that_only_a_superseded_failure_hides(writer: Connection, kind: str) -> None:
     """Review 1 of #5233: 41 of `CI`, whose pass this read takes from the mirror, supersedes the failed 40 without a
-    workflow, which superseded the failed 39 of `Nightly` GitHub names: no failure was left, and the CI was green."""
+    workflow, which superseded the failed 39 of `Nightly` GitHub names: no failure was left, and the CI was green. So it
+    was in a read of the branch that asked before, is written last and names none of them."""
     repo = branch_too(writer)
     stored_check(writer, repo, ("CI", "Vendor", "success", 500), kind="check_suite")
     deliver(writer, 2, 41, None, TORN, at=1100, later=1)
@@ -2040,6 +2041,8 @@ def test_a_failure_stays_that_only_a_superseded_failure_hides(writer: Connection
     failed = nightly("completed", "failure", 39)
     read_head(writer, repo, kind, named=(failed,), now=FIXED_NOW + timedelta(seconds=2))
     assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1})
+    read_head(writer, repo, "branch", named=(), now=FIXED_NOW + timedelta(seconds=1))
+    assert stored_ci(writer, "branch") == ("failure", {"failure": 1, "success": 1})
 
 
 @pytest.mark.parametrize("kind", ["pull", "branch"])

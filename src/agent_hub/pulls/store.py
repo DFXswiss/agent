@@ -548,13 +548,15 @@ def _standing(
     """The displaced `rows` that count: each but one that a newer run of the name among them supersedes, unless a read
     that asked at `now` or later counted it beside that one (`_beside`, by the stored rows `held`), or both stood apart
     until this read `ended` them: they counted beside each other so far, and nothing says that one is the other's
-    re-run, unless that one came after the read asked."""
+    re-run, unless that one came after the read asked. A newer run that `_hides_none` supersedes none."""
     before = {run for run, row in held.items() if ended.get(run) and row[10] <= now}
+    hidden = _hides_none([(row.github_id, row.workflow, row.name, row.conclusion) for row in rows])
     return [
         row
         for row in rows
         if not any(
             derive.superseded_by(row, other)
+            and other.github_id not in hidden
             and not (ended.get(row.github_id) and other.github_id in before)
             and not _beside(held[row.github_id], held[other.github_id], now)
             for other in rows
@@ -629,23 +631,28 @@ def _outrun(
 ) -> set[int]:
     """Which checks of the answer - `keys`: the workflow and the present name of each run - a newer run of the name
     supersedes whose row was written after GitHub was asked at `now` (`_replaces`, by the stored rows `held`). Each
-    pair of the two is decided for itself. A newer run that did not pass and has no known workflow, and that a still
-    newer one of a known workflow supersedes, hides none: it does not count itself, so a failure would show nowhere,
-    although one of the two belongs to another workflow than the newest. That still newer one is any of the counted
-    runs `left_out` of the answer, also one whose end this read took from the mirror."""
-    hidden = {
-        row[6]
-        for row in left_out
-        if not row[2]
-        and row[5] not in derive.SUCCESS
-        and any(other[6] > row[6] and other[2] and other[3] == row[3] for other in left_out)
-    }
+    pair of the two is decided for itself. One that `_hides_none` among the counted runs `left_out` of the answer, also
+    with one whose end this read took from the mirror, supersedes none."""
+    hidden = _hides_none([(row[6], row[2], row[3], row[5]) for row in left_out])
     written = [row for row in left_out if row[10] > now and row[6] not in hidden]
     return {
         run
         for run, (workflow, name) in keys.items()
         if not workflow.startswith(derive.APART)
         and any(run < row[6] and name == row[3] and _replaces(row, workflow, held.get(run), now) for row in written)
+    }
+
+
+def _hides_none(runs: Sequence[tuple[int, str, str, str | None]]) -> set[int]:
+    """Those of `runs`, each with its ID, workflow, name and conclusion, that did not pass and have no known workflow,
+    and that a still newer one of a known workflow supersedes: such a run does not count itself, so where it hid an
+    older failure, none would show, although one of the two belongs to another workflow than the newest."""
+    return {
+        run
+        for run, workflow, name, conclusion in runs
+        if not workflow
+        and conclusion not in derive.SUCCESS
+        and any(newer > run and known and other == name for newer, known, other, _ in runs)
     }
 
 
