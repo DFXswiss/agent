@@ -1084,9 +1084,9 @@ def test_the_commands_of_a_run_name_its_files_and_tests(
     repository.save()
     expected = {
         ONE: [
-            "pytest -n 4 'tests/test_a b.py' tests/test_a.py",
-            "pytest -m timing 'tests/test_a b.py' tests/test_a.py",
-        ],
+            "pytest -n 4 'tests/test_a b.py' tests/test_a.py::test_device tests/test_a.py::test_one",
+            "pytest -m timing 'tests/test_a b.py' tests/test_a.py::test_device tests/test_a.py::test_one",
+        ],  # not TestGroup of the same file, which the next run names
         GROUP: ["pytest -n 4 tests/test_a.py::TestGroup", "pytest -m timing tests/test_a.py::TestGroup"],
         UNITS: ["cd web && npx vitest run tests/unit.test.ts"],
         PAGES: ["cd web && npx playwright test e2e/page.spec.ts"],
@@ -1586,11 +1586,19 @@ def test_a_change_of_the_hand_off_touches_the_run_that_counts_its_statements(com
     """These tests reach the hand-off through the webhook route and import nothing of it, so no entry of `code` can name
     them: they lie in the run of its topic (#4884 added a statement, and no run it touched held them)."""
     file = "tests/platform/hub/monitoring/test_github_webhooks_kinds_timing.py"
+    counting = {
+        f"{file}::test_the_relay_hands_on_with_the_hook_s_kind_from_its_one_read",
+        f"{file}::test_the_relay_makes_no_hand_off_statement_for_an_app_hook",
+    }
     source = (ROOT / file).read_text(encoding="utf-8")
-    counting = {test.name for test in heavy.pytest_tests(source, file) if "::test_the_relay_" in test.name}
-    assert len(counting) == 2
+    inventory = heavy.Inventory(ROOT, list(heavy.pytest_tests(source, file)), {})
+    assert counting < {test.name for test in inventory.tests}
     [touched] = heavy.touched(committed, ["src/agent_hub/pulls/handoff.py"]).runs
     assert {committed.run_of(name) for name in counting} == {touched}
+    [rest] = {committed.run_of(test.name) for test in inventory.tests if test.name not in counting}
+    [command] = heavy.commands(committed, inventory, rest)
+    named = {word for word in command.split() if word.startswith(file)}
+    assert named == {test.name for test in inventory.tests} - counting
 
 
 def marked(source: str, marker: str) -> Callable[[str], bool]:

@@ -503,12 +503,17 @@ def touched(definition: Definition, files: Iterable[str]) -> Touched:
 
 def commands(definition: Definition, inventory: Inventory, name: str, out: str = ".") -> list[str]:
     """The commands that start the run `name`, from the repository, with their reports in the directory `out`. They name
-    its test files, and of a file it shares with another run the tests its paths name."""
+    its test files, and of a file it shares with another run its own tests alone: those its paths name, or each one when
+    the paths of a run of the same kind name the others, which would otherwise run here too and turn this run red."""
     [run] = [run for run in definition.runs if run.name == name]
     kind = definition.kinds[run.kind]
-    files = {file_of(test.name) for test in inventory.tests if definition.run_of(test.name) == name}
+    own = [test.name for test in inventory.tests if definition.run_of(test.name) == name]
     tests = [path for path in run.paths if "::" in path]
-    files -= {file_of(test) for test in tests}
+    files = {file_of(test) for test in own} - {file_of(test) for test in tests}
+    others = [other for other in definition.runs if other.kind == run.kind and other.name != name]
+    shared = files & {file_of(path) for other in others for path in other.paths if "::" in path}
+    tests += [test for test in own if file_of(test) in shared]
+    files -= shared
     start = f"{kind.directory}/" if kind.directory else ""
     named = shlex.join(sorted(path.removeprefix(start) for path in (*files, *tests)))
     into = f"cd {kind.directory} && " if kind.directory else ""
