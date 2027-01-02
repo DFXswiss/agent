@@ -260,9 +260,9 @@ def _commands(scene: Scene, *orders: Order) -> None:
     scene.control.commands = commands
 
 
-def _unit(scene: Scene) -> str:
-    """The ID of the check of `unit` that pull request 7 runs."""
-    [run] = [run for run in scene.control.heads[(REPO, 7)].runs if run.check.name == "unit"]
+def _unit(scene: Scene, number: int = 7) -> str:
+    """The ID of the check of `unit` that pull request `number` runs."""
+    [run] = [run for run in scene.control.heads[(REPO, number)].runs if run.check.name == "unit"]
     return str(run.check_id)
 
 
@@ -1204,17 +1204,105 @@ def test_a_last_report_without_room_in_the_book_becomes_a_check_run_later(tmp_pa
     assert (len(scene.double.statuses), scene.app.roomless) == (posted, {})
 
 
+def test_after_a_restart_a_report_without_room_still_becomes_a_check_run(tmp_path: Path) -> None:
+    """The new process knows of no such report: it reports the head again, and with room that makes the check runs."""
+    scene = Scene(tmp_path, "both")
+    scene.app.runs.kept = 0
+    scene.tick()
+    scene.finish()
+    scene.ticks(30)
+    assert scene.double.check_runs == {}
+    scene.start("both")
+    scene.ticks(30)
+    scene.finish()
+    scene.ticks(30)
+    assert [scene.runs(name)[-1][0] for name in (UNIT, LINT, ALL)] == ["success"] * 3
+    assert scene.unfinished() == []
+
+
+def _two_pulls(path: Path, results: list[tuple[int, str]], *, kept: int | None = None) -> Scene:
+    """Two pull requests on one commit, reported in both forms: the check `unit` of each ends with its result, one after
+    the other. `kept`: for how many names the book has room."""
+    path.mkdir()
+    scene = Scene(path, "both")
+    if kept is not None:
+        scene.app.runs.kept = kept
+    scene.open = [Pull(7, SHA, "develop"), Pull(8, SHA, "develop")]
+    scene.tick()
+    units = {number: _unit(scene, number) for number, _result in results}
+    for check_id in list(scene.link.results):
+        if check_id not in units.values():
+            scene.link.finish(check_id)
+    for number, result in results:
+        scene.link.finish(units[number], result)
+        scene.tick()
+    return scene
+
+
+@pytest.mark.parametrize("numbers", [(7, 8), (8, 7)])
+@pytest.mark.parametrize("states", [("passed", "failed"), ("failed", "passed")])
+def test_without_room_the_last_result_of_two_pull_requests_on_a_commit_stays_the_last(
+    tmp_path: Path, numbers: tuple[int, int], states: tuple[str, str]
+) -> None:
+    """Each report is one commit status, as with room, and the newest result stays the newest. Red on the old state: a
+    status GitHub had taken counted as not posted, so both pull requests posted theirs again with every tick, and the
+    older result could end over the newer one."""
+    results = list(zip(numbers, states, strict=True))
+    last = {"passed": "success", "failed": "failure"}[states[-1]]
+    scene, roomy = _two_pulls(tmp_path / "full", results, kept=0), _two_pulls(tmp_path / "room", results)
+    for _ in range(6):
+        scene.tick()
+        roomy.tick()
+        for name in (UNIT, LINT, ALL):
+            assert scene.statuses(name) == roomy.statuses(name)
+    assert (scene.statuses(UNIT)[-2:], scene.double.check_runs) == ([roomy.statuses(UNIT)[-2], last], {})
+    posted = len(scene.double.statuses)
+    scene.app.runs.kept = 10
+    scene.ticks(30)
+    assert scene.runs(UNIT)[-1][0] == roomy.runs(UNIT)[-1][0] == last
+    assert (len(scene.double.statuses), scene.app.roomless, scene.unfinished()) == (posted, {}, [])
+
+
+@pytest.mark.parametrize("name", [UNIT, ALL])
+def test_an_unfinished_run_the_record_names_over_the_result_takes_it(tmp_path: Path, name: str) -> None:
+    """The commit's record is read once the result is written, and it names a newer run that waits. Red on the old
+    state: that one was ended as `cancelled`, which then stood over the result for good."""
+    scene = Scene(tmp_path)
+    for reported in (UNIT, ALL):
+        _reports(scene, "success", "passed", name=reported)
+    _stands(scene, None, name=name)
+    _tidied(scene)
+    assert scene.runs(name) == [("success", "passed")] * 2
+    writes = len(scene.double.run_writes)
+    _tidied(scene)
+    assert (len(scene.double.run_writes), scene.unfinished()) == (writes, [])
+
+
+def test_a_check_that_runs_stays_the_newest_over_a_run_the_record_names(tmp_path: Path) -> None:
+    """As before, and the check still runs. Red on the old state likewise."""
+    scene = Scene(tmp_path)
+    _reports(scene, "pending", "running")
+    _stands(scene, None)
+    _tidied(scene)
+    assert scene.runs(UNIT) == [("cancelled", REPLACED)] * 2 + [("in_progress", "running")]
+
+
 def test_the_reports_without_room_are_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The oldest one is forgotten first, which costs its commit status once more, and all go with their commit."""
+    """The oldest one is forgotten first, its commit status stands, and all go with their commit."""
     monkeypatch.setattr(github, "ROOMLESS_MAX", 2)
     scene = Scene(tmp_path, "both")
     scene.app.runs.kept = 0
     for name in (UNIT, LINT, ALL, LINT, ALL, UNIT):
-        _reports(scene, "success", "passed", AWAITED, name=name)
-    assert [len(scene.statuses(name)) for name in (UNIT, LINT, ALL)] == [2, 1, 1]
+        _reports(scene, "success", "passed", name=name)
+    assert [len(scene.statuses(name)) for name in (UNIT, LINT, ALL)] == [2, 2, 2]
     assert [name for _repo, _sha, name in scene.app.roomless] == [ALL, UNIT]
-    _reports(scene, "failure", "failed", AWAITED)
+    _reports(scene, "failure", "failed")
     assert scene.statuses(UNIT) == ["success", "success", "failure"]
+    _tidied(scene)
+    assert [(name, word.state) for (*_commit, name), word in scene.app.roomless.items()] == [
+        (ALL, "success"),
+        (UNIT, "failure"),
+    ]
     asyncio.run(scene.app.tidy_runs(scene.control.config.repositories[0], set()))
     assert scene.app.roomless == {}
 
@@ -1460,7 +1548,7 @@ def test_a_full_book_forgets_no_refusal_the_hub_has_not_answered(tmp_path: Path,
     state: each name drove the refusal of another one out, whose next report was then sent again unasked."""
     scene = Scene(tmp_path, reports, pull_requests="write", contents="read", statuses="write")
     scene.record.down = True
-    held = dict.fromkeys((UNIT, LINT), AWAITED if reports == "check_runs" else None)
+    held = AWAITED if reports == "check_runs" else None  # in both forms the status is the report
     for restart in (False, True):
         if restart:
             scene.start(reports)
@@ -1468,7 +1556,7 @@ def test_a_full_book_forgets_no_refusal_the_hub_has_not_answered(tmp_path: Path,
         for _ in range(3):
             scene.time += 10
             for name in (UNIT, LINT, ALL):
-                _reports(scene, "success", "passed", held.get(name, AWAITED), name=name)
+                _reports(scene, "success", "passed", held, name=name)
         assert scene.created() == 2
         assert {name for _repo, _sha, name in scene.app.runs.places} == {UNIT, LINT}
         assert scene.logs.count("ci.check_runs_full places=2") == 1

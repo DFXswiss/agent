@@ -383,10 +383,13 @@ GitHub shows the newest check run of a name, so that one has to say the last rep
 
 1. **A last report without room in the file becomes a check run as well** (it adds to point 1 of amendment 5).
    With `both` the commit status counted as the whole report, so nobody made it again and its check run never came.
-   Now the controller makes it again until there is room, as with `check_runs`, and posts no second commit status for it.
-   It remembers at most 10,000 such reports in memory; of one forgotten, as after a restart, the status is posted once more.
+   The report still counts as made once its status is posted: made again, it would follow a newer result of another pull request on the commit.
+   The controller remembers it, and a poll creates its check run once there is room.
+   It remembers the last report of at most 10,000 names, in memory only.
+   After a restart the followed heads report again, which makes the check run; a name forgotten beyond that number gets one with its next report.
 2. **An unfinished check run newer than the one the hub names takes the report.**
    Before, the controller ended it as `cancelled`, which then stood over the result.
+   It is the same for one the hub's record of a commit names beside a report of this controller.
 3. **The hub names no check run of a device's creation under a newer one that ended with something else** (`ghmirror/cireports.py`, `decide`).
    It is the rule of point 3 of amendment 5 for the device's controller: a lost failure was found again under a newer success, and the check stayed green.
    The creation counts as missing then and is sent again after the usual wait.

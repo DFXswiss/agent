@@ -2415,10 +2415,10 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    A report the hub answered with `status` stays a status until the next report.
    While `check-runs.json` cannot be written no check run is created, since a restart would make it a second time; what changes or ends a check run that stands goes out.
    The file holds at most 10,000 names: a new one takes the place of the oldest with nothing open, and never of one that waits for the hub, such as a refused one.
-   Where every name has something open, the new one gets no check run until there is room (`ci.check_runs_full`), and its report is made again, with `both` without a second commit status.
+   Where every name has something open, the new one gets no check run until there is room (`ci.check_runs_full`): its report is made again, and with `both` its commit status is posted once and a poll creates the check run.
    The file also names each followed commit with a report of this start whose unfinished check runs the hub has not named completely yet (`unread`), and every poll asks for those again, also when no name of the commit is in the file any more.
    A file without that list names the commits of its names whose record was not read.
-   The newest check run of a name always gets the last report: an unfinished one newer than the run the hub names takes it, and under a newer one that ended with something else a new check run is made.
+   The newest check run of a name always gets the last report: an unfinished one newer than the run the hub names, or than the controller's own, takes it, and under a newer one that ended with something else a new check run is made.
    A check the definition no longer names ends as `neutral`.
    After every poll the controller ends each unfinished run that no followed head and no last word reports, with "no result: this head is no longer checked".
    Where a status of the app stands on the commit already, from before the change of the setting, it is kept up to date beside the check run until the next push.

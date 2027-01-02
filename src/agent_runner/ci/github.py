@@ -195,15 +195,15 @@ RUN_LOST = frozenset({"not_found", "gone", "unprocessable"})
 ended."""
 AWAITED = "hub_awaited"
 """The kind of a report that waits for the hub's decision on an earlier creation (`AppGitHub._find_asked`) or for room
-in the book (`Book.place`): nothing was sent, and it is made again later."""
+in the book (`Book.place`): no check run was sent, and it is made again later."""
 AS_STATUS = "hub_status"
 """The kind of a report for which the hub answered `status`: no check run is created, and it goes out as a commit status
 (`AppGitHub.status`)."""
 ASK_S = 10.0
 """How often the hub is asked the same question about a commit at most (`AppGitHub._reported`)."""
 ROOMLESS_MAX = 10_000
-"""How many reports without room in the book are remembered (`AppGitHub.roomless`); of one forgotten the commit status
-is posted once more."""
+"""How many reports without room in the book are remembered (`AppGitHub.roomless`), the oldest forgotten first: the
+commit status of such a one stands, and its name gets a check run with its next report."""
 REPLACED = "no result of its own: the newer report of this name counts"
 """The text of a check run that ends because a newer one of its name was created."""
 NEUTRAL = "neutral"
@@ -726,8 +726,8 @@ class AppGitHub:
     ended: deque[int] = field(default_factory=lambda: deque(maxlen=5_000))
     """The runs this process ended last, which the hub's record may still name unfinished."""
     roomless: dict[Key, Word] = field(default_factory=dict)
-    """The reports whose commit status GitHub took while the book had no room for their check run (`Book.place`), at
-    most `ROOMLESS_MAX`: the controller makes such a report again, and its status is not posted again then."""
+    """The last report of each name whose commit status GitHub took while the book had no room for its check run
+    (`Book.place`), at most `ROOMLESS_MAX`: a poll creates the check run once there is room (`_make_roomless`)."""
     began: float = field(init=False)
     log: Callable[[str], None] = _nothing
     failed: Callable[[str], None] = _nothing
@@ -917,8 +917,9 @@ class AppGitHub:
             raise ValueError(context)  # the approval gate's name: agent CI never reports under it (ADR-871 section 2)
         text = description if len(description) <= DESCRIPTION_MAX else description[: DESCRIPTION_MAX - 3] + "..."
         word, key = Word(state, text, target_url), (repository.key, sha, context)
-        if repository.as_statuses and self.roomless.pop(key, None) != word:
+        if repository.as_statuses:
             await self._post_status(repository, key, word)
+            self.roomless.pop(key, None)  # an older report, whose check run nobody needs any more
         if not repository.as_check_runs and key not in self.runs.places:
             return  # a name that has a check run on this commit goes on with it, or that one would contradict it
         try:
@@ -930,11 +931,8 @@ class AppGitHub:
                 self.failed("check_run")
                 self.log(f"ci.check_run_forbidden context={context} state={state}")
             if repository.as_statuses:
-                if key not in self.runs.places:  # no room in the book, so no poll knows of it: it is made again
-                    self.roomless = dict([*self.roomless.items(), (key, word)][-ROOMLESS_MAX:])
-                    raise
-                self.runs.save()
-                return  # the status says it already; the check run follows with a poll (`Place.owed`, `tidy_runs`)
+                self._said(key, word)
+                return
             if refused.kind == AWAITED:
                 raise
             if refused.kind == "forbidden":
@@ -946,6 +944,16 @@ class AppGitHub:
             return
         if not repository.as_statuses:
             await self._beside(repository, key, word)
+
+    def _said(self, key: Key, word: Word) -> None:
+        """The commit status says `word` and its check run could not be written. The report is made all the same: made
+        again it would follow a newer one of another pull request on the commit. The check run follows with a poll
+        (`tidy_runs`), by `Place.owed`, or by `roomless` where the book has no room for a place."""
+        if key not in self.runs.places:
+            self.roomless[key] = word
+            if len(self.roomless) > ROOMLESS_MAX:
+                del self.roomless[next(iter(self.roomless))]
+        self.runs.save()
 
     async def _after_refusal(self, repository: Repository, key: Key, place: Place) -> str | None:
         """Ask the hub about the report GitHub refused as a check run (`Place.refused`, E-76): the report it lets go out
@@ -1472,8 +1480,8 @@ class AppGitHub:
         - an earlier run GitHub did not let end is ended, an unfinished run behind its last report is brought up to it
           (GitHub had refused it, `forbidden`, and the hub answered since, or its creation got no answer), and a status
           that stands beside it as well (`_beside`);
-        - a last report that went out as a status alone while the hub was awaited is written as a check run
-          (`Place.owed`);
+        - a last report that went out as a status alone is written as a check run: one for which the hub was awaited
+          (`Place.owed`), and one the book had no room for (`_make_roomless`);
         - commits with nothing left to do are forgotten.
 
         A failed call is counted and logged; the next poll does the rest."""
@@ -1494,9 +1502,36 @@ class AppGitHub:
         self.runs.forget(repository.key, shas)
         known = {key[:2] for key in self.runs.places} | self.runs.unread
         self.partly = {commit: words for commit, words in self.partly.items() if commit in known}
+        await self._make_roomless(repository, shas)
+        self.runs.save()
+
+    async def _make_roomless(self, repository: Repository, shas: set[str]) -> None:
+        """Create the check runs the book had no room for (`roomless`), oldest first, until it is full again; those of
+        commits nobody follows any more are forgotten. One with a place is the place's from then on, whatever became of
+        the creation (`Place.owed`)."""
         for key in [key for key in self.roomless if key[0] == repository.key and key[1] not in shas]:
             del self.roomless[key]
-        self.runs.save()
+        for key in [key for key in self.roomless if key[0] == repository.key]:
+            word = self.roomless.get(key)
+            if word is None:
+                continue  # a newer report took its place meanwhile
+            try:
+                await self.check_run(
+                    repository,
+                    key[1],
+                    state=word.state,
+                    context=key[2],
+                    description=word.description,
+                    target_url=word.link,
+                )
+            except GitHubUnavailable as error:
+                if key not in self.runs.places:
+                    return  # still no room, and none for the others either
+                self._not_done(error)
+                if error.kind not in ("forbidden", AWAITED, AS_STATUS):
+                    self.roomless.pop(key, None)
+                    return  # GitHub does not answer now
+            self.roomless.pop(key, None)
 
     async def _tidy_place(self, repository: Repository, key: Key, place: Place, shas: set[str]) -> None:
         """`tidy_runs` for one name on one commit."""
@@ -1520,14 +1555,19 @@ class AppGitHub:
             return
         if key[:2] not in self.runs.standing:
             await self._read_commit(repository, key[1])
-            await self._end_older(repository, key, place)  # what the read found; the names after this one end theirs
+            # what the read found; the names after this one do theirs, those before it with the next poll
+            if place.open and place.asked is None and place.shown != word:
+                await self._show(repository, key, place, word)
+            await self._end_older(repository, key, place)
         await self._beside(repository, key, word)
 
     async def _read_commit(self, repository: Repository, sha: str) -> None:
         """Take up what the hub's record names on a commit and this controller does not know: the App's statuses
-        (`partly`) and its unfinished check runs, as after a lost file. What it names is taken at once; the commit is
-        done (`Book.standing`) once the hub says that nothing an earlier controller wrote is still under way
-        (`Reports.settled`). Until then, and while the hub cannot tell, a later poll asks again (`Book.unread`)."""
+        (`partly`) and its unfinished check runs, as after a lost file. One of a name this controller reported is
+        brought to that report where it is the newest (`_take_up`), and every other one is ended, by this poll or the
+        next. What the record names is taken at once; the commit is done (`Book.standing`) once the hub says that
+        nothing an earlier controller wrote is still under way (`Reports.settled`). Until then, and while the hub cannot
+        tell, a later poll asks again (`Book.unread`)."""
         self.runs.unread.add((repository.key, sha))
         found = await self._reported(repository, sha)
         if found is None or not found.kept:
@@ -1538,6 +1578,9 @@ class AppGitHub:
             place = self.runs.places.get(key)
             if place is not None and place.asked is not None:
                 whole = False  # the run of that creation is no earlier one (`_find_asked`)
+                continue
+            if place is not None and place.word is not None:
+                self._take_up(found.runs, key, place)  # a newer one gets the report: ended it would stand over it
                 continue
             left = self._unfinished(found.runs, key, place or Place())
             if left and (place := self.runs.place(key)) is not None:
