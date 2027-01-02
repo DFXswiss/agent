@@ -1632,13 +1632,10 @@ describe('the one overview of all tasks', () => {
     midnight.setHours(0, 0, 0, 0);
     expect(new URLSearchParams(asked()[0]!.target.split('?')[1]).get('since')).toBe(midnight.toISOString());
     broken = false;
-    await waitFor(
-      () => {
-        act(() => vi.advanceTimersByTime(AGAIN_MS));
-        expect(screen.getByTestId('overview.elsewhere')).toHaveAttribute('data-total', '1');
-      },
-      { timeout: 4000 },
-    );
+    // the failed answer is taken in, then its time passes; never inside `waitFor`, whose own interval is that clock's
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    act(() => vi.advanceTimersByTime(AGAIN_MS));
+    expect(await screen.findByTestId('overview.elsewhere', {}, { timeout: 4000 })).toHaveAttribute('data-total', '1');
   });
 
   it('applies a search and an order only to the whole list, and keeps the rows of a failed read', async () => {

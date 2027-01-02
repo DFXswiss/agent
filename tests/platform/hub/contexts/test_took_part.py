@@ -316,7 +316,7 @@ def test_every_change_of_the_rows_and_links_keeps_the_stored_parts(
             ("UPDATE hub.pr_involvement SET at = at + interval '1 hour' WHERE task_id = %(second)s", [2]),
             ("UPDATE hub.pr_link SET task_id = %(second)s", [2]),
             ("DELETE FROM hub.pr_involvement WHERE task_id = %(second)s", [2]),
-            ("UPDATE hub.pr_link SET epoch = 2", [1, 1]),
+            ("UPDATE hub.pr_involvement SET epoch = 2", [1, 1]),
             ("DELETE FROM hub.pr_link", [1]),
             ("UPDATE hub.pr_involvement SET role = 'read'", [1]),
             ("DELETE FROM hub.pr_involvement", []),
