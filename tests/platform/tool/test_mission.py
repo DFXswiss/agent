@@ -81,7 +81,15 @@ def test_the_default_fits_its_contract_and_names_nobody() -> None:
     assert credentials.valid_body(KIND["mission"], {"text": text})
     assert re.findall(r"https?://|@|#[0-9]|\b[\w-]+/[\w-]+\b", text) == []
     # the order of a pass
-    points = ["Red checks", "Missing heavy", "Questions", "Pull requests with", "Merge blockers", "Stuck", "Finished"]
+    points = [
+        "Red checks",
+        "Red, missing or old rows of the heavy runs",
+        "Questions",
+        "Pull requests with",
+        "Merge blockers",
+        "Stuck",
+        "Finished",
+    ]
     assert re.findall(r"^\d\. (" + "|".join(points) + ")", text, re.MULTILINE) == points
 
 

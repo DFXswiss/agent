@@ -29,6 +29,32 @@ def test_a_row_renewed_on_develop_meanwhile_keeps_its_line_and_is_named() -> Non
     assert (carried.text, carried.newer) == (LIST, ("b",))
 
 
+@pytest.mark.parametrize("entries", [True, False])
+@pytest.mark.parametrize("row", ["", "test,fail"], ids=["no row", "a row"])
+@pytest.mark.parametrize("end", ["\n", "\r\n"], ids=["LF", "CRLF"])
+def test_the_header_is_never_replaced(end: str, row: str, entries: bool) -> None:
+    """Also for a test run with the name of its first column, whose own line is replaced as usual."""
+    text = end.join([HEAD.strip(), "a,fail", *filter(None, [row]), ""])
+    assert carry(text, [change("test", HEAD.strip(), "test,pass")], entries=entries).text == text
+    if row:
+        carried = carry(text, [change("test", row, "test,pass")], entries=entries)
+        assert carried.text == text.replace(row, "test,pass")
+
+
+@pytest.mark.parametrize(("good", "taken"), [(None, True), (True, False), (False, True)])
+@pytest.mark.parametrize("named", ["500,", "900,It waits."])
+def test_a_line_is_judged_by_the_maximum_it_gets(named: str, good: bool | None, taken: bool) -> None:
+    """630 ms are over the 500 ms of the line on develop, whatever maximum the change names."""
+    at = "2026-12-20T01:00:00Z"
+    text = f"endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason\nGET /a,9,{at},,500,\n"
+    becomes = "GET /a,630,2026-12-27T01:00:00Z,"
+    was = f"GET /a,9,{at},,{named}"
+    new = Change("response-times", "GET /a", was, f"{becomes},{named}", measured=good is None, good=good)
+    carried = carry(text, [new], entries=False)
+    assert carried.text == (text.replace(f"GET /a,9,{at},", becomes) if taken else text)
+    assert carried.refused == (() if taken else (new,))
+
+
 @pytest.mark.parametrize(("entry", "place"), [("GET /a", 0), ("POST /b", 2), ("GET /d", 3)])
 @pytest.mark.parametrize("between", ["", "\n"])
 def test_a_row_only_an_entry_had_gets_its_line_at_its_place(entry: str, place: int, between: str) -> None:

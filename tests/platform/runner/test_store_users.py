@@ -31,15 +31,13 @@ from agent_runner.store.cluster import (
     store_owner,
     store_user,
 )
-from agent_runner.store.migrate import migrate
 from agent_runner.vm import cli as vm_cli
 
 
 @pytest.fixture
-def store_dsn(runner_dsn: str) -> str:
+def store_dsn(migrated_dsn: str) -> str:
     """A migrated runner store."""
-    assert migrate(runner_dsn).status == "applied"
-    return runner_dsn
+    return migrated_dsn
 
 
 def _tools(stops: list[Path], *, running: Any = None, ensure: Any = None, dsn: str = "") -> ClusterTools:

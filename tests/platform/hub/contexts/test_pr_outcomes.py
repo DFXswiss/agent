@@ -4,6 +4,7 @@ completed (`agent_hub.tasks.completion`)."""
 
 from __future__ import annotations
 
+import threading
 from typing import Any
 from uuid import UUID
 
@@ -127,6 +128,26 @@ def test_an_unchanged_report_of_a_closed_task_locks_nothing(
     later = item(session, at="2026-11-30T09:16:00.000Z")
     assert report(checkpoints, later)[1]["items"] == [answer(TAG, task, "closed")]
     assert locked == [[], [task]]
+
+
+def test_a_report_never_waits_for_the_key_share_of_a_watch_report(checkpoints: Checkpoints) -> None:
+    """`POST /v1/device/pr-watch` holds its links `FOR KEY SHARE` while it waits for the audit lock (`watch._lock`),
+    which this report holds when it writes its links (`completion._STORE_ALL`): it takes a lock that share does not
+    conflict with, else the two deadlock."""
+    task, session = checkpoints.outbox.session()
+    assert link(checkpoints, session)[0] == 200
+    assert link(checkpoints, session, tag=OTHER)[0] == 200
+    found: list[tuple[int, Any]] = []
+    worker = threading.Thread(target=lambda: found.append(report(checkpoints, item(session), item(session, tag=OTHER))))
+    with checkpoints.outbox.hub.pool.connection() as watching:
+        with watching.transaction():
+            watching.execute("SELECT 1 FROM hub.pr_link WHERE wg_id = %s FOR KEY SHARE", (checkpoints.outbox.desk.wg,))
+            worker.start()
+            worker.join(5)
+            finished = not worker.is_alive()
+        worker.join(10)
+    assert finished
+    assert found == [(200, {"items": [answer(TAG, task, "open", "agent"), answer(OTHER, task, "open", "agent")]})]
 
 
 def test_no_task_to_lock_takes_no_audit_lock(checkpoints: Checkpoints) -> None:

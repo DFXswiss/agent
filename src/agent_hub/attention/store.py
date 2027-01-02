@@ -66,6 +66,7 @@ frames and signals in that order. `refresh` is `refresh_all` of one task.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -353,10 +354,12 @@ _INPUTS = (
     f" CASE WHEN {_RESTED} THEN {unsaved_sql('t.id')} END,"
     # rule 6 (ADR-4685): the hub gave up a wake of the main session, which began no turn since (`LINK_OPEN` says why
     # it asks for one row in the order of the index, here `session_ping_undelivered`). The turn began after that by the
-    # clock of its device too: a device that was away reports a turn of before when it comes back
+    # clock of its device too: a device that was away reports a turn of before when it comes back. A turn of a prompt of
+    # the platform (`sessions.prompts.PLATFORM_TURN`), such as a conflict notice, told nobody the end of the step
     " (SELECT true FROM hub.session_ping g WHERE g.session_id = m.id AND g.delivered_at IS NULL"
     " AND g.gave_up_at IS NOT NULL AND g.gave_up_at >= COALESCE((SELECT LEAST(w.received_at, w.at)"
-    " FROM hub.session_transition w WHERE w.session_id = m.id AND w.state = 'working' ORDER BY w.seq DESC LIMIT 1),"
+    " FROM hub.session_transition w WHERE w.session_id = m.id AND w.state = 'working'"
+    " AND w.reason IS DISTINCT FROM 'platform_prompt' ORDER BY w.seq DESC LIMIT 1),"
     " '-infinity'::timestamptz) ORDER BY g.created_at LIMIT 1) IS NOT NULL,"
     # rule 6 (ADR-4685, KONZEPT E-106): since when the hub is waking the main session for the end of a step - the end of
     # the oldest step whose wake is neither delivered nor given up (the same index; an aggregate reads every row its
@@ -1059,7 +1062,26 @@ def refresh_all(
     them (ADR-1191): the rows locked in the order of their task IDs, the inputs read, the changed records written and
     read back together; the frames and signals in the order of the task IDs. The tasks whose record changed.
     `closed`: the caller closed the tasks in this transaction (`agent_hub.tasks.completion`), so their inputs are read
-    as `read_closed_all` reads them. `pull_known`: as `read_inputs_all` takes it."""
+    as `read_closed_all` reads them. `pull_known`: as `read_inputs_all` takes it.
+
+    The statements run in a pipeline of their own, or in the one the caller opened: every writer of the audit chain
+    waits while this transaction holds the audit lock, so what needs no answer in between goes out together, here as in
+    a page of pull request outcomes (`agent_hub.tasks.completion.report`). The pipeline's end waits for every statement
+    and raises the first failure, inside the caller's transaction."""
+    with nullcontext() if connection.pgconn.pipeline_status else connection.pipeline():
+        return _refresh_all(connection, task_ids, now, effects, closed=closed, pull_known=pull_known)
+
+
+def _refresh_all(
+    connection: Connection,
+    task_ids: Sequence[UUID | str],
+    now: datetime,
+    effects: Effects,
+    *,
+    closed: bool,
+    pull_known: Mapping[UUID, str] | None,
+) -> set[UUID]:
+    """The steps of `refresh_all`, in pipeline mode."""
     ids = sorted(set(_ids(task_ids)))
     # the inputs of the derivation - of a closed task `_CLOSED_INPUTS` - are read with the lock of the records, in the
     # same wait

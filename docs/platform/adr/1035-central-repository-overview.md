@@ -65,7 +65,7 @@ A watched repository (`hub.repo_watch`) belongs to an organization and one of it
 unless the admin names another): its name `<owner>/<name>` is sealed under that workgroup's key (`sealed`, section 5)
 with the epoch; the hub keeps the ID, organization, workgroup, epoch, who added it and when, and who removed it and
 when.
-Removing an entry sets `removed_at` (rule [E-66](../KONZEPT.md#e-66): the row and everything read for it stay).
+Removing an entry sets `removed_at` (the row and everything read for it stay, a choice of this design and not a demand of [E-66](../KONZEPT.md#e-66)).
 
 - Readable for every reader of the workgroup (every member reads the default workgroup; every org admin reads every
   workgroup, ADR-058).
@@ -277,7 +277,7 @@ The owner, 2026-12-14: a person leaves pull requests they chose to ignore out of
 [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) ("Coordination with open pull requests") re-keys the list from the tags the client computed and sealed onto the hub's own row of the pull request, `hub.core_pull`, and lets the hub filter the ignored ones out of the reader's answer; this amendment is written as re-keyed.
 
 - `hub.core_pull_ignore` (migration `20261214222314_core_pull_ignore`) keeps one row per person and pull request of a core repository, on its row of `hub.core_pull`.
-- Removing a row sets `removed_at` (rule [E-66](../KONZEPT.md#e-66)); ignoring the pull request again adds a new row.
+- Removing a row sets `removed_at` (a choice of this design, not a demand of [E-66](../KONZEPT.md#e-66)); ignoring the pull request again adds a new row.
 - `GET /v1/orgs/{org}/pulls/ignores`, `POST /v1/orgs/{org}/pulls/ignores {repo, number}` (`owner/name` or the alias) and `POST /v1/orgs/{org}/pulls/ignores/{id}/remove` are open to every member of the organization, each only for their own rows (at most 500 active rows per person and organization).
   A row of a repository no longer listed is kept and counted, and listed again once the repository is.
 - They are audited as `pull_ignore.add` and `pull_ignore.remove`; the list is the read `read.org.pull_ignores`.

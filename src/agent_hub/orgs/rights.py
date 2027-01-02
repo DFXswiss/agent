@@ -139,23 +139,25 @@ def can(
 _READERS = (
     "SELECT w.id, w.org_id, EXISTS (SELECT 1 FROM hub.wg_access a JOIN hub.org_member m ON m.org_id = w.org_id"
     " AND m.principal_id = a.user_id AND m.removed_seq IS NULL"
-    " WHERE a.wg_id = w.id AND a.user_id = %s AND a.revoked_seq IS NULL)"
-    " FROM hub.wg w WHERE w.id = ANY(%s::uuid[])"
+    " WHERE a.wg_id = w.id AND a.user_id = %(user)s AND a.revoked_seq IS NULL),"
+    " EXISTS (SELECT 1 FROM hub.support_release r JOIN hub.support_person p ON p.user_id = %(user)s AND p.active"
+    " WHERE r.wg_id = w.id)"
+    " FROM hub.wg w WHERE w.id = ANY(%(wgs)s::uuid[])"
 )
-"""Per known workgroup of a list its org and whether the user's own access opens it (`wg_access` is not None)."""
+"""Per known workgroup of a list its org, whether the user's own access opens it (`wg_access` is not None) and whether a
+support release does (`support.release_access` is not None)."""
 
 
 def readable_wgs(connection: Connection, user_id: UUID | str, wg_ids: list[UUID]) -> dict[UUID, UUID]:
     """The org of every workgroup of `wg_ids` on which the user holds `wg:read`, exactly as `wg_org` and `can(WG_READ)`
-    per workgroup answer it, in one statement for the workgroups the user's own access opens (`_READERS`); only a known
-    workgroup without it is asked through `can` (the support release of ADR-096 and its first-access record), an
-    unknown one is left out; an empty list answers `{}` (the statement finds no row)."""
-    rows = connection.execute(_READERS, (user_id, list(dict.fromkeys(wg_ids)))).fetchall()
-    found: dict[UUID, UUID] = {}
-    for wg, org, own in rows:
-        if own or can(connection, user_id, WG_READ, wg_id=wg):
-            found[UUID(str(wg))] = UUID(str(org))
-    return found
+    per workgroup answer it, in one statement however many they are (`_READERS`). Those only a support release opens
+    (ADR-096) record their first access together in a second one; an unknown workgroup is left out, and an empty list
+    answers `{}` (the statement finds no row)."""
+    rows = connection.execute(_READERS, {"user": user_id, "wgs": list(dict.fromkeys(wg_ids))}).fetchall()
+    released = [wg for wg, _org, own, release in rows if release and not own]
+    if released:
+        support.note_access(connection, released, user_id)
+    return {UUID(str(wg)): UUID(str(org)) for wg, org, own, release in rows if own or release}
 
 
 def _holding(holds: str) -> str:
