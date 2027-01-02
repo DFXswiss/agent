@@ -55,8 +55,9 @@ The hub keeps no prompt table: everything is derived from rows it already has (a
   `withdrawn_at`: at once for a session without a device, else when the device reported `session.prompt_withdrawn`)
   leaves the routing by its event ID: it never counts as delivered and the rest keep their order. The device reports
   a withdrawal through the same ordered outbox as the transitions, so the hub learns of it before the acceptance of a
-  later prompt. A prompt that is pending in several sessions (the ended session and the one it was carried to) is
-  **held** by the last of them (`holders`).
+  later prompt; the failure of a start goes ahead of the outbox only while no such report waits before it (ADR-048). A
+  prompt that is pending in several sessions (the ended session and the one it was carried to) is **held** by the last
+  of them (`holders`).
 
 - **Starts (ADR-1191, KONZEPT E-87).** The routing of a main session depends on the ones before it only through what
   its predecessor hands on. A main session whose predecessor ended (`stopped`/`failed`) and hands it nothing is a

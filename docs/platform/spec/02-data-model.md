@@ -1311,9 +1311,14 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     `retired_session` (hub migration `20270101222500_core_pull_order_retired_session`): the session a retired order was for, moved there from `session_id`, by which every release of the hub finds the orders to list; such a late report moves it back.
     The device of the session reports a notice delivered (`agent_hub.notices.pull`); never deleted (E-66), every overwrite is kept by `hub.keep_row()`.
 - Table: `core_pull_wait` **(new, ADR-1517 section 10)**
-  - Columns: `pull_id` PK (the ID of a `core_pull` row, no foreign key), `org_id`, `head_sha` (40 or 64 lower-case hex), `awaited` text NULL (a word of `agent_hub.openpulls.wakes.STEPS`, or the ID of the session or operation that has the step), `since` NULL (set exactly with `awaited`), `outdated_since` NULL; writer grants SELECT, INSERT, UPDATE
+  - Columns: `pull_id` PK (the ID of a `core_pull` row, no foreign key), `org_id`, `head_sha` (40 or 64 lower-case hex), `awaited` text NULL (a word of `agent_hub.openpulls.wakes.STEPS`, the ID of the session or operation that has the step, or `free`), `since` NULL (set exactly with `awaited`), `outdated_since` NULL,
+    `offered_seconds` integer, 0 by default (CHECK `core_pull_wait_offered`, never negative); writer grants SELECT, INSERT, UPDATE
   - Notes: what the next step of an own open pull request waits for at its head, and since when the guard sees it (hub migration `20261231071500_core_pull_order_limit`, `agent_hub.openpulls.wakes.seen`).
-    Only another head, another awaited thing or the reopening of the pull request moves `since`; a push to the base moves neither.
+    While something is awaited, only another head, another awaited thing or the reopening of the pull request moves `since`; a push to the base moves neither.
+    `awaited` is `free` (`wakes.FREE`) once a wait ended and nothing is awaited any more; `since` is then when a pass of the guard first saw that.
+    A new notice, or the end of a time in which the stored next step was outdated, moves that `since` as well; another head does not, so `head_sha` may then name an older head.
+    `awaited` is null only before the first wait and after the reopening of the pull request.
+    `offered_seconds` (hub migration `20270101165900_core_pull_wait_offered`): how long the newest notice was on offer before `since`, at most 600 (`wakes.GUARD_AFTER`), so short waits do not start that time anew (`wakes.ordered` sets it to 0 with each new notice).
     The foreign key on `pull_id` was dropped (hub migration `20261231233500_core_pull_wait_reference`): its check locked the row of `core_pull` while the guard waited for the audit lock, and the registration of a review record takes the two the other way round.
     `outdated_since`: since when the passes of the guard see no `core_pull_shown` row of the pull request as it is now.
     Derived, written only when a pass sees something else than the one before, so a replaced row is not kept (§2.10, class `3c`) and no export carries it.
@@ -3247,10 +3252,11 @@ The backup exports none of them: a restored hub projects its audit again.
     The entry's own `settled_at` is when a pass last checked the figures against the rows, also while a repository is behind: the time of the total at which the chart over time ends (section 17); an entry a hub from before stored has none, and `counted_at` holds.
     The first save of a setting writes the row, and the migration did for the settings before it; the job `coordinator.next_steps` keeps it.
     After every change of the setting the job `coordinator.saved_settings` writes it at once from the stored state (CONTRIBUTING E-105): a repository with an open pull request keeps its entry, its count by the rule above and its `worked_at`, so `counted_at` stays while one has.
-    A core repository without a current count in its entry, for example at the first save of a setting, takes one from `core_repo_worked` when a pass worked out all of it at most 10 minutes back and each of its open pull requests has a row of `core_pull_shown` of its present facts; its `worked_at` is that pass's.
+    A core repository without a current count in its entry, for example at the first save of a setting, takes one from `core_repo_worked` when a pass worked out all of it at most 10 minutes back and each of its open pull requests has a row of `core_pull_shown` of its present facts, and none with facts newer than that pass's listing has a row stored since; its `worked_at` is that pass's.
 - Table: `core_repo_worked` **(new, #5163)**
   - Columns: `repo_id` PK FK → `core_repo`, `org_id`, `worked_at`; writer grants SELECT, INSERT, UPDATE
   - Notes: when a pass of the job `coordinator.next_steps`, on any hub, last worked out every open pull request of a listed core repository it listed (hub migration `20270101172000_core_repo_worked`); only moved forward.
+    `worked_at` is the time of the pass's listing; the pass notes without the lock of the organizations (#5337).
     Read by the job `coordinator.saved_settings` (above).
     Derived (§2.10, class `3c`) and in no export: a restored hub's next pass writes it again.
 - Table: `core_pull_figure` **(new, ADR-1516 section 13)**
@@ -4801,7 +4807,7 @@ wipe never changes the identity (legacy rule).
     While such a prompt is neither accepted nor refused, a prompt with another ID that holds one of its jobs waits (`pending`), at most `PENDING_S` (15 minutes) of the session's rest, added up over its turns, because the guest may have lost it.
     Its acceptance or refusal sends `NOTIFY runner_notices` in the transaction that stores it (`agent_runner.notices.session_state`), which wakes the fetch after the commit.
     A registration again with another list keeps only what both lists hold until the guest answers, or the whole new list when the refusal of the attempt bound before was read: with `2xx` it holds the new list, with a refusal other than `state_conflict` (as `id_conflict`) the list kept before (`_keeping`).
-    Without such an answer the shorter list stays, and a job only one of them names is not held back.
+    Without such an answer the shorter list stays until the acceptance names the registration the guest took (`notice_attempts`), and a job only one of them names is not held back.
     An answer that could not be stored stays in the runner's memory (`Memory.unstored`) and is stored before anything else is handed (`_store_answers`).
     A new prompt of the coordinator is stored with an empty list, which says that nothing of it was sent yet (`acting.continuation`, `holds_jobs`).
     NULL there is the prompt of an older runner, which may have registered it: only the job that names it counts as its content until the guest answers `2xx`.
@@ -4829,6 +4835,14 @@ wipe never changes the identity (legacy rule).
     Once the guest accepted the prompt, every fetch reports it until the hub took it or answered `404`, listed or not, also after a restart of the daemon (`unreported`, `cleared`).
     A prompt the guest refused or never took reports nothing, and one an older runner handed has no value.
   - Statements: `_SEND` and `_CLEAR` update one row by the primary key `prompt_id`; `_UNREPORTED` reads at most `BOUND_LIMIT` (100) rows after the last row of the page before, a range of the partial index in its order.
+- Column: `platform_prompt.notice_attempts` jsonb NULL (#5547, runner migration `20270102012500_platform_prompt_attempts`)
+  - Notes: what each registration of the prompt named, until the guest accepted one: a list of `{first, last, covers}` in the order they were sent, where the registrations from the attempt `first` to the attempt `last` named `covers` (`agent_runner.credentials.acting.sent_with`).
+    It is written with `notice_covers` right before a registration goes to the guest, for the kinds that keep `notice_covers`, and holds IDs only, at most 20 entries (`SENT_ITEMS`), the newest ones.
+    The guest's `prompt_accepted` names the attempt it took: `notice_covers` becomes exactly what that one named, and the column NULL again (`acting.prompt_accepted`).
+    So a refused row that only the retry named is reported although the retry's answer was lost, also after a restart of the daemon.
+    A later answer of the guest to a registration still under way no longer changes `notice_covers` then (`notices.delivery._BACK`).
+    Without an attempt in the record (an older guest), or without an entry for it, `notice_covers` stays what every registration named.
+  - Statements: `_KEPT` reads and `_SEND` writes it with the one row they read and write anyway; `acting._MATCHED` updates one row by the primary key `prompt_id`, once per accepted prompt with an entry.
 - Table: `prompt_delivery`
   - Columns: `event_id` PK, `session_id`, `state` CHECK in (`pending`,`registered`,`typed`,`accepted`,`refused`,`failed`,`withdrawn`), `via_agent` bool (the hub reported the author's agent, KOR-46), `updated_at`
   - Notes: `withdrawn`: final, never handed to a guest (ADR-083 §3)

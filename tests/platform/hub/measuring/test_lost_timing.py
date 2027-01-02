@@ -18,6 +18,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db.pool import transaction
 from agent_hub.measuring import rules, standstill, store
 from tests.platform.hub import statement_budget
 from tests.platform.hub.capacity.test_moves import Moves
@@ -144,3 +145,27 @@ def test_the_pass_that_looks_for_a_standstill_at_volume(
     started = time.perf_counter()
     standstill.moved(scene.context, job=lost[0].job_id)  # the look after an event, while the run stands still
     print("ADR-1191 standstill.moved ms:", round((time.perf_counter() - started) * 1000, 1))
+
+
+@pytest.mark.timing
+@pytest.mark.usefixtures("lost")
+def test_the_error_of_a_standstill_and_the_last_refusal_at_volume(scene: Moves) -> None:
+    """Beside the same volume: the read of the last refusal, with every VM of the run given back, and the error kept at
+    the run with its frame, another one each time, which reads the run again under its lock and writes it."""
+    given = "UPDATE hub.measuring_job SET state = 'waiting', refused_at = %s, refused_why = 'no_capacity'"
+    given += ", device_id = NULL, placed_at = NULL, claim = NULL, started_at = NULL WHERE state = 'placed'"
+    scene.desk.execute(given, scene.now())
+    times = standstill._times(scene.now())
+    reads, writes = list[float](), list[float]()
+    for number in range(TRIES):
+        with transaction(scene.context.pool) as connection:
+            [run] = [standstill.Run(*row) for row in connection.execute(standstill._UNDER_WAY, times).fetchall()]
+            asked = {"run": run.id, "org": run.org_id, "moved": scene.now() - timedelta(days=1)}
+            started = time.perf_counter()
+            assert connection.execute(standstill._REFUSED, asked).fetchone() == ("no_capacity", True)
+            reads.append(time.perf_counter() - started)
+        started = time.perf_counter()
+        assert standstill._keep_code(scene.context, run, f"error_{number}", times, tells=True)
+        writes.append(time.perf_counter() - started)
+    print("ADR-1191 standstill._REFUSED ms:", [round(seconds * 1000, 1) for seconds in reads])
+    print("ADR-1191 standstill._keep_code ms:", [round(seconds * 1000, 1) for seconds in writes])

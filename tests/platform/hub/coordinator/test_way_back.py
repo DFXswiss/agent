@@ -111,6 +111,17 @@ def _withdraw(ops: Ops) -> int:
 
 
 def _guard(ops: Ops, now: datetime) -> dict[str, int]:
+    """One pass of the guard once the hub built the facts of every pull request's newest change, which the guard waits
+    for first (`agent_hub.openpulls.jobs`); that wait has tests of its own (`openpulls/test_openpulls_events.py`)."""
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base, %s, true, %s,"
+        " GREATEST(p.read_at, p.changed_at) FROM hub.core_pull p WHERE p.org_id = %s ON CONFLICT (repo_id, number)"
+        " DO UPDATE SET head_sha = EXCLUDED.head_sha, source_read_at = EXCLUDED.source_read_at",
+        Jsonb({"checks": "pending", "light_missing": False, "red_checks": False, "heavy_rows_v2": "success"}),
+        now,
+        ops.desk.org,
+    )
     return guard_jobs.sweep(_context(ops, now))
 
 

@@ -105,6 +105,8 @@ def test_replays_announce_nothing(emitted: list[object], published: MemoryPublis
         ("session.output", "consumed"),
         ("prompt", "consumed"),
         ("settings.skills", "consumed"),
+        ("operation.params", "unconsumed"),
+        ("operation.result", "unconsumed"),
         ("session.tool", "unconsumed"),
         ("session.hook", "unconsumed"),
         ("workvm.run", "unconsumed"),
@@ -117,8 +119,8 @@ def test_the_events_hint_goes_only_with_a_consumed_kind(
 ) -> None:
     """The device hint follows `HINTED_KINDS`: `events` for a consumed kind, `events` with the internal field
     `UNCONSUMED` (sent without it and only to a runner without `wait.self_pull`, `tests/platform/hub/stream/test_ws.py`)
-    for another one, nothing for a watched kind; the browser frame and the signal `event.appended` go with every kind,
-    the browser frame never with the internal field."""
+    for another one and for one a device fetches by name (`FETCHED_KINDS`), nothing for a watched kind; the browser
+    frame and the signal `event.appended` go with every kind, the browser frame never with the internal field."""
     devices = sorted([new_id(), new_id()])
     stored = _stored(kind=kind, devices=frozenset(devices))
     notify.announce([stored])
