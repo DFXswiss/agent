@@ -351,7 +351,9 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "connected agent with full access, runs `agent-platform wg settings publish --wg <wg_id>`; the hub takes its "
         "constraints from nobody else. Everybody else with write access to the workgroup, and their connected agent "
         "with full access alike, saves the settings once more, which publishes them (`agent-platform wg settings "
-        "--wg <wg_id> --pr-draft-default <true|false>` with the present value changes nothing else)."
+        "--wg <wg_id> --pr-draft-default <true|false>` with the present value changes nothing else). While "
+        "`merge_constraints` is `disputed`, the hub takes no publication for that save from anybody: then the person "
+        "who made it saves the settings once more as well."
     ),
     ("constraints_unpublished", "constraints_mismatch"): (
         "The hub got different merge constraints for the same save of the workgroup settings (event `seq`). It trusts "
