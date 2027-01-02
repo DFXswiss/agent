@@ -1025,8 +1025,9 @@ point 9), or a subagent whose refused turn is still continued: then it waits wit
   never in the hot path.
 - Clean-up at the start: the daemon deletes the reserve VMs an earlier runner left, which are session VMs in the state `pool` and entries of the former work VM pool, and frees their disk.
   Goldens and every assigned VM stay.
-  For the session VMs this is the first step of each round of task `vm-upkeep` (`VmManager.reserve_pass`), right after the start reconciliation: the row becomes `deleted`, then the instance goes.
-  It logs `vm.reserve_deleted {vm_id, lima_name}`, or `vm.reserve_delete_failed {vm_id, lima_name, code}` and tries again in the next round; after a restart the reconciliation deletes such an instance.
+  For the session VMs this is the first step of each round of task `vm-upkeep` (`VmManager.reserve_pass`), right after the start reconciliation: the row becomes `deleted` and its `vm_state` item enters the outbox in one transaction (`VmEnv.claim_reserve`), then the instance goes.
+  The start reconciliation leaves the rows in the state `pool` to this step, also when their instance is gone.
+  The step logs `vm.reserve_deleted {vm_id, lima_name}`, or `vm.reserve_delete_failed {vm_id, lima_name, code}` and tries again in the next round; after a restart the reconciliation deletes such an instance.
   The work VMs follow in [13-work-vm.md](13-work-vm.md) §7.
 
 ### 3.3 VM states and failure handling
@@ -1528,6 +1529,7 @@ stops being fresh after 30 seconds; such a device takes no new session until it 
 - Startup reconciliation: `limactl list --json` vs `runner.vm`; unknown `arp-*` instances are deleted (one Lima
   refuses to delete is logged, `vm.unknown_delete_failed`, and reconciliation continues; the empty directory of an
   interrupted clone is removed); known instances missing in Lima are marked `deleted`.
+  A row in the state `pool` is left to the clean-up of §3.2, also when its instance is missing.
 - Missing instance at run time (HOT-38): when the health probe fails and Lima knows the VM's instance no more, or a
   stop or restart finds it gone (`LimaNotFound`), the VM is never restarted or put back to `running`: its sessions
   are handled by the session area (`vm_lost`: a suspended session and one being resumed are left alone, a working

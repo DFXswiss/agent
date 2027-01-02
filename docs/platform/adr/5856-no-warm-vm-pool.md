@@ -88,7 +88,8 @@ No migration changes a stored row, and nothing the hub received is deleted ([E-6
 On every start the runner deletes the reserve VMs it finds and frees their disk:
 
 - **Session VMs in the state `pool`** (`VmManager.reserve_pass`, in the task `vm-upkeep` right after the start reconciliation).
-  Each row becomes `deleted` first, and then its instance goes.
+  Each row becomes `deleted` and its report to the hub enters the outbox in one transaction (`VmEnv.claim_reserve`), and then its instance goes.
+  So a daemon that ends in between loses no report: the next start claims the row again or sends the item.
   A failed deletion is tried again in every later round, and after a restart the reconciliation finishes it.
 - **Entries of the former work VM pool** in `runner.workvm_pool` (`WorkVms.reconcile`).
   Each entry goes first and then its instance; an instance that Lima could not delete goes later as an orphan.
@@ -162,6 +163,9 @@ What stays covered or is added:
 - a session VM and a work VM are cloned when they are asked for, also when several are asked for at once;
 - a start of the runner deletes the reserve VMs of both kinds and keeps goldens and assigned VMs with their bases
   (`tests/platform/runner/vm/test_reserve.py`, `tests/platform/runner/workvm/test_manager.py`);
+- the hub learns of every deleted reserve VM, also when the daemon ends during the clean-up
+  (`tests/platform/runner/vm/test_reserve.py::test_a_daemon_that_ends_between_the_claim_and_the_report_reports_at_the_next_start`,
+  `tests/platform/runner/vm/test_vm_tasks.py::test_a_claimed_reserve_vm_has_its_report_in_the_outbox`);
 - the hub accepts a heartbeat with and without the pool counters, drops them and serves none;
 - the device state names no `warm_pool` and always both decisions of `pool` with 0, and a write of `pool` is refused;
 - the fleet shows a VM an older runner reports in the state `pool` as an agent VM without a workgroup;

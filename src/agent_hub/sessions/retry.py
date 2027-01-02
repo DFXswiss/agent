@@ -1,7 +1,7 @@
 """The next attempt after a device refused a session for lack of capacity (05-runner.md section 3.4: "fail the request
 with `capacity_exhausted` (the hub then re-schedules)"; 03-api.md section 4.6.2; KOR-14, ADR-049).
 
-The hub's view of a device's capacity can lag behind (heartbeat every 15 s, pool refill, several starts in one
+The hub's view of a device's capacity can lag behind (heartbeat every 15 s, several starts in one
 heartbeat window), so a device it placed a session on may have no RAM, CPU or disk left; the runner then fails the
 start (or a resume that needs its VM restarted) `failed` with `capacity_exhausted`. A runner never starts a session ID
 twice and `failed` is final (02-data-model.md section 2.4.1), so the hub re-schedules by a **new attempt**: in the
