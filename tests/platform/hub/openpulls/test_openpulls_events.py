@@ -32,7 +32,8 @@ from agent_hub.merging import basetake
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.openpulls import jobs, noted, store, wakes
 from agent_hub.operations.steps import FINISHED_SIGNAL
-from agent_hub.pulls import told
+from agent_hub.pulls import frames, told
+from agent_hub.pulls.review_source import HOLD_JOB
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.transitions import RESTED_SIGNAL
 from agent_hub.stream.publish import MemoryPublisher
@@ -87,7 +88,8 @@ def woken(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, float]]:
     found: list[tuple[str, float]] = []
 
     def wake(name: str, after: float = 0.0) -> bool:
-        found.append((name, after))
+        if name == noted.JOB:  # the job of the merge holds: `test_a_decision_made_here_...`
+            found.append((name, after))
         return True
 
     for module in (noted, jobs):
@@ -858,6 +860,31 @@ def test_a_decision_a_lock_held_back_is_repeated_alone(ops: Ops, monkeypatch: py
         assert _step(ops, at + 2 * noted.AGAIN) == {"busy": 1}
         assert asked == ["judged", "next step"]
     assert _step(ops, at + 3 * noted.AGAIN) == {"notice": 1}
+
+
+@pytest.mark.parametrize("changes", [True, False], ids=["changed", "the_same"])
+def test_a_decision_made_here_tells_the_pages_and_the_job_of_the_merge_holds(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, *, changes: bool
+) -> None:
+    """KONZEPT E-105. Red before: the job `evaluation.decide` finds no change any more and wakes nobody, so what holds
+    the merge waited for the interval of `evaluation.hold`."""
+    scene = _finished(ops)
+    org = UUID(ops.desk.org)
+    calls: list[Any] = []
+
+    def decided(*_args: Any, told: Any) -> None:
+        if changes:
+            told(decide.Decision("wait", HEAD, (), tell=org))
+
+    monkeypatch.setattr(decide, "decide_switched", decided)
+    monkeypatch.setattr(frames, "send", lambda orgs: calls.append(set(orgs)))
+    monkeypatch.setattr(jobs, "wake", lambda name, after=0.0: calls.append(name))
+    context = _context(ops, scene.ended + LATER)
+    with ops.hub.pool.connection() as connection:
+        found = jobs._read(connection, [_key(scene)], [])
+    assert found
+    assert jobs._judged(context, found, context.clock()) == []
+    assert calls == ([{org}, HOLD_JOB] if changes else [])
 
 
 def test_the_sweep_leaves_what_the_job_set_meanwhile(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:

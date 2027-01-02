@@ -861,6 +861,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " names of repositories outside the figures",
         ),
         "core_pull_counted": ("entity", "at most one per organization with an overview setting (ADR-1516 section 13)"),
+        "core_pull_count": (
+            "entity",
+            "per organization one per core repository and one over all of them, each for everybody and per person who"
+            " ignores a pull request there (KONZEPT E-101)",
+        ),
         "core_repo_worked": ("entity", "at most one per core repository, when a pass last worked out all of it"),
         "core_pull_figure": (
             "entity",

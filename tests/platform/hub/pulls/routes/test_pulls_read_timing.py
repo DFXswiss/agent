@@ -27,6 +27,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.decisions import settle
+from tests.platform.hub.pulls.routes.support import count
 from tests.platform.hub.pulls.timing_links import LINKS, NO_TASK_EVERY, job_summary
 from tests.platform.hub.quiet import quiet
 
@@ -223,6 +224,7 @@ def test_every_route_stays_below_the_maximum_at_the_95th_percentile(
             params = {"org": desk.scene.org, "user": desk.scene.reader.id, "now": now} if "%(" in statement else None
             owner.execute(statement, params)
     settle(owner, now)  # what holds each, as the job `evaluation.hold` stores it
+    count(owner, now)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoint and autovacuum before the first timed call
     routes = {**ROUTES, LATE: ("/changes", {"since": format_time(now + timedelta(milliseconds=LATE_MS))})}
     summary = call(desk, *ROUTES["summary"], contract=True)

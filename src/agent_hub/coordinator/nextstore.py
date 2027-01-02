@@ -47,6 +47,11 @@ which settles that organization alone from what the passes of any hub stored (`s
 waits for a running pass at most one page (`shown.held` with `shown.WAIT_MS`). For it each pass notes the core
 repositories of which it worked out every open pull request it listed (`_note_worked`, `hub.core_repo_worked`), so a
 first save counts them as well.
+
+Neither does a pull request of which something else of the hub changed what holds its merge
+(`agent_hub.evaluation.hold`): it wakes `CHANGED_JOB` after its commit (`changed`), which works out the row of exactly
+these pull requests and the figures over them (`store_changed`), whatever the guard of open pull requests does and also
+while their task works.
 """
 
 from __future__ import annotations
@@ -202,10 +207,13 @@ def written[T](context: Any, orgs: Collection[UUID], work: Callable[[Connection]
     return _written(context, orgs, work)
 
 
-def _page(context: Any, pulls: Mapping[UUID, UUID], source: shown.Source = shown.CORE) -> Worked:
+def _page(
+    context: Any, pulls: Mapping[UUID, UUID], source: shown.Source = shown.CORE, *, left: dict[UUID, UUID] | None = None
+) -> Worked:
     """One page of `source` in a transaction of its own (module docstring): `pulls` are the organization of each of its
     pull requests, by their ID. What `keep` or `keep_covered` answers of those that could be worked out; those whose
-    merge level changed are decided again after the commit (`decide.again`)."""
+    merge level changed are decided again after the commit (`decide.again`). `left` takes the page another hub held
+    through every attempt."""
     records = context.config.features.enabled(features.RECORDS_DECIDE)
     idents = list(pulls)
 
@@ -217,6 +225,8 @@ def _page(context: Any, pulls: Mapping[UUID, UUID], source: shown.Source = shown
     try:
         changed, done, levels = _written(context, set(pulls.values()), work)
     except shown.Contended:
+        if left is not None:
+            left.update(pulls)
         return {}, set()  # another hub writes them now: this one's figures count as checked with a later pass
     except Exception as error:
         if _lost(error):
@@ -227,7 +237,7 @@ def _page(context: Any, pulls: Mapping[UUID, UUID], source: shown.Source = shown
         found: dict[UUID, UUID] = {}
         worked: set[UUID] = set()
         for pull, org in pulls.items():
-            one, done = _page(context, {pull: org}, source)
+            one, done = _page(context, {pull: org}, source, left=left)
             found, worked = {**found, **one}, worked | done
         return found, worked
     for repo_id, number in levels:
@@ -297,15 +307,18 @@ def settle_between(context: Any, orgs: Collection[UUID]) -> tuple[list[UUID], li
     return held, failed
 
 
-def store_now(context: Any, pulls: Mapping[UUID, UUID]) -> None:
-    """Work out and store the next step of these open pull requests of the core repositories now, between two passes:
-    `pulls` are the organization of each, by its ID. The guard of open pull requests decides on it right after an event
-    (`agent_hub.openpulls.jobs.step_noted`). A page another hub writes or that fails keeps its rows until the next
-    pass; the figures settle with that pass as well."""
+def store_now(context: Any, pulls: Mapping[UUID, UUID]) -> dict[UUID, UUID]:
+    """Work out and store the next step of these open pull requests of the core repositories now, between two passes,
+    with the figures over them: `pulls` are the organization of each, by its ID. The guard of open pull requests decides
+    on it right after an event (`agent_hub.openpulls.jobs.step_noted`). A page that fails keeps its rows until the next
+    pass, and so does one another hub writes: that one is answered, for a caller that stores it again
+    (`store_changed`)."""
     listed = list(pulls.items())
+    left: dict[UUID, UUID] = {}
     for start in range(0, len(listed), PAGE):
-        found, _worked = _page(context, dict(listed[start : start + PAGE]))
+        found, _worked = _page(context, dict(listed[start : start + PAGE]), left=left)
         frames.counted(found.values())
+    return left
 
 
 def run_job(context: Any) -> int:
@@ -444,3 +457,60 @@ def settle_saved(context: Any) -> int:
 
 SAVED_SETTINGS = Job(SAVED_JOB, INTERVAL_SECONDS, settle_saved, wakeable=True)
 """Its interval only takes what a wake left behind; every save wakes it (`saved`)."""
+
+
+CHANGED_JOB = "coordinator.changed_pulls"
+"""The job that stores the rows of the pull requests somebody named right after its commit (`changed`)."""
+
+
+class Changed:
+    """The pull requests named since the last pass of `CHANGED_JOB` with the organization of each, in the hub process
+    only: one lost with a restart costs the time until the next pass of `JOB`, which works out every one."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._pulls: dict[UUID, UUID] = {}
+
+    def put(self, pulls: Mapping[UUID, UUID]) -> None:
+        """Note the pull requests."""
+        with self._lock:
+            self._pulls.update(pulls)
+
+    def take(self) -> dict[UUID, UUID]:
+        """Every noted pull request, which are forgotten."""
+        with self._lock:
+            found, self._pulls = self._pulls, {}
+        return found
+
+
+CHANGED = Changed()
+"""The named pull requests of the hub process, at most the open ones of its core repositories."""
+
+
+def changed(pulls: Mapping[UUID, UUID]) -> None:
+    """What the page shows of these open pull requests of the core repositories changed and was committed: store their
+    rows and the figures now, not at the next pass of `JOB` (KONZEPT E-105). `pulls` are the organization of each, by
+    its ID. Called on any thread after the commit; it reads and writes nothing itself."""
+    if pulls:
+        CHANGED.put(pulls)
+        wake(CHANGED_JOB)
+
+
+def store_changed(context: Any) -> int:
+    """One pass of `CHANGED_JOB`: store the rows of the named pull requests (`store_now`); how many it took. Those
+    another hub held through every attempt are noted again and the job woken after `PAUSE_SECONDS`, since the holder may
+    have read its snapshot before the change. So are all of them where the database is gone, for the next pass."""
+    pulls = CHANGED.take()
+    try:
+        left = store_now(context, pulls)
+    except Exception:
+        CHANGED.put(pulls)
+        raise
+    if left:
+        CHANGED.put(left)
+        wake(CHANGED_JOB, after=PAUSE_SECONDS)
+    return len(pulls) - len(left)
+
+
+CHANGED_PULLS = Job(CHANGED_JOB, INTERVAL_SECONDS, store_changed, wakeable=True)
+"""Its interval only takes what a wake left behind; every change that names a pull request wakes it (`changed`)."""

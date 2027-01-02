@@ -11,11 +11,12 @@ everyone else, and for an owner without a listed and coordinated repository of t
   state `skipped` answers every ignored test: the ignored test runs of `develop` and the tests the code skips by a
   marker (`agent_hub.pulls.skips`), each with its file, line and kind (`marker`).
 
-**The open pull requests** are counted once each, by the first of `PULL_STATES` that holds: `conflict`, `red` (the CI of
-the head failed), `ready` (the stored `merge_ready` as `review_source.SHOWN` answers it, so never one the hub's merge
-decision holds), `review` (no draft, or a draft whose head has a Review 1; one the hub holds counts here) and
-`progress`. A draft comes last on purpose: a conflict or a red check of a draft counts as one. A release pull request
-(`hub.core_pull.release`) is none of them, it stands in `releases`.
+**The open pull requests** are counted once each, before a page asks (`agent_hub.pulls.counts`), by the first of
+`PULL_STATES` that holds: `conflict`, `red` (the CI of the head failed), `ready` (the stored `merge_ready` as
+`review_source.SHOWN` answers it, so never one the hub's merge decision holds), `review` (no draft, or a draft whose
+head has a Review 1; one the hub holds counts here) and `progress`. A draft comes last on purpose: a conflict
+or a red check of a draft counts as one. A release pull request (`hub.core_pull.release`) is none of them, it stands in
+`releases`.
 
 **A row of a list** (`JUDGED`) is judged at the time of the request, by the rules of the checks of the lists
 (`scripts/heavy_results_check.py`, `scripts/response_times_check.py`): `reason` says why it does not pass, `failed`
@@ -107,15 +108,14 @@ PULL_STATE: LiteralString = (
     + _SHOWN["review1_result"]
     + " IS NOT NULL) THEN 'review' ELSE 'progress' END"
 )
+"""The state `p` counts as, over the tests of `review_source.join`: the job `pulls.counts` counts by it, and the list
+behind a count selects by it (`agent_hub.pulls.read`, `counted_as`)."""
 
 REPOS: LiteralString = (
-    "WITH " + LISTED + ", counted AS (SELECT s.repo_id, jsonb_object_agg(s.state, s.n) AS counts FROM"
-    " (SELECT x.repo_id, x.state, count(*) AS n FROM (SELECT p.repo_id, "
-    + PULL_STATE
-    + " AS state FROM listed r JOIN hub.core_pull p ON p.repo_id = r.id"
-    + review_source.join()
-    + " WHERE p.state = 'open' AND NOT p.release) x GROUP BY x.repo_id, x.state) s GROUP BY s.repo_id)"
-    " SELECT r.id, r.full_name, r.private, r.read_at, r.read_error, r.read_failure, r.reconciled_at, c.counts,"
+    "WITH " + LISTED + " SELECT r.id, r.full_name, r.private, r.read_at, r.read_error, r.read_failure, r.reconciled_at,"
+    " (SELECT jsonb_build_object("
+    + ", ".join("'" + name + "', n.state_" + name for name in ("open", *PULL_STATES))
+    + ") FROM hub.core_pull_count n WHERE n.org_id = r.org_id AND n.repo_id = r.id AND n.user_id IS NULL),"
     " (SELECT coalesce(jsonb_agg(jsonb_build_object('name', b.name, 'ci', b.ci, 'head_sha', b.head_sha, 'read_at',"
     " b.read_at) ORDER BY b.listed_at, b.name), '[]'::jsonb) FROM hub.core_branch b WHERE b.repo_id = r.id"
     " AND b.unlisted_at IS NULL),"
@@ -127,8 +127,10 @@ REPOS: LiteralString = (
     " AND u.full_name IS NULL),"
     " EXISTS (SELECT 1 FROM hub.core_merge_rule mr WHERE mr.org_id = r.org_id AND mr.repo = lower(r.full_name)"
     " AND mr.base = 'main' AND mr.merge_after = 'release_gate')"
-    " FROM listed r LEFT JOIN counted c ON c.repo_id = r.id ORDER BY r.listed_at, r.id"
+    " FROM listed r ORDER BY r.listed_at, r.id"
 )
+"""The repositories with the counts of their open pull requests, which the job `pulls.counts` stored
+(`agent_hub.pulls.counts`)."""
 
 JUDGED: LiteralString = (
     "judged AS MATERIALIZED (SELECT j.*, CASE WHEN j.ignored THEN 'ignored' WHEN j.reason = 'failed' THEN 'red'"
@@ -490,11 +492,11 @@ def _entry(row: Sequence[Any], readable: Collection[UUID]) -> dict[str, Any]:
 def _repo(
     row: Sequence[Any], lists: Mapping[str, Mapping[str, Any]], heads: Mapping[Any, Checks], now: datetime
 ) -> dict[str, Any]:
-    """One repository of the answer (module docstring); its pull requests are null until the hub read them once."""
+    """One repository of the answer (module docstring); its pull requests are null until the hub read and counted them
+    once."""
     counts = None
-    if row[6] is not None:
-        by_state = {state: int((row[7] or {}).get(state, 0)) for state in PULL_STATES}
-        counts = {"open": sum(by_state.values()), **by_state}
+    if row[6] is not None and row[7] is not None:
+        counts = {name: int(row[7][name]) for name in ("open", *PULL_STATES)}
     releases = [
         {
             **{name: pull[name] for name in ("number", "title", "head", "base")},
@@ -580,13 +582,11 @@ def overview(
     owner: str,
     *,
     now: datetime,
-    records: bool = False,
     limit: int | None = None,
 ) -> dict[str, Any]:
-    """`GET /v1/orgs/{org}/github/{owner}` (module docstring) for the member `user`, `owner` in lower case; `records` is
-    the switch `records_decide` (`review_source.params`), `limit` the rows of the table of the ignored, all without
-    it."""
-    params = {**_params(org, owner, now), **review_source.params(records), "limit": IGNORED_MAX}
+    """`GET /v1/orgs/{org}/github/{owner}` (module docstring) for the member `user`, `owner` in lower case; `limit` is
+    the rows of the table of the ignored, all without it."""
+    params = {**_params(org, owner, now), "limit": IGNORED_MAX}
     rows = _repos(connection, params)
     lists = _lists_of(rows, connection.execute(LIST_COUNTS, params).fetchall())
     heads = _heads(connection, rows)
@@ -629,7 +629,7 @@ def _where(found: Filter) -> LiteralString:
 
 
 def entries(
-    connection: Connection, org: UUID, user: UUID, owner: str, found: Filter, *, now: datetime, records: bool = False
+    connection: Connection, org: UUID, user: UUID, owner: str, found: Filter, *, now: datetime
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/github/{owner}/entries` (module docstring): one page of the rows, the worst first, for
     `state` `ignored` and `expiring` the ones whose time ends first. `repos` names the owner's repositories with the
@@ -640,7 +640,6 @@ def entries(
         found = replace(found, list=TESTS, branch="develop")
     params = {
         **_params(org, owner, now),
-        **review_source.params(records),
         "branch": found.branch,
         "lists": list(LISTS) if found.list is None else [found.list],
         "repo": None if found.repo is None else f"{owner}/{found.repo}",

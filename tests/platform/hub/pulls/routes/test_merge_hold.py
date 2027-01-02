@@ -208,6 +208,71 @@ def test_a_check_of_githubs_merge_commit_newer_than_the_facts_ends_the_decision(
     shows(desk, hold)
 
 
+@pytest.mark.parametrize(
+    ("kind", "name", "facts", "hold"),
+    [
+        ("status", "agent/heavy", {"heavy_checks": ["agent/heavy"]}, None),
+        ("check_run", "agent/heavy", {"heavy_checks": ["agent/heavy"]}, UNREAD),
+        ("status", "agent/light", {"heavy_checks": ["agent/heavy"]}, UNREAD),
+        ("status", "agent/heavy", {}, UNREAD),  # without the kept names every status counts
+        ("status", "agent/heavy", {"heavy_checks": "agent/heavy"}, UNREAD),  # what is no list names none
+    ],
+    ids=["left_over", "check_run_of_the_name", "another_status", "no_names", "no_list"],
+)
+def test_a_status_an_earlier_controller_left_of_a_heavy_check_holds_nothing(
+    desk: Desk, seed: Seed, *, kind: str, name: str, facts: Json, hold: Json | None
+) -> None:
+    """As `agent_hub.merging.conditions` reads the checks of the merge commit (ADR-4552). Red before: a left-over
+    status held the merge, since no heavy check runs in the CI and ends it."""
+    repo = world(seed)
+    of_pull = {"repo_id": repo, "number": 2, "org_id": seed.org, "head_sha": SHA_A, "base_ref": "develop"}
+    built = {"checks_read": True, "merge_sha": SHA_B, "built_at": seed.now, "source_read_at": seed.now}
+    seed.insert("core_pull_facts", {**of_pull, **built, "facts": Jsonb(facts)})
+    check = {"id": seed.id(), "org_id": seed.org, "repo_id": repo, "head_sha": SHA_B, "kind": kind, "workflow": ""}
+    ended = {"status": "completed", "conclusion": "failure", "read_at": seed.now + timedelta(seconds=1)}
+    seed.insert("core_check", {**check, **ended, "name": name, "github_id": 1})
+    seed.settle()
+    shows(desk, hold)
+
+
+@pytest.mark.parametrize(
+    ("change", "hold"),
+    [
+        ("UPDATE hub.core_pull_facts SET failure = 'checks_unreadable' WHERE number = 2", UNREAD),
+        ("UPDATE hub.core_repo SET reader = 'throttled', reader_reset_at = %(now)s, reconcile_seconds = NULL", UNREAD),
+        ("UPDATE hub.core_repo SET reader = 'not_configured', reconcile_seconds = NULL", UNREAD),
+        ("UPDATE hub.core_repo SET read_error = 'forbidden'", UNREAD),
+        ("UPDATE hub.core_repo SET read_failure = 'unavailable', read_failure_at = %(now)s", UNREAD),
+        ("UPDATE hub.core_repo SET read_failure = 'rate_limited', read_failure_at = %(now)s", None),
+    ],
+    ids=["failed_build", "throttled", "not_configured", "unreadable", "failed_read", "rate_limit"],
+)
+def test_a_passing_decision_whose_facts_can_no_longer_decide_is_not_ready(
+    desk: Desk, seed: Seed, change: str, hold: Json | None
+) -> None:
+    """The conditions under which the job of the decisions marks the stored view as being read again
+    (`agent_hub.evaluation.decide._STALE`). Red before: the page said "ready" beside a view that was built again."""
+    repo = world(seed)
+    of_pull = {"repo_id": repo, "number": 2, "org_id": seed.org, "head_sha": SHA_A, "base_ref": "develop"}
+    built = {"checks_read": True, "facts": Jsonb({}), "built_at": seed.now, "source_read_at": seed.now}
+    seed.insert("core_pull_facts", {**of_pull, **built})
+    seed.settle()
+    shows(desk, None)
+    seed.run(change, {"now": seed.now})
+    seed.settle()
+    rows = {item["number"]: item for item in get(desk, "/pulls")["pulls"]}
+    assert (rows[2]["merge_ready"], rows[2]["merge_hold"]) == (hold is None, hold)
+
+
+def test_a_waiting_decision_keeps_its_own_condition_while_the_facts_are_built_again(desk: Desk, seed: Seed) -> None:
+    repo = world(seed)
+    seed.judge(repo, 2, verdict="wait", blockers=["checks"], hold=EARLIER)
+    seed.run("UPDATE hub.core_repo SET read_error = 'forbidden'", {})
+    seed.settle()
+    rows = {item["number"]: item for item in get(desk, "/pulls")["pulls"]}
+    assert [rows[number]["merge_hold"] for number in (1, 2)] == [UNREAD, EARLIER]
+
+
 def test_a_decision_of_another_merge_policy_holds_until_the_hub_judges_again(desk: Desk, seed: Seed) -> None:
     world(seed)
     seed.run("UPDATE hub.core_pull_decision SET rule_version = 'mp-before' WHERE number = 2", {})
@@ -261,6 +326,7 @@ def test_an_ignored_one_that_is_held_changes_no_count(desk: Desk, seed: Seed) ->
     seed.judge(repo, 2, verdict="wait", blockers=["checks"], hold=EARLIER)
     ignore = {"repo": "invented/one", "number": 2}
     assert desk.scene.reader.browser.post(f"/v1/orgs/{desk.scene.org}/pulls/ignores", json=ignore).status_code == 200
+    seed.count()  # the job the route woke
     counts = get(desk, "/pulls/summary")["repos"][0]["counts"]
     assert (counts["open"], counts["merge_ready"]) == (2, 1)
     [held] = get(desk, "/pulls", ignored="1")["pulls"]

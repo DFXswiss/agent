@@ -3040,8 +3040,9 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: the current state of one pull request of a core repository, in the clear (ADR-1137 section 8); every overwrite is kept by `hub.keep_row()` (bump columns `read_at`, `written_by`, `delivery_seq`, `claimed`, `changed_at`, `responsible_task`, `decision_hold`, `merge_hold`, `shown_merge_ready`, `shown_class`).
     `decision_hold` is what the hub's merge decision holds an open one with, null while it holds nothing; a page reads what follows from it:
     `merge_hold` (the same while the row is `merge_ready`, else null), `shown_merge_ready` (`merge_ready` and nothing holds it) and `shown_class` (`waiting` for a held one of the class `merge_ready`, else `class`).
-    The trigger `core_pull_merge_state` (always enabled, after `core_pull_changed`) keeps the three, and in a coordinated repository sets `decision_hold` to `new_commit` for a new row or head and to `facts_waiting` when `changed_at` moved; it takes no lock.
-    Everything else writes the job `evaluation.hold` (`agent_hub.evaluation.hold`), one row per transaction by its key and only while its head and `changed_at` are the ones it read, skipping a row another writer holds.
+    The trigger `core_pull_merge_state` (always enabled, after `core_pull_changed`) keeps the three, and for an open row of a coordinated repository sets `decision_hold` to `new_commit` for a new row or head and to `facts_waiting` when `changed_at` moved; it takes no lock.
+    Every write of a row that is not open ends its `decision_hold` (hub migration `20270101183000_core_pull_merge_state_open`).
+    Everything else writes the job `evaluation.hold` (`agent_hub.evaluation.hold`), at most 50 rows per transaction by their keys and each only while its head and `changed_at` are the ones it read, skipping a row another writer holds and trying that one again at once.
     `responsible_task` is the task of the rule of ADR-1137 §6 (the rows, else the title match), kept by the database in the transaction of every write of its inputs, with the locks and their order below;
     the writes are (`hub.core_pull_claimed()`) a pull request written or its title changed, a link written, a task closed or opened again, a task created whose prefix a title names, and a repository's `coordinated` changed;
     a link of role `created` takes its task's lock shared, as a working link does;
@@ -3140,7 +3141,8 @@ The backup exports none of them: a restored hub projects its audit again.
     `checks_read` NULL (whether the check runs and statuses of the head and of GitHub's merge commit read),
     `merge_sha` NULL (GitHub's merge commit of the head), `failure` NULL (the code of the newest build when it failed), `built_at`, `source_read_at` (the reader's newest time of the `core_pull` row, `read_at` or `changed_at`, the build followed),
     `proven_at` NULL (until when the facts prove that a workflow of the head has no run, ADR-1661 section 5; null before the first build with it, which proves nothing; migration `20261231132600_core_pull_facts_proven_at`)
-  - Keys: index (`built_at`); CHECK `head_sha`, `facts`, `checks_read` and `base_ref` all set or all null; CHECK `facts` or `failure` set
+  - Keys: index (`built_at`); CHECK `head_sha`, `facts`, `checks_read` and `base_ref` all set or all null; CHECK `facts` or `failure` set;
+    `core_pull_facts_merge` (`repo_id`, `merge_sha`) WHERE `merge_sha` IS NOT NULL (hub migration `20270101183100_core_pull_facts_merge`, built concurrently): the pull requests whose merge commit a delivered check belongs to (`agent_hub.pulls.handoff`)
   - Notes: the facts of auto-merge the hub builds itself (migration `20261215213012_core_pull_facts`, `agent_hub.automerge.hubfacts`): one row per pull request a candidate link names, built by the job `pulls.read` with its read-only App when it has no row, its head moved, `core_pull.changed_at` is after `source_read_at`, or the build is older than 300 s.
     The flags of `fork_approval` (`hubfacts.FORK_APPROVAL`) are what the approval of a fork's held runs needs, among them `ci_unchanged`: the head changes no workflow, no action and not `.github/pr-guard.json`, and `reviews_on_head`: no review comment counts through the visual baseline carry of an earlier head.
     The release pull request `staging` -> `main` of DFXswiss/agent also has `ignored_checks`: GitHub's IDs of the check runs (`runs`) and of the check suites (`suites`) of the workflows the trusted lifecycle ignores, and `red_checks` without them (ADR-1821 section 12).
@@ -3328,6 +3330,7 @@ The backup exports none of them: a restored hub projects its audit again.
     The writer has the grants SELECT, INSERT, UPDATE.
   - Keys: index (`org_id`, `created_at` DESC, `pull_id` DESC) WHERE `counted` (`core_pull_shown_counted`)
   - Notes: what the lists of open pull requests show of a row and select it by (hub migration `20261229140500_pull_figures`, as `core_pull_counted`, `core_pull_figure` and the three `core_pull_open_*` tables below), written by the job `coordinator.next_steps` (`agent_hub.coordinator.nextstore`, `agent_hub.pulls.shown`) when it changed.
+    A pull request of which the job `evaluation.hold` changed what holds its merge is written at once by the job `coordinator.changed_pulls`, with the figures over it (CONTRIBUTING E-105).
     `work` is what happens next on it (ADR-3368) for a caller who reads all of `wgs` (the workgroups `work` names: of the task and of the merge request), `outside` the answer for every other one.
     `merge_hold` (hub migration `20261231000500_core_pull_shown_merge_hold`) is the condition of the hub's merge that holds a `waiting` one whose reviews, checks and merge state are clean (ADR-1869 section 7), null for every other.
     `counted`: open, of a repository of the overview setting with a current count; an ended pull request keeps its last row, no longer counted.
@@ -3352,6 +3355,18 @@ The backup exports none of them: a restored hub projects its audit again.
     `worked_at` is the time of the pass's listing; the pass notes without the lock of the organizations (#5337).
     Read by the job `coordinator.saved_settings` (above).
     Derived (§2.10, class `3c`) and in no export: a restored hub's next pass writes it again.
+- Table: `core_pull_count` **(new, KONZEPT E-101)**
+  - Columns: `id` PK, `org_id`, `repo_id` NULL (over every listed core repository), `user_id` NULL (for everybody), the counts `open`, `draft`, `conflict`, `red`, `merge_ready`, `superseded`, `release`, `ignored`,
+    `listed`, `listed_draft`, `listed_conflict`, `listed_red`, `listed_ready`, `listed_waiting`, `listed_superseded`, `state_open`, `state_conflict`, `state_red`, `state_ready`, `state_review`, `state_progress`, and `stored_at`
+    The writer has the grants SELECT, INSERT, UPDATE.
+  - Keys: UNIQUE NULLS NOT DISTINCT (`org_id`, `repo_id`, `user_id`) (`core_pull_count_once`)
+  - Notes: how many open pull requests each listed core repository has (hub migration `20270101183200_core_pull_count`), written by the job `pulls.counts` (`agent_hub.pulls.counts`) when a number changed.
+    Every event of a pull request, of what holds its merge or of the caller's ignore list wakes the job, and it sends the frame `pulls` after its commit:
+    to the organization, or only to the persons whose own counts are all that changed.
+    Two hubs count an organization one after the other, by a session-level advisory lock taken before the snapshot of the count.
+    `open` to `ignored` are the counts of `GET /v1/orgs/{org}/pulls/summary`, `listed` to `listed_superseded` the `total` of `GET /v1/orgs/{org}/pulls` without a release pull request, in all and by class, and the `state_*` the counts of `GET /v1/orgs/{org}/github/{owner}`.
+    A person who ignores a pull request has rows of their own without the ignored ones; the `state_*` are the same for every member.
+    Derived (§2.10, class `3c`) and in no export: a restored hub counts it again.
 - Table: `core_pull_figure` **(new, ADR-1516 section 13)**
   - Columns: `id` PK, `org_id`, `wg_id` NULL, `person_id` NULL (only with `wg_id`), `age` (`all`, `24h`, `3d`, `7d`), `kind` (`all`, `feature`, `release`), `name` (`open`, `state`, `next`, `repo`, `no_task`), `key`, `value`, `stored_at`; writer grants SELECT, INSERT, UPDATE
   - Keys: UNIQUE NULLS NOT DISTINCT (`org_id`, `wg_id`, `person_id`, `age`, `kind`, `name`, `key`) (`core_pull_figure_once`)

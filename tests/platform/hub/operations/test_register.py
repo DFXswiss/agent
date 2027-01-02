@@ -14,6 +14,7 @@ import pytest
 from agent_hub.config import DEFAULT_SUBAGENT_LIMITS, SubagentLimits
 from agent_hub.crypto.encoding import format_time
 from agent_hub.operations import register as register_module
+from agent_hub.pulls import counts
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.lock_waits import until_waiting
@@ -688,6 +689,9 @@ CORE_RECORDS = {
         "value",
         "stored_at",
     ),
+    # KONZEPT E-101 (migration `20270101183200_core_pull_count`): how many open pull requests each core repository has,
+    # for everybody and for a person who ignores some; numbers only
+    "core_pull_count": ("id", "org_id", "repo_id", "user_id", *counts.COLUMNS, "stored_at"),
     # ADR-1516 section 16 (migration `20261231092500_pull_person_figures`): the same per responsible person
     "core_pull_person_figure": (
         "id",

@@ -61,6 +61,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
 )
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.pulls.decisions import JUDGE, judge, settle
+from tests.platform.hub.pulls.routes.support import count
 from tests.platform.hub.pulls.test_review_carry import CONFLICTS, App, rows_pushed, take_in
 
 __all__ = ["comments_decide"]  # the fixture of the hub whose comments decide
@@ -158,6 +159,7 @@ def _reads(ops: Ops, task: str, repo: str, records: bool) -> dict[str, Any]:
     ops.desk.execute(JUDGE, *judge(now))
     with ops.hub.pool.connection() as connection, connection.transaction():
         settle(connection, now, records=records)
+        count(connection, now, records=records)
     with ops.hub.pool.connection() as connection:
         found = store.facts(connection, UUID(task), _switches(ops, records), now)
         assert found is not None

@@ -4067,7 +4067,7 @@ A live frame reads the pages the list holds again and shows them at once, so the
 The user's own ignore list (ADR-1035 amendment 1): "Ignore" and "Unignore" on each pull request
 (`POST /v1/orgs/{org}/pulls/ignores`, `POST .../ignores/{id}/remove`) and "Show ignored" (`ignored=1`), which lists only
 the ignored ones.
-Every frame `pulls` of the org reads the pages again; the pages compute no figure (owner rule 2026-12-10).
+Every frame `pulls` of the org reads the pages again, one read at a time: each answer is shown, and the frames that come meanwhile are one more read after it ([KONZEPT E-105](../KONZEPT.md#e-105)); the pages compute no figure (owner rule 2026-12-10).
 
 The measuring runs ([ADR-2852](../adr/2852-the-hub-measures-develop-every-night.md)) have their page `/o/:org/repos/measuring`, which the head of the landing page links.
 It reads `GET /v1/orgs/{org}/measuring-runs` and again on the frame `pulls` with `measuring`, which the hub sends when a standstill of a run begins or ends.

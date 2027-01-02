@@ -237,6 +237,7 @@ def test_the_job_is_discovered_and_runs_every_minute_and_at_once_when_woken() ->
         ("evaluation.hold", 5.0, True),
     ]
     assert [job.run for job in JOBS] == [decide.run, hold.run_job]
+    assert found[1].spacing_seconds == hold.SPACING_SECONDS > 0  # a burst of events is one pass
 
 
 def frames_of(monkeypatch: pytest.MonkeyPatch) -> list[set[UUID]]:

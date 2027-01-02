@@ -136,7 +136,7 @@ def test_the_summary_orders_by_name_and_by_every_figure(desk: Desk) -> None:
 
 def test_the_summary_names_at_most_ten_blocked_repositories(desk: Desk, seed: Seed) -> None:
     for number in range(read.BLOCKED_NAMES + 1):
-        seed.branch(seed.repo(f"dfxswiss/red-{number}"), "develop", ci="failure")
+        seed.branch(seed.repo(f"dfxswiss/red-{number}", reader="not_configured"), "develop", ci="failure")
     body = get(desk, "/summary", limit="1")
     assert body["blocked"] == read.BLOCKED_NAMES + 1
     assert body["blocked_repos"] == [f"dfxswiss/red-{number}" for number in range(read.BLOCKED_NAMES)]
@@ -159,19 +159,58 @@ def pages(desk: Desk, limit: int, **params: str) -> tuple[list[tuple[str, int]],
         cursor = {"after": body["next"]}
 
 
-@pytest.mark.usefixtures("repos")
 @pytest.mark.parametrize(
-    "params", [{}, {"repo": "dfxswiss/repo-2"}, {"class": "conflict"}, {"task": "none"}, {"author": "nobody"}]
+    ("params", "stored"),
+    [
+        ({}, True),
+        ({"repo": "dfxswiss/repo-2"}, True),
+        *(({"class": name}, True) for name in read.CLASSES),
+        *(({"repo": "dfxswiss/web", "class": name}, True) for name in read.CLASSES),
+        ({"release": "1"}, True),
+        ({"release": "1", "class": "release"}, True),
+        ({"release": "0", "class": "red"}, True),
+        *(({"repo": "dfxswiss/web", "counted_as": name}, True) for name in read.COUNTED_AS),
+        ({"author": "nobody"}, False),
+        ({"author": "someone"}, False),
+        ({"task": "none"}, False),
+        ({"mergeable": "clean"}, False),
+        ({"merge_ready": "0"}, False),
+        ({"release": "1", "class": "red"}, False),
+        ({"release": "0", "class": "release"}, False),
+        ({"repo": "dfxswiss/web", "counted_as": "open", "class": "red"}, False),
+        ({"state": "merged"}, False),
+    ],
 )
-def test_the_pages_of_the_list_bring_as_many_rows_as_the_total_says(desk: Desk, params: dict[str, str]) -> None:
+def test_the_pages_of_the_list_bring_as_many_rows_as_the_total_says(
+    desk: Desk, seed: Seed, repos: dict[str, str], params: dict[str, str], stored: bool
+) -> None:
+    """The number of a filter is the one the hub stored before (KONZEPT E-101): a page that does not hold every pull
+    request names none where none is stored. Red before: each request counted the filter."""
+    release: Json = {"release": True, "counted": False, "head": "develop", "base": "staging", "class": "release"}
+    states: list[Json] = [
+        {"class": "red", "ci": "failure"},
+        {"class": "conflict", "mergeable": "conflict"},
+        {"class": "draft", "draft": True},
+        {"class": "draft", "draft": True, "review1_on_head": True, "review1_result": "defects"},
+        {"class": "superseded", "merge_ready": True, "mergeable": "clean"},
+        {"class": "merge_ready", "merge_ready": True, "mergeable": "clean"},
+        {"class": "waiting", "base": "other", "counted": False},
+        release,
+        {"state": "merged", "merged_by": "someone", "merged_at": seed.now, "closed_at": seed.now},
+    ]
+    for index, values in enumerate(states):
+        for number in (40 + index, 60 + index):
+            seed.pull(repos["web"], number, **values)
+    seed.judge()
     whole = get(desk, "", 200, **params)
     assert "total" not in whole
     every = [(item["repo"], item["number"]) for item in whole["pulls"]]
     for limit in (1, 2, len(every) + 1):
         found, answers = pages(desk, limit, **params)
         assert found == every
-        assert answers[0]["total"] == len(every)
-        assert not any("total" in answer for answer in answers[1:])  # only the first page counts
+        total = len(every) if stored or len(every) <= limit else None
+        assert answers[0].get("total") == total, limit
+        assert not any("total" in answer for answer in answers[1:])  # only the first page names it
 
 
 def test_the_total_leaves_out_what_the_caller_ignores(desk: Desk, seed: Seed, repos: dict[str, str]) -> None:
@@ -211,7 +250,7 @@ def test_a_page_of_the_list_and_its_total_are_one_snapshot(
     original = read._total
     meanwhile: list[str] = []
 
-    def written_between(*args: Any, **kwargs: Any) -> int:
+    def written_between(*args: Any, **kwargs: Any) -> int | None:
         meanwhile.append(seed.pull(repos["web"], 9))
         return original(*args, **kwargs)
 
@@ -250,7 +289,8 @@ def test_the_later_pages_of_the_ignored_and_of_the_merged_ones(desk: Desk, seed:
         every = [("dfxswiss/web", 12 + offset), ("dfxswiss/web", 11 + offset), ("dfxswiss/api", 11 + offset)]
         for limit in (1, 2):
             found, answers = pages(desk, limit, **params)
-            assert (found, answers[0]["total"], len(answers)) == (every, 3, -(-3 // limit)), params
+            total = 3 if "ignored" in params else None  # the number of the merged ones is stored nowhere
+            assert (found, answers[0].get("total"), len(answers)) == (every, total, -(-3 // limit)), params
 
 
 @pytest.mark.usefixtures("repos")

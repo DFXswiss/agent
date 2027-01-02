@@ -79,6 +79,7 @@ from agent_hub.events.routes import parse_count
 from agent_hub.ghmirror import ci, displays
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
+from agent_hub.jobs import wake
 from agent_hub.orgs import rights
 from agent_hub.pulls import age as pull_age
 from agent_hub.pulls import course, every, frames, history, ignores, lists, overview, persons, read, shown, states, sync
@@ -356,9 +357,12 @@ async def post_ignore(body: IgnoreRequest, context: Context, principal: CurrentP
         row = ignores.add(connection, org_id, user, body.repo.lower(), body.number, now=now)
         if row.changed:
             _audit(connection, user=user, action="pull_ignore.add", org=org_id, row=row, now=now)
+            frames.tell_persons(connection, {user: org_id})  # the person's other pages, also where no count changes
         return row
 
     row = await _member(context, principal, org, work)
+    if row.changed:
+        wake(frames.COUNTS)  # the person's own counts follow, and the frame `pulls` of them (`agent_hub.pulls.counts`)
     return {"id": str(row.id), "pull_id": str(row.pull_id), "added": row.changed}
 
 
@@ -373,9 +377,11 @@ async def remove_ignore(
         if row is None:
             raise HubError("not_found")
         _audit(connection, user=user, action="pull_ignore.remove", org=org_id, row=row, now=now)
+        frames.tell_persons(connection, {user: org_id})  # as in `post_ignore`
         return row
 
     row = await _member(context, principal, org, work)
+    wake(frames.COUNTS)
     return {"id": str(row.id), "pull_id": str(row.pull_id), "removed": True}
 
 
@@ -672,15 +678,12 @@ async def get_github_owner(
     context: Context, principal: CurrentPrincipal, org: str, owner: str, *, limit: str | None = None
 ) -> dict[str, Any]:
     found, now, rows = _owner(owner), context.clock(), _limit(limit, overview.MAX_REPOS)
-    decides = context.config.features.enabled(features.RECORDS_DECIDE)
     return await _read(
         context,
         principal,
         org,
         "github",
-        lambda connection, org_id, user: owner_page.overview(
-            connection, org_id, user, found, now=now, records=decides, limit=rows
-        ),
+        lambda connection, org_id, user: owner_page.overview(connection, org_id, user, found, now=now, limit=rows),
         one_state=True,
     )
 
@@ -710,15 +713,12 @@ async def get_github_entries(
     if wanted.state == owner_page.SKIPPED and (wanted.list == lists.TIMES or wanted.branch != "develop"):
         raise _invalid("state")
     found, now = _owner(owner), context.clock()
-    decides = context.config.features.enabled(features.RECORDS_DECIDE)
     return await _read(
         context,
         principal,
         org,
         "github_entries",
-        lambda connection, org_id, user: owner_page.entries(
-            connection, org_id, user, found, wanted, now=now, records=decides
-        ),
+        lambda connection, org_id, user: owner_page.entries(connection, org_id, user, found, wanted, now=now),
         one_state=True,
     )
 
