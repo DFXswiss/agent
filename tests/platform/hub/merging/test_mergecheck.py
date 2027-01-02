@@ -422,7 +422,7 @@ def test_without_a_builder_the_base_rule_alone_holds(world: Checked) -> None:
     mergecheck.BUILDER[0] = None
     asked = world.behind(1)
     world.turn()
-    assert _ended(world, asked[1]) == ("merged", None)  # no common file (`basetake`)
+    assert _ended(world, asked[1]) == ("queued", basetake.TAKING)
 
 
 def test_the_rule_reaches_only_a_base_whose_setting_is_on(world: Checked) -> None:
@@ -441,8 +441,10 @@ def test_where_the_setting_is_off_the_base_rule_alone_holds(checkpoints: Checkpo
     world = Checked(checkpoints, setting=setting)
     asked = world.behind(1)
     world.turn()
-    assert _ended(world, asked[1]) == ("merged", None)  # no common file (`basetake`)
+    assert _ended(world, asked[1]) == ("queued", basetake.TAKING)
     assert (world.groups, world.kept) == ([], State())
+    world.finish()
+    assert len(world.calls) == 1
 
 
 def test_a_setting_turned_off_ends_the_group_and_whoever_waits_goes_on(world: Checked) -> None:
@@ -456,7 +458,10 @@ def test_a_setting_turned_off_ends_the_group_and_whoever_waits_goes_on(world: Ch
     assert world.kept.phase == mergecheck.IDLE
     for _ in range(5):
         world.turn()
-    assert {_ended(world, ident) for ident in asked.values()} == {("merged", None)}
+    assert _ended(world, asked[1]) == ("refused", "stale_head")  # the base is taken in, one after the other
+    assert _ended(world, asked[2]) == ("queued", basetake.PLACE)
+    world.finish()
+    assert [call[0] for call in world.calls] == [1, 2]
     assert len(world.groups) == 1
 
 
@@ -470,7 +475,8 @@ def test_a_repository_without_a_known_light_workflow_is_never_stuck(
     monkeypatch.setattr(light, "LIGHT", {})
     for _ in range(3):
         world.turn()
-    assert _ended(world, asked[1]) == ("merged", None)
+    assert [call[0] for call in world.calls] == [1]
+    world.finish()
 
 
 def test_a_freeze_builds_nothing(world: Checked) -> None:

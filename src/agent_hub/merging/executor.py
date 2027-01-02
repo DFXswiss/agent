@@ -108,9 +108,9 @@
   known): the writer asks for the permission `workflows` for yes and not known, and a merge that lacks it ends
   `refused` with `policy.WORKFLOWS_REFUSED`, never put back without end (ADR-1759 section 3).
 - **The base is taken in** (`_based`, `agent_hub.merging.basetake`, ADR-1660 section 4): right before the write of a
-  request of the hub's own paths. Where the base changed a file since the head last contained it that the pull request
-  changes too, the hub merges the base into the head instead of the head into the base, once per head and base tip, and
-  the request waits `queued` without an attempt until its head moves. Others that share a file wait for that place.
+  request of the hub's own paths. Where the head is behind the base, whatever the base changed, the hub merges the base
+  into the head instead of the head into the base, once per head and base tip, and the request waits `queued` without an
+  attempt until its head moves. The others of that base wait for that place.
   Right before that send everything is checked again, as before a merge write (`_take_lost`). A request that waits here
   takes no pass from the others of its base (`_goes_on`), and its wait ends after `basetake.HELD_SECONDS` also during a
   freeze or without a writer (`_settle_overdue`).
@@ -1865,7 +1865,7 @@ def _looked(reason: str, now: datetime) -> datetime:
 
 def _goes_on(row: tuple[Any, ...], ended: str) -> bool:
     """Whether the pass takes the next request of the base after this one: it only waits for the base or for the facts
-    that say what the base changed, so it holds nobody back (`run_pass`)."""
+    that say whether its head is behind, so it holds nobody back (`run_pass`)."""
     return ended in BASE_WAITS or (ended == policy.FACTS_PENDING and basetake.applies(row))
 
 

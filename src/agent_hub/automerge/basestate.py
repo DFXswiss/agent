@@ -4,8 +4,9 @@
   while the merge executor is on), for a pull request the hub takes the base into (`COVERED`), a draft included, since a
   Ready may keep the facts of the draft (`agent_hub.automerge.readied`). It asks for the tip of the base, for the merge
   base of that tip and the head, and, where the head is behind, which files the base changed since that merge base.
-  `common` are those of them the pull request changes as well, the old path of a
-  rename and a removed file included: its light checks never saw their present state.
+  The merge base alone says whether the head is behind (`Known.behind`), which is what decides. `common` are those of
+  the files the pull request changes as well, the old path of a rename and a removed file included: the row of an
+  ordered base merge keeps them.
 - **Never guessed**: GitHub cuts the files of a comparison at 300. A list that long is not used; the names, modes and
   object IDs of the directories of the pull request's own paths at both commits decide instead (`_changed`), which
   GitHub gives whole. A directory a commit does not have is an answer (null); a field that is missing, a part GitHub
@@ -77,7 +78,7 @@ unique keys of both rows, and those of `COVERED` only for facts without a state.
 KEPT = 20
 """The common paths kept and named at most; `total` counts all."""
 PATHS = 300
-"""The pull request's own paths kept at most; one with more keeps none, and shares its place with every other."""
+"""The pull request's own paths kept at most; one with more keeps none."""
 DIRECTORIES = 20
 """The directories one GraphQL request asks for, at two commits each."""
 BOT = re.compile(rf"[0-9]+\+{re.escape(SLUG)}\[bot\]@users\.noreply\.github\.com")
@@ -103,6 +104,11 @@ class Known:
     parents: tuple[str, ...]
     verified: bool
     by_app: bool = False
+
+    @property
+    def behind(self) -> bool:
+        """The base has a commit the head does not contain, whatever it changed: no light check of the head saw it."""
+        return self.merge_base != self.tip
 
 
 def _part(found: object, name: str) -> Mapping[str, Any]:

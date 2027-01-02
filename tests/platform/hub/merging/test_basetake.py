@@ -1,10 +1,9 @@
 """U-HUB-merging (ADR-1660 section 4, "The base is taken in"): the hub takes the base into a finished pull request whose
-light checks did not see the current state of a file it changes, once per head and base tip, and merges the new head.
+light checks did not see the newest commit of the base, once per head and base tip, and merges the new head.
 
 `World` plays GitHub and the hub's pull reader: a base branch with the files each of its commits changed, pull requests
 with their files, heads and parents, a build of the facts of every open one, and the base merge itself. Whenever the
-executor merges, it checks what the rule promises: the merged head contains the newest state of every file it
-changes."""
+executor merges, it checks what the rule promises: the merged head contains the base as it is."""
 
 from __future__ import annotations
 
@@ -121,8 +120,14 @@ class World:
                 repo_id(self.checkpoints),
             )
 
+    def contains(self, found: Pull) -> bool:
+        """Whether the head contains the base as it is."""
+        return self.log[found.seen][0] == self.tip
+
     def common(self, found: Pull) -> list[str]:
         """The files of the pull request the base changed after the state its head contains."""
+        if self.contains(found):
+            return []
         changed: set[str] = set()
         for _tip, files in self.log[found.seen + 1 :]:
             changed |= files
@@ -133,7 +138,7 @@ class World:
         head = self.writer.calls[-1][1]
         [found] = [each for each in self.pulls.values() if each.head == head]
         if found.author == AUTHOR and not found.many:
-            assert self.common(found) == [], f"#{found.number} merged with files its checks never saw"
+            assert self.contains(found), f"#{found.number} merged on checks that never saw the newest base"
         found.open = False
         self.hub.clock.advance(1)
         self.push(*found.files, seen=self.reader_sees)
@@ -307,32 +312,59 @@ def test_the_base_is_not_taken_in_while_the_heavy_rows_are_not_green(world_: Wor
     assert len(world_.calls) == 1
 
 
-@pytest.mark.parametrize("files", [(), ("other.py",)], ids=["not behind", "behind without a common file"])
-def test_without_a_common_file_the_merge_follows_at_once(world_: World, files: tuple[str, ...]) -> None:
+def test_a_green_head_behind_its_base_is_never_merged_on_its_old_checks(world_: World) -> None:
+    """DFXswiss/backend#7613: a repository without the setting `merge_result`, a head whose light checks were green and
+    that was 19 commits behind, none of which changed a file of it. The hub merged it, and the light checks of develop
+    were red. Now the base is taken in first, and only the light checks of the new head decide."""
+    world_.open(1, "scripts/own.py")
+    for count in range(19):
+        world_.push(f"src/other{count}.py")
+    old, head = world_.request(1), world_.pulls[1].head
+    world_.step()
+    assert world_.common(world_.pulls[1]) == []
+    assert _ended(world_, old) == ("queued", basetake.TAKING)
+    assert world_.calls == [(1, head, world_.tip, 1)]
+    world_.step()
+    assert _ended(world_, old) == ("refused", "stale_head")
+    set_pull(world_.checkpoints, 1, ci="failure")
+    world_.engine.refuse = ("checks",)
+    red = world_.request(1)
+    world_.step()
+    assert _ended(world_, red) == ("refused", "assessment_failed")
+    assert world_.writer.calls == []  # neither on the old result nor on the red one
+    set_pull(world_.checkpoints, 1, ci="success")
+    world_.engine.refuse = ()
+    green = world_.request(1, "-green")
+    world_.step()
+    assert _ended(world_, green) == ("merged", None)
+    assert [call[1] for call in world_.writer.calls] == [world_.pulls[1].head]
+    assert world_.pulls[1].head != head
+    assert len(world_.calls) == 1
+
+
+def test_a_head_that_contains_the_base_merges_at_once(world_: World) -> None:
+    world_.push("a.py")
     world_.open(1, "a.py")
-    if files:
-        world_.push(*files)
     ident = world_.request(1)
     world_.step()
     assert _ended(world_, ident) == ("merged", None)
-    assert world_.calls == []
+    assert (world_.calls, world_.takes()) == ([], [])
 
 
-def test_every_one_of_several_with_the_same_file_reaches_its_merge(world_: World) -> None:
-    """Rule 4: N pull requests that change one file each merge, each after one base merge at most, and one of another
-    file goes on meanwhile."""
-    for number in (1, 2, 3, 4):
+def test_every_one_of_several_reaches_its_merge_after_one_base_merge(world_: World) -> None:
+    """N finished pull requests of one base, of the same file or not: one after the other takes the base in once."""
+    for number in (1, 2, 3):
         world_.open(number, "same.py", f"own{number}.py")
         world_.request(number)
     world_.open(9, "elsewhere.py")
     other = world_.request(9)
-    for _ in range(6):  # 1 merges, 2 takes the base in, its old request ends, 3 and 4 are put behind it, 9 merges
+    for _ in range(6):  # 1 merges, 2 takes the base in, its old request ends, 3 and 9 are put behind it
         world_.step()
-    assert _ended(world_, other) == ("merged", None)
-    assert [call[0] for call in world_.calls] == [2]  # its place holds: 3 and 4 wait
+    assert _ended(world_, other) == ("queued", basetake.PLACE)
+    assert [call[0] for call in world_.calls] == [2]
     world_.finish()
-    assert [(call[0], call[3]) for call in world_.calls] == [(2, 1), (3, 1), (4, 1)]
-    assert len(world_.writer.calls) == 5
+    assert [(call[0], call[3]) for call in world_.calls] == [(2, 1), (3, 1), (9, 1)]
+    assert len(world_.writer.calls) == 4
 
 
 def test_the_waiting_ones_cost_no_claim_while_the_place_holds(world_: World) -> None:
@@ -380,17 +412,25 @@ def test_the_place_is_given_free(world_: World, why: str) -> None:
     assert [call[0] for call in world_.calls] == [1, 2]
 
 
-def test_a_pull_request_without_a_kept_list_shares_with_every_other(world_: World) -> None:
+@pytest.mark.parametrize("behind", [True, False], ids=["behind too", "contains the base"])
+def test_the_second_of_one_base_waits_until_the_first_is_merged(world_: World, *, behind: bool) -> None:
+    """Whatever it changes: a merge of it meanwhile, also of one that contains the base, would put the first one behind
+    again. So neither needs more than one base merge."""
     world_.open(1, "a.py")
-    world_.open(2, "b.py", many=True)
-    world_.push("a.py")
+    if behind:
+        world_.open(2, "b.py")
+    world_.push("other.py")
+    if not behind:
+        world_.open(2, "b.py")
     world_.request(1)
     second = world_.request(2)
     for _ in range(3):
         world_.step()
     assert _ended(world_, second) == ("queued", basetake.PLACE)
+    assert world_.writer.calls == []
     world_.finish()
-    assert [call[0] for call in world_.calls] == [1]
+    assert [(call[0], call[3]) for call in world_.calls] == [(1, 1), (2, 1)]
+    assert len(world_.writer.calls) == 2
 
 
 def _lost() -> None:
@@ -798,11 +838,13 @@ def test_a_call_that_never_left_the_hub_is_sent_again_on_the_same_row(world_: Wo
 
 
 def test_three_rounds_then_the_reason_and_a_push_begins_anew(world_: World) -> None:
-    _behind(world_, "a.py")
+    """Merges by hand overtake it each time: it is never merged on a result of before, its reason shows, and the next
+    one of the base goes on."""
+    _behind(world_, "other.py")
     for count in range(1, basetake.ROUNDS + 1):
         world_.step()
         assert world_.calls[-1][3] == count
-        world_.push("a.py")
+        world_.push("other.py")
         world_.step()
         last = world_.request(1)
     world_.step()
@@ -810,6 +852,10 @@ def test_three_rounds_then_the_reason_and_a_push_begins_anew(world_: World) -> N
     assert len(world_.calls) == basetake.ROUNDS
     assert world_.writer.calls == []  # not merged on the old result
     assert not world_.leads(1)
+    world_.open(2, "b.py")
+    following = world_.request(2)
+    world_.step()
+    assert _ended(world_, following) == ("merged", None)
     world_.new_head(1, sha("somebody pushed"), [world_.pulls[1].head])
     world_.request(1)
     world_.step()
@@ -1048,7 +1094,7 @@ def test_facts_of_a_build_before_the_rule_are_built_once_more(world_: World) -> 
     world_.step(with_state=False)
     assert _ended(world_, ident) == ("queued", policy.FACTS_PENDING)
     world_.step()
-    assert _ended(world_, ident) == ("merged", None)
+    assert _ended(world_, ident) == ("queued", basetake.TAKING)
 
 
 def test_the_wait_for_the_facts_counts_from_the_end_of_the_wait_for_the_base(world_: World) -> None:
@@ -1194,6 +1240,24 @@ def test_a_persons_merge_is_never_held_back(world_: World) -> None:
     world_.step()
     assert _ended(world_, str(body["id"])) == ("merged", None)
     assert world_.calls == []
+
+
+def test_a_persons_merge_waits_for_no_place_and_the_overtaken_one_takes_the_base_in_again(world_: World) -> None:
+    writer = world_.checkpoints.scene.writer
+    world_.open(1, "a.py", many=True)
+    world_.open(2, "b.py")
+    world_.push("other.py")
+    world_.request(2)
+    world_.step()
+    assert [call[0] for call in world_.calls] == [2]
+    assert grant(world_.checkpoints, writer.id)[0] == 200
+    status, body = ask(world_.checkpoints, writer, 1, head_sha=world_.pulls[1].head)
+    assert status == 200, body
+    world_.step()
+    world_.step()
+    assert _ended(world_, str(body["id"])) == ("merged", None)
+    world_.finish()
+    assert [(call[0], call[3]) for call in world_.calls] == [(2, 1), (2, 2)]
 
 
 def test_a_persons_request_takes_the_place_of_one_that_waits_for_the_base(world_: World) -> None:
@@ -1377,9 +1441,8 @@ def test_no_pull_request_is_locked_while_the_audit_lock_is_taken(world_: World, 
 
 
 def _taken_back(world: World) -> None:
-    """The base no longer changes the file the pull request changes too, and the reader built that."""
-    world.log[-1] = (world.tip, frozenset())
-    world.push()
+    """The base is back at the commit the head contains, and the reader built that."""
+    world.move(world.log[0][0])
     world.build(1)
 
 
@@ -1546,8 +1609,8 @@ def test_a_lost_call_ends_also_where_the_base_moved_meanwhile(world_: World, hel
 
 def test_a_merge_that_waits_for_its_writer_is_no_wait_for_the_base(world_: World) -> None:
     """The request waited for the base before; that wait ended once the base held it no more."""
-    ident = _behind(world_, "other.py")
-    world_.pulls[1].readable = False
+    world_.open(1, "a.py", readable=False)
+    ident = world_.request(1)
     world_.step()
     assert _ended(world_, ident) == ("queued", basetake.UNREAD)
     world_.pulls[1].readable = True
@@ -1594,8 +1657,8 @@ def test_a_state_that_became_old_only_just_now_ends_no_claimed_request(world_: W
     assert _ended(world_, ident) == (("queued", basetake.TAKING) if built else ("refused", basetake.UNKNOWN))
 
 
-def test_a_wait_for_a_session_whose_state_names_no_common_file_is_not_ended(world_: World) -> None:
-    """The base changed back during the freeze, so the work on the branch holds nothing back any more."""
+def test_a_wait_for_a_session_whose_head_is_behind_no_more_is_not_ended(world_: World) -> None:
+    """The base went back during the freeze, so the work on the branch holds nothing back any more."""
     ident = _waiting(world_, basetake.BUSY)
     _freeze(world_)
     _taken_back(world_)
@@ -1642,7 +1705,7 @@ def _unclear_merge(world: World) -> tuple[str, str]:
 
 
 def _waits_for_the_next_build(world: World, second: str) -> None:
-    """Nothing merges on the facts from before the unclear merge, and the next build finds the common file."""
+    """Nothing merges on the facts from before the unclear merge, and the next build finds the head behind."""
     world.step(build=False)
     assert _ended(world, second) == ("queued", policy.FACTS_PENDING)
     world.step()
@@ -1817,8 +1880,8 @@ def _unasked(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_the_last_wait_that_ends_stops_the_statements_and_the_wake(
     world_: World, monkeypatch: pytest.MonkeyPatch, woken: list[str]
 ) -> None:
-    ident = _behind(world_, "other.py")
-    world_.pulls[1].readable = False
+    world_.open(1, "a.py", readable=False)
+    ident = world_.request(1)
     world_.step()
     assert _ended(world_, ident) == ("queued", basetake.UNREAD)
     world_.pulls[1].readable = True
