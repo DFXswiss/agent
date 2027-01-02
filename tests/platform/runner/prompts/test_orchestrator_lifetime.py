@@ -17,6 +17,7 @@ from agent_runner.sessions import lifetime
 from agent_runner.vm import records as vm_records
 
 from ..reconcile.rig import Rig
+from ..sessions.kit import OTHER_VM
 from .kit import PKit, run, setup
 from .test_orchestrator_moved import OrchestratorGuest, _orchestrator, _web_prompt
 
@@ -47,6 +48,7 @@ def test_the_resume_after_the_golden_switch_has_no_lifetime(rig: Rig) -> None:
         assert await moves.step(orch) == ["saved"]
         assert await pk.deliverer.pause([sid]) == {sid: True}
         await vm_records.update(env.pool, old, state="deleted")
+        pk.name_vm(sid, OTHER_VM)
         assert isinstance(pk.guest, OrchestratorGuest)
         pk.guest.claimed = False
         await _web_prompt(env, pk, sid, 1, "Was läuft gerade?")

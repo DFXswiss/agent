@@ -310,7 +310,7 @@ def test_a_terminal_wakes_its_session_on_the_named_vm_and_no_other(rig: Rig) -> 
         assert await pk.deliverer.wake_session(unnamed) == "vm_start_failed"
         assert pk.kit.vms.calls == [{"session_id": unnamed, "vm": None, "book": False}]
         assert (await pk.session(unnamed)).state == "failed"
-        assert (await pk.statuses())[-1]["body"]["details"] == VM_MISSING
+        assert (await pk.statuses())[-1]["details"] == VM_MISSING
 
     run(rig, body)
 

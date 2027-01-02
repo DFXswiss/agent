@@ -226,6 +226,7 @@ def test_a_start_cancelled_while_it_waits_for_another_one_leaves_no_frame_behind
                 await waiting
             assert waiting.cancelled()
             del waiting
+            await asyncio.sleep(0)  # the loop lets the cancellation go it woke this test with
         clones.open()
         await making
 

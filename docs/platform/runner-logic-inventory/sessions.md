@@ -246,7 +246,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - why: the device should report "no progress since T" (a measurement); the hub decides whether and where the start is repeated.
 - adr538: none
 - risk: high
-- since #5920 (2027-01-02, rule E-110, ADR-5880): the choice of another VM is removed: the start is set up again on the VM the hub names now, and ends when that is the same one (`vm_unchanged`). When a start counts as stalled, and that it is set up again once, is still decided here.
+- since #5920 (2027-01-02, rule E-110, ADR-5880): the choice of another VM is removed: the start is set up again on the VM the hub names now, and ends when that is the same one (`vm_unchanged`). `_reason` is removed: a subagent ends `capacity_exhausted` like a main session, and the hub decides on its next attempt. When a start counts as stalled, and that it is set up again once, is still decided here.
 
 ### SE-10  Model access, model and credential are resolved on the device at start
 - where: `src/agent_runner/sessions/start.py` `Starter._model` (431-437); wiring in `src/agent_runner/sessions/service.py` `build_env` (410-447)

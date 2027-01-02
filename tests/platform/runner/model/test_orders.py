@@ -49,7 +49,7 @@ from tests.platform.kind_cases import each_kind
 
 from ..credentials.continued import continued_audits, continued_request, set_turn
 from ..credentials.kit import BOB
-from ..sessions.kit import ORG, OTHER_VM, desired, session_id, wire
+from ..sessions.kit import ORG, OTHER_VM, WG, desired, named_for, session_id, wire
 from .fallback_kit import (
     AT,
     BROKEN,
@@ -3312,7 +3312,8 @@ def test_a_child_starts_on_the_order_its_registration_answer_named(store_dsn: st
         child = session_id(2)
         # the hub does not list the child yet: its order came with the registration answer
         orders.remember(found.context, child, orders.parse(on_entry("b")))
-        wanted = controller.child_desired(parent, child, None, orders.remembered(found.context, child))
+        given = orders.remembered(found.context, child)
+        wanted = controller.child_desired(parent, child, None, given, vm=named_for(WG))
         assert wanted.access == orders.parse(on_entry("b"))
         # no entry of the parent stands in for a decision: the parent's recorded access only fills the entry, and an
         # answer that names no model of the decision leaves the model its parent runs on, as a preference
@@ -3363,7 +3364,7 @@ def test_a_subagent_runs_on_the_tasks_model_unless_it_names_its_own(store_dsn: s
         def wanted(n: int, asked: object = None) -> Any:
             child = session_id(n)
             order_, model = orders.remembered(found.context, child), orders.remembered_model(found.context, child)
-            return controller.child_desired(main, child, asked, order_, model)
+            return controller.child_desired(main, child, asked, order_, model, vm=named_for(WG))
 
         # not listed yet: the task's model as the hub decided the child's access for it, as a required model
         child = answered(2, on_entry("b"), task_model)

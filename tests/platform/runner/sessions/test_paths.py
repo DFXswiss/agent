@@ -311,9 +311,10 @@ def test_a_vm_left_stopped_after_a_second_failure_leaves_no_turn_waiting(rig: Ri
 
 def test_a_suspended_child_of_a_vm_set_aside_ends_at_its_next_instruction(rig: Rig, harness: Any) -> None:
     """The restart after the failed probes does not come up, so the VM is set aside (HOT-34) and never started again:
-    the suspended child, whose conversation exists only there, is left as it is and ends `vm_start_failed` when its
-    next instruction resumes it, instead of waiting for that VM. A main session and a child resumed after the failure
-    was reported and before the VM was stopped fail `guest_unreachable`: no guest reports their end."""
+    the suspended child, whose conversation exists only there, is left as it is and ends `vm_set_aside` when its next
+    instruction resumes it on the VM the hub still names, instead of waiting for that VM. A main session and a child
+    resumed after the failure was reported and before the VM was stopped fail `guest_unreachable`: no guest reports
+    their end."""
 
     async def body(env: Any, found: Any, manager: VmManager, starter: Starter) -> None:
         wired(found, manager, env)
@@ -340,8 +341,8 @@ def test_a_suspended_child_of_a_vm_set_aside_ends_at_its_next_instruction(rig: R
         for ran in ids[1:]:
             assert (await found.transitions(ran))[-1] == ("failed", "guest_unreachable")
         found.session_env.desired = deciding({"sessions": [wire(desired(1, state="suspended", depth=1))]})
-        assert await Resumer(found.session_env).resume(await found.stored(sid)) == "vm_start_failed"
-        assert (await found.transitions(sid))[-1] == ("failed", "vm_start_failed")
+        assert await Resumer(found.session_env).resume(await found.stored(sid)) == "vm_set_aside"
+        assert (await found.transitions(sid))[-1] == ("failed", "vm_set_aside")
 
     run(rig, harness, body)
 

@@ -18,7 +18,7 @@ from agent_runner.sessions.start import Starter
 from agent_runner.startguard.reconcile import AGENT_START_TIMEOUT_S, STEPS
 
 from ..reconcile.rig import Rig, standard_world
-from .kit import Kit, deciding, desired, kit, session_id, wire
+from .kit import OTHER_VM, Kit, deciding, desired, kit, session_id, wire
 
 
 def run(rig: Rig, body: Any) -> None:
@@ -34,8 +34,10 @@ async def started(env: Any) -> tuple[Kit, SessionService, list[float]]:
     now = [1000.0]
     found.session_env.clock = lambda: now[0]
     assert (await Starter(found.session_env).start(desired())).started
-    # the hub lists the starting session with its access order: a start set up again provisions that order
-    found.session_env.desired = deciding({"sessions": [wire(desired(state="agent_starting"))]})
+    # the hub lists the starting session with its access order and names another VM for it by now: a start set up
+    # again provisions that order there
+    entry = wire(desired(state="agent_starting", vm=OTHER_VM))
+    found.session_env.desired = deciding({"sessions": [entry]})
     found.guest.calls.clear()
     service = SessionService(found.session_env)
     setattr(env.context, ATTRIBUTE, service)
@@ -72,7 +74,7 @@ def test_a_start_without_progress_is_set_up_again_on_another_vm_instead_of_faili
         await step(env, service)
         moved = await found.stored(sid)
         assert moved.state == "agent_starting"
-        assert moved.vm_id not in (None, old)
+        assert moved.vm_id == OTHER_VM.id != old
         assert not [state for state, _ in await found.transitions(sid) if state == "failed"]
         assert ("control", (sid, "stop")) in found.guest.calls  # its old guest session goes
 

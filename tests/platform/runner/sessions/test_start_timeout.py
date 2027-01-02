@@ -189,8 +189,8 @@ def test_even_a_progressing_start_ends_after_the_longest_start(rig: Rig) -> None
 
 def test_a_stalled_subagent_is_set_up_again_on_another_vm_then_fails(rig: Rig) -> None:
     """ADR-364 addendum 1, point 7: a new subagent may run on another VM than its parent, so its stalled start is set up
-    again elsewhere like a main session's (formerly it ended `agent_start_failed` at once); when that start makes no
-    progress either it ends `agent_start_failed` - its parent learns it, the hub places no attempt for a child."""
+    again on the VM the hub names, like a main session's; when that start makes no progress either it ends
+    `capacity_exhausted` like one too, and the hub decides on the next attempt (`agent_hub.sessions.child_retry`)."""
 
     async def body(env: Any) -> None:
         found, _service, now = await started(env)
@@ -213,7 +213,7 @@ def test_a_stalled_subagent_is_set_up_again_on_another_vm_then_fails(rig: Rig) -
         await step(env)  # watched again from now on
         now[0] += AGENT_START_TIMEOUT_S
         await step(env)
-        assert (await found.transitions(child))[-1] == ("failed", "agent_start_failed")
+        assert (await found.transitions(child))[-1] == ("failed", "capacity_exhausted")
 
     run(rig, body)
 
@@ -455,6 +455,8 @@ def test_a_start_set_up_again_stores_the_access_it_resolved_before_its_guest_ses
             raise StartFailed(access.CLAIM_UNANSWERED)
 
         monkeypatch.setattr(Starter, "_model", unanswered)
+        # the hub names another VM again, else nothing is set up again
+        found.session_env.desired = deciding({"sessions": [wire(desired(state="agent_starting"))]})
         await reconcile._start_again(env.context, service, await found.stored(sid))
         await asyncio.gather(*getattr(env.context, reconcile.STOPS, set()))
         assert (await found.transitions())[-1] == ("failed", "model_access_unavailable")

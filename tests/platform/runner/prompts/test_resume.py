@@ -337,7 +337,7 @@ def test_a_resume_takes_the_vm_the_hub_named_and_no_other(rig: Rig) -> None:
         assert pk.kit.vms.calls == [{"session_id": unnamed, "vm": None, "book": False}]
         assert pk.guest.names().count("create_session") == created
         assert (await pk.kit.transitions(unnamed))[-1] == ("failed", "vm_start_failed")
-        assert (await pk.statuses())[-1]["body"]["details"] == VM_MISSING
+        assert (await pk.statuses())[-1]["details"] == VM_MISSING
 
     run(rig, body)
 
@@ -372,7 +372,7 @@ def test_a_resume_without_room_fails_at_once_and_is_not_held_on_the_device(rig: 
         assert len(pk.kit.vms.calls) == 1
         assert (await pk.session(sid)).state == "failed"
         assert (await pk.kit.transitions(sid))[-1] == ("failed", "capacity_exhausted")
-        assert (await pk.statuses())[-1]["body"]["details"]["capacity"] == "memory"
+        assert (await pk.statuses())[-1]["details"]["capacity"] == "memory"
         assert sid not in resumer.attempts
         assert not [line for line in pk.lines if "resume_deferred" in line or "resume_retry" in line]
         pk.kit.vms.error = None

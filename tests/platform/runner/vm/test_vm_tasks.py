@@ -296,7 +296,7 @@ def test_uninstall_deletes_own_instances(harness: Harness) -> None:
     deleted = uninstall.delete_instances(ctx, wrapper=Lima(harness.fake, prefix=PREFIX))
     assert f"{PREFIX}golden-{GOLDEN}" in deleted
     assert f"{PREFIX}arp-0000abcd" in deleted
-    assert len(deleted) == 3
+    assert len(deleted) == 4  # the golden, the pool VM, the VM made for a session and the unknown one
     assert sorted(harness.fake.instances) == ["cache-golden-0123456789ab", f"{PREFIX}something-else"]
     # Without a store only the unknown pool clones are recognised.
     harness.fake.add(f"{PREFIX}arp-0000abce")

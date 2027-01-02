@@ -25,6 +25,7 @@ from agent_runner.prompts.queue import Delivery
 from agent_runner.sessions import records
 from agent_runner.sessions.consume import VmJournal
 from agent_runner.sessions.journal import HANDLERS
+from agent_runner.vm import records as vm_records
 from agent_runner.vm.named import NamedVm
 from agent_runner.vm.records import VmRow
 
@@ -91,6 +92,13 @@ class PKit:
 
     async def vm(self) -> VmRow:
         return await self.kit.vms.live(ORG, WG)
+
+    async def vm_of(self, sid: str) -> VmRow:
+        """The VM the session runs in, whose guest reports it; the workgroup's VM when that one does not run."""
+        async with self.env.pool.connection() as conn:
+            found = await records.get(conn, sid)
+        own = None if found is None or found.vm_id is None else await vm_records.get(self.env.pool, found.vm_id)
+        return own if own is not None and own.state == "running" else await self.vm()
 
     async def add_session(
         self,
@@ -193,7 +201,7 @@ class PKit:
         record = JournalRecord(
             seq=self.seq, ts="2026-11-21T12:00:01.000Z", session_id=sid, kind="session.state", body=dict(body)
         )
-        await self.reader(await self.vm()).handle([record])
+        await self.reader(await self.vm_of(sid)).handle([record])
 
     async def audit_codes(self) -> list[str]:
         return [

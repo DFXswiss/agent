@@ -315,7 +315,7 @@ def test_decisions_are_parsed(data: dict[str, Any], expected: Decision) -> None:
     ],
 )
 def test_decisions_outside_the_contract_are_refused(data: dict[str, Any]) -> None:
-    with pytest.raises(ValueError, match=r"uuid|decision|sessions"):
+    with pytest.raises(ValueError, match=r"uuid|decision|sessions|vm"):
         parse_decision(data)
 
 

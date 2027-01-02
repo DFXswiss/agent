@@ -18,10 +18,11 @@ from agent_runner.sessions import records
 from agent_runner.subagents import instructions
 from agent_runner.subagents.controller import CUT_OFF, NOT_TAKEN_UP
 from agent_runner.sync.confirm import Confirmations
+from agent_runner.vm.named import NamedVm
 
 from ..operations.kit import MODEL
 from ..reconcile.rig import Rig
-from ..sessions.kit import deciding, wire
+from ..sessions.kit import OTHER_VM, deciding, named_for, wire
 from ..settle import until
 from .kit import ORG, PROMPT, PURPOSE, TASK, WG, Book, SKit, run
 from .kit import setup as kit_setup
@@ -50,9 +51,10 @@ async def requested(found: SKit, parent: str, child: str) -> str:
     return op_id
 
 
-def list_child(found: SKit, parent: str, child: str) -> None:
-    """The hub's device state names the child, with its access order."""
-    entry = wire(child_desired(found, parent, child, "requested", model_id_pref=MODEL))
+def list_child(found: SKit, parent: str, child: str, vm: NamedVm | None = None) -> None:
+    """The hub's device state names the child, with its access order and its VM (`vm`, else the workgroup's)."""
+    named = named_for(WG) if vm is None else vm
+    entry = wire(child_desired(found, parent, child, "requested", model_id_pref=MODEL, vm=named))
     found.service.env.desired = deciding({"sessions": [entry]})
 
 
@@ -227,7 +229,7 @@ def test_a_half_made_start_that_cannot_go_on_ends_its_child(rig: Rig) -> None:
             await half_started(found, parent, child, "sandbox_ready")
             list_child(found, parent, child)
 
-            async def restart(session: Any, _desired: Any, outcome: str = outcome) -> bool:
+            async def restart(session: Any, _desired: Any, outcome: str = outcome, **_: Any) -> bool:
                 if outcome == "raises":
                     raise RuntimeError("broken")
                 if outcome == "stopped":
@@ -251,7 +253,8 @@ def test_a_half_made_start_that_cannot_go_on_ends_its_child(rig: Rig) -> None:
 
 def test_a_half_made_start_goes_on_and_the_reconcile_leaves_it_alone(rig: Rig) -> None:
     """Before `vm_ready` the steps run as at a first start; from then on the guest may hold a half-made session, so
-    the child is set up on another VM. The reconcile that runs first does not fail a child whose request is taken up."""
+    the child is set up again on the VM the hub names by now. The reconcile that runs first does not fail a child whose
+    request is taken up."""
 
     async def body(env: Any) -> None:
         found = await kit_setup(env)
@@ -260,7 +263,7 @@ def test_a_half_made_start_goes_on_and_the_reconcile_leaves_it_alone(rig: Rig) -
             child = uuid7()
             op_id = await requested(found, parent, child)
             old = await half_started(found, parent, child, state)
-            list_child(found, parent, child)
+            list_child(found, parent, child, OTHER_VM if moved else None)
             wanted = [*await parents(found, parent), child_desired(found, parent, child, "requested")]
             await found.controller.reconcile(wanted, Book())
             assert (await found.stored(child)).state == state

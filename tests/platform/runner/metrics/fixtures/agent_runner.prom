@@ -46,7 +46,7 @@ agent_runner_device_outbox_rejected_total 0
 # HELP agent_runner_vm_start_failures_total Failed attempts to clone or start a Lima VM.
 # TYPE agent_runner_vm_start_failures_total counter
 agent_runner_vm_start_failures_total 1
-# HELP agent_runner_vm_placements_total Session placements on workgroup VMs by reason (room measured on a running VM, new VM, refused, ...).
+# HELP agent_runner_vm_placements_total VMs the hub named for sessions, by what each took (running, restart, new VM, refused).
 # TYPE agent_runner_vm_placements_total counter
 agent_runner_vm_placements_total{reason="running"} 7
 agent_runner_vm_placements_total{reason="restart"} 0

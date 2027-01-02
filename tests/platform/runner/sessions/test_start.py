@@ -596,7 +596,7 @@ def test_stop_after_failure_skips_a_vm_that_is_gone(rig: Rig) -> None:
 
 
 def test_timer_marks_steps_and_budgets() -> None:
-    timer = StartTimer(started=10.0, path="pool")
+    timer = StartTimer(started=10.0, path="running")
     assert timer.step("vm") is None
     assert not timer.over_budget("vm")
     timer.mark("vm", 10.05)
