@@ -1038,10 +1038,11 @@ def test_a_newer_run_of_another_workflow_opens_no_row_to_an_older_run(
 
 
 def test_a_check_s_delivery_locks_its_head_before_the_repository(writer: Connection, migrated_db: HubDatabase) -> None:
-    """Review 1 of #4628: a delivery that names another repository ID held the repository's row and wanted the lock of
-    the head, the reader the other way round, and PostgreSQL ended the hand-off."""
+    """Review 1 of #4628: a delivery that names a repository ID the row does not hold held the repository's row and
+    wanted the lock of the head, the reader the other way round, and PostgreSQL ended the hand-off. The row holds no ID
+    yet: the check of a repository with another one is not written (`handoff.OTHER`)."""
     repo = listed(writer)
-    writer.execute("UPDATE hub.core_repo SET github_id = 7 WHERE id = %s", (repo,))
+    assert writer.execute("SELECT github_id FROM hub.core_repo WHERE id = %s", (repo,)).fetchone() == (None,)
     opened(writer)
     payload = gh.check_run(double(), CheckRun(1, "test", HEAD, "completed", "success"), "completed", 1200)
     payload["repository"] = {**payload["repository"], "id": 8}

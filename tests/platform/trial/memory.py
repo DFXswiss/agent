@@ -43,6 +43,7 @@ EXCEPT: Mapping[str, str] = {
     "agent_hub.capacity.later._turns": _COUNTER,
     "agent_hub.measuring.standstill._GENERATIONS": _COUNTER,
     "agent_hub.notifications.signals._running": "set only while a thread runs a piece, whose end a restart waits for",
+    "agent_hub.repo_names._READS": _COUNTER,
     "agent_hub.subscriptions.shared._STAMPS": _COUNTER,
 }
 """The modules and names a restart leaves as they are, each with its reason."""

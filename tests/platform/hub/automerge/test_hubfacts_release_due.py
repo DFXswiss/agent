@@ -14,6 +14,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.automerge import hubfacts, review_columns
+from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy.inputs import KEY, config_subset
 from agent_hub.release import exception
 from agent_hub.release import text as release_text
@@ -109,6 +110,23 @@ def test_it_comes_before_every_other_change_and_while_the_budget_is_scarce(relea
     with release.desk.hub.pool.connection() as connection:
         first = hubfacts.due(connection, now, limit=1)
     assert [pull.first for pull in first] == [True]
+
+
+@pytest.mark.parametrize("turn", [{}, {"renew": True}, {"told": ()}], ids=["a-pass", "a-renewal", "the-job"])
+def test_every_filter_holds_for_the_whole_query(release: Scene, turn: dict[str, Any]) -> None:
+    """The name of the release's repository is looked up with an order of its own (`repo_names.stands`); what `due` is
+    asked to leave out counts for the order of the pull requests (`hubfacts._ORDERED`)."""
+    _ahead(release)
+    repo, now = UUID(str(release.repo.id)), release.desk.hub.clock()
+    _kept(release, support.NUMBER, built=now - timedelta(seconds=hubfacts.REBUILD_S + 1), changed=False)
+    assert _due(release, **turn) == [support.NUMBER]
+    assert _due(release, repos=(repo,), skip=((repo, support.NUMBER + 1),), **turn) == [support.NUMBER]
+    assert _due(release, repos=(uuid7(),), **turn) == []
+    assert _due(release, skip=((repo, support.NUMBER),), **turn) == []
+    assert _due(release, overdue=True, **turn) == []
+    overdue = now - timedelta(seconds=hubfacts.OVERDUE_S + 1)
+    release.desk.execute("UPDATE hub.core_pull_facts SET built_at = %s", overdue)
+    assert _due(release, overdue=True, **turn) == [support.NUMBER]
 
 
 def test_an_asked_build_after_a_failed_one_is_due_at_once(release: Scene) -> None:

@@ -45,6 +45,7 @@ PENDING = frozenset(
         "installation_reach_writable",
         "core_branch_place_characters",
         "release_total",
+        "repo_former_name",
         "pull_record_pull_no_checks_held",
         "merge_request_written_at",
         "pull_overview_unsettled",

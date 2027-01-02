@@ -3989,23 +3989,24 @@ _TRIGGER = (
 )
 """Why the pull request is due (`Due.trigger`), for the count of the builds (`buildhours`) and the coordinator's step
 after a repeated one (`REPEATS`); it decides nothing about the build."""
+_ORDERED = "\nORDER BY"
+"""The order of the due pull requests, where `due` adds its filters. It stands on a line of its own, since a name in the
+rank is looked up with an order of its own (`repo_names.stands`), which takes no filter."""
 _DUE = (
     f"SELECT p.repo_id, p.number, r.full_name, GREATEST(p.read_at, p.changed_at), {_COORDINATED},"
     f" COALESCE(p.changed_at, p.read_at), {_LAGGING}, f.repo_id IS NULL,"
     f" {_FIRST}, {_TRIGGER}"
     + _DUE_BODY
     # by `_RANK`: every change before every rebuild of facts that merely aged (incidents of 2026-12-22 and 2026-12-24)
-    + f" ORDER BY {_RANK}, f.built_at ASC NULLS FIRST, p.repo_id, p.number LIMIT %(limit)s"
+    + f"{_ORDERED} {_RANK}, f.built_at ASC NULLS FIRST, p.repo_id, p.number LIMIT %(limit)s"
 )
 _DUE_CONFLICTED = _DUE.replace(" FROM hub.core_pull p", f", coalesce({_CONFLICTED}, false) FROM hub.core_pull p", 1)
 """`_DUE` with whether GitHub reports a conflict for a coordinator's head (`_CONFLICTED`), only while the switch
 `coordinator_base_merge` is on (ADR-1469); off, `_DUE` runs as before."""
-_IN_REPOS = " AND p.repo_id = ANY(%(repos)s::uuid[]) ORDER BY"
+_IN_REPOS = " AND p.repo_id = ANY(%(repos)s::uuid[])"
 """Only the pull requests of the given repositories (`due(repos=...)`): the reader's repositories in its organization's
 scope (ADR-1778), so a due pull request outside it takes no place of the pass and is neither built nor kept."""
-_SKIP = (
-    " AND (p.repo_id, p.number) NOT IN (SELECT * FROM unnest(%(skip_repos)s::uuid[], %(skip_numbers)s::int[])) ORDER BY"
-)
+_SKIP = " AND (p.repo_id, p.number) NOT IN (SELECT * FROM unnest(%(skip_repos)s::uuid[], %(skip_numbers)s::int[]))"
 """Not the pull requests a build of this pass already took (`due(skip=...)`, `build_due`)."""
 LATE_S = 120
 """The facts of an open head are late when their head changed more than this long ago and no build since read it
@@ -4126,7 +4127,7 @@ def due(
     params: dict[str, Any] = {**_params(now), "limit": limit}
     rank = _RENEWAL_RANK if renew else _RANK
     if renew and told is None:
-        statement = statement.replace(f" ORDER BY {_RANK}", f" ORDER BY {_RENEWAL_RANK}", 1)
+        statement = statement.replace(f"{_ORDERED} {_RANK}", f"{_ORDERED} {_RENEWAL_RANK}", 1)
     if told is not None:
         body = _DUE_BODY if review_columns.records() else _DUE_BODY.replace(_UNRECORDED, "", 1)
         wide = _DUE_ASKED if review_columns.records() else _DUE_ASKED.replace(_UNRECORDED, "", 1)
@@ -4135,19 +4136,20 @@ def due(
         params["asked_numbers"] = [key[1] for key in asked]
         waited = _TOLD_RENEWAL_RANK if renew else _TOLD_RANK
         only = f" AND {_AWAITED}" if awaited else ""
-        statement = statement.replace(f" ORDER BY {_RANK}", f"{only} AND {waited} <= {READY_RANK} ORDER BY {waited}", 1)
+        waits = f"{only} AND {waited} <= {READY_RANK}{_ORDERED} {waited}"
+        statement = statement.replace(f"{_ORDERED} {_RANK}", waits, 1)
         params["told_repos"] = [key[0] for key in told]
         params["told_numbers"] = [key[1] for key in told]
     elif urgent:
-        statement = statement.replace(" ORDER BY", f" AND {rank} <= {URGENT_RANK} ORDER BY", 1)
+        statement = statement.replace(_ORDERED, f" AND {rank} <= {URGENT_RANK}{_ORDERED}", 1)
     if overdue:
-        statement = statement.replace(" ORDER BY", f" AND {_OVERDUE} ORDER BY", 1)
+        statement = statement.replace(_ORDERED, f" AND {_OVERDUE}{_ORDERED}", 1)
     if repos is not None:
-        statement = statement.replace(" ORDER BY", _IN_REPOS, 1)
+        statement = statement.replace(_ORDERED, f"{_IN_REPOS}{_ORDERED}", 1)
         params["repos"] = sorted(repos, key=str)
     if skip:
         taken = sorted(skip, key=lambda key: (str(key[0]), key[1]))
-        statement = statement.replace(" ORDER BY", _SKIP, 1)
+        statement = statement.replace(_ORDERED, f"{_SKIP}{_ORDERED}", 1)
         params["skip_repos"], params["skip_numbers"] = [key[0] for key in taken], [key[1] for key in taken]
     rows = connection.execute(statement, params).fetchall()
     return [

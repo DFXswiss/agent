@@ -91,6 +91,8 @@ HANDED_ON = (
     "release of the signs",
     # the hand-off to the pull reader, rolled back alone when it fails (`handoff.hand_off_safely`)
     "savepoint of the hand-off",
+    # a delivery of another repository of the name writes nothing into the rows of a listed one (`handoff.OTHER`)
+    "read of the listed repositories whose GitHub ID is another one",
     "read of the listed repositories the hand-off is for",
     "release of the hand-off",
     # the covered repositories, rolled back alone when they fail; a push writes nothing there (ADR-4518, #4518)
