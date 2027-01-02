@@ -22,17 +22,19 @@
   a blank line between two of them); ``prompt`` ``null`` stands for a hook body that
   could not be read (refused). With ``answer_by`` (HOT-51 stage 2) a decision taken after that time - the API process
   has already answered Claude Code with the closed ``block`` - is the refusal, so the registered prompt stays unused
-  and its delivery goes on as after any refusal. The notices of a refused common text that are still unused are queued
-  again (``delivery.requeue``, ADR-5761). An accepted prompt closes the session's compaction window
-  (``turns.close``): the turn it starts is confirmed. For a session started with the hub's early-stop rule an accepted
-  prompt that is not the platform's sets the scope of its last instruction of a person (``turn_rules.prompt_accepted``,
+  and its delivery goes on as after any refusal. After a refusal, also one without a text, every notice the guest keeps
+  that waits in no queue is queued again (``delivery.recover``, ADR-5761). An accepted prompt closes the session's
+  compaction window (``turns.close``): the turn it starts is confirmed. For a session started with the hub's
+  early-stop rule an accepted prompt that is not the platform's sets the scope of its last instruction of a person (``turn_rules.prompt_accepted``,
   pull request #2194, the same for the piped programs' worker): the text is read there and kept nowhere, only the
   word of its scope is.
 * ``SESSION_EVENTS["agent_starting"]`` - the TUI-ready watcher of ``delivery.py`` (``prompt_delivering`` and the
   deferred initial prompt).
 * ``STARTUP`` - after a restart of the control process the TUI-ready watcher of every ``agent_starting`` session is
   started again (KOR-02). Queued prompts are lost with the process; the runner sends a prompt that was handed over but
-  has no result again (RUN-05 decision 9), and the registry's ``prompt_id`` keying makes that safe.
+  has no result again (RUN-05 decision 9), and the registry's ``prompt_id`` keying makes that safe. The notices the
+  journal keeps are queued again here for every session that takes input (``delivery.recover``, ADR-5761); those of a
+  session whose agent starts or rests follow once its TUI is ready.
 """
 
 from __future__ import annotations
@@ -106,7 +108,7 @@ def check(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
         turns.close(context, session_id)  # a confirmed turn needs no compaction window (`turns`)
         _note(context, session_id, prompt, speaker)
     else:
-        delivery.requeue(context, session_id, prompt)  # the notices of a refused common text are not stranded
+        delivery.recover(context, session_id)  # no notice is stranded, whatever text was refused and also without one
     return {"accepted": accepted, "speaker": speaker}
 
 
@@ -144,6 +146,8 @@ def startup(context: ControlContext) -> None:
     for session in context.state.sessions():
         if session.state == "agent_starting" and sessions.manager(context).agent_kind(session.id) == "claude":
             delivery.manager(context).agent_starting(session.id)
+        elif session.state in delivery.READY_STATES | {"working"}:
+            delivery.recover(context, session.id)
 
 
 STARTUP = startup

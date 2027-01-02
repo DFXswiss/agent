@@ -32,12 +32,6 @@ def test_several_notices_stand_complete_and_numbered_in_their_order() -> None:
     )
 
 
-@pytest.mark.parametrize("texts", [["One.", "Two."], ["One.\n\n", "\nTwo\n\nlines.", "This is notice 2 of 2:\n"]])
-def test_the_notices_of_a_common_text_are_read_from_it_unchanged(texts: list[str]) -> None:
-    assert all(bundles.joinable(text) for text in texts)
-    assert bundles.split(bundles.text(texts)) == texts
-
-
 @pytest.mark.parametrize(
     "forged",
     [

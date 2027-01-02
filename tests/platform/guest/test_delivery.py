@@ -106,7 +106,7 @@ class FakeTui:
         if not accepted:
             if self.put_back_refused:
                 self.put_back(submitted)
-            delivery.requeue(self.context, SESSION_ID, submitted)
+            delivery.recover(self.context, SESSION_ID)
         return accepted
 
     def put_back(self, text: str) -> None:
@@ -1519,7 +1519,8 @@ def test_the_notices_of_a_common_text_refused_late_are_delivered_once_in_a_later
     meanwhile: str,
 ) -> None:
     """Review 2 of #5761 at 9664e928, finding 1: red before, they stayed registered and nothing delivered them. The
-    common text is refused as a whole, and no notice runs twice."""
+    common text is refused as a whole, and no notice runs twice. Those that are left wait together again, so they share
+    the turn."""
     common, later = submitted_before_a_restart
     ends_turns(context, clock_)
     again: list[int] = []
@@ -1535,11 +1536,65 @@ def test_the_notices_of_a_common_text_refused_late_are_delivered_once_in_a_later
     asked: dict[str, Any] = {"session_id": SESSION_ID, "prompt": common}
     first = {**asked, "answer_by": 0.0} if meanwhile == "answered too late" else asked
     set_state(context, "idle")
+    together = written(context, {index: f"Notice {index}." for index in left})
+    expected = [*(f"Notice {index}." for index in again), together]
     for body in (first, asked):  # the op of the hook; the second time nothing is left to deliver
         assert control_prompts.check(context, body) == {"accepted": False, "speaker": None}
-        assert tui.submitted == [common, "A person asks.", *(f"Notice {index}." for index in (*again, *left))]
+        assert tui.submitted == [common, "A person asks.", *expected]
     taken = [body["prompt_id"] for body in journal(context) if body["state"] == "prompt_accepted"]
     assert taken == [PROMPT_ID, *(NOTICES[index] for index in (*again, *left))]
+
+
+def test_kept_notices_wait_again_at_their_place_in_the_order_of_arrival(
+    context: ControlContext, engine: delivery.Delivery, make: Callable[..., delivery.Delivery], tui: FakeTui
+) -> None:
+    """Review 2 of #5761 at 7d9fffc9, the hint: red before, notices queued again went behind every later arrival. They go
+    behind the prompt in delivery, the ``first`` ones and earlier arrivals, and before a person's later prompt."""
+    put(context, "idle")
+    tui.hook, tui.on_enter = False, engine.close
+    held(context, engine, *[(NOTICES[index], f"Notice {index}.", True) for index in range(3)])()
+    register(context, "A person asks.", PROMPT_ID)
+    register(context, "A later notice.", NOTICES[3])
+    register(context, "Fix the conflict.", FIX_ID)
+    later = make(spawn=lambda _work: None)
+    for prompt_id, first in ((SECOND_ID, False), (NOTICES[1], False), (PROMPT_ID, False), (NOTICES[3], False)):
+        later.submit(SESSION_ID, prompt_id, "x", first)
+    later.submit(SESSION_ID, FIX_ID, "Fix the conflict.", first=True)
+    for _look in range(2):
+        control_prompts.startup(context)
+        waiting = [prompt_id for prompt_id, _text in later._queues[SESSION_ID]]
+        assert waiting == [SECOND_ID, FIX_ID, *NOTICES[:3], PROMPT_ID, NOTICES[3]]
+
+
+@pytest.mark.parametrize("state", ["suspended", "agent_starting", "stopped"])
+def test_notices_of_a_session_that_takes_no_input_wait_for_its_agent(
+    context: ControlContext,
+    engine: delivery.Delivery,
+    make: Callable[..., delivery.Delivery],
+    tui: FakeTui,
+    clock_: Clock,
+    state: str,
+) -> None:
+    """A restart finds the session at rest: queued at once they would be refused after the wait. They are queued once the
+    resumed agent is ready."""
+    put(context, "idle")
+    tui.hook, tui.on_enter = False, engine.close
+    held(context, engine, (NOTICES[0], "One.", True), (NOTICES[1], "Two.", True))()
+    later = make()
+    set_state(context, state)
+    if state != "agent_starting":
+        control_prompts.startup(context)
+    assert (later._queues, len(tui.submitted)) == ({}, 1)
+    if state == "stopped":
+        return
+    set_state(context, "agent_starting")
+    tools_listed(context)
+    ends_turns(context, clock_)
+    tui.hook, tui.on_enter = True, None
+    assert later.watch_ready(SESSION_ID) is True
+    assert tui.submitted == [written(context, {0: "One.", 1: "Two."})] * 2
+    taken = [body for body in without_at(journal(context)) if body["state"] == "prompt_accepted"]
+    assert taken == accepted(*NOTICES[:2])
 
 
 @pytest.mark.parametrize("shared", [True, False])

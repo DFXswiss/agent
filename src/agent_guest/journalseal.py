@@ -3,8 +3,9 @@
 The journal database of a workgroup VM (``agent_guest.journal``) lies outside the sessions' encrypted folders: one file
 for every session of the VM. What a session's records carry - its output, tool calls, hook events, requests and the
 answers of its operations - and the payload columns of its rows (``pending.request`` and ``pending.answer``, the sender
-line ``prompt_registry.speaker``, the prompt digest ``prompt_registry.sha256``) are therefore written sealed with the
-session's journal key, which comes from the task's key: the purge zeroes the rows and empties the WAL, and whatever
+line ``prompt_registry.speaker``, the prompt digest ``prompt_registry.sha256``, and in ``guest_meta`` the text of a
+notice until it is settled, ``agent_guest.prompts``, ADR-5761) are therefore written sealed with the session's journal
+key, which comes from the task's key: the purge zeroes the rows and empties the WAL, and whatever
 bytes of them are left in the VM disk's free space are ciphertext no key opens once the runner destroyed the task's key.
 
 **Key.** ``journal_key(fs_key)`` = HKDF-SHA256(the session's folder key, info ``INFO``, 64 bytes): the folder key the
@@ -73,6 +74,7 @@ ANSWER = "pending.answer"
 REQUEST = "pending.request"
 SPEAKER = "prompt.speaker"
 PROMPT = "prompt.digest"
+NOTICE = "prompt.notice"
 """Purposes of the sealed columns (their associated data)."""
 
 

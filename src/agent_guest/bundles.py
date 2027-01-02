@@ -15,8 +15,6 @@ parts them, so every prompt keeps its place.
   (``agent_guest.prompts.joined``): ``of`` stands for the notices, ``mac`` for the whole text.
 * ``referred(text)`` - the reference a submitted text carries when it begins with ``HEAD``. The form alone says nothing:
   anybody can write it, and only ``agent_guest.prompts`` can tell whether the reference is the guest's own.
-* ``split(text)`` - the notices of such a text again; no notice has a line of the form of ``PART`` (``fit``), so it
-  parts where ``text`` joined.
 * ``senders(lines)`` - the sender lines of these notices for the turn's hook context: that of one as it is, of several
   each different one once with the numbers of its notices.
 
@@ -48,8 +46,6 @@ PART = "Notice {index} of {count}:"
 SENDER = "{line} (This is the sender of notice {numbers} of {count}.)"
 _PART_RE = re.compile(r" ?notice \d+ of \d+\b")
 """``PART`` as ``skills.fold`` leaves it at the start of a line."""
-_BETWEEN_RE = re.compile(r"\n\nNotice \d+ of \d+:\n")
-"""What stands before each notice of a common text: an empty line and ``PART``."""
 _HEAD_RE = re.compile(
     r"\d+"
     + re.escape(HEAD.removeprefix("{count}").partition("{of}")[0])
@@ -90,11 +86,6 @@ def text(texts: Sequence[str], of: str = NO_OF, mac: str = NO_MAC) -> str:
     count = len(texts)
     parts = (f"{PART.format(index=index, count=count)}\n{notice}" for index, notice in enumerate(texts, start=1))
     return "\n\n".join((HEAD.format(count=count, of=of, mac=mac), *parts))
-
-
-def split(text: str) -> list[str]:
-    """The notices of a common text, in their order (module docstring)."""
-    return _BETWEEN_RE.split(text)[1:]
 
 
 def senders(lines: Sequence[str | None]) -> str | None:
