@@ -580,6 +580,13 @@ def _unheard_check(crew: Crew) -> None:
     it believes in, which breaks the limit of that wait."""
     found, before = _Unheard(), crew.checks_end
 
+    def same(work: Work) -> bool:
+        """Whether `work` is open and still has the head of that check: the notice of a push or of its end arrives."""
+        return work.open and crew.repo.head_of(crew.repo.pulls[work.number]) == found.head
+
+    def arrives(number: int) -> bool:
+        return found.work is None or found.work.number != number or not same(found.work)
+
     def ends(repo: Repo, run: Run) -> str:
         conclusion, work = before(repo, run), crew.works.get(run.pull or 0)
         fits = work is not None and work.open and conclusion == "success" and found.work is None and not found.done
@@ -594,23 +601,23 @@ def _unheard_check(crew: Crew) -> None:
         work = found.work
         if work is None:
             return
-        same = work.open and crew.repo.head_of(crew.repo.pulls[work.number]) == found.head
-        knows = same and _went_on(crew, work, found.head, found.at)
+        stays = same(work)
+        knows = stays and _went_on(crew, work, found.head, found.at)
         waits = any(
             (state.number, state.wait_reason) == (work.number, machine.CHECKS_PENDING)
             for state in crew.states(work.task)
         )
         long = waits and crew.driver.clock.elapsed() - found.at > UNHEARD * MINUTE
-        if same and not found.done and (long or knows):
+        if stays and not found.done and (long or knows):
             found.done = True
             crew.effects["no notice of one final check arrived"] += 1
-        if same and not knows:
+        if stays and not knows:
             crew.driver.after(MINUTE, "unheard", watch)
         else:
             found.work = None
 
     crew.checks_end = ends
-    crew.arrives = lambda number: found.work is None or found.work.number != number
+    crew.arrives = arrives
 
 
 # --- the base and the checks ---
