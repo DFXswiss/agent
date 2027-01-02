@@ -19,6 +19,7 @@ from agent_hub.attention import store as attention
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.events.store import send_events
 from agent_hub.outbox import parts, process, routes
+from agent_hub.sessions.derive import ACCESS_UNAVAILABLE
 from agent_hub.sessions.taskstate import settle_all
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import Fleet
@@ -247,12 +248,46 @@ def test_a_step_that_puts_a_rested_task_to_work_again_skips_no_state(
     assert derived == [sorted([task, other]), [task]]
 
 
-def test_a_step_behind_a_held_session_that_works_skips_no_state(
-    ops: Ops, derived: list[list[str]], signalled: list[tuple[str, str]]
+NO_ACCESS = (
+    "INSERT INTO hub.session_access (session_id, seq, wait, cause, applied, decided_at)"
+    """ VALUES (%(session)s, 1, '{"until": null, "dfx_choice": false}',"""
+    """ jsonb_build_object('trigger', 'timer', 'reason', %(reason)s::text), true, %(at)s)"""
+    " ON CONFLICT (session_id) DO UPDATE SET kind = NULL, source = NULL, key = NULL, wait = EXCLUDED.wait,"
+    " cause = EXCLUDED.cause"
+)
+STANDS = {
+    "held": "UPDATE hub.session SET wait_until = %(later)s, wait_at = %(at)s WHERE id = %(session)s",
+    "interrupted": "UPDATE hub.session SET interrupted_at = %(at)s WHERE id = %(session)s",
+    "without an access": NO_ACCESS,
+}
+"""What keeps a `working` session from working."""
+
+
+@pytest.mark.parametrize(
+    ("stands", "follows", "expected"),
+    [
+        ("held", "a step", ["pending", "working"]),
+        ("held", "another session", ["pending", "working"]),
+        # the task waits for another device: an operation that executes does not change that
+        ("interrupted", "a step", ["scheduling"]),
+        ("interrupted", "another session", ["scheduling", "working"]),
+        # the session is no wait; the accepted operation is one
+        ("without an access", "a step", ["pending", "working"]),
+        ("without an access", "another session", ["idle", "working"]),
+    ],
+)
+def test_what_follows_a_session_that_works_in_name_only_skips_no_state(
+    ops: Ops,
+    derived: list[list[str]],
+    signalled: list[tuple[str, str]],
+    *,
+    stands: str,
+    follows: str,
+    expected: list[str],
 ) -> None:
-    """Review 2 of #5604: a session whose model requests are held waits also while it is `working`. Its resume ends in
-    that state, and the same push reports that an operation of its resting subagent executes: the task waits in
-    between, and who follows it learns it."""
+    """Reviews 2 of #5604 and #5677: a session that is held, interrupted or without an access does not work, also while
+    it is `working`. Its resume ends in that state, and the same push reports that its resting subagent works again or
+    that an operation of it executes: the task waits or rests in between, and who follows it learns it."""
     task, session = ops.session()
     child = new_id()
     ops.desk.execute(
@@ -263,7 +298,10 @@ def test_a_step_behind_a_held_session_that_works_skips_no_state(
         session,
     )
     ops.scene.sessions[child] = (task, ops.desk.wg)
-    operation = ops.decide(child, "workvm.release")[0]
+    if follows == "a step":
+        behind = step(ops, 6, ops.decide(child, "workvm.release")[0], "executing")
+    else:
+        behind = ops.outbox.transition(6, child, "working")
     rests = [
         ops.outbox.transition(1, child, "idle"),
         ops.outbox.transition(2, session, "idle"),
@@ -274,15 +312,14 @@ def test_a_step_behind_a_held_session_that_works_skips_no_state(
     before = states(ops, task)
     assert before[-1] == "starting"
     at = ops.hub.clock()
-    ops.desk.execute(
-        "UPDATE hub.session SET wait_until = %s, wait_at = %s WHERE id = %s", at + timedelta(hours=1), at, session
-    )
+    values = {"session": session, "at": at, "later": at + timedelta(hours=1), "reason": ACCESS_UNAVAILABLE}
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(STANDS[stands], values)
     derived.clear()
     signalled.clear()
-    steps = [ops.outbox.transition(5, session, "working"), step(ops, 6, operation, "executing")]
-    assert {found[1] for found in ops.outbox.statuses(*steps)} == {"ok"}
-    assert states(ops, task) == [*before, "pending", "working"]
-    assert signalled == [(task, "pending"), (task, "working")]
+    assert {found[1] for found in ops.outbox.statuses(ops.outbox.transition(5, session, "working"), behind)} == {"ok"}
+    assert states(ops, task) == [*before, *expected]
+    assert signalled == [(task, state) for state in expected]
     assert derived == [[task], [task]]
 
 

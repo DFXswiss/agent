@@ -13,6 +13,7 @@ end again by the same device answered with the same state, every other end refus
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import stat
@@ -2487,6 +2488,23 @@ def test_a_check_an_older_controller_queued_without_a_workgroup_waits_for_a_new_
     )
     _ticks(again, clock, 4)
     assert (len(github.archives), _lints(link)) == (fetched, 0)
+    # Review 2 of #5443: also while nobody is known to bear the head, where only the marker holds the fetch
+    head = again.heads[KEY]
+    bearer, head.attribution = head.attribution, None
+    assert bearer is not None
+    assert head.archive is None
+    assert asyncio.run(again._fetched(head, []))
+    assert (head.archive, len(github.archives)) == (None, fetched)
+    head.attribution = bearer
+    # and a newer order of every light check for another workgroup is what the wait names then
+    again.bearers[KEY] = (SHA, {"lint": NOBODY, ALL_LIGHT: THIRD})
+    run.waiting, run.wait_at = None, None
+    assert again._borne_by_another(head, run)
+    [told] = [queued.waiting for queued in head.runs if queued.check.name == "lint"]
+    assert told is not None
+    assert told[1].split(" since ")[0] == "it was started for another workgroup than the one that bears the run now"
+    again.bearers[KEY] = (SHA, {"lint": NOBODY})
+    run.waiting, run.wait_at = None, None
     link.hub.starts[FOURTH] = outside_start(FOURTH)
     link.beyond.add(FOURTH)
     _ticks(again, clock, 4)

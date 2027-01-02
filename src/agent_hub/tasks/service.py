@@ -786,23 +786,6 @@ def create_task(
             special=orchestrator or analysis is not None or release_review is not None,
             switches=switches,
         )
-        pinned, model_id = _pin_for_new_task(
-            context,
-            connection,
-            user=user,
-            wg_id=wg_id,
-            combination=combination,
-            model_id=model_id,
-            orchestrator=orchestrator,
-            # a captured task, an analysis, a task handled by an orchestrator session and a window of the agent tool
-            # (E-56, ADR-544) run the first and the second program, never the third (ADR-1027 section 13)
-            limited=captured or analysis is not None or stored_handling == handling_settings.ORCHESTRATOR,
-            window=start,
-            # the hosted orchestrator's task and an analysis get no role model (`_role_model`)
-            handling=None if orchestrator or analysis is not None else stored_handling,
-            starts=not captured,
-            now=now,
-        )
         early = _require_named(
             connection, user, wg_id, given, context.config.platform_root_key, handling=stored_handling, modes=modes
         )
@@ -838,6 +821,25 @@ def create_task(
         )
         if again is not None:
             return Outcome(body=again)
+        # after `append_events`, so the audit lock comes before the access lock a choice of the hub takes
+        # (`agent_hub.agents.choice`): it counts every placement and choice before it, and those after it count it
+        pinned, model_id = _pin_for_new_task(
+            context,
+            connection,
+            user=user,
+            wg_id=wg_id,
+            combination=combination,
+            model_id=model_id,
+            orchestrator=orchestrator,
+            # a captured task, an analysis, a task handled by an orchestrator session and a window of the agent tool
+            # (E-56, ADR-544) run the first and the second program, never the third (ADR-1027 section 13)
+            limited=captured or analysis is not None or stored_handling == handling_settings.ORCHESTRATOR,
+            window=start,
+            # the hosted orchestrator's task and an analysis get no role model (`_role_model`)
+            handling=None if orchestrator or analysis is not None else stored_handling,
+            starts=not captured,
+            now=now,
+        )
         # no placement in the request (ADR-2431 decision 9 as amended): the main session waits for the scheduler's
         # worker, which places it right after the answer; only a person's model filters that placement, a role model is
         # a preference (ADR-1012 section 4, `load.task_model` reads `model_by_role`)
