@@ -42,7 +42,17 @@ from tests.platform.hub.openpulls.test_openpulls import (
     _steps,
 )
 from tests.platform.hub.openpulls.test_openpulls import _sweep as _sweep_with
-from tests.platform.hub.openpulls.test_wakes import AGAIN, APP, Scene, _adopted, _closed, _kinds, _opened_by, _shown
+from tests.platform.hub.openpulls.test_wakes import (
+    AGAIN,
+    APP,
+    Scene,
+    _adopted,
+    _closed,
+    _kinds,
+    _left_by_the_hub,
+    _opened_by,
+    _shown,
+)
 from tests.platform.hub.operations.support import Ops
 
 SERVED = "dfxswiss/invented-core"
@@ -305,6 +315,28 @@ def test_a_queued_merge_holds_the_first_order_of_the_new_review2(ops: Ops) -> No
     _shown(ops, scene)  # the queue let it go
     assert _sweep_with(ops, scene.ended + LATER) == {"notice": 1}
     assert _kinds(ops, scene) == [("notice", "review2_missing")]
+
+
+def test_the_word_that_the_hub_stopped_leading_outlives_the_review2_it_names(ops: Ops) -> None:
+    """The hub stops leading a head whose Review 2 names another model, and that review is given before the device took
+    the notice, so a person has the next step. Red before: the listing hid the notice for its model while nothing took
+    it back, and a device that asked every minute was shown as silent after the hour."""
+    scene = _own_with_another_model(ops)
+    _shown(ops, scene, "draft")
+    at = scene.ended + LATER
+    _left_by_the_hub(ops, scene, at, SERVED)
+    assert _sweep_with(ops, at) == {"notice": 1}
+    [notice] = _notices(ops)
+    assert pull.LEFT_BY_HUB in notice["text"]
+    assert f"model_id `{PREFERRED}`" in notice["text"]
+    ops.desk.execute("UPDATE hub.core_review SET model = %s WHERE repo_id = %s", PREFERRED, scene.repo)
+    _shown(ops, scene, "release", actor="person", kind="owner")
+    assert _sweep_with(ops, at + timedelta(minutes=1)) == {"told": 1}
+    [told] = _notices(ops)
+    assert told["id"] == notice["id"]
+    assert told["text"] == pull.text("notice", SERVED, NUMBER, HEAD, records=True, recorded=True, left=True)
+    _delivered(ops, scene.session, at)
+    assert "unheard" not in _sweep_with(ops, at + store.REPEAT_AFTER)
 
 
 def test_an_ended_task_gets_a_new_session_for_the_new_review2(ops: Ops) -> None:

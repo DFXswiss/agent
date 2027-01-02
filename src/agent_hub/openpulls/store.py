@@ -208,7 +208,8 @@ task is still undelivered then, so its device is told of it again. For an own pu
 "The next step" and "The limit", other than one of a refused row, and it counts. It does not wait for an outdated stored
 step either (the switch-off itself changes that step); its notice then names none. For the same reason it is never
 retired while its task is the responsible one, and stays on offer whoever has the step (`_word`, `on_offer`), so its
-device is told of it again also while something runs ("Told again"). Once another task is responsible it is retired as
+device is told of it again also while something runs ("Told again"). Where it names a model for a Review 2 that is due
+no longer, it stays on offer as well and is told without that model and without a step. Once another task is responsible it is retired as
 every other order ("Retired"); then it told nobody, and the word is still owed. "Waiting" and "Stopped" hold first.
 
 **Locks.** First comes the turn of the pull request (`_turn`), before anything is read: an advisory lock of the
@@ -1078,13 +1079,14 @@ _LEFT = (
 agent of the task works (rule 3)."""
 
 
-def on_offer(connection: Connection, offered: Sequence[Offered], now: datetime) -> set[UUID]:
+def on_offer(connection: Connection, offered: Sequence[Offered], now: datetime) -> dict[UUID, Offered]:
     """The ones of the orders that still hold as the next pass of the guard would judge them (module docstring,
-    "Retired"), read in three statements and one more for an order that names a model; nothing is written, since a
-    request asks. An order is never judged as of a time before it was made. The word that the hub stopped leading
-    (`_word`) holds whoever has the step, as long as the guard does not leave its task alone."""
+    "Retired"), by their ID and as they are to be told, read in three statements and one more for an order that names a
+    model; nothing is written, since a request asks. An order is never judged as of a time before it was made. The word
+    that the hub stopped leading (`_word`) holds whoever has the step, as long as the guard does not leave its task
+    alone; once the Review 2 it names is due no longer, it is told without that model and without a step."""
     if not offered:
-        return set()
+        return {}
     asked = {
         "running": list(RUNNING),
         "pending": list(PENDING_OPERATIONS),
@@ -1095,18 +1097,21 @@ def on_offer(connection: Connection, offered: Sequence[Offered], now: datetime) 
     times = {one.order: max(now, one.ordered_at) for one in offered}
     known = wakes.look(connection, {one.pull.pull_id: times[one.order] for one in offered})
     words = {order for (order,) in connection.execute(_WORDS, ([one.order for one in offered],)).fetchall()}
-    found: set[UUID] = set()
+    found: dict[UUID, Offered] = {}
     for one in offered:
-        if one.session in left or (one.model is not None and review2_due(connection, one.pull) != one.model):
+        if one.session in left:
             continue
+        due = one.model is None or review2_due(connection, one.pull) == one.model
         if one.order in words:
-            found.add(one.order)
+            found[one.order] = one if due else replace(one, model=None, word=wakes.UNKNOWN)
+            continue
+        if not due:
             continue
         present = known.get(one.pull.pull_id)
         if present is not None and one.model is not None:
             present = replace(present, again=True)
         if wakes.offer(present, one.word, times[one.order]) == wakes.STANDS:
-            found.add(one.order)
+            found[one.order] = one
     return found
 
 
