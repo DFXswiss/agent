@@ -4,6 +4,7 @@ verified logs, events and audit chains, only projections that equal their source
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import secrets
@@ -121,7 +122,10 @@ def test_restore_into_an_unmigrated_or_differently_migrated_database_is_refused(
 DROP_STEM = "20261214104832_drop_unneeded_archives"
 
 
+@functools.cache
 def _checksum_of(stem: str) -> str:
+    """The checksum of the migration `stem`, read once per process: loading reads every migration file, and the changes
+    below ask for it once per entry of a schema that names them all."""
     return next(migration.checksum for migration in load_migrations() if migration.stem == stem)
 
 

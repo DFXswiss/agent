@@ -287,9 +287,8 @@ sum_over_time(clamp_min(max(agent_hub_starts{window="1h"}) - max(agent_hub_start
 sum_over_time(clamp_min(max(agent_hub_starts{window="24h"}) - max(agent_hub_starts{window="24h"} offset 15s), 0)[<range>:15s])
 ```
 
-- Each rise of the graph is a start of the hub, a rise by two is two starts; the moment of the rise is the first complete file after it.
-- The other two queries count the rises.
-  Each can miss a start that comes in the same file in which an older one leaves its window, so the list never holds fewer starts than the larger of the two.
+- Each rise of the graph is a start of the hub, a rise by two is two starts; the moment of the rise is the first complete file after it was recorded.
+- The other two queries count the rises, but each can miss a start that was recorded late (below) or that comes in the same file in which an older one leaves its window, so the list never holds fewer starts than the larger of the two.
   Both miss the same start when in its file one older start leaves the hour and another one the 24 hours: then neither number rises, and no query of the monitoring shows it.
 - The list is therefore compared with the starts the hub recorded itself, in one of two ways: its log line `hub.start`, or its table `hub.hub_start` over the hub's read-only owner connection.
   The first line below is the query for the log store, the second one the statement for the database, with both times in UTC, for example `2027-01-04T08:00:00Z`:
@@ -299,10 +298,9 @@ sum_over_time(clamp_min(max(agent_hub_starts{window="24h"}) - max(agent_hub_star
   SELECT at, clean, oom_kill, commit_sha FROM hub.hub_start WHERE kind = 'start' AND at >= '<start>' AND at <= '<end>' ORDER BY at;
   ```
 
-  Each line and each row is one start; the audit holds no row of a start.
-  A start that no rise shows joins the list with that time.
+  Each line and each row is one start and joins the list with its time where no rise shows it; the audit holds no row of a start.
   Where neither can be read for the period, its starts are not known, and this point does not hold.
-  A process that ended before the first pass of its jobs, in its first moments, leaves neither a line nor a row; only the gap in the files shows it.
+  A process that ended before it recorded its start leaves neither a line nor a row; only the files show it, by their gap or by a time without `agent_hub_starts`.
 - Each start is written down with its time and the commit that `/v1/health` names after it, and is compared with the releases of the hub to production, as the operator who made them recorded them.
   For an earlier period the commit comes from that record too.
   A release that turned red and took its way back can explain two starts.
@@ -314,15 +312,16 @@ sum_over_time(clamp_min(max(agent_hub_starts{window="24h"}) - max(agent_hub_star
 - For an earlier period a start that nobody can explain means that the next earlier week is taken.
 
 **The gap around each start.**
-One minute after each rise, as an instant query, in seconds:
+Four minutes after `<at>`, the recorded time of each start in seconds since 1970, as an instant query:
 
 ```text
-max_over_time((max(agent_hub_textfile_timestamp_seconds) - max(agent_hub_textfile_timestamp_seconds offset 15s))[2m:15s])
+min_over_time((max(agent_hub_textfile_timestamp_seconds) > <at>)[5m:15s]) - max_over_time((max(agent_hub_textfile_timestamp_seconds) <= <at>)[5m:15s])
 ```
 
-- For a start that no rise shows, the query runs three minutes after its recorded time, with `[4m:15s]` in place of `[2m:15s]`.
-- The answer is the time from the last file before the start to the first complete one after it, and all of it counts as unmeasured.
-  Two starts with one rise have one gap; a gap over the edge of the period counts whole.
+- A start is recorded a minute or more late when the first try failed: the new process then writes files with a time but without `agent_hub_starts`.
+  Where the graphs show such files just before the recorded time, `<at>` is the time of the last file before them instead.
+- The answer is the time in seconds from the last file before the start to the first complete one after it, and all of it counts as unmeasured.
+  Starts without a file between them share one gap, which counts once; a gap over the edge of the period counts whole.
 - Each gap is at most 180 seconds.
   At a stop the last file is up to 60 seconds old, the hub takes up to about 10 seconds to end, and the new one writes its first file 30 to 40 seconds after its jobs began.
   That is just under two minutes, and the third one is left for the change of the version, a short migration and the start itself.
@@ -605,16 +604,16 @@ In stage 3 an entry `skipped` or `doubled` with `at` before the enrolment of its
 - A task of stage 3 that the setting does not enrol within 10 minutes after its first push (section 5.2).
 - A pass of the sweep that takes longer than 60 seconds twice in a row.
   No query shows whether two long passes followed each other, so two within 10 minutes count as two in a row: the answer below, rounded to a whole number, is 2 or more.
-  Where a start of the hub lies within those 10 minutes, the lines `coordinator.sweep pass seconds=` decide (section 6.1); where nobody can read them at once, the answer stops the stage.
+  The windows have 14 minutes, because a file shows a pass up to about two minutes late and a window counts only a rise it holds from before to after.
+  Where a start of the hub lies within those 14 minutes, the lines `coordinator.sweep pass seconds=` decide (section 6.1); where nobody can read them at once, the answer stops the stage.
 
 ```text
-max_over_time((sum(increase(agent_hub_coordinator_pass_seconds_count{job="coordinator.sweep"}[10m])) - sum(increase(agent_hub_coordinator_pass_seconds_bucket{job="coordinator.sweep", le=~"60([.]0)?"}[10m])))[<range - 10m>:1m])
+max_over_time((sum(increase(agent_hub_coordinator_pass_seconds_count{job="coordinator.sweep"}[14m])) - sum(increase(agent_hub_coordinator_pass_seconds_bucket{job="coordinator.sweep", le=~"60([.]0)?"}[14m])))[<range - 14m>:1m])
 ```
 
-- `<range - 10m>` is `<range>` less 10 minutes, for example `25h50m` for `26h`: every window of 10 minutes then lies wholly within the stage.
-  With the whole `<range>` the first windows would hold passes from before the stage.
-- An answer of 2 or more is confirmed as section 6.1 says, with the 10 minutes of that window as the period; where that cannot be done at once, the answer stops the stage.
-- The query has no answer for the first 10 minutes of a stage, and its first window can miss a pass right after `<start>`.
+- `<range - 14m>` is `<range>` less 14 minutes, for example `25h46m` for `26h`: every window then lies wholly within the stage.
+- An answer of 2 or more is confirmed as section 6.1 says, with the 14 minutes of that window as the period, and log lines more than 10 minutes apart clear it too; where that cannot be done at once, the answer stops the stage.
+- The query has no answer for the first 14 minutes of a stage, and its first window can miss a pass right after `<start>`.
   The first 20 minutes are therefore read from the log lines with their times, from `<start>` to `<start + 20m>`, so that a pair that begins in the first window is seen whole:
 
   ```text
@@ -622,35 +621,36 @@ max_over_time((sum(increase(agent_hub_coordinator_pass_seconds_count{job="coordi
   ```
 
   Two lines at or after `<start>` whose times are at most 10 minutes apart stop the stage; a line before `<start>` does not count.
-- Where nobody can read these lines at once, the number of long passes since the start of the hub takes their place, read for every minute from `<start>` to `<start + 20m>`:
+- Where nobody can read these lines at once, the number of long passes since the start of the hub takes their place, with the time of the file it comes from, both read for every minute from `<start>` to `<start + 22m>`, two minutes longer because of that delay:
 
   ```text
   sum(agent_hub_coordinator_pass_seconds_count{job="coordinator.sweep"}) - sum(agent_hub_coordinator_pass_seconds_bucket{job="coordinator.sweep", le=~"60([.]0)?"})
+  max(agent_hub_textfile_timestamp_seconds)
   ```
 
   Each rise by 1 is one long pass, at the minute that first shows it; where the number has no value at `<start>`, it began at 0.
-  A start of the hub sets the number back to 0, which the number alone does not always show, so the starts are read for the same minutes:
+  A start of the hub sets the number back to 0, which the number alone does not always show, so a platform operator reads the starts of these minutes from the table `hub.hub_start` (section 6.1).
+- Each start, or several with the same first reading, resets the count once: the first reading whose file is later than `<at>` of section 6.1, also for a start recorded late, is compared with 0, and every later reading with the one before it.
+  For example, the long passes read 0, 1, 1 around a start: where the first or second reading is the first one of the new process, they are one long pass, and where the third one is, they are two.
+- Where nobody can read the table at once, the starts are read from two numbers for the same minutes, and from the time of the newest start:
 
   ```text
   max(agent_hub_starts{window="1h"})
   max(agent_hub_starts{window="24h"})
   ```
 
-  A rise of either of these two numbers is a start of the hub (section 6.1).
-  Each of them can miss a start that comes in the same file in which an older one leaves its window, so both are read; a rise of both at the same minute is one start.
-  Both can stay flat at the same start (section 6.1), so a platform operator reads the table `hub.hub_start` with the statement of section 6.1, from `<start>` to `<start + 20m>`.
-  A row without a rise within the two minutes after its `at` is a start as well: every value of the long passes read two minutes or more after `at` is of the new process, and the first of them is compared with 0.
-- Where nobody can read the table at once, a platform admin reads `hub_starts.last_start`, the time of the newest start, at `<start + 20m>`.
-  They open `https://agent.dfx.swiss/platform/fleet` signed in and look, in the network view of the browser's developer tools, at the answer of the request `GET /v1/platform/fleet?part=overview`.
-  Neither the page itself nor `agent-platform platform fleet` shows it, and the address of the request cannot be opened by itself, because the hub takes only signed requests.
+  A rise of either is a start, and the reading that shows it is the first one of the new process; a rise of both at the same minute is one start.
+  Readings without these two numbers but with a time of the file are a start as well: the first of them is the first one of the new process, and a rise right after them is the same start.
+  Both can stay flat at a start (section 6.1), so a platform admin also reads `hub_starts.last_start` at `<start + 22m>`.
+  They open `https://agent.dfx.swiss/platform/fleet` signed in and look, in the network view of the browser's developer tools, at the answer of the `GET` request whose address starts with `/v1/platform/fleet?part=overview`.
+  Neither the page itself nor `agent-platform platform fleet` shows it, and that address cannot be opened by itself, because the hub takes only signed requests.
+  - `hub_starts` is null until the hub has recorded its start, which it tries every minute: it is read again every minute, and where the fifth read is still null, the start stays unknown and the stage is stopped.
   - A time before `<start>` proves that no start came in these minutes.
-  - A time at or after `<start>` is a start and is treated like a row of the table, but an earlier one beside it stays unknown.
+  - A time at or after `<start>` is a start and is treated like a row of the table, together with the rise that shows the same start, but an earlier one beside it stays unknown.
     When any reading of the long passes was above 0 as well, the stage is stopped, because an unknown start can hide a second long pass.
-- The first value of the long passes at or after a rise of the starts is compared with 0 and not with the value before: all of it are long passes since the start, at that minute.
-  For example, the long passes read 0, 1, 1 and the starts rise between the second and the third reading: the third one is a second long pass.
-  A long pass that ended in the last minute before a start can be missing in every reading, so the log lines are still read as soon as somebody can.
-  Two long passes within 10 minutes stop the stage here too, and two further apart do not.
-  A minute shows a pass up to about two minutes late (section 6.1), so two rises at most 12 minutes apart count as within 10 minutes.
+- A long pass that ended in the last minute before a start can be missing in every reading, so the log lines are still read as soon as somebody can.
+  Two long passes within 10 minutes stop the stage here too, and two further apart, for example at minutes 2 and 18, do not.
+  A minute shows a pass up to about two minutes late (section 6.1), so two rises at most 12 minutes apart stop it as well, as a precaution and not as a confirmed pair.
   A rise right after `<start>` can be a pass that ended just before it; it counts, which is the safe side.
 
 ## 10. Repeat a stage
