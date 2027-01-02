@@ -256,22 +256,38 @@ NO_ACCESS = (
     " cause = EXCLUDED.cause"
 )
 STANDS = {
-    "held": ("UPDATE hub.session SET wait_until = %(later)s, wait_at = %(at)s WHERE id = %(session)s", "pending"),
-    "interrupted": ("UPDATE hub.session SET interrupted_at = %(at)s WHERE id = %(session)s", "pending"),
-    "without an access": (NO_ACCESS, "idle"),
+    "held": "UPDATE hub.session SET wait_until = %(later)s, wait_at = %(at)s WHERE id = %(session)s",
+    "interrupted": "UPDATE hub.session SET interrupted_at = %(at)s WHERE id = %(session)s",
+    "without an access": NO_ACCESS,
 }
-"""What keeps a `working` session from working, and the state of its task while nothing else of it works."""
+"""What keeps a `working` session from working."""
 
 
-@pytest.mark.parametrize("follows", ["a step", "another session"])
-@pytest.mark.parametrize("stands", STANDS)
+@pytest.mark.parametrize(
+    ("stands", "follows", "expected"),
+    [
+        ("held", "a step", ["pending", "working"]),
+        ("held", "another session", ["pending", "working"]),
+        # the task waits for another device: an operation that executes does not change that
+        ("interrupted", "a step", ["scheduling"]),
+        ("interrupted", "another session", ["scheduling", "working"]),
+        # the session is no wait; the accepted operation is one
+        ("without an access", "a step", ["pending", "working"]),
+        ("without an access", "another session", ["idle", "working"]),
+    ],
+)
 def test_what_follows_a_session_that_works_in_name_only_skips_no_state(
-    ops: Ops, derived: list[list[str]], signalled: list[tuple[str, str]], stands: str, follows: str
+    ops: Ops,
+    derived: list[list[str]],
+    signalled: list[tuple[str, str]],
+    *,
+    stands: str,
+    follows: str,
+    expected: list[str],
 ) -> None:
     """Reviews 2 of #5604 and #5677: a session that is held, interrupted or without an access does not work, also while
     it is `working`. Its resume ends in that state, and the same push reports that its resting subagent works again or
     that an operation of it executes: the task waits or rests in between, and who follows it learns it."""
-    statement, between = STANDS[stands]
     task, session = ops.session()
     child = new_id()
     ops.desk.execute(
@@ -282,7 +298,10 @@ def test_what_follows_a_session_that_works_in_name_only_skips_no_state(
         session,
     )
     ops.scene.sessions[child] = (task, ops.desk.wg)
-    operation = ops.decide(child, "workvm.release")[0]
+    if follows == "a step":
+        behind = step(ops, 6, ops.decide(child, "workvm.release")[0], "executing")
+    else:
+        behind = ops.outbox.transition(6, child, "working")
     rests = [
         ops.outbox.transition(1, child, "idle"),
         ops.outbox.transition(2, session, "idle"),
@@ -295,15 +314,12 @@ def test_what_follows_a_session_that_works_in_name_only_skips_no_state(
     at = ops.hub.clock()
     values = {"session": session, "at": at, "later": at + timedelta(hours=1), "reason": ACCESS_UNAVAILABLE}
     with ops.hub.pool.connection() as connection, connection.transaction():
-        connection.execute(statement, values)
+        connection.execute(STANDS[stands], values)
     derived.clear()
     signalled.clear()
-    behind = (
-        step(ops, 6, operation, "executing") if follows == "a step" else ops.outbox.transition(6, child, "working")
-    )
     assert {found[1] for found in ops.outbox.statuses(ops.outbox.transition(5, session, "working"), behind)} == {"ok"}
-    assert states(ops, task) == [*before, between, "working"]
-    assert signalled == [(task, between), (task, "working")]
+    assert states(ops, task) == [*before, *expected]
+    assert signalled == [(task, state) for state in expected]
     assert derived == [[task], [task]]
 
 
