@@ -168,7 +168,7 @@ from agent_hub.jobs.turns import WAITS_MS, bound
 from agent_hub.notifications import pings, view
 from agent_hub.push import sender, store
 from agent_hub.sessions.derive import stands_still, unserved_subagents_sql
-from agent_hub.stream.bus import tell
+from agent_hub.stream.bus import tell_all
 from agent_hub.stream.publish import Audience, Published, publish
 from agent_hub.tasks import requests
 from agent_hub.whiteboards.projection import NOTIFY_ACTION, ORG, BoardEvent
@@ -962,7 +962,7 @@ def closed_rule(connection: Connection, task_id: UUID) -> list[Notification]:
 def publish_rows(rows: Iterable[Notification], pool: Any) -> bool:
     """The stream frame `notification` of every row to its recipient's browsers, after the commit of the rows.
 
-    The recipient's unread count is read here, after the commit, once per recipient (`agent_hub.push.store.counted`),
+    The recipients' unread counts are read here, after the commit, in one statement (`agent_hub.push.store.counted_of`),
     so the newest frame never carries a count from before a marking or another row that committed in the meantime; the
     frame (`Notification.frame`, the number the bell shows as it is) and the push payload carry that same number. An
     account notification (no org, KOR-24) reaches only the streams opened with `account=1` (`agent_hub.stream.sse`). The
@@ -987,9 +987,9 @@ def publish_rows(rows: Iterable[Notification], pool: Any) -> bool:
 
 
 def with_counts(connection: Connection, rows: list[Notification]) -> list[Notification]:
-    """The rows with the unread count of their recipient and when it was counted, read once per recipient. Right only
+    """The rows with the unread count of their recipient and when it was counted, read once for all of them. Right only
     for rows committed before the transaction began, and before it changes any row (`agent_hub.push.store.counted`)."""
-    counts = {recipient: store.counted(connection, recipient) for recipient in {n.recipient_id for n in rows}}
+    counts = store.counted_of(connection, (n.recipient_id for n in rows))
     counted = []
     for notification in rows:
         unread, at = counts[notification.recipient_id]
@@ -1016,11 +1016,13 @@ def tell_rows(connection: Connection, rows: Iterable[Notification]) -> None:
     its caller does again."""
     listed = list(rows)
     uncounted = {notification.recipient_id for notification in listed if notification.counted_at is None}
-    counts = {recipient: store.unread(connection, recipient) for recipient in uncounted}
+    counts = store.counted_of(connection, uncounted) if uncounted else {}
+    frames = []
     for notification in listed:
-        unread = notification.unread if notification.counted_at is not None else counts[notification.recipient_id]
+        unread = notification.unread if notification.counted_at is not None else counts[notification.recipient_id][0]
         data = replace(notification, unread=unread).frame()
-        tell(connection, Published(Audience("user", notification.recipient_id), FRAME, data))
+        frames.append(Published(Audience("user", notification.recipient_id), FRAME, data))
+    tell_all(connection, frames)
 
 
 async def publish_rows_async(context: Any, rows: Iterable[Notification]) -> None:

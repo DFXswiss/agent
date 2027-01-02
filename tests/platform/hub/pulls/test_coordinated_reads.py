@@ -58,9 +58,6 @@ READER = {
     "pulls/device_writer.py": "the company account that writes a repository for a device (HOT-33 points 11 to 16): the"
     " same in every repository, and what the reader keeps of every listed one, also an overview-only one, says where a"
     " branch is. It decides no coordination",
-    "measuring/expiry.py": "the warning before a row of a list is too old (ADR-2852): every repository in effect whose"
-    " lists of develop the reader keeps (`github_access.IN_EFFECT`), also an overview-only one, since its branch turns"
-    " red by time as well. It decides no coordination",
 }
 """The modules that take every listed repository on purpose, with their reason."""
 

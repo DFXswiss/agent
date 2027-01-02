@@ -8,6 +8,7 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from functools import partial
+from threading import Event
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -489,6 +490,28 @@ def test_the_look_waits_for_no_start_for_long(desk: Desk, seed: Seed, core: str)
         assert expiry.warn_waiting(context(desk, SOON)) == (0, True)
         assert time.perf_counter() - began < 5
     assert warned(desk, SOON) == 1
+
+
+def test_a_look_that_met_a_lock_comes_again_by_itself(
+    desk: Desk, seed: Seed, core: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The notification worker looks again behind what waits, without another event and without the job."""
+    look, refused, looks = expiry.warn_waiting, Event(), list[tuple[int, bool]]()
+
+    def seen(context: Any) -> tuple[int, bool]:
+        looks.append(look(context))
+        refused.set()
+        return looks[-1]
+
+    monkeypatch.setattr(expiry, "warn_waiting", seen)
+    seed.run(UNSET, {})
+    with prompted(context(desk, SOON)):
+        with transaction(desk.hub.pool) as holder:
+            store.lock(holder, UUID(core))
+            signals.emit("log.appended", org_id=UUID(desk.scene.org), seq=1)
+            assert refused.wait(10)
+    assert (looks[0], looks[-1]) == ((0, True), (1, False))
+    assert reasons(desk) == [["no_task"]]
 
 
 def test_an_error_holds_up_its_own_repository_alone(

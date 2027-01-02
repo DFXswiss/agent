@@ -46,7 +46,6 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.db.pool import transaction
-from agent_hub.github_access import IN_EFFECT
 from agent_hub.jobs.turns import HOLDING_MS, REFUSED, bound
 from agent_hub.measuring import night, plan, publish, renewal, rules, settings, store
 from agent_hub.notifications import preferences
@@ -60,9 +59,9 @@ _READ = (
     " JOIN hub.core_branch b ON b.repo_id = r.id AND b.name = 'develop' AND b.unlisted_at IS NULL"
     " JOIN hub.core_list l ON l.repo_id = r.id AND l.branch = b.name"
     " AND (l.seen_sha IS NOT NULL OR l.failed_at IS NOT NULL)"
-    " WHERE r.unlisted_at IS NULL AND " + IN_EFFECT + " GROUP BY r.id ORDER BY r.org_id, r.listed_at, r.id"
+    " WHERE r.unlisted_at IS NULL AND r.coordinated GROUP BY r.id ORDER BY r.org_id, r.listed_at, r.id"
 )
-"""The repositories the pull reader follows (`IN_EFFECT`) that have a list on develop, and which ones: the rows of a
+"""The coordinated repositories (ADR-1516 section 2) that have a list on develop, and which ones: the rows of a
 file the branch does not have any more stay in the table and turn nothing red."""
 _RUN = "SELECT state = %s, stands_since IS NOT NULL FROM hub.measuring_run WHERE id = %s"
 _ENDS = (
