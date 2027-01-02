@@ -1148,12 +1148,19 @@ ASKS = 8
 """The writes asked of each world of random rows."""
 
 
-def _random_world(rng: random.Random, index: int) -> tuple[str, list[tuple[Any, ...]], list[tuple[Any, ...]]]:
+def _seeded_id(ids: random.Random) -> str:
+    """The ID of an operation from a seeded generator: two runs of a test store the same rows."""
+    return str(uuid.UUID(int=ids.getrandbits(128), version=4))
+
+
+def _random_world(
+    rng: random.Random, index: int, ids: random.Random
+) -> tuple[str, list[tuple[Any, ...]], list[tuple[Any, ...]]]:
     """One repository with the rows of many classes (Review 1 of #4532): two numbers, two branches, two IDs of a head's
     repository and three tasks, creations (opening and adopting, with and without IDs, some merged or closed), reads
     with and without branch, ID and state, `github.get_issue`, closings, reopenings and merge preparations, on a grid of
     whole seconds so that many rows share a moment, and of each number two more openings and three more adoptions at
-    random moments. The operations to insert and the outcomes of creations."""
+    random moments; the IDs of the operations from `ids`. The operations to insert and the outcomes of creations."""
     repo = f"owner/same-{index}"
     tasks = [TASK, *(str(uuid.uuid5(uuid.UUID(TASK), f"same/{index}/{who}")) for who in range(2))]
     rows: list[tuple[Any, ...]] = []
@@ -1186,7 +1193,7 @@ def _random_world(rng: random.Random, index: int) -> tuple[str, list[tuple[Any, 
             params = {"repo": repo, "head": branch or "a", "base": "develop"}
             result |= {"number": number, "id": rng.choice((1001, 2001, None)), "existing": rng.random() < 0.5}
             result = {key: value for key, value in result.items() if value is not None}
-        made = str(uuid.uuid4())
+        made = _seeded_id(ids)
         rows.append((made, task, kind, params, result, at))
         if kind == CREATE and rng.random() < 0.25:
             outcomes.append((made, rng.choice(("merged", "closed")), at + rng.randint(0, 20)))
@@ -1194,7 +1201,7 @@ def _random_world(rng: random.Random, index: int) -> tuple[str, list[tuple[Any, 
         for existing in (False, False, True, True, True):
             # several openings and adoptions of each number at random moments, adoptions between openings among them
             # (Review 1 of #4532 at ee9eb262: an adoption is no cut of the reduced read)
-            made = str(uuid.uuid4())
+            made = _seeded_id(ids)
             head = rng.choice((5, 7, None))
             result = {"number": number, "existing": existing, "id": rng.choice((1001, 2001, None))}
             result = {key: value for key, value in (result | {"head_repo_id": head}).items() if value is not None}
@@ -1284,42 +1291,46 @@ def test_the_reduced_read_answers_as_the_full_read(rig: Rig) -> None:
     run(rig, body)
 
 
+async def _random_asks(ck: Any, rng: random.Random, ids: random.Random) -> list[dict[str, Any]]:
+    """`RANDOM_WORLDS` worlds of random rows (`_random_world`) in the store, and `ASKS` writes asked of each."""
+    start = ck.contexts.now() - timedelta(days=1)
+    worlds = [_random_world(rng, index, ids) for index in range(RANDOM_WORLDS)]
+    inserts = [
+        (made, session_id(1), task, WG, ORG, kind, Jsonb(params), Jsonb(result), start + timedelta(seconds=at))
+        for _repo, rows, _outcomes in worlds
+        for made, task, kind, params, result, at in rows
+    ]
+    shut = [
+        (made, outcome, *[start + timedelta(seconds=at)] * 2)
+        for _repo, _rows, outcomes in worlds
+        for made, outcome, at in outcomes
+    ]
+    async with ck.contexts.sessions.transaction() as conn, conn.cursor() as cur:
+        await cur.executemany(INSERT, inserts)
+        await cur.executemany(OUTCOME, shut)
+    return [
+        {
+            "task_id": TASK,
+            "repo": repo,
+            "branch": rng.choice(("a", "b")),
+            "at": start + timedelta(seconds=rng.randint(0, 100) + rng.choice((0, 0.5))),
+            "others": rng.random() < 0.3,
+            "head_repo": rng.choice((repo, FORK)),
+            "head_repo_id": rng.choice((5, 7, None)),
+            "head_repo_kept": rng.random() < 0.3,
+        }
+        for repo, _rows, _outcomes in worlds
+        for _ask in range(ASKS)
+    ]
+
+
 def test_the_reduced_read_answers_as_the_full_read_over_random_rows(rig: Rig) -> None:
     """Review 1 of #4532: as `test_the_reduced_read_answers_as_the_full_read`, for writes into worlds of random rows
     with many classes (`_random_world`), by the task's rows and by those of other tasks."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
-        start = ck.contexts.now() - timedelta(days=1)
-        rng = random.Random(4532)
-        worlds = [_random_world(rng, index) for index in range(RANDOM_WORLDS)]
-        inserts = [
-            (made, session_id(1), task, WG, ORG, kind, Jsonb(params), Jsonb(result), start + timedelta(seconds=at))
-            for _repo, rows, _outcomes in worlds
-            for made, task, kind, params, result, at in rows
-        ]
-        shut = [
-            (made, outcome, *[start + timedelta(seconds=at)] * 2)
-            for _repo, _rows, outcomes in worlds
-            for made, outcome, at in outcomes
-        ]
-        async with ck.contexts.sessions.transaction() as conn, conn.cursor() as cur:
-            await cur.executemany(INSERT, inserts)
-            await cur.executemany(OUTCOME, shut)
-        asks = [
-            {
-                "task_id": TASK,
-                "repo": repo,
-                "branch": rng.choice(("a", "b")),
-                "at": start + timedelta(seconds=rng.randint(0, 100) + rng.choice((0, 0.5))),
-                "others": rng.random() < 0.3,
-                "head_repo": rng.choice((repo, FORK)),
-                "head_repo_id": rng.choice((5, 7, None)),
-                "head_repo_kept": rng.random() < 0.3,
-            }
-            for repo, _rows, _outcomes in worlds
-            for _ask in range(ASKS)
-        ]
+        asks = await _random_asks(ck, random.Random(4532), random.Random(5626))
         async with ck.contexts.sessions.transaction() as conn:
             linked, differ = await _differ(conn, asks)
         print(f"reduced read: {len(asks)} writes into random rows compared, {linked} linked, {len(differ)} differ")
