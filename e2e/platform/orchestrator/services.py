@@ -237,8 +237,11 @@ def hub_env(
     root_key: str,
     bind: str,
     downloads: str = "",
+    blob_store: str = "",
 ) -> dict[str, str]:
     extra = {"AGENT_HUB_DOWNLOADS_DIR": downloads} if downloads else {}
+    if blob_store:  # the bytes of context objects lie outside the database (ADR-5846): no hub starts without it
+        extra["AGENT_HUB_BLOB_STORE_DIR"] = blob_store
     return clean_env(
         environ,
         {

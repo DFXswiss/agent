@@ -18,6 +18,8 @@ import json
 import os
 import re
 import secrets
+import shutil
+import tempfile
 import threading
 import time
 import uuid
@@ -727,6 +729,21 @@ def raw_public(key: Ed25519PrivateKey) -> bytes:
     return key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
 
 
+_BLOB_STORES: list[str] = []
+"""The directory `blob_store_dir` made for this test process, once it made one."""
+
+
+def blob_store_dir() -> str:
+    """The directory of this test process for the bytes of context objects (ADR-5846,
+    `AGENT_HUB_BLOB_STORE_DIR`): every test hub of the process names it, since object IDs are unique and a hub
+    without a store stores no piece. Removed when the process ends. A test of the store itself uses a directory of its
+    own (`tmp_path`)."""
+    if not _BLOB_STORES:
+        _BLOB_STORES.append(tempfile.mkdtemp(prefix="agent-hub-blob-store-"))
+        atexit.register(shutil.rmtree, _BLOB_STORES[0], ignore_errors=True)
+    return _BLOB_STORES[0]
+
+
 def hub_environ(database: HubDatabase | None = None, **overrides: str) -> dict[str, str]:
     """A complete, valid hub environment; `overrides` replace or (with "") empty single variables."""
     environ = {
@@ -739,6 +756,7 @@ def hub_environ(database: HubDatabase | None = None, **overrides: str) -> dict[s
         "AGENT_HUB_PLATFORM_ROOT_KEY": b64url_encode(raw_public(root_private_key())),
         "AGENT_HUB_HOST": "127.0.0.1",
         "AGENT_HUB_MODEL_CATALOG": str(TEST_MODEL_CATALOG),
+        "AGENT_HUB_BLOB_STORE_DIR": blob_store_dir(),
     }
     environ.update(overrides)
     return environ

@@ -50,6 +50,7 @@ from agent_hub.http import timing
 from agent_hub.http.loadwatch import LoadWatch
 from agent_hub.http.timing import LOGGER as TIMING_LOGGER
 from agent_hub.registry import CLI, callables
+from agent_hub.storage import blobs
 from agent_hub.stream.service import close_streams
 
 EXIT_CONFIG = 2
@@ -211,6 +212,10 @@ def serve_command(_args: argparse.Namespace) -> int:
         config = load_config(os.environ)
     except ConfigError as error:
         print(f"agent-hub: {error}", file=sys.stderr)
+        return EXIT_CONFIG
+    unusable = blobs.unusable(config.blob_store_dir)
+    if unusable is not None:  # no store, no start: a new piece never falls back to the database (ADR-5846)
+        print(f"agent-hub: {unusable}", file=sys.stderr)
         return EXIT_CONFIG
     for name in config.retired:
         reason = "switch_removed" if name == "AGENT_HUB_CAPACITY_MOVE" else "fixed_limit_removed"  # ADR-1284

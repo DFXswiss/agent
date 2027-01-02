@@ -342,6 +342,16 @@ def test_hub_env_names_the_download_area_only_when_given(world: World) -> None:
     assert given == {**plain, "AGENT_HUB_DOWNLOADS_DIR": "/scratch/downloads"}
 
 
+def test_hub_env_names_the_blob_store_only_when_given(world: World) -> None:
+    """ADR-5846: the hub of a run gets the directory for the bytes of context objects."""
+    config = config_of(world)
+    keys = {"writer_url": "postgresql://w", "signing_key": "s", "root_key": "r", "bind": "127.0.0.1"}
+    plain = services.hub_env(world.environ, config, **keys)
+    assert "AGENT_HUB_BLOB_STORE_DIR" not in plain
+    given = services.hub_env(world.environ, config, **keys, blob_store="/scratch/blob-store")
+    assert given == {**plain, "AGENT_HUB_BLOB_STORE_DIR": "/scratch/blob-store"}
+
+
 def test_grep_arguments(world: World) -> None:
     assert run.grep_args(config_of(world)) == ["--project", "desktop", "--grep-invert", "@live"]
     config = config_of(world, only="E2E-06,E2E-08", live=True, project="mobile")

@@ -180,6 +180,14 @@ def download_area(ctx: Context) -> str:
     return downloads
 
 
+def blob_store(ctx: Context) -> str:
+    """The directory on the hub device that holds the bytes of context objects (ADR-5846); the hub refuses to start
+    without one."""
+    store = f"{ctx.scratch}/blob-store"
+    ctx.hub_node.run(["mkdir", "-p", store])
+    return store
+
+
 def grep_args(config: RunConfig) -> list[str]:
     args = ["--project", config.project]
     if config.only:
@@ -383,6 +391,7 @@ class Run:
             root_key=self.root_key,
             bind=bind,
             downloads=download_area(ctx),
+            blob_store=blob_store(ctx),
         )
         hub = Hub(hub_node, self.tools.hub_python, env, bind, config.port("hub"))
         say(f"hub migrate: {hub.migrate(owner_url)}")
