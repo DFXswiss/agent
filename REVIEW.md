@@ -470,6 +470,8 @@ Each of these is a defect:
   (`agent_runner.contexts.gitpart`), or their tests.
 - A change that loses work silently instead: what a checkpoint does not hold is named to the restored session and on
   the task (`unsaved`, ADR-072 addendum 2026-12-12).
+- A change that stores file contents of a session in the hub database, or in any place other than the central store of [ADR-5898](docs/platform/adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md).
+- A change that stores in the central store a second copy of a file whose content git already holds, instead of its reference (repository, commit, path), or that stores git data outside the Git mirror.
 
 Not a defect: paths, counts, sizes and commit or blob IDs; by the owner's decision of 2026-12-26 the read values of
 exactly two lists per core repository, its test runs and its response times, never the file itself and no other file
@@ -479,6 +481,10 @@ its tool results and tool inputs, and the session metadata: by the owner's decis
 needs to continue a session, and this is the only place where file contents the session read or wrote remain; reading
 a checkpoint that was stored before the rule (rule E-66 forbids the software to delete it of its own accord); plaintext the runner holds only in its
 scratch directory while it checks and strips an archive.
+
+Changed by [KONZEPT E-112](docs/platform/KONZEPT.md#e-112): the local files of a session are stored centrally, each once, in the central store outside the hub database.
+Not a defect either, for a change that builds a step of ADR-5898: a device that sends the local files of a session to that central store, and the store that keeps each of them once with a reference for what git holds.
+Every point above holds unchanged for the hub database and for every object the hub stores in it.
 
 ## Text only (E-46)
 
