@@ -279,7 +279,10 @@ def sound(
     another VM enters the lines, and the pull request takes no line that says anything else but a value of production
     the row takes back (`returned`, for the run that began at `begun`). An endpoint without a reported duration is
     compared by its verdict. The writer holds the line it enters against the same ignore of develop once more
-    (`rows.carry`), because `was` is what the VM says of the line there."""
+    (`rows.carry`), because `was` is what the VM says of the line there, and against the maximum there where no
+    duration was compared (`_judged`). The header of a list is no row."""
+    if lists.header(change.list, change.was) is not None:
+        return False
     before, after = lists.row_of(change.list, change.was), lists.row_of(change.list, change.becomes)
     if before is None or after is None or after.state != lists.RUN or {before.entry, after.entry} != {change.entry}:
         return False
@@ -293,6 +296,23 @@ def sound(
         same = after.duration is not None and abs(after.duration - milliseconds) < ROUNDED_MS
     back = begun is not None and returned(change, verdict, milliseconds, begun, develop)
     return (same or back) and _ignore(before, after, develop)
+
+
+def _judged(
+    change: store.Change,
+    verdict: str | None,
+    milliseconds: float | None,
+    begun: datetime,
+    develop: lists.Row | None,
+) -> store.Change:
+    """The change with what the line the list gets has to be by the maximum it has there (`rows.carry`), where `sound`
+    compared no duration: over it for a value of production the row takes back (`returned`), and as the verdict says
+    for an endpoint whose VM reported no duration."""
+    if change.list != lists.TIMES:
+        return change
+    if returned(change, verdict, milliseconds, begun, develop):
+        return replace(change, good=False)
+    return replace(change, good=verdict == "pass") if milliseconds is None else change
 
 
 def _ms(value: float | None) -> str:
@@ -381,7 +401,8 @@ def changes(
                 until.setdefault(name, {})[entry] = develop.ignored_until
         if row not in taken and sound(change, verdict, milliseconds, develop, begun):
             taken.add(row)
-            found.setdefault(paths[change.list], []).append(change)
+            judged = _judged(change, verdict, milliseconds, begun, develop)
+            found.setdefault(paths[change.list], []).append(judged)
             if run_id != run.id:
                 earlier.add(row)
     return found, earlier, {name: Ignored(mark, until.get(name, {})) for name, mark in marks.items()}
