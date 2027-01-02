@@ -18,7 +18,8 @@
 A session that is or was the main orchestrator (a row in `runner.orchestrator`, or the lasting mark in
 `runner.orchestrator_session`; 05-runner.md section 17.6) never becomes due: `mark_due`, `mark_periodic` and
 `mark_vm_due` leave it out, and `due` and `due_on_vm` never name it (also a checkpoint that was due before the session
-became the orchestrator). An export that began before asks `storable` before anything of it is stored.
+became the orchestrator). An export that began before asks `storable` before anything of it is stored. The pairing makes
+the row of such a session where it has none, so its rest is reported (`orchestrator.store.mark`, `contexts.rest`).
 
 HOT-24 (ADR-093 addendum): a session *worked* when a prompt was accepted for it on this device (`runner.prompt_delivery`
 `accepted`, `_TURNS`). A request that ended for good is `drop_due` with an outcome: `dropped` (as before), `nothing`
@@ -234,13 +235,22 @@ async def terminal_attached(conn: AsyncConnection[Any], session_id: str) -> int 
 async def mark_unanswered(conn: AsyncConnection[Any], *, at: datetime, after: timedelta) -> int:
     """A resting main session whose request was `dropped` without an answer about its workspace becomes due again
     `after` that, while its VM exists: a passing fault that outlasted the attempts must not leave its task open for
-    ever (`contexts.rest`). Returns how many became due."""
+    ever (`contexts.rest`). One that ended (`stopped`, `failed`) is never asked again: its end was its last request, and
+    the device makes no further one by a time of its own. Nor is one that ever was the main orchestrator
+    (`_NOT_ORCHESTRATOR`).
+
+    A rest whose answer an update took back (`recheck`, migration `20270101234653_rest_modes_proof`) waits for no time:
+    it is checked once its report `unknown` is queued (`rest_reported`), so the hub hears the correction first. An
+    earlier session of the task is never reported and waits for nothing. Returns how many became due."""
     cur = await conn.execute(
         f"UPDATE runner.context_session c SET due_at = %s, {_NEXT_REQUEST.format(row='c')}, attempts = 0,"
-        " next_at = NULL FROM runner.session s JOIN runner.vm v ON v.id = s.vm_id"
-        " WHERE s.id = c.session_id AND s.depth = 0 AND s.state IN ('idle', 'suspended')"
-        " AND v.state <> 'deleted' AND c.turn_ended AND c.due_at IS NULL"
-        " AND c.workspace_state IS NULL AND c.checkpoint_state = 'dropped' AND c.last_at <= %s"
+        " next_at = NULL, recheck = false FROM runner.session s JOIN runner.vm v ON v.id = s.vm_id"
+        " WHERE s.id = c.session_id AND s.depth = 0 AND c.turn_ended AND c.due_at IS NULL"
+        " AND s.state IN ('idle', 'suspended') AND v.state <> 'deleted'"
+        " AND c.workspace_state IS NULL AND c.checkpoint_state = 'dropped'"
+        " AND CASE WHEN c.recheck THEN c.rest_reported IS NOT NULL OR EXISTS (SELECT 1 FROM runner.session n"
+        " WHERE n.task_id = s.task_id AND n.depth = 0 AND (n.created_at, n.id) > (s.created_at, s.id))"
+        " ELSE c.last_at <= %s END"
         f" AND {_NOT_ORCHESTRATOR.format(column='s.id')}",
         (at, at - after),
     )
@@ -259,7 +269,8 @@ async def working_since(conn: AsyncConnection[Any], session_id: str, at: datetim
     back each time, and prompts less than the interval apart would starve it. Only when the newest request was taken (a
     checkpoint or an identical archive: `checkpoint_state` not one of `DROP_OUTCOMES`) and none is due: a session whose
     last turn was never saved keeps its old `last_at`, so its periodic checkpoint still comes at once. Every accepted
-    prompt ends the mark of an ended turn. Returns whether the clock moved."""
+    prompt ends the mark of an ended turn, and the one of an answer an update took back (`recheck`): that rest is over.
+    Returns whether the clock moved."""
     cur = await conn.execute(
         "UPDATE runner.context_session SET last_at = GREATEST(last_at, %s) WHERE session_id = %s AND turn_ended"
         " AND due_at IS NULL AND last_at IS NOT NULL AND checkpoint_state IS NOT NULL"
@@ -268,8 +279,8 @@ async def working_since(conn: AsyncConnection[Any], session_id: str, at: datetim
     )
     moved = cur.rowcount > 0
     await conn.execute(
-        "UPDATE runner.context_session SET turn_ended = false, rest_reported = NULL, workspace_state = NULL"
-        " WHERE session_id = %s",
+        "UPDATE runner.context_session SET turn_ended = false, rest_reported = NULL, workspace_state = NULL,"
+        " recheck = false WHERE session_id = %s",
         (session_id,),
     )
     return moved
@@ -317,8 +328,11 @@ async def storable(conn: AsyncConnection[Any], session_id: str) -> bool:
     """Whether a checkpoint of the session may be stored: it neither is nor was the main orchestrator. The caller's
     export had a request, so the session has a row here, which stays locked until the transaction ends; a session that
     becomes the orchestrator writes the same row first (`orchestrator.store.mark`). So either that came first and is
-    seen here, or the checkpoint is stored before it and holds nothing of the orchestrator."""
-    await conn.execute("SELECT 1 FROM runner.context_session WHERE session_id = %s FOR UPDATE", (session_id,))
+    seen here, or the checkpoint is stored before it and holds nothing of the orchestrator. Without the row the task was
+    wiped during the export (`taskwipe.wipe`), its mark with it: nothing of it is stored again."""
+    cur = await conn.execute("SELECT 1 FROM runner.context_session WHERE session_id = %s FOR UPDATE", (session_id,))
+    if await cur.fetchone() is None:
+        return False
     # a statement of its own: it sees what was committed while the one before waited for the lock
     cur = await conn.execute(f"SELECT {_NOT_ORCHESTRATOR.format(column='%s::uuid')}", (session_id,))
     row = await cur.fetchone()
@@ -728,6 +742,20 @@ async def has_object(conn: AsyncConnection[Any], session_id: str) -> bool:
         "SELECT 1 FROM runner.context_object WHERE session_id = %s AND kind = 'context' LIMIT 1", (session_id,)
     )
     return await cur.fetchone() is not None
+
+
+async def sent_again(conn: AsyncConnection[Any], obj: StoredObject) -> bool:
+    """Whether the cached archive of `obj`, whose upload the hub expired, goes up again as it is: its session is or was
+    the main orchestrator or may have been (the mark in `runner.orchestrator_session`), so `mark_due` asks for no new
+    export, and no newer checkpoint of it is in the cache."""
+    cur = await conn.execute(
+        f"SELECT {_ORCHESTRATOR.format(column='%(session)s::uuid')}"
+        " AND NOT EXISTS (SELECT 1 FROM runner.context_object o WHERE o.session_id = %(session)s"
+        " AND o.kind = 'context' AND (o.created_at, o.object_id) > (%(at)s::timestamptz, %(object)s::uuid))",
+        {"session": obj.session_id, "at": obj.created_at, "object": obj.object_id},
+    )
+    row = await cur.fetchone()
+    return row is not None and bool(row[0])
 
 
 async def get_object(conn: AsyncConnection[Any], object_id: str) -> StoredObject | None:

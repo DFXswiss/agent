@@ -57,7 +57,7 @@ def _repo() -> tuple[Repo, Pull]:
 
 
 @pytest.mark.timing
-def test_a_delivery_of_a_repository_of_the_setting_is_stored_and_handed_on_within_100_ms(
+def test_a_delivery_of_a_repository_of_the_setting_is_stored_and_handed_on_within_the_maximum(
     watch: Watch, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for kind in limits.PER_MINUTE:  # the test measures the route, not the rate limits of one source

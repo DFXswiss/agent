@@ -267,7 +267,8 @@ class Signer:
 
 class DeviceRequests(RequestService):
     """The device's request service with the one flow of a connection. `Flow`, `Incoming` and the service are the real
-    classes, so what the terminal reads of its flow is what a device has. Stood in for: the daemon's context, the
+    classes, so what the terminal reads of its flow is what a device has, and its question whether the hub still serves
+    a request (`Flow.confirm`, ADR-4880) goes to the real hub as the device. Stood in for: the daemon's context, the
     signed client of the hub, and the sealing and sending of an answer (it needs the device's database), whose
     answers to follow-ups are kept in `answers` as `(follow-up ID, body, final)`."""
 
@@ -276,6 +277,7 @@ class DeviceRequests(RequestService):
         client = SimpleNamespace(
             signer=Signer(_key(desk.scene.device, desk), live),
             origin=SimpleNamespace(ws_base_url=f"ws://127.0.0.1:{live.port}"),
+            request=DeviceHub(desk.client(desk.scene.device)).request,  # `Flow.confirm` asks the real hub
         )
         sync: Any = SimpleNamespace(client=client)
         super().__init__(SimpleNamespace(log=io.StringIO(), host=host), sync, {})
@@ -554,7 +556,8 @@ class Browser:
 
 
 class DeviceHub:
-    """The device's signed client of the real hub in the form `AttachmentFetcher` uses (`await request(GET, path)`)."""
+    """The device's signed client of the real hub in the form `AttachmentFetcher` and `RequestService.confirm` use
+    (`await request(GET, path)`)."""
 
     def __init__(self, client: Any) -> None:
         self.client = client

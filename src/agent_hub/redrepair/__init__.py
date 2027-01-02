@@ -24,8 +24,9 @@ TELL_JOB = "redrepair.tell"
 SETTLE_S = 0.3
 """How long the first task of `free` waits for others, so that many sessions at once cost one statement."""
 NOTES_MAX = 4096
-"""The most tasks kept for `redrepair.tell` (`tests/platform/fixed_limits.json`). Beyond it a task is left out, and its
-device finds the order when it asks by itself."""
+"""The most tasks noted for `redrepair.tell`, and the most it keeps after a failed read
+(`tests/platform/fixed_limits.json`). Beyond it a task is left out, and its device finds the order when it asks by
+itself."""
 _LOCK = threading.Lock()
 _ANNOUNCED: set[UUID] = set()
 _FREE: set[UUID] = set()

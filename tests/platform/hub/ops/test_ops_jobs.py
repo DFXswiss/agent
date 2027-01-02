@@ -63,7 +63,16 @@ from tests.platform.hub.monitoring.test_device_pause import close
 from tests.platform.hub.monitoring.test_fleet import admin
 from tests.platform.hub.ops.support import colours, item, person, read, told, write, writers_held
 from tests.platform.hub.opssources.test_ops_sources import PATH as SOURCES_PATH
-from tests.platform.hub.opssources.test_ops_sources import Network, add, healthy, host, live, log_access, send
+from tests.platform.hub.opssources.test_ops_sources import (
+    Network,
+    add,
+    backup_body,
+    healthy,
+    host,
+    live,
+    log_access,
+    send,
+)
 from tests.platform.hub.opssources.test_ops_sources import job as probe_pass
 from tests.platform.hub.orgs.support import Actor
 
@@ -545,9 +554,12 @@ def environment(watch: Watch, network: Network) -> Line:
     source = add(admin(watch))
 
     def answered(status: int, word: str) -> None:
+        said = backup_body(word)
+        body = {"error": "backup_unhealthy", "detail": said} if status == 503 else said
+
         def answer(request: httpx.Request) -> httpx.Response:
             if request.url.path.endswith("/backup"):
-                return httpx.Response(status, json={"status": word, "last_success_at": "2026-11-21T03:00:00.000Z"})
+                return httpx.Response(status, json=body)
             return healthy(request)
 
         network(answer)
@@ -557,7 +569,7 @@ def environment(watch: Watch, network: Network) -> Line:
 
     states = [{f"hub_env:{source['id']}": word} for word in ("ok", "failed", "outdated")]
     return Line(
-        lambda good: answered(200, "ok" if good else "failed"),
+        lambda good: answered(200, "ok") if good else answered(503, "failed"),
         SOURCES_JOB,
         jobs.store_sources,
         180,
@@ -1186,14 +1198,45 @@ def test_an_alert_is_shown_at_once_when_postgresql_has_another_time(
         assert found.get(None, ("none",))[0] != "unknown"
 
 
-def test_an_evaluation_dated_after_the_clock_is_no_old_one(watch: Watch) -> None:
-    """Its age only says whether it is too old: it counts as made now, however far ahead its clock is."""
+LATER = (
+    "UPDATE hub.alert_state SET evaluated_at = evaluated_at + d, stale_at = stale_at + d"
+    " FROM make_interval(secs => %s) AS d WHERE rule = %s"
+)
+
+
+def test_an_evaluation_dated_in_the_future_is_no_all_clear(watch: Watch) -> None:
+    """The clock was set back after one rule was evaluated: nobody knows how old that evaluation is, and the others do
+    not speak for it. The line keeps its time, and the next evaluation is good again."""
+    context = context_of(watch.hub)
     judged(watch)
-    later = "UPDATE hub.alert_state SET evaluated_at = evaluated_at + d, stale_at = stale_at + d"
-    watch.desk.execute(later + " FROM make_interval(hours => 1) AS d WHERE rule = %s", GROWTH)
-    jobs.store_alerts(context_of(watch.hub))
+    watch.desk.execute(LATER, 3600, GROWTH)
+    jobs.store_alerts(context)
+    assert alerts(watch) == [("alerts", None, "unknown", GREY)]
+    judged(watch)
+    jobs.store_alerts(context)
+    assert alerts(watch) == [("alerts", None, "ok", GREEN)]
+    watch.desk.execute(LATER, 0.5, GROWTH)  # no more than two clocks differ
+    jobs.store_alerts(context)
     assert alerts(watch) == [("alerts", None, "ok", GREEN)]
     assert read(watch.hub)["items"][0]["measured_at"] == format_time(watch.now())
+
+
+def test_after_the_clock_was_set_back_alerts_are_the_last_known_until_the_next_evaluation(watch: Watch) -> None:
+    context = context_of(watch.hub)
+    judged(watch)
+    state(watch, VOLUME, {"scope": "platform"}, "firing", 0)
+    jobs.store_alerts(context)
+    evaluated = format_time(watch.now())
+    watch.hub.clock.advance(-3600)
+    grey = ("alert", VOLUME, "firing", GREY)
+    assert alerts(watch) == [grey]  # before any pass
+    jobs.store_alerts(context)
+    assert alerts(watch) == [grey, ("alerts", None, "unknown", GREY)]
+    assert {line["measured_at"] for line in read(watch.hub)["items"]} == {evaluated}
+    judged(watch)
+    state(watch, VOLUME, {"scope": "platform"}, "firing", 0)
+    jobs.store_alerts(context)
+    assert alerts(watch) == [("alert", VOLUME, "firing", RED)]
 
 
 def test_every_evaluation_wakes_their_job(

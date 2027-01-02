@@ -132,7 +132,10 @@ for (const name of Object.keys(shows)) {
 <div id="edit" contenteditable="true" aria-label="Edit"></div>
 <button id="cut">cut</button><button id="squeeze">squeeze</button>
 <button id="former">former</button><button id="capitals">capitals</button><button id="tell">tell</button>
-<button id="turn">turn</button><button id="plain">plain</button>
+<button id="turn">turn</button><button id="plain">plain</button><button id="group">group</button>
+<button id="first">first</button><button id="discard">discard</button>
+<button id="echo">echo</button>
+<input id="mail" type="email" aria-label="Mail"><button id="written">written</button>
 <button id="label" aria-labelledby="edit">label</button>
 <p id="said"></p><div id="links"></div>
 <script>
@@ -144,6 +147,20 @@ document.getElementById('cut').onclick = () => {
 document.getElementById('squeeze').onclick = () => {
   code.addEventListener('input', () => { code.value = [...code.value].slice(0, 9).reverse().join(''); });
 };
+document.getElementById('written').onclick = () => {
+  said.textContent = 'It is ' + document.getElementById('mail').value;
+};
+document.getElementById('group').onclick = () => {
+  code.addEventListener('input', () => { code.value = code.value && code.value.slice(0, 2) + '-'; });
+};
+document.getElementById('discard').onclick = () => { code.addEventListener('input', () => { code.value = ''; }); };
+document.getElementById('echo').onclick = () => {
+  code.addEventListener('input', () => { if (code.value) said.textContent = 'It was ' + code.value; });
+};
+document.getElementById('first').onclick = () => {
+  code.addEventListener('input', () => { code.value = code.value.replace(/^-/, ''); });
+};
+code.addEventListener('keydown', (event) => { if (event.key === 'Enter') said.textContent = 'Sent'; });
 document.getElementById('former').onclick = () => { document.getElementById('short').value = 'former'; };
 document.getElementById('capitals').onclick = () => {
   code.addEventListener('input', () => { code.value = code.value.toUpperCase().replaceAll(' ', ''); });
@@ -175,6 +192,18 @@ code.addEventListener('input', () => {
         "text/html",
         b"<!doctype html><title>Outer</title>"
         + b'<iframe src="/frame" style="display:none"></iframe>' * 40
+        + b'<iframe src="/checked" width="400"></iframe>',
+    ),
+    "/full": (  # as many shown frames as are looked at, the check in the last one
+        "text/html",
+        b"<!doctype html><title>Outer</title>"
+        + b'<iframe src="/frame" width="40" height="40"></iframe>' * 31
+        + b'<iframe src="/checked" width="400"></iframe>',
+    ),
+    "/crowded": (
+        "text/html",
+        b"<!doctype html><title>Outer</title>"
+        + b'<iframe src="/frame" width="40" height="40"></iframe>' * 50
         + b'<iframe src="/checked" width="400"></iframe>',
     ),
     "/moment": ("text/html", b"<!doctype html><title>Just a moment...</title><p>Checking</p>"),
@@ -731,6 +760,187 @@ console.log(JSON.stringify(JSON.parse(process.argv[2]).map(([held, value]) => ho
         ("ad", "ada", False),
         ("Value42", "Value-42", False),
         ("VALUE", "Canary-Value-42", False),
+        ("12-", "123", False),
+        ("123-456", "1234567", False),
+        ("12-3", "123!", False),
+        ("1234-567-", "12345678", False),
+        ("123-456-7", "1234567", True),
+        ("02.01.2027", "2027-01-02", True),
+        ("+41 79 123 45 67", "079 123 45 67", True),
+        ("+41 79 123 45 6", "079 123 45 67", False),
+        ("+", "0", False),
+        ("zoe", "zo\u00eb", True),
+        ("\u2022" * 8, "Value-42", True),
+        ("\u2022" * 7, "Value-42", False),
+        ("\u2022\u2022\u2022\u2022\u2022 42", "Value-42", True),
+        ("\u2022\u2022\u2022\u20225678", "12345678", True),
+        ("\u2022\u20225678", "12345678", False),
+        ("\u2022\u2022-", "123", False),
+        ("\u2022" * 8, "pass word", False),
+        ("\u2022" * 9, "pass word", True),
+        ("\u2022" * 4 + " " + "\u2022" * 4, "pass word", True),
+        ("\u2022" * 4, "pass ", False),
+        ("\u2022" * 19, "correct horse battery", False),
+        ("\u2022\u2022/\u2022\u2022", "12-34", True),
+        ("\u2022" * 9, "Stra\u00dfe-42", True),
+        ("\u2022" * 8, "Stra\u00dfe-42", False),
+        ("\u2022" * 6, "\u0439\u043e\u0434123", True),
+        ("\u2022" * 5, "\u0439\u043e\u0434123", False),
+        ("\u2022" * 3, "\u304c12", True),
+        ("\u2022" * 2, "\u304c12", False),
+        ("\u2022" * 4, "\ud55c\uae0012", True),
+        ("\u2022" * 3, "\ud55c\uae0012", False),
+        ("\u2022" * 2, "\u00bda", True),
+        ("\u2022" * 2, "\U0001f600\U0001f600", False),
+        ("079 123 45 67", "(079)1234567", True),
+        ("079 123 45 6", "(079)1234567", False),
+        ("+41 79 123 45 67", "+41(0)791234567", True),
+        ("00123", "000123", False),
+        ("41791234567", "+41(79)1234567", False),
+        ("+41 79 123 45 67", "+41(79)1234567", True),
+        ("A/B-", "A-B-", True),
+        ("-A/B", "-A-B", True),
+        ("A/B", "A-B-", False),
+        ("\u2022ss", "\u00dfss", True),
+        ("s\u2022", "\u00dfs", True),
+        ("ss", "\u00dfss", False),
+        ("+4179123456", "+4179(0)123456", False),
+        ("+4179123456", "+417(0)9123456", False),
+        ("0041 79 123 456", "+4179(0)123456", False),
+        ("+4179 0 123456", "+4179(0)123456", True),
+        ("+423 123 45 67", "+423(0)1234567", True),
+        ("+1 555 123 45 67", "+1(0)5551234567", True),
+        ("0791234567", "(079) 123-45-67", False),
+        ("12345", "+1(23)45", False),
+        ("0012345", "00123-45", False),
+        ("STRA\u1e9eE", "stra\u00dfe", True),
+        ("\u2022\u2022\u2022\u2022\u2022/56", "12-34-56", True),
+        ("\u2022\u2022\u2022\u2022/56", "12-34-56", False),
+        ("\u2022\u2022\u2022\u2022\u202256", "12-34-56", False),
+        ("\u2022\u2022/\u2022\u2022 \u2022\u2022", "12-34-56", True),
+        ("Lukasz", "\u0141ukasz", True),
+        ("Geheim42", "Geheim42\u00b4", False),
+        ("Geheim42", "Geheim42\u00a8", False),
+        ("\u0915", "\u0915\u093f", False),
+        ("it's - so", "it\u2019s \u2013 so", True),
+        ("12 345", "12345-", False),
+        ("12345X", "12345-", False),
+        ("Value 42", "Value-42", True),
+        ("2027 01 02", "2027-01-02", True),
+        ("079123 45", "079-123 45", False),
+        ("a-b", "-a-b", False),
+        ("a-b", "a-b-", False),
+        ("a-b", "-a/b", False),
+        ("-a b", "-a-b", True),
+        ("a-b c", "-a-b-c", False),
+        ("1-2/3", "1-2-3", True),
+        ("\u2022-\u2022", "-a-b", False),
+        ("Geheim42\u00b4", "Geheim 42\u00b4", True),
+        ("Geheim42\u00a8", "Geheim 42 \u00a8", True),
+        ("Geheim42", "Geheim 42 \u00b4", False),
+        ("+41 79 123 45 6", "079 123 45 61", False),
+        ("0041 79 123 45 6", "079 123 45 61", False),
+        ("+41 79 123 45 67", "(079) 123 45 67", True),
+        ("0041 79 123 45 67", "+41 79 123 45 67", True),
+        ("+41 (0)79 123 45 67", "+41 79 123 45 67", True),
+        ("+4112", "1234", False),
+        ("+12.00", "12", True),
+        ("+1 234.00", "1234", True),
+        ("+4321", "1234", True),
+        ("+21", " 12 ", True),
+        ("+1 234 567.00", "1234567", True),
+        ("+12345", "23451", True),
+        ("+41\u201379\u20131234567", "079 123 45 67", True),
+        ("+41\u201379\u2013123456", "079 123 45 61", False),
+        ("+41 79 123 45 6", "79 123 45 61", False),
+        ("+41 79 13 45 67", "79 123 45 67 4", False),
+        ("00/12", "12/00", True),
+        ("004321", "123400", True),
+        ("00-05-01", "1.5.00", True),
+        ("00-05-0", "1.5.00", False),
+        ("0041123", "12345", False),
+        ("0041 79 123 45", "079 123 45 1", False),
+        ("+1555123", "5551231", False),
+        ("(+41) 79 123 45 67", "079 123 45 67", True),
+        ("(+41) 79 123 45 6", "079 123 45 67", False),
+        ("+7 912 345-67-89", "8 912 345-67-89", False),
+        ("079 123 45 67", "079-1234567\n", True),
+        ("02. 01. 2027", "2027-01-02\n", True),
+        ("02. 01. 202", "2027-01-02\n", False),
+        ("hans@xn--mller-kva.ch", "hans@m\u00fcller.ch", True),
+        ("hans@xn--mller-kva.c", "hans@m\u00fcller.ch", False),
+        ("p@ss", "p@ss/w\u00f6rd", False),
+        ("abc@xn--r8jz45g.xn--zckzah", "abc@\u4f8b\u3048\u3002\u30c6\u30b9\u30c8", True),
+        ("abc@xn--r8jz45g.xn--zckza", "abc@\u4f8b\u3048\u3002\u30c6\u30b9\u30c8", False),
+        ("a@xn--mller-kva.ch,b@xn--mller-kva.ch", "a@m\u00fcller.ch, b@m\u00fcller.ch", True),
+        ("0041 079 123 45 67", "0041791234567", True),
+        ("0041 079 123 45 67", "+41791234567", True),
+        ("+41 079 123 45 67", "0041791234567", True),
+        ("0041 079 123 45 6", "0041791234567", False),
+        ("0041 079 123 45 6", "0041791234560", False),
+        ("0041 079 123 45 6", "+41791234560", False),
+        ("+39 6 1234 5678", "+390612345678", False),
+        ("+41 079 123 45 6", "079 123 45 61", False),
+        ("+41 (079) 123 45 6", "079 123 45 61", False),
+        ("0041 079 123 45 6", "079 123 45 64", False),
+        ("+41 079 123 45 61", "079 123 45 61", True),
+        ("+41 (0)79 123 45 6", "+41 79 123 45 60", False),
+        ("1,234,567", "1'234'567", True),
+        ("1 234 567", "1\u2019234\u2019567", True),
+        ("1 234567", "1'234'567", False),
+        ("1,234,56", "1'234'567", False),
+        ("+41 (79) 123 45 67", "(+41) (0)791234567", True),
+        ("+41 (79) 123 45 6", "(+41) (0)79123456 7", False),
+        ("0041 79 123 45 67", "(0041)(0)791234567", False),  # shorter, and the brackets are gone
+        ("(0041) 79 123 45 67", "(0041)(0)791234567", True),
+        ("+41 79 123 45 67 ", "+41-(0)79-1234567", True),
+        ("+41 79 123 45 67", "\uff10\uff17\uff19 1234567", True),
+        ("+41 41 123 45 67", "041 123 45 67", True),
+        ("0041 41 123 45 67", "041 123 45 67", True),
+        ("+41 041 123 45 67", "041 123 45 67", True),
+        ("+39 041 123 4567", "041 1234567", True),
+        ("+41 123 45 67", "041 123 45 67", False),
+        ("0041 123 45 67", "041 123 45 67", False),
+        ("+41 41 123 45 6", "041 123 45 67", False),
+        ("+41 123", "041 123", False),
+        ("0041 123", "041 123", False),
+        ("0041 001 23 45", "041 001 23 45", False),
+        ("(0041) 123", "041 123", False),
+        ("0041 41 123", "041 123", True),
+        ("00200", "0200", True),  # filled up with a zero
+        ("0020 50", "05 0200", True),
+        ("007/0", "0/700", True),
+        ("0041.50", "041.50", True),
+        ("0041.500000", "041.500000", True),
+        ("00123456789", "0123456789", True),
+        ("00123 456 789", "0123 456 789", True),
+        ("007-12345", "07-12345", True),
+        ("00 41 123", "041 123", False),
+        ("0041 123 45 67", "0411234567", False),
+        ("001-969234519", "01-969234519", True),
+        ("00123456789", "0123 456 789", True),
+        ("0041.500 000", "041.500000", True),
+        ("00712345", "07-12345", True),
+        ("0012345678", "0123456789", False),
+        ("00(41) 123", "041 123", False),
+        ("0041(0) 123 45 67", "041 123 45 67", False),
+        ("0041(123) 45 67", "041 123 45 67", False),
+        ("0041(0)41 123 45 67", "041 123 45 67", True),
+        ("0041(41) 123 45 67", "041 123 45 67", True),
+        ("+36 12", "06", False),
+        ("+36 21", "06 1", False),
+        ("+36 1", "06 1", True),
+        ("+36 06 20 123 4567", "06 20 123 4567", True),
+        ("+36 20 123 4567", "06 20 123 4567", True),
+        ("+36201234567", "06201234567", True),
+        ("0036 20 123 4567", "06 20 123 4567", True),
+        ("+36 1 234 5678", "06 1 234 5678", True),
+        ("+36 62 123 456", "06 62 123 456", True),
+        ("+36 20 123 456", "06 20 123 4567", False),
+        ("0036 1 234 567", "06 1 234 5678", False),
+        ("+36 123 456", "06 62 123 456", False),
+        ("+41 79 123 45 67", "41791234567", True),
+        ("+41 79 123 45 67", "041791234567", False),  # a zero before the country code is no writing of it
     ]
     pairs = json.dumps([case[:2] for case in cases])
     ran = subprocess.run(
@@ -754,6 +964,52 @@ def test_a_field_that_takes_only_a_part_of_a_vault_secret_is_left_empty(
     assert "takes fewer characters" in typed["error"]
     assert not [part for part in ("Canar", "ranaC") if part in json.dumps(typed)]
     assert 'value="' not in typed["snapshot"]
+
+
+@pytest.mark.parametrize(
+    ("does", "value", "kept"),
+    [
+        ("#group", "12", True),
+        ("#group", "123", False),
+        ("#first", "a-b", True),
+        ("#first", "-a-b", False),
+        ("#discard", "a-b", False),
+    ],
+)
+def test_what_a_field_holds_makes_up_for_no_other_character_of_a_vault_secret(
+    fresh: Helper, site: str, does: str, value: str, kept: bool
+) -> None:
+    """`#group` keeps two characters and adds a hyphen, so the text is as long as the value it cut; `#first` drops a
+    hyphen at the start, `#discard` everything."""
+    fresh.call("browser_navigate", url=f"{site}/fields")
+    fresh.call("browser_click", target=does)
+    typed = fresh.call("browser_type", target="#code", secret=sealed(fresh, site, value), submit=True)
+    assert typed["ok"] is kept, typed["error"]
+    assert kept or "takes fewer characters" in typed["error"]
+    assert ("Sent" in typed["snapshot"]) is kept  # a part is found before anything is submitted
+    told = fresh.call("browser_click", target="#tell")
+    assert ("It is \u2022\u2022\u2022\u2022" in told["snapshot"]) is kept  # the field holds it, or nothing
+
+
+def test_what_the_page_keeps_of_a_refused_text_is_masked(fresh: Helper, site: str) -> None:
+    """The field is emptied, but the page still shows what stood in it: as long as the value, and under 4 characters."""
+    fresh.call("browser_navigate", url=f"{site}/fields")
+    fresh.call("browser_click", target="#group")
+    fresh.call("browser_click", target="#echo")
+    typed = fresh.call("browser_type", target="#code", secret=sealed(fresh, site, "123"))
+    assert typed["ok"] is False
+    assert "It was \u2022\u2022\u2022\u2022" in typed["snapshot"]
+    assert "12-" not in json.dumps(typed)
+
+
+@pytest.mark.parametrize("address", ["hans@m\u00fcller.ch", "abc@\u4f8b\u3048\u3002\u30c6\u30b9\u30c8"])
+def test_a_field_for_an_address_keeps_one_of_an_international_domain(fresh: Helper, site: str, address: str) -> None:
+    fresh.call("browser_navigate", url=f"{site}/fields")
+    typed = fresh.call("browser_type", target="#mail", secret=sealed(fresh, site, address))
+    assert typed["ok"] is True, typed["error"]
+    told = fresh.call("browser_click", target="#written")
+    assert "It is \u2022\u2022\u2022\u2022" in told["snapshot"]
+    assert "xn--" not in json.dumps([typed, told])  # the browser writes the domain so
 
 
 def test_the_name_of_a_download_is_masked_and_in_no_path(fresh: Helper, site: str) -> None:
@@ -844,6 +1100,8 @@ def test_a_check_for_humans_is_named_until_it_is_passed(helper: Helper, site: st
     assert helper.call("browser_navigate", url=f"{site}/outer")["human_check"] == "widget"
     assert helper.call("browser_navigate", url=f"{site}/hidden")["human_check"] is None
     assert helper.call("browser_navigate", url=f"{site}/many")["human_check"] == "widget"  # hidden frames do not count
+    assert helper.call("browser_navigate", url=f"{site}/full")["human_check"] == "widget"
+    assert helper.call("browser_navigate", url=f"{site}/crowded")["human_check"] is None  # beyond the limit
 
 
 @pytest.mark.parametrize(
