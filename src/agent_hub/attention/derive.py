@@ -190,9 +190,10 @@ NEEDS_DECISION, BLOCKED, WORKING, DONE = "needs_decision", "blocked", "working",
 PENDING, UNKNOWN = "pending", "unknown"
 """The task waits for something other than a person, and the hub cannot know what it does (ADR-4759)."""
 GOES_ON = tuple(cause for cause in CAUSES if cause not in (CONFIRMATION, RETRY))
-"""The causes of a wait that is no person's: the reasons of `pending`. The one for a person's confirmation is a reason
-of `needs_decision` (rule 2b), and the one for the next try after a refusal of the model provider makes no task
-`pending`: its record is `blocked/model_retry` (rule 3d, ADR-4686)."""
+"""The reasons of a record of the category `pending`: the causes of a wait that is no person's, without two. The one
+for a person's confirmation is a reason of `needs_decision` (rule 2b). The one for the next try after a refusal of the
+model provider makes its task `pending` like every other wait (ADR-4759 section 5), but the record of that task is
+`blocked/model_retry` (rule 3d, ADR-4686)."""
 ASCENDING, DESCENDING = "since_asc", "since_desc"
 PULL_LATE = (
     "pull_late_silent",

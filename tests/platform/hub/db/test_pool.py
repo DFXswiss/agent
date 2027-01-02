@@ -14,7 +14,7 @@ from agent_hub.db import holders
 from agent_hub.db import pool as pool_module
 from agent_hub.db.advisory import unlock
 from agent_hub.db.opener import Opener
-from agent_hub.db.pool import GENERAL_POOL_MAX, HubPool, left_unchanged, open_pool, single, transaction
+from agent_hub.db.pool import GENERAL_POOL_MAX, HubPool, open_pool, single, transaction
 from agent_hub.http import timing
 from tests.platform.hub.conftest import HubDatabase
 
@@ -127,13 +127,20 @@ def test_a_connection_left_unchanged_is_lent_again_at_once_without_a_reset(
         pool.close()
 
 
-def test_left_unchanged_holds_for_one_lending_only(migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_only_a_borrower_that_changed_the_session_costs_a_reset(
+    migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
     pool = open_pool(parse_connection_string(migrated_db.writer_url), max_size=1)
     try:
         sent = _count_resets(monkeypatch)
         with pool.connection() as connection:
-            connection.execute("SELECT 1")
-            left_unchanged(connection)
+            connection.execute("SET LOCAL search_path = public")
+            connection.execute("SELECT set_config('jit', 'off', true)")
+        with transaction(pool) as connection:
+            assert connection.execute("SELECT current_setting('search_path')").fetchone() == (
+                "pg_catalog, hub, pg_temp",
+            )
+        assert sent == []
         with pool.connection() as connection:
             connection.execute("SET search_path = public")
         with pool.connection() as connection:
@@ -145,7 +152,27 @@ def test_left_unchanged_holds_for_one_lending_only(migrated_db: HubDatabase, mon
         pool.close()
 
 
-def test_a_failed_single_statement_is_reset_and_a_broken_connection_replaced(
+@pytest.mark.parametrize("prepare", ["SET work_mem = '1MB'", "SELECT set_config('work_mem', '1MB', false)"])
+def test_a_setting_of_a_pipeline_or_an_autocommit_borrower_is_undone(
+    migrated_db: HubDatabase, prepare: LiteralString
+) -> None:
+    pool = open_pool(parse_connection_string(migrated_db.writer_url), max_size=1)
+    try:
+        with pool.connection() as connection:
+            before = connection.execute("SELECT current_setting('work_mem')").fetchone()
+        with pool.connection() as connection, connection.pipeline():
+            connection.execute(prepare)
+        with pool.connection() as connection:
+            assert connection.execute("SELECT current_setting('work_mem')").fetchone() == before
+        with single(pool) as connection:
+            connection.execute(prepare)
+        with pool.connection() as connection:
+            assert connection.execute("SELECT current_setting('work_mem')").fetchone() == before
+    finally:
+        pool.close()
+
+
+def test_a_failed_single_statement_leaves_the_session_and_a_broken_connection_is_replaced(
     migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     pool = open_pool(parse_connection_string(migrated_db.writer_url), max_size=1)
@@ -155,7 +182,9 @@ def test_a_failed_single_statement_is_reset_and_a_broken_connection_replaced(
             connection.execute("SELECT 1 / 0")
         with pool.connection() as connection:
             assert not connection.autocommit
-        assert sent  # the failed borrower said nothing of the session, so it is set up again
+            row = connection.execute("SELECT current_setting('search_path'), current_setting('TimeZone')").fetchone()
+        assert row == ("pg_catalog, hub, pg_temp", "UTC")
+        assert sent == []
         with pytest.raises(psycopg.OperationalError), single(pool) as connection:
             connection.execute("SELECT pg_terminate_backend(pg_backend_pid())")
         with single(pool) as connection:

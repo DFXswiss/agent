@@ -580,6 +580,7 @@ def test_a_dropped_request_then_an_identical_export_releases_the_hold(rig: Rig) 
         await checkpoint_object(ck, sid)
         assert await checkpoint_state(ck, sid) == "git"
         worked = {"turns": 1, "known": True, "due": False, "here": False, "archive_sha256": "a" * 64, "cached": True}
+        worked["orchestrator"] = False
         assert store._hold({**worked, "checkpoint_state": "dropped"}) == "checkpoint_missing"  # the hold found
         assert store._hold({**worked, "checkpoint_state": "git"}) is None
         async with ck.pk.env.pool.connection() as conn:

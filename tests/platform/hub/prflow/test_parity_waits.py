@@ -386,7 +386,8 @@ def test_a_job_no_session_got_holds_every_order_while_the_hub_does_not_lead(kind
         ended = kind == RETRY and other in parity_waits.RERUN_ENDS
         assert (_ident(step(facts(**wants), state, MINUTE)) == _ident(state)) is not ended, other
         own = (kind, other) == (RETRY, RETRY)
-        assert one.held(other, HEAD, leads=False) is (None if ended else not own), other
+        unsaid = ended or (kind == RETRY and other in parity_waits.RERUN_UNSAID)
+        assert one.held(other, HEAD, leads=False) is (None if unsaid else not own), other
     assert one.held("review_1", OTHER, leads=False) is None
 
 
@@ -413,9 +414,34 @@ def test_a_rerun_no_session_got_ends_once_its_retry_has_shown(leads: bool) -> No
     assert green is (False if leads else None)  # unled nothing is free: the turn of the session may still hold it
     assert one.held("review_2", HEAD, {parity_waits.LIGHT_GREEN: False}.get, leads=leads) is True
     assert one.held("fix_checks", HEAD, {parity_waits.LIGHT_GREEN: True}.get, leads=leads) is None
-    assert one.held("review_1", HEAD, {parity_waits.LIGHT_GREEN: True}.get, leads=leads) is True
+    assert one.held("review_1", HEAD, {parity_waits.LIGHT_GREEN: True}.get, leads=leads) is None
     fix = Standing(NOW, "fixing", None, "fix_checks", HEAD, "fix_checks")
     assert fix.held("review_2", HEAD, {parity_waits.LIGHT_GREEN: True}.get, leads=leads) is True
+
+
+def test_a_rerun_given_before_a_clean_review_1_holds_neither_that_review_nor_its_fix() -> None:
+    """While the hub leads a red light check ends the wait for the reviews before a clean Review 1
+    (`machine._ends_wait`), so the job `rerun` can stand without one. Once its runs are green the machine ends it and
+    the Review 1 follows, or the fix of a review that found defects. No kept row says whether the retry had shown, so
+    the table judges neither beside that job.
+
+    Red on the old state: the table held both, so a missing Review 1 counted as excused."""
+    red = {"ci": "failure", "rerun": ((5, 1),)}
+    state = step(led(**red), State())
+    assert state.order is not None
+    assert (state.order.kind, state.order.delivered_at) == (machine.RERUN, None)
+    one = Standing(NOW, state.step, None, state.order.kind, HEAD, state.order.kind)
+    follows = {"review_1": {}, "fix_review": {"review1": Review(machine.DEFECTS, 201, NOW)}}
+    assert set(follows) == parity_waits.RERUN_UNSAID
+    for other, wants in follows.items():
+        after = step(led(ci="success", **wants), state, MINUTE).order
+        assert after is not None
+        assert (after.kind, after.id == state.order.id) == (other, False)
+        for leads in (True, False):
+            assert one.held(other, HEAD, leads=leads) is None
+            assert one.held(other, HEAD, {parity_waits.LIGHT_GREEN: True}.get, leads=leads) is None
+    asked = Standing(NOW, "asked", None, "ask", HEAD)
+    assert [asked.held(other, HEAD) for other in sorted(follows)] == [True, True]  # every other job still holds both
 
 
 @pytest.mark.parametrize("at", ["checks", "observe", "fixing", "conflict"])
@@ -467,6 +493,11 @@ def test_the_machine_gives_nothing_but_a_conflict_beside_a_job_no_session_got(ki
             # its retry has shown, so the job is over and the head's steps go on (`machine._rerun_over`); whether it
             # had shown no kept row says here
             assert not stays, other
+            assert one.held(other, HEAD) is None, other
+            continue
+        if kind == RETRY and other in parity_waits.RERUN_UNSAID:
+            # with these facts the job stays, but no kept row says whether its retry had shown (the test below)
+            assert stays, other
             assert one.held(other, HEAD) is None, other
             continue
         assert one.held(other, HEAD) is (stays and not ours), other

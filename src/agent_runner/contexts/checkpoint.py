@@ -50,11 +50,11 @@ takes the turn's end:
    is `git` when git holds the whole workspace and `git_unsaved` otherwise (`archive.git_state`; a paused session
    with unsaved work holds a switch of its VM to a new golden, `store.checkpoint_holds`). The log line
    `checkpoint_taken` carries the measurement (`workspace_bytes`, `history_bytes`, `unsaved`, ...);
-5. gzip, pieces of 256 KiB, or of 1 MiB over a fast link (`pace.Pace`), each sealed with `k_ctx` of a new object
-   (UUIDv7, random salt) under the **current** epoch key of the workgroup (`runner.scope_key`), written to the cache;
-   the manifest is signed
+5. gzip, pieces of `archive.PIECE_BYTES` (256 KiB), each sealed with `k_ctx` of a new object (UUIDv7, random salt)
+   under the **current** epoch key of the workgroup (`runner.scope_key`), written to the cache; the manifest is signed
    with the device key and the object recorded `sealed` together with the content hash (one transaction); the upload
-   task is woken.
+   task is woken. That transaction first asks again whether the session may have a checkpoint (`store.storable`): one
+   that became the main orchestrator during the export gets none, and the sealed pieces leave the cache (`_record`).
 
 Export failures: a guest refusal (`not_found`: no such session - or a guest without the export route, which answers
 the same, HOT-24; `state_conflict`: no conversation yet; `size_exceeded`: transcript over its limit) drops this request
@@ -396,6 +396,7 @@ class Checkpointer:
             same = found.workspace_state if found.workspace == gitpart.WORKSPACE_NONE else due.archive_state
             if found.content_sha256 == due.archive_sha256 and same is not None:
                 async with env.sessions.transaction() as conn:
+                    await self._storable(conn, sid)
                     await store.taken(
                         conn,
                         sid,
@@ -417,7 +418,41 @@ class Checkpointer:
             stripping = await _strip(tar, sealed_tar, tips, limits, count=counted and exported, exclude=applied)
             state = archive.git_state(stripping.unsaved)
             stored = await bulkio.run(self._seal, session, key, sealed_tar)
+            references = [_reference(tip).json() for tip in tips]
+            await self._record(
+                due, stored, sha256=found.content_sha256, workspace=state, references=references, proof=proof
+            )
+        finally:
+            await bulkio.run(bulkio.remove_scratch, scratch)
+        env.line(
+            f"checkpoint_taken session_id={sid} object_id={stored.object_id} chunks={stored.manifest['chunks']}"
+            f" bytes={stored.bytes} workspace={state} {stripping.line()}"
+        )
+        return stored
+
+    async def _storable(self, conn: AsyncConnection[Any], sid: str) -> None:
+        """`_Stop` when the session became the main orchestrator since `_as_now` (`store.storable`, 05-runner.md
+        section 17.6): its checkpoint is dropped, whatever the export held. The answer holds until the transaction of
+        `conn` ends."""
+        if not await store.storable(conn, sid):
+            raise _Stop("orchestrator_session")
+
+    async def _record(
+        self,
+        due: DueSession,
+        stored: StoredObject,
+        *,
+        sha256: str,
+        workspace: str,
+        references: list[dict[str, Any]],
+        proof: store.Proof,
+    ) -> None:
+        """Record the sealed object for the upload and its request as taken, in one transaction; the cached chunks of
+        an object that may not be stored go (`_storable`)."""
+        env = self.env
+        try:
             async with env.sessions.transaction() as conn:
+                await self._storable(conn, due.session_id)
                 await store.insert_object(
                     conn,
                     manifest=stored.manifest,
@@ -429,21 +464,17 @@ class Checkpointer:
                 )
                 await store.taken(
                     conn,
-                    sid,
+                    due.session_id,
                     due_seq=due.due_seq,
-                    sha256=found.content_sha256,
-                    workspace=state,
+                    sha256=sha256,
+                    workspace=workspace,
                     at=env.now(),
-                    references=[_reference(tip).json() for tip in tips],
+                    references=references,
                     proof=proof,
                 )
-        finally:
-            await bulkio.run(bulkio.remove_scratch, scratch)
-        env.line(
-            f"checkpoint_taken session_id={sid} object_id={stored.object_id} chunks={stored.manifest['chunks']}"
-            f" bytes={stored.bytes} workspace={state} {stripping.line()}"
-        )
-        return stored
+        except _Stop:
+            await bulkio.run(env.cache.remove, stored.object_id)
+            raise
 
     async def _exclude(self, vm_id: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
         """The hub's rule of what the checkpoint leaves out (`exclude_rule`, ADR-072 addendum 2026-12-12: the hub stores
@@ -653,7 +684,7 @@ class Checkpointer:
 
         try:
             with sealfile.open_read(tar) as source:
-                chunks = archive.compress_chunks(source, emit, env.pace.piece_bytes())
+                chunks = archive.compress_chunks(source, emit)
         except BaseException:
             env.cache.remove(object_id)
             raise
@@ -796,9 +827,7 @@ class Checkpointer:
                 body: dict[str, object] = {"session_id": obj.session_id, "ct": b64u_encode(data)}
                 if declared:
                     body["size"] = int(obj.manifest["size"])
-                begun = env.pace.clock()
                 await env.hub.request("PUT", f"/v1/device/contexts/{oid}/chunks/{index}", body)
-                env.pace.answered(len(data), env.pace.clock() - begun)
                 async with env.sessions.transaction() as conn:
                     await store.uploaded(conn, oid, index + 1)
             commit = True

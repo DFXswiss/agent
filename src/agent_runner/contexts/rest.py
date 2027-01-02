@@ -26,7 +26,9 @@ audit `session.rest {workspace, terminal, attaches, checks}` once per rest and a
   older runner sees neither a changed file mode nor an unpushed commit.
 
 An orchestrator's session has no checkpoint, so after a terminal its report is `unknown` with `terminal` false, whether
-the terminal is still attached or not (`store.terminal_attached`): the hub keeps the task open either way.
+the terminal is still attached or not (`store.terminal_attached`): the hub keeps the task open either way. A request
+still due from before the session became the orchestrator is never taken, so the report does not wait for it
+(`store.NEVER_TAKEN`).
 
 **A report is about the rest it was read in.** Each session has its own transaction, which locks its row and then reads
 it again. The end of a turn and the prompt that opens the next one write the same row in the transaction that queues
@@ -83,7 +85,8 @@ _STATE = f"CASE WHEN NOT %(bound)s AND {_ANSWER} = '{GIT}' THEN '{UNKNOWN}' ELSE
 _RESTING = (
     "FROM runner.context_session c JOIN runner.session s ON s.id = c.session_id"
     " WHERE c.turn_ended AND s.depth = 0 AND s.state IN ('idle', 'suspended', 'stopped', 'failed')"
-    " AND CASE WHEN NOT c.terminal_open THEN (c.due_at IS NULL OR c.workspace_state IS NOT NULL)"
+    " AND CASE WHEN NOT c.terminal_open THEN (c.due_at IS NULL OR c.workspace_state IS NOT NULL"
+    f" OR {store.NEVER_TAKEN})"
     f" AND c.rest_reported IS DISTINCT FROM {_STATE} || %(proof)s"
     f" WHEN s.id = ANY(%(attached)s::uuid[]) THEN c.rest_reported IS DISTINCT FROM {_STATE} || %(proof)s ||"
     f" '{TERMINAL}' ELSE true END"

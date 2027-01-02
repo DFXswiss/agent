@@ -171,8 +171,6 @@ TABLES = {
         "served_record",
         # 20261227150500_session_held_records (ADR-103): the subscription records the session may have been served by
         "held_records",
-        # 20270102052000_session_was_orchestrator (ADR-4681 section 8): the session was the main orchestrator
-        "was_orchestrator",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
     # 0026 (KOR-46, ADR-083) adds via_agent; 20261212065927_monitor_turn_end adds ended_at
@@ -522,6 +520,8 @@ TABLES = {
         *("claim", "claim_outcome"),  # 20261212103501_orchestrator_claim: the measured claim in the VM
         *("confirmed_vm_id", "held_vm_id", "held_since"),  # 20261226101959_orchestrator_gate: the VM that serves it
     ],
+    # 20270102034527_orchestrator_session: the lasting mark of a session that is or was the main orchestrator
+    "orchestrator_session": ["session_id", "marked_at"],
     # 0034 (KOR-70, ADR-093): the switch of workgroup VMs to the newest golden
     "golden_switch": ["old_vm_id", "new_vm_id", "golden_version", "switched_at"],
     "golden_switch_hold": ["vm_id", "reason", "session_key", "since", "reported_at"],  # reported_at: 0037
@@ -1025,6 +1025,28 @@ def test_the_terminal_migration_checks_every_session_at_rest_again(runner_dsn: s
         gone: (False, None, "git", 0),
         working: (False, "git", "git", 0),
     }
+
+
+def test_the_orchestrator_mark_migration_takes_over_the_sessions_of_before(runner_dsn: str, tmp_path: Path) -> None:
+    """`20270102034527_orchestrator_session`: a session that is the orchestrator at the update keeps the mark when its
+    row goes later."""
+    early = tmp_path / "early"
+    early.mkdir()
+    for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        if path.name < "20270102034527_":
+            (early / path.name).write_bytes(path.read_bytes())
+    migrate(runner_dsn, early)
+    session = uid()
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO runner.orchestrator (session_id, pairing_id, state, registered_at)"
+            " VALUES (%s, %s, 'ended', now())",
+            (session, uid()),
+        )
+    migrate(runner_dsn)
+    with psycopg.connect(runner_dsn) as conn:
+        rows = conn.execute("SELECT session_id::text FROM runner.orchestrator_session").fetchall()
+    assert rows == [(session,)]
 
 
 def test_the_rest_commits_migration_corrects_what_no_branch_names(runner_dsn: str, tmp_path: Path) -> None:

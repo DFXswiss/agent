@@ -32,7 +32,7 @@ async def make_orchestrator(env: Any, sid: str, at: Any) -> None:
 def test_an_orchestrator_session_is_never_checkpointed(rig: Rig) -> None:
     async def body(env: Any) -> None:
         ck, sid = await prepared(env, state="working", interval_s=600.0)
-        # due before it became the orchestrator: the due mark stays, but it is never taken
+        # due before it became the orchestrator: the request is never taken
         await observe(ck, sid, state="idle", at=AT)
         assert [row.session_id for row in await due_rows(ck)] == [sid]
         await make_orchestrator(env, sid, ck.contexts.now())
@@ -155,7 +155,6 @@ def test_a_dropped_request_of_a_former_orchestrator_is_not_made_again(rig: Rig) 
             assert await store.mark_unanswered(conn, at=later, after=rest.AGAIN) == 0
             await orchestrator_store.forget(conn, sid)
             assert await store.mark_unanswered(conn, at=later, after=rest.AGAIN) == 0
-        assert await stored(ck, sid) == (None, None)
         assert await due_rows(ck) == []
 
     run(rig, body)
@@ -184,7 +183,8 @@ def test_a_request_dropped_after_the_pairing_ended_is_not_made_again(rig: Rig, w
             elif way == "move":
                 parked = orchestrator_store.Pairing(sid, session_id(9), "handed_over")
                 await orchestrator_store.move(conn, parked, session_id(8), now)
-            elif way == "restored":  # what the runner before did
+            elif way == "restored":  # what the runner before did, whose store has no lasting mark
+                await conn.execute("DELETE FROM runner.orchestrator_session")
                 await conn.execute("UPDATE runner.context_session SET due_at = NULL WHERE session_id = %s", (sid,))
                 await conn.execute("DELETE FROM runner.orchestrator WHERE session_id = %s", (sid,))
             await store.drop_due(conn, sid, due_seq=due.due_seq, at=now - rest.AGAIN)
@@ -216,24 +216,6 @@ def test_a_push_asks_for_no_checkpoint_of_a_former_orchestrator(rig: Rig, *, for
                 await orchestrator_store.forget(conn, sid)
             assert await store.ask_again(conn, [sid], at=now) == (0 if former else 1)
         assert [row.session_id for row in await objects_due(ck, vm.id)] == ([] if former else [sid])
-
-    run(rig, body)
-
-
-def test_the_mark_of_a_former_orchestrator_comes_with_the_end_of_its_row(rig: Rig) -> None:
-    """One transaction: when the end of the pairing is rolled back, the row stays and there is no mark."""
-
-    async def body(env: Any) -> None:
-        ck, sid = await prepared(env, state="idle")
-        await make_orchestrator(env, sid, ck.contexts.now())
-        for kept in (False, True):
-            async with env.pool.connection() as conn:
-                await orchestrator_store.forget(conn, sid)
-                if not kept:
-                    await conn.rollback()
-            [[marked]] = await env.rows("SELECT was_orchestrator FROM runner.session WHERE id = %s", sid)
-            rows = await env.rows("SELECT 1 FROM runner.orchestrator WHERE session_id = %s", sid)
-            assert (marked, len(rows)) == (kept, 0 if kept else 1)
 
     run(rig, body)
 
