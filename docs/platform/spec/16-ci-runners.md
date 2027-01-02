@@ -2720,6 +2720,7 @@ One rule goes beyond section 18.1 ([ADR-1921](../adr/1921-the-develop-merge-gate
 
 - No open task created it or is named by its title, and five minutes passed since it was opened (`agent_hub.prflow.unled.IS_ONE`).
   A plan that sees a younger one wakes the next plan for the end of that wait, so no later interval decides when the checks begin ([E-105](../KONZEPT.md#e-105)).
+  A task that closes or opens again begins a plan as well (`cicontrol.signals`), because the last open task of a pull request can close shortly before or after the end of that wait.
 - No open task is responsible for it otherwise, such as one that took it over: that task has the Review 1 given, so the hold stays (`cicontrol.store.UNLED`).
 - It goes into the default branch of the repository, so the definition of its checks is one that was merged there.
 - Its head is proven to lie in the repository itself, by the kept facts or by the mirror of GitHub (`cicontrol.store.OWN`); a fork's head, or one nobody has proven yet, gets no check.
@@ -2992,19 +2993,27 @@ was lost, each end widened by `operations.creations.OWN_SKEW_S` (30 s).
 The device keeps every such `POST` before it leaves and how it ended (`runner.creation_post`, 02-data-model.md): `opened`
 with GitHub's ID, `refused` (a refusal, such as the `422` of a pull request that exists, or a `POST` that never left the
 device), or `sent` while it is on its way and for good once its answer is lost.
+A `POST` whose end was not kept (the daemon stopped, or the store did not take it) has no such proof: its own session
+adopts what it finds, and for a find of another session it may have opened the pull request.
 The row stays whatever the operation does afterwards, and an operation without one sent nothing: an attempt that failed
 before its `POST` makes no pull request the session's own.
 Its link is then sealed as created; a pull
 request of the same account opened outside every such span stays an adoption.
 The account does not tell two sessions apart, so such a find is undecided while a `POST` of another session of this
-device for the same repository, head and base may have opened the pull request (`operations.creations`): one that is
+device for the same repository and head may have opened the pull request (`operations.creations`): one that is
 `sent` and whose span holds GitHub's `created_at`.
+The base of that `POST` does not count, because the base of an open pull request can be changed.
 The undecided result is `existing` to everybody, and this device's `result` column alone names those rows
 (`undecided_by`).
 `creations.settle` takes both away once each of them is known to have opened nothing or another pull request: the row is
 then an ordinary creation, its link is sealed as created and its involvement (ADR-650) is `created`.
 It runs when an operation or a `POST` of the repository ends, and the registrations then go out at once, not at their
 next poll; it runs as well before every round of registrations and before the controller's question (after a restart).
+Whichever of them decides starts both registrations (`creations.told`), so a reader that comes first delays none.
+A find decided while its registration as `adopted` is on its way is due again at once, whatever the hub answered to that
+one: no backoff of the adoption holds the creation back.
+A hub that does not change the role of a stored row yet answers `id_conflict`; the creation is then asked again with
+backoff until the hub is updated.
 Until then the involvement is registered as `adopted` at once (below), and the link waits at most `ADOPTED_WAIT_S`
 (below) and says adopted after that; what was registered so is registered again as the creation once it is decided.
 Where both sessions lost an answer nobody is the creator.
@@ -3015,6 +3024,8 @@ An adoption is registered
 operation at the earliest: the hub keeps the first link of a tag, and only the registering session may seal its body
 again, so an adopter of the same task that registered first would keep a late creator's registration from counting;
 waiting lets the creation's link arrive first, and the adopter's registration then finds it and is settled.
+The involvement row of the adoption goes out at once and makes no link (`agent_hub.contexts.involvement.LINKING`), so
+it never takes that place either, whatever session, task or epoch the creator registers from.
 A creator's
 registration that comes later than that bound comes too late for the controller as well (it has refused the pull
 request by then).

@@ -15,7 +15,7 @@ from agent_hub import features
 from agent_hub.crypto.encoding import format_time
 from agent_hub.features import Switches
 from agent_hub.pulls import device_reviews, store
-from tests.platform.hub.automerge.support import merge_rule, pull_release, task_release
+from tests.platform.hub.automerge.support import adopted, merge_rule, pull_release, task_release
 from tests.platform.hub.contexts.support import NOT_CONTRACT, error
 from tests.platform.hub.contexts.test_core_pull_task import (
     SHA,
@@ -230,7 +230,7 @@ def test_a_device_is_told_that_an_admin_released_the_pull_request(ops: Ops, core
     core_org(ops.scene.org)
     admin = str(ops.scene.admin.id)
     task = Seed(ops.hub.pool, ops.scene.org, ops.hub.clock()).task(ops.desk.wg, admin)
-    link(ops, repo_id, NUMBER, task, role="created", at=0)
+    adopted(ops.desk, repo_id, task, NUMBER)
 
     def follows(query: str = "") -> Any:
         return error(client.get(f"{path()}&follows=1{query}"))[1]["review2_follows"]

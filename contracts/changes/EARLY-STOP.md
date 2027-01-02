@@ -17,7 +17,8 @@ The pattern is the moved-target check of ADR-1316 P9b (`contracts/changes/ADR-13
 - The one guest change of #2194, shared with `QUESTION-RULE.md` (`src/agent_guest/contract_changes/WORK-THROUGH.json`): one guest version step.
 - `POST /v1/sessions` takes `early_stop_rule`; the runner sends it only to a guest with the change, for a main session, also when it resumes one.
 - When a prompt is accepted, a prompt whose sender line is not the platform's (an instruction of a person, or text typed into the pane) sets the session's scope in the control process: `only` when it asks only for an answer, a plan or a stop (the rule's pattern `only`), else `work`.
-  A prompt of the platform (a continuation, a wake, a notice) leaves the scope as it is; after a restart of the control process a session has no scope until the next instruction of a person.
+  A prompt of the platform (a continuation, a wake, a notice) leaves the scope as it is.
+  The guest keeps the scope over a restart of the control process, and reads a turn without a known scope like one of work (`EARLY-STOP-KEPT-SCOPE.md`; before that change such a turn was not checked).
 - At the end of a turn of a main session (`Stop`, never `StopFailure`) whose scope is `work` and whose final text the moved-target rule did not match, the guest reads the closing sentences of the final text (as many as the rule's `closing_sentences`, a question only in its `question_sentences`; the guest holds only physical bounds), without the lines that hand a point to a person
   (until version 4: `Open for a person: <what> | <why only a person can do it> | <link or command>`) or name other work worth doing that the task does not ask for (`Other work worth doing: <what>`), and journals `session.state idle` with `early_stop {rule, cause}` (`question`, `announced`, `open`); never the text.
   Since version 5 (`contracts/changes/NO-HANDOVER.md`) no line that hands a point to a person is taken out.

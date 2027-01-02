@@ -578,6 +578,26 @@ def test_a_refused_publication_fails_every_command_that_saves(
         # the repair a refusal of the hub names is one the person's connected agent does as well, and the text says so
         assert "connected agent with full access" in failed["next"]
         assert "alike" in failed["next"]
+    text = " ".join(failed["next"].split())
+    if reason == "settings_stale":
+        # the hub takes a publication only from whoever made the save: the text names the step of everybody else too
+        assert "The person who made the newest save, or their connected agent with full access, runs" in text
+        assert "Everybody else with write access to the workgroup" in text
+        assert SAVE_AGAIN in text
+        # no publication settles a dispute: there the author saves again too
+        assert "While `merge_constraints` is `disputed`, the hub takes no publication for that save" in text
+        assert "then the person who made it saves the settings once more as well." in text
+    elif reason == "not_settings_author":
+        # the author's publication is refused too for a save that names no constraints: the text names the fresh save
+        assert "unless the hub answers that with `settings_event_unbound`" in text
+        assert "only a fresh save, yours or theirs, publishes any" in text
+    elif reason == "constraints_not_of_event":
+        # the same command sends the same constraints again, so the text names what changes the answer
+        assert "update `agent-platform` first" in text
+        assert SAVE_AGAIN in text
+    elif ("constraints_unpublished", reason) not in NEXT_FOR_REASON:
+        assert "When the save is somebody else's, save the settings once more as your own instead" in text
+        assert SAVE_AGAIN in text
     # the settings event is stored, once, and the failure names it; the hub's decision is not asked for again
     stored = settings_events(hub, listed)
     assert len(stored) == before + 1

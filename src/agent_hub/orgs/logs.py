@@ -281,8 +281,11 @@ def org_row(connection: Connection, org_id: UUID, *, lock: bool = False, share: 
 
 
 def org_row_shared(connection: Connection, org_id: UUID) -> Callable[[], OrgRow | None]:
-    """`org_row` with `share`, its answer read by the returned call, for a statement that goes out in a pipeline."""
-    asked = connection.execute(f"SELECT {_ORG_COLUMNS} FROM hub.org WHERE id = %s FOR SHARE", (org_id,))
+    """The org row `FOR KEY SHARE`, its answer read by the returned call, for a statement that goes out in a pipeline:
+    the lock of every stored event. An append to the organization's log (`lock`) waits for it and it for the append, as
+    with `share`; a write of the organization's credentials (`agent_hub.credentials.records.lock_owner`), which decides
+    nothing about an event, does not."""
+    asked = connection.execute(f"SELECT {_ORG_COLUMNS} FROM hub.org WHERE id = %s FOR KEY SHARE", (org_id,))
 
     def read() -> OrgRow | None:
         record = asked.fetchone()
