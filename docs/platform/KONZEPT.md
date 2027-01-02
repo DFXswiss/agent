@@ -2042,6 +2042,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Solange ein Terminal an der Pane eines
   Unteragenten hängt, wird er nicht pausiert, und seine Leerlaufzeit zählt ab dem Moment, in dem das letzte Terminal
   gegangen ist, wie bei der Hauptsession.
+  **Geändert durch [E-109](#e-109)** (2027-01-02): Nothing is paused any more; an attached terminal holds the end of the agent while it is attached.
   Ein in die Pane eines Unteragenten getippter Turn folgt derselben Regel wie
   einer in der Hauptsession (Task 01a24211, Pull Request #636: der Agent handelt als Agent seines Tasks).
   Wortlaut:
@@ -5020,6 +5021,59 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Keeps [E-91](#e-91): a locally connected agent and the hosted orchestrator pass a release on alike.
 - **Umsetzung:** built – the hub enforces both parts for every repository it handles (pull request #4767, reasons `rules_mixed` and `rules_release`); the rule text is [docs/a38.md, "Rules documents"](../a38.md#rules-documents).
 
+<a id="e-109"></a>
+
+### E-109 – An agent ends with its job: its history lies at the hub, and the runner device is left as it was
+
+- **Datum:** 2027-01-02
+- **Rule:**
+  1. **One job, then the end.**
+     An agent gets a job, does the job, and is then ended.
+  2. **Nothing is paused.**
+     No agent has a suspended state, and nothing of an agent is kept resting for a later use.
+  3. **The archive is central.**
+     The conversation history of an agent and everything else of it worth keeping is archived at the hub.
+  4. **The device looks as before.**
+     After the end the runner device looks exactly as it did before the agent started, and nothing of the agent is left on it.
+  5. **Every agent.**
+     The rule holds for every agent, a subagent and a main session alike.
+  6. **A follow-up starts a new agent.**
+     A further instruction, a wake-up, a review result or a merge starts a new agent from the archive at the hub.
+- **How it is read:**
+  - **The job of a subagent is done** when the turn of its newest instruction ended and settled and its result reached the parent.
+  - **The job of a main session is done** when its turn ended and its final archive is complete.
+  - **The hub decides every end**, and the device carries it out, because a device decides nothing ([E-76](#e-76)).
+  - **Nothing is lost by the end.**
+    The result text stays readable after the end.
+    The conversation history is archived at the hub before the device removes it.
+    The agent itself saves the work in its workspace by committing and pushing, because the hub stores no copies of code ([E-67](#e-67)).
+    The end names what was not saved and never drops it silently.
+  - **"The device looks as before"** means that the agent's user, its directories, its unit, its token, its journal rows and its own VMs are gone.
+    A session VM that a workgroup shares stays only while another live agent needs it, and it is deleted afterwards.
+  - **Removing remains is no deletion of received data.**
+    What an agent leaves on a device is not data the hub received, so removing it once the archive is complete is not a deletion in the sense of [E-66](#e-66).
+    The archive at the hub is received data, and the software does not delete it.
+  - **A follow-up starts a successor from the archive**, and the parent keeps the identifier it holds.
+    A person's attached terminal holds the end while it is attached.
+  - **Every agent program is treated the same** ([E-81](#e-81), [E-100](#e-100)).
+    A program that cannot restore a conversation yet starts fresh with a reported note, until it can.
+  - Neither the rule nor any step towards it has a feature switch.
+- **Not decided:**
+  - What happens when the final export reports unsaved files: the end waits, one ordered turn commits and pushes, or the agent ends with the loss named.
+  - Whether a device may keep a cache of git objects that belongs to no agent.
+  - How long the archives of children stay at the hub.
+  - Whether reopening a window on an ended agent starts a successor.
+  - The time between the end of a turn and the end of a main session, until the cost of a restore is measured.
+- **Bezug:** Changes interpretation [A10](#a-10): a subagent no longer keeps running after its turn; a further instruction reaches a successor that continues its conversation.
+  Keeps [Idee 26](#k-idee-26) and [Idee 40](#k-idee-40): the successor continues the original conversation with its complete history, on any suitable VM, and never from a summary.
+  Carries [E-62](#e-62) and [E-78](#e-78) further: a runner device holds nothing of an agent that has ended, not only nothing of a closed task.
+  Keeps [E-66](#e-66), [E-67](#e-67) and [E-76](#e-76) as read above.
+  Changes the sentence of [E-56](#e-56) on a terminal attached to the pane of a subagent: it no longer holds a pause, it holds the end.
+  Changes [E-71](#e-71) and [E-89](#e-89) where they move or continue a resting session: once nothing rests, only the start of a successor is placed.
+  Keeps [E-106](#e-106): an ended agent is shown as ended, and a follow-up the hub has ordered is shown as a wait with its cause.
+- **Umsetzung:** offen – [ADR-5806](adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) names the ten ordered steps, each a later pull request; the pull request of this entry, #5806, brings the rule texts only.
+  The built state still lets agents rest, see [Offene Abweichungen](#d-offen).
+
 <a id="regel-pull-request-records"></a>
 
 ### Alles zu einem Pull Request liegt in der Agent-Datenbank, und ein Review trennt Merge-Blocker von To-dos des Tasks
@@ -5135,6 +5189,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - **A10 – Subagenten laufen weiter:** Ein Subagent bekommt Folge-Anweisungen seines Hauptagenten und läuft weiter,
   statt nach einem Turn zu enden ([Idee 26](#k-idee-26) „vollwertige Claude-Code-Session“, [E-11](#e-11),
   [A1](#a-1)).
+  **Geändert durch [E-109](#e-109)** (2027-01-02): A subagent is ended once its job is done; a further instruction starts a successor that continues its conversation from the archive at the hub.
 <a id="a-11"></a>
 - **A11 – Lesen über Workgroups:** Eine Session liest so weit, wie **sowohl** der Besitzer der Aufgabe **als auch**
   der Mensch lesen darf, dessen Anweisung sie gerade bearbeitet ([§8 Punkt 5](#k-8-b5), [Idee 43](#k-idee-43)).
@@ -5442,6 +5497,12 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute: The hub, the agent tool, the web client and the runner still treat such an agent differently from its person in many places; the [inventory](agent-parity-inventory/README.md) lists them as "unintended" or "kept for the person today, to be opened".
     [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4 names every step still kept for the person with its group.
   - Schließt: the repair of every place the inventory calls "unintended", the guards of ADR-4749 section 3, and one pull request per group A to D of its section 4
+- Regel / Stelle: [E-109](#e-109) An agent ends with its job
+  - Gebauter Stand heute: An agent outlives its job.
+    A subagent keeps running after its turn, is suspended when idle and is resumed by the next instruction, and a main session rests on its VM between two prompts.
+    The hub ends only a finished review subagent, and only where it leads the pull requests.
+    Subagents have no archive at the hub, a device keeps stopped VMs and the directories of resting agents, and the states `suspended` and `resuming` and the refusal `vm_full` exist.
+  - Schließt: the steps 2 to 10 of [ADR-5806](adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md), each a pull request of its own and none behind a feature switch
 - Regel / Stelle: [E-92](#e-92) In sich geschlossene VMs und unabhängige Platzierung
   - Gebauter Stand heute (`develop` 0e570ae): Die VMs einer Session hängen an deren Gerät: die Arbeits-VM (ihr Spiegel kommt vom Gerät der Session), die Browser-VM und, solange es nicht stärker belegt ist, der Subagent; eine Arbeits-VM, die dort nicht passt, kommt nur auf ein anderes Gerät, wenn die ganze Session umzieht, sonst bleibt sie auf dem Gerät der Session.
     Den `test.run` platziert der Hub auf dem am wenigsten belasteten geeigneten Gerät ([ADR-1776](adr/1776-placed-test-runs.md)), solange der Schalter `placed_test_runs` an ist (`src/agent_hub/features.json`); solange er aus ist, läuft der `test.run` wie bisher auf dem Gerät der Session.
