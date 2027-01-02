@@ -59,7 +59,7 @@ Status: Accepted (2027-01-02), built by the pull request that adds it.
 - `GET /v1/orgs/{org}/usage/cache` answers those of an organization's sessions per model over at most seven days to its members.
 - Each is one statement over one range of an index and has the default maximum of 500 ms ([E-87](../KONZEPT.md#e-87)).
   The range of a session is its own rows, one per hour and class; the range of an organization is bounded by the seven days, and its answer by 2000 rows.
-  On a table with 455,760 rows the slowest request of a session with a year of hours took 43.0 ms and that of an organization with 200 sessions 73.8 ms ([M-PR5789](../hub-call-inventory/M-PR5789.md)).
+  With six times the rows of a week in production for the organization, on a table with 953,496 rows, the slowest request took 169.5 ms, and that of a session with a year of hours 28.5 ms ([M-PR5789](../hub-call-inventory/M-PR5789.md)).
 - `agent-platform session cache` and `agent-platform subscriptions cache` show the answers as they are.
 - No page of the web client shows them.
   The statement sums the rows while it answers; a page would need stored sums first ([E-101](../KONZEPT.md#e-101)).
@@ -83,5 +83,6 @@ Status: Accepted (2027-01-02), built by the pull request that adds it.
 - Sending one item per request: rejected, the runner merges the usage of ten seconds to keep the outbox small.
 - The seconds of the pause in place of its class: rejected, rows of classes merge and add, seconds do not.
 - A row per subscription record: rejected, see section 3.
+- Sums per organization, hour, model and class written with the push: rejected, the read of the rows stays far within its maximum at six times the volume (section 4), and every push of an organization would wait for the same rows of sums.
 - Classifying at the hub from the times of the items, so that the device only reports: rejected, a merged item holds the requests of ten seconds and one time, so the hub does not know the pause between two requests.
   The classes stay a unit the guest measures in, with the bounds of the contract and without any effect on the device (section 1).
