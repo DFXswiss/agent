@@ -14,7 +14,7 @@ An admin whose organization has several subscriptions that need a person at the 
 
 ## Older clients and hubs
 - A web client of before shows the sentence of a needed login and opens the subscriptions.
-- A hub of before reads a stored row of the new form as one about a subscription with the organization's ID: its link opens the list of the subscriptions.
+- A hub of before reads a stored row of the new form as one about a subscription with the organization's ID: its link names that ID as a subscription, so it opens the list of the subscriptions and no login.
 
 ## Fixtures
 - `api/notifications-list.response/valid/every-kind.json`: a row of the new form.

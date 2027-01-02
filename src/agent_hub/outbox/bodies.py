@@ -718,12 +718,17 @@ class QuotaNeed(Strict):
     blocker: Literal["mailbox_missing", "human_check", "login_failed", "manual"] | None
     version: Annotated[int, Field(ge=1)] | None = None
     """The version of the record the device opened (ADR-1892 section 6e): with `login_incomplete`, and only with it."""
+    given_up_at: Time | None = None
+    """When the platform's last own login of the record ended, once it makes none any more (only towards
+    `subscriptions.given_up`); never with `login_incomplete`."""
 
     @model_validator(mode="after")
     def _version_of_the_removed(self) -> QuotaNeed:
-        _absent_not_null(self, ("version",))
+        _absent_not_null(self, ("version", "given_up_at"))
         if (self.cause == "login_incomplete") != (self.version is not None):
             raise ValueError("login_incomplete names the version of its record, no other cause does")
+        if self.version is not None and self.given_up_at is not None:
+            raise ValueError("the platform logs no record in whose login never completed")
         return self
 
 

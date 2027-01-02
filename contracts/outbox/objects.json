@@ -892,6 +892,10 @@
             },
             "blocker": {
               "$ref": "#/$defs/quota_need_blocker"
+            },
+            "given_up_at": {
+              "$ref": "../common.json#/$defs/time",
+              "description": "contract change SUBSCRIPTION-GIVEN-UP: when the platform's last own login of the record ended, once it makes none any more; absent while it still tries or made none, and towards a hub without subscriptions.given_up"
             }
           },
           "required": [

@@ -119,13 +119,13 @@ describe('a subscription whose reading the provider refused', () => {
     [
       'en',
       'claude',
-      'Login needed – log in now · for 5 hthe provider does not show the quota · this subscription is logged in your own way',
+      'Login needed – log in now · for 5 hthe provider does not show the quota · a person has to log it in',
       'Login needed – its owner has to log it in · for 5 hthe provider does not show the quota',
     ],
     [
       'de',
       'openai',
-      'Anmeldung nötig – jetzt anmelden · seit 5 hder Anbieter zeigt das Kontingent nicht · dieses Abo meldest du auf deinem eigenen Weg an',
+      'Anmeldung nötig – jetzt anmelden · seit 5 hder Anbieter zeigt das Kontingent nicht · eine Person muss es anmelden',
       'Anmeldung nötig – der Inhaber muss es anmelden · seit 5 hder Anbieter zeigt das Kontingent nicht',
     ],
   ] as const)('says its need and since when (%s, the shared one of %s)', async (language, provider, own, shared) => {

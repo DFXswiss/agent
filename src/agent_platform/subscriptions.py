@@ -19,8 +19,8 @@ measure only). The token is created on the device and never printed here.
   (the primary one is `own sessions`), `note`, the `email` it signed in with, `status` (`logged_in`, `not_logged_in`:
   no token; `relogin`: the measuring device could not renew it, KOR-71; never "not readable" (SUB-NEED): with the
   hub's `need` `login_needed`, `check_needed` (a check for humans) or `renewing` (the platform logs it in itself), with
-  `need` `{cause, blocker}` and `since` - also a subscription the provider refuses (a `blocked` limit: `login_needed`
-  since the block, cause `provider_refused`, blocker `manual`, unless its device stored a need) and a record from before
+  `need` `{cause, blocker}` (and `given_up_at`, once the platform makes no login of its own) and `since` - also a
+  subscription the provider refuses (a `blocked` limit: `login_needed` since the block, cause `provider_refused`, blocker `manual`, unless its device stored a need) and a record from before
   whose account nobody names while the hub still lists it (`login_needed` without a `need` of its own, its `title` the
   record ID; the login stores the address, ADR-1892 section 6e); a refused token without a need (an older hub) is
   `login_needed` since the refusal; `unverifiable` with its code), `use`, `login` (the kind: `oauth_login`,
@@ -1002,7 +1002,9 @@ def _entry(
         # does not say here whether every device does, so the list names no removal as the next step (`guide.md`)
         entry.update(duplicate=True)
     if isinstance(need, dict):
-        entry.update(need={"cause": need.get("cause"), "blocker": need.get("blocker")}, since=need.get("since"))
+        shown = {name: need[name] for name in ("given_up_at",) if name in need}
+        shown = {"cause": need.get("cause"), "blocker": need.get("blocker"), **shown}
+        entry.update(need=shown, since=need.get("since"))
     elif unreadable and status == "login_needed":
         # an older hub names no need: since the refusal
         entry["since"] = reading["fetched_at"] if isinstance(reading, dict) else None

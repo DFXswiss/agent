@@ -1130,6 +1130,7 @@ def test_a_record_with_a_mailbox_is_logged_in_again_by_the_platform(store_dsn: s
         await found.tick(state, NOW)  # starts the login
         await found.tick(state, NOW + 1)
         assert await needs(env, owner) == [(record, {"cause": "renewal_failed", "blocker": None})]
+        await logins.begun()
         assert logins.asked == [record]  # one at a time
         elapsed[0] = 500.0
         logins.gate.set()

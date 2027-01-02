@@ -615,7 +615,7 @@ FAMILY_RECORDS = (
     "SELECT "
     + ", ".join(f"c.{column.strip()}" for column in IDENTITY_COLUMNS.split(","))
     + ", q.windows, q.unreadable, q.fetched_at, q.device_id, q.unreadable_since, x.cause, x.failed_at, n.cause,"
-    " n.blocker, n.since"
+    " n.blocker, n.since, n.given_up_at"
     " FROM hub.credential c"
     " LEFT JOIN hub.subscription_quota q ON q.credential_id = c.id"
     " LEFT JOIN hub.subscription_failure x ON x.credential_id = c.id"
@@ -637,11 +637,11 @@ def family_records(connection: Connection, owner: UUID) -> list[FamilyRecord]:
     found = []
     for row in connection.execute(FAMILY_RECORDS, (list(outcomes.UNSHOWN), owner, list(KIND_FAMILIES))).fetchall():
         identity = identity_of(row[:width])
-        windows, unreadable, fetched, device, start, failed, failed_at, cause, blocker, since = row[width:]
+        windows, unreadable, fetched, device, start, failed, failed_at, cause, *stands = row[width:]
         reading = None if fetched is None else further_reading(windows, unreadable, fetched, device, start)
         named = None if failed is None else {"cause": str(failed), "at": format_time(failed_at)}
         failure = outcomes.beside(named, reading)
-        wanted = None if cause is None else need.body(cause, blocker, since)
+        wanted = None if cause is None else need.body(cause, *stands)
         family = KIND_FAMILIES[identity.kind]
         found.append(FamilyRecord(family, identity, reading, failure=failure, need=wanted))
     return found

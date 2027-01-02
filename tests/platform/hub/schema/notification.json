@@ -14,7 +14,8 @@
     ["kind", ["whiteboard.entry", "task.idle", "task.failed", "task.attention", "invite.accepted", "rotation.required", "agent.account_change", "org.admitted", "operator.request", "device.needed", "model.switched", "prompt.waiting_for_device", "support.release", "support.access", "support.people", "subscription.attention", "task.reply", "skills.failed", "monitor.alert", "host.waiting", "task.assigned", "task.status", "task.changed", "task.mentioned", "task.due", "sprint.state", "task.agent_offer", "automation.notice", "message.direct", "milestone.at_risk", "milestone.overdue", "milestone.reached", "pr.conflict_unfixable", "model.access_none", "deploy.attention", "measuring.standstill", "workgroup.merge_constraints", "branch.red", "branch.green", "measuring.standstill_over"]]
   ],
   "indexes": [
-    "(recipient_id, ref) WHERE (kind = 'deploy.attention'::text)"
+    "(recipient_id, ref) WHERE (kind = 'deploy.attention'::text)",
+    "(recipient_id, ref) WHERE ((kind = 'subscription.attention'::text) AND (read_at IS NULL))"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
@@ -35,7 +36,8 @@
       "ADR-4979, migration 20270101040000_core_branch_notice"
     ],
     "indexes": [
-      "ADR-849 section 7 (20261221150000_deploy_attention): a person's notice of a request"
+      "ADR-849 section 7 (20261221150000_deploy_attention): a person's notice of a request",
+      "05-runner.md section 10.6a (20270102114100_notification_subscription_unread): a person's unread ones about subscriptions"
     ]
   }
 }

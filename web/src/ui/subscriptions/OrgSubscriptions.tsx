@@ -151,7 +151,7 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
         </span>
         {blocker !== null && (
           <span className="text-red-800" data-testid="orgsubs.row.need" data-blocker={blocker}>
-            {needText(row.need!)}
+            {needText(row.need!, now)}
           </span>
         )}
         {row.need !== null && <TimeLabel at={row.need.since} now={now} testId="orgsubs.row.since" />}

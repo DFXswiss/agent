@@ -711,7 +711,7 @@
 - names: `agent_runner.quota.further:FurtherPoller.attend`, `agent_runner.quota.further:FurtherPoller.harvest`, `agent_runner.quota.program_renewal:ProgramRenewer._report`, `agent_runner.quota.own_logins:OwnLogins.can_sign_in`, `agent_runner.quota.own_logins:OwnLogins.start`, `agent_runner.quota.own_logins:RETRY_S`
 - kind: schedule, retry-policy, choose
 - decides: logs a subscription in again without a person when it has a need and a mailbox, one login of the device at a time; never again after a check for humans, three times at most after another failure (1 h and 6 h apart), and none at all while three records of the device wait behind a check (05-runner.md §11.7).
-- inputs: MQ-49, the mailbox record, memory, the failures kept in `runner.login_refusal`.
+- inputs: MQ-49, the mailbox record, memory, the failures, their count and the login they are of, kept in `runner.login_refusal`.
 - hub knows today: nothing until the need is reported.
 - two devices differ: "never two devices at once" rests only on the hub's election; a move during a login starts a second one, and repeated logins can trigger the provider's human check.
 - verdict: moves

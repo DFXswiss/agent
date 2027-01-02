@@ -1518,6 +1518,11 @@
               "const": true,
               "description": "contract change PR-4147: the hub takes quota.read_copy, the record a device measured, and decides by it whether an item is about the record it holds; sent by every hub of that change, whatever its switches (api stays 6 while multi_agent is off); absent from an older hub, and a runner then does not send it"
             },
+            "given_up": {
+              "type": "boolean",
+              "const": true,
+              "description": "contract change SUBSCRIPTION-GIVEN-UP: the hub takes quota.need.given_up_at, since when the platform no longer logs a record in by itself; sent by every hub of that change, whatever its switches (api stays 6 while multi_agent is off); absent from an older hub, and a runner then does not send it"
+            },
             "admin_private": {
               "type": "boolean",
               "const": true,

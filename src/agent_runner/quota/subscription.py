@@ -162,6 +162,7 @@ class SubscriptionPoller(OwnLogins):
     broken: dict[str, Ended] = field(default_factory=dict)
     failed: dict[str, tuple[int, str, float]] = field(default_factory=dict)
     failures: dict[str, int] = field(default_factory=dict)
+    given_up: dict[str, float] = field(default_factory=dict)
     relogged: dict[str, int] = field(default_factory=dict)
     restored: dict[str, bool] = field(default_factory=dict)
     login: Any = unattended.login
@@ -280,6 +281,7 @@ class SubscriptionPoller(OwnLogins):
             self.broken,
             self.failed,
             self.failures,
+            self.given_up,
             self.relogged,
             self.restored,
         )
@@ -323,7 +325,8 @@ class SubscriptionPoller(OwnLogins):
         if state is not None and not self._same(item.login, state, version):
             return None  # stored again under the same ID and version: `known` and `refused` are of the former login
         mailbox = await self.can_sign_in(item, now)
-        return need.judge(found, now, refused=refused, mailbox=mailbox, failed=self.blocker(item))
+        failed, given_up = self.blocker(item), self.gave_up(item)
+        return need.judge(found, now, refused=refused, mailbox=mailbox, failed=failed, given_up=given_up)
 
     async def write_moved(self, polled: set[str], now: float) -> None:
         """Write the stored renewals of the owners this device does not poll (any more), without asking the provider
@@ -560,7 +563,7 @@ class SubscriptionPoller(OwnLogins):
         if state.record_id is not None:  # the marks of the record that was read, whichever is cached by now
             known = self.facts.get(owner)
             facts = known[2] if known is not None and known[:2] == (version, state.record_id) else None
-            await self.reading_settled(state.record_id, version, facts, now, refused=False)
+            await self.reading_settled((state.record_id, version, state.sig), facts, now, refused=False)
         await self.report(owner, windows, now, self.ref(owner, version), version)
 
     async def gave_none(self, owner: str, cause: str, now: float, version: int) -> None:
@@ -595,7 +598,7 @@ class SubscriptionPoller(OwnLogins):
         refused = status == 401 or before.refused == version  # a `403` keeps the need of a `401` for this version
         state.refused_version = version if refused else None
         if known is not None:
-            await self.reading_settled(known[1], version, known[2], now, refused=refused)
+            await self.reading_settled(self._read(owner, known[1], version), known[2], now, refused=refused)
             current = await self._cached(owner) if known[1] in self.relogged else None
             if current is not None and self._same(current.login, state, version):  # else the refusal is not its own
                 await self.login_refused(current, now, before.renewed)

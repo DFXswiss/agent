@@ -115,12 +115,14 @@ export function useTexts() {
   /** The one figure as text: "net 30% free". */
   const netText = (free: number): string => t('subscriptions.net', { p: percent(free) });
   /** Why a subscription needs something and what stops the platform. `foreign`: of another owner, the cause alone where
-   *  the blocker only says that the reader logs it in. */
-  const needText = (need: Need, foreign = false): string => {
+   *  the blocker only says that the reader logs it in. Once the platform gave its own logins up, since when. */
+  const needText = (need: Need, now: number, foreign = false): string => {
     const cause = t(`subscriptions.cause.${need.cause}`);
-    return foreign && need.blocker === 'manual'
-      ? cause
-      : `${cause} · ${t(`subscriptions.blocker.${need.blocker ?? 'none'}`)}`;
+    if (foreign && need.blocker === 'manual') return cause;
+    const why = `${cause} · ${t(`subscriptions.blocker.${need.blocker ?? 'none'}`)}`;
+    return need.givenUpAt === undefined
+      ? why
+      : `${why} · ${t('subscriptions.given-up', { age: age(need.givenUpAt, now) })}`;
   };
   /** How long something has lasted: "for 13 h". */
   const since = (at: number, now: number): string => {

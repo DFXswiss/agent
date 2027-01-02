@@ -608,6 +608,9 @@ describe('subscriptions that need their owner (2026-12-01)', () => {
       params: {},
     });
     expect(notificationTarget(several)).toBe('/subscriptions/orgs');
+    // that page is a route of a feature: while it is off the row has no way there, one subscription's row has
+    expect(targetFeature(several)).toBe('org_subscriptions');
+    expect(targetFeature({ target: { kind: 'subscriptions', subscription: SUB } })).toBeNull();
   });
 
   it('says why a subscription without a known address is in no list, and leads to its login by its ID', () => {

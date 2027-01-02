@@ -12,8 +12,9 @@ stored version has its own (`subscriptions.Subscription.login`).
   (`refusals`), the time since which the record cannot be measured and its failed rereads (`need`), and the failures to
   open it (`unopened`).
 
-A record that was removed and stored again while the daemon was not running is not noticed: only the marks in
-`refusals` outlive the daemon, for at most `renewal.REFUSED_AGAIN_S`.
+A record that was removed and stored again while the daemon was not running is not noticed here. Only what `refusals`
+keeps outlives the daemon: its marks of a refusal hold for at most `renewal.REFUSED_AGAIN_S`, and what it keeps of the
+platform's own logins names the login it is of (`refusals.Known.of_former`).
 """
 
 from __future__ import annotations

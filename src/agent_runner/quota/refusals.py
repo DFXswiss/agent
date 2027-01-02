@@ -17,9 +17,14 @@ the renewed or the refused one gets its own renewal.
   first read again days after its renewal, because another device measured it meanwhile, is not called refused for a day
   without a try.
 - `failed`: the version the platform's last own login failed for, its blocker and when it may be tried again
-  (`quota.own_logins`). It is no mark of a reading: it stays with windows of the same version, whose token may only be
-  about to end, and with those of a later version that needs a login as well (`settled`, `over`), for example one whose
-  name alone was changed.
+  (`quota.own_logins`), with when it ended (`failed_at`) and how many failed in a row (`failures`). It is no mark of a
+  reading: it stays with windows of the same login, whose token may only be about to end, and with those of a later
+  version that needs a login as well (`settled`, `over`), for example one whose name alone was changed. It is written
+  when the login starts (`own_login_begins`) and again when it ends, so a restart in between costs that try.
+- `worked`: the version the last own login started for when it worked, until the endpoint takes its token: a refusal of
+  that token is the failure of that login, also after a restart.
+- `sig`: which stored login `failed` or `worked` is of. A lower version of the record, or the same one with another
+  signature, is a login stored in the place of a removed one (`Known.of_former`), and nothing of the former holds.
 
 A settled reading of a version ends the marks up to that version (`settled`): windows, a `403` of a version that no
 `401` refused, and a record of the second program without a token or an account
@@ -36,6 +41,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from agent_runner.credentials.subscriptions import Login
 from agent_runner.orgs.db import session as store_session
 
 
@@ -57,6 +63,22 @@ class Known:
     refused_at: float = float("-inf")
     failed: tuple[int, str, float] | None = None
     """(version, blocker, when the platform's own login may be tried again)."""
+    failed_at: float | None = None
+    """When that login ended; None for a row of an older release."""
+    failures: int | None = None
+    """The own logins that failed in a row; None for a row of an older release."""
+    worked: int | None = None
+    """The version the last own login started for when it worked, until the endpoint takes its token."""
+    sig: str | None = None
+    """The signature of the login `failed` or `worked` is of."""
+
+    def of_former(self, login: Login) -> bool:
+        """What is kept of the own logins is of another login than `login`, which took its place under the record ID."""
+        _record_id, version, sig = login
+        kept = self.worked if self.failed is None else self.failed[0]
+        if kept is None or version > kept:
+            return False
+        return version < kept or (None not in (sig, self.sig) and sig != self.sig)
 
     def settles(self, version: int, now: float) -> bool:
         """A `401` for `version` says that the login is refused: it is the renewed one, or it was refused already."""
@@ -67,8 +89,8 @@ class Known:
 async def known(context: Any, record_id: str) -> Known:
     async with store_session(context.pool) as conn:
         cur = await conn.execute(
-            "SELECT renewed_version, renewed_at, refused_version, refused_at, failed_version, failed_blocker, retry_at"
-            " FROM runner.login_refusal WHERE id = %s",
+            "SELECT renewed_version, renewed_at, refused_version, refused_at, failed_version, failed_blocker, retry_at,"
+            " failed_at, login_failures, worked_version, login_sig FROM runner.login_refusal WHERE id = %s",
             (record_id,),
         )
         row = await cur.fetchone()
@@ -80,6 +102,10 @@ async def known(context: Any, record_id: str) -> Known:
         refused=row[2],
         refused_at=float("-inf") if row[3] is None else row[3].timestamp(),
         failed=None if row[4] is None else (row[4], row[5], row[6].timestamp()),
+        failed_at=None if row[7] is None else row[7].timestamp(),
+        failures=row[8],
+        worked=row[9],
+        sig=row[10],
     )
 
 
@@ -111,15 +137,45 @@ async def dropped(conn: AsyncConnection[Any], record_id: str, version: int) -> N
     )
 
 
-async def own_login_failed(context: Any, record_id: str, version: int, blocker: str, retry_at: float) -> None:
-    """The platform's own login of `version` failed (`Known.failed`)."""
+@dataclass(frozen=True)
+class Failure:
+    """A failed own login of the platform."""
+
+    blocker: str
+    retry_at: float
+    """When the next one may start."""
+    at: float
+    """When it ended."""
+    count: int
+    """The own logins of the record that failed in a row, with this one."""
+
+
+_ATTEMPT = (
+    "INSERT INTO runner.login_refusal (id, login_sig, login_failures, failed_version, failed_blocker, retry_at,"
+    " failed_at, worked_version) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO UPDATE SET"
+    " login_sig = EXCLUDED.login_sig, login_failures = EXCLUDED.login_failures,"
+    " failed_version = EXCLUDED.failed_version, failed_blocker = EXCLUDED.failed_blocker,"
+    " retry_at = EXCLUDED.retry_at, failed_at = EXCLUDED.failed_at, worked_version = EXCLUDED.worked_version"
+)
+"""What is kept of the last own login of a record, whole: it replaces what the one before it left."""
+
+
+async def _keep(context: Any, login: Login, failure: Failure) -> None:
+    record_id, version, sig = login
+    times = datetime.fromtimestamp(failure.retry_at, UTC), datetime.fromtimestamp(failure.at, UTC)
     async with store_session(context.pool) as conn:
-        await conn.execute(
-            "INSERT INTO runner.login_refusal (id, failed_version, failed_blocker, retry_at) VALUES (%s, %s, %s, %s)"
-            " ON CONFLICT (id) DO UPDATE SET failed_version = EXCLUDED.failed_version,"
-            " failed_blocker = EXCLUDED.failed_blocker, retry_at = EXCLUDED.retry_at",
-            (record_id, version, blocker, datetime.fromtimestamp(retry_at, UTC)),
-        )
+        await conn.execute(_ATTEMPT, (record_id, sig, failure.count, version, failure.blocker, *times, None))
+
+
+async def own_login_failed(context: Any, login: Login, failure: Failure) -> None:
+    """The platform's own login of the record that held `login` failed (`Known.failed`)."""
+    await _keep(context, login, failure)
+
+
+async def own_login_begins(context: Any, login: Login, failure: Failure) -> None:
+    """The platform's own login of the record that holds `login` starts: until it ends it counts as `failure`, so a
+    daemon that restarts during it has used the try."""
+    await _keep(context, login, failure)
 
 
 async def checks(context: Any) -> int:
@@ -135,15 +191,12 @@ async def checks(context: Any) -> int:
     return 0 if row is None else int(row[0])
 
 
-async def own_login_worked(context: Any, record_id: str) -> None:
-    """The platform logged the record in: its last failure is over."""
-    async with store_session(context.pool) as conn, conn.transaction():
-        await conn.execute(
-            "UPDATE runner.login_refusal SET failed_version = NULL, failed_blocker = NULL, retry_at = NULL"
-            " WHERE id = %s",
-            (record_id,),
-        )
-        await _tidy(conn, record_id)
+async def own_login_worked(context: Any, login: Login, failures: int) -> None:
+    """The platform logged the record that held `login` in (`Known.worked`). The `failures` in a row before it count on
+    until the endpoint takes the new token."""
+    record_id, version, sig = login
+    async with store_session(context.pool) as conn:
+        await conn.execute(_ATTEMPT, (record_id, sig, failures, None, None, None, None, version))
 
 
 async def forget(context: Any, record_id: str) -> None:
@@ -157,16 +210,20 @@ async def _tidy(conn: AsyncConnection[Any], record_id: str) -> None:
     """Delete the row once it holds nothing."""
     await conn.execute(
         "DELETE FROM runner.login_refusal WHERE id = %s"
-        " AND renewed_version IS NULL AND refused_version IS NULL AND failed_version IS NULL",
+        " AND renewed_version IS NULL AND refused_version IS NULL AND failed_version IS NULL"
+        " AND worked_version IS NULL",
         (record_id,),
     )
 
 
-async def settled(context: Any, record_id: str, version: int, now: float, *, refused: bool, over: bool = True) -> None:
-    """A reading of `version` settled; `refused`: it stands refused. The marks up to that version end, one of a later
-    version stays, and so does a failed own login of this version (module docstring); `over` False: also one of an
-    earlier version. The time of a refusal stays while the same version is only read again within the pause
-    (`_pause`)."""
+async def settled(
+    context: Any, login: Login, now: float, *, refused: bool, over: bool = True, taken: bool = True
+) -> None:
+    """A reading of `login` settled; `refused`: it stands refused. The marks up to its version end and one of a later
+    version stays. `over`: the record needs no login, so a failed own login is over as well, but the one of this very
+    login (module docstring). `taken`: the endpoint did not refuse the token an own login brought (`Known.worked`). The
+    time of a refusal stays while the same version is only read again within the pause (`_pause`)."""
+    record_id, version, sig = login
     async with store_session(context.pool) as conn, conn.transaction():
         if not refused:
             await conn.execute(
@@ -178,11 +235,14 @@ async def settled(context: Any, record_id: str, version: int, now: float, *, ref
                 " WHERE id = %(id)s",
                 {"id": record_id, "version": version},
             )
+            if taken:
+                await conn.execute("UPDATE runner.login_refusal SET worked_version = NULL WHERE id = %s", (record_id,))
             if over:
                 await conn.execute(
-                    "UPDATE runner.login_refusal SET failed_version = NULL, failed_blocker = NULL, retry_at = NULL"
-                    " WHERE id = %s AND failed_version < %s",
-                    (record_id, version),
+                    "UPDATE runner.login_refusal SET failed_version = NULL, failed_blocker = NULL, retry_at = NULL,"
+                    " failed_at = NULL, login_failures = NULL WHERE id = %(id)s AND (failed_version <> %(version)s"
+                    " OR (%(sig)s::text IS NOT NULL AND login_sig IS DISTINCT FROM %(sig)s))",
+                    {"id": record_id, "version": version, "sig": sig},
                 )
             await _tidy(conn, record_id)
             return

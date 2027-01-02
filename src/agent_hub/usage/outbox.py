@@ -363,6 +363,7 @@ def _need(item: ItemContext, body: QuotaBody, subscription: UUID | None, fetched
         )
         item.notices.extend(told)
     wanted = None if body.need is None else (body.need.cause, body.need.blocker, body.need.version)
+    given_up = None if body.need is None else body.need.given_up_at
     item.notices.extend(
         need.store(
             item.connection,
@@ -373,6 +374,7 @@ def _need(item: ItemContext, body: QuotaBody, subscription: UUID | None, fetched
             device=item.device,
             now=item.now,
             readable=not body.unavailable,
+            given_up_at=None if given_up is None else moment(given_up),
         )
     )
 

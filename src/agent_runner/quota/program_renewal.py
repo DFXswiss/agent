@@ -392,6 +392,7 @@ class ProgramRenewer(OwnLogins):
     broken: dict[str, Ended] = field(default_factory=dict)
     failed: dict[str, tuple[int, str, float]] = field(default_factory=dict)
     failures: dict[str, int] = field(default_factory=dict)
+    given_up: dict[str, float] = field(default_factory=dict)
     relogged: dict[str, int] = field(default_factory=dict)
     restored: dict[str, bool] = field(default_factory=dict)
     login: Any = unattended.login
@@ -502,6 +503,7 @@ class ProgramRenewer(OwnLogins):
             self.broken,
             self.failed,
             self.failures,
+            self.given_up,
             self.relogged,
             self.restored,
         )
@@ -678,7 +680,8 @@ class ProgramRenewer(OwnLogins):
         if need.cause(found, now, refused=refused) is None:
             return None
         mailbox = await self.can_sign_in(item, now)
-        return need.judge(found, now, refused=refused, mailbox=mailbox, failed=self.blocker(item))
+        failed, given_up = self.blocker(item), self.gave_up(item)
+        return need.judge(found, now, refused=refused, mailbox=mailbox, failed=failed, given_up=given_up)
 
     async def usage_settled(self, item: subscriptions.Subscription, now: float, refusal: int | None) -> renewal.Outcome:
         """A reading of the record's quota settled (`program_quota`; module docstring): `refusal` is the status the
@@ -708,7 +711,7 @@ class ProgramRenewer(OwnLogins):
             self.relogged.pop(item.id, None)  # the endpoint took the token: the own login it may come from has worked
         facts = self.facts.get(item.id)
         found = facts[1] if facts is not None and facts[0] == item.version else None
-        await self.reading_settled(item.id, item.version, found, now, refused=refused)
+        await self.reading_settled(item.login, found, now, refused=refused)
         if refusal == 403 and not refused:
             self.unread[item.id] = need.UNREADABLE
             watch.mark(item.id, need.UNREADABLE, now, measured=False)

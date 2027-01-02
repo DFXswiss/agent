@@ -4666,7 +4666,8 @@ from the usage endpoint's answer (`quota/need.py`):
   - A login that completed and has ended since - its renewal refused, its token over - is never one, also when nobody names its address: the record keeps its name, use and history and waits for its owner's login.
 - **blocker** - what stops the platform: none (the platform logs it in again itself, §11.7), `mailbox_missing`,
   `human_check` (a check for humans ended the platform's own logins of this record, §11.7), `login_failed` (its last own login failed), `manual` (`address_unknown` and
-  `login_incomplete`: its owner logs it in).
+  `login_incomplete`: its owner logs it in; also a record the bound of the device holds back, §11.7).
+  Once the platform makes no own login of the record any more, `given_up_at` says since when (§11.7), only towards a hub whose state carries `subscriptions.given_up`.
   Every record of either provider is judged by the same rules, the primary one too (`quota.subscription`, `quota.further`, `quota.program_renewal`, `quota.own_logins`).
   Only towards a hub without `subscriptions.primary_renewal`, which takes no login of the platform for it, the primary Claude record is `manual`.
 
@@ -5785,16 +5786,18 @@ The primary record of either provider is logged in like a further one; its login
 **The platform's own logins are bounded** (`quota/own_logins.py` states the bounds, for every subscription of either provider):
 
 - After a check for humans (`human_check`) the platform never logs that record in by itself again, in no later round and after no restart.
-  The bound ends when the usage endpoint takes a later version of the record: a person logged it in.
-  A record stored in its place is another one and starts without it.
+  The bound ends when the usage endpoint takes another login of the record: a person logged it in.
+  A record stored in its place is another one and starts without it, also when it was stored while the daemon did not run: it is told by its lower version or its other signature.
 - A login that fails otherwise (`login_failed`) is tried three times in a row, the second time after 1 h and the third after 6 h; then it waits for a person like the one above.
-  The store keeps no count, so a restart of the daemon leaves one more try at most, at the time it was due.
+  The count is stored before a login starts, so a restart of the daemon gives no new try, and one during a login costs that try; a login that cannot be counted is not made.
 - Without a mailbox (`mailbox_missing`) no login is made; the platform looks again after 1 h and with every new version of the record.
-- While three records of a device wait behind a check for humans, the device starts no own login at all: each record that needs one is reported as `human_check` at once, so its people hear of it without another try at the provider.
+- While three records of a device wait behind a check for humans, the device starts no own login at all: each record that needs one is reported as `manual` at once, so its people hear of it without another try at the provider.
+  Nothing is stored of it, as it was not tried; the device looks at it again every 900 s, so it gets its own tries once the bound is over.
   An own login that worked since the daemon's start lifts this bound of the device.
 - A login that a person starts is not bound by any of this, and neither is the renewal of a login that still works (§10.6a).
 
 The own logins of a device run one after the other, in the background, and end with the daemon.
+One that waited for its turn starts only while the device's cache still holds the very login it was to replace: of a record withdrawn, replaced or written again meanwhile, for example without its mailbox, nothing is used (`own_login_dropped id=…`).
 A login that succeeded but whose token the usage endpoint refuses counts as `login_failed` of the new version, so repeated refusals never start one login after the other.
 A login that the bound of the device holds back is logged as `own_login_not_tried id=…`.
 Logged:

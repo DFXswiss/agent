@@ -127,6 +127,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "primary_renewal": True,  # the renewal of a person's own first-program login
         "renewal_claims": True,  # the hub gives the claims of the renewals (`agent_hub.credentials.claims`)
         "read_copies": True,  # the hub takes the record a device measured (`quota.read_copy`)
+        "given_up": True,  # the hub takes since when a device makes no own login (`quota.need.given_up_at`)
     },
     "vm_switch": [],  # KOR-70 (ADR-093 section 5)
     "vm_switch_at": {},  # HOT-24 (ADR-093 addendum)

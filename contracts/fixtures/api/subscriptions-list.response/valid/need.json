@@ -20,7 +20,8 @@
       "need": {
         "cause": "token_expired",
         "blocker": "human_check",
-        "since": "2026-11-30T19:30:00.000Z"
+        "since": "2026-11-30T19:30:00.000Z",
+        "given_up_at": "2026-11-30T19:45:00.000Z"
       }
     },
     {

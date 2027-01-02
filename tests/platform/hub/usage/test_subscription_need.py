@@ -11,6 +11,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.outbox.bodies import QuotaNeed
 from agent_hub.subscriptions import need
 from tests.platform.hub import subscription_addresses as scenes
 from tests.platform.hub.kept import history
@@ -85,6 +86,31 @@ def test_a_need_is_kept_named_with_since_and_notified_once_per_new_blocker(meter
     assert _unavailable(meter, writer, meter.time(0), check, subscription_id=record) == ("ok", None)
     meter.execute("DELETE FROM hub.credential WHERE id = %s", record)
     assert meter.rows("SELECT count(*) FROM hub.subscription_need") == [(0,)]
+
+
+def test_a_login_the_platform_gave_up_is_told_apart_from_one_it_still_tries(meter: Meter) -> None:
+    writer = meter.scene.writer
+    meter.subscribe(writer)
+    record = _further(meter, writer)
+    first, ended = meter.time(-50), meter.time(-35)
+    failed = {"cause": "token_expired", "blocker": "login_failed"}
+    shown = {**failed, "since": first}
+    # still tried again, then given up, then tried again after a person's login that ended as well
+    for ago, sent, told in (
+        (50, failed, shown),
+        (30, {**failed, "given_up_at": ended}, {**shown, "given_up_at": ended}),
+        (20, failed, shown),
+        (10, {**failed, "given_up_at": ended}, {**shown, "given_up_at": ended}),
+    ):
+        at = first if ago == 50 else meter.time(-ago)
+        assert _unavailable(meter, writer, at, sent, subscription_id=record) == ("ok", None)
+        assert _needs(writer)[record] == told
+    assert len(_notices(writer)) == 1  # the same blocker and cause: nobody is asked again
+    # a login that never completed is none the platform makes
+    incomplete = {"cause": "login_incomplete", "blocker": "manual", "version": 1}
+    assert QuotaNeed.model_validate(incomplete).given_up_at is None
+    with pytest.raises(ValueError, match="never completed"):
+        QuotaNeed.model_validate({**incomplete, "given_up_at": ended})
 
 
 def test_the_need_of_the_primary_record_and_of_records_that_are_not_the_owners(meter: Meter) -> None:
@@ -233,8 +259,8 @@ def test_a_subscription_in_no_list_is_told_alone_beside_the_notification_of_seve
     meter: Meter, owner: psycopg.Connection[Any], cause: str, subscription_kind: str
 ) -> None:
     """The notification of several opens a list, and a record from before without an address is in none: whatever its
-    need, it is told with its own link, while the notification of several is unread, as the second one that waits, and it
-    makes none of several for the next one."""
+    need, it is told with its own link, while the notification of several is unread, as the second one that waits, and
+    it makes none of several for the next one."""
     org, admin = elect_for_the_organization(meter), meter.scene.admin
     *records, unnamed = _records_of_the_organization(meter, org, subscription_kind, 3)
     scenes.legacy(owner, unnamed)

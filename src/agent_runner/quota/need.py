@@ -38,13 +38,15 @@ state carries `subscriptions.api >= API`) and keeps them for the monitoring (`Wa
 - **blocker** (what stops the platform; `None`: the platform renews the login itself, `login.unattended`):
   - `mailbox_missing`: the record holds no mailbox (and the owner has no single one), so the platform cannot sign in
     by itself;
-  - `human_check`: the platform's own login stopped at a check for humans, or this device makes none any more because
-    several of its records wait behind one (`own_logins`); only a person can pass it (ADR-100 section 4), and the
-    platform does not try again until one logged the record in;
+  - `human_check`: the platform's own login stopped at a check for humans; only a person can pass it (ADR-100 section
+    4), and the platform does not try again until one logged the record in;
   - `login_failed`: the platform's own login failed otherwise (no sandbox, an unknown page, no mail in time, the
     automation switched off); it is tried three times in a row at most (`own_logins`);
-  - `manual`: only its owner can log the record in (the first program's primary record towards a hub that takes no
-    login of the platform for it, `subscription.accepts_renewal`; `address_unknown` and `login_incomplete`).
+  - `manual`: its owner has to log the record in (the first program's primary record towards a hub that takes no login
+    of the platform for it, `subscription.accepts_renewal`; `address_unknown` and `login_incomplete`; a record this
+    device holds back while several of its records wait behind a check for humans, `own_logins`).
+- **given up** (`given_up`, only to a hub that takes it, `takes_given_up`): when the platform's last own login of the
+  record ended, once it makes none any more; None while it still tries.
 
 A record without token and without `relogin` was logged out by its owner, or its login never completed. A logged-out
 one needs nothing, the owner decides: it still holds what its login left (`LEFT`, or the kind of a pasted token), which
@@ -62,6 +64,7 @@ from typing import Any
 from agent_runner.credentials import cache, subscriptions
 from agent_runner.login.automation import mailbox_fields
 from agent_runner.quota import renewal
+from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 API = 4
@@ -103,6 +106,13 @@ def takes_address(desired: Mapping[str, Any] | None) -> bool:
     state)."""
     found = None if desired is None else desired.get("subscriptions")
     return api(desired) and isinstance(found, Mapping) and found.get("addresses") is True
+
+
+def takes_given_up(desired: Mapping[str, Any] | None) -> bool:
+    """The hub takes since when the platform tries no own login any more (`subscriptions.given_up` of its device
+    state)."""
+    found = None if desired is None else desired.get("subscriptions")
+    return api(desired) and isinstance(found, Mapping) and found.get("given_up") is True
 
 
 @dataclass(frozen=True)
@@ -158,11 +168,14 @@ class Need:
     blocker: str | None
     version: int | None = None
     """The version of the record this device opened, with `login_incomplete` alone."""
+    given_up: float | None = None
+    """When the platform's last own login ended, once it makes none any more (module docstring)."""
 
     def body(self) -> dict[str, Any]:
         """`quota.need`."""
         named = {} if self.version is None else {"version": self.version}
-        return {"cause": self.cause, "blocker": self.blocker, **named}
+        since = {} if self.given_up is None else {"given_up_at": time_text(self.given_up)}
+        return {"cause": self.cause, "blocker": self.blocker, **named, **since}
 
 
 Told = tuple[int, Need | None, float]
@@ -264,14 +277,16 @@ def cause(found: Facts, now: float, *, refused: bool) -> str | None:
     return "token_expiring" if now >= found.expires - EXPIRING_S else None
 
 
-def judge(found: Facts, now: float, *, refused: bool, mailbox: bool, failed: str | None) -> Need | None:
+def judge(
+    found: Facts, now: float, *, refused: bool, mailbox: bool, failed: str | None, given_up: float | None = None
+) -> Need | None:
     """The need of a record of either program (module docstring):
     `mailbox` - the record or its owner holds a mailbox the platform signs in with; `failed` - the blocker of the
-    platform's last own login of the record."""
+    platform's last own login of the record, `given_up` - since when it makes none any more."""
     reason = cause(found, now, refused=refused)
     if reason is None:
         return None
-    return Need(reason, "mailbox_missing" if not mailbox else failed)
+    return Need(reason, failed, given_up=given_up) if mailbox else Need(reason, "mailbox_missing")
 
 
 def judge_primary(found: Facts, now: float, *, refused: bool) -> Need | None:

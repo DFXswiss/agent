@@ -86,7 +86,7 @@ import type { StoreState } from '../store/store';
 import { isWorkKind, WORK_KINDS } from './work-kinds';
 import { boardPath } from '../whiteboards/location';
 import { approvalPath } from '../deploy/attention';
-import { DIRECT_MESSAGES, workManagementOn } from '../work/features';
+import { DIRECT_MESSAGES, ORG_SUBSCRIPTIONS_ROUTE, workManagementOn } from '../work/features';
 
 export interface Names {
   readonly org: string | null;
@@ -376,11 +376,14 @@ export function notificationOrg(row: NotificationRow, member = true): string | n
 
 /**
  * The hub feature (ADR-906 section 11) whose route a row's target is, null for a target of no feature: the
- * conversation of a `message.direct` (`messages`) is a route of `direct_messages`. While the hub has that feature off
- * the route does not exist, so the row is shown without a way there (a click only marks it read, `useOpen`).
+ * conversation of a `message.direct` (`messages`) is a route of `direct_messages`, the list of an organization's
+ * subscriptions one of `org_subscriptions`. While the hub has that feature off the route does not exist, so the row is
+ * shown without a way there (a click only marks it read, `useOpen`).
  */
 export function targetFeature(row: Pick<NotificationRow, 'target'>): string | null {
-  return row.target.kind === 'messages' ? DIRECT_MESSAGES : null;
+  const { kind, org } = row.target;
+  if (kind === 'subscriptions' && org !== undefined) return ORG_SUBSCRIPTIONS_ROUTE.feature;
+  return kind === 'messages' ? DIRECT_MESSAGES : null;
 }
 
 /**
