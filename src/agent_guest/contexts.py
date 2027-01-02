@@ -178,6 +178,8 @@ TRANSCRIPT_TOPS = frozenset({"projects", "todos", "file-history"})
 STAGE_DIR = ".contexts"
 NEW_PREFIX = ".new-"
 """An unfinished extraction: ``.new-<session>.<hex>`` (``stage``)."""
+REPLACE_PREFIX = ".replace-"
+"""The new content of a transcript file until it takes the file's place: ``.replace-<random>`` (``replace_bytes``)."""
 MAX_STAGE_BYTES = 16 * 1024 * 1024 * 1024
 MAX_CONTEXT_JSON = 1024 * 1024
 MAX_LINK = 4096
@@ -1589,24 +1591,45 @@ def discard(found: Staged) -> None:
 
 def replace_bytes(path: str, pairs: Sequence[tuple[bytes, bytes]]) -> None:
     """Replace every occurrence of each ``old`` by its ``new`` in the file ``path`` (streamed; a match across two
-    reads is found because the last ``len(old) - 1`` bytes are carried into the next read)."""
+    reads is found because the last ``len(old) - 1`` bytes are carried into the next read). A file without a match is
+    not written. The new content goes to a file of its own beside ``path`` first (``mkstemp``: a random name, created
+    exclusively, no link followed, 0600), so no file of the conversation is overwritten whatever its name is; a
+    failure removes it and leaves ``path`` as it was."""
     pairs = [(old, new) for old, new in pairs if old != new]
     if not pairs:
         return
     keep = max(len(old) for old, _ in pairs) - 1
-    temporary = f"{path}.restore"
-    with open(path, "rb") as source, open(temporary, "wb") as target:
+    if not _holds_any(path, [old for old, _ in pairs], keep):
+        return
+    descriptor, temporary = tempfile.mkstemp(prefix=REPLACE_PREFIX, dir=os.path.dirname(path))
+    try:
+        with open(descriptor, "wb") as target, open(path, "rb") as source:
+            carry = b""
+            while chunk := source.read(files.CHUNK):
+                data = carry + chunk
+                for old, new in pairs:
+                    data = data.replace(old, new)
+                cut = max(0, len(data) - keep)
+                target.write(data[:cut])
+                carry = data[cut:]
+            target.write(carry)
+        os.replace(temporary, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise
+
+
+def _holds_any(path: str, texts: Sequence[bytes], keep: int) -> bool:
+    """Whether the file ``path`` holds one of ``texts``, the longest of which has ``keep + 1`` bytes (streamed)."""
+    with open(path, "rb") as source:
         carry = b""
         while chunk := source.read(files.CHUNK):
             data = carry + chunk
-            for old, new in pairs:
-                data = data.replace(old, new)
-            cut = max(0, len(data) - keep)
-            target.write(data[:cut])
-            carry = data[cut:]
-        target.write(carry)
-    os.chmod(temporary, 0o600)
-    os.replace(temporary, path)
+            if any(text in data for text in texts):
+                return True
+            carry = data[max(0, len(data) - keep) :]
+    return False
 
 
 def _rename_inside(path: str, old: str, new: str) -> None:

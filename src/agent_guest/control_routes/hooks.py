@@ -30,10 +30,11 @@ made here:
 * op ``hook.post_tool_use {session_id, body}`` - journals ``session.tool`` for ``Write``/``Edit`` (05 section 5.5);
   other tools come from the transcript (GST-05)
 * op ``file.changed {session_id, path}`` - the file hint ``file_changed(session, path)`` of PostToolUse
-  ``Write``/``Edit``: the absolute path (lexically inside the session workspace) is queued in ``FILE_HINTS`` for
-  the workspace scanner of GST-05, which reads the file as root and journals ``session.file``. At most
-  ``MAX_HINTS`` paths per session are queued (the scanner's periodic pass finds the rest); paths the scanner took
-  but could not check yet go back to the front of the queue (``FileHints.put_back``, ADR-468).
+  ``Write``/``Edit``: the absolute path, normalised by its text and then mapped to the directory on disk
+  (``shown.disk_path``), is queued in ``FILE_HINTS`` when it is inside the session workspace, for the workspace
+  scanner of GST-05, which reads the file as root and journals ``session.file``. At most ``MAX_HINTS`` paths per
+  session are queued (the scanner's periodic pass finds the rest); paths the scanner took but could not check yet go
+  back to the front of the queue (``FileHints.put_back``, ADR-468).
 
 Unknown or inactive sessions answer ``not_found``; malformed arguments ``request_invalid``.
 """
@@ -222,9 +223,10 @@ def file_changed(context: ControlContext, args: dict[str, Any]) -> dict[str, Any
     ):
         raise StateError("request_invalid")
     session = _session(context, args["session_id"])
-    # as the control process finds it: the program of a restored session names its workspace by another text
-    path = shown.disk_path(session.workspace, path)
-    if not lexical(path).startswith(session.workspace.rstrip("/") + "/"):
+    # as the control process finds it: the program of a restored session names its workspace by another text, which is
+    # recognised only in a normalised path (``shown.on_disk`` compares text)
+    path = shown.disk_path(session.workspace, lexical(path))
+    if not path.startswith(session.workspace.rstrip("/") + "/"):
         raise StateError("request_invalid")
     FILE_HINTS.add(session.id, path)
     return {}

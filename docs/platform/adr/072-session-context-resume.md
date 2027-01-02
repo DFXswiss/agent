@@ -240,7 +240,8 @@ Reaching a limit gives a clear message
   model sees the old directory and a "(was …)" note; entries are never filtered or reordered - filtering broke a
   compacted transcript in the spike), the workspace into `work/`, owned by the session user, and starts
   `claude --resume <claude_session_id>`.
-  (Replaced by the amendment of 2027-01-02, pull request #5841, below: the new session's program sees its session directory under the old session's ID, so the transcript keeps its slug and its paths and nothing in it is replaced; the literal replacement remains only for a sandbox that already exists and for an archive whose work directory has another form.)
+  (Replaced by the amendment of 2027-01-02, pull request #5841, below: the new session's program sees its session directory under the old session's ID, so the transcript keeps its slug and its paths.
+  The literal replacement remains in three cases only: for a sandbox that already exists, for an archive whose work directory has another form, and for the archived session's own directory where the transcript of a session that was itself restored names it (point 2 of the amendment).)
   The session learns in **one** sentence what changed (a new VM or device only
   when it changed, checkpoint time and whether it was the newest, workspace restored fully, partly or not, a work VM -
   KOR-29 - must be requested again): the runner sends it as `restore.note` of `POST /v1/sessions`.

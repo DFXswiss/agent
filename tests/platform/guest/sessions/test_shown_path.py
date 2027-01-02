@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -200,6 +201,44 @@ def test_an_existing_sandbox_keeps_its_shown_directory_and_a_foreign_archive_is_
     assert conversation.read_bytes() == line(prompt("elsewhere", seen))
     assert shown.read_root(str(base)) == OLD
     assert (base / "work" / "a.txt").read_text() == "from elsewhere\n"
+    manager.stop(SESSION)
+
+
+def test_a_restore_into_the_shown_sandbox_keeps_every_file_of_the_conversation(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    """A conversation's files may have any names, also one that is another's with a suffix: each keeps its own bytes,
+    with the archived session's own directory replaced where a file names it and without it."""
+    old, base = restored(manager, context, control_client)
+    seen = str(old / "work")
+    home = base / "home" / ".claude" / "projects" / cwd_key(seen)
+    results = home / CID / "tool-results"
+    results.mkdir(parents=True, exist_ok=True)
+    texts = {
+        "named": f"written to {base}/work/a.txt\n",
+        "named.restore": "the sibling of a file with a match\n",
+        "plain": "no path at all\n",
+        "plain.restore": "the sibling of a file without a match\n",
+    }
+    for name, text in texts.items():
+        (results / name).write_text(text)
+    session = at_rest(manager, context, "suspended")
+    context.state.save_session(replace(session, uid=os.getuid(), state="idle"))  # the owner of the files here
+    reply = export(control_client, SESSION)
+    assert reply.status == 200, reply.body
+    context.state.save_session(session)
+    for name in texts:
+        (results / name).unlink()
+    assert stage_raw(control_client, reply.body).status == 200
+    staging, root = staged_record(manager, SESSION)
+    assert root == OLD
+    expected = {**texts, "named": f"written to {old}/work/a.txt\n"}
+    below = Path(staging.path, "transcript", "projects", cwd_key(seen), CID, "tool-results")
+    assert {entry.name: entry.read_text() for entry in below.iterdir() if entry.name in texts} == expected
+    assert not list(Path(staging.path).rglob(f"{contexts.REPLACE_PREFIX}*"))
+    reply = control_client.request("POST", "/v1/sessions", restore_request())
+    assert (reply.status, reply.json()["state"]) == (200, "sandbox_ready"), reply.body
+    assert {name: (results / name).read_text() for name in texts} == expected
     manager.stop(SESSION)
 
 

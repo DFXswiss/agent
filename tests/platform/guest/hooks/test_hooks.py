@@ -22,7 +22,7 @@ from typing import Any, cast
 
 import pytest
 
-from agent_guest import delivery, hooks, registry, sessions
+from agent_guest import delivery, hooks, registry, sessions, shown
 from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.config import ConfigError, GuestConfig, load_config
 from agent_guest.control import ControlContext
@@ -972,6 +972,54 @@ def test_file_changed_helper(api_client: ApiClient, session: Session, no_hints: 
         with pytest.raises(ApiSockError) as error:
             hooks.file_changed(api_client, session.id, outside)
         assert error.value.code == "request_invalid"
+
+
+def test_a_file_hint_is_normalised_before_its_directory_is_mapped(
+    context: ControlContext, ws_session: Session, workspace: Path, no_hints: None
+) -> None:
+    """A restored session's program names its directory by another session's ID (``shown``). Its path is normalised
+    first, so each spelling the hook decision allows reaches the scanner as the one path on disk."""
+    root, own = workspace.parent.parent, workspace.parent
+    seen, third = root / OTHER_SESSION_ID, root / "01a1ee56-5e00-7003-8f1b-340691d99f05"
+
+    def changed(path: str) -> list[str]:
+        assert control_hooks.file_changed(context, {"session_id": ws_session.id, "path": path}) == {}
+        return control_hooks.FILE_HINTS.take(ws_session.id)
+
+    def refused(path: str) -> None:
+        with pytest.raises(StateError) as error:
+            control_hooks.file_changed(context, {"session_id": ws_session.id, "path": path})
+        assert error.value.code == "request_invalid"
+        assert control_hooks.FILE_HINTS.take(ws_session.id) == []
+
+    # a session that was not restored: the other name is another session's directory, however it is written
+    assert changed(f"{own}/./work//sub/../a") == [f"{workspace}/a"]
+    refused(f"{root}/./{seen.name}/work/a")
+    shown.write_root(str(own), seen.name)
+    for path in (
+        f"{seen}/work/a",
+        f"{root}/./{seen.name}/work/a",
+        f"{seen}/work/./a",
+        f"{root}//{seen.name}//work///a",
+        f"/{seen}/work/a",
+        f"{seen}/work/sub/../a",
+        f"{own}/../{seen.name}/work/a",
+        f"{seen}/../{own.name}/work/a",
+        f"{third}/../{seen.name}/work/a",
+        f"{own}/./work/a",
+    ):
+        assert changed(path) == [f"{workspace}/a"], path
+    for path in (
+        f"{third}/work/a",
+        f"{seen}/work/../../{third.name}/work/a",
+        f"{root}/./{third.name}/work/a",
+        f"{seen}/home/x",
+        f"{seen}/work/../home/x",
+        f"{seen}/work",
+        f"{seen}/work/.",
+        f"{seen}/work/../../../../etc/passwd",
+    ):
+        refused(path)
 
 
 def test_registry_has_the_hook_ops() -> None:
