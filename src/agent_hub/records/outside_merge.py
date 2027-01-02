@@ -6,7 +6,7 @@ acts outside the core repositories"; migration `20261224121328_pull_record_pull_
 This module adds no condition of its own: the rule and the conditions of the core repositories decide such a merge, and
 the one merge executor carries it out.
 
-1. **The facts** (`build_due`, at the end of each pass of the reader `pulls.read`, after `outside_read.read_due`): a row
+1. **The facts** (`build_due`, at the end of each pass of the reader `pulls.read`, from `outside_read.read_due`): a row
    whose last read names it open, no draft, its checks `success` and GitHub able to merge its head, with no open merge
    blocker and a Review 1 and a Review 2 record of its head without one (`BUILD_DUE`, one range of
    `pull_record_pull_merge_due`), gets the facts of auto-merge of its head from the builder of the core repositories

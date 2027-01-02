@@ -3,10 +3,10 @@ hub acts outside the core repositories"; migration `20261224101011_pull_record_p
 `pull_records_outside_hub`, which acts only while `pull_records` and `pull_records_all_repositories` are on too
 (`acting`).
 
-The reader `pulls.read` calls `read_due` at the end of each of its passes, on its event loop and with its client sharing
-the reader's one rate guard of the installation (`agent_hub.pulls.reader.Reader._outside`), as it
-builds the facts of auto-merge (`agent_hub.pulls.reader`); no device and no request reads GitHub for it (KONZEPT E-88,
-E-93). A pass reads at most `PER_PASS` due rows of `hub.pull_record_pull` of the organization whose installation the
+The job `records.outside_read` (`agent_hub.records.outside_reading`) calls `read_due`, with a client of its own under the
+one rate guard of the reader `pulls.read`; no device and no request reads GitHub for it (KONZEPT E-88, E-93). Until #5878
+it was a late step of the reader's pass, which a hold of the budget in any step before it skipped.
+A pass reads at most `PER_PASS` due rows of `hub.pull_record_pull` of the organization whose installation the
 hub reads with (`github_access.Scope.org_id`), the oldest read first (`DUE`), and never more than `HOUR_MAX` rows in any
 hour (`Budget`, the bound of H-97 in docs/platform/github-request-inventory/hub.md).
 
@@ -114,18 +114,17 @@ RECHECK_SECONDS = 7 * 86400.0
 NEW_SECONDS = 300.0
 """How long a new row may stay unread before it counts as one the hub does not read (`readable`)."""
 PER_PASS = 5
-"""The most pull requests outside the core repositories one pass of the reader reads (`DUE`)."""
+"""The most pull requests outside the core repositories one pass reads (`DUE`)."""
 HOUR_MAX = 360
-"""The most reads of H-97 in any hour of this process (`Budget`): a sixth of a minute's reads of `PER_PASS` per pass
-of the reader, whatever the number of rows; a row that does not fit waits for the next hour's room, the oldest read
-first."""
+"""The most reads of H-97 in any hour of this process (`Budget`), whatever the number of rows and passes; a row that does
+not fit waits for the next hour's room, the oldest read first."""
 EVENTS_MAX = 30
 """The most draft events the read takes; a timeline with more does not read (`facts_unavailable` for Ready)."""
 OUT_OF_SCOPE = "out_of_scope"
 """The state of a row the hub does not read here (module docstring): its repository is outside the installation or
 listed by the organization. `DUE` takes it again every `QUIET_SECONDS` within `RECHECK_SECONDS`, or at a new head."""
 HOLDING = frozenset({"throttled", "rate_limited"})
-"""The refusals that end the reader's pass (`agent_hub.pulls.reader.HOLDING`)."""
+"""The refusals that end a pass (`agent_hub.pulls.reader.HOLDING`)."""
 QUERY = (
     "query($owner: String!, $name: String!, $number: Int!, $guardPath: String!) {"
     " rateLimit { remaining resetAt }"
@@ -456,6 +455,14 @@ def write_params(
     }
 
 
+def skipped(scope: Any, budget: Budget, now: datetime) -> str | None:
+    """Why a pass now reads nothing although the hub acts: `scope` before GitHub named the installation's repositories
+    (`Scope.known`), `budget` while the hour's reads are spent; None when it reads what is due."""
+    if scope is None or not scope.known:
+        return "scope"
+    return "budget" if budget.room(now) == 0 else None
+
+
 async def read_due(
     context: Any,
     client: Any,
@@ -464,19 +471,15 @@ async def read_due(
     *,
     after: Callable[[Any, Any], None] | None = None,
 ) -> int:
-    """One pass of the read (module docstring) with the reader's `client` bound to what the installation reaches and
-    the installation's `scope`; the number of rows read, each counted against `budget` (`HOUR_MAX`). Nothing while the
-    switches are off, without a client, before GitHub named the installation's repositories (`Scope.known`) or while
-    the hour's budget is spent. A read that shows a merge is announced after its commit: a merge request may wait for
-    it. `after` gets the context and the ID of each row once its read is committed
-    (`agent_hub.records.outside_merge.unchecked`, which imports this module)."""
-    if client is None or scope is None or not acting_in(context) or not scope.known:
-        return 0
+    """One pass of the read (module docstring) with a `client` bound to what the installation reaches and the
+    installation's `scope`; the number of rows read, each counted against `budget` (`HOUR_MAX`). Nothing while the
+    switches are off, without a client and while `skipped` names a reason. A read that shows a merge is announced after
+    its commit: a merge request may wait for it. `after` gets the context and the ID of each row once its read is
+    committed (`agent_hub.records.outside_merge.unchecked`, which imports this module)."""
     now = context.clock()
-    limit = min(PER_PASS, budget.room(now))
-    if limit == 0:
+    if client is None or not acting_in(context) or skipped(scope, budget, now) is not None:
         return 0
-    rows = _due(context, scope, now, limit)
+    rows = _due(context, scope, now, min(PER_PASS, budget.room(now)))
     for row in rows:
         budget.spend(now)
         began = context.clock()

@@ -81,6 +81,7 @@ from agent_hub.pulls.graphql import (
     repository_error,
     variables,
 )
+from agent_hub.pulls.reader import classes_on
 
 LOG = logging.getLogger("agent_hub.pulls")
 PASS_SECONDS = 5.0
@@ -233,6 +234,8 @@ class Reader:
     """The repositories the budget held in the pass before."""
     outside_due: bool = True
     """Whether a pass changed which repositories are outside the figures since that was stored (`_keep_outside`)."""
+    invalid_asked: set[UUID] = field(default_factory=set)
+    """The repositories whose pull requests with an `invalid` review this process asked for again (`_ask_invalid`)."""
     claims: dict[tuple[UUID, int], store.Claim] = field(default_factory=dict)
     """The claim of each full read that runs, by repository and number (`read_pull`): a read that fails compares what
     it stores with it (`_read`, `store.write_unread`). Gone with the read's end."""
@@ -275,12 +278,26 @@ class Reader:
                     self.recheck(context, repo, budget)
                 else:
                     done += await self._guarded(context, repo, self.reconcile(context, repo, budget))
+        self._ask_invalid(context, by_id)
         done += await self._read_due(context, by_id, goes)
         done += await self._read_new(context, by_id, goes)
         if self.monotonic() < ends:
             done += await self._read_ended(context, core, budget)
         self._keep_outside(context)
         return done
+
+    def _ask_invalid(self, context: Any, repos: Collection[UUID]) -> None:
+        """Ask once per process again for the open pull requests whose stored review is `invalid`, of each repository
+        with the first pass that reads it. Nothing of a quiet pull request changes on GitHub, so its row would keep what
+        an earlier hub, or other switches, made of its comments for good. Once per process and not by a migration: the
+        hub that runs until the new one takes over would use up that one mark and store `invalid` again. Every other
+        pass runs no statement for it."""
+        new = set(repos) - self.invalid_asked
+        if not new:
+            return
+        with transaction(context.pool) as connection:
+            store.mark_invalid(connection, new, context.clock())
+        self.invalid_asked |= new
 
     def _keep_outside(self, context: Any) -> None:
         """Store which repositories are outside the figures (`shown.keep_outside`) when this pass changed that of one:
@@ -323,7 +340,8 @@ class Reader:
             if pull is None:
                 continue
             with transaction(context.pool) as connection:
-                if store.write_read(connection, repo, pull, asked=now, claim=claim, now=context.clock()):
+                at, classes = context.clock(), classes_on(context)
+                if store.write_read(connection, repo, pull, asked=now, claim=claim, now=at, classes=classes):
                     created.revive(connection, repo, context.clock())
         return done
 
@@ -495,7 +513,8 @@ class Reader:
             if pull is None:
                 own = store.write_gone(connection, repo, number, claim=claim, now=context.clock())
             else:
-                own = store.write_read(connection, repo, pull, asked=asked, claim=claim, now=context.clock())
+                at, classes = context.clock(), classes_on(context)
+                own = store.write_read(connection, repo, pull, asked=asked, claim=claim, now=at, classes=classes)
             if own:  # else another repository took the name since the claim: the answer says nothing of this one
                 if repo.only_created:
                     created.write_answered(connection, repo, context.clock())

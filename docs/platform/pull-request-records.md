@@ -159,7 +159,9 @@ A record has two halves.
   A verdict of a session of any other task is accepted without a record (`other_task`) and names the row's task; while the records decide, no comment takes that record's place.
   A record an admin's task gives past the row's task is stored and decides as one of the row's task, and its audit row names both ([ADR-4405](adr/4405-a-review-record-follows-the-true-head-and-an-admins-task-may-give-it.md)).
   Another head than the kept one refuses nothing at once, also in a core repository, and no verdict makes anybody read GitHub (ADR-4405).
-  Outside the core repositories an accepted verdict takes the head from the session's own finished `github.get_pull_request` of the same pull request, which the runner names with the record.
+  Outside the core repositories the hub first looks at the head GitHub named to it already, by a webhook or the reader of the covered repositories; when that is the verdict's and newer than all the row knows, the verdict waits for nothing and takes it into the row (#5878).
+  The registration of an older push that arrives after it leaves that head.
+  Else an accepted verdict takes the head from the session's own finished `github.get_pull_request` of the same pull request, which the runner names with the record.
   Without one the runner sends the registration again until an observation the hub makes on its own schedule names a head.
   When that is another one, the verdict is refused `stale_head`: the session reads the pull request, and gives the verdict once more only when GitHub still names its head.
   A read that named the kept head already moves nothing; the accepted verdict keeps its time, so an older read a later verdict names never brings back a head GitHub has left.
@@ -1025,7 +1027,9 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
 - Scope: the rows of `hub.pull_record_pull` of the organization the hub's existing installation belongs to, in a repository that installation reaches as GitHub last reported it (`github_access.Scope.reaches`) and that the organization does not list.
   A repository listed for the overview only keeps its comments and is never read or written here, as above.
   The repositories of the further installations the organization named count as reached as well ([ADR-2842](adr/2842-the-hub-acts-through-further-installations-of-its-app.md)).
-- The read: at the end of each pass of the reader `pulls.read`, the hub reads at most five due rows, the oldest read first (`agent_hub.records.outside_read`, one GraphQL query each).
+- The read: the job `records.outside_read` reads every 5 s at most five due rows, the oldest read first (`agent_hub.records.outside_read`, one GraphQL query each).
+  Until #5878 it was a late step of the pass of the reader `pulls.read`, which a hold of the budget in any earlier step skipped, so a row could stay unread beyond the three minutes Ready asks for.
+  A pass that reads nothing although the hub acts logs why: `client`, `hold`, `scope` or `budget`; a reason that lasts is logged once a minute with the number of skipped passes.
   A row is due while it is open or not read yet, or got a new head since its last read, and its last read is older than a minute.
   A row in a repository the installation does not reach, or one the organization lists, is not read: its state becomes `out_of_scope`, and it is due again at a new head and every half hour.
   A closed row is read again every half hour too, so a pull request that reopens or a repository the installation reaches since is seen; such a row is never busy, and after a week without a change it is read only once it changes again (migration `20261224133446_pull_record_pull_recheck`).
@@ -1035,9 +1039,9 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A row is busy while a Ready or a start of its light checks waits, while a build of its head waits for the merge without a hold (#2598), or while its head, its review records or the facts the hub read changed within the last half hour.
   A change after the last read (a new head, a review record, a Ready or a start of the light checks marked on it) makes the row due a minute after that read, however long its quiet time is.
   While the checks of the head are pending and the row is not busy, the next read is five minutes away, so green checks are seen within five minutes.
-  A refusal of Ready that a newer read may change (`facts_unavailable`, `not_open`, `draft_hold`, `earlier_open`, `no_change_yet`, the checks, the mergeability or the guard) makes the row due for the reader's next pass, never sooner than a minute after its last read.
+  A refusal of Ready that a newer read may change (`facts_unavailable`, `not_open`, `draft_hold`, `earlier_open`, `no_change_yet`, the checks, the mergeability or the guard) makes the row due for the job's next pass, never sooner than a minute after its last read.
   The hub reads at most 360 pull requests outside the core repositories in any hour (`outside_read.HOUR_MAX`), whatever their number, the oldest read first.
-  That budget is kept in the memory of each hub process, so it bounds the one reader of one process and starts empty after a restart.
+  That budget is kept in the memory of each hub process, so it bounds the one job of one process and starts empty after a restart.
   The read takes the reader's own client role and shares the reader's one rate guard of the installation, so a hold of either holds both and the reader's state names it (#2549).
   The read keeps on the row the state, the node ID, the head GitHub names, the draft state, the state of the checks of that head, whether GitHub can merge it, whether the trusted `.github/pr-guard.json` lets the A38 guard set Ready, and a person's draft hold (migration `20261224101011_pull_record_pull_hub`).
   It also keeps the numbers of the earlier pull requests the line `Merge order` of its text names, only while there is one ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-25).

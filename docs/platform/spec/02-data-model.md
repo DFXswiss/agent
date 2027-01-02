@@ -3251,7 +3251,7 @@ The backup exports none of them: a restored hub projects its audit again.
     The history trigger keeps no version for a change of the six columns alone, and `hub.merge_request.origin` also admits `records_outside`.
     Since migration `20261229161742_pull_record_pull_head_read` ([ADR-4405](../adr/4405-a-review-record-follows-the-true-head-and-an-admins-task-may-give-it.md)):
     `head_read_at` timestamptz NULL: the start of the newest read of the hub's own that named the head the row keeps, never of a session's read; the history trigger keeps no version for a change of it alone.
-    `head_seen_at` timestamptz NULL: when the hub accepted the session's read that moved the row to its head.
+    `head_seen_at` timestamptz NULL: when the hub accepted the session's read that moved the row to its head, or since #5878 GitHub's own time of the head the row took from `hub.covered_pull` with an accepted verdict.
     `registered_at` timestamptz NULL: the time of the newest registration while a session's read alone names the head, null otherwise; `head_at` is then 1970, so the hub before ADR-4405 does not compare the row's reviews and reads nothing of GitHub because of a verdict.
     The trigger `pull_record_pull_registered` (BEFORE UPDATE, per row) compares a registration that hub writes with `registered_at`: one that ended no later changes nothing, a newer one takes the row and empties the column.
     `head_seen_at` makes no row due for a read of the hub, and while `registered_at` is set the comparison of earlier reviews (`agent_hub.pulls.review_carry`) waits for the hub's own read of the head or a registration that names it, however late that one arrives.
