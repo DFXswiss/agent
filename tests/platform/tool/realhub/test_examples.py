@@ -47,6 +47,8 @@ EXCEPTIONS = {
     "claude service remove": "removes the login item of this computer (test_claude)",
     "claude watch": "runs until it is stopped (test_claude)",
     "window log": "follows the task live until its window closes (test_window, test_window_realhub)",
+    "window screen": "attaches to the pane of a running session on a device, which this suite has none of "
+    "(test_windowscreen)",
     "claude login": "starts the Claude Code login, which a person approves in the browser (test_claude)",
     "claude setup-token": "starts `claude setup-token`, which a person approves in the browser (test_claude)",
     "community serve": "a server on stdin and stdout for a chat program (test_community)",

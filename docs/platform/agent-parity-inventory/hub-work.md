@@ -134,10 +134,10 @@ It rests on searches over every package named below and on reading the code of t
 
 ### orchestration
 
-- `orchestration/gate.py:252` `check`, called by `http/pipeline.py:407`
-  - Agent: the hosted orchestrator, or a connected agent whose session declares a name, is refused `409 conflict` `led_by_other` while another orchestrator of the same user leads the task or pull request.
+- `orchestration/gate.py:302` `check`, called by `http/pipeline.py:409`
+  - Agent: the hosted orchestrator, or a connected agent whose session declares a name, passes a lead of another orchestrator of the same user when it has full access, and its person is told of the write; an agent whose certificate names the limits of a session is refused `409 conflict` `led_by_other`.
   - Person: is never held back, nor is an agent that declares no name.
-  - Verdict: `kept for the person today, to be opened`, group D (D13), although the agent passes without the person by taking the lead over.
+  - Verdict: `equal` for an agent with full access, opened by ADR-5431 section 6 (group D, D13).
 - `orchestration/routes.py:131`
   - Agent: an agent that acts as a session holds no claim and no lead.
   - Verdict: `not full access`.

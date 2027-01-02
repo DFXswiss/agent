@@ -1000,8 +1000,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: session-terminal
   - Screen: screens/session (terminal)
-  - Command: (defect to be opened, group D, ADR-4749 D8: this row names no action although the commands of the group `window` reach a terminal; a session's work is read as text with `task follow`)
-  - State: n/a
+  - Command: `window screen --session --type --key --rows --cols --seconds` (the pane as text and keys typed into it, without a terminal, ADR-5431 section 7), `task follow`, `task prompt`, `session interrupt`
+  - State: done
 - Action: session-control
   - Screen: screens/session
   - Command: `session stop|interrupt --session`

@@ -42,6 +42,9 @@ switched-off computer never stop, pause or change the session; opening it again 
   into the window, or an image on this computer's clipboard pasted with Ctrl+V, reaches the session: it is uploaded
   as a prompt attachment and the pane gets its path in the VM (`agent_platform.windowfiles`, ADR-544 section "Files
   into the window"), for a device that announced it.
+- `window screen TASK [--session SESSION] [--type TEXT] [--key KEY]`: the same connection for a caller without a
+  terminal, such as an agent: what the pane shows as text, and keys typed into it (`agent_platform.windowscreen`,
+  ADR-5431 section 7).
 - `window log TASK`: the task's text log from its beginning and live (E-46, the platform's record of the session): it
   names every author by the name the web app shows (`View.who`: an agent by its person, a device as agent.dfx.swiss, an
   ID only without a name) and says in plain words what the person needs to know: the hub not reachable (and again
@@ -75,7 +78,7 @@ from pathlib import Path
 from typing import Any
 from xml.parsers.expat import ExpatError
 
-from agent_platform import refusals, screenlink, sessions, tasks, terminal, weblinks, windowfiles
+from agent_platform import refusals, screenlink, sessions, tasks, terminal, weblinks, windowfiles, windowscreen
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.devicereq import device_keys
@@ -1179,6 +1182,7 @@ def register(tree: Tree) -> None:
     )
     sub.add_argument("task", help="the task ID")
     sub.add_argument("--session", help="a session of the task, also a subagent's (default: the task's main session)")
+    windowscreen.register(tree, group, WORDS)
     sub = tree.add(
         group,
         "url",

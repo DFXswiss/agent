@@ -256,8 +256,8 @@ The working rules on who merges into `main` without an order stay as they are (s
   Blocks: the tool never gives out a value of an item.
   Set by: [ADR-101](101-agent-vault.md) decision 5.
 - **D8, the terminal of a session.**
-  Place: the row `session-terminal`.
-  Blocks: the row offers no action, although the commands of the group `window` reach a terminal.
+  Place: the row `session-terminal`, and `src/agent_platform/windowscreen.py`, opened by ADR-5431 section 7.
+  Blocks today: nothing; `window screen` reads the pane and types into it without a terminal, over the connection of `window open`; before, the row offered no action, and the commands of the group `window` needed a terminal an agent does not have.
   Set by: [E-46](../KONZEPT.md#e-46).
 - **D9, acting as support.**
   Place: the rows `support-area` and `support-read-write`.
@@ -276,9 +276,8 @@ The working rules on who merges into `main` without an order stay as they are (s
   Blocks: they reach the hosted orchestrator and no locally connected agent.
   Set by: [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md) section 1.
 - **D13, a task or pull request another orchestrator of the person leads.**
-  Place: `orchestration/gate.py:252`.
-  Blocks: the writes of the hosted orchestrator, or of an agent that declared a name, with `led_by_other`, while the person in the web is not held back.
-  The agent takes the lead over itself, without the person.
+  Place: `orchestration/gate.py`, `Recheck.passed`, opened by ADR-5431 section 6.
+  Blocks today: nothing for an agent with full access, whose person is told of each such write; before, the writes of the hosted orchestrator, or of an agent that declared a name, were refused `led_by_other`, while the person in the web was not held back.
   Set by: [ADR-2807](2807-both-orchestrators-of-a-user-have-the-same-mission.md) section 1.
 - **D14, the actor of an automation rule.**
   Place: `automation/engine.py`, `_person`, repaired by pull request #4749 itself.

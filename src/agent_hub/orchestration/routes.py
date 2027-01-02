@@ -1,7 +1,8 @@
 """Routes of the orchestrators of a user (`user`): who runs the passes, who leads what, which tasks are watched.
 
 - `GET /v1/me/orchestration`: the live claim, the live leads and the watched tasks, with the caller's own holder; with
-  `repo` and `number` the lead that decides for this pull request (`gate.lead_of_pull`).
+  `repo` and `number` the lead that decides for this pull request (`gate.lead_of_pull`). `full_access` says whether
+  the agent that asks has full access: no lead holds back its writes (`gate`, ADR-5431), so its tool holds back none.
 - `POST /v1/me/orchestration/claim`: `take`, `renew`, `handover` or `release` the claim on the passes.
 - `POST /v1/me/orchestration/leads`: `set`, `handover` or `end` the lead of a task or a pull request. `force` is the
   user's word against another orchestrator's lead, and is audited as such.
@@ -29,6 +30,7 @@ import psycopg
 from fastapi import Query, Request
 from pydantic import Field, StringConstraints, model_validator
 
+from agent_hub.agents.fullaccess import has_full
 from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.fields import Strict, Uuid7
@@ -202,8 +204,11 @@ def _read(context: HubContext, principal: Principal, holder: Holder | None, pull
         else:
             lead = lead_of_pull(connection, user, pull, now)
             leads, cut, tasks, tasks_cut = [] if lead is None else [lead], False, [], False
+        agent = principal.attributes.get("agent_id") if principal.kind == "agent" else None
+        full = isinstance(agent, UUID) and has_full(connection, agent, user)
     return {
         "caller": None if holder is None else holder.view(),
+        "full_access": full,
         "claim": None if claim is None else claim.view(holder),
         "leads": [lead.view(holder) for lead in leads],
         "leads_cut": cut,

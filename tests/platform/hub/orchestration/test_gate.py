@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import threading
 from collections.abc import Callable, Iterator
@@ -12,6 +13,7 @@ from uuid import UUID
 import pytest
 from pydantic import BaseModel
 
+from agent_hub.agents.fullaccess import has_full
 from agent_hub.app import collect_routes, discovered_routers
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
@@ -22,9 +24,10 @@ from agent_hub.http.routing import route_spec
 from agent_hub.http.writelog import WRITE_METHODS
 from agent_hub.orchestration import gate
 from agent_hub.orchestration.gate import EXEMPT, GUARDED
-from agent_hub.orchestration.holder import HOSTED
+from agent_hub.orchestration.holder import HOSTED, Holder
 from agent_hub.orchestration.store import Target, hand_lead
 from agent_hub.tasks import routes
+from tests.platform.hub.agents.support import revoke_after_gate, stored_agent
 from tests.platform.hub.merging.support import HEAD, grant, pull, repo_id
 from tests.platform.hub.orchestration.hosted_support import Hosted
 from tests.platform.hub.orchestration.support import Caller, Crew, refusal
@@ -160,34 +163,104 @@ class Scene:
         return found
 
 
-def test_each_write_of_another_orchestrator_is_refused_while_the_task_is_led(crew: Crew) -> None:
-    """The lead of the task covers the writes on its pull request as well; the lead's own session, an agent without a
-    name, the person and an ordinary session are not held back."""
-    scene = Scene(crew)
+def test_each_write_of_an_orchestrator_without_full_access_is_refused_while_the_task_is_led(crew: Crew) -> None:
+    """The lead of the task covers the writes on its pull request as well. It holds back the orchestrator whose agent
+    has the rights of a session alone; an agent with full access - a named one and the hosted orchestrator -, the
+    lead's own session, an agent without a name, the person and an ordinary session are not held back (ADR-4749 D13)."""
+    scene, limited = Scene(crew), crew.limited()
     crew.release.lead("set", {"task_id": scene.task}, until=crew.later(hours=1))
-    for other in (crew.main, crew.away, crew.hosted):
-        assert scene.refused(other) == set(GUARDED)
-    for free in (crew.release, crew.unnamed, crew.session, crew.person):
+    assert scene.refused(limited) == set(GUARDED)
+    assert crew.told() == []
+    for free in (crew.main, crew.away, crew.hosted, crew.release, crew.unnamed, crew.session, crew.person):
         assert scene.refused(free) == set()
+
+
+def test_an_agent_with_full_access_writes_on_what_another_orchestrator_leads_and_its_person_is_told(
+    crew: Crew,
+) -> None:
+    """From the signed request to the stored write: the task another orchestrator leads is closed by the person's
+    agent with full access, the audit names the agent and the person, and the person is told of exactly this write. A
+    write on what nobody else leads tells nothing."""
+    desk = crew.checkpoints.outbox.desk
+    led, free = crew.task(), crew.task()
+    crew.release.lead("set", {"task_id": led}, until=crew.later(hours=1))
+    assert crew.away.send("POST", f"/v1/tasks/{free}/close", {}, contract=False)[0] == 200
+    assert crew.told() == []
+    status, answer = crew.away.send("POST", f"/v1/tasks/{led}/close", {}, contract=False)
+    assert status == 200, answer
+    assert desk.rows("SELECT state FROM hub.task WHERE id = %s", led) == [("closed",)]
+    assert crew.told() == [f"agent_act:{crew.away.agent}:led_write:{led}"]
+    authors = desk.rows("SELECT DISTINCT actor_id::text FROM hub.audit WHERE agent_id = %s", crew.away.agent)
+    assert authors == [(crew.user,)]
+    hosted = crew.task()
+    crew.release.lead("set", {"task_id": hosted}, until=crew.later(hours=1))
+    assert crew.hosted.send("POST", f"/v1/tasks/{hosted}/close", {}, contract=False)[0] == 200
+    assert [ref.rsplit(":", 2)[1:] for ref in crew.told()[1:]] == [["led_write", hosted]]
+
+
+def test_nobody_but_the_persons_own_active_agent_with_full_access_passes_a_lead(
+    crew: Crew, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The decision of the gate (`fullaccess.has_full`): an agent with the rights of a session, the agent of another
+    person and a revoked agent do not pass, and an agent revoked between its admission and the check is held back by
+    the lead without a notice to anybody."""
+    user, other = UUID(crew.user), UUID(str(crew.checkpoints.scene.admin.id))
+    limited, stranger = crew.limited(), stored_agent(crew.hub, other)
+    gone = stored_agent(crew.hub, user, state="revoked")
+    with crew.hub.pool.connection() as connection:
+        assert has_full(connection, UUID(str(crew.away.agent)), user)
+        assert not has_full(connection, UUID(str(limited.agent)), user)
+        assert not has_full(connection, UUID(str(crew.away.agent)), other)
+        assert not has_full(connection, stranger.agent_id, user)
+        assert not has_full(connection, gone.agent_id, user)
+        assert not has_full(connection, UUID(str(uuid7())), user)
+    task = crew.task()
+    crew.release.lead("set", {"task_id": task}, until=crew.later(hours=1))
+    with monkeypatch.context() as patched:
+        assert revoke_after_gate(patched) == []
+        answer = crew.away.send("POST", f"/v1/tasks/{task}/close", {}, contract=False)
+    assert refusal(answer) == (409, "led_by_other", crew.release.holder)
+    assert crew.checkpoints.outbox.desk.rows("SELECT state FROM hub.task WHERE id = %s", task) != [("closed",)]
+    assert crew.told() == []
+
+
+def test_the_notice_of_a_write_on_a_led_pull_request_names_its_number(crew: Crew) -> None:
+    """The reference of a notice holds no repository name: a pull request is named by its number, and a notice whose
+    write was rolled back is not published (`gate.committed`)."""
+    context, user, agent = crew.hub.app.state.hub, UUID(crew.user), UUID(str(crew.away.agent))
+    led = {"repo": "DFXswiss/agent", "number": NUMBER}
+    assert crew.release.lead("set", led, until=crew.later(hours=1))[0] == 200
+    route = ("POST", "/v1/workgroups/{wg}/merge-requests")
+    body = json.dumps(led).encode()
+    again = gate.check(context, user, Holder(agent, str(crew.away.name)), route, {}, body, agent)
+    assert again is not None
+    with crew.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
+        again(connection)  # the write is rolled back
+    assert [row.ref for row in again.told] == [f"agent_act:{agent}:led_write:pull-{NUMBER}"]
+    assert gate.committed(context, again.told) == []
+    with transaction(crew.hub.pool) as connection:
+        again(connection)
+    assert [row.ref for row in gate.committed(context, again.told)] == [f"agent_act:{agent}:led_write:pull-{NUMBER}"]
+    assert crew.told() == [f"agent_act:{agent}:led_write:pull-{NUMBER}"]
 
 
 def test_the_largest_batch_of_events_is_refused_for_the_led_task_at_its_end(crew: Crew) -> None:
     """The check reads every event of a batch: a led task is found behind as many others as one request takes."""
-    scene = Scene(crew)
+    scene, limited = Scene(crew), crew.limited()
     events = ("POST", "/v1/events")
     headers = [{"kind": "task.meta", "task": task} for task in (*(uuid7() for _ in range(MAX_EVENTS - 1)), scene.task)]
     scene.bodies["/v1/events"] = {"events": [{"event": {"header": header}} for header in headers]}
-    assert refusal(scene.send(crew.main, events))[1] != "led_by_other"
+    assert refusal(scene.send(limited, events))[1] != "led_by_other"
     crew.release.lead("set", {"task_id": scene.task}, until=crew.later(hours=1))
-    for other in (crew.main, crew.away, crew.hosted):
-        assert refusal(scene.send(other, events)) == (409, "led_by_other", crew.release.holder)
-    assert refusal(scene.send(crew.release, events))[1] != "led_by_other"
+    assert refusal(scene.send(limited, events)) == (409, "led_by_other", crew.release.holder)
+    for free in (crew.main, crew.away, crew.hosted, crew.release):
+        assert refusal(scene.send(free, events))[1] != "led_by_other"
 
 
 def test_a_refusal_names_the_holder_and_the_end_and_changes_nothing(crew: Crew) -> None:
     task, until = crew.task(), crew.later(hours=1)
     crew.release.lead("set", {"task_id": task}, until=until)
-    status, body = crew.hosted.send("POST", f"/v1/tasks/{task}/close", {}, contract=False)
+    status, body = crew.limited().send("POST", f"/v1/tasks/{task}/close", {}, contract=False)
     assert (status, body) == (
         409,
         {
@@ -197,6 +270,7 @@ def test_a_refusal_names_the_holder_and_the_end_and_changes_nothing(crew: Crew) 
     )
     rows = crew.checkpoints.outbox.desk.rows("SELECT state FROM hub.task WHERE id = %s", task)
     assert rows[0][0] != "closed"
+    assert crew.told() == []
 
 
 @pytest.mark.parametrize("led", ["task", "pull"])
@@ -204,22 +278,21 @@ def test_a_refusal_names_the_holder_and_the_end_and_changes_nothing(crew: Crew) 
 def test_the_next_orchestrator_works_on_after_a_handover_an_end_or_the_expiry(crew: Crew, way: str, led: str) -> None:
     """While it is led nothing of the write happens; afterwards the same write reaches its route, for a task and for a
     pull request alike."""
-    scene = Scene(crew)
+    scene, limited = Scene(crew), crew.limited()
     target: dict[str, Any]
     if led == "task":
         target, ask = {"task_id": scene.task}, ("POST", "/v1/tasks/{task}/close")
     else:
         target, ask = {"repo": "DFXswiss/agent", "number": NUMBER}, ("POST", "/v1/workgroups/{wg}/merge-requests")
     crew.release.lead("set", target, until=crew.later(hours=1))
-    for other in (crew.main, crew.hosted):
-        assert refusal(scene.send(other, ask)) == (409, "led_by_other", crew.release.holder)
+    assert refusal(scene.send(limited, ask)) == (409, "led_by_other", crew.release.holder)
     if way == "handover":
         assert crew.release.lead("handover", target, to={"name": "hosted"})[0] == 200
     elif way == "end":
         assert crew.release.lead("end", target)[0] == 200
     else:
         crew.hub.clock.advance(3600)
-    assert refusal(scene.send(crew.main, ask))[1] == ("led_by_other" if way == "handover" else None)
+    assert refusal(scene.send(limited, ask))[1] == ("led_by_other" if way == "handover" else None)
     status, reason, _holder = refusal(scene.send(crew.hosted, ask))
     assert reason is None
     if led == "task":
@@ -245,8 +318,8 @@ def test_a_lead_handed_over_after_the_first_check_refuses_the_old_holders_write(
     crew: Crew, monkeypatch: pytest.MonkeyPatch, write: str
 ) -> None:
     """The write's own transaction judges the lead again: nothing of the old holder's write is stored, the refusal is
-    audited, and the same write of the new holder succeeds."""
-    scene, desk = crew.checkpoints.scene, crew.checkpoints.outbox.desk
+    audited, and the same write of the new holder succeeds. The old holder is an orchestrator without full access."""
+    scene, desk, limited = crew.checkpoints.scene, crew.checkpoints.outbox.desk, crew.limited()
     task = pull(crew.checkpoints, NUMBER)
     path, body, stored = {
         "prompt": (
@@ -273,7 +346,7 @@ def test_a_lead_handed_over_after_the_first_check_refuses_the_old_holders_write(
     }[write]
     assert grant(crew.checkpoints, crew.user)[0] == 200
     before = desk.rows(stored)
-    assert crew.main.lead("set", {"task_id": task}, until=crew.later(hours=1))[0] == 200
+    assert limited.lead("set", {"task_id": task}, until=crew.later(hours=1))[0] == 200
 
     def hand(connection: Any) -> None:
         now = crew.hub.clock()
@@ -281,7 +354,7 @@ def test_a_lead_handed_over_after_the_first_check_refuses_the_old_holders_write(
 
     with monkeypatch.context() as patched:
         meanwhile(patched, hand)
-        answer = crew.main.send("POST", path, body, contract=False)
+        answer = limited.send("POST", path, body, contract=False)
     assert refusal(answer) == (409, "led_by_other", crew.hosted.holder)
     assert desk.rows(stored) == before
     assert len(crew.audited("request.refused")) == 1
@@ -297,7 +370,7 @@ def test_a_refusal_for_another_reason_keeps_it_when_the_lead_is_handed_over_befo
 ) -> None:
     """Both routes record a refusal in a transaction of its own, after the one of the write was rolled back: its row is
     no write on the target, so the new lead neither replaces the reason nor loses the row."""
-    desk = crew.checkpoints.outbox.desk
+    desk, limited = crew.checkpoints.outbox.desk, crew.limited()
     body: dict[str, Any]
     if write == "workflow":
         estate = Estate(crew.checkpoints)
@@ -316,18 +389,18 @@ def test_a_refusal_for_another_reason_keeps_it_when_the_lead_is_handed_over_befo
         body = {"number": NUMBER, "head_sha": HEAD, "checks": ["unit"]}
     target = Target.pull("dfxswiss/agent", NUMBER)
     led = {"repo": "DFXswiss/agent", "number": NUMBER}
-    assert crew.main.lead("set", led, until=crew.later(hours=1))[0] == 200
+    assert limited.lead("set", led, until=crew.later(hours=1))[0] == 200
 
     def hand(connection: Any) -> None:
         hand_lead(connection, UUID(crew.user), target, None, HOSTED, None, crew.hub.clock(), force=True)
 
     with monkeypatch.context() as patched:
         meanwhile(patched, hand)
-        answer = crew.main.send("POST", path, {"repo": "DFXswiss/agent", **body})
+        answer = limited.send("POST", path, {"repo": "DFXswiss/agent", **body})
     assert refusal(answer) == (409, reason, None)
     rows = desk.rows("SELECT result, actor_id, agent_id, detail FROM hub.audit WHERE action = %s", action)
     assert [(row[0], str(row[1]), str(row[2]), row[3]["event"], row[3]["reason"]) for row in rows] == [
-        ("denied", crew.user, crew.main.holder["agent_id"], "refused", reason)
+        ("denied", crew.user, limited.holder["agent_id"], "refused", reason)
     ]
 
 
@@ -336,8 +409,8 @@ def test_a_write_whose_request_was_cancelled_still_judges_the_lead_again(
 ) -> None:
     """The client goes away while the worker thread of the write runs, and the lead changes hands before the write's
     transaction: the thread runs on without its request, and its commit would be the old holder's."""
-    task = crew.task()
-    assert crew.main.lead("set", {"task_id": task}, until=crew.later(hours=1))[0] == 200
+    task, limited = crew.task(), crew.limited()
+    assert limited.lead("set", {"task_id": task}, until=crew.later(hours=1))[0] == 200
     begun, go, ended = threading.Event(), threading.Event(), threading.Event()
     refused: list[str] = []
     write, app = routes._run, crew.hub.app.middleware_stack
@@ -365,8 +438,8 @@ def test_a_write_whose_request_was_cancelled_still_judges_the_lead_again(
     with monkeypatch.context() as patched:
         patched.setattr(routes, "_run", waiting)
         patched.setattr(crew.hub.app, "middleware_stack", leaving)
-        name = {"Agent-Lead": str(crew.main.name)}
-        gone = crew.main.client.post(f"/v1/tasks/{task}/close", headers=name, json={}, extensions={"contract": False})
+        name = {"Agent-Lead": str(limited.name)}
+        gone = limited.client.post(f"/v1/tasks/{task}/close", headers=name, json={}, extensions={"contract": False})
         assert gone.status_code == 503
     with transaction(crew.hub.pool) as connection:
         now = crew.hub.clock()
@@ -388,19 +461,20 @@ def test_the_claim_of_another_orchestrator_refuses_no_write(crew: Crew) -> None:
     assert crew.main.claim("take")[0] == 200
     led, free = crew.task(), crew.task()
     assert crew.main.lead("set", {"task_id": led}, until=crew.later(hours=1))[0] == 200
-    assert crew.hosted.send("POST", f"/v1/tasks/{free}/close", {}, contract=False)[0] == 200
-    answer = crew.hosted.send("POST", f"/v1/tasks/{led}/close", {}, contract=False)
+    limited = crew.limited("release-lead")
+    assert limited.send("POST", f"/v1/tasks/{free}/close", {}, contract=False)[0] == 200
+    answer = limited.send("POST", f"/v1/tasks/{led}/close", {}, contract=False)
     assert refusal(answer) == (409, "led_by_other", crew.main.holder)
 
 
 def test_the_own_lead_of_a_pull_request_leaves_its_task_free(crew: Crew) -> None:
-    scene = Scene(crew)
-    crew.release.lead("set", {"repo": "DFXswiss/agent", "number": NUMBER}, until=crew.later(hours=1))
-    assert refusal(scene.send(crew.main, ("POST", "/v1/workgroups/{wg}/merge-requests")))[1] == "led_by_other"
-    assert refusal(scene.send(crew.main, ("POST", "/v1/tasks/{task}/prompts")))[1] is None
+    scene, limited, holder = Scene(crew), crew.limited(), crew.limited("release-lead")
+    holder.lead("set", {"repo": "DFXswiss/agent", "number": NUMBER}, until=crew.later(hours=1))
+    assert refusal(scene.send(limited, ("POST", "/v1/workgroups/{wg}/merge-requests")))[1] == "led_by_other"
+    assert refusal(scene.send(limited, ("POST", "/v1/tasks/{task}/prompts")))[1] is None
     # the pull request's own lead decides, also against the lead of its task
-    crew.main.lead("set", {"task_id": scene.task}, until=crew.later(hours=1))
-    assert refusal(scene.send(crew.release, ("POST", "/v1/workgroups/{wg}/merge-requests")))[1] is None
+    limited.lead("set", {"task_id": scene.task}, until=crew.later(hours=1))
+    assert refusal(scene.send(holder, ("POST", "/v1/workgroups/{wg}/merge-requests")))[1] is None
 
 
 def test_a_start_and_a_rerun_of_a_workflow_are_held_by_the_lead_of_the_branchs_pull_request(crew: Crew) -> None:
@@ -421,9 +495,9 @@ def test_a_start_and_a_rerun_of_a_workflow_are_held_by_the_lead_of_the_branchs_p
         body = {"repo": "DFXswiss/agent", "idempotency_key": key, **fields}
         return refusal(caller.send("POST", estate.requests, body))
 
-    for other in (crew.main, crew.away, crew.hosted):
-        for fields in (start, rerun):
-            assert ask(other, fields) == (409, "led_by_other", crew.release.holder)
+    limited = crew.limited()
+    for fields in (start, rerun):
+        assert ask(limited, fields) == (409, "led_by_other", crew.release.holder)
     assert estate.stored() == []
     assert ask(crew.main, {**start, "branch": "develop"}) == (409, "not_permitted", None)
     assert ask(crew.main, {**start, "branch": "forked"}) == (409, "fork_head", None)
@@ -431,12 +505,17 @@ def test_a_start_and_a_rerun_of_a_workflow_are_held_by_the_lead_of_the_branchs_p
     assert ask(crew.release, start, "key-of-the-start") == (200, None, None)
 
 
+@pytest.mark.parametrize("full", [False, True])
 @pytest.mark.parametrize("late", [False, True])
-def test_a_stored_start_is_not_sent_once_another_orchestrator_leads_its_pull_request(crew: Crew, late: bool) -> None:
+def test_a_stored_start_is_not_sent_once_another_orchestrator_leads_its_pull_request(
+    crew: Crew, late: bool, full: bool
+) -> None:
     """The lead set after the request holds it at the claim, and (`late`) right before the call to GitHub; the lead of
-    the orchestrator that asked holds nothing."""
+    the orchestrator that asked holds nothing. The start of an agent with full access (`full`) is sent whoever leads
+    by then, as its person's would be."""
     estate = Estate(crew.checkpoints)
     estate.pull(NUMBER, name=AGENT)
+    asking = crew.main if full else crew.limited()
 
     def lead(holder: Caller) -> None:
         crew.hub.clock.advance(1)  # no two signed requests carry the same time
@@ -452,32 +531,35 @@ def test_a_stored_start_is_not_sent_once_another_orchestrator_leads_its_pull_req
     def ask(key: str) -> None:
         crew.hub.clock.advance(1)
         body = {"repo": "DFXswiss/agent", "action": "start", "workflow": "platform-static.yml", "branch": "feature"}
-        assert crew.main.send("POST", estate.requests, {**body, "idempotency_key": key})[0] == 200
+        assert asking.send("POST", estate.requests, {**body, "idempotency_key": key})[0] == 200
 
     provider = Leading()
-    lead(crew.main)
+    lead(asking)
     ask("key-of-the-first")
     if not late:
         lead(crew.release)
+    if full:
+        assert estate.sweep(sender(estate, provider)) == {"sent": 1}
+        return
     assert estate.sweep(sender(estate, provider)) == {"refused": 1}
     assert estate.stored() == [("refused", "led_by_other")]
     assert provider.calls == []
-    lead(crew.main)
+    lead(asking)
     ask("key-of-the-second")
     assert estate.sweep(sender(estate, Provider())) == {"sent": 1}
 
 
 def test_a_link_without_a_core_pull_request_is_held_by_its_task(crew: Crew) -> None:
     """A pull request of a repository the hub does not keep: its newest link names the task."""
-    scene = Scene(crew)
+    scene, limited = Scene(crew), crew.limited()
     desk = crew.checkpoints.outbox.desk
     desk.execute("UPDATE hub.pr_link_pull SET repo = 'someone/else'")
     crew.release.lead("set", {"task_id": scene.task}, until=crew.later(hours=1))
     route = ("PUT", "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge")
-    assert refusal(scene.send(crew.main, route))[1] == "led_by_other"
+    assert refusal(scene.send(limited, route))[1] == "led_by_other"
     # a link without its name in the clear: the row of the name belongs to another tag
     desk.execute("UPDATE hub.pr_link_pull SET tag = %s", "B" * 42 + "A")
-    assert refusal(scene.send(crew.main, route))[1] == "led_by_other"
+    assert refusal(scene.send(limited, route))[1] == "led_by_other"
 
 
 def test_a_lead_of_another_user_holds_nobody_back(crew: Crew) -> None:
@@ -485,7 +567,8 @@ def test_a_lead_of_another_user_holds_nobody_back(crew: Crew) -> None:
     desk = crew.checkpoints.outbox.desk
     crew.release.lead("set", {"task_id": scene.task}, until=crew.later(hours=1))
     desk.execute("UPDATE hub.orchestrator_lead SET user_id = %s", crew.checkpoints.scene.admin.id)
-    assert scene.refused(crew.main) == set()
+    assert scene.refused(crew.limited()) == set()
+    assert crew.told() == []
 
 
 @pytest.mark.parametrize(
@@ -514,7 +597,7 @@ def test_a_body_that_cannot_be_read_does_not_lift_the_lead_of_the_path(crew: Cre
     """A route without a body, such as the removal of a link, would not refuse the broken one."""
     task = crew.task()
     crew.release.lead("set", {"task_id": task}, until=crew.later(hours=1))
-    response = crew.main.client.request(
+    response = crew.limited().client.request(
         "DELETE",
         f"/v1/tasks/{task}/links/{task}",
         content=b"{",

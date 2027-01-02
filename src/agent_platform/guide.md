@@ -1098,6 +1098,8 @@ agent-platform window new --model <model_id>     # the same on a chosen model (t
 agent-platform window open <task_id>             # Claude Code of any task you may read in this terminal (tmux over SSH)
 agent-platform window open <task_id> --session <session_id>   # one session of the task, a subagent's too
 agent-platform window url 'dfx-agent://open?task=<task_id>&session=<session_id>'   # what the web's button opens
+agent-platform window screen <task_id> --session <session_id>   # what the session's terminal shows, as text (no terminal needed)
+agent-platform window screen <task_id> --type - --key enter     # type the text on stdin into the pane, press Enter, read the screen
 agent-platform window log <task_id>              # the text log of a task, live and from its beginning
 agent-platform test list --session <session_id>               # its test runs (or --task <task_id>), newest first
 agent-platform test show <run_id> --session <session_id>      # one run: state, summary, log, memory (end of the output: runs before 2026-12-12)
@@ -1142,6 +1144,9 @@ nothing.
 The same handler serves the button "Bildschirm übernehmen" of an open platform browser (tab "Browser" of a session): your user presses it, signed in on the web as usual, macOS Screen Sharing opens, and your user types the one-time password shown beside the button.
 You cannot take a screen over, and you never ask your user for that password.
 `window log <task_id>` shows the text log.
+You have no terminal, so `window open` is not for you: `window screen <task_id>` is the same connection without one.
+It attaches to the pane, types what `--type` and `--key` name once the screen stands still, detaches and answers `screen`, the rows of the pane as text; with read access you see the screen and your keys are not taken (`typed` false).
+It stores nothing; your user is told of the connection as of every device request you send.
 Drag an image or a file into the window, or press Ctrl+V with an
 image on this computer's clipboard (Cmd+V types nothing for an image): the window uploads it as a prompt attachment
 of the task's workgroup (sealed, `task:write` as for `task prompt --file`, at most 10 files of up to 32 MiB) and the
@@ -3541,6 +3546,8 @@ agent-platform mission lead list [--pr <owner>/<name>#<n>]                      
 ```
 
 While another orchestrator leads a task or a pull request, the hub refuses your writes on it - a prompt, a close, a stop, an edit, a merge, auto-merge - with `led_by_other`, its `holder` and `until`, and `pr ready` answers `blocked`.
+That refusal holds for an agent with the rights of a session only: the hub lets a write of an agent with full access pass, as it lets its person's, and tells the person of it at once.
+So the hub does not stop you there: ask `mission lead list` first, and write on a led task or pull request only when your person ordered exactly that.
 A pull request's own lead decides; without one the lead of its task does.
 Leave such a task or pull request alone everywhere: wake, answer, comment and merge nothing there, only report that it is led by the other one.
 What you do at GitHub, with your own login or with an operation of your session, the hub does not see: ask `mission lead list --pr` first.

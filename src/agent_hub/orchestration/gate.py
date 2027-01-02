@@ -7,7 +7,12 @@ task or a pull request the hub sees in the clear, `EXEMPT` every other write tha
 `tests/platform/hub/orchestration/test_gate.py` requires each route in one of them.
 
 A pull request's own lead decides; without one the lead of its task does. A write on a target another orchestrator leads
-is refused `409 conflict` with the reason `led_by_other`, the holder and the end.
+is refused `409 conflict` with the reason `led_by_other`, the holder and the end - unless the agent that signed it has
+full access (`agents.fullaccess.has_full`): the person is held back by no lead, so neither is the person's agent with
+full access (ADR-4749 D13, ADR-5431). Such a write goes through, its audit row names the agent and the person as every
+write does, and the person is told at once with the notice `agent_act` `led_write:<task or pull-number>`, written in
+the write's own transaction and published after its commit. The lead stays what the orchestrators coordinate by: the
+tool still shows who leads, and an agent that only has the rights of a session is refused as before.
 
 The check runs twice: before the route, and once more inside each transaction of the route right after its audit row
 took the global audit lock (`agent_hub.audit.chain.rechecked`), which every guarded write appends before its commit.
@@ -32,8 +37,10 @@ from uuid import UUID
 import psycopg
 from pydantic import ValidationError
 
-from agent_hub.audit.chain import Check
+from agent_hub.agents.fullaccess import has_full
+from agent_hub.agents.notify import agent_act
 from agent_hub.http.context import HubContext
+from agent_hub.notifications.rules import Notification
 from agent_hub.orchestration.holder import Holder
 from agent_hub.orchestration.store import Lead, Target, held, leads_of
 from agent_hub.workflowruns.models import RunRequest
@@ -256,26 +263,76 @@ EXEMPT: Mapping[tuple[str, str], str] = {
 reason."""
 
 
+ACT = "led_write"
+"""The act of the notice to the person: its agent with full access wrote on what another orchestrator leads."""
+
+
+class Recheck:
+    """The check of one write (`check`): called once before the route, then by every transaction of the route that
+    appends an audit row (`chain.rechecked`). `told` collects the notices those transactions wrote for the person."""
+
+    def __init__(
+        self, context: HubContext, user: UUID, holder: Holder, agent: UUID | None, deciding: list[list[Target]]
+    ) -> None:
+        self.context, self.user, self.holder, self.agent, self.deciding = context, user, holder, agent, deciding
+        self.told: list[Notification] = []
+
+    def passed(self, connection: Connection) -> list[Lead]:
+        """The leads of other orchestrators this write passes, because the agent that signed it has full access
+        (ADR-4749 D13, ADR-5431); `409 conflict` `led_by_other` for every other orchestrator."""
+        found = []
+        for lead in _leads(connection, self.user, self.deciding, self.context.clock()):
+            if lead.holder == self.holder:
+                continue
+            if self.agent is None or not has_full(connection, self.agent, self.user):
+                raise held("led_by_other", lead.holder, lead.until)
+            found.append(lead)
+        return found
+
+    def __call__(self, connection: Connection) -> None:
+        """Inside the write's transaction: the decision again, and the notice to the person, which commits with the
+        write or not at all."""
+        for lead in self.passed(connection):
+            if self.agent is not None:
+                led = lead.target
+                named = str(led.task) if led.task is not None else f"pull-{led.number}"
+                self.told += agent_act(connection, self.user, self.agent, ACT, named, self.context.clock())
+
+
 def check(  # noqa: PLR0917 - one write, as the pipeline holds it
-    context: HubContext, user: UUID, holder: Holder, route: tuple[str, str], path: Mapping[str, Any], body: bytes
-) -> Check | None:
-    """Refuse an orchestrator's write on a task or a pull request another orchestrator of the user leads; the same check
-    for the write's own transaction (module docstring), None when the write names no target."""
+    context: HubContext,
+    user: UUID,
+    holder: Holder,
+    route: tuple[str, str],
+    path: Mapping[str, Any],
+    body: bytes,
+    agent: UUID | None = None,
+) -> Recheck | None:
+    """Refuse an orchestrator's write on a task or a pull request another orchestrator of the user leads, unless the
+    agent `agent` that signed it has full access: an agent with full access is held back nowhere its person is not
+    (ADR-4749 D13), and the person is told of each such write (`ACT`). The same check for the write's own transaction
+    (module docstring), None when the write names no target."""
     try:
         parsed = json.loads(body) if body else None
     except (ValueError, RecursionError):
         parsed = None  # it names no target; the path still does, and a route without a body would not refuse this one
     request: Request = (path, parsed)
     deciding: list[list[Target]] = []
-
-    def again(connection: Connection) -> None:
-        for lead in _leads(connection, user, deciding, context.clock()):
-            if lead.holder != holder:
-                raise held("led_by_other", lead.holder, lead.until)
-
+    again = Recheck(context, user, holder, agent, deciding)
     with context.pool.connection() as connection:
         deciding += [_deciding(connection, user, target) for target in GUARDED[route](connection, request)]
         if not deciding:
             return None
-        again(connection)
+        again.passed(connection)
     return again
+
+
+def committed(context: HubContext, told: Sequence[Notification]) -> list[Notification]:
+    """The notices of `told` whose transaction committed: a write that was rolled back took its notice with it, and
+    nothing is published for it. It reads the database: call it off the event loop."""
+    if not told:
+        return []
+    with context.pool.connection() as connection:
+        kept = connection.execute("SELECT id FROM hub.notification WHERE id = ANY(%s)", ([row.id for row in told],))
+        there = {row[0] for row in kept.fetchall()}
+    return [row for row in told if row.id in there]

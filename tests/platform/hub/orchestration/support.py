@@ -8,8 +8,8 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
-from agent_hub.crypto.encoding import format_time
-from tests.platform.hub.agents.support import stored_agent
+from agent_hub.crypto.encoding import b64u_decode, format_time
+from tests.platform.hub.agents.support import certificate, stored_agent
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.merging.support import hosted_client, session_client
 
@@ -69,6 +69,28 @@ class Crew:
         self.hosted = Caller(hosted_client(checkpoints, self.user))
         self.session = Caller(session_client(checkpoints, self.user), "orchestrator")
         self.person = Caller(checkpoints.scene.writer.browser)
+
+    def limited(self, name: str = "orchestrator") -> Caller:
+        """A further named agent of the user whose certificate names the limits of a session (ADR-4880): an
+        orchestrator by its name, and no agent with full access."""
+        agent = stored_agent(self.hub, UUID(self.user))
+        cert = certificate(agent, self.user, self.checkpoints.scene.writer.identity, 1, access="session")
+        with self.hub.pool.connection() as connection:
+            connection.execute(
+                "UPDATE hub.agent SET own_identity = true, gen = 1, cert = %s, user_ct = %s, bundle_ct = NULL"
+                " WHERE id = %s",
+                (b64u_decode(cert), bytes(64), agent.agent_id),
+            )
+        return Caller(agent.client(self.hub), name, str(agent.agent_id))
+
+    def told(self) -> list[str]:
+        """What the user was told of the own agents' acts, oldest first (`agent_hub.agents.notify`)."""
+        rows = self.checkpoints.outbox.desk.rows(
+            "SELECT ref FROM hub.notification WHERE recipient_id = %s AND kind = 'agent.account_change'"
+            " ORDER BY created_at, id",
+            self.user,
+        )
+        return [str(row[0]) for row in rows]
 
     def task(self) -> str:
         task, _session = self.checkpoints.outbox.session()

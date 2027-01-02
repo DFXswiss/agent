@@ -199,6 +199,12 @@ def test_the_lead_of_a_pull_request_concerns_a_named_caller(monkeypatch: pytest.
     assert missionclaim.lead_of_pull(named, "a/b", 1) == LEAD  # type: ignore[arg-type]
     own = Stub("orchestrator", {**READ, "leads": [{**LEAD, "own": True}]})
     assert missionclaim.lead_of_pull(own, "a/b", 1) is None  # type: ignore[arg-type]
+    # an agent with full access is held back by no lead (ADR-5431); one the hub does not name so is, as before
+    full = Stub("orchestrator", {**READ, "full_access": True})
+    assert missionclaim.lead_of_pull(full, "a/b", 1) is None  # type: ignore[arg-type]
+    for other in (False, None, "true", 1):
+        limited = Stub("orchestrator", {**READ, "full_access": other})
+        assert missionclaim.lead_of_pull(limited, "a/b", 1) == LEAD  # type: ignore[arg-type]
     # in the hosted session the hub names the caller; it refuses the read to any other session, which no lead holds back
     monkeypatch.setattr(relay, "relay_path", lambda: "/run/relay")
     assert missionclaim.lead_of_pull(Stub(None), "a/b", 1) == LEAD  # type: ignore[arg-type]
