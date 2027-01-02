@@ -1527,6 +1527,9 @@ def test_a_renewal_takes_a_new_grant_at_once_and_says_whether_github_answered(
     world.own.installation["suspended_at"] = "2027-01-02T00:00:00Z"
     assert made.renew()
     assert made.ended() == "dfxswiss"
+    world.own.installation_status = 500
+    assert not made.renew()  # the refusal from before is no answer of now
+    world.own.installation_status = 200
     fresh = _provider(world, key)
     assert fresh.renew()
     assert fresh.ended() == ""  # no verification named the account

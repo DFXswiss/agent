@@ -2849,6 +2849,43 @@ def test_an_ended_installation_only_the_timed_ask_found_is_logged_once(
     assert [timed(), timed(), timed()] == [missed, missed + 1, missed + 1]
 
 
+def test_a_return_told_of_while_github_fails_is_not_called_untold(
+    ops: Ops, core_org: CoreOrg, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Review 1 of #5708: GitHub tells that the suspended installation is back, and fails when the hub asks. The word
+    that it ended is one from before, so what was told waits for the next answer. Red before: it was dropped, and the
+    return GitHub had told of was logged as one it had not."""
+    core_org(ops.scene.org)
+    account = NAME.partition("/")[0]
+    facts = {NAME: RepositoryFacts(1, False, False, "main", writes=True)}
+    ended, renewed, clock = [False], [True], [0.0]
+    scope = github_access.Scope(
+        ops.scene.org,
+        reach=lambda: None if ended[0] else (frozenset(facts), False, facts),
+        clock=lambda: clock[0],
+        wall=wall_of(ops),
+        renew=lambda: renewed[0],
+        ended=lambda: account if ended[0] else None,
+    )
+
+    def asked() -> tuple[Any, ...]:
+        clock[0] += github_access.INSTALLED_SECONDS
+        ops.hub.clock.advance(github_access.INSTALLED_SECONDS)
+        job(ops, GitHub(), scope)
+        return tuple(ops.desk.rows("SELECT read_only, writable FROM hub.installation_reach")[0])
+
+    assert asked() == ([], [NAME])
+    ended[0] = True
+    linked.installation_told((("right", "lost", account),))
+    assert asked() == ([NAME], [])
+    renewed[0] = False
+    linked.installation_told((("right", "gained", account),))
+    assert asked() == ([NAME], [])
+    ended[0], renewed[0] = False, True
+    assert [asked(), asked()] == [([], [NAME])] * 2
+    assert not [record for record in caplog.records if "event path" in record.getMessage()]
+
+
 def test_a_change_of_an_installation_is_asked_for_and_kept_at_once(ops: Ops, core_org: CoreOrg) -> None:
     """Review 2 of #5300: an organization accepts the right to write. GitHub's delivery makes the next pass verify the
     installation again and ask it at once; a check GitHub gave no definite answer to is made again by the pass after

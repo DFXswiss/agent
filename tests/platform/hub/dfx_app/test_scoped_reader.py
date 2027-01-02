@@ -78,6 +78,24 @@ def test_the_scope_is_the_chosen_installation_and_the_organizations_list(github:
     assert len(github.mints()) == mints  # refused before any token
 
 
+def test_the_scope_of_the_process_hears_that_its_installation_ended(github: GitHub) -> None:
+    """Review 1 of #5708: the scope the hub makes for its configuration asks the process's provider why there is no
+    answer. That the installation is gone is one; a failure of GitHub after it, and no provider, say nothing."""
+    scope = github_access.scope_for(SimpleNamespace(dfx_app=object(), github_app=None, core_repos_org=TENANT))
+    assert scope is not None
+    assert scope.refresh_installed()
+    assert scope.answered().ended is None
+    github.installation_status = 404
+    assert scope.refresh_installed(anew=True)
+    assert scope.answered().ended == "dfxswiss"
+    github.installation_status = 500
+    assert not scope.refresh_installed(anew=True)
+    assert scope.answered().ended is None
+    shared.configure(None)
+    assert not scope.refresh_installed(anew=True)
+    assert github_access._provider_ended() is None
+
+
 def test_without_the_organization_there_is_no_client(github: GitHub) -> None:
     assert reader.app_of(SimpleNamespace(dfx_app=object(), github_app=None, core_repos_org=None)) is None
     assert not github.calls

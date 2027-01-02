@@ -52,6 +52,8 @@ WRITES, HOT, APPS, REPOS = 100_000, 50_000, 20, 500
 the workgroup, and what the installation reaches."""
 GAPS = 20_000
 OUTSIDE = "someone-else/tool"
+LACKING = "another-owner/tool"
+"""A repository of an owner the kept answer, which may lack some, does not name: all its names are looked through."""
 EARLY = UUID("00000000-0001-7000-8000-000000000000")
 """The event of a write long before every other one."""
 SEEDED = (
@@ -122,6 +124,7 @@ def _filled(ops: Ops, repo_id: str, outside: str) -> None:  # noqa: F811
     for index in range(APPS):
         record(ops, app=OTHER_APP + index, slug=f"other-app-{index}")
     reach(ops, *(f"someone-else/repo-{index}" for index in range(REPOS)), OUTSIDE, REPO.lower())
+    ops.desk.execute("UPDATE hub.installation_reach SET partial_at = read_at")
 
 
 @pytest.fixture
@@ -164,13 +167,15 @@ def test_the_account_that_writes_and_each_statement_stay_below_100_ms(
         path(session, OUTSIDE, branch="feature", login="another"),
         path(session, OUTSIDE, act="pull", branch="branch-1", login="person-1", here=1),
         path(session, OUTSIDE, act="change", number=7),
+        path(session, LACKING, branch="feature", login="another"),
     ]
+    account = {"identity": writer, "login": LOGIN, "installed": True}
 
     def call(target: str) -> float:
         before = len(timer.seen)
         response = client.get(target)
         assert response.status_code == 200, response.text
-        assert response.json()["writer"] == {"identity": writer, "login": LOGIN, "installed": True}
+        assert response.json()["writer"] == (None if target == asked[-1] else account)
         assert len(timer.seen) == before + 1
         return timer.seen[-1]
 

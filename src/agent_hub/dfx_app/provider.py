@@ -987,13 +987,16 @@ class DfxAppProvider:
     def renew(self) -> bool:
         """Verify the provider's own installation and the further ones again now, after GitHub told of a change of an
         installation: a grant the organization accepted counts at once, not when the verification in force grows old.
-        Whether GitHub or the binding gave a definite result for the own one, a refusal included; a further one that
-        fails is asked again as always (`further_pending`). Used by the hub's jobs only, never in a request."""
+        Whether GitHub or the binding gave a definite result for the own one now, a refusal included, never one that
+        stands from before; a further one that fails is asked again as always (`further_pending`). Used by the hub's
+        jobs only, never in a request."""
+        with self._lock:
+            refusals = self._refusals
         try:
             self.verify()
         except DfxAppError:
             with self._lock:
-                return self._refusal is not None
+                return self._refusals != refusals
         with contextlib.suppress(DfxAppError):
             self.verify_further()
         return True
