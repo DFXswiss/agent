@@ -4064,12 +4064,13 @@ the ignored ones.
 Every frame `pulls` of the org reads the pages again; the pages compute no figure (owner rule 2026-12-10).
 
 The measuring runs ([ADR-2852](../adr/2852-the-hub-measures-develop-every-night.md)) have their page `/o/:org/repos/measuring`, which the head of the landing page links.
-It reads `GET /v1/orgs/{org}/measuring-runs` and again on the frame `pulls` with `measuring`, which the hub sends when a standstill of a run begins or ends.
+It reads `GET /v1/orgs/{org}/measuring-runs` and again on the frame `pulls` with `measuring`, which the hub sends when a standstill of a run begins or ends, and when a run cannot get the source of a repository.
 It also reads it every 20 s while it is visible, since the hub sends no frame for the other changes of a run (a defect against [E-105](../KONZEPT.md#e-105)).
 The page itself reads that first page alone; its list page also reads an older page again that shows a run under way.
 A run shows its repository, its state, who or what started it, the counts of its VMs and values as the hub has them, why it failed and the link to its pull request.
 A run that stands still also says since when nothing moved it, when the hub noticed, and why, in the tone of a warning (`stands`, ADR-2852 point 20).
 While the hub cannot record that, the run says so with since when, in the same tone, and shows the code of the error on demand (`stands_failed`).
+A run that lacks the source of a repository names it, with the code of GitHub's refusal on demand (`lacks`, point 19), also once it ended.
 The hub reads the reason that one time, so its sentence is in the past tense and stands behind that time.
 A reason without a sentence of its own says so and shows its code on demand.
 The line of the setting shows the task, the share of memory that stays free and how many VMs with how many cores run at the same time, on one device and in all; an admin changes them in its dialog, which offers the defaults first and refuses a number outside its range.

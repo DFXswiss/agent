@@ -252,7 +252,7 @@ def test_the_free_share_of_a_device_stays_free(scene: Moves) -> None:
 
 
 def vms(count: int, cores: int, seconds: int = 100) -> list[store.Planned]:
-    """VMs of one size, of which those with more `seconds` are placed first."""
+    """VMs of one size; within a run those with more `seconds` are placed first, as no list has their rows."""
     names = (f"{cores} cores {number}" for number in range(count))
     return [store.Planned(rules.TEST, cores, seconds, (("test-results", name),)) for name in names]
 
@@ -352,6 +352,40 @@ def test_the_vms_of_another_organization_count_on_the_device_alone(scene: Moves)
     scene.desk.execute(another)
     assert placed(scene) == 0  # none is its own, but both devices are full
     assert running(scene) == [[1, 1], [1, 1]]
+
+
+def given(scene: Moves, *runs: UUID) -> list[int]:
+    """How many placements each of these runs had."""
+    kept = "SELECT run_id, sum(attempts)::integer FROM hub.measuring_job GROUP BY run_id"
+    counted = dict(scene.desk.rows(kept))
+    return [counted[run] for run in runs]
+
+
+def test_the_repositories_take_turns(scene: Moves) -> None:
+    """Within one pass and over the passes: the longer VMs of the first leave the second as many as the first has."""
+    bound(scene, total_vms=2)
+    runs = (run_of(scene, *vms(9, 1, seconds=900)), run_of(scene, *vms(3, 1), name="invented-org/second"))
+    for turn in range(1, 4):
+        online(scene)
+        assert (placed(scene), given(scene, *runs)) == (2, [turn, turn])
+        finish(scene, scene.short, scene.room)
+        later(scene, timedelta(hours=1))
+    online(scene)
+    assert (placed(scene), given(scene, *runs)) == (2, [5, 3])  # alone it has every turn
+
+
+def test_a_repository_without_a_device_leaves_its_turn(scene: Moves) -> None:
+    """Its large VMs find none: the other repository has all that is there, and the first is next once one is free."""
+    bound(scene, total_vms=2, device_cores=2)
+    large = run_of(scene, *vms(3, 2, seconds=900))
+    refused = [UUID(scene.short.id), UUID(scene.room.id)]
+    scene.desk.execute("UPDATE hub.measuring_job SET refused = %s, refused_at = %s", refused, scene.now())
+    small = run_of(scene, *vms(6, 1), name="invented-org/second")
+    assert (placed(scene), given(scene, large, small)) == (2, [0, 2])
+    finish(scene, scene.short, scene.room)
+    later(scene, timedelta(seconds=refusal_hold()))
+    online(scene)
+    assert (placed(scene), given(scene, large, small)) == (2, [1, 3])
 
 
 def of_another(scene: Moves, **bounds: int) -> None:

@@ -6696,6 +6696,7 @@ While the hub cannot write the standstill of a run, the run has `stands_failed` 
   - Answer: `{runs:[{id, repo, alias, head, night, started_by, state, reason, stopped_by, number, created_at, ended_at, vms:{waiting, placed, done, unfinished}, rows:{total, passed, failed}}], next_before, repositories:[{repo, alias}], setting:{task_id, free_percent}|null}`, ten runs per page, the newest first;
     a run also has `stands:{since, at, reason}|null`: since when nothing moved a run under way, when the hub noticed, and why as of then (null once it ended), one of
     `not_planned`, `not_published`, `no_task`, `no_device`, `not_started`, `not_placed`, `vm_silent`, `unknown` (ADR-2852 point 20);
+    and `lacks:{repo, alias, reason}|null`: the repository whose source GitHub refused for good and the code of the refusal, also once the run ended; the VMs it ended for that, and a run without a result, have the reason `source_missing` (ADR-2852 point 19);
     `before` is the `next_before` of the page before (null on the last), `repositories` are the ones a run can be started for, `number` is the pull request a finished run ended with
     The answer also has `nights:[{id, repo, alias, night, reason}]` and `next_nights_before`: the nights that passed without a run of a measured repository, ten per page, the newest first; `nights_before` is the `next_nights_before` of the page before;
     `nights_sort` is `newest` (as without it) or `oldest`, the order of the nights and of their pages, any other value `400 request_invalid`;

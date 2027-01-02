@@ -3,7 +3,8 @@ runner sends with a new claim, and the report of a loss. Both write the loss (`s
 whose index `measuring_job_lost` takes the row then. `TRIES` requests run one after the other, beside the runs of
 `NIGHTS` nights of the same organization with `JOBS` VMs and `ROWS` rows each, as many as the five repositories have in
 one night. The device that reports the loss has finished all but one of the most rows a VM may have, each with the
-longest line. The job that looks for a run that stands still runs beside the same volume. The tests judge no time:
+longest line. The job that looks for a run that stands still runs beside the same volume, and so does the read of the
+VMs that wait for a device, with five runs under way. The tests judge no time:
 marked `timing`, they run only in a measuring run (CONTRIBUTING, "Tests marked
 `timing`"), whose script enters what the hub recorded and fails for a statement over the bound."""
 
@@ -19,10 +20,11 @@ import pytest
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
-from agent_hub.measuring import rules, standstill, store
+from agent_hub.measuring import place, renewal, rules, standstill, store
 from tests.platform.hub import statement_budget
 from tests.platform.hub.capacity.test_moves import Moves
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.measured import measured
 from tests.platform.hub.measuring.test_place import later, line, run_of, scene, written
 from tests.platform.hub.quiet import quiet
 
@@ -60,6 +62,63 @@ _STOPPED = (
     " gen_random_uuid(), %(now)s, %(now)s, %(now)s - make_interval(secs => n), 'stopped'"
     " FROM generate_series(1, %(stops)s) AS n"
 )
+
+
+REPOS = 5
+_NIGHT = (
+    "INSERT INTO hub.measuring_run (id, org_id, repo_id, head, night, state, created_at)"
+    " SELECT gen_random_uuid(), %(org)s, repo, repeat('a', 40), CASE WHEN n > 1 THEN %(now)s::date END, 'measuring',"
+    " %(now)s FROM unnest(%(repos)s::uuid[]) WITH ORDINALITY AS t(repo, n)"
+)
+"""A run under way of each repository, the first one a renewal, whose VMs may be urgent."""
+_WAITING = (
+    "INSERT INTO hub.measuring_job (id, org_id, run_id, kind, state, cores, seconds, waits_since)"
+    " SELECT gen_random_uuid(), r.org_id, r.id, 'test', 'waiting', (ARRAY[2, 4, 8])[1 + n %% 3], n, %(now)s"
+    " FROM hub.measuring_run r, generate_series(1, %(jobs)s) AS n WHERE r.repo_id = ANY(%(repos)s::uuid[])"
+)
+_OPEN = (
+    "INSERT INTO hub.measuring_row (org_id, run_id, list, entry, job_id)"
+    " SELECT j.org_id, j.run_id, 'test-results', 'run ' || j.n || '/' || k, j.id FROM (SELECT w.*, row_number() OVER"
+    " (PARTITION BY w.run_id ORDER BY w.id) AS n FROM hub.measuring_job w JOIN hub.measuring_run r ON r.id = w.run_id"
+    " WHERE r.repo_id = ANY(%(repos)s::uuid[])) j, generate_series(1, 5) AS k WHERE (j.n - 1) * 5 + k <= %(rows)s"
+)
+_LISTED = (
+    "INSERT INTO hub.core_list_row (org_id, repo_id, branch, list, entry, state, at, result)"
+    " SELECT r.org_id, r.repo_id, b.branch, w.list, w.entry, 'run',"
+    " %(now)s - make_interval(mins => abs(hashtext(w.entry)) %% 4000), 'pass' FROM hub.measuring_row w"
+    " JOIN hub.measuring_run r ON r.id = w.run_id, (VALUES ('develop'), ('staging')) AS b(branch)"
+    " WHERE r.repo_id = ANY(%(repos)s::uuid[])"
+)
+
+
+@pytest.mark.timing
+def test_the_queue_of_the_repositories_at_volume(scene: Moves, migrated_db: HubDatabase) -> None:
+    """The read of the waiting VMs, as each pass of `measuring.place` asks it, and the end of a run that lacks a source:
+    `REPOS` runs under way with `JOBS` VMs and `ROWS` rows each, five times what production has, beside the nights
+    before. The slowest read is the row `WORK measuring.waiting` (`tests.platform.hub.measured`)."""
+    repos, now = [UUID(uuid7()) for _ in range(REPOS)], scene.now()
+    values = {"org": UUID(scene.desk.org), "repo": UUID(uuid7()), "repos": repos, "device": UUID(scene.room.id)}
+    counts = {"now": now, "nights": NIGHTS, "jobs": JOBS, "rows": ROWS}
+    with statement_budget.fixture_setup("queue"), migrated_db.admin(autocommit=False) as admin, admin.transaction():
+        admin.execute("SET LOCAL session_replication_role = replica")
+        for statement in (_RUNS, _JOBS, _SOURCES, _ROWS, _NIGHT, _WAITING, _OPEN, _LISTED):
+            admin.execute(statement, {**values, **counts})
+    quiet(
+        migrated_db,
+        *("hub.measuring_run", "hub.measuring_job", "hub.measuring_source", "hub.measuring_row", "hub.core_list_row"),
+    )
+    with transaction(scene.context.pool) as connection:
+        for _ in range(TRIES):
+            started = time.perf_counter()
+            found = store.waiting(connection, place.PER_PASS, now - timedelta(minutes=5), renewal.urgent(now))
+            measured("measuring.waiting", time.perf_counter() - started, f"{REPOS * JOBS} VMs of {REPOS} runs wait")
+            assert len({job.run_id for job in found}) == REPOS
+        placed = store.place(connection, found[0].id, UUID(scene.room.id), now, UUID(uuid7()))
+        assert placed is not None
+        started = time.perf_counter()
+        told = store.unsourced(connection, placed.job_id, placed.number, repos[1], "source_http_404", now)
+        print("ADR-1191 store.unsourced ms:", round((time.perf_counter() - started) * 1000, 1))
+        assert told == [UUID(scene.room.id)]
 
 
 @pytest.fixture

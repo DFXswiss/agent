@@ -253,6 +253,105 @@ def test_the_urgent_jobs_come_first_and_count_for_themselves(writer: psycopg.Con
     assert {one.due_at for one in store.waiting(writer, 5)} == {None}
 
 
+def ran(writer: psycopg.Connection[Any], repo: UUID, **hours: int | None) -> None:
+    """Develop's list of test runs has these rows, each of a run so many hours ago; None for one that never ran."""
+    writer.execute(
+        "INSERT INTO hub.core_list (org_id, repo_id, branch, list, path, seen_sha, seen_at, blob_sha, written_at)"
+        " VALUES (%s, %s, 'develop', 'test-results', 'docs/test-results.csv', %s, %s, %s, %s)",
+        (ORG, repo, HEAD, NOW, HEAD, NOW),
+    )
+    for entry, ago in hours.items():
+        at = None if ago is None else NOW - timedelta(hours=ago)
+        writer.execute(
+            "INSERT INTO hub.core_list_row (org_id, repo_id, branch, list, entry, state, at)"
+            " VALUES (%s, %s, 'develop', 'test-results', %s, %s, %s)",
+            (ORG, repo, entry, "never" if at is None else "run", at),
+        )
+
+
+def vm_of(seconds: int, *entries: str) -> store.Planned:
+    return store.Planned(rules.TEST, 2, seconds, tuple(("test-results", entry) for entry in entries))
+
+
+def test_the_vm_with_the_oldest_row_comes_first(writer: psycopg.Connection[Any], repo: UUID) -> None:
+    """Whatever it takes; of two with equally old rows the longer one. A row that never ran is the oldest of all, and a
+    VM whose rows all left the list comes last."""
+    ran(writer, repo, young=1, old=50, short=20, long=20, never=None)
+    rows = {"gone": 900, "young": 800, "short": 5, "long": 10, "never": 1}
+    jobs = [*(vm_of(seconds, entry) for entry, seconds in rows.items()), vm_of(2, "old", "young 2")]
+    run_id = begin(writer, repo).run_id
+    assert plan(writer, run_id, jobs)
+    seconds = [job(writer, found.id, "seconds")[0] for found in store.waiting(writer, 9)]
+    assert seconds == [1, 2, 10, 5, 800, 900]
+    # the limit keeps the first of this order, not the longest
+    assert [job(writer, found.id, "seconds")[0] for found in store.waiting(writer, 2)] == [1, 2]
+
+
+def test_a_repeated_vm_is_as_old_as_the_rows_it_still_has_to_measure(
+    writer: psycopg.Connection[Any], repo: UUID
+) -> None:
+    ran(writer, repo, old=50, young=1, middle=20)
+    assert plan(writer, begin(writer, repo).run_id, [vm_of(100, "old", "young"), vm_of(50, "middle")])
+    first = take(writer)
+    assert store.open_rows(writer, first.job_id) == [("test-results", "old"), ("test-results", "young")]
+    assert store.lost(writer, first, "vm_lost", NOW, [report(("test-results", "old"))])
+    assert [found.id == first.job_id for found in store.waiting(writer, 5)] == [False, True]
+
+
+@pytest.mark.parametrize("gives", ["placed", "refused", "lost", "done"])
+def test_the_run_that_had_its_turn_longest_ago_comes_first(
+    writer: psycopg.Connection[Any], repo: UUID, gives: str
+) -> None:
+    """However much longer its VMs take, and whatever became of the VM it had."""
+    long, short = begin(writer, repo).run_id, begin(writer, listed(writer, "invented-org/other")).run_id
+    assert plan(writer, long, [vm_of(900 - number, f"long {number}") for number in range(4)])
+    assert plan(writer, short, [vm_of(10 - number, f"short {number}") for number in range(4)])
+    given = []
+    for turn in range(4):
+        at = NOW + timedelta(minutes=turn)
+        found = store.waiting(writer, 1)
+        assert {one.run_id for one in found} == {long, short}
+        given.append(found[0].run_id)
+        placed = store.place(writer, found[0].id, DEVICE, at, SESSION)
+        assert placed is not None
+        assert store.claim(writer, placed, UUID(uuid7()), at) == "first"
+        if gives == "refused":
+            assert store.refused(writer, placed, "no_capacity", at)
+        elif gives == "lost":
+            assert store.lost(writer, placed, "vm_lost", at)
+        elif gives == "done":
+            assert store.finished(writer, placed, [], at)
+    assert given in ([long, short, long, short], [short, long, short, long])
+
+
+def test_a_missing_source_ends_what_waits_for_it_alone(writer: psycopg.Connection[Any], repo: UUID) -> None:
+    """The VM that has its links goes on, a placed one without them ends as one that waits, and the run names the
+    repository."""
+    run_id, jobs = measuring(writer, repo)
+    beside = listed(writer, "invented-org/beside")
+    source = (
+        "INSERT INTO hub.measuring_source (org_id, job_id, placement, wanted, asked_at, links, fetched_at)"
+        " VALUES (%s, %s, 1, %s, %s, NULL, %s)"
+    )
+    writer.execute(source, (ORG, jobs["pulls"].job_id, False, NOW, NOW))
+    writer.execute(source, (ORG, jobs["tasks"].job_id, True, NOW, None))
+    lacks = (jobs["tasks"].job_id, 1, beside, "source_http_404", NOW)
+    assert store.unsourced(writer, jobs["tasks"].job_id, 2, beside, "source_http_404", NOW) is None
+    assert store.unsourced(writer, *lacks) == [DEVICE]
+    assert store.unsourced(writer, *lacks) is None  # it ended a moment ago
+    assert job(writer, jobs["pulls"].job_id, "state") == ("placed",)
+    for name in ("tasks", "times"):
+        assert job(writer, jobs[name].job_id, "state, reason") == ("unfinished", rules.SOURCE_MISSING)
+    assert state(writer, run_id) == ("measuring", None)
+    assert store.finished(writer, jobs["pulls"], [report(PULLS)], NOW)
+    assert state(writer, run_id) == ("entering", None)
+    kept = writer.execute("SELECT lacks, lacks_why FROM hub.measuring_run WHERE id = %s", (run_id,)).fetchone()
+    assert kept == (beside, "source_http_404")
+    assert store.lost(writer, take(writer), "vm_lost", NOW)
+    assert store.lost(writer, take(writer), "vm_lost", NOW)
+    assert state(writer, run_id) == ("failed", "enter_unfinished")  # not for the source its tests lacked
+
+
 def test_a_job_its_device_never_started_has_no_end(writer: psycopg.Connection[Any], repo: UUID) -> None:
     """No VM ran, so there is no result and no loss; the job stays placed and can still be given back."""
     _run_id, jobs = measuring(writer, repo, start=False)

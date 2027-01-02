@@ -144,6 +144,18 @@ def test_a_member_reads_since_when_and_why_a_run_stands_still(desk: Desk, seed: 
     assert (ended["stands"], ended["stands_failed"]) == (None, None)
 
 
+def test_a_member_reads_whose_source_a_run_lacks_and_why(desk: Desk, seed: Seed) -> None:
+    """Also once it ended."""
+    [begun] = start(desk, CORE)["runs"]
+    assert listed(desk)["runs"][0]["lacks"] is None
+    lacks = "UPDATE hub.measuring_run SET lacks_why = 'source_http_404', lacks = (SELECT id FROM hub.core_repo"
+    seed.run(f"{lacks} WHERE alias = %(alias)s)", {"alias": "back"})
+    found = {"repo": None, "alias": "back", "reason": "source_http_404"}
+    assert listed(desk)["runs"][0]["lacks"] == found
+    stop(desk, begun["id"])
+    assert listed(desk)["runs"][0]["lacks"] == found
+
+
 def test_the_plan_of_a_run_that_stands_still_ends_its_standstill(desk: Desk, seed: Seed) -> None:
     """The job `measuring.plan` sends the event after its commit (`measuring.signals`)."""
     context = desk.hub.app.state.hub
