@@ -177,7 +177,7 @@ def test_a_dropped_request_without_an_answer_is_made_again(rig: Rig) -> None:
 @pytest.mark.parametrize("state", ["stopped", "failed"])
 def test_a_dropped_request_of_an_ended_session_is_not_made_again(rig: Rig, state: str) -> None:
     """The end of the session was its last request: the device adds none by a time of its own (ADR-820), also while the
-    VM runs. Red before: it asked an ended session every hour."""
+    VM runs."""
 
     async def body(env: Any) -> None:
         ck, sid = await prepared(env, state="idle")
@@ -293,6 +293,29 @@ def test_each_rest_is_checked_again_only_behind_its_own_correction(rig: Rig, mon
             for row in await due_rows(ck):
                 await store.drop_due(conn, row.session_id, due_seq=row.due_seq, at=ck.contexts.now())
         await rest.round(ck.contexts)
+        assert await due_rows(ck) == []
+
+    run(rig, body)
+
+
+def test_a_turn_ends_the_check_of_the_answer_an_update_took_back(rig: Rig) -> None:
+    """A prompt opens a turn before any round reported the correction: a request of the next rest that is dropped waits
+    its hour like every other."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, state="idle")
+        api(ck, rest.BOUND_API)
+        await observe(ck, sid, state="idle", at=AT)
+        await says(ck, sid, "git")
+        async with env.pool.connection() as conn:
+            await updated(conn)
+        assert await env.rows("SELECT recheck FROM runner.context_session") == [(True,)]
+        await turn_start(ck, sid)
+        assert await env.rows("SELECT recheck FROM runner.context_session") == [(False,)]
+        await observe(ck, sid, state="idle", at=AT)
+        ck.guest.fail["export_context"] = GuestRefused("context_export", 403, "forbidden")
+        assert await Checkpointer(ck.contexts).round() == 1
+        assert await rest.round(ck.contexts) == 1
         assert await due_rows(ck) == []
 
     run(rig, body)

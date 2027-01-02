@@ -268,7 +268,8 @@ async def working_since(conn: AsyncConnection[Any], session_id: str, at: datetim
     back each time, and prompts less than the interval apart would starve it. Only when the newest request was taken (a
     checkpoint or an identical archive: `checkpoint_state` not one of `DROP_OUTCOMES`) and none is due: a session whose
     last turn was never saved keeps its old `last_at`, so its periodic checkpoint still comes at once. Every accepted
-    prompt ends the mark of an ended turn. Returns whether the clock moved."""
+    prompt ends the mark of an ended turn, and the one of an answer an update took back (`recheck`): that rest is over.
+    Returns whether the clock moved."""
     cur = await conn.execute(
         "UPDATE runner.context_session SET last_at = GREATEST(last_at, %s) WHERE session_id = %s AND turn_ended"
         " AND due_at IS NULL AND last_at IS NOT NULL AND checkpoint_state IS NOT NULL"
@@ -277,8 +278,8 @@ async def working_since(conn: AsyncConnection[Any], session_id: str, at: datetim
     )
     moved = cur.rowcount > 0
     await conn.execute(
-        "UPDATE runner.context_session SET turn_ended = false, rest_reported = NULL, workspace_state = NULL"
-        " WHERE session_id = %s",
+        "UPDATE runner.context_session SET turn_ended = false, rest_reported = NULL, workspace_state = NULL,"
+        " recheck = false WHERE session_id = %s",
         (session_id,),
     )
     return moved
