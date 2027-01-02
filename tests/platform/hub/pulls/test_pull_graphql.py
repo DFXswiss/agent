@@ -1284,7 +1284,7 @@ def test_a_failed_run_is_awaited_unless_one_rule_says_it_is_replaced(
         model.reads(found)
         assert model.ci == "failure"
         assert not found.answers[KEY].awaited
-        assert not model.reconcile(found, reader.AGAIN_SECONDS)
+        assert not model.reconcile(found)
     finally:
         found.loop.close()
 
@@ -1443,8 +1443,8 @@ def test_a_green_ci_is_read_again_only_for_a_failed_run_an_outdated_answer_took_
     again = frozenset({row_of(passed)})
     assert taken_back(run_of(21, "CI", "failure", ended=1), known=again) == [row_of(passed)]
     assert not taken_back(run_of(21, "CI", "failure", "lint", ended=1), known=again), "a pass left out changes no CI"
-    both = known | {row_of(run_of(23, "CI", "success", ended=3))}
-    assert not taken_back(known=both), "the known newer run replaced it"
+    newer = row_of(run_of(23, "CI", "success", ended=3))
+    assert taken_back(known=known | {newer}) == [newer], "the known newer run replaced it, and no check is listed"
     found = reader.Reader(None)
     green = stored(ci="success")
     try:

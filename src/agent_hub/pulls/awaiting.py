@@ -53,7 +53,7 @@ KEEP = (
 
 def _awaited(head_sha: str, runs: list[list[Any]], unordered: bool, at: datetime) -> Awaited:
     found = frozenset(
-        derive.CheckRow("check_run", workflow, name, run, result, None if ended is None else datetime.fromisoformat(ended))
+        derive.CheckRow("check_run", workflow, name, run, result, ended and datetime.fromisoformat(ended))
         for workflow, name, run, result, ended, _ in runs
     )
     return Awaited(head_sha, found, frozenset(run for _, _, run, _, _, apart in runs if apart), unordered, at)
@@ -77,15 +77,19 @@ def _said(awaited: Awaited) -> tuple[Any, ...]:
 def keep(connection: Any, repo: Any, number: int, before: Awaited | None, now: Awaited) -> None:
     """Write what is awaited `now` where it differs from the row `before` the read; the caller owns the read of the
     pull request and holds the lock of its row (`store.write_pull`)."""
-    same = before if before is not None and before.head_sha == now.head_sha else now._replace(
-        runs=frozenset(), apart=frozenset(), unordered=False
-    )
-    if _said(same) == _said(now):
+    if before is None or before.head_sha != now.head_sha:
+        before = Awaited(now.head_sha, frozenset(), frozenset(), False, now.at)
+    if _said(before) == _said(now):
         return
     runs = [
-        [run.workflow, run.name, run.github_id, run.conclusion, run.completed_at, run.github_id in now.apart]
+        [
+            run.workflow,
+            run.name,
+            run.github_id,
+            run.conclusion,
+            None if run.completed_at is None else run.completed_at.isoformat(),
+            run.github_id in now.apart,
+        ]
         for run in sorted(now.runs, key=lambda run: run.github_id)
     ]
-    for run in runs:
-        run[4] = None if run[4] is None else run[4].isoformat()
     connection.execute(KEEP, (repo.id, number, repo.org_id, now.head_sha, Jsonb(runs), now.unordered, now.at))

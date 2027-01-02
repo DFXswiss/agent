@@ -320,8 +320,8 @@ def test_a_read_owed_for_later_keeps_no_other_reason_from_being_answered(two: Tw
 
 def kept(scene: Scene) -> list[tuple[int, str]]:
     """The results the database says are awaited on pull request 11."""
-    row = scene.one("SELECT runs FROM hub.core_pull_awaited WHERE number = 11")
-    return [] if row is None else [(run[2], run[3]) for run in row[0]]
+    awaited = "SELECT coalesce((SELECT runs FROM hub.core_pull_awaited WHERE number = 11), '[]'::jsonb)"
+    return [(run[2], run[3]) for run in scene.one(awaited)[0]]
 
 
 @pytest.mark.parametrize("outdated", ["hub", "job", "job_overtaken"])
