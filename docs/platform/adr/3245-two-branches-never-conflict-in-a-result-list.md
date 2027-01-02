@@ -6,7 +6,8 @@ It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)
 Amended by [ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md) (2026-12-27): the first field of a line may name a task or an overrun beside the mark, an entry with tasks whose times have all come is tidied although its lines are long, and a time given for an overrun counts for its run alone (points 4 and 5).
 Amended on 2026-12-30 ([#4536](https://github.com/DFXswiss/agent/pull/4536)): a row that came back holds the run of the CSV file again when that is its value of production (points 3 and 6).
 Amended on 2027-01-02 ([#5718](https://github.com/DFXswiss/agent/pull/5718)): the first line of a new entry has random characters behind its mark, because git took a removed entry and a new one for one renamed file by the chance of its hash alone, and two branches then did conflict (points 4 and 5).
-Amended on 2027-01-02 ([#5797](https://github.com/DFXswiss/agent/pull/5797)): each line of a new entry has its own random characters, because all of them behind the mark of the first line made that field longer than a CSV reader takes once an entry had some hundred long lines, and the rows of one call are several entries where their lines are more than 65,536 bytes, because a large entry meets too many pieces of another file by chance (point 4).
+Amended on 2027-01-02 ([#5797](https://github.com/DFXswiss/agent/pull/5797)): each line of a new entry has its own random characters, because all of them behind the mark of the first line made that field longer than a CSV reader takes once an entry had some hundred long lines (point 4).
+The rows of one call are several entries where their lines are more than 65,536 bytes, because a large entry meets too many pieces of another file by chance (point 4).
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
