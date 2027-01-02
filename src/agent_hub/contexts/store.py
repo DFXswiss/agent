@@ -179,7 +179,7 @@ STALE_UPLOAD = timedelta(hours=6)
 """An upload without a new chunk for this long is removed by the job `contexts.expire`."""
 CONTEXT_LOCK = 742180233
 """First key of the two-key advisory lock that serialises the quota check of one organisation, once for the checkpoints
-of its main sessions and once for the archives of its subagents (`_use`)."""
+of its main sessions and once for the archives of its subagents (`_hold_quota`)."""
 COMMIT_LOCK = 742180234
 """First key of the two-key advisory lock that serialises the commits (and their pruning) of one task."""
 _NEWEST_FIRST = (
@@ -345,13 +345,22 @@ def record_refusal(connection: Connection, device: UUID, refused: QuotaRefused, 
     )
 
 
-def _use(connection: Connection, session: SessionRow) -> int:
-    """The sealed bytes the organisation stores of the session's kind - checkpoints of main sessions or archives of
-    subagents - with the quota lock of that kind held until the transaction ends (module docstring)."""
+def _used(connection: Connection, session: SessionRow) -> int:
+    """The sealed bytes the organisation stores of the session's kind: checkpoints of main sessions or archives of
+    subagents (module docstring). It takes no lock and changes nothing."""
+    row = connection.execute(
+        "SELECT COALESCE(sum(bytes), 0) FROM hub.context_use WHERE org_id = %s AND archive = %s",
+        (session.org_id, session.child),
+    ).fetchone()
+    return int(cast(tuple[int], row)[0])
+
+
+def _hold_quota(connection: Connection, session: SessionRow) -> None:
+    """Take the quota lock of the organisation and the session's kind until the transaction ends, and put the rows
+    `_used` sums together. Only under this lock: two folds at once would count the same rows twice."""
     key = f"{session.org_id}:archives" if session.child else str(session.org_id)
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s, hashtext(%s))", (CONTEXT_LOCK, key))
-    row = connection.execute("SELECT hub.context_use_fold(%s, %s)", (session.org_id, session.child)).fetchone()
-    return int(cast(tuple[int], row)[0])
+    connection.execute("SELECT hub.context_use_fold(%s, %s)", (session.org_id, session.child))
 
 
 def put_chunk(
@@ -421,7 +430,8 @@ def put_chunk(
             piece=index,
             declared=size,
         )
-    used = _use(connection, session)
+    _hold_quota(connection, session)
+    used = _used(connection, session)
     org_limit = limits.org_bytes
     if used + len(ct) > org_limit:
         raise QuotaRefused(

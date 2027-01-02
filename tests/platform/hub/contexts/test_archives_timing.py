@@ -1,9 +1,9 @@
 """ADR-1191, ADR-5806 step 4 (timing): the calls the final archives of subagents touch answer each request within the
-maximum at the volume of months with about 2,000 ended subagents per day in one organization.
+maximum at the volume of a year with about 2,000 ended subagents per day in one organization.
 
 The volume: `OTHERS` ended subagents of `TASKS` other tasks and `OWN` ended subagents of the read task, more than the
-list answers (`LISTED`), each with its state and one complete archive of 1 MiB in `hub.context_object` - the rows the
-quota of the archives counts. The stored pieces are left out: no measured statement reads the pieces of another object.
+list answers (`LISTED`), each with its state and one complete archive of 256 KiB in `hub.context_object` - the rows the
+quota of the archives counts, and so small that a year of them stays below it. The stored pieces are left out: no measured statement reads the pieces of another object.
 
 Measured around the hub app's whole ASGI stack (`monitorops.test_notices_timing._measure`), `CALLS` calls each after
 `WARM` unmeasured ones:
@@ -34,8 +34,8 @@ from tests.platform.hub.contexts.test_archives import child_of, report
 from tests.platform.hub.monitorops.test_notices_timing import _measure
 from tests.platform.hub.quiet import quiet
 
-OTHERS, OWN, LISTED = 120_000, 1_200, 1_000
-SIZE = 1 << 20
+OTHERS, OWN, LISTED = 730_000, 1_200, 1_000
+SIZE = 256 * 1024
 PIECE = 256 * 1024
 SESSIONS_SQL = (
     "INSERT INTO hub.session SELECT r.* FROM hub.session s, generate_series(1, %(count)s) g,"

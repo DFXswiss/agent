@@ -1145,7 +1145,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
   - Columns: `id` bigint identity PK, `org_id`, `archive` boolean (index on both), `bytes` bigint; the sum of `bytes` is the sum of `size` of the live `context_object` rows of kind `context` of the organization, `archive` false for its main sessions, true for its subagents.
   - Written only by the statement triggers `context_object_use_insert`, `context_object_use_update` and `context_object_use_delete` of `context_object` (`hub.context_use_count()`, owner's rights, enabled always), in the transaction that changes the objects; every writer and a restore pass through them.
     They only add a row with the change, so no commit or removal makes an upload wait.
-  - `hub.context_use_fold(org, of_archives)` (owner's rights) answers the sum and puts the rows into one once there are more than 32; only the check of a chunk calls it, under the lock of the organization and kind.
+  - `hub.context_use_fold(org, of_archives)` (owner's rights) answers the sum and puts the rows into one once there are more than 32; only the check of a chunk calls it, under the lock of the organization and kind, and then reads the sum.
   - So the check costs the same with any number of objects, and the archives of subagents never take the room of a checkpoint.
   - Writer gets `SELECT` only; derived, no history, in no export (`agent_hub.backup.tables.EXCLUDED`).
 - Table: `context_chunk`

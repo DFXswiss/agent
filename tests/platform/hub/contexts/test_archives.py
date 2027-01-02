@@ -4,6 +4,8 @@ object, the state a device reports and the read of `GET /v1/tasks/{task}/context
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -13,10 +15,13 @@ import pytest
 from agent_hub.contexts import archives, device_state, store
 from agent_hub.contexts import outbox as handlers
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db.migrate import load_migrations, run_migrate
 from agent_hub.device.access import device_view
 from agent_hub.errors import HubError
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, Limits, error
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.storage.test_narrowed_archives import directory
 from tests.platform.hub.tasks.support import audit_rows
 
 NOTHING = {"state": None, "reason": None, "unsaved": None, "object_id": None, "at": None}
@@ -305,6 +310,42 @@ def test_the_changes_of_the_stored_bytes_are_put_together(checkpoints: Checkpoin
     sealed = checkpoints.saved(task, parent, [b"part"] * 40)
     assert used(checkpoints)[False] == sealed.manifest["size"]
     assert desk.rows("SELECT count(*) < 40 FROM hub.context_use") == [(True,)]
+
+
+def test_the_migration_counts_the_objects_stored_before_it(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """A database with stored objects: per organization the checkpoints and the archives apart, an object without its
+    session as a checkpoint, an upload in progress as well, and no object of another kind."""
+    before = directory(tmp_path / "before", leave_out={"20270102140412_context_use"})
+    assert run_migrate(hub_db.migrate_env(), directory=before)[1] == 0
+    one, two, parent, child, gone = (UUID(new_id()) for _ in range(5))
+    now = datetime(2027, 1, 2, tzinfo=UTC)
+    with hub_db.admin() as admin:
+        admin.execute("SET session_replication_role = replica")  # rows without their task, device and people
+        for session, above, path in ((parent, None, None), (child, parent, "1")):
+            admin.execute(
+                "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state,"
+                " created_at, agent_path) VALUES (%s, %s, %s, %s, %s, %s, %s, 'stopped', %s, %s)",
+                (session, one, one, one, one, above, 0 if above is None else 1, now, path),
+            )
+        for org, session, size, kind in (
+            (one, parent, 100, "context"),
+            (one, parent, 20, "context"),
+            (one, gone, 3, "context"),
+            (one, parent, 5_000, "log"),
+            (one, child, 7_000, "context"),
+            (one, child, 400, "context"),
+            (two, child, 9, "context"),
+            (two, parent, 0, "context"),
+        ):
+            admin.execute(
+                "INSERT INTO hub.context_object (id, org_id, wg_id, task_id, session_id, author_id, state, size,"
+                " created_at, updated_at, kind) VALUES (%s, %s, %s, %s, %s, %s, 'uploading', %s, %s, %s, %s)",
+                (UUID(new_id()), org, org, org, session, org, size, now, now, kind),
+            )
+    assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
+    with hub_db.admin() as admin:
+        rows = admin.execute("SELECT org_id, archive, bytes FROM hub.context_use").fetchall()
+    assert sorted(rows) == sorted([(one, False, 123), (one, True, 7_400), (two, True, 9)])
 
 
 def test_an_upload_never_waits_for_a_removal(checkpoints: Checkpoints) -> None:
