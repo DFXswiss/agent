@@ -29,9 +29,10 @@ from tests.platform.hub.device.varied_state import Varied
 from tests.platform.hub.orgs.support import World
 
 Connection = psycopg.Connection[Any]
-MOST_WAITS = 30
-"""The most waits for the database a request of a device with work may take (`driver_waits.counted`), with room for
-results that arrive in pieces: 22 to 25 were measured, 83 on develop d25a3a67."""
+MOST_TRIPS = 24
+"""The most round trips to the database a request of a device with work may take (`driver_waits.round_trips`). Measured:
+21 for the 54 statements of a device with 9 sessions and of one with 45, and 3 more where the read closes a Mac booking
+that passed; the same statements sent one after another take 37 and 40."""
 
 
 @pytest.fixture
@@ -186,22 +187,48 @@ def test_readers_in_rounds_share_the_pipeline_of_each_round(
         assert sent == [one]
 
 
-def test_a_device_with_work_waits_for_the_database_a_few_times(world: World, sent: list[str]) -> None:
-    """The reads of the device's sessions go out together round by round: the waits of a request stay within
-    `MOST_WAITS`, whatever the number of its organizations and sessions, and the sections beside the sessions are in
-    that number. Red on develop d25a3a67, which sent the reads of the sessions one after another."""
+def test_a_round_trip_is_a_statement_or_a_whole_pipeline(migrated_db: HubDatabase) -> None:
+    """`driver_waits.round_trips`: one per statement and command outside a pipeline, one per pipeline however many
+    statements it holds and however large, and in how many pieces, its results are."""
+    with timing.TimedConnection.connect(migrated_db.writer_url, cursor_factory=timing.TimedCursor) as connection:
+        connection.execute("SELECT 1")
+        for size in (1, 1_000_000):
+            with driver_waits.round_trips() as trips:
+                with connection.pipeline():
+                    cursors = [connection.execute("SELECT repeat('x', %s)", (size,)) for _ in range(20)]
+                assert all(len(cursor.fetchall()[0][0]) == size for cursor in cursors)
+            assert len(trips) == 1, trips
+        with driver_waits.round_trips() as trips:
+            for _ in range(3):
+                connection.execute("SELECT 1").fetchall()
+            connection.rollback()
+        assert len(trips) == 4, trips
+
+
+def test_a_device_with_work_turns_to_the_database_a_few_times(
+    world: World, sent: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reads of the device's sessions go out together round by round: the round trips of a request stay within
+    `MOST_TRIPS`, whatever the number of its organizations and sessions, and the sections beside the sessions are in
+    that number. Sent one after another, as on develop d25a3a67, the same reads take more."""
     varied = Varied(world)
     hub = varied.world.hub
+
+    def trips(connection: Connection) -> list[str]:
+        sent.clear()
+        with driver_waits.round_trips() as found:
+            assert answer(connection, hub, varied.runner.id, "platform", hub.clock())["sessions"]
+        return found
+
     for more in (1, 4):
         varied.grow(more)
         with hub.pool.connection() as connection:
-            for _ in range(8):  # the statements are prepared on the connection, as on one of the running hub
-                answer(connection, hub, varied.runner.id, "platform", hub.clock())
-            sent.clear()
-            with driver_waits.counted() as waits:
-                found = answer(connection, hub, varied.runner.id, "platform", hub.clock())
-        assert found["sessions"]
-        assert len(waits) <= MOST_WAITS, f"{len(waits)} waits for {len(sent)} statements"
+            together = trips(connection)
+            assert len(together) <= MOST_TRIPS, f"{len(together)} round trips for {len(sent)} statements"
+            with monkeypatch.context() as alone:
+                alone.setattr(kept, "rounds", _one_after_another)
+                apart = trips(connection)
+            assert len(apart) > MOST_TRIPS, f"{len(apart)} round trips for {len(sent)} statements"
 
 
 def test_the_state_is_the_one_every_read_would_give(world: World, monkeypatch: pytest.MonkeyPatch) -> None:

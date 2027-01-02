@@ -555,6 +555,12 @@ def test_a_main_session_held_by_the_urgency_rule() -> None:
     assert derive.derive(_inputs("failed", main_state="suspended", main_held=True, main_reason="oom")) == Attention(
         "blocked", "session_failed", "session", MAIN
     )
+    # ADR-5456: one the hub is to start waits for its place, unless it has a main session or is closed
+    due = {"repair_since": WAIT_UNTIL}
+    place = Attention("pending", "repair_place", since=WAIT_UNTIL)
+    assert derive.derive(_inputs("idle", main_id=None, **due)) == place
+    assert derive.derive(_inputs("idle", main_state="idle", **due)) == Attention("done", "idle")
+    assert derive.derive(_inputs("closed", main_id=None, **due)) == Attention("done", "closed")
     assert derive.URGENCY_HOLD[1] in derive.CATEGORIES[derive.URGENCY_HOLD[0]][1]
     assert derive.CREDIT_EMPTY[1] in derive.CATEGORIES[derive.CREDIT_EMPTY[0]][1]
     assert derive.served("blocked", "urgency_hold", owner=MAIN, ref_id=MAIN) == {

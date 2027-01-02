@@ -234,13 +234,22 @@ async def terminal_attached(conn: AsyncConnection[Any], session_id: str) -> int 
 async def mark_unanswered(conn: AsyncConnection[Any], *, at: datetime, after: timedelta) -> int:
     """A resting main session whose request was `dropped` without an answer about its workspace becomes due again
     `after` that, while its VM exists: a passing fault that outlasted the attempts must not leave its task open for
-    ever (`contexts.rest`). Returns how many became due."""
+    ever (`contexts.rest`). One that ended (`stopped`, `failed`) is never asked again: its end was its last request, and
+    the device makes no further one by a time of its own. Nor is one that ever was the main orchestrator
+    (`_NOT_ORCHESTRATOR`).
+
+    A rest whose answer an update took back (`recheck`, migration `20270101234653_rest_modes_proof`) waits for no time:
+    it is checked once its report `unknown` is queued (`rest_reported`), so the hub hears the correction first. An
+    earlier session of the task is never reported and waits for nothing. Returns how many became due."""
     cur = await conn.execute(
         f"UPDATE runner.context_session c SET due_at = %s, {_NEXT_REQUEST.format(row='c')}, attempts = 0,"
-        " next_at = NULL FROM runner.session s JOIN runner.vm v ON v.id = s.vm_id"
-        " WHERE s.id = c.session_id AND s.depth = 0 AND s.state IN ('idle', 'suspended')"
-        " AND v.state <> 'deleted' AND c.turn_ended AND c.due_at IS NULL"
-        " AND c.workspace_state IS NULL AND c.checkpoint_state = 'dropped' AND c.last_at <= %s"
+        " next_at = NULL, recheck = false FROM runner.session s JOIN runner.vm v ON v.id = s.vm_id"
+        " WHERE s.id = c.session_id AND s.depth = 0 AND c.turn_ended AND c.due_at IS NULL"
+        " AND s.state IN ('idle', 'suspended') AND v.state <> 'deleted'"
+        " AND c.workspace_state IS NULL AND c.checkpoint_state = 'dropped'"
+        " AND CASE WHEN c.recheck THEN c.rest_reported IS NOT NULL OR EXISTS (SELECT 1 FROM runner.session n"
+        " WHERE n.task_id = s.task_id AND n.depth = 0 AND (n.created_at, n.id) > (s.created_at, s.id))"
+        " ELSE c.last_at <= %s END"
         f" AND {_NOT_ORCHESTRATOR.format(column='s.id')}",
         (at, at - after),
     )
@@ -259,7 +268,8 @@ async def working_since(conn: AsyncConnection[Any], session_id: str, at: datetim
     back each time, and prompts less than the interval apart would starve it. Only when the newest request was taken (a
     checkpoint or an identical archive: `checkpoint_state` not one of `DROP_OUTCOMES`) and none is due: a session whose
     last turn was never saved keeps its old `last_at`, so its periodic checkpoint still comes at once. Every accepted
-    prompt ends the mark of an ended turn. Returns whether the clock moved."""
+    prompt ends the mark of an ended turn, and the one of an answer an update took back (`recheck`): that rest is over.
+    Returns whether the clock moved."""
     cur = await conn.execute(
         "UPDATE runner.context_session SET last_at = GREATEST(last_at, %s) WHERE session_id = %s AND turn_ended"
         " AND due_at IS NULL AND last_at IS NOT NULL AND checkpoint_state IS NOT NULL"
@@ -268,8 +278,8 @@ async def working_since(conn: AsyncConnection[Any], session_id: str, at: datetim
     )
     moved = cur.rowcount > 0
     await conn.execute(
-        "UPDATE runner.context_session SET turn_ended = false, rest_reported = NULL, workspace_state = NULL"
-        " WHERE session_id = %s",
+        "UPDATE runner.context_session SET turn_ended = false, rest_reported = NULL, workspace_state = NULL,"
+        " recheck = false WHERE session_id = %s",
         (session_id,),
     )
     return moved
@@ -730,6 +740,20 @@ async def has_object(conn: AsyncConnection[Any], session_id: str) -> bool:
     return await cur.fetchone() is not None
 
 
+async def sent_again(conn: AsyncConnection[Any], obj: StoredObject) -> bool:
+    """Whether the cached archive of `obj`, whose upload the hub expired, goes up again as it is: its session is or was
+    the main orchestrator or may have been (the mark in `runner.orchestrator_session`), so `mark_due` asks for no new
+    export, and no newer checkpoint of it is in the cache."""
+    cur = await conn.execute(
+        f"SELECT {_ORCHESTRATOR.format(column='%(session)s::uuid')}"
+        " AND NOT EXISTS (SELECT 1 FROM runner.context_object o WHERE o.session_id = %(session)s"
+        " AND o.kind = 'context' AND (o.created_at, o.object_id) > (%(at)s::timestamptz, %(object)s::uuid))",
+        {"session": obj.session_id, "at": obj.created_at, "object": obj.object_id},
+    )
+    row = await cur.fetchone()
+    return row is not None and bool(row[0])
+
+
 async def get_object(conn: AsyncConnection[Any], object_id: str) -> StoredObject | None:
     cursor = conn.cursor(row_factory=dict_row)
     await cursor.execute(f"SELECT {OBJECT_COLUMNS} FROM runner.context_object WHERE object_id = %s", (object_id,))
@@ -905,13 +929,25 @@ async def pr_link_state(
 
 
 async def link_again(conn: AsyncConnection[Any], operation_id: str) -> bool:
-    """Make a refused registration due once more (`involvement._registered`); whether there was one."""
+    """Make a registration the hub refused or put off due at once (`involvement._registered`); whether there was
+    one."""
     cursor = await conn.execute(
         "UPDATE runner.context_pr_link SET state = 'pending', next_at = NULL, updated_at = now()"
-        " WHERE operation_id = %s AND state = 'refused'",
+        " WHERE operation_id = %s AND (state = 'refused' OR (state = 'pending' AND next_at IS NOT NULL))",
         (operation_id,),
     )
     return cursor.rowcount > 0
+
+
+async def involvement_open(conn: AsyncConnection[Any], operation_id: str) -> bool:
+    """Whether the operation's row is not at the hub yet and may still come (`prlinks.register`)."""
+    cursor = await conn.execute(
+        "SELECT NOT EXISTS (SELECT 1 FROM runner.context_pr_involvement WHERE operation_id = %s"
+        " AND state <> 'pending')",
+        (operation_id,),
+    )
+    row = await cursor.fetchone()
+    return row is not None and bool(row[0])
 
 
 # -- who took part in a pull request (ADR-650) ---------------------------------------------------------------------

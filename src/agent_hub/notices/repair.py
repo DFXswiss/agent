@@ -213,10 +213,14 @@ def listed(connection: Any, device: UUID, limit: int) -> list[dict[str, Any]]:
     return found
 
 
-def takes(connection: Any, key: UUID) -> bool:
-    """Whether the notice `key` of the kind `note` is one of these messages."""
-    asked = "SELECT 1 FROM hub.core_branch_repair_order WHERE id = %s"
-    return connection.execute(asked, (key,)).fetchone() is not None
+def takes(connection: Any, device: UUID, key: UUID) -> bool:
+    """Whether the notice `key` of the kind `note` is one of these messages for a main session of the calling device.
+    Every other ID is answered as an unknown note."""
+    asked = (
+        "SELECT 1 FROM hub.core_branch_repair_order o WHERE o.id = %s AND EXISTS (SELECT 1 FROM hub.session s"
+        " WHERE s.task_id = o.task_id AND s.device_id = %s AND s.depth = 0)"
+    )
+    return connection.execute(asked, (key, device)).fetchone() is not None
 
 
 def outcome(
