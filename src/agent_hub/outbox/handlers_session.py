@@ -113,7 +113,7 @@ def _fill_vm(item: ItemContext, body: SessionTransitionBody, *, newest: bool) ->
     (`agent_runner.sessions.start.restart`) names the new one from its next step on, and the copy of `vm_ready` may have
     given the session the old one. Nothing newer of the device was taken then: a later step would have moved the
     session on, and a report of the same state again (`resync`) comes with the queue, behind this copy. A copy of
-    `vm_ready` has no older step that named a VM, and one ahead of the queue may be older than what the queue brought."""
+    `vm_ready` has no older step that named a VM, and one ahead of the queue may be older than what the queue brings."""
     if body.vm_id is None:
         return
     values = (body.vm_id, body.session_id, item.device, body.vm_id)
