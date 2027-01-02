@@ -17,7 +17,8 @@ from its newest start on, so a repeated pass changes nothing and costs little. S
 the same time: a start found twice is stored once.
 
 `tasks.compaction` keeps what the tasks show of the earlier compaction current where no transaction does
-(`agent_hub.sessions.compaction_kept`, ADR-5798); `PUT /v1/me/settings` wakes it for a new default model.
+(`agent_hub.sessions.compaction_kept`, ADR-5798); `PUT /v1/me/settings` wakes it for a new default model,
+and no pause lies between that and the pass.
 """
 
 from __future__ import annotations
@@ -66,11 +67,5 @@ JOBS = [
         at_start=True,
     ),
     Job("prompts.route_starts", INTERVAL_SECONDS, route_starts_pass, initial_delay_seconds=INTERVAL_SECONDS),
-    Job(
-        compaction_kept.JOB,
-        compaction_kept.INTERVAL_SECONDS,
-        compaction_kept.run,
-        wakeable=True,
-        spacing_seconds=compaction_kept.SPACING_SECONDS,
-    ),
+    Job(compaction_kept.JOB, compaction_kept.INTERVAL_SECONDS, compaction_kept.run, wakeable=True),
 ]

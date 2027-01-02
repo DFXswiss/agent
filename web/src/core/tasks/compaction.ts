@@ -2,8 +2,7 @@
 // (ADR-5798, 06-web.md section 8.6). The choice is made when the task is opened and stays with it: on, unless the person
 // switches it off (`compactionField`, the field `early_compaction` of `POST /v1/tasks`, sent only as `false`). The hub
 // alone decides what applies: `taskCompaction` reads its answer on the task row - the stored choice, and for the main
-// session whether it compacts earlier, at how many tokens, or why not. Whether the program of an agent a form offers has
-// a setting for it is a field of that agent's row (`combination.ts`, `early_compaction`); the client knows no such program.
+// session whether it compacts earlier, at how many tokens, or why not.
 import { isRecord } from '../registry';
 import type { TaskRow } from '../store/slices/tasks';
 

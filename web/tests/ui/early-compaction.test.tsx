@@ -1,8 +1,8 @@
 // The earlier compaction of a task's conversation in the web client (ADR-5798, 06-web.md section 8.6) in jsdom against the
 // core task world: the choice in the form "New task" and in "Capture task" (ticked; only switched off it goes with the
-// request, also in a kept one), the lines for a task that opens with an orchestrator and for an agent whose program has
-// no setting for it, and what the tab "Details" shows of
-// the hub's answer - earlier, every reason against it, the subagents of an orchestrator, and nothing for an older hub.
+// request, also in a kept one), the line for a task that opens with an orchestrator, the one fixed sentence on agent
+// programs without a setting for it, and what the tab "Details" shows of the hub's answer - earlier, every reason
+// against it, the subagents of an orchestrator, and nothing for an older hub.
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import basic from '../../../contracts/fixtures/api/config.response/valid/basic.json';
@@ -36,6 +36,7 @@ const COORDINATOR = {
   summary: { de: 'Der Hub führt.', en: 'The hub leads.' },
   needs_all: [],
 };
+const SENTENCE = /^An agent program without a setting for it ignores the choice\./;
 const answer = (t: TaskWorld, body: unknown) => {
   const { task_id, events } = body as { task_id: string; events: unknown[] };
   return {
@@ -89,6 +90,7 @@ describe('the choice of a new task', () => {
     expect(screen.getByRole('checkbox', { name: 'Compact the conversation earlier' })).toBe(check());
     expect(explained('composer.compaction.info')).toContain('Off: only when the agent program does it by itself.');
     expect(screen.queryByTestId('composer.compaction.orchestrator')).toBeNull();
+    expect(screen.getByTestId('composer.compaction.program')).toHaveTextContent(SENTENCE);
     send();
     await screen.findByTestId('task.page');
     expect(posted(t)[0]).not.toHaveProperty('early_compaction');
@@ -155,6 +157,7 @@ describe('the choice in "Capture task"', () => {
     fireEvent.click(screen.getByTestId('tickets.capture.open'));
     const check = screen.getByTestId('tickets.capture.compaction.check');
     expect(check).toBeChecked();
+    expect(screen.getByTestId('tickets.capture.compaction.program')).toHaveTextContent(SENTENCE);
     if (!early) fireEvent.click(check);
     fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Rotate keys' } });
     fireEvent.click(screen.getByTestId('tickets.capture.submit'));

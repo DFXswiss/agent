@@ -62,7 +62,6 @@ import psycopg.errors
 from pydantic import field_validator, model_validator
 
 from agent_core.signing import b64url_decode, b64url_encode
-from agent_hub import jobs
 from agent_hub.agents.notify import account_change
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.auth.ceremonies import credential_reference
@@ -479,12 +478,12 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
                 },
             ),
         )
+    if former[3] != body["model_id"]:
+        # what the person's open tasks without a model of their own show of the earlier compaction (ADR-5798)
+        compaction_kept.follow(user_id)
     for device in devices:  # the runners deliver the new fallback with the owner's sessions (KOR-50)
         hint(device, "reconcile")
     effects.flush()
-    if former[3] != body["model_id"]:
-        # what the person's open tasks without a model of their own show of the earlier compaction (ADR-5798)
-        jobs.wake(compaction_kept.JOB)
     return body
 
 

@@ -1031,10 +1031,6 @@
             }
           ],
           "description": "why the combination cannot be chosen now, null when it can: owner_decision_open for access kind subscription of google (ADR-1027 section 12 b and c; a task pin or workgroup default of it is 409 combination_unavailable with detail.reason owner_decision_open; the subscription of openai is no longer held since the owner decision of 2026-12-14). The client shows it and keeps no list of its own"
-        },
-        "early_compaction": {
-          "type": "boolean",
-          "description": "whether the agent program has a setting to compact a conversation earlier than it does by itself (ADR-5798); false: the choice early_compaction of a new task has no effect for its sessions, and a form says so; absent from older hubs"
         }
       },
       "required": [

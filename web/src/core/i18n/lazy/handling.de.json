@@ -51,7 +51,7 @@
   "compaction.label.subagents": "Subagents verdichten ihr Gespräch früher",
   "compaction.hint": "Ein: Eine Session kürzt ihr Gespräch früher und arbeitet mit der Zusammenfassung weiter. Aus: erst, wenn das Agentenprogramm es von sich aus tut. Die Wahl triffst du hier; sie gilt für den ganzen Task und seine Subagents.",
   "compaction.orchestrator": "Für den Orchestrator selbst immer aus: Er verdichtet erst, wenn das Agentenprogramm es von sich aus tut. Diese Wahl gilt für seine Subagents.",
-  "compaction.program": "Ohne Wirkung beim gewählten Agenten: Sein Programm hat keine Einstellung dafür. Die Wahl wird trotzdem gespeichert.",
+  "compaction.program": "Ein Agentenprogramm ohne Einstellung dafür beachtet die Wahl nicht. Was gilt, steht auf der Seite des Tasks.",
   "compaction.task.heading": "Verdichten des Gesprächs",
   "compaction.task.early": "Früher, ab etwa {tokens} Tokens",
   "compaction.task.full": "Erst, wenn das Agentenprogramm es von sich aus tut",

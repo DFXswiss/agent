@@ -10,7 +10,10 @@ hosted orchestrator (`../agents/test_hosted.py`)."""
 
 from __future__ import annotations
 
+import asyncio
 import json
+from collections.abc import Callable, Coroutine
+from dataclasses import replace
 from importlib.resources import files
 from typing import Any
 from uuid import UUID
@@ -21,6 +24,7 @@ import pytest
 from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.jobs import runner
 from agent_hub.sessions import compaction, compaction_kept
+from agent_hub.sessions.jobs import JOBS
 from agent_hub.stream import publish
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.kept import history
@@ -41,8 +45,7 @@ THIRD: dict[str, Any] = {"agent_program": "antigravity-cli", "provider_family": 
 @pytest.fixture(autouse=True)
 def first_pass(monkeypatch: pytest.MonkeyPatch) -> None:
     """The job as after a start of the hub: no pass of this process went before."""
-    monkeypatch.setattr(compaction_kept._Passes, "since", None)
-    monkeypatch.setattr(compaction_kept._Passes, "last", UUID(int=0))
+    monkeypatch.setattr(compaction_kept, "STATE", compaction_kept.State())
 
 
 def _small(monkeypatch: pytest.MonkeyPatch, *models: str) -> None:
@@ -77,6 +80,12 @@ def _run(desk: Desk) -> int:
     return compaction_kept.run(desk.hub.app.state.hub)
 
 
+def _lost(caplog: pytest.LogCaptureFixture) -> list[tuple[Any, ...]]:
+    """What the job logged as a lost event: the task, its old and its new value."""
+    found = [record.args for record in caplog.records if record.msg == compaction_kept.LOST]
+    return [(str(args[0]), *args[1:]) for args in found if isinstance(args, tuple)]
+
+
 def _models_run(desk: Desk) -> None:
     """The devices run a task with a chosen model (ADR-641)."""
     desk.execute("UPDATE hub.device SET features = array_append(features, 'task.model')")
@@ -96,14 +105,36 @@ def test_a_read_serves_the_column_and_derives_nothing(world: World) -> None:
     assert [row["compaction"] for row in listed.json()["tasks"] if row["task_id"] == task] == [other]
 
 
-def test_the_default_of_the_column_is_what_the_rule_says_of_an_ordinary_task(world: World) -> None:
+def test_the_default_of_the_column_is_the_historical_one_of_the_migration(world: World) -> None:
+    """A fact of a migration that never changes: it follows no later threshold, so it is compared with no live value."""
     desk = org_desk(world)
     [(found,)] = desk.rows(
         "SELECT pg_get_expr(d.adbin, d.adrelid) FROM pg_attrdef d JOIN pg_attribute a"
         " ON a.attrelid = d.adrelid AND a.attnum = d.adnum WHERE d.adrelid = 'hub.task'::regclass"
         " AND a.attname = 'compaction'"
     )
-    assert json.loads(found.split("'")[1]) == compaction.stored([True, False, "session", False, True], None, None)
+    assert json.loads(found.split("'")[1]) == {"chosen": True, "early": True, "tokens": 217_000, "reason": None}
+
+
+def test_a_stored_value_follows_a_threshold_that_changed(
+    world: World, monkeypatch: pytest.MonkeyPatch, published: publish.MemoryPublisher, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The hub starts with a new threshold: `keep` corrects a task in its transaction, the first pass of the job every
+    other one, without calling it a lost event."""
+    desk = org_desk(world)
+    kept, passed = desk.started()[0], desk.started()[0]
+    assert (_stored(desk, kept), _stored(desk, passed)) == (EARLY, EARLY)
+    monkeypatch.setattr(compaction, "EARLY_COMPACTION_TOKENS", 167_000)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert compaction_kept.keep(connection, [UUID(kept)]) == [UUID(kept)]
+        assert compaction_kept.keep(connection, [UUID(kept)]) == []
+    new = {**EARLY, "tokens": 167_000}
+    assert (_stored(desk, kept), _stored(desk, passed)) == (new, EARLY)
+    published.clear()
+    assert _run(desk) == 1
+    assert _stored(desk, passed) == new
+    assert [(frame["task_id"], frame["compaction"]) for frame in frames(published, "task")] == [(passed, new)]
+    assert _lost(caplog) == []
 
 
 # --- each input writes it ---
@@ -206,7 +237,7 @@ def test_the_task_says_what_its_main_session_gets(
 
 
 def test_a_new_default_model_wakes_the_job_which_follows_it(
-    world: World, monkeypatch: pytest.MonkeyPatch, published: publish.MemoryPublisher
+    world: World, monkeypatch: pytest.MonkeyPatch, published: publish.MemoryPublisher, caplog: pytest.LogCaptureFixture
 ) -> None:
     desk = org_desk(world)
     _small(monkeypatch, DEEPSEEK)
@@ -224,12 +255,14 @@ def test_a_new_default_model_wakes_the_job_which_follows_it(
     _default(desk, DEEPSEEK)  # the same one again: nothing to do
     assert runner.wakes(compaction_kept.JOB) == before + 1
     assert _run(desk) == 0
+    assert _lost(caplog) == []
 
 
 def test_the_first_pass_takes_every_task_and_a_later_one_the_next_of_them(
-    world: World, monkeypatch: pytest.MonkeyPatch
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """What the hub before this change or the migration left: each pass corrects it, a closed task too."""
+    """What the hub before this change or the migration left: each pass corrects it, a closed task too. What a later one
+    finds, a writer missed: each such task is logged with its old and its new value."""
     desk = org_desk(world)
     tasks = sorted(desk.started()[0] for _ in range(3))
     closed = tasks[0]
@@ -238,36 +271,213 @@ def test_the_first_pass_takes_every_task_and_a_later_one_the_next_of_them(
     desk.execute("UPDATE hub.task SET handling = 'orchestrator'")
     assert _run(desk) == 3
     assert [_stored(desk, task) for task in tasks] == [_late("handling")] * 3
+    assert _lost(caplog) == []
     desk.execute("UPDATE hub.task SET handling = 'session'")
     assert [_run(desk), _run(desk)] == [2, 1]
     assert [_stored(desk, task) for task in tasks] == [EARLY] * 3
+    assert _lost(caplog) == [(task, _late("handling"), EARLY) for task in tasks]
+
+
+def test_a_default_the_job_was_not_told_of_is_found_by_the_timed_pass_and_logged(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    desk = org_desk(world)
+    _small(monkeypatch, DEEPSEEK)
+    task, _ = _started(desk, **PLATFORM)
+    _run(desk)
+    # the first pass ended the walk at the last task, so only the look at the changed settings finds it
+    compaction_kept.STATE.last = UUID(int=2**128 - 1)
+    monkeypatch.setattr(compaction_kept, "follow", lambda _owner: None)
+    _default(desk, DEEPSEEK)
+    assert _run(desk) == 1
+    assert _stored(desk, task) == _late("window")
+    assert _lost(caplog) == [(task, EARLY, _late("window"))]
+
+
+def test_a_change_the_timed_pass_meets_before_its_event_is_no_lost_one(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The request has committed and names the person while the timed pass is writing the task already."""
+    desk = org_desk(world)
+    _small(monkeypatch, DEEPSEEK)
+    _started(desk, **PLATFORM)
+    _run(desk)
+    follow, write = compaction_kept.follow, compaction_kept._write
+    monkeypatch.setattr(compaction_kept, "follow", lambda _owner: None)
+    _default(desk, DEEPSEEK)
+
+    def told(context: Any, task: UUID) -> Any:
+        found = write(context, task)
+        follow(UUID(desk.scene.writer.id))
+        return found
+
+    monkeypatch.setattr(compaction_kept, "_write", told)
+    assert _run(desk) == 1
+    assert _lost(caplog) == []
+
+
+def test_one_task_that_fails_stops_no_other_and_is_tried_again(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    desk = org_desk(world)
+    _small(monkeypatch, DEEPSEEK)
+    tasks = sorted(_started(desk, **PLATFORM)[0] for _ in range(2))
+    _run(desk)
+    asked: list[tuple[str, float]] = []
+    write = compaction_kept._write
+    monkeypatch.setattr(compaction_kept, "next_pass", lambda job, seconds: asked.append((job, seconds)))
+    monkeypatch.setattr(
+        compaction_kept, "_write", lambda context, task: 1 / 0 if str(task) == tasks[0] else write(context, task)
+    )
+    _default(desk, DEEPSEEK)
+    assert _run(desk) == 1
+    assert [_stored(desk, task) for task in tasks] == [EARLY, _late("window")]
+    [(job, seconds)] = asked
+    assert (job, 0 < seconds <= compaction_kept.FAILED_SECONDS) == (compaction_kept.JOB, True)
+    monkeypatch.setattr(compaction_kept, "_write", write)
+    left = compaction_kept.STATE.left
+    assert [str(task) for task in left] == [tasks[0]]
+    compaction_kept.STATE.left = {task: replace(due, at=0.0) for task, due in left.items()}  # its time has come
+    assert _run(desk) == 1
+    assert _stored(desk, tasks[0]) == _late("window")
+
+
+def test_a_person_whose_tasks_could_not_be_read_is_looked_at_again(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desk = org_desk(world)
+    _small(monkeypatch, DEEPSEEK)
+    task, _ = _started(desk, **PLATFORM)
+    _run(desk)
+    _default(desk, DEEPSEEK)
+    asked: list[float] = []
+    look = compaction_kept._look
+    monkeypatch.setattr(compaction_kept, "next_pass", lambda _job, seconds: asked.append(seconds))
+    monkeypatch.setattr(compaction_kept, "_look", lambda *_args, **_named: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        _run(desk)
+    assert asked == [compaction_kept.FAILED_SECONDS]
+    monkeypatch.setattr(compaction_kept, "_look", look)
+    assert _run(desk) == 1
+    assert _stored(desk, task) == _late("window")
+
+
+# --- within the second of KONZEPT E-105 ---
+
+
+async def _until(condition: Callable[[], object]) -> None:
+    """Wait for `condition`, within the second every event has (CONTRIBUTING E-105)."""
+    async with asyncio.timeout(1):
+        while not condition():
+            await asyncio.sleep(0.005)
+
+
+def _in_its_loop(desk: Desk, scene: Callable[[], Coroutine[Any, Any, None]]) -> None:
+    """`scene` beside the real job in its loop, whose interval is an hour: only an event or the job's own retry begins
+    a pass after the first one."""
+    [job] = [item for item in JOBS if item.name == compaction_kept.JOB]
+    assert (job.wakeable, job.spacing_seconds) == (True, 0)
+
+    async def run() -> None:
+        still = replace(job, interval_seconds=3600)
+        jobs = runner.JobRunner([still], desk.hub.app.state.hub, workers=1, start_offsets=runner.no_offsets)
+        jobs.start()
+        try:
+            await _until(lambda: compaction_kept.STATE.since)
+            await scene()
+        finally:
+            await jobs.stop()
+
+    asyncio.run(run())
+
+
+def _shown(published: publish.MemoryPublisher, task: str) -> list[Any]:
+    """What the open pages were told of the task, in order."""
+    return [frame["compaction"] for frame in frames(published, "task") if frame["task_id"] == task]
+
+
+def test_a_new_default_reaches_the_page_within_a_second_also_right_behind_a_pass(
+    world: World, monkeypatch: pytest.MonkeyPatch, published: publish.MemoryPublisher
+) -> None:
+    desk = org_desk(world)
+    _small(monkeypatch, DEEPSEEK)
+    task, _ = _started(desk, **PLATFORM)
+
+    async def told(expected: dict[str, Any]) -> None:
+        await _until(lambda: expected in _shown(published, task))
+
+    async def scene() -> None:
+        for model, expected in ((DEEPSEEK, _late("window")), (None, EARLY), (DEEPSEEK, _late("window"))):
+            published.clear()
+            await asyncio.to_thread(_default, desk, model)  # the second and third right behind the pass before
+            await told(expected)
+            assert await asyncio.to_thread(_stored, desk, task) == expected
+
+    _in_its_loop(desk, scene)
 
 
 @pytest.mark.parametrize("holds", ["task", "audit"])
-def test_what_another_transaction_holds_is_left_to_the_next_pass(
-    world: World, monkeypatch: pytest.MonkeyPatch, holds: str
+def test_what_another_transaction_holds_is_written_within_a_second_of_its_end(
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    published: publish.MemoryPublisher,
+    caplog: pytest.LogCaptureFixture,
+    holds: str,
 ) -> None:
-    """The job waits for no task and only briefly for the audit lock; the next pass starts where the one that left a
-    task did, so a default changed long before is not missed."""
+    """The job waits for no task and only briefly for the audit lock, and tries the task again on its own short
+    schedule: the timed pass is an hour away."""
     desk = org_desk(world)
     _small(monkeypatch, DEEPSEEK)
     held, _ = _started(desk, **PLATFORM)
-    assert _run(desk) == 0
-    since = compaction_kept._Passes.since
-    desk.hub.clock.advance(3600)
-    _default(desk, DEEPSEEK)
     lock: dict[str, tuple[Any, tuple[Any, ...]]] = {
         "task": ("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", (held,)),
         "audit": (WAIT_AUDIT_LOCK, (AUDIT_LOCK,)),
     }
-    with desk.hub.pool.connection() as connection, connection.transaction():
-        connection.execute(*lock[holds])
-        assert _run(desk) == 0
-    assert (_stored(desk, held), compaction_kept._Passes.since) == (EARLY, since)
-    desk.hub.clock.advance(3600)
-    assert _run(desk) == 1
-    assert _stored(desk, held) == _late("window")
-    assert compaction_kept._Passes.since != since
+
+    follow = compaction_kept.follow
+    monkeypatch.setattr(compaction_kept, "follow", lambda _owner: None)  # the request needs the audit lock itself
+
+    def tried() -> int:
+        return max((due.tries for due in list(compaction_kept.STATE.left.values())), default=0)
+
+    async def scene() -> None:
+        await asyncio.to_thread(_default, desk, DEEPSEEK)
+        published.clear()
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            connection.execute(*lock[holds])
+            follow(UUID(desk.scene.writer.id))
+            await _until(tried)
+            async with asyncio.timeout(10):  # held for longer than the whole schedule
+                while tried() <= len(compaction_kept.HELD_SECONDS):
+                    await asyncio.sleep(0.01)
+            assert _late("window") not in _shown(published, held)
+        await _until(lambda: _late("window") in _shown(published, held))
+        assert await asyncio.to_thread(_stored, desk, held) == _late("window")
+
+    _in_its_loop(desk, scene)
+    assert (compaction_kept.STATE.left, _lost(caplog)) == ({}, [])
+
+
+def test_a_new_default_goes_before_the_first_pass_through_all_tasks(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pass is at other tasks when the event comes: the person's tasks are written before the next of those."""
+    desk = org_desk(world)
+    _small(monkeypatch, DEEPSEEK)
+    mine, _ = _started(desk, **PLATFORM)
+    others = [_started(desk)[0] for _ in range(3)]
+    desk.execute("UPDATE hub.task SET handling = 'orchestrator' WHERE id = ANY(%s::uuid[])", others)
+    order: list[str] = []
+    write = compaction_kept._write
+
+    def written(context: Any, task: UUID) -> Any:
+        order.append(str(task))
+        if len(order) == 1:
+            _default(desk, DEEPSEEK)
+        return write(context, task)
+
+    monkeypatch.setattr(compaction_kept, "_write", written)
+    assert _run(desk) == 4
+    assert order[1] == mine
+    assert sorted(order) == sorted([mine, *others])
 
 
 # --- the migration ---

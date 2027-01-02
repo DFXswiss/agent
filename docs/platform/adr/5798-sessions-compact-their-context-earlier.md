@@ -3,7 +3,7 @@
 Status: Accepted (2027-01-02).
 It amends decision 13 of [CLI-355](../decisions/CLI-355.md), which left the setting unset, and corrects the threshold named there.
 
-- [KONZEPT](../KONZEPT.md): [E-65](../KONZEPT.md#e-65), [E-73](../KONZEPT.md#e-73), [E-82](../KONZEPT.md#e-82), [E-101](../KONZEPT.md#e-101)
+- [KONZEPT](../KONZEPT.md): [E-65](../KONZEPT.md#e-65), [E-73](../KONZEPT.md#e-73), [E-82](../KONZEPT.md#e-82), [E-101](../KONZEPT.md#e-101), [E-105](../KONZEPT.md#e-105)
 - Deviates from DESIGN.md: no
 - Summary: A session of the platform compacts its conversation at about 217,000 tokens instead of 367,000 or more.
   Whoever opens the task can switch that off, and the main session of an orchestrator never does it.
@@ -51,6 +51,10 @@ Each figure below carries its kind: [M] measured on 2027-01-02, [R] read, [E] es
 `EARLY_COMPACTION_WINDOW` in `src/agent_hub/sessions/compaction.py` is its only place: a window of 250,000 tokens.
 Beside it stands `COMPACTION_RESERVE`, 33,000 tokens: so far below its window the first program starts to compact [M].
 The trigger point, 217,000 tokens, is derived from both, and every other place reads it or is sent the value it needs.
+
+The column default of the migration `20270102111204_early_compaction` also names 217,000, and that number is historical: it is what the rule said on the day of the migration, and a later threshold does not change it.
+Nothing shows it for long: the hub writes what applies with every task and every main session it creates.
+When the threshold changes, the hub starts with the new code, and the first pass of the job `tasks.compaction` corrects every stored row ("What the task shows").
 
 **How much context the sessions carry** [M], from the platform's usage of one workgroup, 2026-12-27 to 2027-01-02 11:00 UTC:
 
@@ -141,11 +145,12 @@ Off means that nothing is sent, and the program does what it does by itself:
 - **Third program, 1.5.30:** no setting that works, so nothing is set and the choice has no effect.
   - Its only control is the variable `AGY_CLI_AUTO_COMPACT_OVERRIDE`, and no key of its settings exists [R].
   - Its list of changes says that `agy acp`, the mode the guest starts, ignores the variable until 1.5.32 [R].
-  - The task row says so with the reason `program`, and the forms and the tab "Details" of the web client say it in words, the tab with the stored choice beside it.
-  - Before a task exists, a form reads it from the row of the agent it offers: `early_compaction` of `agent_combinations`.
-    That table is the hub's own fixed list (`agent_hub.agents.combinations.ALLOWED`), and the field is served with its other fixed facts from `compaction.setting_of`.
-    Which further program has a setting stands in the table of programs (`PROGRAM_TOOLS` of `agent_hub.agents.programs`, `compacts_at_limit`), and the number in `compaction.py` alone.
-    So no database row is derived on asking, and the client names no program.
+  - The task row says so with the reason `program`, and the tab "Details" of the web client says it in words, with the stored choice beside it.
+  - Which further program has a setting stands in the table of programs (`PROGRAM_TOOLS` of `agent_hub.agents.programs`, `compacts_at_limit`), and the number in `compaction.py` alone.
+  - Before a task exists, no form says it of the chosen agent.
+    Under the tick stands one fixed sentence, the same for every agent: an agent program without a setting for it ignores the choice, and the page of the task says what applies.
+    A page shows only what the database holds before it asks ([E-101](../KONZEPT.md#e-101)), and no stored row carries a fact of an agent program.
+    The list of combinations is code, `hub.wg_agent_default` has a row only where an administrator chose one, and the other two combination tables belong to a task or a session.
 
 The hub compares the window of the model with the threshold first: at or below 250,000 it sends nothing (reason `window`).
 
@@ -161,9 +166,15 @@ A read selects the column and derives nothing.
   - the binding of a main session to its model, by the hub's access order or by the runner's first transition;
   - a change of the handling, of the working mode `coordinator`, of the task's model or of its agent program.
 - The job `tasks.compaction` writes what no such transaction can.
-  A new default model of a person wakes it, for their open tasks without a model of their own.
-  Its first pass in a process goes through all tasks, each later one through the next 200, so a write of the hub before this change is corrected too.
-  For each task it writes it takes the audit lock first, briefly, and only tries the row; what another transaction holds is left to the next pass.
+  - A new default model of a person begins its pass at once, for their open tasks without a model of their own.
+    Each changed row reaches an open page by its frame `task`, within one second of the change ([E-105](../KONZEPT.md#e-105)).
+    `PUT /v1/me/settings` itself writes no task, because one person may own many.
+  - For each task it writes it takes the audit lock first, briefly, and only tries the row.
+    What another transaction holds is tried again after 0.1, 0.2 and then every 0.4 seconds until it is written.
+  - Its first pass in a process goes through all tasks, so a new threshold, a new model catalog and the rows the migration left are followed.
+    A change of a default model goes before each task of that pass.
+  - Every 60 seconds it looks, as the safety net, at the tasks of persons whose settings changed and at the next 200 tasks.
+    What it corrects there no event brought, so it logs the task with the old and the new value as a defect of the event path.
 - The migration enters the reason of the open tasks the rule keeps off, and every other task gets the column's default without a rewrite.
   The job's first pass writes the closed ones, each in a transaction of its own.
 - A profile of a task never makes or unmakes the hosted orchestrator after its creation, so no profile route writes it.
@@ -230,6 +241,8 @@ Nothing was built for them here:
 ## Alternatives considered
 
 - **Derive what the task shows while it is read**: refused, a page shows only what the database holds ([E-101](../KONZEPT.md#e-101)).
+- **Say in the form whether the program of the chosen agent has a setting, as a field of its row in `agent_combinations`**: refused, the hub would work that field out while the page asks.
+- **A table of the agent programs for that one fact**: refused, it would be the only stored fact of a program beside the table in the code, and a second place to keep right.
 - **One column each for the tokens and the reason**: refused, three columns would have to agree, and the one object is what the row answers.
 - **Set 1,000,000 where the choice is off**: refused, it would move today's 367,000 up and make off something new.
 - **Write a window into the second program's catalog entry**: refused, it would also change the sessions with the choice off.

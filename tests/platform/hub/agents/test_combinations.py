@@ -9,7 +9,6 @@ from agent_hub.agents import combinations, retirement
 from agent_hub.agents.combinations import ALLOWED, Combination
 from agent_hub.config import ModelCatalog
 from agent_hub.errors import HubError
-from agent_hub.sessions import compaction
 
 CATALOG = ModelCatalog(
     platform_default="vendor/platform-model",
@@ -137,7 +136,6 @@ def test_published_lists_every_row_with_its_runtime_and_relay() -> None:
         "runtime_feature": None,
         "relayed": False,
         "held": None,
-        "early_compaction": True,
     }
     assert found[3] == {
         "agent_program": "codex-app-server",
@@ -146,12 +144,7 @@ def test_published_lists_every_row_with_its_runtime_and_relay() -> None:
         "runtime_feature": "agent.codex-app-server",
         "relayed": False,
         "held": None,
-        "early_compaction": True,
     }
-    # the program without a setting to compact a conversation early, as the one rule holds it (ADR-5798)
-    without = {row["agent_program"] for row in found if not row["early_compaction"]}
-    assert without == {item.program for item in ALLOWED if compaction.setting_of(item.program) is None}
-    assert without == {"antigravity-cli"}
     assert found[5]["held"] == "owner_decision_open"
     # held exactly where the hub refuses the combination (`OPEN`), from the one table
     held = {(row["agent_program"], row["provider_family"], row["access_kind"]) for row in found if row["held"]}

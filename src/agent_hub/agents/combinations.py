@@ -251,12 +251,8 @@ def models_of(catalog: ModelCatalog, combination: Combination) -> tuple[str, ...
 
 def published() -> list[dict[str, Any]]:
     """`agent_combinations` of `GET /v1/workgroups/{wg}`: every allowed combination with the device feature it needs,
-    whether it runs through the relay, `held` - why it cannot be chosen now (`owner_decision_open` for a
-    combination of `OPEN`, else null) - and `early_compaction`, whether its program has a setting to compact a
-    conversation early (ADR-5798, `agent_hub.sessions.compaction.setting_of`): the client shows what the hub holds
-    and keeps no list of its own."""
-    from agent_hub.sessions import compaction  # noqa: PLC0415 - its rule reads the handling, which reads this module
-
+    whether it runs through the relay, and `held` - why it cannot be chosen now (`owner_decision_open` for a
+    combination of `OPEN`, else null): the client shows what the hub holds and keeps no list of its own."""
     return [
         {
             "agent_program": item.program,
@@ -265,7 +261,6 @@ def published() -> list[dict[str, Any]]:
             "runtime_feature": item.runtime_feature,
             "relayed": item.relayed,
             "held": OWNER_DECISION_OPEN if item in OPEN else None,
-            "early_compaction": compaction.setting_of(item.program) is not None,
         }
         for item in ALLOWED
     ]

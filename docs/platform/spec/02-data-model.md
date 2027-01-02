@@ -330,7 +330,8 @@ Size limits from `04-crypto.md` E8.
     The main session of an orchestrator does not follow it (`agent_hub.sessions.compaction`); the subagents do.
   - Column `compaction` jsonb NOT NULL (the same migration, KONZEPT E-101): what the task row of the API shows, `{chosen, early, tokens, reason}`, for the newest main session of the task.
     `agent_hub.sessions.compaction_kept` writes it in the transaction that changes an input of the rule, and the job `tasks.compaction` where no transaction does; no read derives it.
-    Its default is the answer for an ordinary task, `{"chosen": true, "early": true, "tokens": 217000, "reason": null}`.
+    A new default model of the task's owner reaches it by that job within one second.
+    Its default is what the rule said of an ordinary task when the migration was written, `{"chosen": true, "early": true, "tokens": 217000, "reason": null}`; a later threshold leaves the default, and the job corrects the rows.
     The same migration adds `hub.session.early_compaction` boolean NULL: what the `subagent.request` of a child named itself, NULL to follow the task.
 - Table: `org_task_handling`
   - Columns: `org_id` PK (no FK), `orchestrator_model`, `executor_model`, `session_model` (model IDs, 1-128 characters), `default_handling` CHECK in (`todo`,`session`,`orchestrator`), `set_by`, `set_at`; writer grants SELECT, INSERT, UPDATE; history trigger `org_task_handling_history` (hub migration `20261212092241_task_handling`, ADR-1012 §4)

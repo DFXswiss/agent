@@ -195,8 +195,6 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   const current = setup?.currentAccess === true || otherDefault;
   const picked = setup?.combinations.find((row) => offered(row) && sameTriple(row, agentPick ?? null));
   const agent: AgentTriple | null = setup === null ? null : (picked ?? (current ? null : initialTriple(setup)));
-  // what the hub says of that agent (its row), also of a preselected one
-  const agentRow = setup?.combinations.find((row) => sameTriple(row, agent));
   // the field is shown while the hub lists a row that can be chosen, or the migrated default
   const agentField = setup !== null && (current || initialTriple(setup) !== null);
   // null: untouched - the workgroup default's model while the agent is the default's, else the family's default
@@ -571,7 +569,6 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
           onChange={setEarly}
           disabled={sending}
           orchestrator={orchestrator || (!todo && modes.includes(COORDINATOR))}
-          ineffective={!todo && agentRow?.early_compaction === false}
           testId="composer.compaction"
         />
         <div className="flex items-center gap-4">

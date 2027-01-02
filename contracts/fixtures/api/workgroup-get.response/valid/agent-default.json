@@ -49,17 +49,7 @@
       "access_kind": "subscription",
       "runtime_feature": null,
       "relayed": false,
-      "held": null,
-      "early_compaction": true
-    },
-    {
-      "agent_program": "antigravity-cli",
-      "provider_family": "google",
-      "access_kind": "api_key",
-      "runtime_feature": "agent.antigravity-cli",
-      "relayed": true,
-      "held": null,
-      "early_compaction": false
+      "held": null
     }
   ],
   "agent_program_choice": true

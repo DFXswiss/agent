@@ -9,8 +9,6 @@ Additive, [ADR-5798](../../docs/platform/adr/5798-sessions-compact-their-context
   `chosen` is the stored choice; the other three say what applies to the task's newest main session.
   The hub stores all four whenever an input changes, so a read derives nothing.
   `reason` is `hosted`, `handling` or `mode` for an orchestrator, `program` for the third agent program, which has no setting, `choice` or `window`, and null while it compacts early.
-- `api/objects.json` `agent_combination_row`: the new optional `early_compaction` (boolean), whether the agent program has a setting for it.
-  A form that offers the agents reads it there and knows no program by name; a row without it says nothing.
 - `api/device-state.response.json`: the new optional `compact_tokens` of a session's entry, left out for a session that does not compact early, and the constant `child_compaction: true`.
   An older runner reads past both.
 - `api/device-operations.request.json`: the new optional `child_compaction` (`task`, `on`, `off`) for `subagent.request`; a runner names it only to a hub whose device state says `child_compaction`.

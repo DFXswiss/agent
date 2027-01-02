@@ -5,10 +5,15 @@ and the device state names the same one afterwards."""
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
+import psycopg
 import pytest
 
-from agent_hub.sessions.compaction import EARLY_COMPACTION_WINDOW
+from agent_hub.agents.combinations import RUNTIME_FEATURES
+from agent_hub.device.features import CHILD_PROGRAM, MODEL_ACCESS_ORDER
+from agent_hub.operations import register
+from agent_hub.sessions.compaction import EARLY_COMPACTION_TOKENS, EARLY_COMPACTION_WINDOW
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_child_retry import _announce, _attempts, _refuse, _room
 from tests.platform.hub.orgs.support import Actor
@@ -101,6 +106,65 @@ def test_a_child_on_another_device_gets_its_number_there(
     child, kept = _child(ops, body["operation_id"])
     assert kept == stored
     assert _listed(ops, other)[child] == tokens
+
+
+def _runs(ops: Ops, owner: psycopg.Connection[Any], task: str, program: str, family: str) -> None:
+    """The task is one of the agent program `program`."""
+    # the hub changes no task's combination (`task_combination_fixed`), so the database's owner clears it first
+    owner.execute("DELETE FROM hub.task_combination WHERE task_id = %s", (task,))
+    ops.desk.execute(
+        "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+        " VALUES (%s, %s, %s, 'api_key', clock_timestamp())",
+        task,
+        program,
+        family,
+    )
+
+
+def _announces(ops: Ops, program: str, *further: str) -> None:
+    """The device runs the program and announces nothing else than `further`."""
+    runs = [CHILD_PROGRAM, *filter(None, [RUNTIME_FEATURES.get(program)]), *further]
+    ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", runs, ops.device.id)
+
+
+def test_a_child_of_the_third_program_is_given_nothing(ops: Ops, owner: psycopg.Connection[Any]) -> None:
+    """The program has no setting for it. The hub refuses a subagent of it before it has a child (ADR-1027 section 13),
+    so the answer of its registration names no number, and the rule of the answer gives such a child none."""
+    task, parent = ops.session()
+    body = {**ops.request(parent, SUBAGENT), "child_compaction": "on"}
+    child = ops.register(body).json()["child_session_id"]
+    _runs(ops, owner, task, "antigravity-cli", "google")
+    with ops.hub.pool.connection() as connection:
+        assert register._child_compaction(connection, UUID(child), None) == {}
+    _announces(ops, "antigravity-cli", MODEL_ACCESS_ORDER)
+    answer = ops.register({**ops.request(parent, SUBAGENT), "child_compaction": "on"}).json()
+    assert (answer["state"], answer["error_code"]) == ("rejected", "combination_unavailable")
+    assert "child_compact_tokens" not in answer
+
+
+@pytest.mark.parametrize("names_model", [True, False], ids=["child_model", "no-child_model"])
+@pytest.mark.parametrize(
+    ("program", "family", "tokens"),
+    [("claude-code", "claude", EARLY_COMPACTION_WINDOW), ("codex-app-server", "openai", EARLY_COMPACTION_TOKENS)],
+)
+def test_the_answer_names_what_the_program_of_the_child_is_given(
+    ops: Ops, owner: psycopg.Connection[Any], *, program: str, family: str, tokens: int, names_model: bool
+) -> None:
+    """The window for the first program and the trigger point for the second; the same for a runner that obeys no
+    access order, whose answer names no `child_model`."""
+    _announces(ops, program, *([MODEL_ACCESS_ORDER] * names_model))
+    task, parent = ops.session()
+    _runs(ops, owner, task, program, family)
+    body = {**ops.request(parent, SUBAGENT), "child_compaction": "task"}
+    response = ops.register(body)
+    assert response.status_code == 200, response.text
+    answer = response.json()
+    assert (answer["state"], answer.get("child_elsewhere", False)) == ("accepted", False)
+    assert (answer.get("child_program", {}).get("agent_program", "claude-code"), "child_model" in answer) == (
+        program,
+        names_model,
+    )
+    assert answer["child_compact_tokens"] == _listed(ops, ops.device)[answer["child_session_id"]] == tokens
 
 
 def test_an_older_runner_gets_no_field_it_would_refuse(ops: Ops) -> None:
