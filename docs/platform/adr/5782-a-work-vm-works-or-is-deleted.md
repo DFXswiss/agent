@@ -2,6 +2,7 @@
 
 Status: Accepted (2027-01-02) · Decision of the owner.
 It amends addendum 4 of [ADR-059](059-work-vm-on-request.md) and the keep time of [ADR-820](820-a-device-decides-nothing.md) for the work VMs of a device.
+Amended by step 3 of [ADR-5898](5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (2027-01-02, #5945): the hub keeps no disk of a placement on its target any more, so points 5 and 6 and the second consequence below hold no longer for placements; a target deletes the VM once the hub answered the end, and `decisions.idle.workvm_keep_stopped_s` is no decision any more.
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-84](../KONZEPT.md#e-84)
 - Deviates from DESIGN.md: no

@@ -13,6 +13,7 @@ That holds for "A work VM runs on the device of the session that uses it", for a
 Amended by [ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-program.md) (2026-12-26): sections 1 and 7, a child that joins a running session VM of its workgroup and program needs no room of the device and books nothing there; the others book the new VMs they need together.
 Amended by [ADR-1284](1284-the-least-strained-device-first.md) decision 6 (2026-12-15, the owner's rule that a bug fix never sits behind a switch): the hub switch `AGENT_HUB_CAPACITY_MOVE` is removed, and everything this decision puts behind it is always on.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the idle time of a session (`SESSION_IDLE_SECONDS`), the queue time of a work VM (`WORKVM_QUEUE_SECONDS`) and the time a stopped work VM is kept (`WORKVM_KEEP_STOPPED_SECONDS`) are the hub's `idle.session_s`, `queue.workvm_s` and `idle.workvm_keep_stopped_s`, sent in the device state's `decisions`.
+Amended by [ADR-5898](5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) step 3 (2027-01-02): no stopped work VM is kept any more, so the keep time is gone and a move finds no stopped one.
 
 - [KONZEPT](../KONZEPT.md): [Idee 38](../KONZEPT.md#k-idee-38), [§7 Punkt 6](../KONZEPT.md#k-7-b6), [E-02](../KONZEPT.md#e-02), [E-35](../KONZEPT.md#e-35), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no

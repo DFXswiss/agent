@@ -120,7 +120,7 @@ def _estate(desk: Desk, migrated_db: HubDatabase) -> tuple[list[str], str]:
 
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
-def test_a_stop_and_a_resume_answer_within_the_maximum_at_production_volume(
+def test_a_stop_and_a_resume_answer_within_the_maximum_at_production_volume(  # noqa: PLR0915 - one measurement
     world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     desk = Desk(org_device_scene(world))

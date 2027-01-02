@@ -557,11 +557,11 @@ class PlacedTarget:
     async def _keep(
         self, placement: str, alive: asyncio.Task[None] | None, refused: str | None, *, looked: bool
     ) -> None:
-        """The VM of the placement stops and its disk stays (module docstring, "A stop of an older hub keeps the disk"): the
-        hub stopped it, or its start failed or got no answer, which `refused` reports. A disk that is gone ends the placement; a
-        first start that failed before it was known whether there is one (not `looked`), and there is none, is only
-        `refused`. `alive` keeps the lease until then, of a placement this daemon carried. A failure here leaves the
-        disk to the next list."""
+        """The VM of the placement stops and its disk stays (module docstring, "A stop of an older hub keeps the
+        disk"): the hub stopped it, or its start failed or got no answer, which `refused` reports. A disk that is gone
+        ends the placement; a first start that failed before it was known whether there is one (not `looked`), and
+        there is none, is only `refused`. `alive` keeps the lease until then, of a placement this daemon carried. A
+        failure here leaves the disk to the next list."""
         self.kept.add(placement)  # before nothing owns the VM any more: `_clear` leaves it
         self.owned.pop(placement, None)
         self.begun.discard(placement)

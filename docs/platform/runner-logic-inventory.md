@@ -1420,7 +1420,7 @@ covers that.
   - Verdict: moves
   - Kind: threshold, schedule, local-state
   - Where: `src/agent_runner/workvm/manager.py` `WorkVms.idle_pass` (2723), `WorkVms._idle_one` (2745), `WorkVms._expired` (3958), `WorkVms.stop` (2509)
-  - Decides: stops a VM after `WORKVM_IDLE_SECONDS` (600) without a call or job and deletes a stopped VM with its disk after `WORKVM_KEEP_STOPPED_SECONDS` (86400).
+  - Decides: deletes a VM with its disk after the hub's `idle.workvm_s` (600) without a call or job, and a stopped one that still exists with the next pass (ADR-5782, ADR-5898 step 3).
   - Package: WP-03
 - ID: WV-17
   - Risk: high

@@ -10,11 +10,11 @@ It ends what the switch left behind, every `INTERVAL_SECONDS` in every hub proce
 switch is on (no statement):
 
 - every running placement, and every one from before ADR-5898 step 3 that is stopped or being resumed, ends `cancelled`
-  with the reason `switched_off`. The source's next poll of the closed ticket answers it (`store.closed_answer`), so the source
-  ends its record of the VM; the target gets the hint `reconcile`, since a stopped VM sends no report, its orders no
-  longer list the placement and a report answers `cancelled`, so it deletes the VM and its disk. A placement that
-  ended before the job came to it (`lost`, `ended`, or `cancelled` for another reason) keeps its state and reason, and
-  the poll answers those;
+  with the reason `switched_off`. The source's next poll of the closed ticket answers it (`store.closed_answer`), so
+  the source ends its record of the VM; the target gets the hint `reconcile`, since a stopped VM sends no report, its
+  orders no longer list the placement and a report answers `cancelled`, so it deletes the VM and its disk. A placement
+  that ended before the job came to it (`lost`, `ended`, or `cancelled` for another reason) keeps its state and
+  reason, and the poll answers those;
 - a placement whose VM never ran ends the same way only once its source fell silent: its ticket's time
   (`hub.work_start.expires_at`, which every poll of the open ticket sets anew) lapsed `SILENT` ago or longer. The
   ticket's grant goes back and the ticket stays open, as on the target's report of a source that is gone

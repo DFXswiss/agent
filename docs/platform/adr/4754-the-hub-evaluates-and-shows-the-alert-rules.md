@@ -28,7 +28,7 @@ Status: Accepted (2026-12-31), on the order to give the platform an operations v
    The longest durations start again with each measurement: a second reader would take them from the first, so the text is measured once for both.
    Three counters have a second part, which the mirror process (ADR-4716) writes into a file beside the hub's; the hub reads it, and while that process runs the jobs and its file is missing or old, a rule about them has no data.
 4. **A rule is evaluated by an equal input or not at all.**
-   35 rules have one (one fewer by ADR-4525); 35 are `no_data` with their reason (`08-monitoring.md` §6.5).
+   36 rules have one (one fewer by ADR-4525, one more by ADR-5898); 35 are `no_data` with their reason (`08-monitoring.md` §6.5).
    Two rules the hub could have judged by something close are among the 35: the capacity in a heartbeat counts the warm VMs of the pool as free, and the audit of a wipe names its first failure and never its end.
 5. **No data is never in order.**
    An input that is missing, too old or without its past gives `no_data`.

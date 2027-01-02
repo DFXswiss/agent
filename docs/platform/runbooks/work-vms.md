@@ -311,18 +311,15 @@ its content moves to a volume without one, with supported commands only (`agent_
 - Work VMs are temporary.
   The runner tears a VM down:
   - when the session releases it;
-  - after 10 minutes idle (`decisions.idle.workvm_s`) it is stopped: the slot is free, the disk stays, the next command
-    starts it again; a stopped VM is deleted after a day (`decisions.idle.workvm_keep_stopped_s`).
-    A stopped VM leaves its disk on the device, an open deviation of rule E-96 (ADR-2020 O-2020-5).
-    The stopped VM of a suspended session that held nothing unsaved is deleted within about a minute of its checkpoint
-    (`session_paused`); `runner.workvm stopped … unsaved=<cause>` says why another one stays (13-work-vm.md §7);
+  - after 10 minutes idle (`decisions.idle.workvm_s`): it is deleted with its disk, and the next command gets a fresh one (ADR-5898).
+    No work VM stays stopped on a device: one a failure left stopped goes with the next pass, and the alert `agent-runner-workvm-stopped` names a device where one stays (§5).
     Slots in use:
     `agent-runner status` (`runner.status.workvm`) and the metrics `agent_runner_workvm_slots{state}` and
     `agent_runner_workvm_requests_waiting` (ADR-059 addendum 4);
   - when the session ends or the task closes;
   - when it restarts (no resume);
   - on a boundary failure (a watcher that is only missing: after 3 minutes, HOT-57) it ends every VM at once (`runner.workvm boundary_failed stopped=<n> deleted=<n>`).
-    The work VMs of the sessions stay stopped with their files and start again on the next call once the boundary holds; the others are deleted (13-work-vm.md §6.4).
+    The work VMs of the sessions stay stopped with their files while the boundary does not hold; once it holds again a call starts one again, and the next idle pass deletes the others (13-work-vm.md §6.4, §7).
 
   No run is logged since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md); the session reads its output with `workvm_output`, and the runner's log names every deletion of a work VM with its reason (`runner.workvm deleted`).
 - Monitoring: device → VM → session → work VM (CPU, RAM, disk, network, runtime).
@@ -405,6 +402,12 @@ its content moves to a volume without one, with supported commands only (`agent_
     Until then the daemon holds the start reconciliation and the slot pass (`runner.workvm reconcile_held cause=volume_not_in_place`, `slot_pass_held cause=volume_not_in_place`): work VMs left from before the restart keep their rows, wait for the volume and are taken up again with their instances once it is back; they never stop the work VM task.
     A new start and the resume of a stopped VM wait up to 90 s for the volume (a tool call not); then a `workvm.request` is answered `workvm_unavailable` with the volume's sentence and a tool call that resumes a stopped VM the tool error `unavailable` ("The stopped work VM could not start yet: " and that sentence; log `runner.workvm unavailable cause=volume`);
     a stopped VM keeps its disk (`deletion_held step=resume` when its start found no instance or failed otherwise while the volume is away; with `cause=relist_failed` or `cause=instance_present` the answer says that the stopped VM could not be started yet and is kept, not that the volume is not mounted).
+- Symptom: Alert `agent-runner-workvm-stopped` (gauge `agent_runner_workvm_stopped` above 0 for 5 minutes)
+  - Meaning: a work VM that did its work is stopped and not deleted.
+    Its deletion fails (log `runner.workvm delete_failed workvm_id=…`), the boundary or the volume of the slot homes is away (`deletion_held`), or the hub did not confirm the end of a VM it placed here (`disk_held`)
+  - Action: nothing for a boundary or a volume that comes back: the runner repeats the deletion with every pass.
+    A deletion that keeps failing names Lima's error in the same log line; repair that cause, and the next pass deletes the VM.
+    The capacity of the device in `GET /v1/platform/fleet` names how many there are and the bytes they hold (`work_vms_stopped`, `work_vms_stopped_bytes`)
 - Symptom: Alert `agent-runner-workvm-volume` (gauge `agent_runner_workvm_volume_ok` 0), log `runner.alert workvm_volume problem=…`, `runner.workvm volume_remount_failed`, sessions answer "disk volume of the work VMs is not mounted"
   - Meaning: the volume was unmounted while the device ran (seen 2026-12-04 on a runner device while macOS prepared an update: `com.apple.MobileSoftwareUpdate` unmounts and mounts volumes) and the daemon could not mount it back
   - Action: The daemon mounts it back by itself (`runner.workvm volume_remounted`, then `volume_restored`).

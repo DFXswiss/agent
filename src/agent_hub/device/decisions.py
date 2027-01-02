@@ -19,8 +19,8 @@ statement, together with the device's kind and class, and builds `decisions` fro
   without a class or for cores its class does not offer), `idle` `{session_s, vm_s, workvm_s, browser_s, mac_s,
   mac_lost_s}` (and for older runners `FORMER_KEEP`), `queue` `{workvm_s, mac_s}`, `pool` `{session, workvm}`,
   `workvm` `{max_size, max_size_by_person}` (the cores of the largest work VM, and whether a person set them for this
-  one device, `_workvm`: only such a value holds a test VM or a CI VM, ADR-2054 as corrected since), `context` `{interval_s,
-  workspace_mib, transcript_mib, wait_s}`, `log_max_mib`, `browser` `{live_max_kbps, search_url}` and
+  one device, `_workvm`: only such a value holds a test VM or a CI VM, ADR-2054 as corrected since), `context`
+  `{interval_s, workspace_mib, transcript_mib, wait_s}`, `log_max_mib`, `browser` `{live_max_kbps, search_url}` and
   `guest_operator_root`. A leaf without a stored value is left out, and so
   is a group without any leaf: the device then refuses the work that needs it with `decision_missing <field>` and
   applies no default of its own (`agent_runner.decisions`).
@@ -301,9 +301,10 @@ GIVES_WAY = ("session_s", "vm_s")
 """The leaves of `idle` that give way to waiting sessions: only they hold a session VM."""
 FORMER_KEEP = {"workvm_keep_stopped_s": 86_400}
 """What is left in `idle` of the time a device kept the disk of a stopped work VM (ADR-5898 step 3). No decision: no
-work VM is kept stopped any more, and a runner since then reads past it. A runner before it offers no work VM without this
-leaf and restarts itself when it changes, so the hub sends its former default until `runner_version.MINIMUM` has passed
-the last such runner (contracts/changes/WORKVM-DELETED.md). A value stored for the former decision is not read."""
+work VM is kept stopped any more, and a runner since then reads past it. A runner before it offers no work VM without
+this leaf and restarts itself when it changes, so the hub sends its former default until `runner_version.MINIMUM` has
+passed the last such runner (contracts/changes/WORKVM-DELETED.md). A value stored for the former decision is not
+read."""
 _stored_idle = _group("idle")
 
 

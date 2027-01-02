@@ -1023,8 +1023,8 @@ refused address-independently; private ranges are in the table.
   - Limit: when the process of the daemon ends before these calls do (its time limit at the stop, a crash), a VM may run on until the first round of the next daemon.
 - A stopped VM does not start while the boundary does not hold: the call or request is refused with the reason and the sentence that the VM is kept with its files.
   It starts again with its disk on the next call once the boundary holds (§7).
-  The time a stopped VM is kept (`decisions.idle.workvm_keep_stopped_s`) does not run meanwhile, since no session can fetch its files, and it is not deleted then, neither for its age nor for its disk.
-  A stopped VM goes for its age or for its disk only while it is still stopped since the stop that was looked at: one a call started again, one a call waits for, or one whose keep time the guard renewed meanwhile, stays with its files.
+  It is not deleted meanwhile, since no session can fetch its files; the first idle pass after the boundary holds again deletes it (§7).
+  A stopped VM goes only while it is still stopped since the stop that was looked at: one a call started again, one a call waits for, or one the guard stopped anew meanwhile, stays for that pass.
 - HOT-57: the runner's check includes the watcher: without a fresh `ok` state no new work VM starts (`watcher_down`)
   even when the anchor loaded once still looks right.
   Running work VMs are ended at once on every other problem;
@@ -1086,8 +1086,8 @@ block drop out quick on ! utunN proto udp from any to any user unknown
 machine-id at first boot (cloud-init new instance-id).
 ## 7. Capacity, lifetime, restart (temporary VMs, ADR-059 decisions 8 and 11)
 
-> Target of [ADR-5898](../adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (2027-01-02, rule [E-112](../KONZEPT.md#e-112)): a work VM that has done its work is deleted completely, no idle work VM is stopped with a kept disk, and only a work VM its session expressly ordered kept stays, stored centrally and not on a device.
-> This section changes with the pull requests of steps 3, 5 and 6 of ADR-5898 and describes today's state until each of them is merged.
+> Rule [E-112](../KONZEPT.md#e-112), [ADR-5898](../adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (2027-01-02): a work VM that has done its work is deleted completely, on every device (step 3, built with #5945).
+> Target of its steps 5 and 6, not built yet: a work VM its session expressly ordered kept stays, stored centrally and not on a device.
 
 - RAM budget of 05 §3.4 shared: a work VM holds `memory_mib` while `starting|running|deleting`.
   A new work VM is
@@ -1104,19 +1104,23 @@ machine-id at first boot (cloud-init new instance-id).
 - **A work VM works or is deleted** ([ADR-5782](../adr/5782-a-work-vm-works-or-is-deleted.md), 2027-01-02): the runner never stops a work VM of its own accord to keep its disk.
   Wherever this document says so - idle, a session that ended or was suspended, a slot or memory given to another VM, an organization without credit -, the runner deletes the VM instead, with that reason and without a look for unsaved work (`WorkVms.retire`).
   The log line is `runner.workvm deleted workvm_id=<id> … reason=<reason>`.
-  A VM on another device ends with its placement.
-  A stopped VM that still exists - one from before this rule, or one a failure left stopped - is deleted by the next idle pass without a keep time, while the network boundary holds and the volume of the slot homes is in place.
-  What this document says of a stopped VM (its resume, its keep time `decisions.idle.workvm_keep_stopped_s`, the give-back for suspended sessions) holds only for those until that pass, and for the disk of a placement the hub keeps on its target.
+  A VM on another device ends with its placement, and its target deletes it with its disk (§12.2d).
+- **The three ends of a work VM** (rule E-112, ADR-5898 section 2): its agent ended, its agent released it, or it ran nothing for the idle time the hub names.
+  Each deletes the whole VM: its instance, its disk, its scratch directory and its slot; its row in the runner's store is `deleted` and names it as live no more.
+- A stopped VM that still exists - one from before this rule, also one whose session or task is gone, or one a failure left stopped - is deleted by the next idle pass without a keep time, while the network boundary holds and the volume of the slot homes is in place.
+  What this document says of a stopped VM (its resume, the give-back for suspended sessions) holds only for those until that pass.
+- **A deletion that fails** stays in the store (`deleting`, or `stopped`), is named in the log (`runner.workvm delete_failed`) and is repeated by the next pass.
+- **Stopped work VMs are counted** (contracts/changes/WORKVM-DELETED.md): the capacity of every heartbeat names `work_vms_stopped`, the work VMs that run no more and are not deleted yet, a failed deletion included, and `work_vms_stopped_bytes`, the bytes they hold.
+  Both are 0 in the normal state; `GET /v1/platform/fleet` shows them per device, and a number above zero for 5 minutes raises the alert `agent-runner-workvm-stopped` (08-monitoring.md section 5).
 - **Slots** (ADR-059 addendum 4, 05-runner.md §3.7): a slot is held only by a VM that is not stopped.
   An idle VM (no
-  call, no call in progress and no running job for `decisions.idle.workvm_s`, default 600) is **stopped**
-  (`workvm.state` `stopped`, reason `idle`; the chat line "Arbeits-VM angehalten, ungenutzt – startet bei Bedarf
-  neu"), keeps its disk and starts again in its own slot on the next call or request; the slot pass of the daemon
+  call, no call in progress and no running job for `decisions.idle.workvm_s`, default 600) is **deleted** with its
+  disk (reason `idle`), and the next call or request gets a fresh one; the slot pass of the daemon
   task frees slots whose VM is gone, no longer runs or whose sessions all ended (held while the volume of the slot
   homes is away, §6.1).
 - **Teardown** (`limactl delete -f`, row `deleted`, `workvm.state` `deleted` with reason and runtime): `released`
   (`workvm.release`; also a main session's own start in flight that `workvm.request` of the task VM gives up, §7),
-  `idle` (a stopped VM after `decisions.idle.workvm_keep_stopped_s`, default 86400, or the oldest stopped
+  `idle` (an idle VM, a stopped one that still exists, or the oldest stopped
   VM when the measured disk room is short for a waiting request, one that held nothing unsaved first), `session_ended`
   (scope `session`: its session reached a final state or `stopped`; scope `task`: no session of the task is in an
   active state any more, and after an end for a move of the workgroup VM no job runs in it, 05-runner.md §3.6 step 0), `task_closed` (the device state names the session's task closed, `task_closed: true`: the
@@ -1179,7 +1183,7 @@ machine-id at first boot (cloud-init new instance-id).
   is answered `workvm_unavailable` with the volume's sentence, a call the tool error `unavailable` with "The stopped
   work VM could not start yet: " and that sentence (§6.1).
   A VM that does not start and may hold unsaved work stays stopped with its disk: the call or request is refused (`workvm_unavailable` or `unavailable`) with a sentence that says so and that `workvm.release` gives it and its files up.
-  Without that it goes as every stopped VM does: after `decisions.idle.workvm_keep_stopped_s` since its last stop (a failed start does not renew it), when the disk is short and no VM without unsaved work is left, or with its session.
+  Without that it goes as every stopped VM does: with the next idle pass, when the disk is short and no VM without unsaved work is left, or with its session.
   When neither `limactl stop` nor the end by force is confirmed after a failed start, the row is `stopping`, not `stopped`, so its slot stays taken and the guard and the slot pass go on with it, also when Lima does not name the instance (the volume went away).
   The next request or call of its session asks for that end again: once it is confirmed the VM starts as any stopped one, else the answer is `workvm_unavailable` and its files stay.
   Only Lima's status `Stopped` confirms an end: a VM listed `Broken` (one of its two processes is gone) is ended by force first, and it is `stopping` while that fails.
@@ -1197,7 +1201,7 @@ machine-id at first boot (cloud-init new instance-id).
   call the tool error `unavailable` with "The stopped work VM could not start yet: " and that sentence - when the
   second listing failed or still names the instance, with the sentence that the stopped VM could not be started yet
   and is kept instead of the volume's. It
-  is deleted after `decisions.idle.workvm_keep_stopped_s` stopped.
+  is deleted by the next idle pass once the volume is in place.
   A stopped VM whose slot another VM holds is deleted without the mark `deleting`, which would hold the slot (`workvm_slot_held`); when Lima fails it stays stopped and a release of it answers `upstream_error`.
   The runner runs at most one `limactl start` per CPU of
   the host at once (workgroup and work VMs; the platform device: 36), no fixed number; a failed start counts in
@@ -1435,9 +1439,9 @@ machine-id at first boot (cloud-init new instance-id).
   The target ends that seal and reads the calls, so vault items and SSH keys go only to a target that is an own device of the organization (§3, rule E-62).
   The start waits for the hub's word that the target started the VM, within the time a queued start has; a placement refused or lost before that is the hub's to place again, and its next answer names the new one.
   A placed VM uses no slot, RAM or disk of the session's device and is not in its health, metrics or billing, which are the target's.
-  What stops a VM of this device (idle, a paused session, no credit) stops a placed one as well: the hub is told `stop`, the target keeps the disk for its keep time, and the row is `stopped`.
-  The next call starts it there again from that disk under a fresh call key, for at most 180 s; while the target is not reachable, has no room or does not start it, the call fails `workvm_unavailable` (retryable) and says so, the VM stays stopped, and no new VM with an empty disk takes its place.
-  A kept disk that is gone (its keep time passed) ends the row, and the caller gets a new VM, as with a stopped VM of this device.
+  What ends a VM of this device (idle, a paused session, no credit) ends a placed one as well: the placement ends, its target deletes the VM with its disk, and the row is `deleted`; the next call is a new work start.
+  A row that is `stopped` (one from before ADR-5898 step 3) ends with the placement, and the caller gets a new VM.
+  What follows of a stop and a resume holds only against a hub before that step, which still keeps the disk; today's hub answers a stop and a resume with the end of the placement.
   The row is written before the hub is asked (`stopping`, then `starting` with `stopped_at` set), so after a crash or without an answer the pass or the next call tells the hub to stop again.
   The row keeps the newest resume the hub named (`remote_resumed_at`), and every stop and resume names it: one that arrives late changes nothing.
   A resume without an answer is repeated until the hub answers it, and only then the VM is stopped.
@@ -1978,6 +1982,12 @@ Example, rendered images into the workspace, the arguments of `workvm_sync` afte
 ```
 
 ### 12.2d A work VM the hub placed on a device (rule E-92, ML-18)
+- **No disk is kept any more** (rule E-112, ADR-5898 step 3, contracts/changes/WORKVM-DELETED.md): a placement ends with the work of its VM, and its target deletes the VM with its disk.
+  - A `stop` of the source ends the placement (`cancelled`, reason `stopped`); a `resume` starts nothing.
+  - The target stops a VM that ran nothing for `decisions.idle.workvm_s`, asks the hub at once for the end (`ending`, reason `idle`), and deletes the VM after the answer `ended`.
+  - A placement that is still `stopped` from before the change is ended by the hub, whatever its `kept_until`, and its target deletes the disk once its desired state lists it no more.
+  - What this section says of a kept disk, of `kept_until` and of a resume holds for a disk from before the change until then, and for a target whose hub is older.
+  - A target that does not reach the hub still deletes no disk without the hub's word or a time that hub named; it counts as stopped meanwhile (§7).
 - The hub lists the work VMs it placed on a device in `work_placements` of its desired state (03-api.md, `POST /v1/device/work-placements/report`), only to a device that announces `work.placed`, as every runner does since contracts/changes/ML-18-ANNOUNCED.md.
   While the switch `work_vm_anywhere` is off the hub places none and the list is empty, so nothing else of this section runs.
 - The hub gives a device whose runner is below `agent_hub.device.runner_version.KEPT_DISK_VERSION` or unknown no placed work VM, neither a new one nor a resumed one.
@@ -2019,7 +2029,8 @@ Example, rendered images into the workspace, the arguments of `workvm_sync` afte
   An insert or a pool assignment that fails or takes nothing takes it back; a pool entry found unhealthy keeps it for the sample of its end, which takes it out.
   A VM whose scope is known neither way (an order that names none, also one a hub with `work_start_scope` lists from before it and the cap holds as an ordinary work VM, or a VM deleted between two samples whose order the hub lists no more after a restart) names no purpose, never `work`.
 - Every other failure of the device before it sent `started`, but a task volume that does not open (above), is reported `refused` as well, so the hub leaves the device out for a while; when `started` got no answer the VM stops, its disk stays, and the next list decides.
-- The VM idles, stops and starts again at the next call like the device's own work VMs, by the time of the last call it served; stopped for the device's whole keep time it goes once the hub ended its placement (`ending` with the reason `idle`).
+- The VM idles like the device's own work VMs, by the time of the last call it served, and goes once the hub ended its placement (`ending` with the reason `idle`).
+  A call that comes before the hub was asked starts it again with its disk, and while the network boundary does not hold it stays stopped.
   A stopped VM answers a request for its job list with an empty list and stays stopped, also when the request came during its stop; that request is no use of it.
 - A placed VM in which its session opened a browser belongs to that browser session: the device's idle passes leave it, and the session's device ends it by the browser's own idle time.
 - The device opens the task volume of a placed VM with its own key of that VM, also when the session's device asks for it, so the volume opens again after a reboot inside the VM.
@@ -2064,12 +2075,12 @@ Example, rendered images into the workspace, the arguments of `workvm_sync` afte
 - After a restart of the runner a running placement is not taken up again: which calls already ran is known in memory only, so no command runs twice.
   The new runner first stops the VM with its disk and asks the hub for the end of the placement (`ending`, reason `restart`), because the source may have stopped or resumed it meanwhile.
   When the hub answers `ended`, the VM is deleted and `ended` reported with the reason `restart`; when it answers `stopped`, or not at all, the disk stays.
-  A VM the device had stopped itself before the restart, as an idle one, keeps its disk: the device reports `stopped`, the hub holds the placement as `stopped`, and the session's next call resumes it.
+  A VM the device had stopped itself before the restart, as an idle one, goes the same way: the device asks with `ending`, and the session's next call is a new work start.
   What is left of a placement that was never `started` is deleted once the hub says so, and the placement begins anew.
   What the session hears of a call that was open then: section 8, the work VM the hub placed on another device.
-- **A stop keeps the disk, as for a VM on the session's own device (§7)**: the session's device tells the hub `stop` (section 8), and the hub holds the placement as `stopped` with `kept_until` (`agent_hub.workplace.store`, 03-api.md, `POST /v1/device/work-placements/cancel` with `action`).
+- **A kept disk of an older hub**: a hub before ADR-5898 step 3 answers the `stop` of the session's device (section 8) by holding the placement as `stopped` with `kept_until`; until it is updated the target keeps to these points.
   - The target that finds `stopped` in its list or in the answer to a report ends the calls and the stream, stops the VM and renews its lease no more.
-  - The disk stays on the target, sealed with the task's key as before, for the target's `decisions.idle.workvm_keep_stopped_s` (24 hours by default) since the stop; a resume that fails does not renew that time.
+  - The disk stays on the target, sealed with the task's key as before, for the time that hub names (24 hours by default) since the stop; a resume that fails does not renew that time.
     The target counts no time of its own: it goes by the hub's `kept_until` of the answer or the order, also after a resume that failed there and while the hub is not reachable, but after a restart only once a list came.
   - A stopped placement takes disk on its target, no RAM and no CPU, and no lease ends it: a target that goes offline keeps it.
   - A resume starts that disk on that device, after the device's physical check, or it says why not: the target is offline (`device_offline`), its runner may get no work VM (`device_outdated`), it refused, it fell silent, or the VM did not run within 5 minutes (`start_timeout`).
@@ -2091,7 +2102,7 @@ Example, rendered images into the workspace, the arguments of `workvm_sync` afte
     When the hub counted that resume all the same, its list says `running`; the target then reports `stopped`, and the disk stays.
   - A placement the hub lists `running` whose VM is to stop with its disk (an idle stop a restart cut off, a resume only the hub counted) may have a VM Lima cannot end now.
     The target then reports neither `stopped` nor `ended`: it keeps the disk and the lease (`alive`), serves no call, and asks for the end again with every list.
-    That is over once the end is confirmed (`stopped`), once the hub lists the placement no more, or once the device's own keep time since the stop has passed: then the target asks for the end (`ending`), and with the hub's `ended` the disk goes, with the reason `restart`.
+    That is over once the end is confirmed or once the hub lists the placement no more; with the end confirmed the target asks the hub for the end (`ending`), and with `ended` the disk goes, with the reason `restart`.
 
 ### 12.2e Model access of a run (ADR-2970)
 - `model`: `{models, max_tokens}`, 1 to 4 model IDs the access of the session covers and 1 to 20,000,000 tokens.

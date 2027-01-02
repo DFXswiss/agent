@@ -39,9 +39,9 @@ platform device, which gets no item for a VM, may take every device as before.
   host went silent on its own device.
 - `stopped`: only a placement from before ADR-5898 step 3; see "No stopped VM stays".
 - `ended`: the target deleted the VM (`ended`); or `cancelled` by the source (`cancel`, `stop`: the VM's release or
-  stop, the end of its session), or by the hub on the target's next report once the source is gone (`source_gone`: its session
-  ended or its task closed; before the start also its ticket's time lapsed), or because the source no longer knows it
-  (`held`), or `withdrawn` before its start when its ticket comes back on the path of today's answers (the switch went
+  stop, the end of its session), or by the hub on the target's next report once the source is gone (`source_gone`:
+  its session ended or its task closed; before the start also its ticket's time lapsed), or because the source no
+  longer knows it (`held`), or `withdrawn` before its start when its ticket comes back on the path of today's answers (the switch went
   off, or the source no longer takes part; `withdraw`, called by `agent_hub.capacity.starts.dispatch`) or when its
   target's runner fell below the version (`settle`, "The runner version").
 

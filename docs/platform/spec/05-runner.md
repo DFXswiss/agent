@@ -263,7 +263,7 @@ CPU and disk.
 > The device's former settings of sizes, times, pools and limits are the hub's decisions since ADR-820 (rule E-76,
 > work package WP-00): the device state's `decisions` (03-api.md §6.1, `agent_runner.decisions`) - `vm_size` (the
 > session-VM pool and the golden, formerly `VM_POOL_CPUS`), `idle` (`SESSION_IDLE_SECONDS`, `VM_IDLE_SECONDS`,
-> `WORKVM_IDLE_SECONDS`, `WORKVM_KEEP_STOPPED_SECONDS`, `BROWSER_IDLE_SECONDS`, `MAC_IDLE_SECONDS`,
+> `WORKVM_IDLE_SECONDS`, `WORKVM_KEEP_STOPPED_SECONDS` (no decision any more since ADR-5898 step 3), `BROWSER_IDLE_SECONDS`, `MAC_IDLE_SECONDS`,
 > `MAC_LOST_SECONDS`), `queue` (`WORKVM_QUEUE_SECONDS`, `MAC_QUEUE_SECONDS`), `pool` (`POOL_SIZE`,
 > `WORKVM_POOL_SIZE`, `TEST_POOL_EMPTY`), `workvm.max_size` (`WORKVM_MAX_CPUS`), `context` (`CONTEXT_INTERVAL_SECONDS`,
 > `CONTEXT_WORKSPACE_MIB`, `CONTEXT_TRANSCRIPT_MIB`, `CONTEXT_WAIT_SECONDS`), `log_max_mib`, `browser`
@@ -1726,8 +1726,8 @@ stays as it is, and a start of the workgroup restarts it (§3.3 step 4).
 
 ### 3.7 Work VM slots (ADR-059 addendum 4)
 
-> Target of [ADR-5898](../adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (2027-01-02, rule [E-112](../KONZEPT.md#e-112)): a work VM that has done its work is deleted completely, no idle work VM is stopped with a kept disk, and only a work VM its session expressly ordered kept stays, stored centrally and not on a device.
-> This section changes with the pull requests of steps 3, 5 and 6 of ADR-5898 and describes today's state until each of them is merged.
+> Rule [E-112](../KONZEPT.md#e-112), [ADR-5898](../adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (2027-01-02): a work VM that has done its work is deleted completely, and no idle work VM is stopped with a kept disk (step 3, built with #5945).
+> Target of its steps 5 and 6, not built yet: a work VM its session expressly ordered kept stays, stored centrally and not on a device.
 
 Today's state that [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) removes: the slot accounts on macOS go (hard limit L6); every VM runs as the launcher's one account, and the boundary that replaces them is open decision O-2020-2.
 
@@ -1739,7 +1739,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   (`(RAM - reserve) x MEMORY_OVERCOMMIT / (2048 + host share)`, at least 1, at most 250 - the port range of the
   accounts and the store's checks, migration `0067_workvm_slot_range`) - isolation units, not a number of what may run:
   they never limit before the resources do; when every account is held while the host has room, a ready pool entry or
-  the least recently used idle VM gives its account back at once (`_free_a_slot`, stopped `idle`, disk kept; owner,
+  the least recently used idle VM gives its account back at once (`_free_a_slot`, deleted `idle`; owner,
   2026-12-03).
   `agent-runner workvm install` creates
   them (again after more RAM: it adds the missing ones); the daemon offers work VMs once the first slot account exists
@@ -1764,10 +1764,10 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   A workgroup VM start (§3.4
   `_free_slot`) whose slot is free only because of them asks the areas' `RECLAIM` for the RAM of a pool VM (`decisions.vm_size.cpus`)
   (`vm.slot_from_work_vms released_mib=`): `WorkVms.give_way` drops ready work VM pool entries (not while the volume of
-  the slot homes is away: they stay then, 13-work-vm.md §6.1, HOT-25), then stops idle work
+  the slot homes is away: they stay then, 13-work-vm.md §6.1, HOT-25), then deletes idle work
   VMs (no job and no call in progress, and either not used for `decisions.idle.workvm_s` or without a working session
   that may use it - its own session for a session VM, any session of the task for a task VM, `suspended` and final
-  ones do not count; `workvm.state` `stopped`, reason `idle`, disk kept), least recently used first (`runner.workvm
+  ones do not count; reason `idle`), least recently used first (`runner.workvm
   gave_way need_mib= released_mib=`).
   Running work is never ended for it (HOT-32): a working session between two tool
   calls keeps its VM with its services and background processes; a VM with a job or a call in progress keeps running -
@@ -1785,12 +1785,13 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   (`workvm.records.SLOT_STATES`; unique index `workvm_slot_held`, migration `0042_workvm_slots`).
   A `stopped` VM keeps
   its disk in its slot's Lima home and holds neither the slot nor RAM.
-- **Decisions of the hub** (ADR-820): `decisions.idle.workvm_s` (default 600, 60–604800) and `decisions.idle.workvm_keep_stopped_s` (default 86400,
-  600–2592000).
+- **Decision of the hub** (ADR-820): `decisions.idle.workvm_s` (default 600, 60–604800).
+  The former `decisions.idle.workvm_keep_stopped_s` is no decision any more: the hub sends its constant 86400 for runners from before ADR-5898 step 3 alone, and no runner since then reads it.
 - **Freed at once** when the task is closed (reconcile step `workvm`, `task_closed`) or the session ends (observer of
   `session.state`, `session_ended`; the task VM when no session of the task is active any more).
-- **Never kept stopped** ([ADR-5782](../adr/5782-a-work-vm-works-or-is-deleted.md), 13-work-vm.md §7): where the points below stop a work VM, the runner deletes it (reason of the stop), and a stopped VM that still exists is deleted by the next idle pass without the keep time.
-- **Freed when idle**: every minute the idle pass stops (`limactl stop`, `workvm.state` `stopped`, reason `idle`) a
+- **Never kept stopped** ([ADR-5782](../adr/5782-a-work-vm-works-or-is-deleted.md), 13-work-vm.md §7): where the points below stop a work VM, the runner deletes it (reason of the stop), and a stopped VM that still exists is deleted by the next idle pass without a keep time.
+  The capacity of every heartbeat counts the stopped work VMs and their bytes (`work_vms_stopped`, `work_vms_stopped_bytes`, 13 §7).
+- **Freed when idle**: every minute the idle pass deletes (reason `idle`) a
   task or session VM with no tool call for `decisions.idle.workvm_s`, no running job (`workvm-job list`) and no call in
   progress.
   Idle is the runner's activity record (the start and the end of every call), never CPU.
@@ -1823,7 +1824,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   call whose stopped VM still waits when the queue time ends answers `unavailable` ("The stopped work VM could not
   start yet: …") and the VM stays stopped.
   A stopped VM whose slot another VM holds is deleted without the mark `deleting`, which holds the slot (`runner.workvm deleted ... slot_held=true`); when Lima fails it stays stopped, and its release answers `upstream_error`.
-  A stopped VM is deleted after `decisions.idle.workvm_keep_stopped_s` (`idle`), with
+  A stopped VM is deleted by the next idle pass (`idle`), with
   its session or task (above), when the measured disk room is short for a waiting request (the oldest first, `idle`),
   and at a restart.
   Every deletion is a `workvm.state` `deleted` event with its reason: nothing goes silently.
@@ -1836,7 +1837,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   On `moving` the hub has asked to release the task's session to another device (§6.7), and the request waits for that.
   A poll the hub does not answer (transport, 429, 5xx) is asked again with the same ticket and action; a refusal of the hub (an older hub without the route answers 404) ends the request with `workvm_unavailable`, retryable.
   At `decisions.queue.workvm_s` the request answers `timeout` (retryable, `retry_after` 61 s, `ASK_AGAIN_S`: no place is kept on the runner, and the next request asks the hub again at once); a cancel, a failure or the end of the boot closes the ticket with `close`.
-  A request that can start only on this device - the resume of a stopped VM in its own slot, a login VM - gets one physical check without a ticket; without room it answers `timeout`, retryable, and a stopped VM keeps its disk.
+  A request that can start only on this device - the resume of a stopped VM in its own slot, a login VM - gets one physical check without a ticket; without room it answers `timeout`, retryable, and a stopped VM stays until the next idle pass.
   A central image build carries the hub's placement already and reports a refusal through the build protocol.
   Places, the estimate, the `runner.workvm_wait` mirror and the FIFO order below remain only for a runner without a hub (`Deps.start_request` None, the harnesses).
 - **Queue** of a runner without a hub (`decisions.queue.workvm_s`, 13 §2): requests wait in the order of their place.
@@ -1930,8 +1931,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   volume away since the pass began, the row and the rest of the pass are held (`deletion_held step=sweep ...
   cause=volume_not_in_place|volume_was_away|look_failed`, 13 §6.1; a look that raised holds the rest of the pass).
   The orphans follow a look of their own after their listing (`deletion_held step=sweep orphans=<n> cause=...`).
-- **Visible**: the chat shows `stopped` with reason `idle` as one quiet line ("Arbeits-VM angehalten, ungenutzt –
-  startet bei Bedarf neu"); the metrics `agent_runner_workvm_slots{state}` (`held`, `free`),
+- **Visible**: the metrics `agent_runner_workvm_slots{state}` (`held`, `free`),
   `agent_runner_workvm_requests_waiting` and `agent_runner_workvm_stopped` (08 §3); `workvm_status` reports a stopped
   VM as `stopped`; the capacity metrics `agent_runner_workvm_memory_free_bytes`, `agent_runner_workvm_cpu_load_ratio`
   and `agent_runner_workvm_disk_used_bytes` (08 §3); `agent-runner status` prints `runner.status.workvm slots= held=

@@ -61,9 +61,10 @@ def world(migrated_dsn: str, tmp_path: Path) -> World:
 class Reports:
     """The hub's answers to the reports of the target: the state after each event, unless `script` names the next
     answers of an event (a state, or the error the hub client raises). An answer `stopped` is one of a hub before
-    ADR-5898 step 3 and names until when the disk is kept, as that hub does: from the first stop on, by the clock of the device (`carrier`), until the VM runs again. An
-    attempt (`resumed_at`) that heard `stopped` hears nothing else but the end of its disk, a refused resume is
-    `stopped` again, and only an attempt that reported `started` is `running`."""
+    ADR-5898 step 3 and names until when the disk is kept, as that hub does: from the first stop on, by the clock of the
+    device (`carrier`), until the VM runs again. An attempt (`resumed_at`) that heard `stopped` hears nothing else but
+    the end of its disk, a refused resume is `stopped` again, and only an attempt that reported `started` is
+    `running`."""
 
     STATES: Mapping[str, str] = {
         "accepted": "accepted",

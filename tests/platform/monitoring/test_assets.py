@@ -471,8 +471,6 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert evaluator("agent-runner-self-check-failed") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-workvm-unresponsive") == "max by (server) (agent_runner_workvm_unresponsive)"
     assert evaluator("agent-runner-workvm-unresponsive") == {"type": "gt", "params": [0]}
-    assert expr("agent-runner-workvm-stopped") == "max by (server) (agent_runner_workvm_stopped)"
-    assert evaluator("agent-runner-workvm-stopped") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-workvm-boundary") == "max by (server) (1 - agent_runner_workvm_boundary_ok)"
     assert evaluator("agent-runner-workvm-boundary") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-workvm-volume") == "max by (server) (1 - agent_runner_workvm_volume_ok)"
@@ -508,6 +506,13 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert evaluator("agent-runner-github-quota-low") == {"type": "lt", "params": [0.2]}
     assert expr("agent-runner-hub-unreachable") == "max by (server, lane) (agent_runner_hub_unreachable_seconds)"
     assert evaluator("agent-runner-hub-unreachable") == {"type": "gt", "params": [600]}
+
+
+def test_a_stopped_work_vm_raises_an_alert_per_device() -> None:
+    """ADR-5898: zero stopped work VMs is the normal state, so one that stays is an alert of its device."""
+    data = rules(alert_doc())["agent-runner-workvm-stopped"]["data"]
+    assert " ".join(data[0]["model"]["expr"].split()) == "max by (server) (agent_runner_workvm_stopped)"
+    assert data[2]["model"]["conditions"][0]["evaluator"] == {"type": "gt", "params": [0]}
 
 
 def test_the_restart_rule_reads_what_the_hub_writes() -> None:
