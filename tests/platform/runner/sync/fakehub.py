@@ -241,7 +241,8 @@ class FakeHub:
 
     def route(self, method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
         if (method, target) == ("POST", "/v1/device/outbox"):
-            return self.outbox(body)
+            waits = body.get("later") and self.knows_later and self.queues
+            return self.outbox_queued(body) if waits else self.outbox(body)
         if (method, target) == ("POST", "/v1/device/outbox/answer"):
             return self.outbox_answer(body)
         if (method, target) == ("GET", "/v1/device/state"):
@@ -301,14 +302,9 @@ class FakeHub:
         self.check("api/device-outbox.request.json", body)
         if len(canonical(body)) > 4 * 1024 * 1024:
             return 413, {"error": "size_exceeded"}
-        if ("ahead" in body and not self.knows_ahead) or ("needs" in body and not self.takes_ticks):
+        knows = {"ahead": self.knows_ahead, "needs": self.takes_ticks, "later": self.knows_later}
+        if any(name in body and not known for name, known in knows.items()):
             return 400, {"error": "request_invalid"}
-        if "later" in body and not self.knows_later:
-            return 400, {"error": "request_invalid"}
-        if body.get("later") and self.queues:
-            push = f"01930029-0000-7000-8000-{len(self.requests):012x}"
-            self.waiting[push] = (self.queues - 1, {name: body[name] for name in body if name != "later"})
-            return 200, {"queued": push}
         if body.get("ahead"):
             return self.ahead(body["items"])
         staged: dict[int, bytes] = {}
@@ -339,6 +335,13 @@ class FakeHub:
         answer = {"acked_through": last, "results": results}
         self.check("api/device-outbox.response.json", answer)
         return 200, answer
+
+    def outbox_queued(self, body: Any) -> tuple[int, dict[str, Any]]:
+        """A push that waits for its turn: nothing of it is stored, and the answer names it."""
+        self.check("api/device-outbox.request.json", body)
+        push = f"01930029-0000-7000-8000-{len(self.requests):012x}"
+        self.waiting[push] = (self.queues - 1, {name: body[name] for name in body if name != "later"})
+        return 200, {"queued": push}
 
     def outbox_answer(self, body: Any) -> tuple[int, dict[str, Any]]:
         """The answer of a push that waited, which is stored now; `queued` while its turn has not come."""

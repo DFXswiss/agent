@@ -221,7 +221,7 @@ WAITING_REMIND_S = 3600.0
 OUTBOX_TARGET = "/v1/device/outbox"
 ANSWER_TARGET = "/v1/device/outbox/answer"
 LATER = "outbox_answers_later"
-"""The field of the device state with which a hub says (`true`) that it takes `later` with a push (`SyncRuntime.take`)."""
+"""The field of the device state with which a hub says that it takes `later` with a push (`SyncRuntime.take`)."""
 ANSWER_ASK_S = 0.25
 """The wait before the runner asks for the answer of a push the hub named with `queued`, each time."""
 STATE_TARGET = "/v1/device/state"
