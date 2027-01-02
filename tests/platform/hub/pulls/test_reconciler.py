@@ -8,8 +8,10 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import datetime, timedelta
 from functools import partial
+from itertools import pairwise
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -28,7 +30,7 @@ from agent_hub.pulls.queue import DirtyQueue, Key
 from agent_hub.pulls.reconciler import REACH_SECONDS, Reconciler
 from agent_hub.pulls.sync import lock_head
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
-from tests.platform.hub.pulls.github_double import FakeBranch, FakeRepo
+from tests.platform.hub.pulls.github_double import FakeBranch, FakeRepo, iso
 from tests.platform.hub.pulls.test_pull_reader import (
     D_SHA,
     DOCS_NAME,
@@ -129,6 +131,206 @@ def test_two_readers_ask_github_as_often_as_the_one_did(scene: Scene, apart: boo
     assert scene.pull(11, "title") == ("Changed with the reconciliation",)
     [marked] = scene.one("SELECT reconciled_at FROM hub.core_repo WHERE full_name = %s", NAME)
     assert marked >= FIXED_NOW + timedelta(seconds=60)
+
+
+def run_22(conclusion: str, second: int) -> list[dict[str, Any]]:
+    """GitHub's answer on pull request 11: run 22 with its result and the second it ended in."""
+    return [ran(22, conclusion) | {"completedAt": iso(FIXED_NOW - timedelta(seconds=60 - second))}, LEFT]
+
+
+def told_of(two: Two, answer: list[dict[str, Any]]) -> None:
+    """A delivery orders the hub's read of pull request 11, which gets this `answer`, between two reconciliations."""
+    two.scene.github.repos[NAME].pulls[11].contexts = answer
+    two.scene.clock.advance(1)  # a delivery in the second of the last read would be answered by it
+    two.scene.reader.queue.enqueue(Key.pull(two.scene.repo().id, 11), "check")
+    two.scene.run(5)
+
+
+def settled(two: Two) -> None:
+    """Pull request 11 holds the red status of a heavy check, and both readers have read it with the passed run 22."""
+    scene = two.scene
+    pull = scene.github.repos[NAME].pulls[11]
+    pull.contexts, pull.rollup = run_22("SUCCESS", 1), "FAILURE"
+    for _ in range(5):
+        two.both()
+    heavy_facts(scene, pull.head_sha)
+    for _ in range(70):
+        two.both()
+    assert scene.pull(11, "ci") == ("success",)
+
+
+@pytest.mark.parametrize("outdated", ["hub", "job", "job_twice"])
+def test_an_outdated_pass_is_corrected_whichever_of_two_readers_got_it(
+    two: Two, monkeypatch: pytest.MonkeyPatch, outdated: str
+) -> None:
+    """Review 2 of #5296: the hub's reader read the failure of 22 for a delivery. Then it, or the reconciliation, got an
+    outdated answer with the earlier pass. Only the reader that had read the failure knew it, and only the other one
+    ordered reads by its own memory, so the CI stayed green for good. Also where the base overtook the answer, which
+    was asked again at once (`twice`): the second read found the pass in the rows."""
+    scene, write = two.scene, store.write_pull
+    asked: list[bool] = []
+
+    def overtaken_once(*values: Any, **named: Any) -> store.Written:
+        written = write(*values, **named)
+        return replace(written, overtaken=True) if asked.pop() else written
+
+    settled(two)
+    told_of(two, run_22("FAILURE", 2))
+    assert scene.pull(11, "ci") == ("failure",)
+    if outdated == "hub":
+        told_of(two, run_22("SUCCESS", 1))
+    else:
+        scene.github.repos[NAME].pulls[11].contexts = run_22("SUCCESS", 1)
+        change(scene, 11, "Changed without an event", event=False)
+        scene.clock.advance(60)
+        before = len(scene.github.queries)
+        with monkeypatch.context() as patched:
+            if outdated == "job_twice":
+                asked[:] = [False, True]  # taken from the end
+                patched.setattr(store, "write_pull", overtaken_once)
+            reconciler.reconcile(scene.context)
+        assert reads_of_11(scene, before) == 1 + (outdated == "job_twice")
+    assert scene.pull(11, "ci") == ("success",)
+    scene.github.repos[NAME].pulls[11].contexts = run_22("FAILURE", 2)
+    count = len(scene.github.queries)
+    for _ in range(70):
+        two.both()
+    assert scene.pull(11, "ci") == ("failure",)
+    for _ in range(140):
+        two.both()
+    assert scene.pull(11, "ci") == ("failure",)
+    assert reads_of_11(scene, count) == 1
+
+
+def test_the_hub_s_reader_asks_again_after_ten_minutes_where_two_results_have_no_order(two: Two) -> None:
+    """Review 2 of #5296: 22 passed and really failed in the same second, and an outdated answer settled the pass. The
+    timed reconciliation knew nothing of it and ordered no read of the green CI."""
+    scene = two.scene
+    settled(two)
+    for conclusion in ("FAILURE", "SUCCESS"):
+        told_of(two, run_22(conclusion, 1))
+    last = scene.reader.answers[Key.pull(scene.repo().id, 11)]
+    assert last.unordered
+    assert scene.pull(11, "ci") == ("success",)
+    scene.github.repos[NAME].pulls[11].contexts = run_22("FAILURE", 1)
+    count, began = len(scene.github.queries), scene.clock()
+    while scene.pull(11, "ci") == ("success",) and scene.clock() - began < timedelta(seconds=700):
+        two.both()
+        scene.clock.advance(4)
+    assert scene.pull(11, "ci") == ("failure",)
+    assert reads_of_11(scene, count) == 1
+    assert scene.clock() - began >= timedelta(seconds=reader.AGAIN_SECONDS - 5)
+
+
+def test_an_awaited_result_outlasts_a_failed_read_of_the_hub_s_reader(
+    two: Two, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A read that fails is left to the next reconciliation, which does not know what the hub's reader awaits."""
+    scene = two.scene
+    settled(two)
+    for answer in (run_22("FAILURE", 2), run_22("SUCCESS", 1)):
+        told_of(two, answer)
+    scene.github.repos[NAME].pulls[11].contexts = run_22("FAILURE", 2)
+    failed: list[int] = []
+
+    async def fails(*_: Any) -> bool:
+        failed.append(1)
+        raise GitHubAppError("invalid_answer")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(scene.reader, "read_pull", fails)
+        for _ in range(70):
+            two.both()
+    assert failed
+    assert scene.pull(11, "ci") == ("success",)
+    for _ in range(70):
+        two.both()
+    assert scene.pull(11, "ci") == ("failure",)
+
+
+def test_a_failure_is_read_again_where_an_answer_listed_the_heavy_status_alone(two: Two) -> None:
+    """Review 2 of #5614: the CI was `none` then, and no reader judged it."""
+    scene = two.scene
+    settled(two)
+    for answer in (run_22("FAILURE", 2), [LEFT]):
+        told_of(two, answer)
+    scene.github.repos[NAME].pulls[11].contexts = run_22("FAILURE", 2)
+    awaited = scene.reader.answers[Key.pull(scene.repo().id, 11)].awaited
+    assert [(run.github_id, run.conclusion) for run in awaited] == [(22, "failure")]
+    for _ in range(70):
+        two.both()
+    assert scene.pull(11, "ci") == ("failure",)
+
+
+@pytest.mark.parametrize("without", ["an_error", "no_pull_request"])
+def test_reads_without_an_answer_are_not_repeated_every_minute(
+    two: Two, monkeypatch: pytest.MonkeyPatch, without: str
+) -> None:
+    """Review 2 of #5614: no answer changed the count of the tries or its time, so the hub's reader asked every minute
+    for as long as its reads failed. It asks a minute apart three times, then every ten minutes, and the first right
+    answer ends it."""
+    scene = two.scene
+    settled(two)
+    for answer in (run_22("FAILURE", 2), run_22("SUCCESS", 1)):
+        told_of(two, answer)
+    scene.github.repos[NAME].pulls[11].contexts = run_22("FAILURE", 2)
+    at: list[datetime] = []
+
+    async def fails(_context: Any, _repo: store.Repo, number: int, *_: Any) -> bool:
+        if number == 11:
+            at.append(scene.clock())
+        if without == "an_error":
+            raise GitHubAppError("invalid_answer")
+        return False
+
+    with monkeypatch.context() as patched:
+        patched.setattr(scene.reader, "read_pull", fails)
+        for _ in range(600):
+            scene.run(5)
+    gaps = [(later - earlier).total_seconds() for earlier, later in pairwise(at)]
+    assert len([gap for gap in gaps if gap < reader.AGAIN_SECONDS]) < reader.TRIES
+    assert len(gaps) >= 4
+    assert all(gap <= reader.AGAIN_SECONDS + 5 for gap in gaps)
+    for _ in range(125):
+        scene.run(5)
+    assert scene.pull(11, "ci") == ("failure",)
+
+
+def test_a_read_owed_for_later_keeps_no_other_reason_from_being_answered(two: Two) -> None:
+    """Review 2 of #5614: with the order for later in the queue, a merge state the other reader had already written was
+    asked for once more (ADR-4716 section 4)."""
+    scene = two.scene
+    settled(two)
+    for answer in (run_22("FAILURE", 2), run_22("SUCCESS", 1)):
+        told_of(two, answer)
+    key = Key.pull(scene.repo().id, 11)
+    assert scene.reader.owed[key] > scene.clock()
+    scene.reader.queue.enqueue(key, "mergeable")
+    scene.clock.advance(5)
+    with scene.writer.transaction():  # the other reader has read it since
+        scene.writer.execute("UPDATE hub.core_pull SET read_at = %s WHERE number = 11", (scene.clock(),))
+    count = len(scene.github.queries)
+    scene.run()
+    assert reads_of_11(scene, count) == 0
+    assert scene.reader.owed[key] > scene.clock(), "the awaited result is still asked for"
+    scene.run(reader.RETRY_SECONDS)
+    assert reads_of_11(scene, count) == 1
+
+
+def test_an_awaited_result_outlasts_a_full_queue(two: Two, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #5614: the order stood in the queue alone, which refused it while it was full."""
+    scene = two.scene
+    settled(two)
+    for answer in (run_22("FAILURE", 2), run_22("SUCCESS", 1)):
+        told_of(two, answer)
+    scene.github.repos[NAME].pulls[11].contexts = run_22("FAILURE", 2)
+    with monkeypatch.context() as patched:
+        patched.setattr(scene.reader.queue, "bound", 0)
+        for _ in range(20):
+            scene.run(5)
+    assert scene.pull(11, "ci") == ("success",)
+    scene.run(5)
+    assert scene.pull(11, "ci") == ("failure",)
 
 
 def test_a_new_holder_goes_on_where_the_last_reconciliation_stood(two: Two) -> None:

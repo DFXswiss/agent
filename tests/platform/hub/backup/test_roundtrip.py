@@ -69,6 +69,8 @@ the deltas summed, as the overview reads them; how they are split between the tw
 REFILLED_EXCLUDED = (
     "community_reader",
     "merge_obligation_open",
+    "pr_part_total",
+    "pr_task_part",
     "subscription_address_head",
     "subscription_usage_hour",
     "wg_merge_constraints_state",
@@ -80,7 +82,9 @@ current address per subscription record and organization, kept from the restored
 restored rows of `subscription_usage` (migration `20261225031248_subscription_usage_hour`), and what the kept merge
 constraints of a workgroup are worth, from its restored settings events and constraints (migration
 `20261231214800_merge_constraints_state`), and the community figures of each reader, from the restored members and
-messages (migration `20270101140428_community_reader`), so the restored hub holds the source's rows."""
+messages (migration `20270101140428_community_reader`), and the tasks that took part in a pull request with their
+number, from the restored involvement rows and links (migration `20270102011538_pr_task_part`), so the
+restored hub holds the source's rows."""
 COMPUTED_EXCLUDED = "task_figure"
 """The table no export carries whose row the trigger of `hub.task` gives every restored task, still without a figure:
 the job `consumption.task_figures` computes them (migration `20261229023000_task_figures`)."""
@@ -166,7 +170,22 @@ def assert_releases_marked(target: HubDatabase) -> None:
     assert set() != {org for (org,) in orgs} <= {org for _person, org in marks}
 
 
-MARKED_EXCLUDED = {"list_total_due": assert_lists_marked, "release_total_due": assert_releases_marked}
+def assert_organizations_marked(target: HubDatabase) -> None:
+    """The triggers of the restored tables mark every restored member, so the job `attention.organizations` counts all
+    their organizations (migration `20270102011540_attention_org_total`)."""
+    with target.admin() as connection:
+        marks = connection.execute("SELECT person_id FROM hub.attention_org_due").fetchall()
+        members = connection.execute(
+            "SELECT principal_id FROM hub.org_member WHERE removed_seq IS NULL AND role IN ('admin', 'member')"
+        ).fetchall()
+    assert set() != set(members) <= set(marks)
+
+
+MARKED_EXCLUDED = {
+    "attention_org_due": assert_organizations_marked,
+    "list_total_due": assert_lists_marked,
+    "release_total_due": assert_releases_marked,
+}
 """The tables no export carries in which the triggers of the restored tables mark what waits for a count."""
 
 

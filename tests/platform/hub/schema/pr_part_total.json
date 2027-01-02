@@ -1,0 +1,14 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["epoch", "integer"],
+    ["tag", "text"],
+    ["tasks", "integer"]
+  ],
+  "primary_key": ["wg_id", "epoch", "tag"],
+  "writer": ["SELECT"],
+  "notes": {
+    "columns": ["the number of the rows of pr_task_part per place (KONZEPT E-101, migration 20270102011538_pr_task_part)"],
+    "writer": ["only the owner's trigger function writes it"]
+  }
+}
