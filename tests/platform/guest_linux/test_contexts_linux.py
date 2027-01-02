@@ -21,7 +21,7 @@ from typing import Any
 import pytest
 
 from agent_doubles.model import ModelDouble
-from agent_guest import contexts, sessions, tmux
+from agent_guest import contexts, sessions, shown, tmux
 from agent_guest.clock import uuid7
 from agent_guest.sandbox import unit
 from agent_guest.transcript import cwd_key
@@ -152,8 +152,10 @@ def test_export_as_root_counts_the_workspace_without_it_and_restore_belongs_to_t
     stage_and_restore(rig, raw, new, CID, limits=LIMITS)
     new_uid = pwd.getpwnam(unit.user_name(new)).pw_uid
     new_base = Path(unit.session_dir(new))
-    restored = new_base / "home" / ".claude" / "projects" / cwd_key(str(new_base / "work")) / f"{CID}.jsonl"
-    assert json.loads(restored.read_text().splitlines()[0])["cwd"] == str(new_base / "work")
+    # the conversation keeps the work directory it was written with: the new sandbox is shown under that name
+    restored = new_base / "home" / ".claude" / "projects" / cwd_key(str(base / "work")) / f"{CID}.jsonl"
+    assert restored.read_bytes() == lines
+    assert shown.read_root(str(new_base)) == old
     for path, mode in ((restored, 0o600), (restored.parent, 0o700), (new_base / "work", 0o700)):
         info = path.lstat()
         assert (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) == (new_uid, new_uid, mode), path

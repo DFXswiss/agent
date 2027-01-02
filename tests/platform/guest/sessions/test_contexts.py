@@ -23,7 +23,7 @@ from typing import Any, cast
 
 import pytest
 
-from agent_guest import contexts, files, screenshots, sessions, transcript
+from agent_guest import contexts, files, screenshots, sessions, shown, transcript
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import context as context_route
 from agent_guest.files import FilesError
@@ -1792,20 +1792,26 @@ def test_restore_moves_transcript_and_workspace_into_the_new_sandbox(
     fake_system: FakeSystem,
     session_paths: sessions.Paths,
 ) -> None:
+    """The conversation keeps the work directory it was written with (ADR-072 amendment of 2027-01-02): the new
+    sandbox is shown to its program under the old session's name, so no byte of the transcript changes."""
     old, base = staged_from_export(manager, context, control_client)
+    written = (old / "home" / ".claude" / "projects" / cwd_key(str(old / "work")) / f"{CID}.jsonl").read_bytes()
     reply = control_client.request("POST", "/v1/sessions", restore_request())
     assert (reply.status, reply.json()["state"]) == (200, "sandbox_ready"), reply.body
     work = base / "work"
-    key, old_key = cwd_key(str(work)), cwd_key(str(old / "work"))
+    key = cwd_key(str(old / "work"))
     claude = base / "home" / ".claude"
     conversation = claude / "projects" / key / f"{CID}.jsonl"
-    text = conversation.read_text()
-    assert str(work) in text
-    assert str(old) not in text
-    assert json.loads(text.splitlines()[0])["cwd"] == str(work)
+    assert conversation.read_bytes() == written[: written.rindex(b"\n") + 1]  # only the unfinished last line is gone
+    assert json.loads(conversation.read_text().splitlines()[0])["cwd"] == str(old / "work")
     assert stat.S_IMODE(conversation.stat().st_mode) == 0o600
-    assert (claude / "projects" / key / CID / "tool-results" / "r1.txt").read_text() == f"result in {work}/a.txt"
-    assert not (claude / "projects" / old_key).exists()
+    result = (claude / "projects" / key / CID / "tool-results" / "r1.txt").read_text()
+    assert result == f"result in {old / 'work'}/a.txt"
+    assert not (claude / "projects" / cwd_key(str(work))).exists()
+    # the sandbox records the name it is shown under, and Claude Code is told to trust the work directory it will see
+    assert shown.read_root(str(base)) == OLD
+    assert stat.S_IMODE((base / shown.ROOT_FILE).stat().st_mode) == 0o600
+    assert list(json.loads((claude / ".claude.json").read_text())["projects"]) == [str(old / "work")]
     assert (claude / "todos" / f"{CID}-agent-{CID}.json").exists()
     assert not (claude / "file-history").exists()  # never exported (ADR-072 addendum 2026-12-08)
     assert not (claude / "settings.json").exists()
@@ -1846,6 +1852,11 @@ def test_restore_moves_transcript_and_workspace_into_the_new_sandbox(
     assert sessions.credential_provisioned(context, SESSION)
     argv = json.loads(Path(session_paths.launch_dir, f"{SESSION}.json").read_text())["argv"]
     assert argv[argv.index("--resume") + 1] == CID
+    # the unit: the directory on disk under its own name and under the shown one, the program started in the latter
+    own, seen = unit.session_dir(SESSION), unit.session_dir(OLD)
+    assert f"BindPaths={own} {own}:{seen}" in argv
+    assert f"WorkingDirectory={seen}/work" in argv
+    assert f"--setenv=HOME={seen}/home" in argv
     manager.stop(SESSION)
 
 
@@ -1874,7 +1885,7 @@ def test_restored_files_are_the_scanner_baseline_and_no_chat_flood(
 ) -> None:
     """The capture's scanner and follower as ``sandbox_ready`` starts them, here with the test user as session user
     (the fake system's session UID owns no file; the Linux suite runs the real capture)."""
-    _, base = staged_from_export(manager, context, control_client)
+    old, base = staged_from_export(manager, context, control_client)
     monkeypatch.setattr(sessions, "session_events", dict)
     manager.create(restore_request())
     scanner = WorkspaceScanner(context.journal, SESSION, str(base), os.getuid())
@@ -1889,9 +1900,10 @@ def test_restored_files_are_the_scanner_baseline_and_no_chat_flood(
     # what the resumed session does next is reported
     (base / "work" / "a.txt").write_text("beta\n")
     scanner.scan()
-    conversation = base / "home" / ".claude" / "projects" / cwd_key(str(base / "work")) / f"{CID}.jsonl"
+    # the follower reads under the key of the work directory the restored program names, the old session's
+    conversation = base / "home" / ".claude" / "projects" / cwd_key(str(old / "work")) / f"{CID}.jsonl"
     with conversation.open("ab") as handle:
-        handle.write(line(assistant("msg_2", "resumed", str(base / "work"))))
+        handle.write(line(assistant("msg_2", "resumed", str(old / "work"))))
     follower.finish()
     found, _ = context.journal.read(after=0, limit=1000)
     bodies = [(r["kind"], r["body"]) for r in found if r["session_id"] == SESSION and r["kind"] != "session.state"]
@@ -2170,8 +2182,9 @@ def test_a_suspended_session_restored_under_its_own_id_gets_the_staged_state(
     control_client: ControlClient,
     fake_system: FakeSystem,
 ) -> None:
-    """Review no. 14 (A -> B -> A): the session ran here, moved away and comes back: its directories are replaced."""
-    staged_from_export(manager, context, control_client)
+    """Review no. 14 (A -> B -> A): the session ran here, moved away and comes back: its directories are replaced.
+    Its sandbox keeps the name it is shown under, which is the one its own later checkpoints name."""
+    old, _ = staged_from_export(manager, context, control_client)
     assert control_client.request("POST", "/v1/sessions", restore_request()).status == 200
     manager.stop(SESSION)
     session = context.state.session(SESSION)
@@ -2181,12 +2194,14 @@ def test_a_suspended_session_restored_under_its_own_id_gets_the_staged_state(
     work = base / "work"
     (work / "a.txt").write_text("stale here\n")
     (work / "left-over.txt").write_text("from before\n")
-    conversation = base / "home" / ".claude" / "projects" / cwd_key(str(work)) / f"{CID}.jsonl"
+    seen = old / "work"  # the work directory the session's program names, and so the one its checkpoints name
+    conversation = base / "home" / ".claude" / "projects" / cwd_key(str(seen)) / f"{CID}.jsonl"
     conversation.write_text("stale\n")
     # what the session did elsewhere comes back as a context of its own ID
+    elsewhere = line(prompt("elsewhere", str(seen)))
     raw = tar_of(
-        ("context.json", context_json(session_id=SESSION, cwd=str(work))),
-        (f"transcript/projects/{cwd_key(str(work))}/{CID}.jsonl", line(prompt("elsewhere", str(work)))),
+        ("context.json", context_json(session_id=SESSION, cwd=str(seen))),
+        (f"transcript/projects/{cwd_key(str(seen))}/{CID}.jsonl", elsewhere),
         ("work/a.txt", b"from elsewhere\n"),
     )
     assert stage_raw(control_client, raw).status == 200
@@ -2194,7 +2209,8 @@ def test_a_suspended_session_restored_under_its_own_id_gets_the_staged_state(
     assert (reply.status, reply.json()["state"]) == (200, "sandbox_ready"), reply.body
     assert (work / "a.txt").read_text() == "from elsewhere\n"
     assert not (work / "left-over.txt").exists()
-    assert json.loads(conversation.read_text())["message"]["content"] == "elsewhere"
+    assert conversation.read_bytes() == elsewhere
+    assert shown.read_root(str(base)) == OLD
     assert contexts.staged(manager.paths.sessions_root, SESSION) is None
     resumed = context.state.session(SESSION)
     assert resumed is not None
