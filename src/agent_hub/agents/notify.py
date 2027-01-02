@@ -10,7 +10,8 @@ request; empty where there is none). Nothing is written for the actions of a bro
 field - a stolen recovery code is as dangerous as a stolen agent key -, `agent_paired_remote` (`remote_notice`):
 the browser session confirmed a pairing from another computer (target: the new agent; ADR-067 section 4.4), and
 `passkey_added` (`passkey_notice`): a signed-in session added a further passkey (target), with an empty agent field -
-a further passkey signs in on its own, so the user learns of it outside the passkey list.
+a further passkey signs in on its own, so the user learns of it outside the passkey list. `agent_act` tells of an act
+the agent took on its own proof in place of a passkey (`agent_hub.agents.proof`, ADR-4880; target: `<act>:<target>`).
 
 The rows are published after the commit by `agent_hub.notifications.rules.publish_rows` as the stream frame
 `notification`; only streams opened with `account=1` receive them, and `GET /v1/notifications` lists them only with
@@ -98,6 +99,18 @@ def account_changes(
     if agent is None:
         return []
     return _insert_many(connection, user, action, now, agent=agent, targets=[str(target) for target in targets])
+
+
+def agent_act(  # noqa: PLR0917 - the parts of one notification
+    connection: psycopg.Connection[Any], user: UUID, agent: UUID, act: str, target: str, now: datetime
+) -> list[Notification]:
+    """`agent_act` for the user: its agent took an act that a person proves with a passkey, on its own proof
+    (`agent_hub.agents.proof`, ADR-4880). The target is `<act>:<target>`; one this reference cannot hold is left out
+    (`<act>:`), so informing the person never stops the act."""
+    named = f"{act}:{target}"
+    return _insert(
+        connection, user, "agent_act", now, agent=agent, target=named if _TARGET_RE.fullmatch(named) else f"{act}:"
+    )
 
 
 def recovery_notice(connection: psycopg.Connection[Any], user: UUID, now: datetime, passkey: str) -> list[Notification]:

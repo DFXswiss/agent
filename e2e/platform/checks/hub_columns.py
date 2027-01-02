@@ -1233,6 +1233,8 @@ session_open_delta: tasks | id:number wg_id:uuid vm_id:code sessions:number
 step_confirmation: auth | id:uuid user_id:uuid agent_id:uuid method:code route:clear target:clear request_sha256:bytes
   fields:json created_at:time expires_at:time decided_at:time outcome:code proven_by:code used_at:time act:json
   envelope:json
+agent_proof: auth | id:uuid agent_id:uuid user_id:uuid act:code target:clear content_sha256:bytes challenge:bytes
+  created_at:time expires_at:time signed_at:time signature:code acted_at:time voided_at:time
 subscription_address: credentials | id:number record_id:uuid org_id:uuid epoch:number sealed:code@ciphertext
   reason:code author_id:uuid written_at:time record_version:number
 subscription_address_head: credentials | record_id:uuid org_id:uuid history_id:number epoch:number
