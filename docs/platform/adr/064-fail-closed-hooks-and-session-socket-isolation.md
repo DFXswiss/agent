@@ -131,16 +131,6 @@ Changed 2027-01-02 by section 1b: the second agent program has a window of its o
   the hub stores each fact's guest time on the session row - so the facts keep the guest's order, also when one push
   carries several, and a late report of an older time never replaces a newer one - and its own receive time of the
   newest report.
-  Since 2027-01-02 a new conversation a person begins in the terminal of either agent program is a fact too (`conversation_renewed`): the guest repeats the session's state with the new conversation's ID and marks the record (`conversation_renewed`).
-  The mark alone decides, so the fact is reported also when the runner has paused the session, or begun to resume it, before it read that record.
-  The record changes only the conversation's ID, never the session's state.
-  A start, a resume, a restore, a reload and a thread that replaces one without a turn carry no mark.
-  The hub empties the session's stored facts for it, because they were the former conversation's: that one's overflow ends nothing, also when no turn follows, and an overflow of the new conversation counts by itself.
-  It goes by the order in which the facts reach it, which is the guest's, and compares no time, so a guest whose clock was set back changes nothing.
-- The hub's rule below holds for an `idle` session only, of either agent program.
-  A `suspended` session stays as it is, whatever the reason of its pause and its facts, also when it was paused before the 600 s below had passed.
-  The hub cannot always know why a session was paused nor whether its person left the conversation before, and it would end a session that can be resumed.
-  Nothing is lost by it: after a resume the next turn that is too long brings the overflow again, and the rule holds then.
 - The hub decides (`agent_hub.sessions.overflow`, job every 30 s): a session that is `idle`, had an overflow and whose
   newest turn end is a failure (that failed turn may be older than the newest overflow: when the provider refuses the
   client's summary request as too long as well, the gateway reports a newer overflow, and no `PostCompact` and no new
@@ -181,6 +171,13 @@ Changed 2027-01-02 by section 1b: the second agent program has a window of its o
   The answer in the window is read the same way.
 - Its answer is checked like one of section 1a: read whole, refused (`502`, `turn_unconfirmed`) when it is compressed, too large, cut off or not readable, and else passed on only as the gateway's own serialization.
   Only the output items `message` and `reasoning` pass; any other item, also one not known here, counts as a tool call.
+- A request for a summary that the provider refuses as too long is no `context_overflow` fact of section 1a: the gateway reports none for a request in the window.
+  The turn that was too long reported its own before.
+  Without one, the refused shortening would be the overflow of a conversation no turn found too long, and an older turn that failed for another reason would let the hub end the session.
+- A resumed session of this program that is ready waits at `prompt_delivering`, as one of the first program does, and no longer reports `idle`.
+  That `idle` was the fact `turn_finished` of section 1a for the hub, so an overflow from before the pause did not end a session that was woken without an instruction.
+  The guest therefore marks this ready report (`turn_settled`), and the runner carries the mark as `turn_finished` and as nothing else of a turn's end.
+  The runner asks for no agent program there: only the guest knows what its program's report was before.
 - Each shortening is journaled as `PreCompact` and, once finished, `PostCompact`: the typed one by the guest, one inside a turn from the program's item `contextCompaction` (`item/started`, `item/completed`).
   The source is the schema the pinned 0.166.0 writes with `app-server generate-json-schema`.
   One that failed or was interrupted has no `PostCompact`, so the hub does not take the conversation for one that fits again.

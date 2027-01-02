@@ -13,7 +13,6 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.device.decisions import PRESSURE_IDLE_SECONDS
 from agent_hub.failover import jobs as failover_jobs
 from agent_hub.sessions import overflow, recovery
 from agent_hub.sessions.effects import Effects
@@ -37,16 +36,6 @@ def facts(desk: Desk, session: str, **times: datetime | None) -> None:
     for column, value in times.items():
         desk.execute(f"UPDATE hub.session SET {column} = %s WHERE id = %s", value, session)
     desk.execute("UPDATE hub.session SET context_fact_received_at = %s WHERE id = %s", desk.hub.clock(), session)
-
-
-def second_program(desk: Desk, session: str) -> None:
-    """The session runs the second agent program."""
-    desk.execute(
-        "INSERT INTO hub.session_combination (session_id, agent_program, provider_family, access_kind, model_id,"
-        " created_at) VALUES (%s, 'codex-app-server', 'openai', 'subscription', 'model-1', %s)",
-        session,
-        desk.hub.clock(),
-    )
 
 
 def too_long(desk: Desk) -> tuple[str, str, datetime]:
@@ -108,7 +97,12 @@ def test_a_conversation_that_stays_too_long_is_ended_and_started_again(desk: Des
 def test_a_session_of_the_second_program_is_ended_by_the_same_facts(desk: Desk, compacted: bool) -> None:
     """Ended after the grace; a conversation shortened in its terminal meanwhile leaves the session alone."""
     _task, first, at = too_long(desk)
-    second_program(desk, first)
+    desk.execute(
+        "INSERT INTO hub.session_combination (session_id, agent_program, provider_family, access_kind, model_id,"
+        " created_at) VALUES (%s, 'codex-app-server', 'openai', 'subscription', 'model-1', %s)",
+        first,
+        at,
+    )
     if compacted:
         facts(desk, first, compaction_finished_at=at + timedelta(seconds=40))
     desk.hub.clock.advance(GRACE)
@@ -116,35 +110,6 @@ def test_a_session_of_the_second_program_is_ended_by_the_same_facts(desk: Desk, 
     assert run(desk) == (0 if compacted else 1)
     found = desk.session(first)
     assert (found["state"], found["state_reason"]) == (("idle", None) if compacted else ("failed", "context_overflow"))
-
-
-@pytest.mark.parametrize("second", [False, True])
-@pytest.mark.parametrize("reason", [None, "vm_lost", "credit_exhausted", "model_quota_exhausted"])
-def test_a_suspended_session_is_never_ended(desk: Desk, second: bool, reason: str | None) -> None:
-    """Its person may resume it, and the hub cannot always tell why it was paused or whether the conversation is still
-    the one that was too long: it stays suspended, of either agent program and for every reason, also when the device
-    paused it for room before the grace passed and under the lock. Once it goes on, the next turn that is too long
-    brings the overflow again, and the rule holds."""
-    task, first, _at = too_long(desk)
-    if second:
-        second_program(desk, first)
-    device = placed(desk, first)
-    assert PRESSURE_IDLE_SECONDS < GRACE
-    desk.hub.clock.advance(PRESSURE_IDLE_SECONDS)
-    desk.transition(first, "suspended", reason, device=device)
-    desk.hub.clock.advance(GRACE * 3)
-    keep_online(desk)
-    assert run(desk) == 0
-    with desk.hub.pool.connection() as connection:
-        assert not overflow.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
-    assert [row[1:3] for row in mains(desk, task)] == [("suspended", reason)]
-    desk.walk(first, "resuming", "working", "idle", device=device)
-    now = desk.hub.clock()
-    facts(desk, first, overflow_at=now, turn_failed_at=now)
-    desk.hub.clock.advance(GRACE)
-    keep_online(desk)
-    assert run(desk) == 1
-    assert mains(desk, task)[0][1:3] == ("failed", "context_overflow")
 
 
 def test_a_compaction_that_started_gets_its_own_grace(desk: Desk) -> None:

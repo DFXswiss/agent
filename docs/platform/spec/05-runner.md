@@ -2099,7 +2099,9 @@ Per session (created by `agent-guest-control`):
   - The bound counts from the unit's start; every suspend and resume starts a new unit.
     The hub orders `rest_at_limit` for every main session with a lifetime (device state, task 01a29fc0), and the runner passes it to a guest with the change `RUNTIME-LIMIT-RESTS` as `limits.rest_at_limit` (`agent_runner.sessions.lifetime`).
     When `RuntimeMaxSec` ends the unit of such a session while it rests between turns, the guest ends it `suspended`, as after the idle suspend, and not `failed` (`agent_guest.sessions.rests_at_limit`).
-    For both agent programs that is an `idle` session and one that resumed its conversation and waits in `prompt_delivering` while no prompt is on its way (`SessionManager._between_turns`); a new conversation that waits for its first prompt fails as before.
+    For both agent programs that is an `idle` session and one that resumed its conversation and waits in `prompt_delivering` (`SessionManager._between_turns`); a new conversation that waits for its first prompt fails as before.
+    A prompt the second program has not accepted yet ran nothing: the session rests, the guest withdraws the registration without a refusal as at a suspend, and the runner hands the prompt over again with the resume; what a person asked for in the terminal is refused there.
+    The guest types a prompt into the first program's pane before that program accepts it, so a resumed session of that program with an undecided prompt fails as before.
     Its subagents and VMs stay, and its next wake resumes it in a new unit; within a turn, or without the order, it fails `agent_exited` as before.
 
 - Landlock launcher `agent_guest/sandbox/landlock.py` (stdlib `ctypes`, run as
@@ -2381,12 +2383,11 @@ A row without it gets no line.
   start of the API process) carries `context_answered`; the runner carries them, the compaction hooks and the turn ends
   as the audit `session.context_fact`,
   and the hub ends a session whose conversation stays too long (`agent_hub.sessions.overflow`).
-  A new conversation a person begins in the terminal is the fact `conversation_renewed`, for both agent programs.
-  The guest marks the `session.state` record that names it, and the runner reports it whatever state it has committed for the session meanwhile (`sessions.journal.renewal`; `renewed` reads the unmarked record of an older guest).
-  The hub then drops the former conversation's facts, and it ends only an `idle` session, never a suspended one (ADR-064 section 1a).
+  The ready report of a resumed session of the second program is the fact `turn_finished`, as its `idle` was before that program waited at `prompt_delivering` (the guest marks the record `turn_settled`, ADR-064 section 1b).
   The overflow and the accepted request come from the second program's gateway route (`relay_gateway._journal`): the refusal is read by the provider's error code from the event that ends a stream or from an error answer, and only a request that offers tools counts as one of the agent's own loop, not the program's summary request.
   Each shortening of the second program's conversation is journaled as `PreCompact` and, once finished, `PostCompact`: one a person types in its terminal by the guest that starts it, one the program makes by itself inside a turn from the program's own notification (`codex_stdio.COMPACTION_ITEM`).
   While the guest has that program shorten the conversation a person asked to shorten, its request for a summary goes out without a confirmed turn, and its answer reaches the program only whole and without a tool call (ADR-064 section 1b).
+  A refusal of that request as too long is no overflow fact.
   A failed decision hook (`UserPromptSubmit`, `PreToolUse`, `Stop`,
   `StopFailure`: fault, failed control call, exception, answer later than the hook timeout) ends the session with
   `failed hook_unavailable` - except a `UserPromptSubmit` whose check never reached the control process (§5.1:

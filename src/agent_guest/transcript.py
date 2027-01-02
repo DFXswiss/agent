@@ -40,8 +40,7 @@ end. Records already in the journal (same ``message_id`` /
 
 Work per poll is bounded (``MAX_READ`` bytes; text of one message beyond ``MAX_TEXT`` is not kept). When the Claude
 session ID - the name of the transcript file being followed - is first seen, the follower stores it in the session
-row (``tui_up``); a session past ``agent_starting`` journals its current state again with the ID, and with
-``conversation_renewed`` when it had another conversation before (ADR-064 section 1a). A starting session
+row (``tui_up``); a session past ``agent_starting`` journals its current state again with the ID. A starting session
 is only stored: the move ``agent_starting`` -> ``prompt_delivering`` belongs to the watcher of ``delivery.py`` alone,
 which waits for the platform tools as well (HOT-09, ADR-068), and its record carries the stored ID.
 
@@ -456,8 +455,6 @@ def tui_up(journal: Journal, state: State, session_id: str, claude_session_id: s
         target, stored = current, claude_session_id
         state.save_session(replace(session, state=target, claude_session_id=stored), db)
         body: dict[str, Any] = {"state": target, "at": iso_ms(journal.clock.now()), "claude_session_id": stored}
-        if known is not None:
-            body["conversation_renewed"] = True  # a person began it; the first conversation of a session is none
         journal.insert(db, "session.state", body, session_id)
         return True
 

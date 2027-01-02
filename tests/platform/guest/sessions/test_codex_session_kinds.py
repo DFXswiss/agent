@@ -978,8 +978,6 @@ def test_a_moved_orchestrator_without_a_turn_runs_again_on_a_new_thread_and_keep
     wait_for(lambda: len(records(moved.context, "session.output")) == 2 and state_of(moved.context) == "idle")
     assert turns(launcher, 0) == []
     assert records(moved.context, "session.state")[-1]["claude_session_id"] == RENEWED
-    # no person began it: the runner must not report a new conversation (ADR-064 section 1a)
-    assert not any("conversation_renewed" in body for body in records(moved.context, "session.state"))
     # the new thread has had a turn: the next reload continues it
     assert moved.manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE) is True
     wait_for(lambda: len(launcher.processes) == 3 and bool(launcher.requests()[2:]))
@@ -1199,7 +1197,6 @@ def test_a_window_that_waits_for_its_first_prompt_still_waits_after_a_restart(
     assert resumed(launcher) == [("thread/start", None)]  # a conversation without a turn cannot be resumed
     assert (state_of(context), again.waits_fresh(SESSION)) == ("prompt_delivering", True)
     assert "failed" not in state_records(context)
-    assert not any("conversation_renewed" in body for body in records(context, "session.state"))
 
 
 def test_a_start_goes_on_after_a_restart_and_its_prompt_runs_once(

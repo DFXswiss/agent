@@ -54,9 +54,8 @@ the host, 00-overview.md section 3 B4: a guest never speaks for another VM's ses
   again at once (`model.gateways.credential_missing`; KOR-02).
 - Facts of a conversation that no longer fits (ADR-064 section 1a): `guest.error context_overflow` (the provider
   refused a request as too long), a `session.hook` of `PreCompact` (a compaction started) or `PostCompact` (it
-  finished), a `session.state idle` with a `stop_error` (a failed turn) or without one (a finished turn), a repeated
-  state that names a conversation a person began in the terminal (`renewal`; `renewed` for an older guest) - reported
-  whatever state the runner has for the session by then, and never a transition -, and a `usage` with
+  finished), a `session.state idle` with a `stop_error` (a failed turn) or without one (a finished turn), a ready
+  report with `turn_settled` (also a finished turn, for these facts only: ADR-064 section 1b), and a `usage` with
   `context_answered` (the provider accepted the agent's request again, `agent_runner.model.usage`) of a session
   on this VM each also become the outbox audit `session.context_fact {fact, at}` (`CONTEXT_FACTS`; `at` the record's
   time, by which the hub orders them). The runner only carries them: the hub ends and starts
@@ -99,7 +98,6 @@ from agent_runner.sessions.clip import cap, clip
 from agent_runner.sessions.events import fail, reports_restore, session_event
 from agent_runner.sessions.moving import move_end, moves_of
 from agent_runner.sessions.records import AGENT_READY, WAKE_REASONS, LocalSession
-from agent_runner.subagents import guest_features
 from agent_runner.sync import outbox as deferred
 
 EVENT_KINDS = ("session.output", "session.tool", "session.hook", "session.file")
@@ -120,16 +118,6 @@ TURN_FAILED = "turn_failed"
 TURN_FINISHED = "turn_finished"
 ANSWERED = "answered"
 """The fact of a `usage` record with `context_answered` (`agent_runner.model.usage`)."""
-RENEWED = "conversation_renewed"
-RENEWALS = guest_features.Change("CONVERSATION-RENEWED")
-"""The guest change that marks the record of a conversation a person began (`conversation_renewed`, `renewal`)."""
-RENEWABLE = ("idle", "working")
-"""The states of a session, as the runner knows it, in which the record of a guest without `RENEWALS` can name a new
-conversation (`renewed`)."""
-REPEATED = ("prompt_delivering", "working", "idle")
-"""The states such a guest repeats to name another conversation (`agent_guest.transcript.tui_up`, and the thread a
-second program opened); one resumed without a prompt still waits at `prompt_delivering` while the runner has it
-`idle`."""
 CONTEXT_FACTS = {"PreCompact": "compaction_started", "PostCompact": "compaction_finished"}
 """The `session.context_fact` of a `session.hook` record by its event."""
 # contracts `time`: YYYY-MM-DDTHH:MM:SS.mmmZ with valid field ranges
@@ -234,29 +222,6 @@ async def context_fact(
     docstring): the hub orders the facts by it."""
     detail: dict[str, object] = {"fact": fact, "at": _ts(record, journal)}
     await _audit(journal, conn, session, action=CONTEXT_FACT, result="ok", detail=detail)
-
-
-def renewal(record: JournalRecord) -> str | None:
-    """The conversation a person began in the session's terminal, as the guest marks it (`conversation_renewed`,
-    `RENEWALS`); None for every other record. The mark alone decides, never the state the runner has for the session:
-    that may be ahead of the journal (`suspended` after an idle pause, a golden switch or a credit or quota pause,
-    `resuming` after the next wake), and the record repeats a state the guest reported before."""
-    _state, _reason, named = _state_fields(record)
-    return named if record.body.get("conversation_renewed") is True else None
-
-
-def renewed(session: LocalSession, record: JournalRecord) -> bool:
-    """`renewal` for the record of a guest without `RENEWALS`, read from the states: the session at work or at rest
-    repeats its state and names another conversation than the known one (module docstring). The first conversation of a
-    session, the one a resume continues and the one an accepted prompt names are no such report. One the runner reads
-    only after it paused the session stays unknown to the hub."""
-    named = record.body.get("claude_session_id")
-    return (
-        named is not None
-        and session.claude_session_id not in (None, named)
-        and session.state in RENEWABLE
-        and record.body.get("state") in REPEATED
-    )
 
 
 async def target_moved(journal: Any, conn: AsyncConnection[Any], session: LocalSession, record: JournalRecord) -> None:
@@ -375,13 +340,15 @@ async def session_state(journal: Any, conn: AsyncConnection[Any], record: Journa
             # transitions carry the device time (05-runner.md section 6.1), never the guest's clock; the early stop of
             # the turn names the same time, so the hub binds it to exactly this turn's end (#2194)
             at = str(journal.env.at())
-            began = renewal(record)
-            if began is not None:
-                # an ID update only: the repeated state is no turn's end and never takes a paused session back
-                await records.update(conn, session.id, claude_session_id=began)
-                await context_fact(journal, conn, session, RENEWED, record)
-            else:
-                await _state_reported(journal, conn, session, record, at)
+            await _apply_state(journal, conn, session, record, at)
+            if record.body.get("state") == "idle" and session.state != "idle":  # a turn's end, not an ID update
+                ended = TURN_FINISHED if record.body.get("stop_error") is None else TURN_FAILED
+                await context_fact(journal, conn, session, ended, record)
+                await target_moved(journal, conn, session, record)
+                await stopped_early(journal, conn, session, record, at)
+                await turn_checked(journal, conn, session, record)
+            elif record.body.get("turn_settled") is True and session.state != "idle":  # no end for anything else
+                await context_fact(journal, conn, session, TURN_FINISHED, record)
     except ValueError as exc:
         deferred.forget(conn, kept)  # the outbox items of the refused report go with its savepoint
         journal.env.log(
@@ -393,22 +360,6 @@ async def session_state(journal: Any, conn: AsyncConnection[Any], record: Journa
     assert updated is not None
     for observer in journal.observers:
         await observer.handle(journal, conn, updated, record.body)
-
-
-async def _state_reported(
-    journal: Any, conn: AsyncConnection[Any], session: LocalSession, record: JournalRecord, at: str
-) -> None:
-    """Every `session.state` record but a marked new conversation (`renewal`): its transition, and the facts of a
-    turn's end."""
-    await _apply_state(journal, conn, session, record, at)
-    if record.body.get("state") == "idle" and session.state != "idle":  # a turn's end, not an ID update
-        ended = TURN_FINISHED if record.body.get("stop_error") is None else TURN_FAILED
-        await context_fact(journal, conn, session, ended, record)
-        await target_moved(journal, conn, session, record)
-        await stopped_early(journal, conn, session, record, at)
-        await turn_checked(journal, conn, session, record)
-    elif renewed(session, record) and not await guest_features.current_guest(conn, session.vm_id, RENEWALS):
-        await context_fact(journal, conn, session, RENEWED, record)
 
 
 PLATFORM_TURN = "platform_prompt"

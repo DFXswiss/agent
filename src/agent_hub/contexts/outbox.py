@@ -37,10 +37,7 @@ runner from its guest - it stores `at`, the time of the guest's record, in the s
 one), so the facts
 are ordered as the guest saw them, also when one push carries several; and the push's receive time in
 `context_fact_received_at`, from which the hub counts its grace. The decision is the hub's own,
-`agent_hub.sessions.overflow`. The action needs `session_id` too. The fact `conversation_renewed` (`RENEWED`: a person
-began a new conversation in the terminal) has no column: it empties these columns, because every fact that reached the
-hub before it is the former conversation's. The outbox keeps the guest's order, so no time is compared, and a guest
-whose clock was set back neither keeps a former overflow nor hides one of the new conversation.
+`agent_hub.sessions.overflow`. The action needs `session_id` too.
 
 What a device proves about a main session at rest (ADR-4681 section 8): for `session.rest
 {workspace, terminal, attaches?}` it stores them on the session row with the seq of the session's newest transition, the
@@ -86,9 +83,6 @@ FACT_COLUMNS = {
     "answered": "answered_at",
 }
 """The column of `hub.session` each fact of `session.context_fact` sets (`agent_hub.sessions.overflow`)."""
-RENEWED = "conversation_renewed"
-"""The fact that empties `FACT_COLUMNS`: what they held was the former conversation's (module docstring)."""
-_EMPTIED = ", ".join(f"{column} = NULL" for column in FACT_COLUMNS.values())
 OUTCOMES = {"session.context_restored": "restored", "session.context_fallback": "fallback"}
 WORKSPACE_REASONS = {
     "partial": "workspace_partial",
@@ -170,12 +164,6 @@ def context_fact(item: ItemContext, body: AuditBody) -> None:
         return
     if body.session_id is None:
         raise HubError("request_invalid")
-    if body.detail["fact"] == RENEWED:
-        item.connection.execute(
-            f"UPDATE hub.session SET {_EMPTIED}, context_fact_received_at = %s WHERE id = %s",
-            (item.push.now, body.session_id),
-        )
-        return
     column = FACT_COLUMNS[body.detail["fact"]]  # the detail was checked against its schema (a closed list)
     item.connection.execute(
         # a column of the closed `FACT_COLUMNS`; an older report arriving late never replaces a newer one

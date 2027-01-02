@@ -1479,6 +1479,29 @@ def test_every_other_acting_request_is_refused_during_a_shortening(
     assert relayed.seen == []
 
 
+def errors_of(context: Any) -> list[str]:
+    records, _ = context.journal.read(0, 1000)
+    return [record["body"]["code"] for record in records if record["kind"] == "guest.error"]
+
+
+@pytest.mark.parametrize("streamed", [True, False])
+def test_a_summary_refused_as_too_long_during_a_shortening_is_no_overflow(
+    *, api_port: int, session: Session, relayed: Relayed, shortened: Provisioned, context: Any, streamed: bool
+) -> None:
+    """The hub would take it for the overflow of an older turn that failed for another reason, and end the session.
+    Inside a confirmed turn the same refusal is one, as it was before the window."""
+    refused = event("response.failed", **OVERFLOW) if streamed else json.dumps(OVERFLOW).encode()
+    relayed.answer, relayed.status = refused, 200 if streamed else 400
+    assert post(api_port, OPENAI, SUMMARY, SENT)[0] == relayed.status
+    assert slots_back(shortened)
+    assert len(usage_records(context)) == 1
+    assert errors_of(context) == []
+    shortened.confirmed = True
+    assert post(api_port, OPENAI, SUMMARY, SENT)[0] == relayed.status
+    assert slots_back(shortened)
+    assert errors_of(context) == ["context_overflow"]
+
+
 def test_the_request_for_a_summary_is_refused_without_a_shortening(
     api_port: int, session: Session, relayed: Relayed, shortened: Provisioned
 ) -> None:

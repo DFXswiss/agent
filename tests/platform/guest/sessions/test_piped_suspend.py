@@ -160,6 +160,9 @@ def test_an_idle_session_is_suspended_and_its_next_prompt_continues_the_thread(
     resumed(manager, context)
     # ready is no end of a turn: the runner would take `idle` for one (`agent_runner.model.retry`, Review 2 of #5156)
     assert "idle" not in states(context)[paused:]
+    # only the facts of a conversation that is too long still take it for one (ADR-064 section 1b)
+    marked = [body for body in records(context, "session.state") if "turn_settled" in body]
+    assert [(body["state"], body["turn_settled"]) for body in marked] == [("prompt_delivering", True)]
     assert (manager.waits_resumed(SESSION), manager.waits_fresh(SESSION)) == (True, False)
     assert manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE) is True  # it is between its turns
     assert (state_of(context), manager.waits_resumed(SESSION)) == ("prompt_delivering", True)
@@ -177,6 +180,7 @@ def test_a_session_that_waits_for_its_first_prompt_is_suspended_and_runs_it_once
     manager: sessions.SessionManager, context: ControlContext
 ) -> None:
     launcher = launched(manager, context, prompt=False)
+    assert not any("turn_settled" in body for body in records(context, "session.state"))  # no turn was before it
     control_routes.suspend(context, SESSION)
     assert state_of(context) == "suspended"
     body = codex_request(resume_claude_session_id=THREAD)
@@ -219,8 +223,8 @@ def test_a_resumed_session_that_waits_rests_at_its_units_runtime_limit(
     manager.stop(SESSION)
 
 
-@pytest.mark.parametrize("case", ["without the order", "fresh", "a prompt on its way"])
-def test_every_other_session_that_waits_fails_at_its_units_runtime_limit(
+@pytest.mark.parametrize("case", ["without the order", "fresh", "a turn runs"])
+def test_every_other_session_fails_at_its_units_runtime_limit(
     manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem, case: str
 ) -> None:
     if case == "fresh":
@@ -229,32 +233,104 @@ def test_every_other_session_that_waits_fails_at_its_units_runtime_limit(
         launcher = launched(manager, context)
         control_routes.suspend(context, SESSION)
         resumed(manager, context, limits=LIMITS if case == "without the order" else ORDERED)
-    if case == "a prompt on its way":  # registered, and the worker has not got it yet
-        PromptRegistry(context.journal, context.state).register(SESSION, FOLLOW_UP, "Go on.", None)
+    if case == "a turn runs":  # its prompt was accepted: the hub repeats the turn (`agent_hub.sessions.recovery`)
+        working(manager, context, launcher)
     last = unit_reaches_its_limit(manager, launcher, fake_system)
     assert (last["state"], last["reason"]) == ("failed", "agent_exited")
     assert last["details"]["runtime_limit"] is True
 
 
-def test_a_text_typed_in_the_terminal_is_a_prompt_on_its_way(
-    manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem
+@pytest.mark.parametrize("taken", [False, True])
+def test_a_prompt_not_accepted_at_the_runtime_limit_runs_once_after_the_resume(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    fake_system: FakeSystem,
+    monkeypatch: pytest.MonkeyPatch,
+    taken: bool,
 ) -> None:
-    """The end of the worker refuses it in the terminal; the session does not rest as if nothing had waited."""
+    """Registered only, or taken by the worker that waits for the tools before the turn: no turn began, so the session
+    rests and its subagents go on. Nothing refuses the prompt, so the runner hands it over again with the resume."""
+    launcher = launched(manager, context)
+    control_routes.suspend(context, SESSION)
+    resumed(manager, context, limits=ORDERED)
+    if taken:
+        with monkeypatch.context() as held:
+            held.setattr(orchestrator.Orchestrator, "awaits_tools", lambda *_session: True)
+            prompted(manager, context, FOLLOW_UP, "Go on.")
+            wait_for(manager._codex[SESSION].prompts.empty)
+            last = unit_reaches_its_limit(manager, launcher, fake_system)
+    else:
+        PromptRegistry(context.journal, context.state).register(SESSION, FOLLOW_UP, "Go on.", None)
+        last = unit_reaches_its_limit(manager, launcher, fake_system)
+    assert last["state"] == "suspended"
+    assert not {"failed", "prompt_refused"} & set(states(context))
+    assert prompts.undecided(context.journal, SESSION) == []
+    fake_system.ends.clear()
+    resumed(manager, context, limits=ORDERED)
+    prompted(manager, context, FOLLOW_UP, "Go on.")  # the same prompt ID again
+    wait_for(lambda: len(records(context, "session.output")) == 2)
+    assert [text.endswith("Go on.") for text in all_turns(launcher)] == [False, True]
+    manager.stop(SESSION)
+
+
+def at_its_limit(
+    manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem, state: str
+) -> sessions._CodexRunning:
+    """A resumed session in ``state`` whose unit reached its limit; its worker takes nothing from its queue."""
     worker = idle_worker(manager, context)
     worker.start = replace(worker.start, resume=THREAD)
     session = context.state.session(SESSION)
     assert session is not None
-    waiting = replace(session, state="prompt_delivering", claude_session_id=THREAD)
-    context.state.save_session(waiting)
-    assert manager._between_turns(waiting)
-    answers: list[Any] = []
-    assert typed_in(manager, context, worker, answers)
+    context.state.save_session(replace(session, state=state, claude_session_id=THREAD))
     manager._write_meta(SESSION, {**manager._meta(SESSION), "rest_at_limit": True})
     fake_system.ends[unit.UNIT_PREFIX + SESSION] = {"runtime_limit": True}
     worker.started = manager.monotonic() - LIMITS["runtime_max_sec"]
+    return worker
+
+
+@pytest.mark.parametrize("state", ["idle", "prompt_delivering"])
+@pytest.mark.parametrize("kind", ["prompt", "compact", "renew"])
+@pytest.mark.parametrize("taken", [False, True])
+def test_what_a_person_asked_for_is_refused_openly_when_the_session_rests_at_the_limit(
+    *,
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    fake_system: FakeSystem,
+    state: str,
+    kind: str,
+    taken: bool,
+) -> None:
+    """A text, a shorter and a new conversation, waiting or taken by the worker: none of them is a turn."""
+    worker = at_its_limit(manager, context, fake_system, state)
+    session = context.state.session(SESSION)
+    assert session is not None
+    answers: list[Any] = []
+    worker.terminal = manager._open_terminal(session, worker)
+    assert worker.terminal.submit(Typed(kind, "Typed.", answers.append))
+    if taken:
+        worker.prompts.get_nowait()
     manager._finish_codex_worker(SESSION, worker, True)
-    last = records(context, "session.state")[-1]
-    assert (last["state"], last["reason"], answers) == ("failed", "agent_exited", [None])
+    assert (state_of(context), answers) == ("suspended", [None])
+    assert "failed" not in states(context)
+
+
+@pytest.mark.parametrize("state", ["idle", "prompt_delivering"])
+def test_a_rest_at_the_limit_drops_what_waits_and_refuses_only_a_continuation(
+    manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem, state: str
+) -> None:
+    """As a pause does: the runner hands a prompt over again, and the hub a continuation."""
+    worker = at_its_limit(manager, context, fake_system, state)
+    with context.journal.transaction() as db:
+        prompts.started(db, SESSION, 3)
+    registry = PromptRegistry(context.journal, context.state)
+    registry.register(SESSION, QUEUED, "Next.", None)
+    registry.register(SESSION, FOLLOW_UP, "Go on.", None, 3)
+    assert prompts.undecided(context.journal, SESSION) == [QUEUED, FOLLOW_UP]
+    manager._finish_codex_worker(SESSION, worker, True)
+    assert prompts.undecided(context.journal, SESSION) == []
+    found = [body for body in records(context, "session.state") if body["state"] == "prompt_refused"]
+    assert [(body["prompt_id"], body["reason"]) for body in found] == [(FOLLOW_UP, "delivery_failed")]
+    assert states(context)[-1] == "suspended"
 
 
 @pytest.mark.parametrize("state", ["idle", "prompt_delivering"])
@@ -265,14 +341,7 @@ def test_a_prompt_that_comes_while_a_resting_worker_is_taken_down_is_refused(
     """Review 2 of #5501: the worker had decided to rest and let go of the lock for the teardown, a registered prompt
     was answered as taken, and the session was suspended with nobody to run it. It is refused as for a session being
     suspended, so the runner hands it over after the resume. A reload that stopped the worker still gets it on."""
-    worker = idle_worker(manager, context)
-    worker.start = replace(worker.start, resume=THREAD)
-    session = context.state.session(SESSION)
-    assert session is not None
-    context.state.save_session(replace(session, state=state, claude_session_id=THREAD))
-    manager._write_meta(SESSION, {**manager._meta(SESSION), "rest_at_limit": True})
-    fake_system.ends[unit.UNIT_PREFIX + SESSION] = {"runtime_limit": True}
-    worker.started = manager.monotonic() - LIMITS["runtime_max_sec"]
+    worker = at_its_limit(manager, context, fake_system, state)
     torn_down, prompted_then = threading.Event(), threading.Event()
 
     def teardown() -> None:
@@ -298,6 +367,7 @@ def test_a_prompt_that_comes_while_a_resting_worker_is_taken_down_is_refused(
     assert not ending.is_alive()
     assert state_of(context) == (state if reloaded else "suspended")
     assert worker.prompts.qsize() == (1 if reloaded else 0)
+    assert prompts.undecided(context.journal, SESSION) == ([FOLLOW_UP] if reloaded else [])
 
 
 def test_a_pause_interrupts_and_suspends_and_the_waiting_prompt_runs_once_after_the_resume(

@@ -194,7 +194,6 @@ def test_records_become_transitions_events_audit_and_usage_in_journal_order(rig:
             "audit",  # provider outside allow-list
             "session_transition",  # idle
             "audit",  # session.context_fact turn_finished (the ID update after it is no turn end)
-            "audit",  # session.context_fact conversation_renewed: that update names another conversation
         ]
         audits = await found.of_kind("audit")
         assert audits[0] == {
@@ -748,12 +747,6 @@ def test_a_task_without_a_pull_request_becomes_the_audit_the_hub_flags(rig: Rig)
     run(rig, body)
 
 
-async def marks_renewals(env: Any) -> None:
-    """The VM's guest marks the record of a conversation a person began (`journal.RENEWALS`)."""
-    async with env.pool.connection() as conn:
-        await conn.execute("UPDATE runner.golden SET guest_changes = %s", ([journal_module.RENEWALS.name],))
-
-
 async def context_facts(found: Kit) -> list[str]:
     audits = await found.of_kind("audit")
     return [item["detail"]["fact"] for item in audits if item["action"] == "session.context_fact"]
@@ -819,124 +812,40 @@ def test_the_facts_of_a_conversation_that_no_longer_fits_reach_the_hub(rig: Rig)
     run(rig, body)
 
 
-@pytest.mark.parametrize("program", ["claude-code", "codex-app-server"])
-@pytest.mark.parametrize("repeated", ["idle", "prompt_delivering"])
-def test_a_new_conversation_an_older_guest_does_not_mark_is_a_fact_while_the_session_runs(
-    rig: Rig, program: str, repeated: str
+@pytest.mark.parametrize("wake", [None, records_module.TERMINAL_WAKE])
+@pytest.mark.parametrize(("mark", "resumed"), [({}, []), ({"turn_settled": True}, ["turn_finished"])])
+def test_a_ready_report_that_settles_the_turn_leaves_an_old_overflow_behind(
+    rig: Rig, mark: dict[str, bool], resumed: list[str], wake: str | None
 ) -> None:
-    """A person begins a new conversation in the terminal of either program: the guest repeats the session's state (one
-    that was resumed without a prompt still waits for one) with the new ID, and the hub learns that the overflow
-    concerns the former conversation. The first ID of a session, the same one again, the one an accepted prompt or a
-    turn's end names and the one a resume brings are no new conversation."""
+    """ADR-064 section 1b: that report was `idle` before, the end of a turn for the hub's facts. The fact is the only
+    trace of a turn's end. A ready report without the mark has none, and neither has a state the session repeats."""
 
     async def body(env: Any) -> None:
         found, reader = await started(env)
         sid = session_id()
-        third = "0190aaaa-0000-4000-8000-0000000000c3"
-        async with env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.session SET agent_program = %s WHERE id = %s", (program, sid))
-
-        async def facts() -> list[str]:
-            await consume(found, reader)
-            assert reader.skipped == 0, found.lines
-            return await context_facts(found)
-
-        accepted = {"state": "prompt_accepted", "prompt_id": TASK, "at": AT}
-        found.guest.emit(sid, "session.state", state("prompt_delivering", claude_session_id=CLAUDE_ID))
-        found.guest.emit(sid, "session.state", {**accepted, "claude_session_id": CLAUDE_ID})
-        found.guest.emit(sid, "guest.error", {"code": "context_overflow"})
-        found.guest.emit(sid, "session.state", state("idle", stop_error="invalid_request", claude_session_id=CLAUDE_ID))
-        found.guest.emit(sid, "session.state", state(repeated, claude_session_id=CLAUDE_ID))
-        before = ["overflow", "turn_failed"]
-        assert await facts() == before
-        found.guest.emit(sid, "session.state", state(repeated, claude_session_id=OTHER_CLAUDE_ID))
-        assert await facts() == [*before, "conversation_renewed"]
-        local = await found.stored(sid)
-        assert (local.state, local.claude_session_id) == ("idle", OTHER_CLAUDE_ID)
-        found.guest.emit(sid, "session.state", {**accepted, "claude_session_id": third})
-        found.guest.emit(sid, "session.state", state("idle", claude_session_id=CLAUDE_ID))
-        ended = [*before, "conversation_renewed", "turn_finished"]
-        assert await facts() == ended
-        async with env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.session SET state = 'resuming' WHERE id = %s", (sid,))
-        found.guest.emit(sid, "session.state", state("prompt_delivering", claude_session_id=third))
-        assert await facts() == ended
-
-    run(rig, body)
-
-
-@pytest.mark.parametrize("program", ["claude-code", "codex-app-server"])
-@pytest.mark.parametrize("repeated", ["idle", "prompt_delivering"])
-@pytest.mark.parametrize("ahead", ["idle", "working", "suspended", "resuming"])
-@pytest.mark.parametrize("split", [False, True])
-def test_a_marked_new_conversation_is_a_fact_whatever_the_runner_committed_meanwhile(
-    rig: Rig, program: str, repeated: str, ahead: str, split: bool
-) -> None:
-    """The runner commits `suspended` (an idle pause, a golden switch, a credit or quota pause) or the next
-    `resuming` before it reads the record of the new conversation: it still reports it, once, with the new ID and
-    without a transition or a turn's end, also in one read with the overflow and by a reader of a restarted daemon."""
-
-    async def body(env: Any) -> None:
-        found, reader = await started(env)
-        await marks_renewals(env)
-        sid = session_id()
-        async with env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.session SET agent_program = %s WHERE id = %s", (program, sid))
         named = {"claude_session_id": CLAUDE_ID}
-        found.guest.emit(sid, "session.state", state("prompt_delivering", **named))
+        found.guest.emit(sid, "session.state", state("prompt_delivering", **named))  # a start
         found.guest.emit(sid, "session.state", {"state": "prompt_accepted", "prompt_id": TASK, "at": AT, **named})
-        found.guest.emit(sid, "session.state", state("idle", stop_error="invalid_request", **named))
-        await consume(found, reader)
-        async with env.pool.connection() as conn:
-            await records_module.update(conn, sid, state=ahead)
-        before = await found.transitions(sid)
         found.guest.emit(sid, "guest.error", {"code": "context_overflow"})
-        if split:
-            await consume(found, reader)
-            row = await vm_records.get(env.pool, "vm-00000001")
-            assert row is not None
-            reader = VmJournal(found.session_env, row, handlers=HANDLERS)
-        marked = state(repeated, claude_session_id=OTHER_CLAUDE_ID, conversation_renewed=True)
-        found.guest.emit(sid, "session.state", marked)
+        found.guest.emit(sid, "session.state", state("idle", stop_error="invalid_request", **named))
+        found.guest.emit(sid, "session.state", state("suspended"))
         await consume(found, reader)
-        assert reader.skipped == 0, found.lines
-        assert await context_facts(found) == ["turn_failed", "overflow", "conversation_renewed"]
-        local = await found.stored(sid)
-        assert (local.state, local.claude_session_id) == (ahead, OTHER_CLAUDE_ID)
-        assert await found.transitions(sid) == before
-
-    run(rig, body)
-
-
-@pytest.mark.parametrize("program", ["claude-code", "codex-app-server"])
-@pytest.mark.parametrize(
-    ("ahead", "reported"),
-    [
-        ("resuming", ["sandbox_ready", "agent_starting", "prompt_delivering"]),  # a resume, and a restore elsewhere
-        ("idle", ["idle"]),  # a reload that replaced a conversation without a turn
-        ("idle", ["prompt_delivering"]),  # the same of a session that waits for its first prompt
-        ("working", ["working"]),  # a first turn that ran again on a new conversation
-        ("suspended", ["prompt_delivering"]),
-    ],
-)
-def test_another_id_the_guest_does_not_mark_is_no_new_conversation(
-    rig: Rig, program: str, ahead: str, reported: list[str]
-) -> None:
-    """Only the guest knows why a session has another conversation: without its mark the ID is stored, nothing else."""
-
-    async def body(env: Any) -> None:
-        found, reader = await started(env)
-        await marks_renewals(env)
-        sid = session_id()
+        before = ["overflow", "turn_failed"]
+        assert await context_facts(found) == before
         async with env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.session SET agent_program = %s WHERE id = %s", (program, sid))
-            await records_module.update(conn, sid, state=ahead, claude_session_id=CLAUDE_ID)
-        for value in reported:
-            found.guest.emit(sid, "session.state", state(value, claude_session_id=OTHER_CLAUDE_ID))
+            await records_module.update(conn, sid, state="resuming", resume_reason=wake)
+        ready = state("prompt_delivering", **named, **mark, moved_target=1)
+        found.guest.emit(sid, "session.state", ready)
         await consume(found, reader)
         assert reader.skipped == 0, found.lines
-        assert await context_facts(found) == []
-        assert (await found.stored(sid)).claude_session_id == OTHER_CLAUDE_ID
+        assert await context_facts(found) == [*before, *resumed]
+        actions = {item["action"] for item in await found.of_kind("audit")}
+        assert actions == {journal_module.CONTEXT_FACT}
+        assert (await found.stored(sid)).state == ("resuming" if wake is None else "idle")
+        if wake is not None:
+            found.guest.emit(sid, "session.state", state("prompt_delivering", claude_session_id=OTHER_CLAUDE_ID))
+            await consume(found, reader)
+            assert await context_facts(found) == [*before, *resumed]
 
     run(rig, body)
 

@@ -222,13 +222,16 @@ def _unused(
     return None if row is None else (str(row[0]), row[1])
 
 
-def undecided(journal: Journal, session_id: str) -> bool:
-    """Whether a registered prompt of the session is neither accepted nor gone: one on its way into the agent."""
+def undecided(journal: Journal, session_id: str) -> list[str]:
+    """The registered prompts of the session that are neither accepted nor gone, in the order of their registration:
+    each is on its way into the agent."""
     with journal.transaction() as db:
-        row = db.execute(
-            "SELECT 1 FROM prompt_registry WHERE session_id = ? AND used_at IS NULL LIMIT 1", (session_id,)
-        ).fetchone()
-    return row is not None
+        rows = db.execute(
+            "SELECT prompt_id FROM prompt_registry WHERE session_id = ? AND used_at IS NULL"
+            " ORDER BY registered_at, rowid",
+            (session_id,),
+        ).fetchall()
+    return [str(row[0]) for row in rows]
 
 
 def withdraw(db: sqlite3.Connection, session_id: str, prompt_id: str) -> bool:

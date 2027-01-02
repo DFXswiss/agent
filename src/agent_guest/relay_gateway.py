@@ -37,7 +37,7 @@ Each request goes through these steps; the first that fails answers ``{"error": 
    request for a summary while the guest has it shorten the conversation a person asked to shorten
    (``_in_window``). It offers no tools, so it goes unchanged - a ``tool_choice`` ``none`` without tools is a form this
    program never sends -, and its answer reaches the program only whole and without a tool call
-   (``_window_answer``). A request the provider refused as too long is ``guest.error
+   (``_window_answer``). Every other request the provider refused as too long is ``guest.error
    context_overflow``, and the first accepted one with tools after it carries ``context_answered``, as the first
    program's (``gateway`` module docstring; ``_journal``). Known gap, issue #1398: the relay form of the relay-only
    program skips the slot, the turn gate and the budget and journals no usage, and the relay reports no usage either.
@@ -310,11 +310,18 @@ def _offers_tools(raw: bytes) -> bool:
 
 
 def _journal(
-    gateway: Gateway, call: RelayCall, credential: Credential, upstream: http.client.HTTPResponse
+    gateway: Gateway,
+    call: RelayCall,
+    credential: Credential,
+    upstream: http.client.HTTPResponse,
+    *,
+    window: bool = False,
 ) -> Callable[..., None]:
     """What is journaled once the answer ended: the ``usage`` of the request and, when the provider refused it as too
     long, the overflow - the order, the mark and the meaning of ``context_answered`` of the first program's gateway
-    (``gateway.Gateway._settle``, ``journal_usage``, ``overflowed``)."""
+    (``gateway.Gateway._settle``, ``journal_usage``, ``overflowed``). ``window``: a request for a summary outside a
+    turn (``_in_window``) is never an overflow. The turn that was too long reported its own; without one, the hub would
+    take an older turn that failed for another reason for it and end the session (ADR-064 section 1b)."""
     status = upstream.status
     wait = provider_wait(upstream.getheader("Retry-After"))
     named = upstream.getheader(SUBSCRIPTION_HEADER)
@@ -328,7 +335,7 @@ def _journal(
             body,
             answers=lambda: 200 <= status < 300 and meter.accepted and _offers_tools(call.raw),
         )
-        if meter.overflow:
+        if meter.overflow and not window:
             gateway.overflowed(call.session_id)
         if 200 <= status < 300:  # after the record: a line that cannot be written loses none
             _note(meter, _media_type(upstream))
@@ -550,7 +557,7 @@ def _forward(gateway: Gateway, call: RelayCall, credential: Credential, slot: An
         return unreached if slot is None else _own_refusal(gateway, call, credential, unreached)
     if window:
         checked = WindowMeter(status=upstream.status)
-        journal = _journal(gateway, call, credential, upstream)
+        journal = _journal(gateway, call, credential, upstream, window=True)
         return _window_answer(gateway, call, upstream, _Metered(connection, upstream, checked, journal, slot), checked)
     headers = _passed_on(upstream)
     body: _Body

@@ -19,10 +19,10 @@ Producer: the guest; consumer: the runner (`src/agent_guest/contract_changes/CON
   started and since the session's last `context_overflow`: the conversation fit again.
   An older runner ignores it.
   Fixtures: `fixtures/guest/journal/usage/{valid/context-answered,invalid/context-answered-false}`.
-- Added 2027-01-02: `guest/journal/record.json` `session.state`: the new optional `conversation_renewed` (`true` only, guest change `src/agent_guest/contract_changes/CONVERSATION-RENEWED.json`) beside `claude_session_id` - a person began this conversation in the terminal.
-  The record repeats the state the session has and is no transition.
+- Added 2027-01-02: `guest/journal/record.json` `session.state`: the new optional `turn_settled` (`true` only, guest change `src/agent_guest/contract_changes/TURN-SETTLED.json`) with `prompt_delivering` - a resumed session of the second agent program is ready and waits.
+  It reported `idle` there before, which was the end of a turn for the facts below; for everything else the report ends none (ADR-064 section 1b).
   An older runner ignores the field.
-  Fixtures: `fixtures/guest/journal/session.state/{valid/conversation-renewed,invalid/conversation-renewed-false}`.
+  Fixtures: `fixtures/guest/journal/session.state/{valid/turn-settled,invalid/turn-settled-false}`.
 - `common.json#/$defs/session_failure_reason`, which the guest contracts reference: the new value below.
   The guest
   never reports it.
@@ -39,14 +39,8 @@ Producer: the runner; consumer: the hub.
   `at` the time of the guest's record, by which the hub orders the facts.
   Never a message or content.
   An older hub rejects that one item (`outbox.rejected`); nothing else changes.
-  Added 2027-01-02: `fact` `conversation_renewed` - a `session.state` record with `conversation_renewed`: a person began a new conversation in the terminal.
-  It is reported whatever state the runner has committed for the session meanwhile.
-  The record of a guest without the change `CONVERSATION-RENEWED` counts when it repeats the state of a session at work or at rest and names another conversation.
-  The hub empties the session's stored facts for it, because they were the former conversation's, so that one's overflow ends nothing.
-  It goes by the order of the outbox and compares no time.
-  As before it ends only an `idle` session; a `suspended` one stays as it is.
-  An older hub rejects that one item and decides as before; an older runner never sends it.
-  So the runner version rises by the raise file `runner_raises/PR-5501.json` of both packages (kind `rule`); the minimum runner version stays.
+  Since 2027-01-02 `turn_finished` is also a ready report with `turn_settled` (above); no field and no value of the audit changes.
+  The runner version rises for it by the raise file `runner_raises/PR-5501.json` of both packages (kind `rule`); the minimum runner version stays.
   Fixtures:
   `fixtures/audit/session.context_fact/`, `fixtures/outbox/audit/{valid/context-fact,invalid/context-fact-message}`.
 

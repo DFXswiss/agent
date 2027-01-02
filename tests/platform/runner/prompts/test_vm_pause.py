@@ -6,15 +6,12 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
 from agent_runner.prompts import deliver, vm_retire
-from agent_runner.sessions import journal, records
 from agent_runner.vm.extensions import retire_hooks
 
 from ..reconcile.rig import Rig
 from ..sessions.kit import session_id
-from .kit import CLAUDE_ID, add_prompt, pull, run, setup
+from .kit import add_prompt, pull, run, setup
 
 
 def test_idle_main_sessions_are_paused_at_once_and_nothing_else(rig: Rig) -> None:
@@ -49,40 +46,6 @@ def test_idle_main_sessions_are_paused_at_once_and_nothing_else(rig: Rig) -> Non
         assert [call for call in pk.guest.calls if call[0] == "control"] == [("control", (idle, "suspend"))]
         assert (await pk.session(idle)).state == "suspended"
         assert (await pk.session(working)).state == "working"
-
-    run(rig, body)
-
-
-@pytest.mark.parametrize("program", ["claude-code", "codex-app-server"])
-@pytest.mark.parametrize("by", ["golden", "idle"])
-def test_a_new_conversation_before_the_pause_is_reported_after_it(rig: Rig, program: str, by: str) -> None:
-    """A person begins a new conversation in the terminal of a woken session, and the pause commits `suspended` before
-    the guest's record of it is read: the hub still learns of it, and the session stays paused with the new ID."""
-
-    async def body(env: Any) -> None:
-        pk = await setup(env, idle_seconds=3600 if by == "golden" else 0)
-        sid = await pk.add_session(state="resuming")
-        async with env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.golden SET guest_changes = %s", ([journal.RENEWALS.name],))
-            await conn.execute("UPDATE runner.session SET agent_program = %s WHERE id = %s", (program, sid))
-            await records.update(conn, sid, resume_reason=records.TERMINAL_WAKE)
-        at = "2026-11-21T12:00:05.000Z"
-        await pk.journal(sid, state="prompt_delivering", at=at, claude_session_id=CLAUDE_ID)
-        assert (await pk.session(sid)).state == "idle"
-        if by == "golden":
-            assert await pk.deliverer.pause([sid]) == {sid: True}
-        else:
-            await pk.deliverer.suspend_idle()
-        assert (await pk.session(sid)).state == "suspended"
-        assert await pk.kit.of_kind("audit") == []
-        other = "11111111-2222-4333-8444-666666666666"
-        marked = {"state": "prompt_delivering", "at": at, "claude_session_id": other, "conversation_renewed": True}
-        await pk.journal(sid, **marked)
-        await pk.journal(sid, state="suspended", at=at)
-        facts = [item["detail"] for item in await pk.kit.of_kind("audit") if item["action"] == journal.CONTEXT_FACT]
-        assert [fact["fact"] for fact in facts] == ["conversation_renewed"]
-        found = await pk.session(sid)
-        assert (found.state, found.claude_session_id) == ("suspended", other)
 
     run(rig, body)
 

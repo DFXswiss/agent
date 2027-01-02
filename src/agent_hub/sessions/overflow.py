@@ -9,13 +9,10 @@ provider refused a request as too long (`overflow_at`), a compaction started (`c
 (`compaction_finished_at`), a turn failed (`turn_failed_at`) or finished without a failure (`turn_finished_at`), the
 provider accepted a request of the agent's own loop again (`answered_at`: the first such answer after an overflow or a
 restart of the guest's API process) - and the hub's receive time of the newest of them (`context_fact_received_at`).
-A new conversation a person began in the terminal empties them (`agent_hub.contexts.outbox.RENEWED`): they were the
-former one's.
 
 `run(context)` (job `sessions.overflow`, every `INTERVAL_SECONDS` of `agent_hub.failover.jobs`) ends a session that
 
-- is `idle` on an online device and not marked interrupted. A `suspended` one is never ended here, whatever its reason
-  and its facts: it stays as it is, and after a resume the next turn that is too long brings the overflow again,
+- is `idle` on an online device and not marked interrupted,
 - had an overflow and its newest turn end is a failure (`turn_failed_at` set, `turn_finished_at` absent or older).
   The failed turn may be older than the newest overflow: the agent program compacts after the failed turn, and when
   the provider refuses its summary request as too long as well, the gateway reports a newer overflow without a new

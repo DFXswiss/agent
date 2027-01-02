@@ -1,6 +1,6 @@
 {
-  "state": "idle",
+  "state": "prompt_delivering",
   "claude_session_id": "11111111-2222-4333-8444-666666666666",
-  "conversation_renewed": false,
+  "turn_settled": true,
   "at": "2027-01-02T09:12:04.120Z"
 }
