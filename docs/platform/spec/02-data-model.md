@@ -1407,6 +1407,13 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
   - Keys: index (`posted_at`) WHERE `state` = 'in_progress' (`core_run_check_open`); index (`repo_id`, `head_sha`, `name`, `check_run_id`) (`core_run_check_head`)
   - Notes: the check run with which the job `prflow.run_checks` (`agent_hub.prflow.runchecks`) shows a run started by `workflow_dispatch` on the page of its pull request (hub migration `20261228095911_core_run_check`); a display, never a verdict.
     Never deleted (E-66), every overwrite but one of only its times and retry is kept by `hub.keep_row()`.
+- Table: `core_pull_awaited` **(new, ADR-4716 section 3)**
+  - Columns: (`repo_id` → `core_repo`, `number`) PK, `org_id`, `head_sha`, `runs` jsonb (an array), `unordered` boolean, `at` (when the read began that wrote it)
+  - Notes: the results of check runs the pull readers still wait for on the head of a pull request, because an answer of GitHub took them back (hub migration `20270102084109_core_pull_awaited`, `agent_hub.pulls.awaiting`).
+    `runs` holds per run its workflow, name, GitHub ID, result, end, and whether GitHub listed it without a workflow; `unordered` says that a run was seen with two results whose ends have no order.
+    The transaction that stores such an answer writes the row, and a reader that starts or takes the job over goes on from it.
+    An empty array says that nothing is awaited; a row counts only for the head it names.
+    Never deleted (E-66); an overwrite keeps no version.
 - Table: `core_base_move` **(new, ADR-3826, fourth amendment)**
   - Columns: (`repo_id` → `core_repo`, `name` (a branch, at most 255 bytes)) PK, `org_id`, `moved` bigint (above 0), `moved_at` (the hub's time of that move)
   - Keys: index (`repo_id`, `moved`) (`core_base_move_newest`)
