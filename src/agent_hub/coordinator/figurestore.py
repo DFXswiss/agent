@@ -18,8 +18,12 @@
 
 - **As of the merge**: what a merge lacked is judged by what stood then. `hub.core_check` keeps one row per name, which
   a run begun after the merge replaces; the mirror of GitHub keeps every run and status under an ID of its own, so the
-  one before it is read there (`_before_merge`), and the attempts of a light workflow likewise (`_light_runs`). What
-  the hub knew then but keeps nowhere is `figures.Pull.unknown`.
+  one before it is read there (`_before_merge`), and the attempts of a light workflow likewise (`_light_runs`). The
+  setting of the repository, the releases of the pull request and its task (`_LATER`) and the kept facts of the merged
+  head (`_FACTS`) are read with the values `hub.row_history` kept of them. The facts say what no other row does: that
+  the aggregate of the light checks the platform runs was of the base's definition (`_aggregate`), that the change was
+  result rows alone, and which reviews the visual baseline carry kept (`_carry_over`). What the hub knew then but keeps
+  nowhere is `figures.Pull.unknown` of a check and `figures.Pull.unsure` of a review.
 - **Since when**: the waits for GitHub's budget are kept since the first hour of `hub.github_budget_hour`; a period that
   begins earlier has no such figure (`_FIRST_HOUR`).
 
@@ -31,7 +35,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -40,13 +44,15 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agent_hub.automerge import owners
+from agent_hub.automerge import mergerules, owners, visual_carry
+from agent_hub.automerge.rules import checks as rules
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7, uuid7_ms
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.jobs import Job
 from agent_hub.orgs import rights
+from agent_hub.pulls import result_rows
 from agent_hub.pulls.derive import APART, HUB_STATUSES
 
 from . import carry, figures, light, store
@@ -148,27 +154,96 @@ _MEASURED = (
 """Whether a measuring run wrote the merged head itself: a commit after it, or one before, is no measured one."""
 
 
-def _then(column: str) -> str:
-    """The value a column of the rule `mr` had at the merge: the history keeps the old value of each column a later
-    save changed (`changed` of `_LATER`), so the first of them, else the present one."""
+_KEYS = {
+    "mr": ("core_merge_rule", ("org_id", "repo", "base")),
+    "pm": ("core_pull_merge_release", ("repo_id", "number")),
+    "tm": ("task_merge_release", ("task_id",)),
+    "f": ("core_pull_facts", ("repo_id", "number")),
+}
+"""The tables read as they stood at a merge, by their alias, with the key `hub.row_history` names their rows by."""
+
+
+def _value(row: str, column: str) -> str:
+    """The value, as JSON, a column of `row` (an alias of `_KEYS`) had at the merge: the history keeps the old value of
+    each column a later save changed (the rows of `changed`, those since the merge), so the first of them, else the
+    present one."""
+    table, keys = _KEYS[row]
+    same = "".join(f" AND c.row_key ->> '{key}' = {row}.{key}::text" for key in keys)
     return (
-        f"COALESCE((SELECT c.old_values ->> '{column}' FROM changed c WHERE c.old_values ? '{column}'"
-        " AND c.row_key ->> 'org_id' = mr.org_id::text AND c.row_key ->> 'repo' = mr.repo"
-        f" AND c.row_key ->> 'base' = mr.base ORDER BY c.changed_at LIMIT 1), mr.{column}::text)"
+        f"COALESCE((SELECT c.old_values -> '{column}' FROM changed c WHERE c.table_name = '{table}'"
+        f" AND c.old_values ? '{column}'{same} ORDER BY c.changed_at LIMIT 1), to_jsonb({row}.{column}))"
     )
 
 
-_LATER = (
-    "WITH changed AS MATERIALIZED (SELECT changed_at, row_key, old_values FROM hub.row_history"
-    " WHERE table_name = 'core_merge_rule' AND changed_at > %(merged)s)"
-    " SELECT 1 FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id JOIN hub.core_merge_rule mr"
-    " ON mr.org_id = r.org_id AND mr.repo = lower(r.full_name) AND mr.base = p.base"
-    f" WHERE p.repo_id = %(repo)s AND p.number = %(number)s AND {_then('merge_after')} = 'review1'"
-    f" AND ({_then('set_at')})::timestamptz <= %(merged)s"
-    f" AND ({_then('pulls')} = 'all' OR {owners.ADMIN_OR_OWNER})"
+def _then(row: str, column: str) -> str:
+    """`_value` as text, null where the column was null then."""
+    return f"({_value(row, column)} #>> '{{}}')"
+
+
+def _stood(row: str) -> str:
+    """The release `row` was given before the merge and not taken back until then."""
+    return f"{_then(row, 'released')} = 'true' AND {_then(row, 'set_at')}::timestamptz <= %(merged)s"
+
+
+_RULE = (
+    "EXISTS (SELECT 1 FROM hub.core_merge_rule mr WHERE mr.org_id = r.org_id AND mr.repo = lower(r.full_name)"
+    f" AND mr.base = p.base AND {_then('mr', 'merge_after')} = 'review1'"
+    f" AND {_then('mr', 'set_at')}::timestamptz <= %(merged)s"
+    f" AND ({_then('mr', 'pulls')} = 'all' OR {owners.ADMIN_OR_OWNER}) OFFSET 0)"
 )
-"""Whether the setting of the repository let Review 2 follow the merge when the pull request was merged
-(`agent_hub.automerge.mergerules`; its `FACT` knows only the present setting)."""
+_OF_PULL = (
+    "EXISTS (SELECT 1 FROM hub.core_pull_merge_release pm WHERE pm.repo_id = p.repo_id AND pm.number = p.number"
+    f" AND {_stood('pm')} AND "
+)
+_OF_TASK = (
+    "EXISTS (SELECT 1 FROM hub.core_pull_task lt JOIN hub.task_merge_release tm ON tm.task_id = lt.task_id"
+    " AND tm.org_id = p.org_id WHERE lt.repo_id = p.repo_id AND lt.number = p.number AND lt.source = 'operation'"
+    f" AND lt.at <= %(merged)s AND {_stood('tm')} AND "
+)
+_NODE = _then("pm", "pull_node_id")
+_LATER = (
+    "WITH changed AS MATERIALIZED (SELECT table_name, changed_at, row_key, old_values FROM hub.row_history"
+    " WHERE table_name IN ('core_merge_rule', 'core_pull_merge_release', 'task_merge_release')"
+    " AND changed_at > %(merged)s)"
+    f" SELECT {_RULE} OR ({mergerules.RELEASABLE} AND ({_OF_PULL}{_NODE} = p.node_id OFFSET 0)"
+    f" OR {_OF_TASK}lt.pull_id = p.github_id AND lt.role IN {owners.WRITES} OFFSET 0))),"
+    f" {mergerules.RELEASABLE} AND ({_OF_PULL}({_NODE} IS NULL OR p.node_id IS NULL) OFFSET 0)"
+    f" OR {_OF_TASK}(lt.pull_id IS NULL OR p.github_id IS NULL) AND lt.role IN ('created', 'adopted') OFFSET 0))"
+    " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    " WHERE p.repo_id = %(repo)s AND p.number = %(number)s"
+)
+"""Whether Review 2 could follow the merge when the pull request was merged, by the setting of the repository or by an
+admin's release of the pull request or of a task of it (docs/a38.md, "Which reviews Ready and a merge need";
+`agent_hub.automerge.mergerules`, whose `FACT` knows only the present rows). Then whether a release stood that the hub
+cannot prove to be of this pull request: a row or a link that names no ID of GitHub, as those from before the IDs were
+kept (`mergerules.released_to`, `TASK_RELEASE`). `OFFSET 0` keeps PostgreSQL from answering a part by hashing."""
+_FACTS = (
+    "WITH changed AS MATERIALIZED (SELECT c.table_name, c.changed_at, c.row_key, c.old_values"
+    " FROM hub.core_pull_facts f JOIN hub.row_history c ON c.table_name = 'core_pull_facts'"
+    " AND c.changed_at > %(merged)s AND c.changed_at < f.built_at + interval '1 hour'"
+    " AND c.row_key ->> 'repo_id' = f.repo_id::text AND c.row_key ->> 'number' = f.number::text"
+    " WHERE f.repo_id = %(repo)s AND f.number = %(number)s AND f.built_at > %(merged)s)"
+    f" SELECT k.built, k.facts -> 'checks', k.facts -> 'light_missing', k.facts -> '{rules.ROWS}',"
+    f" k.facts -> '{result_rows.KEY}', k.facts -> '{visual_carry.KEY}'"
+    f" FROM (SELECT {_then('f', 'head_sha')} AS head, {_then('f', 'base_ref')} AS target, {_then('f', 'failure')}"
+    f" AS failure, {_then('f', 'built_at')}::timestamptz AS built, {_value('f', 'facts')} AS facts, p.head_sha, p.base"
+    " FROM hub.core_pull_facts f JOIN hub.core_pull p ON p.repo_id = f.repo_id AND p.number = f.number"
+    " WHERE f.repo_id = %(repo)s AND f.number = %(number)s OFFSET 0) k"
+    " WHERE k.head = k.head_sha AND k.target = k.base AND k.failure IS NULL AND k.built <= %(merged)s"
+)
+"""The kept facts of exactly the merged head and base as they stood at the merge (`agent_hub.automerge.hubfacts`); no
+row where the hub held none then. Every build writes its time, so a row built before the merge was not changed since and
+needs no history; a build that ended after the merge left the one before it there, within an hour of the time it names."""
+_VISUAL = (
+    "SELECT DISTINCT v.run, r.at, r.visual_base_sha, r.id::text FROM (SELECT DISTINCT ON (visual_base_sha) id, at,"
+    " visual_base_sha, visual_result FROM hub.pull_record WHERE repo_id = %s AND number = %s AND head_sha = %s"
+    " AND kind = 'visual_review' AND at <= %s ORDER BY visual_base_sha, at DESC, id DESC) r"
+    " JOIN hub.pull_record x ON x.repo_id = %s AND x.number = %s AND x.head_sha = r.visual_base_sha"
+    " AND x.kind = 'review' AND x.at <= %s JOIN hub.core_review v ON v.record_id = x.id AND v.result = 'no_defect'"
+    " WHERE r.visual_result = 'approved' LIMIT %s"
+)
+"""The clean review runs of a reviewed head whose newest visual review at the merged head, as of the merge, approved it:
+what the visual baseline carry may have kept (`agent_hub.automerge.review_columns`, `_CARRIED`)."""
 _ORDERED = (
     "SELECT created_at, head_sha, checks, actor_id IS NULL FROM hub.ci_start"
     " WHERE wg_id = %s AND repo = %s AND number = %s AND state IN ('open', 'taken') AND rerun IS NOT TRUE"
@@ -217,6 +292,16 @@ _EARLIER_STATUSES = (
 )
 """The statuses of a name that stood at the merge, the newest first. Each is of one moment, so a later one changes
 nothing of what stood then."""
+_AGGREGATE = (
+    "SELECT 'status', CASE WHEN state <> 'pending' THEN state END, as_of, id, COALESCE(creator_login, '')"
+    " FROM hub.gh_status WHERE repository_id = %(github)s AND sha = %(head)s AND owner = %(owner)s"
+    " AND context = %(name)s AND as_of <= %(merged)s UNION ALL"
+    " SELECT 'check_run', CASE WHEN status = 'completed' THEN conclusion END, as_of, id,"
+    " COALESCE(app_slug || '[bot]', '') FROM hub.gh_check_run WHERE repository_id = %(github)s AND head_sha = %(head)s"
+    " AND owner = %(owner)s AND name = %(name)s ORDER BY 4 DESC LIMIT %(limit)s"
+)
+"""The aggregate of the light checks the platform runs in both forms the controller reports it in, the newest first,
+each with the account that wrote it (empty: not known)."""
 _LIGHT = (
     "SELECT workflow_file, id, attempt, conclusion, created_at, as_of FROM hub.gh_workflow_run WHERE repository_id = %s"
     " AND head_sha = %s AND owner = %s AND workflow_file = ANY(%s) AND created_at <= %s"
@@ -279,6 +364,12 @@ class _Reads:
 
     def rows(self, sql: str, *params: Any) -> list[tuple[Any, ...]]:
         found = self.connection.execute(sql, (*params, ROWS + 1)).fetchall()
+        self.cut = self.cut or len(found) > ROWS
+        return found[:ROWS]
+
+    def named(self, sql: str, **params: Any) -> list[tuple[Any, ...]]:
+        """`rows` of a statement with named parameters, whose bound is `limit`."""
+        found = self.connection.execute(sql, {**params, "limit": ROWS + 1}).fetchall()
         self.cut = self.cut or len(found) > ROWS
         return found[:ROWS]
 
@@ -365,17 +456,78 @@ def _step(at: datetime, actor: str, detail: dict[str, Any]) -> figures.Step:
     )
 
 
-def _at_merge(connection: Connection, row: _Row, merged: datetime) -> dict[str, Any]:
+@dataclass(frozen=True)
+class _Facts:
+    """What the hub's kept facts of the merged head said at the merge (`_FACTS`)."""
+
+    built: datetime
+    passed: bool
+    """Every check passed, and the aggregate of the light checks counted under the base's definition."""
+    alone: bool
+    """The whole change is result rows (`agent_hub.pulls.result_rows`)."""
+    judged: bool
+    """The check of the rows of the heavy runs was green, which such a change needs in place of a review."""
+    carried: frozenset[tuple[Any, Any]]
+    """The reviewed heads the visual baseline carry kept, each with the visual record that decided it."""
+
+
+def _facts(connection: Connection, row: _Row, merged: datetime) -> _Facts | None:
+    """The facts as they stood at the merge, None where the hub held none of exactly the merged head then."""
+    values = {"merged": merged, "repo": row.repo, "number": row.number}
+    found = connection.execute(_FACTS, values).fetchone()
+    if found is None:
+        return None
+    built, checks, missing, judged, alone, carried = found
+    entries = carried if isinstance(carried, list) else []
+    return _Facts(
+        built=built,
+        passed=checks == "success" and missing is False,
+        alone=alone is True,
+        judged=judged == "success",
+        carried=frozenset((one.get("base"), one.get("record")) for one in entries if isinstance(one, Mapping)),
+    )
+
+
+Carried = tuple[list[tuple[int, datetime]], set[int]]
+"""The runs a carry kept, each with its time, and those of which the hub does not keep whether it did."""
+
+
+def _carry_over(reads: _Reads, row: _Row, merged: datetime, facts: _Facts | None) -> Carried:
+    """The reviews the visual baseline carry kept for the merged head at the merge: the facts of then named the
+    reviewed head with the visual record that was its newest then, so a rejection recorded later changes nothing.
+    Without those facts an approval alone does not say that the hub carried the review."""
+    key = (row.repo, row.number)
+    kept: list[tuple[int, datetime]] = []
+    unsure: set[int] = set()
+    for run, at, base, record in reads.rows(_VISUAL, *key, row.head, merged, *key, merged):
+        if facts is None:
+            unsure.add(int(run))
+        elif (base, record) in facts.carried:
+            kept.append((int(run), at))
+    return kept, unsure
+
+
+def _at_merge(reads: _Reads, row: _Row, merged: datetime, facts: _Facts | None) -> dict[str, Any]:
     """What decides whether the merge lacked something: the reviews carried over to the merged head and what the rules
     of the repository permitted then (`figures.Pull`)."""
-    key = (row.repo, row.number)
+    connection, key = reads.connection, (row.repo, row.number)
     own = connection.execute(_CARRIED, (*key, row.head)).fetchall()
     later = connection.execute(_LATER, {"merged": merged, "repo": row.repo, "number": row.number}).fetchone()
+    follows, unproven = (False, False) if later is None else later
     measured = connection.execute(_MEASURED, (*key, row.head, merged)).fetchone()
+    visual, unsure = _carry_over(reads, row, merged, facts)
+    if unproven is True:
+        unsure.add(2)
+    if facts is None and row.name.lower() in result_rows.RULED:
+        unsure.update((1, 2))  # nothing else the hub keeps says which files the merged head changed
     return {
-        "carried": (*carry.carried_at(connection, *key), *((int(run), at) for run, at in own)),
-        "later": later is not None,
+        "carried": (*carry.carried_at(connection, *key), *((int(run), at) for run, at in own), *visual),
+        "later": follows is True,
         "measured": measured is not None and bool(measured[0]),
+        "rows": facts is not None and facts.alone,
+        "unsure": frozenset(unsure),
+        # the check of the rows may have turned green after the facts were built, or not: nothing says so
+        "unknown": facts is not None and facts.alone and not facts.judged,
     }
 
 
@@ -428,10 +580,45 @@ def _before_merge(reads: _Reads, row: _Row, merged: datetime, kept: list[tuple[A
             unknown = True
         elif stood is not None:
             _, conclusion, ended, run, *_ = stood
-            checks.append(figures.Check(row.head, name, conclusion, None, ended, workflow, run))
+            checks.append(figures.Check(row.head, name, conclusion, None, ended, workflow, run, kind))
         elif uuid7_ms(str(own)) <= merged.timestamp() * 1000:
             unknown = True
     return checks, unknown
+
+
+def _aggregate(
+    reads: _Reads, row: _Row, merged: datetime, kept: list[tuple[Any, ...]], facts: _Facts | None
+) -> AtMerge:
+    """The aggregate `light.STATUS` of the merged head at the merge, for a repository whose light checks the platform
+    runs (`agent_hub.automerge.hubfacts`, "Light checks the platform runs"). Only the CI controller's own newest status
+    and check run count (`light.controller`): one of another account neither passes nor fails the head. A green one
+    counts only under the digest of the base's definition, which no row of the mirror holds: the facts that stood at the
+    merge prove it when they were built after it and said that everything passed. Without that proof, while an entry's
+    account is not known, or where both forms disagree, it is unknown how the aggregate stood."""
+    values = {"github": row.github_id, "head": row.head, "owner": row.owner, "name": light.STATUS, "merged": merged}
+    found = reads.named(_AGGREGATE, **values)
+    login = light.controller()
+    newest: dict[str, tuple[Any, ...]] = {}
+    for kind, conclusion, seen, number, account in found:
+        if kind not in newest and (login is None or not account):
+            return [], True
+        if account == login:
+            newest.setdefault(kind, (conclusion, seen, number))
+    if not newest:
+        # an entry the hub kept before the merge and the mirror does not know is of an unknown account
+        known, limit = {one[3] for one in found}, merged.timestamp() * 1000
+        return [], any(one[5] not in known and uuid7_ms(str(one[7])) <= limit for one in kept)
+    green = [conclusion == "success" for conclusion, _, _ in newest.values()]
+    last = max(seen for _, seen, _ in newest.values())
+    if last > merged or len(set(green)) > 1:
+        return [], True
+    if all(green) and (facts is None or not facts.passed or facts.built < last):
+        return [], True
+    checks: list[figures.Check] = []
+    for kind, (conclusion, seen, number) in newest.items():
+        ended = None if conclusion is None else seen
+        checks.append(figures.Check(row.head, light.STATUS, conclusion, None, ended, light.STATUS, number, kind))
+    return checks, False
 
 
 def _counted(row: _Row, changes: Sequence[figures.Change], run: int, model: str | None, read: bool) -> bool:
@@ -456,16 +643,23 @@ def _pull(connection: Connection, period: Period, row: _Row) -> figures.Pull:
         figures.Start(at, head, ",".join(sorted(names)) or "every_heavy_check", ordered=True, hub=hub)
         for at, head, names, hub in reads.rows(_ORDERED, period.wg, row.name.lower(), row.number)
     ]
-    merge: dict[str, Any] = {} if row.merged is None else _at_merge(connection, row, row.merged)
+    facts = None if row.merged is None else _facts(connection, row, row.merged)
+    merge: dict[str, Any] = {} if row.merged is None else _at_merge(reads, row, row.merged, facts)
+    platform = light.platform_runs(row.name)
     for head in heads[:HEADS]:
-        kept = reads.rows(_CHECKS, row.owner, row.repo, head, [*HUB_STATUSES])
-        checks += [figures.Check(head, *check[:6]) for check in kept]
+        every = reads.rows(_CHECKS, row.owner, row.repo, head, [*HUB_STATUSES])
+        apart = [check for check in every if platform and check[0] == light.STATUS]  # `_aggregate` judges them
+        kept = [check for check in every if check not in apart]
+        checks += [figures.Check(head, *check[:7]) for check in kept]
+        checks += [figures.Check(head, *check[:7], counts=False) for check in apart]
         runs = reads.rows(_RUNS, row.github_id, head, row.owner)
         starts += [figures.Start(at, head, str(file)) for at, file in runs]
         if row.merged is not None and head == row.head:
-            stood = (_before_merge(reads, row, row.merged, kept), _light_runs(reads, row, row.merged))
+            stood = [_before_merge(reads, row, row.merged, kept), _light_runs(reads, row, row.merged)]
+            if platform:
+                stood.append(_aggregate(reads, row, row.merged, apart, facts))
             checks += [check for found, _ in stood for check in found]
-            merge["unknown"] = any(unknown for _, unknown in stood)
+            merge["unknown"] = merge["unknown"] or any(unknown for _, unknown in stood)
     return figures.Pull(
         name=f"{row.name}#{row.number}",
         number=row.number,
@@ -481,7 +675,7 @@ def _pull(connection: Connection, period: Period, row: _Row) -> figures.Pull:
         ),
         review_sessions=tuple(created for _, created in reads.rows(_REVIEW_SESSIONS, *key)),
         same=frozenset(str(head) for (head,) in reads.rows(_SAME, *key)),
-        light=(light.STATUS,) if light.platform_runs(row.name) else light.runs_of(row.name),
+        light=(light.STATUS,) if platform else light.runs_of(row.name),
         checks=tuple(checks),
         starts=tuple(sorted(starts, key=lambda start: start.at)),
         restarts=tuple((str(head), at) for head, at in reads.rows(_RESTARTS, *key)),

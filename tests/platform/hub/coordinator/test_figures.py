@@ -445,6 +445,10 @@ def _ran(name: str, conclusion: str | None = "success", *, workflow: str = "", n
     return Check(SECOND, name, conclusion, at(81), None if conclusion is None else at(95), workflow, number)
 
 
+def _status(name: str, conclusion: str = "success", *, number: int = 1) -> Check:
+    return replace(_ran(name, conclusion, workflow="commit status", number=number), kind="status")
+
+
 @pytest.mark.parametrize(
     ("light", "checks", "checked"),
     [
@@ -452,7 +456,19 @@ def _ran(name: str, conclusion: str | None = "success", *, workflow: str = "", n
         ((), (_ran("ci", "skipped"),), False),  # a placeholder that was skipped checked nothing
         ((), (_ran("ci", "neutral"),), False),
         (("static",), (_ran("lint", workflow="static"), _ran("placeholder", "skipped", workflow="static")), True),
-        (("static",), (_ran("static"),), True),  # a commit status has a name alone
+        # only a run of the light workflow passes for it: a job or a status of its name never does
+        (("static",), (_ran("static", workflow="other"),), False),
+        (("static",), (_status("static"),), False),
+        ((STATUS,), (_ran(STATUS, workflow="other"), _status(STATUS)), False),
+        ((STATUS,), (replace(_status(STATUS), workflow=STATUS),), True),
+        # no check run replaces a status and no status a check run, whichever has the higher number
+        ((), (_status("ci", "failure"), _ran("ci", number=2)), False),
+        ((), (_status("ci", "failure", number=2), _ran("ci")), False),
+        ((), (_ran("ci", "failure"), _status("ci", number=2)), False),
+        ((), (_status("ci"), _ran("ci", number=2)), True),
+        # an entry another one judges decides nothing
+        ((), (replace(_status("ci", "failure"), counts=False), _ran("lint")), True),
+        ((), (replace(_status("ci"), counts=False),), False),
         (("static",), (_ran("lint", "skipped", workflow="static"), _ran("other", workflow="other")), False),
         (("static", "pr"), (_ran("lint", workflow="static"),), False),
         # a green run of an unknown workflow is of one alone, hides no red one and is no status known by its name
@@ -498,6 +514,7 @@ def test_a_merge_needs_the_light_checks_of_its_repository(
         (("a",), (_ran("ci", workflow="a"), _ran("ci", "skipped", number=2), _ran("other"))),
         # the green run may be of the light workflow without one. Red on the old state: the merge counted as skipped
         (("a",), (_ran("lint"),)),
+        (("a",), (_ran("a"),)),  # its name says nothing of its workflow
         (("a", "b"), (_ran("lint", workflow="a"), _ran("types"))),
         (("a", "b"), (_ran("lint"), _ran("types"))),
         # it replaces the red run of the missing workflow itself, or another run is of the missing one
@@ -522,10 +539,11 @@ def _judged(light: tuple[str, ...], checks: tuple[Check, ...]) -> bool | None:
 
 
 def _passes(light: tuple[str, ...], checks: list[Check]) -> bool:
-    """The rule for checks whose workflows are all known: the newest run of each name and workflow counts."""
-    newest = {(one.name, one.workflow): one for one in sorted(checks, key=lambda one: one.id)}
+    """The rule for checks whose workflows are all known: the newest run of each name and workflow counts, and a light
+    check is the workflow of a green one."""
+    newest = {(one.kind, one.name, one.workflow): one for one in sorted(checks, key=lambda one: one.id)}
     stood = {key: one.conclusion for key, one in newest.items() if one.conclusion != "skipped"}
-    green = {name for key, conclusion in stood.items() if conclusion == "success" for name in key}
+    green = {workflow for (_, _, workflow), conclusion in stood.items() if conclusion == "success"}
     return bool(green) and set(stood.values()) == {"success"} and green.issuperset(light)
 
 
@@ -538,13 +556,15 @@ def test_runs_of_unknown_workflows_are_judged_over_every_workflow_they_may_be_of
         light = drawn.choice(lights)
         checks = tuple(
             _ran(
-                drawn.choice(["ci", "lint"]),
+                drawn.choice(["ci", "lint", "a"]),  # a job may have the name of a light workflow
                 drawn.choice(["success", "success", "failure", "skipped", None]),
                 workflow=drawn.choice(["", "", "a", "b", "x"]),
                 number=number,
             )
             for number in range(1, drawn.randint(2, 6))
         )
+        if drawn.random() < 0.3:
+            checks = (*checks, _status("ci", drawn.choice(["success", "failure"]), number=drawn.randint(1, 6)))
         choices = [[one.workflow] if one.workflow else ["a", "b", "x", f"own {one.id}"] for one in checks]
         found = {
             _passes(light, [replace(one, workflow=of) for one, of in zip(checks, each, strict=True)])
@@ -580,6 +600,16 @@ def test_as_many_runs_as_one_read_takes_are_judged(spare: int, checked: bool | N
         # a clean Review 2 of a model the hub did not count is none
         ({"reviews": (*_led_pull().reviews[:2], UNCOUNTED)}, "skipped", ["review_2"]),
         ({"later": True, "reviews": (*_led_pull().reviews[:2], UNCOUNTED)}, "permitted", ["review_2"]),
+        # result rows alone owe no review, but their checks, and a review that found defects holds them too
+        ({"rows": True, "reviews": ()}, "permitted", ["review_1", "review_2"]),
+        ({"rows": True, "reviews": (), "checks": ()}, "skipped", ["checks"]),
+        ({"rows": True, "reviews": (Review(at(80), 1, SECOND, "defects"),)}, "skipped", ["review_1"]),
+        # what is unsure of one run hides neither the other one, nor defects, nor missing checks
+        ({"unsure": frozenset({2}), "reviews": ()}, "skipped", ["review_1"]),
+        ({"unsure": frozenset({1}), "reviews": (Review(at(80), 1, SECOND, "defects"),)}, "skipped",
+         ["review_1", "review_2"]),
+        ({"unsure": frozenset({2}), "reviews": _led_pull().reviews[:2], "checks": ()}, "skipped", ["checks"]),
+        ({"unsure": frozenset({2}), "later": True, "reviews": _led_pull().reviews[:2]}, "permitted", ["review_2"]),
     ],
 )
 def test_a_merge_the_rules_permit_is_named_apart(changes: dict[str, Any], kind: str, missing: list[str]) -> None:
@@ -607,6 +637,20 @@ def test_a_merge_whose_checks_are_not_kept_is_not_judged() -> None:
     found = _compute(_led(_led_pull(unknown=True, reviews=_led_pull().reviews[:2])))
     assert found["all"]["figures"]["skipped"]["count"] == 1
     assert [item["missing"] for item in found["items"] if item["kind"] == "skipped"] == [["review_2"]]
+
+
+def test_a_merge_whose_missing_review_may_have_been_covered_is_not_judged() -> None:
+    unsure: dict[str, Any] = {"unsure": frozenset({2})}
+    found = _compute(_led(_led_pull(**unsure, reviews=_led_pull().reviews[:2])))
+    for name in ("skipped", "permitted"):
+        assert found["all"]["figures"][name] == _none("not_stored", 1), name
+    assert _compute(_led(_led_pull(**unsure)))["all"]["figures"]["skipped"]["count"] == 0  # the head has its own review
+
+
+def test_what_a_second_task_is_unsure_of_holds_for_the_shared_pull_request() -> None:
+    reviews = _led_pull().reviews[:2]
+    second = Task("task-second", mode=True, pulls=(_led_pull(unsure=frozenset({2}), reviews=reviews),))
+    assert _in_every_view(_compute(_led(_led_pull(reviews=reviews)), second), "skipped") == _none("not_stored", 1)
 
 
 def test_waits_the_hub_did_not_keep_yet_are_not_measured() -> None:

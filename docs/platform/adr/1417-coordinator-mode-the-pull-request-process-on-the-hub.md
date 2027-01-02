@@ -912,7 +912,10 @@ Every task the hub had enrolled stayed in the mode, where the machine repeated n
 - **A merge is judged by what stood when it was merged.**
   `hub.core_check` keeps one row per name, so a run after the merge hides the one that counted; the figures then read the mirror of GitHub, which keeps every run under its own ID.
   The history of the rows (`hub.row_history`) has no index by row, so a read there would pass every later change of every check of the hub.
-  Where neither holds how a check stood, the merge is `not_stored` and never guessed.
+  It is read only for tables with few changes: the setting of the repository, the releases, and the facts of the head.
+  The facts are read there only when they were built again after the merge, and no later than an hour after their newest build.
+  Only the facts say that a green `agent/ci` was of the definition of the base, that a change was result rows alone, and which reviews the visual baseline carry kept.
+  Where none of these holds how a check or a review stood, the merge is `not_stored` and never guessed.
 - **The audit row names the cause of a job.**
   A job `fix_checks` or `write_back` can come again on one head for another cause, which is no double; `task.mode_driver` therefore names it as a code (`cause`), with a digest for refused rows and never a name.
 - **The command asks again until its answer is there, and that is no path of an event** (rule [E-105](../KONZEPT.md#e-105)).

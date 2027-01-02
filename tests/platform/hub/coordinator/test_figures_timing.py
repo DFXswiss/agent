@@ -6,9 +6,13 @@ stored answer in every one of `ASKS` requests below the default maximum of an en
 
 Every merged head was checked again after its merge, which the mirror of GitHub holds beside the runs before it, and has
 a second attempt of its light run before the merge and a third one after it; the setting of the repository was saved
-often since. So each merge is judged by the mirror and the history of the setting. Every second check run names no
-workflow, so the mirror is asked for it. One task has an older pull request with the number of one in the period, whose
-heads are as many as one statement reads."""
+often since, as the releases of other pull requests and tasks were, and the hub built the facts of the merged head once
+more after the merge. So each merge is judged by the mirror and the history of the setting, the releases and the facts.
+The head before the merged one had a clean Review 2, and the merged one a visual review against it. Every second check
+run names no workflow, so the mirror is asked for it. One task is read again as one of a repository whose light checks
+the platform runs: each merged head has `REPORTS` statuses of their aggregate. The facts of the first pull request were
+built a last time 30 days after its merge, so the history of all others until then is passed. One task has an older pull
+request with the number of one in the period, whose heads are as many as one statement reads."""
 
 from __future__ import annotations
 
@@ -43,14 +47,18 @@ CHECKS = 40
 OLDER_HEADS = figurestore.ROWS
 """Changes of the head of the older pull request (`_seed_older`)."""
 OTHERS = 200_000
-"""Check runs of other heads of the repository, as many rows of the mirror's check runs and workflow runs, and as many
-rows of the history of other tables."""
+"""Check runs of other heads of the repository, as many rows of the mirror's check runs, statuses and workflow runs, and
+as many rows of the history of other tables."""
 SAVES = 500
-"""Saves of the setting of the repository over the period."""
+"""Saves of the setting of the repository over the period, and of the releases of pull requests and of tasks."""
+BUILDS = 50_000
+"""Earlier facts of other pull requests in the history, each of about 4 KiB, and as many records of them."""
+REPORTS = 20
 OWNER = "invented-org"
 SEEDED = (
     *("core_check", "core_pull", "core_pull_change", "core_pull_task", "core_review", "core_merge_rule", "row_history"),
-    *("gh_check_run", "gh_workflow_run", "audit", "session", "github_budget_hour"),
+    *("gh_check_run", "gh_status", "gh_workflow_run", "audit", "session", "github_budget_hour"),
+    *("core_pull_facts", "core_pull_merge_release", "task_merge_release", "pull_record"),
 )
 IDENTITIES = 20
 """Identities with a row for each of three resources and every hour of the period."""
@@ -64,6 +72,7 @@ COMPUTE_S = 5.0
 LATEST = (
     *(figurestore._LATER, figurestore._LIGHT, figurestore._EARLIER_RUNS, figurestore._EARLIER_STATUSES),
     *(figurestore._HUB, figurestore._FIRST_HOUR, figurestore._ADMIT, figurestore._CHECKS, figurestore._HEADS_OF),
+    *(figurestore._FACTS, figurestore._VISUAL, figurestore._AGGREGATE),
 )
 """The statements added last: the test is worth nothing for one of them it does not run."""
 
@@ -138,6 +147,86 @@ def _seed_others(ops: Ops, owner: psycopg.Connection[Any], since: datetime) -> N
         " %s, %s::timestamptz + n * %s::interval FROM generate_series(1, %s) n",
         (ops.desk.org, since, figurestore.PERIOD / OTHERS, OTHERS),
     )
+    for table, key in (("core_pull_merge_release", "'repo_id', gen_random_uuid(), 'number', n"),
+                       ("task_merge_release", "'task_id', gen_random_uuid()")):  # fmt: skip
+        owner.execute(
+            "INSERT INTO hub.row_history (table_name, op, row_key, old_values, sel_kind, sel_id, changed_at)"
+            f" SELECT '{table}', 'update', jsonb_build_object({key}), jsonb_build_object('released', true, 'set_at',"
+            " %s::timestamptz), 'org', %s, %s::timestamptz + n * %s::interval FROM generate_series(1, %s) n",
+            (before, ops.desk.org, since, figurestore.PERIOD / SAVES, SAVES),
+        )
+    owner.execute(
+        "INSERT INTO hub.row_history (table_name, op, row_key, old_values, sel_kind, sel_id, changed_at)"
+        " SELECT 'core_pull_facts', 'update', jsonb_build_object('repo_id', gen_random_uuid(), 'number', n),"
+        " jsonb_build_object('facts', (SELECT jsonb_object_agg('fact ' || k, md5(n || ' ' || k))"
+        " FROM generate_series(1, 80) k), 'built_at', %s::timestamptz), 'org', %s,"
+        " %s::timestamptz + n * %s::interval FROM generate_series(1, %s) n",
+        (before, ops.desk.org, since, figurestore.PERIOD / BUILDS, BUILDS),
+    )
+    owner.execute(
+        "INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, as_of, written_at, source,"
+        " seq, owner) SELECT 1000000 + n, %s, md5('o' || n / 40) || 'ffffffff', %s, 'success', %s, %s, %s, 'delivery',"
+        " 1, %s FROM generate_series(1, %s) n",
+        (GITHUB, light.STATUS, light.controller(), since, since, OWNER, OTHERS),
+    )
+
+
+def _seed_merge(
+    ops: Ops, owner: psycopg.Connection[Any], repo: str, task: str, number: int, merged: datetime
+) -> None:
+    """What the hub knew of the merged head at the merge: its facts, built once more after it, a release of the pull
+    request and of its task that were taken back before it, the visual review, and the aggregate of its light checks."""
+    head, reviewed, key = _sha(number, HEADS), _sha(number, HEADS - 1), (repo, number)
+    built, again = merged - timedelta(minutes=1), merged + timedelta(minutes=2)
+    last = merged + timedelta(days=30) if number == 1 else again
+    owner.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) VALUES (%s, %s, %s, %s, 'develop', '{}', true, %s, %s)",
+        (*key, ops.desk.org, head, last, last),
+    )
+    owner.execute(
+        "INSERT INTO hub.row_history (table_name, op, row_key, old_values, sel_kind, sel_id, changed_at) VALUES"
+        " ('core_pull_facts', 'update', jsonb_build_object('repo_id', %s::text, 'number', %s::integer),"
+        " jsonb_build_object('built_at', %s::timestamptz, 'facts', jsonb_build_object('checks', 'success',"
+        " 'light_missing', false)), 'org', %s, %s)",
+        (*key, built, ops.desk.org, again),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_merge_release (repo_id, number, org_id, released, set_by, set_at, pull_node_id)"
+        " VALUES (%s, %s, %s, false, %s, %s, 'PR_invented')",
+        (*key, ops.desk.org, ops.scene.admin.id, built),
+    )
+    owner.execute(
+        "INSERT INTO hub.task_merge_release (task_id, org_id, released, set_by, set_at) VALUES (%s, %s, false, %s, %s)"
+        " ON CONFLICT DO NOTHING",
+        (task, ops.desk.org, ops.scene.admin.id, built),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at, pull_id)"
+        " VALUES (gen_random_uuid(), %s, %s, %s, %s, gen_random_uuid(), 'created', 'operation', %s, %s)",
+        (ops.desk.org, *key, task, built - timedelta(hours=HEADS), number),
+    )
+    owner.execute(
+        "WITH r AS (INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id,"
+        " task_id, at, run, passes, models, blockers, todos, hints) VALUES (gen_random_uuid(), %s, %s, %s, %s,"
+        " 'review', %s, gen_random_uuid(), %s, %s, 2, 1, ARRAY['model-one'], 0, 0, 0) RETURNING *)"
+        " INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects, author,"
+        " at, read_at) SELECT gen_random_uuid(), org_id, repo_id, number, id, 2, head_sha, 'no_defect', 0, 'dev-two',"
+        " at, at FROM r",
+        (ops.desk.org, ops.desk.wg, *key, reviewed, task, built - timedelta(hours=1)),
+    )
+    owner.execute(
+        "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at,"
+        " visual_base_sha, visual_result, visual_defects, visual_files, visual_digest) VALUES (gen_random_uuid(), %s,"
+        " %s, %s, %s, 'visual_review', %s, gen_random_uuid(), %s, %s, %s, 'approved', 0, 2, repeat('e', 64))",
+        (ops.desk.org, ops.desk.wg, *key, head, task, built, reviewed),
+    )
+    owner.execute(
+        "INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, as_of, written_at, source,"
+        " seq, owner) SELECT %s::bigint * 100 + n, %s, %s, %s, 'success', %s, %s, %s, 'delivery', 1, %s"
+        " FROM generate_series(1, %s) n",
+        (number, GITHUB, head, light.STATUS, light.controller(), built, built, OWNER, REPORTS),
+    )
 
 
 def _seed(ops: Ops, owner: psycopg.Connection[Any], since: datetime) -> list[str]:
@@ -162,6 +251,11 @@ def _seed(ops: Ops, owner: psycopg.Connection[Any], since: datetime) -> list[str
         (IDENTITIES, since, since + figurestore.PERIOD),
     )
     _seed_others(ops, owner, since)
+    owner.execute(
+        "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, at) SELECT gen_random_uuid(),"
+        " %s, %s, %s, 1000 + n, 'notice', lpad(to_hex(n), 40, 'f'), %s FROM generate_series(1, %s) n",
+        (ops.desk.org, ops.desk.wg, repo, since, BUILDS),
+    )
     tasks = [_on(ops)[0] for _ in range(TASKS)]
     for place, task in enumerate(tasks):
         for pull in range(PULLS):
@@ -219,6 +313,7 @@ def _seed_pull(ops: Ops, owner: psycopg.Connection[Any], repo: str, task: str, k
         " VALUES (gen_random_uuid(), %s, %s, %s, %s, 'title', %s)",
         (ops.desk.org, repo, number, task, created),
     )
+    _seed_merge(ops, owner, repo, task, number, merged)
     for head in range(1, HEADS + 1):
         arrived, sha = created + timedelta(hours=head), _sha(number, head)
         owner.execute(
@@ -301,8 +396,13 @@ def test_the_largest_question_stays_within_its_bounds(
     period = figurestore.Period(UUID(ops.desk.wg), since, until)
     monkeypatch.setattr(figurestore, "transaction", Timed)
     found = [figurestore.read_task(ops.hub.pool, period, UUID(task)) for task in tasks]
-    monkeypatch.setattr(figurestore, "transaction", transaction)
     assert len(reads) == TASKS * (1 + PULLS)
+    with monkeypatch.context() as platform:
+        platform.setattr(light, "PLATFORM", {REPO: ("checks",)})
+        again = figurestore.read_task(ops.hub.pool, period, UUID(tasks[0]))
+    monkeypatch.setattr(figurestore, "transaction", transaction)
+    # the facts of the merge prove the aggregate, so each of its merges is judged as well
+    assert figures.compute([again], until, {})["all"]["figures"]["permitted"]["count"] == PULLS
     assert [len(older.heads) for task in found for older in task.outside] == [OLDER_HEADS + 1]  # every one was read
     begun = time.perf_counter()
     shown = figures.compute(found, until, {})
