@@ -17,7 +17,7 @@ AUDITED = ("event.append", "event.append_batch", "outbox.rejected")
 
 
 def _event(outbox: Outbox, session: str, kind: str) -> Json:
-    ref = "tasks.list" if kind == "platform.read" else ""
+    ref = session if kind == "platform.read" else ""
     return outbox.scene.session_event(outbox.device, session, kind, ref=ref)
 
 

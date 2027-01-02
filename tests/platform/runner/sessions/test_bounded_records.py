@@ -160,7 +160,7 @@ def test_only_hooks_that_say_something_become_events(rig: Rig) -> None:
             "from": "2026-11-24T10:00:00.000Z",
             "to": "2026-11-24T10:00:09.000Z",
         }
-        kept = [
+        kept: list[dict[str, Any]] = [
             {"event": "UserPromptSubmit", "decision": "allow"},
             {"event": "PreToolUse", "decision": "deny", "tool": "Read", "rule": 6, "reason": "no"},
             {"event": "UserPromptSubmit", "decision": "block", "reason": "unregistered"},
@@ -168,7 +168,7 @@ def test_only_hooks_that_say_something_become_events(rig: Rig) -> None:
             {"event": "Stop", "decision": "none"},
             {"event": "StopFailure", "decision": "none"},
         ]
-        routine = [
+        routine: list[dict[str, Any]] = [
             summary,
             {"event": "PreToolUse", "decision": "allow", "tool": "Read"},
             {"event": "PostToolUse", "decision": "none", "tool": "Read"},
