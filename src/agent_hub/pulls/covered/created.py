@@ -210,8 +210,8 @@ reader and the job `pulls.covered_repos` hold the row of a repository for a whol
 brought back by the job, which the request wakes (`REVIVED`).
 
 The jobs add the row of a new name with this statement too, in a transaction that does nothing after it (`_step`,
-and `repos.add` and `repos.add_seen` with their own). A row that is added and not committed yet makes every other writer of the
-same name wait for the end of that transaction, a request too: the database cannot tell it whether the name is taken
+and `repos.add` and `repos.add_seen` with their own). A row that is added and not committed yet makes every other
+writer of the same name wait for the end of that transaction, a request too: the database cannot tell it whether the name is taken
 before. So no transaction that goes on to take other rows, and may wait for them, adds the row of a repository."""
 KEPT_WINDOW = timedelta(hours=1)
 """How long after a request kept a pull request in a retired repository the job brings that repository back."""

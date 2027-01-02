@@ -510,7 +510,7 @@ def test_the_three_statements_of_a_pass_that_write_repositories_hold_no_row_for_
     beside_a_holder(
         world, FIRST, SECOND, lambda: created.run_job(world.context), lambda: seen.append(world.states()[SECOND])
     )
-    assert seen != [] and seen != ["retired"]  # what the first statement wrote was committed while the second waited
+    assert seen not in ([], ["retired"])  # what the first statement wrote was committed while the second waited
     assert world.states()[FIRST] == "retired"
     assert world.states()[SECOND] == seen[0]
 
@@ -549,7 +549,7 @@ def test_a_batch_of_deliveries_takes_every_row_it_writes_in_one_order(covered: W
         created.REVIVED,
         created.READERLESS,
     ],
-    ids=["SEEN_NEW", "HELD", "KEEP", "KEPT_IDS", "DELETED", "KEEP_REPO", "KEEP_NEW_REPO", "RETIRED", "REVIVED", "READER"],
+    ids=["SEEN", "HELD", "KEEP", "KEPT_IDS", "DELETED", "KEEP_REPO", "KEEP_NEW_REPO", "RETIRED", "REVIVED", "READER"],
 )
 def test_every_statement_that_goes_by_the_names_orders_them_as_the_program_sorts_them(
     world: World, statement: str
