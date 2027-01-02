@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner can leave a check run of an earlier start unfinished for good after a lost file while its book is full"}
