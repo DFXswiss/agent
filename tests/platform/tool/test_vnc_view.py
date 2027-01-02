@@ -312,7 +312,7 @@ def _device(monkeypatch: pytest.MonkeyPatch, *steps: dict[str, Any]) -> list[tup
     monkeypatch.setattr(vnc, "wait", lambda account, prepared, seconds, steps: left.pop(0))
     monkeypatch.setattr(vnc, "device_keys", lambda account, device: "keys")
     monkeypatch.setattr(vnc, "session_row", lambda account, found: {"session": {"device_id": "device"}})
-    monkeypatch.setattr(vnc, "resume", lambda account, found, kinds: {"id": found, "device": "device"})
+    monkeypatch.setattr(vnc, "resume", lambda account, found, kinds: {"id": found, "device": "device", "keys": "keys"})
     return sent
 
 
