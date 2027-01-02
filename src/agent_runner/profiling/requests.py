@@ -73,6 +73,12 @@ def _line(flow: Any, text: str) -> None:
     flow.context.log.flush()
 
 
+def own_request(flow: Any) -> bool:
+    """The user signed the request in person; otherwise one of the user's agents did. It is no check of a right: it
+    tells which proof the request needs (`is_operator`), and whether the journal names an agent beside the person."""
+    return bool(flow.requester == flow.user)
+
+
 def is_operator(flow: Any) -> bool:
     """The user the request acts for holds the platform role `operator`, and the request is the user's own or that of
     the user's agent with full access (`Flow.full_agent`: proven by this device's verified log of the user's private
@@ -81,7 +87,7 @@ def is_operator(flow: Any) -> bool:
     state = book_for(flow.context).platform_state
     if state is None or not state.has_role(flow.user, OPERATOR_ROLE):
         return False
-    return flow.requester == flow.user or bool(flow.full_agent())
+    return own_request(flow) or bool(flow.full_agent())
 
 
 def parse(body: dict[str, Any]) -> tuple[str, str | None, profiler.Options]:
@@ -136,7 +142,7 @@ def chunks(data: bytes) -> list[str]:
 
 async def capture(flow: Any, *, runner: Capture = host.capture) -> None:
     fields: dict[str, object] = {"user": flow.requester}
-    if flow.requester != flow.user:
+    if not own_request(flow):
         fields["person"] = flow.user  # an agent's request: the journal names the agent and the person it acts for
     try:
         await _capture(flow, runner, fields)
@@ -151,7 +157,7 @@ async def _still_served(flow: Any) -> None:
     request (`Flow.confirm`, ADR-4880 section 8): no capture for an agent revoked since the device fetched it
     (`forbidden`), and none without an answer of the hub, which is `upstream_unreachable` and never a refusal for want
     of a right. The person's own request needs no question."""
-    if flow.requester == flow.user:
+    if own_request(flow):
         return
     try:
         await flow.confirm()

@@ -105,10 +105,10 @@ ALLOWED: dict[tuple[str, str], str] = {
         "the statement stores the GitHub user ID of the pull request's author and compares nothing with it; no signed"
         " author of the platform"
     ),
-    # ADR-465 section 2: a py-spy capture of a platform process starts only on a request the operator signed personally
+    # ADR-465 section 2 as amended by ADR-5431: the operator in person, or the operator's agent with full access
     ("agent_runner/profiling/requests.py", "flow.requester == flow.user"): (
-        "a profile of a platform process is started by the operator in person only, never by one of the operator's"
-        " agents - the written decision of ADR-465 section 2"
+        "tells the operator's own signature from that of an agent: the agent's request is served for the same person"
+        " once the device's verified log proves full access (`Flow.full_agent`), and the journal then names both"
     ),
 }
 """`(path below src, the comparison as `ast.unparse` writes it)` -> why it is no person check."""
