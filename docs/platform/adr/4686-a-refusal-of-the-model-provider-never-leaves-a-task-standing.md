@@ -195,7 +195,7 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 
 ## Bounds
 
-- The job reads at most 100 tasks per pass from the partial index `task_model_stopped`, and decides each stop in a transaction of its own.
+- The job reads at most 100 tasks per pass, the `idle` ones from the partial index `task_model_stopped` and the `pending` ones from `task_active`, and decides each stop in a transaction of its own.
 - A look at the tasks that wait for a login takes 25 tasks per pass, each in transactions of its own, and goes on after a second or behind the decisions queued meanwhile until it saw all of them.
   A change of an access during that adds one more circle, however many changes come.
   A pass that fails or is stopped moves neither the position nor the note of a change.
