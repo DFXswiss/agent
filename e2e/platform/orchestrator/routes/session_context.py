@@ -15,8 +15,11 @@ never a product path; VM commands through `orchestrator/guestvm.py`, store reads
   task (rows of `runner.context_object` and the directories `<home>/contexts/<object>`), like a device that never held
   them: a restore must read the hub's copy. Answers `{objects: [[object_id, state], ...]}` (the states before).
 - `POST /hub-db/contexts/tamper` (`{"task": "<id>", "action": "corrupt" | "delete" | "uncommit", "objects": [...]}`):
-  a damaged or rolled-back hub, as the database superuser. `corrupt` flips one ciphertext byte of chunk 0 of every
-  complete checkpoint of the task (the stored SHA-256 stays, as a hub that lies would leave it); `delete` removes every
+  a damaged or rolled-back hub, as the database superuser. `corrupt` makes the hub hand out other bytes for chunk 0
+  of every complete checkpoint of the task: one ciphertext byte flipped where the bytes lie in the database, bytes of
+  the same length where they lie in the hub's store outside it (ADR-5846; the row then names the column as their
+  place). The row's SHA-256 is set to that of the new bytes, as a hub that lies would set it - the hub checks what it
+  reads against it -, and the signed manifest still names the true one; `delete` removes every
   checkpoint of the task (chunks by cascade); `uncommit` turns the complete checkpoints named in `objects` (required
   for it) back into uploads in progress - chunks stored, no commit -, i.e. an upload interrupted before its commit.
   Answers `{objects}` (the IDs changed).
@@ -168,8 +171,11 @@ def post_evict(ctx: Context, params: dict[str, str], body: Any) -> tuple[int, An
 def tamper_sql(task: str, action: str, objects: list[str]) -> str:
     if action == "corrupt":
         return (
-            "UPDATE hub.context_chunk c SET ct = set_byte(c.ct, 20, get_byte(c.ct, 20) # 255)"
-            " FROM hub.context_object o WHERE o.id = c.object_id AND c.chunk_index = 0"
+            "UPDATE hub.context_chunk c SET place = 'column', ct = n.ct, sha256 = sha256(n.ct)"
+            " FROM hub.context_object o JOIN hub.context_chunk s ON s.object_id = o.id AND s.chunk_index = 0"
+            " CROSS JOIN LATERAL (SELECT COALESCE(set_byte(s.ct, 20, get_byte(s.ct, 20) # 255),"
+            " decode(repeat('5a', s.size), 'hex')) AS ct) n"
+            " WHERE c.object_id = s.object_id AND c.chunk_index = s.chunk_index"
             f" AND o.task_id = '{task}' AND o.state = 'complete' RETURNING c.object_id"
         )
     if action == "delete":
