@@ -14,7 +14,8 @@ The client of the provider's API is the tool's own (`agent_platform.kas`): one c
 the device send the same calls. The device carries the call out and nothing else: who may send the request the hub
 decided when it stored it (`agent_hub.requests.store`), and directly before the call the device asks the hub once more
 whether it still serves the request (`Flow.confirm`), so a request of an agent revoked meanwhile changes nothing at the
-provider.
+provider. A hub that gives no answer to that question refused nobody: nothing is sent to the provider either, and the
+answer is the failure `upstream_unreachable`.
 
 The KAS login, its password and the new mailbox password come sealed in the request and exist here only in memory for
 the one call: they are never stored, never written to a log and never part of an answer. A refusal of the provider and
@@ -30,7 +31,7 @@ import re
 from typing import Any
 
 from agent_platform import kas
-from agent_runner.requests.service import Flow
+from agent_runner.requests.service import UNREACHABLE, Flow, RequestClosed
 
 KIND = "kas.call"
 ACCOUNTS, SET = "mail_accounts", "set_password"
@@ -110,7 +111,15 @@ async def kas_call(flow: Flow) -> None:
             await flow.respond({"step": "failed", "code": "upstream_error"}, final=True)
             return
         # the hub still serves the request: its sender was not revoked since the device fetched it
-        await flow.confirm()
+        try:
+            await flow.confirm()
+        except RequestClosed as closed:
+            if closed.code != UNREACHABLE:
+                raise  # the hub serves the request no more and takes no answer to it
+            # a hub that gave no answer refused nobody: nothing is sent to the provider, and the sender learns why
+            flow.service.line(f"kas_call request_id={flow.id} refused=hub_unanswered")
+            await flow.respond({"step": "failed", "code": "upstream_unreachable"}, final=True)
+            return
         # a copy, which the call empties itself: also when this task ended before the thread did
         answer = await asyncio.to_thread(call, dict(body))
     finally:

@@ -43,9 +43,9 @@ WAIT_S = 300
 """How long a call waits for the device's answer: longer than one call can take at the provider with its retries
 (`kas.TIMEOUT_S`, `kas.FLOOD_RETRIES`: about four minutes at most)."""
 STEPS = frozenset({"done", "fault", "failed"})
-NOT_SENT = frozenset({"busy", "forbidden"})
-"""Failures of a device request after which the device did not call the provider: it had no room for the request, or
-refused it before it read it."""
+NOT_SENT = frozenset({"busy", "forbidden", "upstream_unreachable"})
+"""Failures of a device request after which the device did not call the provider: it had no room for the request,
+refused it before it read it, or got no answer of the hub to its question directly before the call."""
 
 
 def in_session() -> bool:

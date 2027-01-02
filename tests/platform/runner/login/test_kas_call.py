@@ -13,9 +13,9 @@ from typing import Any, cast
 import httpx
 import pytest
 
-from agent_platform import kas
+from agent_platform import kas, kas_device
 from agent_runner.login import kas_call, requests
-from agent_runner.requests.service import ORG_KINDS, Flow, RequestClosed
+from agent_runner.requests.service import ORG_KINDS, UNREACHABLE, Flow, RequestClosed
 from tests.platform.contracts.harness import Contracts
 from tests.platform.tool.fakes.kas import LOGIN, PASSWORD, TOKEN, KasFake, account
 
@@ -220,16 +220,28 @@ def test_the_contract_and_the_handler_take_the_same_bodies() -> None:
 
 
 def test_a_request_the_hub_no_longer_serves_changes_nothing_at_the_provider(provider: KasFake) -> None:
-    """The hub's word directly before the call: a request of an agent revoked meanwhile, or a hub that cannot be
-    reached, ends the flow without a call."""
-    for reason in ("not_found", "hub_unreachable"):
-        body = setting()
-        flow = FlowFake(body, closed=reason)
-        with pytest.raises(RequestClosed):
-            asyncio.run(kas_call.kas_call(cast(Flow, flow)))
-        assert (flow.confirmed, flow.answers, body) == (1, [], {})
+    """The hub's word directly before the call: a request of an agent revoked meanwhile ends the flow without a call
+    and without an answer."""
+    body = setting()
+    flow = FlowFake(body, closed="not_found")
+    with pytest.raises(RequestClosed):
+        asyncio.run(kas_call.kas_call(cast(Flow, flow)))
+    assert (flow.confirmed, flow.answers, body) == (1, [], {})
     assert provider.calls == []
     assert provider.passwords == {}
+
+
+def test_a_hub_without_an_answer_refuses_nobody_and_changes_nothing_at_the_provider(provider: KasFake) -> None:
+    """A hub that gives no answer to the question before the call refused nobody: the device sends nothing to the
+    provider and answers the failure `upstream_unreachable`, which the sender reads as nothing sent."""
+    body = setting()
+    flow = handled(body, closed=UNREACHABLE)
+    assert (flow.confirmed, body) == (1, {})
+    assert flow.answers == [({"step": "failed", "code": "upstream_unreachable"}, True)]
+    assert flow.lines == [f"kas_call request_id={FlowFake.id} refused=hub_unanswered"]
+    assert provider.calls == []
+    assert provider.passwords == {}
+    assert "upstream_unreachable" in kas_device.NOT_SENT
 
 
 def test_the_handler_answers_once_and_logs_no_secret(provider: KasFake) -> None:

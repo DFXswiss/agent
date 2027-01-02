@@ -60,6 +60,7 @@ from agent_hub.device.features import RENEWAL_HEADER, renewal_abilities
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
+from agent_hub.models import listnames
 from agent_hub.platformkey.store import platform_devices
 from agent_hub.stream.publish import hint
 
@@ -155,6 +156,9 @@ async def post_root(context: Context, body: RootRequest) -> dict[str, Any]:
 
     answer, devices = await _run(context, work)
     if answer["stored"]:
+        # committed: which central executors count decides what the devices of every organization open, so the stored
+        # model lists are computed again (ADR-5092; memory only, no statement)
+        listnames.named(everyone=True)
         for device in devices:
             hint(device, "reconcile")
     return answer

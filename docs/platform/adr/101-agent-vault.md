@@ -11,6 +11,8 @@ Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (20
 The use of an item in a work VM stays as it is.
 Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): decision 5 is superseded where it keeps showing a value of the personal vault for the person against their own agent with full access.
 [ADR-5437](5437-the-mail-provider-login-for-the-agent-with-full-access.md) section 4 opens it: `vault show` gives one value of an item of the person's own personal collection to the person and to the person's agent with full access, which proves the act with its own key; a session still never sees a value.
+Amended by [ADR-5285](5285-a-persons-agent-operates-a-sandbox-browser.md): the person's agent types a field of an item into a sandbox browser without seeing it, and `vault add --generate` makes a password nobody sees.
+The sign-in by a session itself ("sign in with item X") is not part of it.
 
 - [KONZEPT](../KONZEPT.md): [E-38](../KONZEPT.md#e-38), [E-37](../KONZEPT.md#e-37), [E-33](../KONZEPT.md#e-33), [E-32](../KONZEPT.md#e-32)
 - Deviates from DESIGN.md: no

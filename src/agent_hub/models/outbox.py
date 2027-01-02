@@ -95,12 +95,20 @@ subscription used up without a known release), so every reading - and every succ
 decision for the live sessions without an access that its access may serve (`_serve`, `occasions.unserved`: the owner's
 sessions for an own subscription, the sessions of the organizations a further subscription is released for) - only while
 such a session exists, and after a look without locks.
+
+**The stored model lists** (KONZEPT E-105, ADR-5092). A reading, a limit an observation made and a block an answered
+request ended change what `GET /v1/orgs/{org}/models` shows. The handler names the access key after the commit of the
+push (`_listed`, `agent_hub.models.listnames.named`: memory only, no statement), and the job computes the rows that
+read that key at once. A report that names a record by its ID (what the record needs) names that ID: the job reads
+every key of the record, so the row of its owner, which reads a primary record under the own key, follows as well
+(`agent_hub.models.lists.Named`).
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from datetime import datetime
+from functools import partial
 from typing import Any, cast
 from uuid import UUID
 
@@ -108,7 +116,7 @@ from agent_hub.central import channel, relay
 from agent_hub.central import store as central_store
 from agent_hub.errors import HubError
 from agent_hub.github_budgets import defects
-from agent_hub.models import access, dfx, limits, pending, quotas
+from agent_hub.models import access, dfx, limits, listnames, pending, quotas
 from agent_hub.notifications import rules
 from agent_hub.outbox.base import Handler, ItemContext, moment, session_facts, session_on_device
 from agent_hub.outbox.bodies import (
@@ -153,6 +161,13 @@ just passed (`agent_hub.sessions.derive.RETRY_STARTS_S`), so the task does not s
 
 Reading = tuple[str, list[dict[str, Any]], datetime]
 """A readable reading of one access: its access key, its windows and the time it was taken."""
+
+
+def _listed(item: ItemContext, keys: Sequence[str]) -> None:
+    """Leave for after the commit of the push that the stored model lists which read the accesses `keys` are computed
+    again (module docstring, "The stored model lists"); a refused item's call is dropped with its savepoint."""
+    if keys:
+        item.after.append(partial(listnames.named, keys=tuple(keys)))
 
 
 def _again(item: ItemContext, trigger: str, sessions: Sequence[UUID]) -> None:
@@ -237,6 +252,7 @@ def quota_read(item: ItemContext, body: QuotaBody) -> None:
             keys += [] if held is None else [str(held)]
     else:
         keys = [body.subscription_id or limits.own_key(body.owner_id)]
+    _listed(item, keys)  # a stored reading, also one the usage endpoint refused: the windows before it count no more
     if body.unavailable:
         if body.subscription_id is None or body.family is not None:
             _again(item, access.READING, limits.sessions_on(item.connection, keys, waiting=True))
@@ -313,12 +329,18 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
     org, _wg, _task, session = session_of(item, body.session_id)
     if relayed_elsewhere(item, body.session_id):
         return
-    found = limits.ordered_before(item.connection, session, body.seq)
+    # the device's time, never later than the hub's: a limit never starts or ends by a clock that runs ahead
+    try:
+        at = min(moment(body.at), item.now)
+    except HubError:
+        # an order the hub never made is answered first, as before the read took the time: `not_found`
+        if limits.ordered_before(item.connection, session, body.seq) is None:
+            raise HubError("not_found") from None
+        raise
+    found = limits.ordered_before(item.connection, session, body.seq, at)
     if found is None:
         raise HubError("not_found")
     key, provisioned, before = found
-    # the device's time, never later than the hub's: a limit never starts or ends by a clock that runs ahead
-    at = min(moment(body.at), item.now)
     seen = limits.Observed(
         session,
         body.seq,
@@ -336,6 +358,7 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
     made = limits.observe(item.connection, seen, item.now)
     if made:
         item.push.took_shared_row()
+        _listed(item, [] if key is None else [key])
     if limits.BLOCKED in made:
         pending.announce(item.effects)  # also when no live session is on the access any more
     if key is None:
@@ -363,7 +386,7 @@ def access_refused(item: ItemContext, body: AccessRefusedBody) -> None:
     session fails at its start as before the amendment (fail closed on the older side) until its runner is updated."""
     org, _wg, _task, session = session_of(item, body.session_id)
     if body.reason == LOGS_READ:
-        if limits.ordered(item.connection, session, body.seq) is None:
+        if limits.ordered(item.connection, session, body.seq, item.now) is None:
             raise HubError("not_found")  # an order the hub never made, as for every reason
     elif not limits.refuse(item.connection, limits.Refused(session, body.seq, org, item.device, body.reason), item.now):
         raise HubError("not_found")
@@ -389,6 +412,7 @@ def usage_item(item: ItemContext, body: UsageBody) -> None:
     key = limits.worked(item.connection, session, min(moment(body.at), item.now), record, now=item.now)
     if key is not None:
         item.push.took_shared_row()  # the limit of an access, and the pending decisions below
+        _listed(item, [key])
         _again(item, access.OBSERVATION, limits.sessions_on(item.connection, [key]))
         _serve(item, [key], trigger=access.OBSERVATION)
         pending.announce(item.effects)  # also when neither left a row: the end of the block is a change by itself

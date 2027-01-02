@@ -5,7 +5,8 @@ owner's order of 2026-12-28).
 - `PUT /v1/workgroups/{wg}/hub-leads` (`org:admin`): an admin of the organization sets it. An agent that acts as a
   session (`modes.choice.session_agent`) is refused with `403 mode_needs_instruction`: whether the hub takes a
   workgroup's pull requests into its hands is a person's decision, as a working mode is (ADR-098 section 3); the user's
-  hosted orchestrator sets it for its user (ADR-1528).
+  hosted orchestrator sets it for its user (ADR-1528). Off wakes the job that takes the workgroup's tasks out of the
+  hub's hands again (`withdraw`) after the commit; the answer never waits for it.
 - `POST /v1/workgroups/{wg}/coordinator-figures` (`wg:read`): the figures of the pull request process of named tasks in
   a period (`figurestore`, docs/platform/coordinator-figures.md). It shows what the job stored, or asks for it.
 """
@@ -31,7 +32,7 @@ from agent_hub.jobs.runner import wake
 from agent_hub.modes.choice import session_agent
 from agent_hub.workgroups.routes import path_id
 
-from . import figurestore, hubleads
+from . import figurestore, hubleads, withdraw
 
 router = HubRouter()
 
@@ -75,7 +76,10 @@ def _put(context: HubContext, principal: Principal, wg: UUID, enabled: bool) -> 
     user = cast(UUID, principal.principal_id)
     with context.pool.connection() as connection, connection.transaction():
         session = session_agent(connection, principal)
-        return hubleads.put(connection, user, wg, enabled=enabled, now=context.clock(), session=session)
+        answer = hubleads.put(connection, user, wg, enabled=enabled, now=context.clock(), session=session)
+    if not enabled:
+        withdraw.signal(wg)  # also for the same value again: whoever repeats the way back gets it at once
+    return answer
 
 
 @router.get("/v1/workgroups/{wg}/hub-leads", auth="browser", right="wg:read", read_resource="workgroup.hub_leads")

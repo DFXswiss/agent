@@ -39,6 +39,8 @@ export const REQUEST_KINDS = [
   // (`core/release/releaseReview.ts` registers its bodies)
   'github.release_review',
   'github.person_act',
+  // a person's agent operates a session's browser (ADR-5285)
+  'browser.operate',
   // a call of the mail provider with a KAS login (ADR-5505): only the agent tool sends it, so no body is registered
   'kas.call',
 ] as const;
@@ -63,6 +65,10 @@ export const FAILURE_CODES = [
   'forbidden',
   'no_screen',
   'no_terminal',
+  'screen_gone',
+  'screen_unreachable',
+  'screen_not_started',
+  'no_session',
 ] as const;
 export type FailureCode = (typeof FAILURE_CODES)[number];
 /** Client code of a request the hub failed (device no longer eligible, or replaced by a newer one of its kind). */
@@ -353,8 +359,9 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
     case 'mac.restore':
     case 'process.profile':
     case 'terminal.attach':
-      // the agent tool asks for a DFU restore (ADR-325), a profile (ADR-465) and a terminal (ADR-544); the browser
-      // sends none of them
+    case 'browser.operate':
+      // the agent tool asks for a DFU restore (ADR-325), a profile (ADR-465), a terminal (ADR-544) and a conversation
+      // with a session's browser (ADR-5285); the web client sends none of them
       return false;
   }
 }
@@ -522,8 +529,9 @@ export function checkResponseBody(kind: RequestKind, body: unknown): ResponseBod
       case 'mac.restore':
       case 'process.profile':
       case 'terminal.attach':
+      case 'browser.operate':
         // only its failure is shown (the agent tool reads the rest; mac.restore: ADR-325 section 6b; terminal.attach:
-        // ADR-544)
+        // ADR-544; browser.operate: ADR-5285)
         return false;
     }
   })();
