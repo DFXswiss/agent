@@ -1103,7 +1103,7 @@ def test_what_may_begin_or_end_a_wait_wakes_the_job(red: Red, woken: list[str], 
             owner, root = UUID(str(red.ops.scene.writer.id)), config.platform_root_key
             effects.extend(set_task_profile(connection, owner, UUID(task), None, now=red.clock(), root_key=root)[0])
     if case == "coordination":
-        sync._tell(red.org, sync.SyncResult((), (), (), (), turned=(REPO,)))
+        sync._announce(sync.SyncResult((), (), (), (), turned=(REPO,)))
     effects.flush()
     assert woken == [repair_starts.JOB]
     assert tasks_signals.SUBSCRIBERS["log.appended"] == [tasks_signals.on_repairs]
