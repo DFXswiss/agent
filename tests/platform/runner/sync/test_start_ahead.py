@@ -72,6 +72,28 @@ def test_a_start_behind_a_large_backlog_is_confirmed_at_once(harness: Harness) -
     run(body)
 
 
+def test_a_start_behind_an_open_range_is_confirmed_at_once(harness: Harness) -> None:
+    """The range is settled one item at a time and may stay open for long; the start does not wait for it, and the range
+    stays as it is."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            sid = uuid()
+            await behind(env, sid, items=3)
+            async with env.pool.connection() as conn, conn.transaction():
+                await outbox.set_unproven(conn, 3)
+            pusher = env.sync.pusher
+            await pusher.push_once()
+            async with asyncio.timeout(8):
+                assert await pusher.confirmations.outcome(sid) == CONFIRMED
+            assert sent_ahead(env) == [[(4, "vm_assigning"), (5, "vm_ready")]]
+            assert (env.hub.last, await outbox_position(env)) == (1, 1)
+            async with env.pool.connection() as conn:
+                assert await outbox.unproven(conn) == 3
+
+    run(body)
+
+
 async def outbox_position(env: Env) -> int | None:
     async with env.pool.connection() as conn:
         return await outbox.pushed_origin_seq(conn)

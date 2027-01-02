@@ -877,6 +877,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "per organization and set of workgroups its members read at most one per person and age, each of at most"
             " 1,440 points (ADR-1516 section 17)",
         ),
+        "core_pull_awaited": ("entity", "at most one per core pull request, the results awaited on it (ADR-4716)"),
         "core_pull_acts": ("entity", "at most one per core pull request, what a person may do on it (ADR-3726)"),
         "core_head_light": ("record", "one per head of a pull request whose light checks the hub starts (PR-2915)"),
         "core_run_check": ("record", "one per dispatched workflow run on a head of a core pull request (ADR-3794)"),
@@ -1210,6 +1211,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per refused request of an agent on a step of the person, kept by decision (ADR-1750 gap G1, E-66)",
         ),
+        "agent_proof": ("record", "one per act an agent proves with its own key, kept by decision (ADR-4880, E-66)"),
         "orchestrator_claim": ("latest", "one per user: the claim on the passes of the user's orchestrators"),
         "orchestrator_lead": (
             "entity",
