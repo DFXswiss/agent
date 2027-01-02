@@ -6,7 +6,11 @@
     ["failed_at", "timestamp with time zone"],
     ["read_only", "ARRAY"],
     ["writable", "ARRAY"],
-    ["writes_at", "timestamp with time zone"]
+    ["writes_at", "timestamp with time zone"],
+    ["partial_at", "timestamp with time zone"],
+    ["partial_owners", "ARRAY"],
+    ["sure_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
@@ -15,7 +19,10 @@
       "GET /v1/device/core-repos (ADR-1316 D-2, migration 20261222193000_pr_link_pull); `read_only` those of them whose",
       "installation may not write contents or pull requests (migration 20270102001700_installation_reach_read_only),",
       "`writable` those it may, and `writes_at` the `read_at` of the answer that said both (migration",
-      "20270102015100_installation_reach_writable)"
+      "20270102015100_installation_reach_writable); `partial_at` the `read_at` of an answer that may lack some, of the",
+      "accounts `partial_owners` (NULL: not said), `sure_at` the time before which GitHub told of nothing the answer",
+      "does not know, and `ended_at` when GitHub last said that the installation is removed",
+      "or suspended (migration 20270102060000_installation_reach_partial)"
     ],
     "writer": [
       "overwritten, never deleted (E-66, ADR-1316 D-2, migration 20261222193000_pr_link_pull)"

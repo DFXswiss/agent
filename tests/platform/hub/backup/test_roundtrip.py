@@ -33,7 +33,7 @@ from tests.platform.hub.orgs.support import new_id
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
 SEEDED_EXCLUDED_ROWS: dict[str, list[tuple[str]]] = {
-    "github_delivery_relay": [("(1,0,)",)],
+    "github_delivery_relay": [("(1,0,,0)",)],
     "gh_position": [
         ('(compare_pull,0,,,,f,,,,,,t,0,0,"")',),
         ('(compare_review,0,,,,f,,,,,,t,0,0,"")',),
@@ -44,8 +44,8 @@ SEEDED_EXCLUDED_ROWS: dict[str, list[tuple[str]]] = {
     "fleet_step_cursor": [("(1,,,f,,)",)],
 }
 """The rows a restored hub holds of a table no export carries (`tables.EXCLUDED_SEEDED`): as its migration seeded them
-- the relay's position at 0, before any delivery (ADR-1937), and the positions of the mirror's projector and comparison
-at their start (ADR-2032), with S4's columns `checks_since` and `checks_through` NULL, `checks_cleared` true and
+- the relay's two positions at 0, before any delivery (ADR-1937), and those of the mirror's projector and comparison at
+their start (ADR-2032), with S4's columns `checks_since` and `checks_through` NULL, `checks_cleared` true and
 `checks_rebuilds` 0 (ADR-2032 S4, migration `20261223164829_github_mirror_checks`), and S3b's clearing cursor
 `cleared_attempt` 0 and `cleared_owner` empty (ADR-2032 S3b, migration `20261223224127_github_mirror_owner`), and the
 cursor of the step tables' backfill before its first step (migration `20261224093006_subscription_step_fill`; the

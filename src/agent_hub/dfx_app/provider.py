@@ -107,7 +107,8 @@ the merge writer, the coordination writes and the approval check - takes its tok
   (`binding.FURTHER_BOUND`). The installation of a repository is the one on its owner's account; its permissions, its
   tokens and its rate guard are its own (`guard_of`). `verify_further` checks each of them in the job `dfx_app.verify`
   after the provider's own verification, and before each answer of `installed_repositories` while one is open
-  (`further_pending`): it had no definite result since the start, a refusal or its naming, or an earlier one of two
+  (`further_pending`): GitHub did not answer its last check, so what is kept of it may lack a repository made since, it
+  had no definite result since the start, a refusal or its naming, or an earlier one of two
   checks at once contradicted the later one after it had ended, or was refused while it still asked, or a good result
   was cut by an answer that arrived after its check was sent, or not taken as a definite refusal arrived after its
   check was sent (`_take_further`).
@@ -450,13 +451,21 @@ def listed_facts(repos: frozenset[str]) -> Mapping[str, RepositoryFacts]:
     return dict(getattr(repos, "facts", {}))
 
 
+ENDED = frozenset({"installation_missing", "installation_suspended"})
+"""The refusals in which GitHub itself said that the provider's own installation may do nothing now."""
+
+
 class Reached(NamedTuple):
     """One answer of `DfxAppProvider.reach_answer`: the repositories, whether the answer may lack those of a further
-    installation, and the facts of exactly these repositories, each from the ask that named it."""
+    installation, the facts of exactly these repositories, each from the ask that named it, the accounts whose
+    repositories or rights it may say wrongly (`DfxAppProvider._in_doubt`), and since when nothing GitHub said of the
+    other ones is older (`DfxAppProvider._sure_since`; None: not told)."""
 
     repos: frozenset[str]
     partial: bool
     facts: Mapping[str, RepositoryFacts]
+    lacking: frozenset[str] = frozenset()
+    sure: float | None = None
 
 
 HEAD_OPERATION = "heads.read"
@@ -560,6 +569,10 @@ def _repo_parts(repo: str) -> tuple[str, str]:
 class DfxAppProvider:
     """The provider of one hub process (module docstring). Thread-safe: the hub's jobs run in threads."""
 
+    _own_open = False
+    """GitHub gave no definite answer when the provider's own installation was to be verified again after it told of a
+    change (`renew`): the permissions in force may be older than that change."""
+
     def __init__(
         self,
         credentials: DfxAppCredentials,
@@ -593,8 +606,8 @@ class DfxAppProvider:
         """The verified further installations by their ID (module docstring, "Further installations"). Never changed in
         place: every change puts a new mapping here under the lock, so `further_on` reads it without the lock."""
         self._further_open: frozenset[int] | None = None
-        """The named installations without a definite result, or whose checks at once contradicted each other
-        (`_take_further`); None while no list was read since the provider's own binding was last refused
+        """The named installations whose last check has no definite result, or whose checks at once contradicted each
+        other (`_take_further`); None while no list was read since the provider's own binding was last refused
         (`further_pending`)."""
         self._further_naming = threading.Lock()
         """Held by `verify_further` while it reads the organization's list and takes it, never during a request to
@@ -616,9 +629,11 @@ class DfxAppProvider:
         self._guards: dict[int, RateGuard] = {}
         """The rate guard of each other installation than the provider's own, a further one or the head read one
         (`guard_of`), made with its first request and kept over its verifications."""
-        self._refusals = 0
-        """How often the provider's own binding was refused (`_refuse`): a check of another installation that saw it
-        change is dropped (`verify_head_read`, `verify_further`)."""
+        self._refusals = self._refusals_before = 0
+        """How often the provider's own binding was refused (`_refuse`), now and when the last verification of the own
+        installation began. A check of another installation that saw it change is dropped (`verify_head_read`,
+        `verify_further`). While both are the same, a refusal that stands is one from before, and that verification had
+        no definite answer (`renew`, `ended`)."""
         self._account: Account | None = None
         self._clock = clock
         self._http = github_calls.counted(  # every request counted (ADR-2032 S0); the client is as before
@@ -928,7 +943,7 @@ class DfxAppProvider:
             # the other installations act only under the organization's binding of the App: they end with it
             self._head, self._head_refusal = None, code
             self._further = {}
-            self._further_open = None
+            self._further_open, self._own_open = None, False
         return DfxAppError(code, status)
 
     def verify(self) -> Verified:
@@ -936,6 +951,7 @@ class DfxAppProvider:
         mismatch every kept token is dropped and every operation refused until a verification passes again."""
         identity = self.identity
         with self._lock:
+            self._refusals_before = self._refusals
             try:
                 bound = self._binding(self.tenant, identity.app_id)
             except Exception:  # a failed read of the binding is no binding; nothing of it is named
@@ -977,22 +993,40 @@ class DfxAppProvider:
                 raise self._refuse("installation_suspended", status)
             verified = Verified(asked, {str(k): str(v) for k, v in permissions.items()})
             self._account, self._verified, self._refusal = account, verified, None
+            self._own_open = False
             self._drop_withdrawn(self._app.installation_id, verified.permissions)
             return verified
 
     def renew(self) -> bool:
         """Verify the provider's own installation and the further ones again now, after GitHub told of a change of an
         installation: a grant the organization accepted counts at once, not when the verification in force grows old.
-        Whether GitHub or the binding gave a definite result for the own one, a refusal included; a further one that
-        fails is asked again as always (`further_pending`). Used by the hub's jobs only, never in a request."""
+        Whether GitHub or the binding gave a definite result for the own one now, a refusal included, never one that
+        stands from before; a further one that fails is asked again as always (`further_pending`). Without a definite
+        result nothing in force is known to hold what GitHub told of, so the own installation and every further one stay
+        in doubt until their next check (`_in_doubt`, Review 1 of #5708). Used by the hub's jobs only, never in a
+        request."""
         try:
             self.verify()
         except DfxAppError:
             with self._lock:
-                return self._refusal is not None
+                definite = self._refusals != self._refusals_before
+                if not definite:
+                    self._own_open = True
+                    self._open_named()
+                return definite
         with contextlib.suppress(DfxAppError):
             self.verify_further()
         return True
+
+    def ended(self) -> str | None:
+        """The account, in lower case, whose installation GitHub said is removed or suspended (`ENDED`), from memory;
+        empty where no verification named the account before, None while the last verification had no such word: a
+        failure of GitHub, also after a refusal, or a binding the hub refuses, says nothing of the installation's
+        rights now."""
+        with self._lock:
+            if self._refusal not in ENDED or self._refusals == self._refusals_before:
+                return None
+            return "" if self._account is None else self._account.login.lower()
 
     def _fresh(self) -> Verified:
         with self._lock:
@@ -1178,7 +1212,8 @@ class DfxAppProvider:
 
     def reach_answer(self) -> Reached | None:
         """`installed_repositories`, whether it may lack the repositories of a further installation
-        (`further_pending`), and GitHub's facts of exactly these repositories, all of one moment and in one value: a
+        (`further_pending`) and of which accounts (`_in_doubt`), and GitHub's facts of exactly these repositories, all
+        of one moment and in one value: a
         check that ends right after it never makes an answer without an installation look complete, and the provider
         keeps no facts of its own beside it. The facts of the provider's own installation are those of this very ask
         (`Listed`), those of a further installation the ones of its verification that is in force (`Further.repos`),
@@ -1212,7 +1247,32 @@ class DfxAppProvider:
                 facts.update(may_write(listed_facts(found.repos), found.permissions))
             facts.update(may_write(listed_facts(own), self._verified.permissions))
             repos = own.union(*(found.repos for found in further))
-            return Reached(repos, self.further_pending(), MappingProxyType(facts))
+            lacking = self._in_doubt()
+            return Reached(repos, bool(lacking), MappingProxyType(facts), lacking, self._sure_since(self._verified))
+
+    def _sure_since(self, own: Verified) -> float:
+        """Under the lock: when the oldest check in force that is not in doubt (`_in_doubt`) asked GitHub, of the own
+        installation or a further one. What GitHub told of before it is in the answer, whatever asked for the answer."""
+        checks = [found.at for at, found in self._further.items() if at not in (self._further_open or ())]
+        return min([*checks, *([] if self._own_open else [own.at])], default=self._clock())
+
+    def _in_doubt(self) -> frozenset[str]:
+        """Under the lock: the accounts, in lower case, of whose repositories and rights the provider may hold an older
+        word of GitHub: that of its own installation after a renewal without an answer (`_own_open`), and those of the
+        further ones that are open (`further_pending`). The empty name stands for an account whose login is not known,
+        as its installation was never verified."""
+        found = {self._account.login.lower()} if self._own_open and self._account is not None else set[str]()
+        if self.further_pending():
+            kept = [self._further.get(installation_id) for installation_id in self._further_open or ()]
+            found.update("" if item is None else item.account.login.lower() for item in kept)
+            if self._further_open is None:
+                found.add("")
+        return frozenset(found)
+
+    def _open_named(self) -> None:
+        """Under the lock: every further installation of the list in force is open until its next check."""
+        if self._further_open is not None:
+            self._further_open |= frozenset(self._further_named)
 
     def _installed(self, installation_id: int, login: str) -> frozenset[str] | None:
         """What installation `installation_id` reaches of the repositories of account `login`, as GitHub reports it
@@ -1384,8 +1444,9 @@ class DfxAppProvider:
         return found
 
     def further_pending(self) -> bool:
-        """Whether a further installation the organization named may be missing from `installed_repositories`: it has no
-        definite answer yet (`TRANSIENT`), or two checks at once left it open (`_take_further`), from memory."""
+        """Whether a further installation the organization named, or some of its repositories, may be missing from
+        `installed_repositories`: its last check has no definite answer (`TRANSIENT`), or two checks at once left it
+        open (`_take_further`), from memory."""
         still = self._further_open  # read once: another thread may replace it meanwhile
         return self._further_binding is not None and (still is None or bool(still))
 
@@ -1413,7 +1474,9 @@ class DfxAppProvider:
         with self._further_naming:
             try:
                 chosen = listed(self.tenant, self.identity.app_id)
-            except Exception:  # nothing of a failed read is named
+            except Exception:  # nothing of a failed read is named, and no installation is checked
+                with self._lock:
+                    self._open_named()
                 raise DfxAppError("binding_unavailable") from None
             ambiguous = any(item.ambiguous for item in chosen)
             wanted = {
@@ -1501,7 +1564,8 @@ class DfxAppProvider:
         this, still = frozenset({installation_id}), self._further_open or frozenset()
         kept = self._further.get(installation_id)
         if not isinstance(result, Further) and result in TRANSIENT:
-            self._further_open = still if kept is not None else still | this
+            # also with a kept verification: its list may lack a repository made since (Review 2 of #5708)
+            self._further_open = still | this
             return result
         if not isinstance(result, Further):
             self._refusal_arrived(installation_id)
