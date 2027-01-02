@@ -7,7 +7,7 @@ those of macOS 27 on the runner device (fixtures under `tests/platform/runner/me
 | Command | Parser | Result |
 |---|---|---|
 | `sysctl -n hw.memsize hw.ncpu kern.boottime` | `parse_sysctl` | memory bytes, CPU count, boot time (epoch seconds) |
-| `top -l 2 -n 0 -s 1` | `parse_top_idle` | idle percent of the last sample (the first one is since boot); the admission's probe alone |
+| `top -l 2 -n 0 -s 1` | `parse_top_idle` | for the admission: idle percent of the last sample |
 | `vm_stat` | `parse_vm_stat` | used bytes: anonymous - purgeable + wired + occupied by the compressor |
 | `netstat -ib` | `parse_netstat` | received/transmitted bytes of the active interfaces |
 | `lsof -F pn <file>...` | `parse_lsof` | the processes holding each file |

@@ -2,9 +2,9 @@
 section 1).
 
 Every command has a fixed argv (absolute macOS paths, no shell) and `PROBE_TIMEOUT_S`; `Tools` carries the injected
-callables (command runner, file reader, `stat`, the CPU tick counters, the thread offloader). `probe(tools, argv, parse)`
-returns the parsed value or None: a missing binary (127), a timeout (124), any other non-zero exit and a `ProbeError` of
-the parser all mean "probe failed" and never raise.
+callables (command runner, file reader, `stat`, the CPU tick counters, the thread offloader).
+`probe(tools, argv, parse)` returns the parsed value or None: a missing binary (127), a timeout (124), any other
+non-zero exit and a `ProbeError` of the parser all mean "probe failed" and never raise.
 """
 
 from __future__ import annotations

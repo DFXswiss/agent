@@ -42,10 +42,11 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
   an org device), the newest device sample (`latest`) and
   `stale` (no sample or older than 60 s, `agent_hub.monitoring.read`), `cpu_share` (`cpu_ratio` of that sample over
   the CPUs, null without both, above 100 % or while the sample is stale), `cpu_split` (the cores of that sample by what
-  used them, `cpu_split`; null without its parts or while it is stale), `group_counts` (its listed VMs per group) and `active` (the work its
-  listed VMs carry now, `active_of`: `sessions`, the occupying sessions of its active agent VMs, and `vms`, its active
-  agent and work VMs; a pool, stopped, broken or stale VM is inventory, never active work), `name_number` (its number
-  among the devices of the same name, `name_numbers`), `storage_notice` (`agent_hub.vmswitch.held`: the stopped VMs a
+  used them, `cpu_split`; null without its parts or while it is stale), `group_counts` (its listed VMs per group) and
+  `active` (the work its listed VMs carry now, `active_of`: `sessions`, the occupying sessions of its active agent
+  VMs, and `vms`, its active agent and work VMs; a pool, stopped, broken or stale VM is inventory, never active
+  work), `name_number` (its number among the devices of the same name, `name_numbers`), `storage_notice`
+  (`agent_hub.vmswitch.held`: the stopped VMs a
   cause has held for longer than the hub's bound, with their bytes and causes, and a disk that takes no further VM
   start or no image build; null for a device with neither; no state and no reason of one) and `work_starts` (the
   central work starts that wait for it now with the age of the oldest and their reasons,
@@ -113,9 +114,9 @@ Every device also carries `free_shares` (`free_shares`): the free part of its CP
 of the volume its VMs write to, from its newest sample, null when the sample's `disk_share` is null. **A stale sample
 gives no figure** (contracts/changes/HOST-CPU-SPLIT.md): while `stale` is true, `cpu_share`, `cpu_split`,
 `disk_free_bytes` and every part of `free_shares` are null, so an old measurement never reads as the use of now; the
-sample itself stays in `latest` with its time. The hub serves `disk_free_bytes`, the physical RAM of the sample and the disk sums whatever the switch `fleet_device_hardware` says (its
-values: `agent_hub/features.json`), from the rows the read already has; nothing reads the switch any more, the fleet
-page of the web included (06-web.md section 7.6).
+sample itself stays in `latest` with its time. The hub serves `disk_free_bytes`, the physical RAM of the sample and the
+disk sums whatever the switch `fleet_device_hardware` says (its values: `agent_hub/features.json`), from the rows the
+read already has; nothing reads the switch any more, the fleet page of the web included (06-web.md section 7.6).
 
 **Assignments** (contracts/changes/FLEET-ASSIGNMENT.md). Every work, CI and test VM names the task of its session
 (`task_id`, an ID only) and its `assignment` (`assignment_json`): the role its runner reported and its work image (an
@@ -456,7 +457,7 @@ NO_SAMPLE: tuple[Any, ...] = (None,)
 """The columns `sample_of` reads as no sample (an entity without a newest sample)."""
 SPLIT_COLUMNS = ("cpu_vm_ratio", "cpu_platform_ratio")
 """The columns of a device's sample `cpu_split` reads (contracts/changes/HOST-CPU-SPLIT.md). They are no columns of the
-sample the answer shows (`FLEET_COLUMNS`, `fragment_sql`), which VMs share: the row of a device names them as `cpu_split`
+sample the answer shows (`FLEET_COLUMNS`, `fragment_sql`), which VMs share: a device's row names them as `cpu_split`
 alone, so no figure is served twice and no VM carries a field it never has."""
 SPLIT_AT = 5 + len(FLEET_COLUMNS)
 """Where `SPLIT_COLUMNS` begin in the columns of a device of `newest_samples`: after those of `sample_select`."""
@@ -465,10 +466,11 @@ SPLIT_AT = 5 + len(FLEET_COLUMNS)
 def latest_samples_sql(kind: str) -> str:
     """The newest sample of each entity of the IDs `%s` of the kind `kind` (a literal of
     `agent_hub.monitoring.read.ENTITY_KINDS`) and the sample before it (`prev`): the entity's ID, then the columns of
-    `sample_select`, and for a device `SPLIT_COLUMNS` after them. By the key `hub.metric_latest` holds for the entity (kept by the outbox handler in the transaction
-    of the samples, migration `20261219175412_metric_latest`), then that sample by the primary key of
-    `hub.metric_sample`: never a search for the newest among the entity's raw samples (a backward scan of
-    `metric_sample_pkey` per device took the device read over 100 ms). No row for an entity without a sample."""
+    `sample_select`, and for a device `SPLIT_COLUMNS` after them. By the key `hub.metric_latest` holds for the entity
+    (kept by the outbox handler in the transaction of the samples, migration `20261219175412_metric_latest`), then
+    that sample by the primary key of `hub.metric_sample`: never a search for the newest among the entity's raw samples
+    (a backward scan of `metric_sample_pkey` per device took the device read over 100 ms). No row for an entity
+    without a sample."""
     split = "".join(f", m.{name}" for name in SPLIT_COLUMNS) if kind == "device" else ""
     return (
         f"SELECT k.id, {sample_select('m')}{split} FROM unnest(%s::text[]) AS k(id)"
@@ -771,8 +773,8 @@ def free_shares(device: dict[str, Any]) -> dict[str, float | None]:
 def disk_free(sample: dict[str, Any] | None) -> int | None:
     """The free space of the volume a device's VMs write to: `disk_limit_bytes` less `disk_used_bytes` of its newest
     sample (contracts/changes/FLEET-HARDWARE.md); None without both, without a positive limit or when the used value
-    exceeds it - the pairs `agent_hub.monitoring.read.share` gives no `disk_share` for, so the free space and the share
-    are shown together or not at all."""
+    exceeds it - the pairs `agent_hub.monitoring.read.share` gives no `disk_share` for. The caller gives None for a
+    stale sample, which has no free space (HOST-CPU-SPLIT)."""
     if sample is None:
         return None
     used, total = sample["disk_used_bytes"], sample["disk_limit_bytes"]
@@ -1017,8 +1019,9 @@ def hardware_total(devices: Iterable[dict[str, Any]]) -> dict[str, int | float |
     only when the device reported it above zero (`Capacity.of` makes a malformed one 0); the disk only of a device
     with `disk_free_bytes` (then its `latest` carries the positive `disk_limit_bytes`) that is `online` and whose newest
     sample is not `stale`, so an old report is never summed as current and the count shows what is left out; the parts
-    of `cpu_split` by the same rule, each rounded to `CORE_DECIMALS`; the ready warm pool VMs (`capacity.pool_ready`) by the same rule, since a device's capacity is the one of its last heartbeat
-    and an offline device or a stale one keeps none ready now."""
+    of `cpu_split` by the same rule, each rounded to `CORE_DECIMALS`; the ready warm pool VMs (`capacity.pool_ready`) by
+    the same rule, since a device's capacity is the one of its last heartbeat and an offline device or a stale one keeps
+    none ready now."""
     listed = list(devices)
 
     def reported(key: str) -> list[int]:

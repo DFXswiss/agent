@@ -155,7 +155,7 @@ def test_cpu_time_failures(text: str) -> None:
 
 
 def test_processes_of_the_whole_host() -> None:
-    """The arguments keep their spaces; a process the kernel gives no time for, and one without arguments, do no harm."""
+    """The arguments keep their spaces; a process without a time is left out, one without arguments is not."""
     text = (
         "    1     0   0.1  20480 12-00:00:00  10:00.25 /sbin/launchd\n"
         "\n"

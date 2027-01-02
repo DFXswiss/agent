@@ -3,7 +3,8 @@
 `HostCpu.measure` takes one `Reading` per round and compares it with the reading of the round before. Every figure is a
 mean over that time, never a short sample, so a burst of the sampler's own probes weighs what it lasted.
 
-- `busy` (0 to 1; times `hw.ncpu` the `cpu_ratio`): the kernel's CPU tick counters (`vm.hostload`), read in this process.
+- `busy` (0 to 1; times `hw.ncpu` the `cpu_ratio`): the kernel's CPU tick counters, read in this process
+  (`vm.hostload`).
 - `vms` (cores): the CPU time of every Virtualization process of every account (`PS_ARGV`).
 - `platform` (cores): the daemon and the helpers it has reaped (`getrusage`), the host agents of the VMs, their ssh
   connection masters and the runner's own PostgreSQL (`PS_ARGV`).

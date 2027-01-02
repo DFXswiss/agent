@@ -1265,14 +1265,20 @@ class MetricSample(Strict):
             )
         ):
             raise ValueError("the parts of the memory inside a VM come only with its light")
-        if self.vm_queue is not None and self.entity_kind != "device":
-            raise ValueError("only a device sample carries the VM start queue")
-        if (self.cpu_vm_ratio, self.cpu_platform_ratio) != (None, None) and self.entity_kind != "device":
-            raise ValueError("only a device sample splits the CPU of its host")
+        self._device_parts_fit()
         if self.purpose is not None and self.entity_kind != "workvm":
             raise ValueError("only a work VM sample names its purpose")
         self._assignment_fits()
         return self
+
+    def _device_parts_fit(self) -> None:
+        """What only a device measures: its VM start queue (VM-QUEUE) and the parts of its CPU (HOST-CPU-SPLIT)."""
+        if self.entity_kind == "device":
+            return
+        if self.vm_queue is not None:
+            raise ValueError("only a device sample carries the VM start queue")
+        if self.cpu_vm_ratio is not None or self.cpu_platform_ratio is not None:
+            raise ValueError("only a device sample splits the CPU of its host")
 
     def _assignment_fits(self) -> None:
         """FLEET-ASSIGNMENT: only a work VM sample names an assignment, and only a CI VM's names a check."""

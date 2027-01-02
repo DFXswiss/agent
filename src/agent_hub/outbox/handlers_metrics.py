@@ -27,9 +27,10 @@ The optional `cpus` of a VM or work VM sample (the configured vCPUs) is stored w
 08-monitoring.md section 1.1). The CPU health of a VM or work VM (CPU-HEALTH) is stored as it came; a sample of an
 older runner has none (NULL). The split of a device's CPU between its VMs and the runner's own processes
 (`cpu_vm_ratio`, `cpu_platform_ratio`, HOST-CPU-SPLIT) is stored with its raw sample alone: only the platform overview
-reads it, from the newest sample, so neither `hub.metric_latest` nor a rollup carries it. Every float bound for a `real` column is rounded to 6 decimals first
-(`bodies.REAL_SAMPLE_FIELDS`), so a forged tiny value is stored as 0.0. The `free_vm_slots` of an older runner's device
-sample is accepted and dropped (contracts/changes/VM-SLOTS.md); its column keeps what was stored before.
+reads it, from the newest sample, so neither `hub.metric_latest` nor a rollup carries it. Every float bound for a
+`real` column is rounded to 6 decimals first (`bodies.REAL_SAMPLE_FIELDS`), so a forged tiny value is stored as 0.0. The
+`free_vm_slots` of an older runner's device sample is accepted and dropped (contracts/changes/VM-SLOTS.md); its column
+keeps what was stored before.
 Rollups and pruning belong to the monitoring area (HUB-16).
 
 The optional `purpose` of a work VM sample (ADR-1836: `work`, `test_run` or `ci`, by the scope the runner's own

@@ -307,6 +307,9 @@ def assert_disk(found: dict[str, Any], own: dict[str, Any], fixture: dict[str, A
         "disk_free_bytes": sum(free for _, free in disks),
         "disk_devices": len(disks),
     }
+    # HOST-CPU-SPLIT: the sums of the one device that is online, fresh and measured the parts
+    for key in ("cpu_vms_cores", "cpu_platform_cores", "cpu_rest_cores", "cpu_split_devices"):
+        assert found["hardware_total"][key] == fixture["hardware_total"][key], key
 
 
 def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -320,8 +323,7 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
     watch.desk.set_capacity(watch.own, fixture["devices"][0]["capacity"])
     measured = fixture["devices"][0]["load"]
     watch.desk.measure(watch.own, measured["cpu_pct"], measured["memory_pct"])
-    split = {"cpu_vm_ratio": 4.5, "cpu_platform_ratio": 2.0}
-    watch.sample("device", watch.own.id, watch.own, age=1, cpu_ratio=9.0, **split)
+    watch.sample("device", watch.own.id, watch.own, age=1, cpu_ratio=9.0, cpu_vm_ratio=4.5, cpu_platform_ratio=2.0)
     shown = fixture["vms"][0]
     values = {key: shown["latest"][key] for key in ("mem_used_bytes", "mem_limit_bytes", "disk_used_bytes")}
     calm = {**MEMORY, "mem_state": "ok", "mem_alarms": []}  # no alarm yet: the summary below counts none
@@ -341,9 +343,6 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
     # `free_shares`: what the shares of the sample leave free, 0.75 each (FLEET-FREE-CAPACITY)
     for key in ("capacity_low", "capacity_reasons", "memory_use", "free_shares", "cpu_split"):
         assert own[key] == fixture["devices"][0][key], key
-    # HOST-CPU-SPLIT: the sums of the one device that is online, fresh and measured the parts
-    for key in ("cpu_vms_cores", "cpu_platform_cores", "cpu_rest_cores", "cpu_split_devices"):
-        assert found["hardware_total"][key] == fixture["hardware_total"][key], key
     assert devices[watch.shared.id]["cpu_share"] is None  # its sample is stale: none
     groups = {item["vm_id"]: item["group"] for item in found["vms"]}
     assert (groups[ids["agent"]], groups[ids["stopped"]], groups[ids["broken"]]) == ("agent", "stopped", "broken")
