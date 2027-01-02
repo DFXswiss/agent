@@ -172,6 +172,7 @@ WORDS = frozenset(
         "merge",
         "merges",
         "permission",
+        "permissions",
         "protection",
         "pulls",
         "ref",
