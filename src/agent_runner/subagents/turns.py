@@ -539,10 +539,10 @@ class Turns:
         if parent is not None and parent.state != "suspended" and parent.state not in ENDING:
             return False
         going = await self._ends_with(child)  # asked again here, directly before the end: `rests` is older
-        if going is None:
+        stopped = None if going is None else await self._end(child, going)
+        if stopped is None:
             self.c.line(f"release_kept child_session_id={child_id} vm_id={vm_id} reason=job")
             return False
-        stopped = await self._end(child, going)
         self.c.line(f"released child_session_id={child_id} parent_session_id={child.parent_id} vm_id={vm_id}"
                     f" stopped={int(stopped)}")  # fmt: skip
         if stopped:
@@ -550,12 +550,15 @@ class Turns:
             await self.c.notify_parent(child, released_ping_id(child_id, ref), wake=False)
         return stopped
 
-    async def _end(self, child: LocalSession, going: set[str]) -> bool:
+    async def _end(self, child: LocalSession, going: set[str]) -> bool | None:
         """Stop the child while no job starts for the sessions `going` that end with it (`WorkVms.end_begins`, in one
         step with the look of `_ends_with`); they may start one again only once the child's row, locked and read as it
-        was committed last, says that it stays (`workvm.records.staying`). A stop that failed or that its guest did not
-        confirm yet leaves the child `stopping`: it ends. When the row could not be read, the slot pass of the work VMs
-        reads it (`WorkVms.end_unsure`)."""
+        was committed last, says that it stays (`workvm.records.staying`). The rows of their work VMs say so before the
+        stop, for a restart of the daemon (`WorkVms.end_marks`); without that nothing is stopped. The hub's word on a
+        job below the child (`remote.jobs_below`) may arrive during that write, so it is read again directly before the
+        stop: None when such a job keeps the child, and nothing was stopped. A stop that failed or that its guest did
+        not confirm yet leaves the child `stopping`: it ends. When the row could not be read, the slot pass of the work
+        VMs reads it (`WorkVms.end_unsure`)."""
         vms = self._work_vms()
         if vms is None:
             return await stop_session(self.env, child.id)
@@ -563,6 +566,9 @@ class Turns:
 
         vms.end_begins(child.task_id, going)
         try:
+            await vms.end_marks(child.task_id, going)
+            if child.id in remote.jobs_below(self.env.desired):
+                return None
             return await stop_session(self.env, child.id)
         finally:
             try:

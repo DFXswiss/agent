@@ -11,7 +11,8 @@ caller's audit rows (lock order of `agent_hub.sessions.taskstate`). It
    transition, `resync`, `derive.resync_step`, HOT-44): the current state again is no change (`Applied.changed`
    False), a refused step raises `TransitionRefused` with the hub's and the reported state (`400 request_invalid`: the
    outbox acknowledges such an item as `rejected` and names the hub's state in its result) - except the step of a start
-   the hub took before, ahead of the device's outbox, which changes nothing (`taken`, ADR-048);
+   the hub took before, ahead of the device's outbox, which changes nothing here (`taken`, ADR-048; the VM it names is
+   the outbox handler's, `agent_hub.outbox.handlers_session`);
 4. appends `session_transition` (`at` = device clock, `received_at` = hub clock, `reported_by`), updates the session
    (`state`, `state_reason` - the reported reason, except that an `idle`, a `suspended` or a `resuming` reported
    without one keeps the stop by the model provider that still holds the session, `_STOP_HELD`, ADR-4581: through a

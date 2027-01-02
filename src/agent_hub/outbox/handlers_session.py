@@ -18,7 +18,8 @@ or from such a push whose answer was lost - is found among the session's transit
 state nor the VM or the jobs. It is answered `replayed` (`ItemContext.taken`), or `ok` while the session is still in the
 state of the step. One thing it still brings: the VM of an open session that has none (`_fill_vm`). A VM from the pool
 belongs to no workgroup at the hub until its own `vm_state` comes with the queue, so a `vm_ready` ahead of that item
-cannot name it, and the copy behind the item can.
+cannot name it, and the copy behind the item can. The copy of the step the session is still in also corrects the VM of a
+start that was set up again on another one.
 
 ADR-631: the `stopping` and `stopped` with `device_short` of a cut session name the cut turn's prompt
 (`prompt_event_id`, recorded by `apply`). Before the push takes the audit lock (`prepare`, called by
@@ -49,13 +50,17 @@ from agent_hub.sessions.transitions import apply
 
 AFTER_TURN = "after_turn"
 MOVE = "move"
+VM_READY = "vm_ready"
+"""The first step of a start that names a VM."""
 SET_VM = (
     "UPDATE hub.session s SET vm_id = %s WHERE s.id = %s AND s.device_id = %s AND NOT EXISTS (SELECT 1"
     " FROM hub.vm v WHERE v.id = %s AND (v.device_id <> s.device_id OR v.wg_id IS DISTINCT FROM s.wg_id))"
 )
 FILL_VM = SET_VM + " AND s.vm_id IS NULL AND s.ended_at IS NULL RETURNING s.org_id"
 """`SET_VM` for a session without a VM alone, by its primary key. Nothing ever takes the VM of a session away, so a late
-copy of a step cannot bring a former one back."""
+copy of a step cannot bring a former one back with it."""
+CORRECT_VM = SET_VM + " AND s.vm_id IS DISTINCT FROM %s AND s.ended_at IS NULL RETURNING s.org_id"
+"""The same for a session with another VM as well, for the newest step alone (`_fill_vm`)."""
 
 
 def session_of(raw: RawItem) -> UUID | None:
@@ -100,11 +105,22 @@ def prepare(push: PushContext, items: Sequence[RawItem]) -> None:
             push.rooms[(MOVE, session_id)] = prompts.move_plan(push.connection, session_id, push.now)
 
 
-def _fill_vm(item: ItemContext, body: SessionTransitionBody) -> None:
-    """Give an open session that has no VM the one the second copy of a step names, and show it (`FILL_VM`)."""
+def _fill_vm(item: ItemContext, body: SessionTransitionBody, *, newest: bool) -> None:
+    """Give an open session that has no VM the one the second copy of a step names, and show it (`FILL_VM`).
+
+    `newest`: the session is still in the state of the step. The copy the queue brings of such a step after `vm_ready`
+    also takes the place of another VM (`CORRECT_VM`): a start that was set up again on another VM
+    (`agent_runner.sessions.start.restart`) names the new one from its next step on, and the copy of `vm_ready` may have
+    given the session the old one. Nothing newer of the device was taken then: a later step would have moved the
+    session on, and a report of the same state again (`resync`) comes with the queue, behind this copy. A copy of
+    `vm_ready` has no older step that named a VM, and one ahead of the queue may be older than what the queue brings."""
     if body.vm_id is None:
         return
-    filled = item.connection.execute(FILL_VM, (body.vm_id, body.session_id, item.device, body.vm_id)).fetchone()
+    values = (body.vm_id, body.session_id, item.device, body.vm_id)
+    if newest and not item.push.ahead and body.state != VM_READY:
+        filled = item.connection.execute(CORRECT_VM, (*values, body.vm_id)).fetchone()
+    else:
+        filled = item.connection.execute(FILL_VM, values).fetchone()
     if filled is not None:
         item.effects.org_frame(filled[0], "session", rows.session_frame(item.connection, body.session_id))
 
@@ -141,7 +157,7 @@ def handle(item: ItemContext, body: SessionTransitionBody) -> None:
         # stored when it came first; `repeated`: the session is still there, `ok`. Its VM and jobs may have changed
         # since, so they stay
         item.taken = applied.taken
-        _fill_vm(item, body)
+        _fill_vm(item, body, newest=applied.repeated)
         return
     # ADR-775 section 3: a transition the device wrote after its claim of a start outside the permitted access closes it
     # - only one that changed the state: the current state again (a resync report, `_rewait`) stores no model access
