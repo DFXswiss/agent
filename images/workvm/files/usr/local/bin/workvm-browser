@@ -451,7 +451,8 @@ const STROKES = { '\u00d8': 'O', '\u0141': 'L', '\u0110': 'D', '\u0126': 'H', '\
 function compared(string) {
   const letters = string.normalize('NFKC').normalize('NFD');
   const plain = letters.replace(/([\p{Script=Latin}\p{Script=Greek}])\p{M}+/gu, '$1');
-  const quotes = plain.replace(/[\u2018\u2019\u201b]/g, "'").replace(/[\u201c-\u201f]/g, '"');
+  const alone = plain.replace(/ (?=\p{M})/gu, ''); // NFKC puts a space before an accent that stands alone
+  const quotes = alone.replace(/[\u2018\u2019\u201b]/g, "'").replace(/[\u201c-\u201f]/g, '"');
   const upper = quotes.replace(/[\u2010-\u2015\u2212]/g, '-').toUpperCase();
   return Array.from(upper.replace(/[\u00d8\u0141\u0110\u0126\u0166\u00c6\u0152]/g, (letter) => STROKES[letter]));
 }
@@ -490,8 +491,17 @@ function holdsEach(held, value) {
   let dots = 0;
   for (const [form, count] of left) if (DOT_RE.test(form)) dots += count;
   if (lost + separators + spaces + edge <= dots) return true;
-  const gaps = (list) => list.filter((one) => one.inner).length;
-  return lost + edge <= dots && gaps(typedOnes(held)) >= gaps(ones);
+  return lost + edge <= dots && separators + spaces <= freeGaps(held, left);
+}
+
+// how many separators and spaces between the characters of `held` no character of the value was found in; `left` is
+// what is over of `held`. One that was found is taken from anywhere else first
+function freeGaps(held, left) {
+  const inside = new Map();
+  for (const one of typedOnes(held)) if (one.inner) inside.set(one.forms[0], (inside.get(one.forms[0]) || 0) + 1);
+  let free = 0;
+  for (const [form, count] of inside) free += Math.min(count, left.get(form));
+  return free;
 }
 
 // whether `held` is the whole of `value` in another writing (13-work-vm.md section 13.4a)
@@ -790,8 +800,8 @@ class Browser {
     } catch (error) {
       return; // the page moved on by itself
     }
-    if (!held || held === value) return;
-    const whole = holdsAll(held, value);
+    if (held === value) return;
+    const whole = held !== '' && holdsAll(held, value);
     if (whole || held.length >= 4) this.learn(held); // a shorter part would mask every text with these letters
     if (whole) return;
     await field.fill('', { timeout: ACTION_MS });

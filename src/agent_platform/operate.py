@@ -448,6 +448,8 @@ def converse(
         return most if deadline is None else min(most, max(0.0, deadline - opts.clock()))
 
     target = _device(account, session, session_row(account, session)["session"])
+    if not left(1.0):
+        raise PlatformError("browser_failed", reason="not_offered", failure="timeout")
     prepared = submit(account, target, OPERATE_KIND, {"session": session}, slot=uuid7())
     found = _offer(account, prepared, left(OFFER_SECONDS), opts)
     if found["step"] != "operate":
@@ -587,19 +589,21 @@ def _await_session(account: Account, session: str, deadline: float, options: Opt
     while True:
         answer = session_row(account, session)
         row = answer["session"]
-        if isinstance(row.get("device_id"), str) and row.get("state") not in FINAL:
-            return
-        if row.get("state") in FINAL or options.clock() >= deadline:
-            moves = answer.get("transitions")
-            last = moves[-1] if isinstance(moves, list) and moves and isinstance(moves[-1], dict) else {}
-            raise PlatformError(
-                "browser_failed",
-                reason="session_not_started",
-                session_id=session,
-                session_state=row.get("state"),
-                failure=last.get("reason"),
-            )
-        options.sleep(options.poll * 2)
+        if row.get("state") not in FINAL and options.clock() < deadline:
+            if isinstance(row.get("device_id"), str):
+                return
+            options.sleep(max(0.0, min(options.poll * 2, deadline - options.clock())))
+            if options.clock() < deadline:
+                continue
+        moves = answer.get("transitions")
+        last = moves[-1] if isinstance(moves, list) and moves and isinstance(moves[-1], dict) else {}
+        raise PlatformError(
+            "browser_failed",
+            reason="session_not_started",
+            session_id=session,
+            session_state=row.get("state"),
+            failure=last.get("reason"),
+        )
 
 
 STANDING = frozenset({"stopping", "stopped", "deleted"})

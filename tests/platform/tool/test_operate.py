@@ -709,6 +709,40 @@ def test_the_offer_of_a_device_is_asked_for_until_it_comes(monkeypatch: pytest.M
     assert slept == [0.5, 0.5]
 
 
+@pytest.mark.parametrize(
+    ("deadline", "device", "read_at"), [(3.0, None, [0.0, 2.5]), (2.0, None, [0.0]), (0.5, "late", [0.0])]
+)
+def test_a_late_session_is_neither_read_again_nor_asked_for_its_browser(
+    monkeypatch: pytest.MonkeyPatch, deadline: float, device: str | None, read_at: list[float]
+) -> None:
+    """Each read takes half a second here."""
+    now, asked, submitted = [0.0], list[float](), list[Any]()
+
+    def row(*_: Any) -> dict[str, Any]:
+        asked.append(now[0])
+        now[0] += 0.5
+        return {"session": {"device_id": device, "state": "requested"}}
+
+    def sleep(length: float) -> None:
+        now[0] += length
+
+    async def talk(_talk: Any) -> dict[str, Any]:
+        return {}
+
+    monkeypatch.setattr(operate, "session_row", row)
+    monkeypatch.setattr(operate, "_device", lambda *_: ("device", None))
+    monkeypatch.setattr(operate, "submit", lambda *named, **_: submitted.append(named))
+    options = Options(clock=lambda: now[0], sleep=sleep, poll=1.0)
+    account: Any = None
+    with pytest.raises(PlatformError) as failed:
+        operate._await_session(account, "session", deadline, options)
+    assert (failed.value.fields["reason"], asked) == ("session_not_started", read_at)
+    with pytest.raises(PlatformError) as failed:
+        operate.converse(account, "session", talk, options=options, deadline=deadline)
+    assert (failed.value.fields["reason"], failed.value.fields["failure"]) == ("not_offered", "timeout")
+    assert submitted == []
+
+
 @pytest.mark.parametrize(("seconds", "read_at"), [(2.5, [0.0, 1.0, 2.0]), (2.0, [0.0, 1.0]), (0.0, [])])
 def test_nothing_is_read_once_the_time_is_over(
     monkeypatch: pytest.MonkeyPatch, seconds: float, read_at: list[float]

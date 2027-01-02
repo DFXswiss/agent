@@ -133,6 +133,7 @@ for (const name of Object.keys(shows)) {
 <button id="cut">cut</button><button id="squeeze">squeeze</button>
 <button id="former">former</button><button id="capitals">capitals</button><button id="tell">tell</button>
 <button id="turn">turn</button><button id="plain">plain</button><button id="group">group</button>
+<button id="first">first</button><button id="discard">discard</button>
 <input id="mail" type="email" aria-label="Mail"><button id="written">written</button>
 <button id="label" aria-labelledby="edit">label</button>
 <p id="said"></p><div id="links"></div>
@@ -150,8 +151,12 @@ document.getElementById('written').onclick = () => {
 };
 document.getElementById('group').onclick = () => {
   code.addEventListener('input', () => { code.value = code.value && code.value.slice(0, 2) + '-'; });
-  code.addEventListener('keydown', (event) => { if (event.key === 'Enter') said.textContent = 'Sent'; });
 };
+document.getElementById('discard').onclick = () => { code.addEventListener('input', () => { code.value = ''; }); };
+document.getElementById('first').onclick = () => {
+  code.addEventListener('input', () => { code.value = code.value.replace(/^-/, ''); });
+};
+code.addEventListener('keydown', (event) => { if (event.key === 'Enter') said.textContent = 'Sent'; });
 document.getElementById('former').onclick = () => { document.getElementById('short').value = 'former'; };
 document.getElementById('capitals').onclick = () => {
   code.addEventListener('input', () => { code.value = code.value.toUpperCase().replaceAll(' ', ''); });
@@ -797,6 +802,16 @@ console.log(JSON.stringify(JSON.parse(process.argv[2]).map(([held, value]) => ho
         ("Value 42", "Value-42", True),
         ("2027 01 02", "2027-01-02", True),
         ("079123 45", "079-123 45", False),
+        ("a-b", "-a-b", False),
+        ("a-b", "a-b-", False),
+        ("a-b", "-a/b", False),
+        ("-a b", "-a-b", True),
+        ("a-b c", "-a-b-c", False),
+        ("1-2/3", "1-2-3", True),
+        ("\u2022-\u2022", "-a-b", False),
+        ("Geheim42\u00b4", "Geheim 42\u00b4", True),
+        ("Geheim42\u00a8", "Geheim 42 \u00a8", True),
+        ("Geheim42", "Geheim 42 \u00b4", False),
         ("+41 79 123 45 6", "079 123 45 61", False),
         ("0041 79 123 45 6", "079 123 45 61", False),
         ("+41 79 123 45 67", "(079) 123 45 67", True),
@@ -831,12 +846,23 @@ def test_a_field_that_takes_only_a_part_of_a_vault_secret_is_left_empty(
     assert 'value="' not in typed["snapshot"]
 
 
-@pytest.mark.parametrize(("value", "kept"), [("12", True), ("123", False)])
-def test_what_a_field_adds_makes_up_for_no_character_of_a_vault_secret(
-    fresh: Helper, site: str, value: str, kept: bool
+@pytest.mark.parametrize(
+    ("does", "value", "kept"),
+    [
+        ("#group", "12", True),
+        ("#group", "123", False),
+        ("#first", "a-b", True),
+        ("#first", "-a-b", False),
+        ("#discard", "a-b", False),
+    ],
+)
+def test_what_a_field_holds_makes_up_for_no_other_character_of_a_vault_secret(
+    fresh: Helper, site: str, does: str, value: str, kept: bool
 ) -> None:
+    """`#group` keeps two characters and adds a hyphen, so the text is as long as the value it cut; `#first` drops a
+    hyphen at the start, `#discard` everything."""
     fresh.call("browser_navigate", url=f"{site}/fields")
-    fresh.call("browser_click", target="#group")  # two characters and a hyphen: as long as the value it cut
+    fresh.call("browser_click", target=does)
     typed = fresh.call("browser_type", target="#code", secret=sealed(fresh, site, value), submit=True)
     assert typed["ok"] is kept, typed["error"]
     assert kept or "takes fewer characters" in typed["error"]
