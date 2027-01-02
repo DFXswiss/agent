@@ -83,10 +83,12 @@ until the pass that computes it. A pass that took as many pairs as it may is fol
 **A list is there while the jobs live** (`hub.org_model_list_alive`, migration `20270102023127_org_model_list_alive`).
 How many rows the sweep computes in a given time depends on the number of pairs, its pauses and the time of a pair,
 so the age of a row says nothing about an outage once a hub has more pairs than the sweep gets through in `STALE`. The
-sweep therefore keeps one mark: at the beginning of every pass, and within a long pass once per `EVERY`, it stores the
-hub clock as `alive_at` (`ALIVE`). `since` is the time from which that mark was never older than `STALE`: a pass that
-finds it older sets `since` to its own time, because nobody computed anything in between. The first mark of a hub
-sets it `STALE` before its own time, which keeps answered exactly what the age of a row answered until then.
+sweep therefore keeps one mark: in every pass, once it has read its pairs and what they share, and within a long pass
+once per `EVERY`, it stores the hub clock as `alive_at` (`ALIVE`). A pass that fails before it could judge its pairs
+renews nothing, so while passes keep failing every row runs out by its own age. `since` is the time from which that
+mark was never older than `STALE`: a pass that finds it older sets `since` to its own time, because nobody computed
+anything in between. The first mark of a hub sets it `STALE` before its own time, which keeps answered exactly what
+the age of a row answered until then.
 
 **Who reads it.** `served` reads one row by its key. It answers a row while it is younger than `STALE`, and an older
 one while the mark is younger than `STALE` and the row is not from before `since` (`ANSWERED`): the jobs lived all the
@@ -512,7 +514,10 @@ def put(context: Any, org: UUID, user: UUID, shared: Shared) -> Stored | None:
         with connection.transaction():
             kept = keep(connection, org, user, answer, shared.now, joined=member[0], keys=keys, at=context.clock())
     if kept is not None and kept.told:
-        announce(org, user, shared.now)
+        try:
+            announce(org, user, shared.now)
+        except Exception as error:  # the row is stored: a frame that fails is no failed computation of it
+            LOG.warning("models.lists_unannounced org=%s user=%s error=%s", org, user, type(error).__name__)
     return kept
 
 
@@ -563,8 +568,11 @@ NOT_STORED = Stored(told=False, missed=False, due=None)
 
 class Owed:
     """The pairs whose computation failed and whose row does not say so yet, in the memory of the process: `mark`
-    stores it on each row (`FAILED`). The sweep stores what is owed before it says that the jobs live (`_alive`), so
-    the mark of the jobs never vouches for a row of a pair that failed."""
+    stores it on each row (`FAILED`). The sweep stores what is owed before it says that the jobs live (`_alive`), and
+    while that write fails it renews nothing. What a renewed mark vouches for is therefore exactly this: the sweep of
+    this process read its pairs and what they share at that time, and every failed computation this process knows of
+    is stored on its row. It says nothing of a failure another process still owes, nor of one this process forgot
+    when it ended."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -684,12 +692,14 @@ class Pass:
         """One pass on the hub clock; the number of rows stored."""
         now, stored = context.clock(), 0
         self.failed = _lasting(self.failed, now)
-        since, marked = _alive(context, now), now
+        # the mark vouches only for what this pass established: it is renewed after the reads every pair depends on,
+        # so a pass that fails before it could judge its pairs renews nothing, and every row runs out by its own age
         pairs = self._due(context, now)
-        if not pairs:
+        shared = shared_at(context, now) if pairs else None
+        since, marked = _alive(context, now), now
+        if shared is None:
             self.everyone = False
             return 0
-        shared = shared_at(context, now)
         for org, user, computed, reason in pairs:
             kept = _stored(context, org, user, shared, self.failed)
             if kept is not None:

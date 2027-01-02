@@ -121,7 +121,7 @@ Status: Accepted (2027-01-01), to repair a finding by rule E-101 that a later re
 14. **A list is there while the jobs live, whatever the age of its row** (amendment of 2027-01-02, after a finding of the second review of #5092).
     How many rows the job `models.lists` computes in five minutes depends on the number of pairs, its pauses and the time of a pair: with a pause of 50 ms one worker gets through at most 6,000 pairs in that time, before any computation.
     The age of a row therefore says nothing about an outage once a hub has more pairs, and a row answered by its age alone would be an empty list without any event.
-    The job keeps one mark instead, the one row of `hub.org_model_list_alive` (migration `20270102023127_org_model_list_alive`): at the beginning of every pass, and within a long pass once a minute, it stores the hub clock as `alive_at`.
+    The job keeps one mark instead, the one row of `hub.org_model_list_alive` (migration `20270102023127_org_model_list_alive`): in every pass, once it has read its pairs and what they share (decision 16), and within a long pass once a minute, it stores the hub clock as `alive_at`.
     `since` is the time from which that mark was never older than five minutes; a pass that finds it older sets `since` to its own time.
     The request answers a row younger than five minutes as before, and an older one while the mark is younger than five minutes and the row is not from before `since`: the jobs lived all the time since it was computed, so every change had its event and the safety net looked for what no event named.
     After an outage of the jobs longer than five minutes the rows from before it are answered to nobody until they are computed again, as before.
@@ -151,6 +151,10 @@ Status: Accepted (2027-01-01), to repair a finding by rule E-101 that a later re
     The sweep computes a pair without a row that stands - none, one of an earlier membership, or one with a failed computation since - before every other pair, after the minute a failed pair is left out.
     The columns are nullable and no stored row is rewritten: a row from before the migration names no membership and is answered to nobody until it is computed again, which the sweep does first.
     The memory of what is owed is kept per hub process.
+    The mark vouches only for what a pass established: the sweep renews it after the reads every pair depends on, its pairs and what they share, and not at the beginning of the pass as decision 14 first said.
+    A pass that fails before it could judge its pairs renews nothing, so while passes keep failing every row runs out by its own age after five minutes, and the first pass that succeeds begins the mark anew.
+    The named job writes no mark.
+    A frame that fails after the commit of a row is logged (`models.lists_unannounced`) and is no failed computation of that row.
 
 ## Consequences
 

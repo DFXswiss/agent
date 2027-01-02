@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
@@ -1382,6 +1383,145 @@ def test_a_row_computed_while_its_person_left_and_joined_again_is_not_answered(
     keys.hub.clock.advance(1)
     assert _write(keys, org, user) is True
     assert _answer(keys, reader)["computed_at"] == format_time(keys.hub.clock())
+
+
+@pytest.mark.parametrize("read", ["its pairs", "what they share"])
+def test_a_sweep_whose_pass_fails_before_its_pairs_vouches_for_no_row(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, read: str
+) -> None:
+    """Every pass of the sweep fails at a read its pairs depend on, for longer than five minutes: it renews no mark,
+    so every row runs out by its own age and the request answers no list, and the first pass that succeeds brings
+    the lists back (red before: the pass renewed the mark before those reads, and every row stayed answered)."""
+    pairs = _pairs(keys)
+    job = _settled(keys)
+    computed = _answer(keys)["computed_at"]
+    assert computed is not None
+    mark = keys.rows(MARK)
+    due, shared = lists.Pass._due, lists.shared_at
+
+    def fails(*_arguments: Any, **_named: Any) -> Any:
+        raise ValueError("no read")
+
+    if read == "its pairs":
+        monkeypatch.setattr(lists.Pass, "_due", fails)
+    else:
+        monkeypatch.setattr(lists, "shared_at", fails)
+    minute = lists.EVERY.total_seconds()
+    for passed in range(1, 12):
+        keys.hub.clock.advance(minute)
+        with pytest.raises(ValueError, match="no read"):
+            _pass(keys, job)
+        found = _answer(keys)
+        if passed < 5:  # younger than five minutes a row is answered by its age
+            assert found["computed_at"] == computed
+        else:
+            assert (found["computed_at"], found["models"]) == (None, [])
+    assert keys.rows(MARK) == mark
+    assert _served(keys, pairs) == [None] * len(pairs)
+    # a pass succeeds: the mark begins anew with it, and every list is there
+    monkeypatch.setattr(lists.Pass, "_due", due)
+    monkeypatch.setattr(lists, "shared_at", shared)
+    keys.hub.clock.advance(minute)
+    assert _pass(keys, job) == len(pairs)
+    now = keys.hub.clock()
+    assert keys.rows(MARK) == [(now, now)]
+    assert _served(keys, pairs) == [format_time(now)] * len(pairs)
+    assert _answer(keys)["computed_at"] == format_time(now)
+
+
+FAILED_AT = "SELECT failed_at FROM hub.org_model_list WHERE org_id = %s AND user_id = %s"
+JOINED = "SELECT joined_seq FROM hub.org_member WHERE org_id = %s AND principal_id = %s"
+
+
+def test_a_failure_whose_own_write_fails_keeps_the_mark_as_it_was(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The computation of a pair fails and the row cannot be told so: the failure stays owed, and the sweep renews no
+    mark before it is stored, so the row runs out by its age all the same."""
+    mine = (UUID(keys.org), UUID(keys.bill.scene.writer.id))
+    job = _settled(keys)
+    real, stored = lists.compute, lists.FAILED
+
+    def compute(connection: Any, org: UUID, user: UUID, shared: lists.Shared) -> Json:
+        if (org, user) == mine:
+            raise ValueError("no list")
+        return real(connection, org, user, shared)
+
+    monkeypatch.setattr(lists, "compute", compute)
+    monkeypatch.setattr(lists, "FAILED", "UPDATE hub.no_such_table SET failed_at = %(now)s")
+    minute = lists.EVERY.total_seconds()
+    keys.hub.clock.advance(minute)
+    _pass(keys, job)
+    failed = keys.hub.clock()
+    mark = keys.rows(MARK)
+    assert [alive for _since, alive in mark] == [failed]
+    assert keys.rows(FAILED_AT, *mine) == [(None,)]
+    # every further pass stores what is owed first, fails with it and leaves the mark as it was
+    for _minute in range(5):
+        keys.hub.clock.advance(minute)
+        with pytest.raises(psycopg.Error):
+            _pass(keys, job)
+        assert keys.rows(MARK) == mark
+    assert _answer(keys)["computed_at"] is None
+    # the write works again: the row says when its computation failed, and only then the mark is renewed
+    monkeypatch.setattr(lists, "FAILED", stored)
+    keys.hub.clock.advance(minute)
+    _pass(keys, job)
+    assert keys.rows(FAILED_AT, *mine) == [(failed,)]
+    assert [alive for _since, alive in keys.rows(MARK)] == [keys.hub.clock()]
+    assert _answer(keys)["computed_at"] is None
+
+
+def test_a_late_row_of_an_earlier_membership_never_replaces_one_of_the_current(keys: Keys) -> None:
+    """A computation for an earlier membership that stores later, and with a later time, gives way (`KEEP`)."""
+    reader = keys.bill.scene.reader
+    org, user = UUID(keys.org), UUID(reader.id)
+    [(earlier,)] = keys.rows(JOINED, org, user)
+    assert _write(keys, org, user) is True
+    keys.execute(LEAVE, keys.org, reader.id)
+    keys.execute(JOIN_AGAIN, keys.org, reader.id)
+    keys.hub.clock.advance(1)
+    assert _write(keys, org, user) is True
+    current = keys.hub.clock()
+    late = lists.shared_at(keys.hub, current + timedelta(seconds=10))
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        answer = lists.compute(connection, org, user, late)
+        assert lists.keep(connection, org, user, answer, late.now, joined=earlier) is None
+    assert keys.rows(AT, current) == [(org, user)]
+    assert _answer(keys, reader)["computed_at"] == format_time(current)
+
+
+def test_a_row_without_a_membership_is_not_answered_and_is_computed_first(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A row from before the column names no membership: the request does not answer it, and the sweep takes its pair
+    before every other one, as a pair without a row."""
+    mine = (UUID(keys.org), UUID(keys.bill.scene.writer.id))
+    job = _settled(keys)
+    keys.execute("UPDATE hub.org_model_list SET joined_seq = NULL WHERE org_id = %s AND user_id = %s", *mine)
+    assert _answer(keys)["computed_at"] is None
+    monkeypatch.setattr(lists, "PAIRS", 1)
+    keys.hub.clock.advance(1)
+    assert _pass(keys, job) == 1
+    assert _computed_now(keys) == [mine]
+    assert _answer(keys)["computed_at"] == format_time(keys.hub.clock())
+
+
+def test_a_frame_that_fails_after_the_commit_is_no_failed_computation(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The row is stored when its frame is sent: a frame that fails is logged, and the row stands (red before: the
+    pair counted as failed, and its row was answered by its age alone)."""
+
+    def announce(*_arguments: Any, **_named: Any) -> None:
+        raise ValueError("no stream")
+
+    monkeypatch.setattr(lists, "announce", announce)
+    pairs = _pairs(keys)
+    job = lists.Pass()
+    assert _pass(keys, job) == len(pairs)
+    assert job.failed == {}
+    assert keys.rows("SELECT count(*) FROM hub.org_model_list WHERE failed_at IS NOT NULL") == [(0,)]
+    assert len([record for record in caplog.records if "models.lists_unannounced" in record.message]) == len(pairs)
+    assert _answer(keys)["computed_at"] == format_time(keys.hub.clock())
 
 
 def test_a_time_the_sweep_stores_before_the_one_the_named_job_waits_for_wakes_the_named_job(

@@ -498,7 +498,7 @@ Size limits from `04-crypto.md` E8.
 - Table: `org_model_list_alive` (ADR-5092 decision 14, hub migration `20270102023127_org_model_list_alive`)
   - Columns: `only_row` PK (always true), `since`, `alive_at` (never before `since`).
   - Notes: the one mark by which the job `models.lists` says that it lives.
-    It stores the hub clock as `alive_at` at the beginning of every pass, and within a long pass once a minute.
+    It stores the hub clock as `alive_at` in every pass, once it has read its pairs and what they share, and within a long pass once a minute; a pass that fails before that renews nothing (ADR-5092 decision 16).
     `since` is the time from which `alive_at` was never older than five minutes; a pass that finds it older sets `since` to its own time, and the first mark of a hub sets it five minutes before.
     `GET /v1/orgs/{org}/models` answers a row of `org_model_list` older than five minutes while `alive_at` is younger than that and the row is not from before `since`.
   - Writer gets `SELECT`, `INSERT` and `UPDATE`; derived, no history, in no export (`agent_hub.backup.tables.EXCLUDED`): the job's first pass begins it anew.
