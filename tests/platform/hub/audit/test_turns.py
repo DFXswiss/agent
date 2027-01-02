@@ -4,13 +4,14 @@ without a connection (`agent_hub.audit.turns`)."""
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Coroutine, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -201,6 +202,55 @@ def test_a_request_cancelled_while_its_work_waits_for_a_turn_names_the_wait_it_h
     # the turn it got later added the rest of the wait and nothing twice: all of it lies within the scene
     assert at_the_line + rest <= clocks[0].owner.turn_wait_seconds <= whole
     assert (clocks[0].owner._turn_waits, timing.TIMINGS.failures) == ([], 0)
+
+
+@pytest.mark.parametrize("started", [False, True], ids=["before it ran", "while it waited for its turn"])
+def test_a_wait_ends_with_its_task_when_that_is_cancelled(started: bool) -> None:
+    """The kept task itself is cancelled, not the request that waits for it: before its first step, so none of its own
+    code runs, a `finally` included, or while it waits for the turn. Either way its wait runs no more, the owner counts
+    nothing on, and the turn is not lost."""
+    found = turns.Turns(1)
+    begun, free = threading.Event(), threading.Event()
+    ran: list[str] = []
+    owner = timing.Owner("POST", "/v1/device/outbox")
+
+    def first() -> None:
+        begun.set()
+        free.wait(LIMIT)
+
+    async def call() -> None:
+        timing.CURRENT.set(owner)  # a task has a context of its own, as a request has
+        await found.run(lambda: ran.append("cancelled"))
+
+    def state(task: asyncio.Task[Any]) -> str:
+        return inspect.getcoroutinestate(cast(Coroutine[Any, Any, Any], task.get_coro()))
+
+    async def scene() -> str:
+        ahead = asyncio.create_task(found.run(first))
+        await asyncio.to_thread(begun.wait, LIMIT)
+        before = set(turns._KEPT)
+        outer = asyncio.create_task(call())
+        async with asyncio.timeout(LIMIT):
+            while not turns._KEPT - before:  # the first step of the call makes the kept task, which has not run yet
+                await asyncio.sleep(0)
+            [inner] = turns._KEPT - before
+            while started and state(inner) == inspect.CORO_CREATED:
+                await asyncio.sleep(0)
+        assert (state(inner) == inspect.CORO_CREATED) is not started
+        assert len(owner._turn_waits or []) == 1  # its wait runs
+        inner.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await outer
+        assert owner._turn_waits == []
+        counted = owner.turn_wait_seconds
+        owner.turn_waits_so_far(time.perf_counter() + 1000.0)  # the line of its request, written much later
+        assert owner.turn_wait_seconds == counted
+        free.set()
+        await ahead
+        return await found.run(lambda: "next")
+
+    assert asyncio.run(scene()) == "next"
+    assert ran == []
 
 
 async def _slept(seconds: float) -> float:

@@ -8,6 +8,8 @@ fail or break the protocol; no executable, no provider."""
 from __future__ import annotations
 
 import json
+import queue
+import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -236,6 +238,125 @@ def refused(manager: sessions.SessionManager) -> bool:
     return False
 
 
+def typed_in(
+    manager: sessions.SessionManager, context: ControlContext, worker: sessions._CodexRunning, answers: list[Any]
+) -> bool:
+    """A person types a text in the terminal of ``worker``; whether the terminal says that it was taken."""
+    session = context.state.session(SESSION)
+    assert session is not None
+    worker.terminal = worker.terminal or manager._open_terminal(session, worker)
+    return worker.terminal.submit(Typed("prompt", "Typed.", answers.append))
+
+
+class Gated(queue.Queue[tuple[str, str] | Typed | None]):
+    """A queue whose ``put`` of a typed text waits: the moment between the worker's stop check and the queueing."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.reached, self.go = threading.Event(), threading.Event()
+
+    def put(self, item: tuple[str, str] | Typed | None, block: bool = True, timeout: float | None = None) -> None:
+        if isinstance(item, Typed):
+            self.reached.set()
+            assert self.go.wait(5)
+        super().put(item, block, timeout)
+
+
+class Watched:
+    """The manager's lock; ``waits`` is set when a thread finds it held by another one."""
+
+    def __init__(self, lock: Any, waits: threading.Event) -> None:
+        self.lock, self.waits = lock, waits
+
+    def __enter__(self) -> None:
+        if not self.lock.acquire(blocking=False):
+            self.waits.set()
+            self.lock.acquire()
+
+    def __exit__(self, *_error: object) -> None:
+        self.lock.release()
+
+
+@pytest.mark.parametrize("settling", [False, True])
+def test_a_text_typed_while_a_suspend_begins_is_queued_before_it_or_refused(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch, settling: bool
+) -> None:
+    """Review 2 of #5156: the terminal passed the stop check, the suspend saw an empty queue and stopped the worker, and
+    the text was queued behind the stop mark and answered as taken. Nobody has another copy of it. The text is queued
+    here once the suspend is through or waits for the lock."""
+    worker = idle_worker(manager, context)
+    gated = worker.prompts = Gated()
+    if settling:
+        worker.settle_until = manager.monotonic() + 60
+    answers, taken, suspends = list[Any](), list[bool](), list[bool]()
+    monkeypatch.setattr(manager, "_lock", Watched(manager._lock, gated.go))
+
+    def suspend() -> None:
+        suspends.append(not refused(manager))
+        gated.go.set()
+
+    typing = threading.Thread(target=lambda: taken.append(typed_in(manager, context, worker, answers)))
+    typing.start()
+    assert gated.reached.wait(5)
+    suspending = threading.Thread(target=suspend)
+    suspending.start()
+    typing.join(5)
+    suspending.join(5)
+    assert taken == [True]
+    assert suspends == [settling]
+    assert answers == ([None] if settling else [])
+    assert state_of(context) == ("suspended" if settling else "idle")
+    assert typed_in(manager, context, worker, answers) is not settling  # and after it: refused at once
+    manager._codex.pop(SESSION, None)
+
+
+@pytest.mark.parametrize("settling", [False, True])
+def test_a_typed_text_the_worker_holds_is_run_or_refused_openly(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch, settling: bool
+) -> None:
+    """Review 2 of #5156: the worker had taken the text and waited for the tools while the session was still ``idle``,
+    so the suspend closed the terminal under it. Only a pause after an interrupt comes first, and says so."""
+    launcher = launched(manager, context)
+    worker = manager._codex[SESSION]
+    held, go = threading.Event(), threading.Event()
+    answers, told = list[Any](), list[list[Any]]()
+
+    def listed(*_running: Any) -> bool:
+        held.set()
+        return go.wait(5)
+
+    protocol = worker.protocol
+    assert protocol is not None
+    teardown = protocol.teardown
+
+    def torn_down() -> None:
+        told.append(list(answers))  # what the terminal heard before its connections close
+        go.set()
+        teardown()
+
+    monkeypatch.setattr(protocol, "teardown", torn_down)
+    monkeypatch.setattr(manager, "_orchestrator_listed", listed)
+    assert typed_in(manager, context, worker, answers)
+    assert held.wait(5)
+    assert worker.prompts.empty()
+    if settling:
+        worker.settle_until = manager.monotonic() + 60
+    assert refused(manager) is not settling
+    if settling:
+        assert (state_of(context), answers) == ("suspended", [None])
+        assert told[0] == [None]
+        assert "Typed." not in all_turns(launcher)
+        return
+    assert (state_of(context), answers) == ("idle", [])
+    go.set()
+    wait_for(lambda: len(records(context, "session.output")) == 2)
+    assert turns(launcher)[-1] == "Typed."
+    assert [set(answer) for answer in answers] == [{"turn"}]
+    wait_for(lambda: state_of(context) == "idle" and not worker.typed)
+    assert not refused(manager)
+    assert state_of(context) == "suspended"
+
+
 def test_a_suspend_is_refused_while_something_waits_for_the_worker(
     manager: sessions.SessionManager, context: ControlContext
 ) -> None:
@@ -243,9 +364,12 @@ def test_a_suspend_is_refused_while_something_waits_for_the_worker(
     worker.queued.add(QUEUED)
     assert refused(manager)
     worker.queued.clear()
-    worker.prompts.put(Typed("prompt", "typed", lambda _answer: None))
+    assert typed_in(manager, context, worker, [])
     assert refused(manager)
-    worker.prompts.get_nowait()
+    waiting = worker.prompts.get_nowait()
+    assert isinstance(waiting, Typed)
+    assert refused(manager)  # taken, and not decided yet
+    waiting.done(None)
     manager._deferred[SESSION] = (FOLLOW_UP, "The initial prompt.")
     assert refused(manager)
     manager._deferred_file_write(SESSION, manager._deferred.pop(SESSION))
@@ -274,14 +398,45 @@ def test_a_pause_drops_what_waits_and_refuses_only_a_continuation(
     registry.register(SESSION, QUEUED, "Next.", None)
     registry.register(SESSION, FOLLOW_UP, "Go on.", None, 3)
     worker.queued.update((QUEUED, FOLLOW_UP))
-    worker.prompts.put(Typed("prompt", "typed", lambda _answer: None))
+    answers: list[Any] = []
+    assert typed_in(manager, context, worker, answers)
     worker.settle_until = manager.monotonic() + 60
     manager.suspend_piped(SESSION)
+    assert answers == [None]  # no one else has a copy of it: the terminal is told
     found = [body for body in records(context, "session.state") if body["state"] == "prompt_refused"]
     assert [(body["prompt_id"], body["reason"]) for body in found] == [(FOLLOW_UP, "delivery_failed")]
     with context.journal.transaction() as db:
         assert not prompts.withdraw(db, SESSION, QUEUED)  # withdrawn already
     assert worker.stop.is_set()
+
+
+@pytest.mark.parametrize("end", ["pause", "stop"])
+def test_everything_asked_for_in_the_terminal_is_answered_once(
+    manager: sessions.SessionManager, context: ControlContext, end: str
+) -> None:
+    """A pause after an interrupt and a stop come before what waits: a text, a shorter and a new conversation."""
+    worker = idle_worker(manager, context)
+    session = context.state.session(SESSION)
+    assert session is not None
+    terminal = manager._open_terminal(session, worker)
+    answers: list[tuple[str, Any]] = []
+
+    def asked(kind: str) -> bool:
+        return terminal.submit(Typed(kind, "", lambda answer: answers.append((kind, answer))))
+
+    assert [asked(kind) for kind in ("prompt", "compact", "renew")] == [True] * 3
+    waiting = [worker.prompts.get_nowait() for _ in range(3)]  # its worker has just taken them
+    if end == "pause":
+        worker.settle_until = manager.monotonic() + 60
+        manager.suspend_piped(SESSION)
+    else:
+        manager.stop(SESSION)
+    assert answers == [("prompt", None), ("compact", None), ("renew", None)]
+    for typed in waiting:
+        assert isinstance(typed, Typed)
+        typed.done({"turn": {}})  # too late
+    assert len(answers) == 3
+    assert not asked("compact")
 
 
 def test_the_third_program_is_never_suspended(manager: sessions.SessionManager, context: ControlContext) -> None:

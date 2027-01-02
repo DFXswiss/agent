@@ -112,6 +112,7 @@ from tests.platform.hub.images.support import (
     Placing,
     verify,
 )
+from tests.platform.hub.lock_waits import look
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.tasks.support import CAPACITY
 
@@ -1003,7 +1004,7 @@ def test_a_call_that_waits_for_the_audit_lock_gets_it_between_two_builds_of_a_pa
             deadline = time.monotonic() + 20
             blocked = "SELECT count(*) FROM pg_stat_activity WHERE %s = ANY(pg_blocking_pids(pid))"
             with placing.hub.pool.connection() as probe:
-                while probe.execute(blocked, (connection.info.backend_pid,)).fetchone() == (0,):
+                while look(probe, blocked, (connection.info.backend_pid,)) == 0:
                     assert time.monotonic() < deadline, "the other transaction never waited for the pass"
                     time.sleep(0.001)
         return taken

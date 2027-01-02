@@ -30,8 +30,9 @@ HISTORY = 400_000
 CALLS = 20
 HUB_LINE = re.compile(
     r"hub\.request method=PUT route=/v1/device/tasks/\{task\}/monitor/runs/\{run\} kind=\w+ status=200 ms=([0-9.]+)"
-    r" budget=\w+ statements=(\d+) db_ms=([0-9.]+)"
+    r" max_ms=[0-9.]+ budget=(?P<budget>\w+) statements=(\d+) db_ms=([0-9.]+)"
 )
+"""The hub's line of one report (`agent_hub.http.timing.RequestClock`); `budget` is `ok` or `over`."""
 _HISTORY = """
 INSERT INTO hub.monitor_hit (id, task_id, digest, fingerprint, severity, state, opened_run, cleared_run, opened_at,
   cleared_at, told_at)
@@ -50,9 +51,12 @@ def _monitored(ops: Ops) -> str:
     return task
 
 
-def _reports(ops: Ops, task: str, caplog: pytest.LogCaptureFixture, calls: int) -> dict[str, list[tuple[float, int]]]:
+def _reports(
+    ops: Ops, task: str, caplog: pytest.LogCaptureFixture, calls: int, *, within: bool = False
+) -> dict[str, list[tuple[float, int]]]:
     """`calls` reports of one hit, then as many of the most hits, each replacing the hits of the report before and
-    waking the session: the milliseconds and the statements of each at the hub."""
+    waking the session: the milliseconds and the statements of each at the hub. With `within` (a measuring run) no
+    report is over its budget by the hub's own judgement."""
     now = _now(ops)
     caplog.set_level(logging.INFO, logger=timing.LOGGER)
     figures: dict[str, list[tuple[float, int]]] = {}
@@ -64,8 +68,9 @@ def _reports(ops: Ops, task: str, caplog: pytest.LogCaptureFixture, calls: int) 
             answer = _report(ops, task, run, hits=[_hit(f"{label}-{call}-{number}") for number in range(hits)])
             assert (answer.status_code, answer.json()["wake_id"] is not None) == (200, True)
             [line] = [found for record in caplog.records if (found := HUB_LINE.search(record.getMessage()))]
-            figures.setdefault(label, []).append((float(line.group(1)), int(line.group(2))))
+            figures.setdefault(label, []).append((float(line.group(1)), int(line.group(3))))
             print(f"PUT monitor/runs/{{run}}, {label}: {line.group(0)}")
+            assert not within or line["budget"] == "ok", line.group(0)
     return figures
 
 
@@ -88,7 +93,7 @@ def test_the_largest_report_stays_within_the_maximum_whatever_the_history(
     with migrated_db.admin() as admin:
         admin.execute(_HISTORY, {"task": task, "now": _now(ops), "hits": HISTORY})
     quiet(migrated_db, "hub.monitor_hit")
-    figures = _reports(ops, task, caplog, CALLS)
+    figures = _reports(ops, task, caplog, CALLS, within=True)
     slowest = {label: max(ms for ms, _statements in calls) for label, calls in figures.items()}
     print(f"E-87 hub PUT monitor/runs/{{run}}: slowest ms {slowest}")
     assert {label: value for label, value in slowest.items() if value > BOUND_MS} == {}

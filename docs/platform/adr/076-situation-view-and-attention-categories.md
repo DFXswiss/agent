@@ -20,6 +20,7 @@ Changed 2026-12-31 by rule [E-106](../KONZEPT.md#e-106): the category `working` 
 [ADR-4686](4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md) section 4 has done it for `model_retry` (now `blocked`) and moved `model_refused` to `needs_decision`.
 Amended 2026-12-31 by [ADR-4783](4783-a-task-says-why-it-stands-still.md): the record stores what the hub does next and since when nothing of the task has worked.
 `since` begins again when the reason inside `needs_decision` or `blocked` changes, so the lists order such a task by its present reason.
+Rule 6 gets `pending/device` in place of `done/idle` and of an end nobody could prove while a prompt of the resting task waits for its computer (ADR-4783 section 2).
 Amended 2026-12-31 by [ADR-4681](4681-the-hub-closes-delivered-tasks.md) section 7: rule 6 gets the reasons `blocked/ended_early` and `blocked/end_unchecked` (ref: the main session) in place of `done/idle`, for a turn that stopped before its work was finished and for one nobody could check.
 Its sections 2 and 8 add `blocked/result_unread`, `blocked/pull_missing`, `blocked/terminal_open`, `blocked/files_unsaved` and `blocked/files_unknown`, for a task the hub leaves open because a close may lose something.
 These five and `end_unchecked` have the state word `unknown`, count as `stuck` and start no notification.
@@ -151,6 +152,7 @@ A turn the platform starts itself (`platform_prompt`) is no input of a person.
       The distance from the merge is the order `PULL_LACKS` of `agent_hub.attention.derive`: a late start of the hub, draft, conflict, checks red, review with defects, review missing, checks missing, checks running, person, held, undecided, unread, merge by the hub, merge by a person.
       A refresh of a record reads at most ten pages of the open links of its task, a little over 500, the newest first; the job `attention.recheck` reads every link, page by page.
       A task with more is at best `done/pull_unread` until the job read it, also after each further turn of work; otherwise a refresh keeps what the job found.
+      The record of a failed task whose wakes are used up keeps its failure as the reason, so a refresh takes what it says beside it (`pulls_unfinished`) for the links it does not read, and the job reads every link of such a task whether the record says so or not.
       A pull request of a repository the hub does not list is read from its review records (`hub.pull_record_pull`) while the hub keeps those, and from GitHub's state where the hub reads it.
       The task waits for its user only with `needs_decision/merge`; every `done/pull_*` record lies in the overview `no_agent`, asks nobody and sends no `task.attention`.
       A push to the base makes the hub decide again although the pull request did not change: for at most ten minutes after the newest change of its row, a record keeps `merge` instead of `done/pull_undecided` when the hub found this head ready before and the pull request was linked before the record was written, so neither a later head nor a later pull request ever takes it.

@@ -14,7 +14,7 @@ from uuid import UUID
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.attention import jobs, pulls
+from agent_hub.attention import jobs, pulls, store
 from agent_hub.attention.derive import MERGE, PULL_LACKS, PULL_LATE, PULL_REPEATS
 from agent_hub.attention.pulls import GAVE_UP, LINK_HOLDS, Outside, Pull, furthest, lack, lack_outside
 from agent_hub.automerge import conditions, selfmerge
@@ -1146,7 +1146,6 @@ def test_the_recheck_follows_the_pull_requests(kept: Pulls, published: MemoryPub
     assert jobs.recheck(context) == 0
 
 
-@pytest.mark.timing
 def test_the_end_of_a_check_changes_the_status_without_a_pass(
     kept: Pulls, published: MemoryPublisher, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -1183,6 +1182,7 @@ def test_the_end_of_a_check_changes_the_status_without_a_pass(
     assert f"attention.recheck caught what no event brought (a defect of the event path): {kept.task}" in caplog.text
 
 
+@pytest.mark.timing
 def test_the_statement_of_the_job_answers_within_the_bound(kept: Pulls) -> None:
     """ADR-1191: every statement within the maximum in each single run, also with as many tasks as the job names in one
     and as many open links of each as it reads, each a pull request with its decision, facts and newer checks."""
@@ -1218,6 +1218,31 @@ def test_the_statement_of_the_job_answers_within_the_bound(kept: Pulls) -> None:
             assert pages == dict.fromkeys(tasks, "pull_checks_running")
     print(f"ADR-1191 lacks_sent ({jobs.PULLED} tasks, {pulls.LINKS} links each): {slowest * 1000:.2f} ms")
     assert slowest < maximum.DEFAULT_SECONDS
+
+
+def test_a_failed_task_asks_its_pull_requests_only_for_used_up_wakes(
+    kept: Pulls, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: the column beside it was asked, never null, so each failed task with an open link read them."""
+    kept.task = kept.situation.insert_task(kept.desk.wg, kept.situation.scene.writer.id, state="failed")
+    [(kept.session,)] = kept.desk.rows("SELECT id FROM hub.session WHERE task_id = %s", kept.task)
+    kept.link(None)
+    asked: list[UUID] = []
+    plain = pulls.lacks_sent
+
+    def lacks(connection: Any, tasks: Any, *args: Any, **named: Any) -> Any:
+        asked.extend(tasks)
+        return plain(connection, tasks, *args, **named)
+
+    monkeypatch.setattr(pulls, "lacks_sent", lacks)
+    task = UUID(str(kept.task))
+    with kept.situation.hub.pool.connection() as connection:
+        store.read_inputs_all(connection, [task], NOW)
+        assert asked == []
+        [row] = connection.execute(*store._inputs_query([task], NOW)).fetchall()
+    used_up = list(row[1:])
+    used_up[24] = "limit"
+    assert store._asks_pulls(tuple(used_up))
 
 
 def test_no_task_sends_no_statement() -> None:

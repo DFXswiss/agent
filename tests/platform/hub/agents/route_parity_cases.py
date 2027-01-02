@@ -21,6 +21,7 @@ from tests.platform.hub.agents.route_parity_stage import Side, Stage
 from tests.platform.hub.agents.route_parity_table import Role
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.automation import support as automation
+from tests.platform.hub.automerge.support import identified
 from tests.platform.hub.cistart import support as checks
 from tests.platform.hub.community.conftest import Member
 from tests.platform.hub.directmessages.conftest import Scene as Messages
@@ -203,9 +204,11 @@ def merge_settings(stage: Stage) -> None:
 
 @case("admin", session_refused=True)
 def merge_release(stage: Stage) -> None:
-    """One pull request and one task released to merge after a clean Review 1, then taken back (ADR-1153)."""
-    client, ident = stage.actor.browser, stage.scene.new_task()
-    merging.pull(stage.checkpoints, 7, task=ident)
+    """One pull request and one task released to merge after a clean Review 1, then taken back (ADR-1153). The hub holds
+    GitHub's IDs of the pull request, by which a release names it."""
+    checkpoints, client, ident = stage.checkpoints, stage.actor.browser, stage.scene.new_task()
+    merging.pull(checkpoints, 7, task=ident)
+    identified(checkpoints.outbox.desk, merging.repo_id(checkpoints), 7)
     for wanted in ("review1", "inherit"):
         body = {"merge_after": wanted}
         client.put(f"/v1/orgs/{stage.scene.org}/pulls/{merging.REPO}/7/merge-release", json=body)

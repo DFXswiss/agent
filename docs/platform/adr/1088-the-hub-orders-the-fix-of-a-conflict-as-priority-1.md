@@ -8,6 +8,9 @@ while the switch `hub_leads_pulls` is on, a conflict the coordinator orders, or 
 Amended on 2026-12-28 by [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) (addendum "Whether the hub leads is a setting of the workgroup"):
 the point above holds where the setting `hub_leads` of the workgroup of the pull request's responsible task is on; a pull request without a responsible task is not led, so its conflict is ordered as below; the switch `hub_leads_pulls` is gone.
 A conflict the coordinator ordered on a head while the setting was on gets no order here after the setting goes off either; every new conflict of a workgroup whose setting is off is ordered as below.
+Amended on 2026-12-31 by [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) (addendum "The way back"):
+where another open task in the mode drives the pull request, because the responsible one is closed, out of the mode or missing, the workgroup of the driving task decides, and its conflict gets no order and no `no_task` report here.
+The same holds for a head whose conflict job a session still works on after its task left the mode or was closed.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no
