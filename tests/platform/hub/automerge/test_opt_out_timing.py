@@ -253,6 +253,25 @@ def timed(call: Any, warm: int = WARM) -> list[float]:
     return durations
 
 
+def switched(checkpoints: Checkpoints, owner: psycopg.Connection[Any], opened: int) -> list[float]:
+    """The links a switch of auto-merge stores itself (`linkstates._going_sql`), with the person of each open link as
+    the hub's job stores it: the trigger `pr_link_state_new` made the rows without one."""
+    scene = checkpoints.scene
+    owner.execute(
+        "UPDATE hub.pr_link_state s SET person_id = %s FROM hub.pr_link l WHERE l.wg_id = %s AND l.outcome IS NULL"
+        " AND s.wg_id = l.wg_id AND s.epoch = l.epoch AND s.tag = l.tag",
+        (scene.writer.id, scene.wg),
+    )
+    going = {"wg": scene.wg, "most": linkstates.SWITCHED}
+    with checkpoints.outbox.desk.hub.pool.connection() as connection:
+
+        def read() -> int:
+            return len(connection.execute(linkstates._going_sql(), going, prepare=False).fetchall())
+
+        assert read() == opened
+        return timed(read)
+
+
 @pytest.mark.timing
 def test_holding_an_off_for_the_pull_request_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
@@ -283,18 +302,8 @@ def test_holding_an_off_for_the_pull_request_stays_below_the_maximum(
         )
     ]
     numbers = [int(row[0]) for row in desk.rows("SELECT DISTINCT number FROM hub.core_pull_task LIMIT 20")]
-    owner.execute(
-        "INSERT INTO hub.pr_link_state (wg_id, epoch, tag, opened_at, person_id)"
-        " SELECT wg_id, epoch, tag, created_at, %s FROM hub.pr_link WHERE wg_id = %s AND outcome IS NULL",
-        (scene.writer.id, scene.wg),
-    )
-    measured: dict[str, list[float]] = {}
+    measured = {"the links a switch stores": switched(checkpoints, owner, opened)}
     with desk.hub.pool.connection() as connection:
-        going = {"wg": scene.wg, "most": linkstates.SWITCHED}
-        assert len(connection.execute(linkstates._going_sql(), going, prepare=False).fetchall()) == opened
-        measured["the links a switch stores"] = timed(
-            lambda: connection.execute(linkstates._going_sql(), going, prepare=False).fetchall()
-        )
         batch = every_open[: linkstates.BATCH]
         of_open = {
             "wg": scene.wg,

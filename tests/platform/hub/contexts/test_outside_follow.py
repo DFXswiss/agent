@@ -30,6 +30,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.jobs import wakes
 from agent_hub.merging import requests
 from agent_hub.operations import limits
+from agent_hub.pulls import frames as pull_frames
 from agent_hub.pulls import handoff
 from agent_hub.pulls.queue import DirtyQueue
 from agent_hub.records import outside_checks, outside_follow, outside_hold, outside_merge
@@ -527,6 +528,18 @@ def both_wrong(ops: Ops, job: Follower) -> None:
     job()
     set_to(ops, created_link(ops), "inherit")
     copies(ops, 1)
+    wg, epoch, link_tag = created_link(ops)
+    # the other pull request has a link of its own, created by the same admin's task and named as it
+    own = {"pr_link": "", "pr_link_pull": ", 'number', t.number + 1", "pr_involvement": ", 'id', gen_random_uuid()"}
+    for table, more in own.items():
+        ops.desk.execute(
+            f"INSERT INTO hub.{table} SELECT (jsonb_populate_record(t, jsonb_build_object('tag', %s::text{more}))).*"
+            f" FROM hub.{table} t WHERE t.wg_id = %s AND t.epoch = %s AND t.tag = %s",
+            "B" * 42 + "A",
+            wg,
+            epoch,
+            link_tag,
+        )
 
 
 @pytest.mark.parametrize("full", ["neither", "the rows that follow", "the holds that end"])
@@ -570,7 +583,7 @@ def test_a_change_after_a_commit_whose_frames_failed_is_named_as_well(
     [(row, before)] = ops.desk.rows("SELECT id, by_person FROM hub.pull_record_pull")
     ops.desk.execute(UNSETTLE, row)  # nobody is woken
     with monkeypatch.context() as patch:
-        patch.setattr(outside_hold.frames, "send", no_frames)
+        patch.setattr(pull_frames, "send", no_frames)
         with pytest.raises(RuntimeError, match="the frames fail"):
             job()
     assert ops.desk.rows("SELECT by_person FROM hub.pull_record_pull") == [(before,)]
@@ -594,7 +607,7 @@ def test_a_finished_head_whose_frames_failed_is_written_and_named_once(
     outside_hold.WOKEN.clear()  # as if the record had woken nobody
     [(row,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
     with monkeypatch.context() as patch:
-        patch.setattr(outside_hold.frames, "send", no_frames)
+        patch.setattr(pull_frames, "send", no_frames)
         job()
     assert (shown(ops), job.retried) == (("no_checks", "hub"), [])
     job()
