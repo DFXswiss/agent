@@ -346,6 +346,21 @@ Decision:
 The queue itself gets no shorter by this: an item reaches the hub when its push has its turn, as before, and its answer up to a quarter of a second later.
 What ends is the request that stands open for that long.
 
+Measured on 2027-01-02 in one test VM (8 CPUs, 16 GiB), twelve devices with a backlog of 360 items each, 120 seconds per load; the other work is threads in the hub's process that each want a whole core.
+Without `later` the devices push as an older runner does.
+
+| Other work | Call | Requests | Over 500 ms | Median | 99th percentile | Slowest |
+|---|---|---|---|---|---|---|
+| none | push without `later` | 1,187 | 51 | 121 ms | 3,815 ms | 6,153 ms |
+| none | push with `later` | 1,182 | 0 | 106 ms | 179 ms | 234 ms |
+| none | question for the answer | 762 | 0 | 9 ms | 222 ms | 234 ms |
+| one thread | push without `later` | 1,169 | 45 | 172 ms | 4,560 ms | 8,232 ms |
+| one thread | push with `later` | 1,161 | 0 | 125 ms | 252 ms | 294 ms |
+| one thread | question for the answer | 891 | 0 | 30 ms | 233 ms | 270 ms |
+| two threads | push without `later` | 1,042 | 165 | 254 ms | 10,082 ms | 17,147 ms |
+| two threads | push with `later` | 1,046 | 0 | 149 ms | 417 ms | 484 ms |
+| two threads | question for the answer | 1,321 | 0 | 87 ms | 267 ms | 303 ms |
+
 Rejected:
 
 - A request for the answer that the hub holds until the push is stored: it would need a maximum above the 500 ms of [ADR-4525](4525-every-endpoint-has-its-own-maximum-response-time.md), and the wait would only have moved.
