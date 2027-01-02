@@ -31,7 +31,8 @@ VmKind = Literal["work", "session"]
 ID_PREFIX = {"work": "wvm-", "session": "vm-"}
 """The form of a VM's ID by its kind: `common.json#/$defs/workvm_id` and `#/$defs/vm_id`."""
 JOBS_MAX = 50
-"""Jobs of the job helper one report counts at most: its `list` answers the last 50 (13-work-vm.md section 5)."""
+"""Jobs of the job helper one report counts at most: its `list` names 50 at most, the running ones first
+(13-work-vm.md section 5)."""
 
 VmId = Annotated[str, StringConstraints(pattern=r"^w?vm-[0-9a-f]{8}$")]
 """A work VM's ID (`common.json#/$defs/workvm_id`) or a session VM's (`#/$defs/vm_id`); `Uuid7` and `Time` are the
