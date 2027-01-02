@@ -19,9 +19,7 @@ from agent_hub.db.migrate import run_migrate
 from tests.platform.hub.conftest import HubDatabase
 
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
-FIRST = "20270101060030_release_lock_name_order"
-"""Takes the tables of the step in the order of their names, in the weak mode the step begins with."""
-STEP = "20270101060040_core_pull_order_lock_order"
+STEP = "20270101060030_release_lock_name_order"
 NEWEST = "20270101205000_ci_placement_task_ended"
 """The newest migration of the release before."""
 PENDING = frozenset(
@@ -43,6 +41,7 @@ PENDING = frozenset(
         "pull_overview_unsettled",
         "merge_release_identity",
         "core_base_move_repo",
+        "task_mode_reason_hub_leads_off",
     }
 )
 """The names of the migrations that release does not have, whose tables the step locks. One that is not there yet is
@@ -86,6 +85,8 @@ def _released(hub_db: HubDatabase, tmp_path: Path) -> None:
         ("rules_release", "core_pull"),
         ("core_pull", "core_pull_order"),
         ("core_pull_order", "core_pull"),
+        ("core_pull", "task_mode"),
+        ("task_mode", "core_pull"),
     ],
     ids=" then ".join,
 )
@@ -126,13 +127,13 @@ def test_the_pending_migrations_take_no_lock_the_step_did_not_take(hub_db: HubDa
         " WHERE l.pid = pg_catalog.pg_backend_pid() AND l.granted AND c.oid = ANY(%s) AND l.locktype = 'relation'"
     )
     pending = [migration for migration in migrate.load_migrations() if _pending(migration.stem)]
-    assert [migration.stem for migration in pending[:2]] == [FIRST, STEP]
+    assert pending[0].stem == STEP
     with hub_db.connect(hub_db.owner_role) as owner:
         tables = "SELECT oid FROM pg_catalog.pg_class WHERE relkind = 'r' AND relnamespace = 'hub'::regnamespace"
         known = [row[0] for row in owner.execute(tables).fetchall()]
         earlier = [migration for migration in migrate.load_migrations() if _pending(migration.stem, EARLIER)]
         assert len(earlier) == len(EARLIER)
-        assert earlier[-1].stem < FIRST
+        assert earlier[-1].stem < STEP
         for migration in earlier:
             owner.execute(migrate.compose(migration, hub_db.name, hub_db.writer_role))
             assert (migration.stem, owner.execute(taken, (known,)).fetchall()) == (migration.stem, [])
@@ -142,21 +143,17 @@ def test_the_pending_migrations_take_no_lock_the_step_did_not_take(hub_db: HubDa
             locks: dict[str, int] = {}
             for table, mode in owner.execute(taken, (known,)).fetchall():
                 locks[table] = max(locks.get(table, 0), MODES.index(mode))
-            if migration.stem in (FIRST, STEP):
-                assert held.keys() <= locks.keys()
-                held = locks
+            held = held or locks
             later = {table: MODES[mode] for table, mode in locks.items() if mode > held.get(table, 0)}
             assert (migration.stem, later) == (migration.stem, {})
         owner.rollback()
 
 
-def test_the_first_step_names_the_tables_of_the_next_one_in_the_order_of_a_rebuild() -> None:
-    first, step = (
-        re.findall(r"hub\.(\w+)", (MIGRATIONS / f"{stem}.sql").read_text().partition("LOCK TABLE")[2].partition(";")[0])
-        for stem in (FIRST, STEP)
-    )
-    assert first == sorted(first)
-    assert sorted(step) == first
+def test_the_step_takes_its_tables_in_the_order_of_a_rebuild() -> None:
+    first = (MIGRATIONS / f"{STEP}.sql").read_text().partition("LOCK TABLE")[2].partition(" IN SHARE UPDATE")[0]
+    tables = re.findall(r"hub\.(\w+)", first)
+    assert len(tables) == 19
+    assert tables == sorted(tables)
 
 
 def test_the_pending_migrations_end_in_no_deadlock_with_a_rebuild(hub_db: HubDatabase, tmp_path: Path) -> None:
