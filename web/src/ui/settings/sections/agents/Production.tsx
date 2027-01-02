@@ -291,7 +291,13 @@ export function Production(props: {
       <Kind kind="keys" columns={keys} rows={keyRows} more={false} getKey={keyOfKey} />
       <Kind kind="devices" columns={devices} rows={deviceRows} more={more.devices} getKey={keyOfDevice} />
       <Kind kind="approvals" columns={approvals} rows={approvalRows} more={more.approvals} getKey={keyOfApproval} />
-      <Kind kind="signatures" columns={signatures} rows={signatureRows} more={more.signatures} getKey={keyOfSignature} />
+      <Kind
+        kind="signatures"
+        columns={signatures}
+        rows={signatureRows}
+        more={more.signatures}
+        getKey={keyOfSignature}
+      />
     </section>
   );
 }

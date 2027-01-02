@@ -268,7 +268,7 @@ export async function loadMade(context: Context, check: typeof agentsOf = agents
   for (const row of read.signatures) signatures.push({ ...row, standing: await standing(row) });
   const acting = [...read.devices, ...approvals, ...signatures].map((row) => row.agentId);
   const ids = once([...read.keys.keys(), ...acting], (id) => id);
-  const of =<T extends { readonly agentId: string }>(items: readonly T[], id: string) =>
+  const of = <T extends { readonly agentId: string }>(items: readonly T[], id: string) =>
     items.filter((row) => row.agentId === id);
   return {
     agents: ids.map((agentId) => ({
