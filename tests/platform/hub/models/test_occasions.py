@@ -932,9 +932,9 @@ def test_the_periodic_job_decides_when_a_release_time_has_passed(
 def test_a_pass_takes_a_share_of_the_resting_subagents_and_every_other_session(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Most live sessions are subagents whose turn ended: they use no subscription until they work again, and a pass that
-    judged all of them took a large part of the hub's interpreter. Each is looked at once in `RESTING_SECONDS`; what
-    works, and a main session, is looked at in every pass."""
+    """Most live sessions are subagents whose turn ended: they use no subscription until they work again, and a pass
+    that judged all of them took a large part of the hub's interpreter. Each is looked at once in `RESTING_SECONDS`;
+    what works, and a main session, is looked at in every pass."""
     _settings(keys, "subscription")
     _further(keys, keys.bill.scene.reader.id, 20)
     parent, _order = _placed(keys)
