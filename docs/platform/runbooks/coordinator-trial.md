@@ -24,7 +24,9 @@ Preconditions 1 to 7 are checked before every stage and before every repetition,
 Precondition 8 is made once, before the first stage and before the small task of precondition 5.
 
 1. `curl -fsS https://agent.dfx.swiss/v1/health` names the running `commit`; every check below holds for that commit.
-2. `coordinator-investigation.md` of that commit names no gap under "To close before the mode is switched on".
+2. `coordinator-investigation.md` of that commit leaves no gap open under "To close before the mode is switched on".
+   The section keeps the repaired gaps, so each gap it names is checked: it is marked there as repaired, or it stands in the table under "Closed since this investigation".
+   A gap with neither is open, and no stage starts.
 3. The repository's trial of the coordinator in a test VM passed at that commit, at its full size and with every disturbance.
 4. The command of section 5 answers `computed` for a finished set of tasks without the mode.
 5. The way back works: one small task gets the mode as in stage 1, opens one pull request, loses the mode again by the steps of section 9, and its session leads on.
