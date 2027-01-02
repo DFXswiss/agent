@@ -130,7 +130,9 @@ def test_the_second_copy_of_a_step_brings_no_former_vm_back(outbox: Outbox, star
     assert [state for state, _ahead in start.stored()] == ["requested", "vm_assigning", "vm_ready"]
 
 
-@pytest.mark.parametrize(("state", "answer"), [("vm_ready", "ok"), ("sandbox_ready", "replayed"), ("failed", "replayed")])
+@pytest.mark.parametrize(
+    ("state", "answer"), [("vm_ready", "ok"), ("sandbox_ready", "replayed"), ("failed", "replayed")]
+)
 def test_the_second_copy_names_the_pool_vm_the_first_could_not(
     outbox: Outbox, start: Start, published: MemoryPublisher, state: str, answer: str
 ) -> None:
