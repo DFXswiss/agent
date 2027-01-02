@@ -1331,8 +1331,9 @@ The platform never writes an allowed-signers list: the line of a retired approva
     with `&before=&limit=` one page of the tasks of all named tags together as on the workgroup route, a task under several tags once, with `next_before`, `total` and `first_review_at` beside `places` (LISTS-TOOK-PART);
     with `&made=1` such a page (10 tasks without `limit`) and beside it, whatever its tasks, `made` `[{wg_id,epoch,tag,row}]`, the at most 10 oldest rows of all named tags in which a session created or adopted the pull request,
     and `made_tasks`, the tasks of these rows, then of the links of devices, then of those of persons, each the oldest first, at most 10: the candidates for who answers for the pull request, of which the client takes the first it can verify (LISTS-TOOK-PART-MADE); only with it `limit` may be 0, for a page without a task and `next_before` null;
-    with `&sort=` `newest` (the order without it) or `oldest` such a page in that order, the second one the first the other way round, over every task the hub reads for `total`:
-    of one tag with tasks the order and `total` are stored (KONZEPT E-101); of several the tasks of at most 1000 stored pairs of a task and a tag are merged, and with more pairs `total` is null (anything else `400 request_invalid` at `/sort`; no order by title or person, which the hub holds only sealed; LISTS-TOOK-PART-SORT);
+    with `&sort=` `newest` (the order without it) or `oldest` such a page in that order, the second one the first the other way round, over every task:
+    the order and `total` are stored (KONZEPT E-101) for one tag with tasks, and for several when devices named exactly these as one pull request (`aliases`, LISTS-FOLLOW-UP);
+    for any others, such as the tags of several workgroups, the pages hold every task once in the same order and `total` is null, for the hub counts nothing while it answers (anything else `400 request_invalid` at `/sort`; no order by title or person, which the hub holds only sealed; LISTS-TOOK-PART-SORT);
     the hub finds the tags through the keys of `pr_link` and `pr_involvement` (no scan over tasks, no GitHub call); read audit `read.me.pr_involvement`
 - Endpoint: `POST /v1/me/pr-involvement` **(LISTS-TOOK-PART-MADE)**
   - Right: user
@@ -1572,12 +1573,15 @@ The platform never writes an allowed-signers list: the line of a retired approva
     (the web client's start page shows none of the situations and links that sub-page, 06-web.md §4.0, ADR-3861)
 - Endpoint: `GET /v1/me/attention/organizations` **(new, LISTS-ELSEWHERE)**
   - Right: user (active memberships and readable workgroups only)
-  - Request → Response: `?of=&without=&since=&before=&limit=` → `{rows:[{org_id,tasks}],total,next_before}`: the caller's organizations other than `without` with at least one task of `of`, each with their number, newest organization first as in `GET /v1/me`; `limit` default 10, max 10;
+  - Request → Response: `?of=&without=&since=&before=&limit=&sort=` → `{rows:[{org_id,tasks}],total,next_before}`: the caller's organizations other than `without` with at least one task of `of`, each with their number; `limit` default 10, max 10;
+    `sort` is `newest` (default), the newest organization first as in `GET /v1/me`, or `tasks`, the most tasks first and the newest organization first among equals (LISTS-FOLLOW-UP); `before` continues only the order it came from;
     `of` (required) is a situation of the open tasks (`answer`, `person`, `merge`, `decision`, `stuck`, `paused`, `pull`, `result`, `todo`, `unknown`, `pending` or `working`), `open` for all open tasks (`open_total`), or `done` for the closed ones since `since` (`closed_since`); `without` (required) is the organization the page shows itself;
     `total` is how many organizations these are, the same on every page, and null while the hub has not counted them or for a `without` the caller is no member of.
-    From a change of the caller's memberships or accesses until the hub counted it, `rows` is empty and `total` null, except for `of=done`.
+    From a change of the caller's memberships or accesses until the hub counted it, `rows` is empty and `total` null.
     The numbers and the total are stored and counted outside the request after every change (KONZEPT E-101, job `attention.organizations`), and the frame `attention_orgs` (§5) tells the person's open pages;
-    only those of `of=done` are counted while the hub answers, because its day begins at the browser's local midnight: `since` is allowed only there, at most two days back (else `400 request_invalid` at `/since`), default the last 24 h.
+    `since` is allowed only with `of=done`, at most two days back and, for a clock that is ahead, at most one hour after now (else `400 request_invalid` at `/since`), default the full hour 24 h ago: the browser names its local midnight, which the hub learns only from the request.
+    So the numbers of a start do not lie in the database before the first request with it (KONZEPT part D, E-101): that request answers an empty `rows` and `total` null and has the hub count the start once outside the request;
+    the frame follows with the count, and every later request reads the stored numbers, which are kept like the others.
     Read log `read.me.attention.organizations`
 - Endpoint: `GET /v1/me/open-steps` **(new, ADR-2911)**
   - Right: user (rows of readable workgroups only)
@@ -6839,7 +6843,8 @@ A refused client waits the
 - Frame: `platform_ops_sources`
   - Data: `{}`: an operations source was registered or retired, or results were stored, also unchanged ones, or ended (ADR-4755, §4.11c), to the user channel of each platform admin; the page reads the list again
 - Frame: `attention_orgs`
-  - Data: `{}`: how many tasks of a situation the organizations of the person have changed, the closed tasks of a workgroup the person reads did, or the person's memberships or accesses did (LISTS-ELSEWHERE, §4.6), to the person's user channel after the count; content-free, a page that shows `GET /v1/me/attention/organizations` reads it again
+  - Data: `{}`: how many tasks of a situation the organizations of the person have changed, the hub counted a day the person's browser named for the first time, or the person's memberships or accesses changed, then also when every number is the one before (LISTS-ELSEWHERE, LISTS-FOLLOW-UP, §4.6).
+    It goes to the person's user channel with the commit of the count; content-free, a page that shows `GET /v1/me/attention/organizations` reads it again
 - Frame: `device_waiting`
   - Data: `{device_id, operations_waiting}`: the operations of the device that wait for their start changed (§4.5), to the browsers of each organization that lists the device and to the user channel of each person who reads the platform overview.
     Of this value and that of a list the newer `at` counts; after a reconnect the client reads its list again

@@ -31,6 +31,9 @@ COUNTED_TAG, LARGE_TAG, REVIEWED_TAG = "C" * 42 + "A", "L" * 42 + "A", "R" * 42 
 REVIEW_EPOCHS, REVIEWS, REVIEWING = 5, 1200, 20
 """The pull request of many reviews: under each of its epochs `REVIEWS` of them, by the first sessions of `REVIEWING`
 tasks, more than the hub reads of one tag (`agent_hub.contexts.took_part.REVIEWS_READ`)."""
+OWN_TAG, SHARED_TAG = "D" * 42 + "A", "E" * 42 + "A"
+SPREAD_EPOCHS, OWN_TASKS, SHARED_TASKS = 1000, 3, 30
+"""The tags nobody named as one pull request (`spread`), as many as one request takes."""
 WAITING_HEADS, WAITING_OWN, WAITING_CHECKS, WAITING_DEVICES = 500, 5, 20, 50
 """The queue of the hub's own checks (`ci_waits`): an invented volume."""
 
@@ -64,6 +67,13 @@ _REVIEWS: LiteralString = (
     " CASE WHEN n = 0 THEN 'created' ELSE 'reviewed' END, repeat('S', 378) || 'Q',"
     " s.created_at + (n * %s + e) * interval '1 second', s.created_at"
     " FROM hub.task s, generate_series(1, %s) e, generate_series(0, %s) n WHERE s.id = %s"
+)
+_SPREAD: LiteralString = (
+    "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+    f" SELECT {V7}, s.wg_id, e, %s, ('0193b000-0000-7000-8000-' || lpad(to_hex((e - 1) * %s + k), 12, '0'))::uuid,"
+    " ('0193b001-0000-7000-8000-' || lpad(to_hex(((e - 1) * %s + k) * 1000 + 1), 12, '0'))::uuid, 'pushed',"
+    " repeat('S', 378) || 'Q', s.created_at + (e * 7919 + k * 611953) %% 1000003 * interval '1 second', s.created_at"
+    " FROM hub.task s, generate_series(1, %s) e, generate_series(1, %s) k WHERE s.id = %s"
 )
 _OTHERS: LiteralString = (
     "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
@@ -100,6 +110,16 @@ def took_part(connection: Connection, source: str) -> None:
         connection.execute(_ROWS, (tag, SESSIONS_PER_TASK, tasks, tasks, ROWS_PER_TASK, tasks, source))
     values = (REVIEWED_TAG, REVIEWING, REVIEWING, SESSIONS_PER_TASK, REVIEW_EPOCHS, REVIEW_EPOCHS, REVIEWS, source)
     connection.execute(_REVIEWS, values)
+
+
+def spread(connection: Connection, source: str) -> None:
+    """Two tags under each of `SPREAD_EPOCHS` epochs: `OWN_TAG` with `OWN_TASKS` other tasks under every epoch, and
+    `SHARED_TAG` with the same `SHARED_TASKS` tasks under all of them."""
+    tasks = SPREAD_EPOCHS * OWN_TASKS
+    connection.execute(_TASKS, (tasks, source))
+    connection.execute(_SESSIONS, (1, tasks, source))
+    for tag, step, count in ((OWN_TAG, OWN_TASKS, OWN_TASKS), (SHARED_TAG, 0, SHARED_TASKS)):
+        connection.execute(_SPREAD, (tag, step, step, SPREAD_EPOCHS, count, source))
 
 
 def ci_events(connection: Connection, source: str, device: str | UUID) -> None:

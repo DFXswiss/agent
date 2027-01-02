@@ -5,7 +5,7 @@ maximum.
 Volume (synthetic): the person is a member of `ORGS` further organizations with `MEMBERS` other members each and reads
 `WORKGROUPS` workgroups in each; `TASKS` tasks lie over these workgroups, half of them closed, and the first
 organization holds `LARGE` more, half of them closed today. The first pass of the job counts all of it from the one mark
-of everybody."""
+of everybody; then each of these persons names a start of the day, which the job counts in every organization."""
 
 from __future__ import annotations
 
@@ -78,14 +78,14 @@ def test_the_other_organizations_stay_below_the_maximum(
     values |= {"wgs": WORKGROUPS, "tasks": TASKS, "large": LARGE}
     for statement in VOLUME.split(";"):
         owner.execute(statement, values)
-    # the marks of the seed stand for what the migration leaves: one of everybody
-    owner.execute("TRUNCATE hub.attention_org_due")
+    # the marks of the seed stand for what the migrations leave: one of everybody in each queue
+    owner.execute("TRUNCATE hub.attention_org_due, hub.attention_org_done_due")
     owner.execute("INSERT INTO hub.attention_org_due DEFAULT VALUES")
-    quiet(migrated_db, *SEEDED, "hub.attention_org_due")
+    quiet(migrated_db, *SEEDED, "hub.attention_org_due", "hub.attention_org_done_due")
     kept = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", kept)
     drain = timing.owned("job", organizations.JOB, organizations.drain)
-    assert drain(hub.app.state.hub) == 1
+    assert drain(hub.app.state.hub) == 2
     quiet(migrated_db, "hub.attention_org_total")
     for _ in range(5):  # a task of the largest organization moved, as between two passes of a busy hub
         owner.execute(
@@ -93,13 +93,39 @@ def test_the_other_organizations_stay_below_the_maximum(
             f" FROM hub.task_attention WHERE org_id = {ORG.format(1)} AND reason = 'question' LIMIT 1)"
         )
         assert drain(hub.app.state.hub) == 1
+    # the same start for every other member, and the one the person's browser names by its request
+    since = format_time(now - timedelta(hours=24))
+    owner.execute(
+        "INSERT INTO hub.attention_org_day (person_id, since, asked_at)"
+        f" SELECT {PERSON.format('m')}, %s, now() FROM generate_series(1, %s) m",
+        (now - timedelta(hours=24), MEMBERS),
+    )
+    named = {"of": "done", "without": situation.desk.org, "since": since}
+    assert writer.browser.get(PATH, params=named).json()["total"] is None
+    assert drain(hub.app.state.hub) == MEMBERS + 1
+    quiet(migrated_db, "hub.attention_org_day", "hub.attention_org_done")
+    for _ in range(5):  # a closed task moves the starts of everybody who reads its workgroup
+        owner.execute(
+            "UPDATE hub.task_attention SET category = 'done', reason = 'closed' WHERE task_id = (SELECT task_id"
+            f" FROM hub.task_attention WHERE org_id = {ORG.format(1)} AND reason = 'question' LIMIT 1)"
+        )
+        assert drain(hub.app.state.hub) >= 1
 
     timer = Timer(hub.app.middleware_stack)
     monkeypatch.setattr(hub.app, "middleware_stack", timer)
     first = writer.browser.get(PATH, params={"of": "open", "without": situation.desk.org}).json()
-    since = format_time(now - timedelta(hours=24))
+    most = writer.browser.get(
+        PATH, params={"of": "open", "without": situation.desk.org, "sort": organizations.MOST}
+    ).json()
     asked: dict[str, dict[str, Any]] = {
         "finished today": {"of": "done", "since": since},
+        "finished today, the most tasks first": {"of": "done", "since": since, "sort": organizations.MOST},
+        "the next page, the most tasks first": {
+            "of": "open",
+            "sort": organizations.MOST,
+            "before": most["next_before"],
+        },
+        "the most tasks first": {"of": "open", "sort": organizations.MOST},
         "the next page": {"of": "open", "before": first["next_before"]},
         "the first page": {"of": "open"},
     }

@@ -534,6 +534,21 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per change that moves such a number; the job attention.organizations counts and deletes them right"
             " after its commit (KONZEPT E-101, 20270102011540_attention_org_total)",
         ),
+        "attention_org_day": (
+            "retention",
+            "at most organizations.DAYS_KEPT starts of a day per person; the job attention.organizations deletes those"
+            " older than two days (KONZEPT E-101, 20270102100020_attention_org_done)",
+        ),
+        "attention_org_done": (
+            "retention",
+            "one row per such start and organization of the person: its newest number, deleted with the start"
+            " (KONZEPT E-101, 20270102100020_attention_org_done)",
+        ),
+        "attention_org_done_due": (
+            "retention",
+            "one per change that moves such a number; the job attention.organizations counts and deletes them right"
+            " after its commit (KONZEPT E-101, 20270102100020_attention_org_done)",
+        ),
         "pr_task_part": (
             "latest",
             "one row per pull request of a workgroup and task that took part: its newest time (KONZEPT E-101,"
@@ -543,6 +558,20 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one row per pull request of a workgroup: the number of these tasks (KONZEPT E-101,"
             " 20270102011538_pr_task_part)",
+        ),
+        "pr_same_tag": (
+            "latest",
+            "one row per tag a device named with others as one pull request, at most one per pull request and key epoch"
+            " of its workgroup: the tag that stands for all (KONZEPT E-101, 20270102100010_pr_same_part)",
+        ),
+        "pr_same_part": (
+            "latest",
+            "one row per pull request named so and task that took part: its newest time (KONZEPT E-101,"
+            " 20270102100010_pr_same_part)",
+        ),
+        "pr_same_total": (
+            "latest",
+            "one row per pull request named so: the number of these tasks (KONZEPT E-101, 20270102100010_pr_same_part)",
         ),
         "release_total": (
             "latest",

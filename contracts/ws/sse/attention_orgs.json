@@ -2,6 +2,6 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/ws/sse/attention_orgs.json",
   "title": "stream frame attention_orgs",
-  "description": "Data of the stream frame attention_orgs of GET /v1/stream (03-api.md section 5, contracts/changes/LISTS-ELSEWHERE.md): always empty, sent to a person when the numbers of their organizations changed.",
+  "description": "Data of the stream frame attention_orgs of GET /v1/stream (03-api.md section 5, contracts/changes/LISTS-ELSEWHERE.md): always empty, sent to a person with the count of the numbers of their organizations: when one changed, when the day of a browser was counted for the first time, and after a change of the person's memberships or accesses also when every number is the one before.",
   "$ref": "objects.json#/$defs/data_attention_orgs"
 }

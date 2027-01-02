@@ -181,7 +181,7 @@
           "type": "null"
         }
       ],
-      "description": "only in the answer to a request with before or limit: the tasks that took part, each once, whatever the page; null: more than the hub counts (LISTS-TOOK-PART)"
+      "description": "only in the answer to a request with before or limit: the tasks that took part, each once, whatever the page; null: several tags that no device named as one pull request, whose tasks no stored number holds (LISTS-TOOK-PART-STORED)"
     },
     "first_review_at": {
       "anyOf": [

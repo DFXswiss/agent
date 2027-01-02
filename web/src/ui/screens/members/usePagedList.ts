@@ -2,7 +2,9 @@
 // and – whenever `version` changes (a change, a revocation, the presence poll), and on `reload` – the range loaded so far read again
 // from the newest page. A new `read` (another org or workgroup) starts over with one page and shows nothing of the
 // previous list. Answers can arrive out of order (a slow poll after a change): only the newest request's answer is
-// shown, and a page loaded by `loadMore` is dropped when a re-read started meanwhile. After a cursor the hub refused,
+// shown. Every re-read brings a cursor of its own, and a further page is read with that one alone: a page on its way
+// when a re-read starts is dropped and asked again after it, and one wanted during a re-read waits for its end, so the
+// rows shown never hold a page of an older cursor and no wanted page is lost. After a cursor the hub refused,
 // `loadMore` reads that range again instead of sending the same cursor. The hub's number of the list
 // (`total`) and what else it says of it (`meta`) belong to the rows of the same answer, so they are never those of another
 // list or of a dropped answer.
@@ -58,9 +60,12 @@ export function usePagedList<T, M = unknown>(
   const [answered, setAnswered] = useState<unknown>(undefined);
   const [turn, setTurn] = useState(0);
   const reload = useCallback(() => setTurn((value) => value + 1), []);
-  // the loaded range in pages, and the list it belongs to
-  const range = useRef({ read, pages: 1 });
+  // the loaded range in pages with the cursor after it, and the list it belongs to
+  const range = useRef<{ read: Read<T, M>; pages: number; next: string | null }>({ read, pages: 1, next: null });
   const latest = useRef(0);
+  // the newest read of the range has not ended; a further page is wanted and has not ended
+  const reading = useRef(false);
+  const wanted = useRef(false);
   // the page is left: an answer that comes later sets nothing
   const left = useRef(false);
   useEffect(() => {
@@ -69,15 +74,64 @@ export function usePagedList<T, M = unknown>(
       left.current = true;
     };
   }, []);
+  // the page after the range shown; a read of the range that starts meanwhile drops its answer
+  const further = useCallback(
+    (before: string) => {
+      const request = latest.current;
+      // false: the page was left, or a newer read of the range asks for this page again
+      const ended = (): boolean => {
+        if (left.current || request !== latest.current) return false;
+        wanted.current = false;
+        setLoading(false);
+        return true;
+      };
+      read(before).then(
+        (page) => {
+          if (!ended()) return;
+          range.current.pages += 1;
+          range.current.next = page.nextBefore;
+          setLoaded((held) => ({
+            ...held!,
+            rows: appendRows(held!.rows!, page.rows, id),
+            next: page.nextBefore,
+            truncated: held!.truncated || page.truncated,
+            total: page.total ?? null,
+            meta: page.meta ?? null,
+            code: null,
+            stopped: false,
+          }));
+        },
+        (failure: unknown) => {
+          if (ended()) setLoaded((held) => ({ ...held!, code: actionErrorCode(failure), stopped: true }));
+        },
+      );
+    },
+    [read, id],
+  );
   useEffect(() => {
     if (!active) return;
-    if (range.current.read !== read) range.current = { read, pages: 1 };
+    if (range.current.read !== read) {
+      range.current = { read, pages: 1, next: null };
+      wanted.current = false;
+    }
+    reading.current = true;
     latest.current += 1;
     const request = latest.current;
+    // a further page wanted meanwhile is read now, with the cursor of this answer; without one there is none to read
+    const ended = (next: string | null) => {
+      reading.current = false;
+      if (wanted.current && next !== null) {
+        further(next);
+        return;
+      }
+      wanted.current = false;
+      setLoading(false);
+    };
     readPages(read, range.current.pages, id).then(
       (found) => {
         if (left.current || request !== latest.current) return;
         range.current.pages = found.pages;
+        range.current.next = found.nextBefore;
         setAnswered(version);
         setLoaded({
           read,
@@ -89,6 +143,7 @@ export function usePagedList<T, M = unknown>(
           code: null,
           stopped: false,
         });
+        ended(found.nextBefore);
       },
       (failure: unknown) => {
         if (left.current || request !== latest.current) return;
@@ -100,47 +155,27 @@ export function usePagedList<T, M = unknown>(
             ? { ...before, code, stopped: false }
             : { read, rows: null, next: null, truncated: false, total: null, meta: null, code, stopped: false },
         );
+        ended(null);
       },
     );
-  }, [read, id, version, active, turn]);
+  }, [read, id, version, active, turn, further]);
   const current = loaded?.read === read ? loaded : null;
   const next = current?.next ?? null;
   // the hub refused the cursor `next` itself: asked again, it would refuse it for ever
   const refused = current?.stopped === true && current.code === 'request_invalid';
-  // offered only while `next` is set (the end of the windowed list asks)
+  // offered only while `next` is set (the end of the windowed list asks); once wanted, a page is asked for only once
   const loadMore = useCallback(() => {
+    const before = range.current.next;
+    if (wanted.current || before === null) return;
     // so "Try again" reads the range loaded so far from its beginning, which brings a cursor of the hub of now
-    if (refused) {
+    if (refused && !reading.current) {
       reload();
       return;
     }
-    const request = latest.current;
+    wanted.current = true;
     setLoading(true);
-    read(next!)
-      .then(
-        (page) => {
-          if (left.current || request !== latest.current) return;
-          range.current.pages += 1;
-          setLoaded((before) => ({
-            ...before!,
-            rows: appendRows(before!.rows!, page.rows, id),
-            next: page.nextBefore,
-            truncated: before!.truncated || page.truncated,
-            total: page.total ?? null,
-            meta: page.meta ?? null,
-            code: null,
-            stopped: false,
-          }));
-        },
-        (failure: unknown) => {
-          if (left.current || request !== latest.current) return;
-          setLoaded((before) => ({ ...before!, code: actionErrorCode(failure), stopped: true }));
-        },
-      )
-      .finally(() => {
-        if (!left.current) setLoading(false);
-      });
-  }, [read, id, next, refused, reload]);
+    if (!reading.current) further(before);
+  }, [further, refused, reload]);
   return {
     rows: current?.rows ?? null,
     code: current?.code ?? null,

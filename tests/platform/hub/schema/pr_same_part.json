@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["epoch", "integer"],
+    ["tag", "text"],
+    ["task_id", "uuid"],
+    ["at", "timestamp with time zone"]
+  ],
+  "primary_key": ["wg_id", "epoch", "tag", "task_id"],
+  "indexes": ["(wg_id, epoch, tag, at, task_id)"],
+  "writer": ["SELECT"],
+  "notes": {
+    "columns": [
+      "the tasks that took part under any tag of a pull request named as one, each with its newest time (KONZEPT E-101, migration 20270102100010_pr_same_part)"
+    ],
+    "writer": ["only the owner's trigger functions write it"]
+  }
+}

@@ -75,7 +75,9 @@ Status: Accepted (2026-11-22)
     - Section 7 also names these tables in its row on deploy approvals, but the map holds them by what they are: `release_canary` → **placement** (the canary task of a release request), `release_update` → **placement** (the update of a runner device in a release), `release_review_run` → **operations** (a review a person starts), `approval_passkey` → **auth** (a passkey).
     - `release_total*` → **corepulls**: how many organizations of a person keep a release, and in how many workgroups the person has a grant for it.
     - `pr_task_part`, `pr_part_total` → **contexts**: which tasks took part in a tagged pull request, when last, and how many they are; the tag says nothing of the pull request.
+    - `pr_same_tag`, `pr_same_part`, `pr_same_total` → **contexts**: which tags of a workgroup devices named as one pull request, and the same tasks and number for all of them together.
     - `attention_org_total`, `attention_org_due` → **attention**: how many open tasks of a situation a person may read per organization, and which of these numbers wait for a count.
+    - `attention_org_day`, `attention_org_done`, `attention_org_done_due` → **attention**: when the day of a person's browser begins, how many tasks the person may read per organization were closed since, and which of these numbers wait for a count.
     - `<table>_removed` → the row of its table: an archive holds the columns of its table with the order and time of the removal; `event_removed` holds a record of the removed event without its content.
     - `core_list`, `core_list_row`, `core_skip`, `core_skip_read` → **corelists**.
     - `ci_wait` → **cichecks**: per controller's device, workgroup and VM size, when the hub last had no device with room for a CI check (ADR-2852).

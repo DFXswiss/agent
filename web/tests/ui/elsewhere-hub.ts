@@ -8,16 +8,22 @@ interface Counted {
   readonly summary: object;
 }
 
-/** Serves the list over `orgs`; `before` is the place of the next row. */
-export function serveOrganizations(t: TaskWorld, orgs: () => readonly Counted[] | Promise<readonly Counted[]>): void {
+/** Serves the list over `orgs`, null while the hub has not counted; `before` is the place of the next row. */
+export function serveOrganizations(
+  t: TaskWorld,
+  orgs: () => readonly Counted[] | null | Promise<readonly Counted[] | null>,
+): void {
   t.client.on('GET /v1/me/attention/organizations', async (_body, target) => {
     const query = new URLSearchParams(target.split('?')[1]);
     const of = query.get('of')!;
     const field = { ...TILE_FIELD, open: 'open_total' }[of as 'open'];
-    const all = (await orgs())
+    const counted = await orgs();
+    if (counted === null) return { rows: [], total: null, next_before: null };
+    const all = counted
       .filter((entry) => entry.org_id !== query.get('without'))
       .map((entry) => ({ org_id: entry.org_id, tasks: (entry.summary as Record<string, number>)[field] ?? 0 }))
       .filter((row) => row.tasks > 0);
+    if (query.get('sort') === 'tasks') all.sort((a, b) => b.tasks - a.tasks);
     const start = Number(query.get('before') ?? 0);
     const end = start + Number(query.get('limit'));
     return { rows: all.slice(start, end), total: all.length, next_before: end < all.length ? String(end) : null };

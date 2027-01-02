@@ -877,7 +877,7 @@
     },
     "data_attention_orgs": {
       "type": "object",
-      "description": "the numbers of the person's organizations changed (contracts/changes/LISTS-ELSEWHERE.md): read GET /v1/me/attention/organizations again; the frame names nothing",
+      "description": "the hub counted the numbers of the person's organizations (contracts/changes/LISTS-ELSEWHERE.md), after a change of the person's memberships or accesses also when they are the ones before: read GET /v1/me/attention/organizations again; the frame names nothing",
       "properties": {},
       "additionalProperties": false
     },

@@ -522,6 +522,9 @@ task_mode: modes | task_id:uuid mode:code version:number state:code chosen_by:uu
   wg_id:uuid
 attention_org_total: attention | person_id:uuid of:code org_id:uuid tasks:number others:number
 attention_org_due: attention | id:number person_id:uuid org_id:uuid closed_wg:uuid
+attention_org_day: attention | person_id:uuid since:time asked_at:time counted:flag
+attention_org_done: attention | person_id:uuid since:time org_id:uuid tasks:number others:number
+attention_org_done_due: attention | id:number person_id:uuid org_id:uuid closed_wg:uuid
 task_attention: attention | task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid category:code reason:code
   ref_kind:code ref_id:uuid since:time seq:number subagents_total:number subagents_active:number updated_at:time
   wait_until:time asked_since:time need:code
@@ -1112,6 +1115,9 @@ pr_link_outcome_compare_day: contexts | day:time kind:code changes:number
 pr_link_outcome_report_day: contexts | day:time kind:code items:number
 pr_task_part: contexts | wg_id:uuid epoch:number tag:code task_id:uuid at:time
 pr_part_total: contexts | wg_id:uuid epoch:number tag:code tasks:number
+pr_same_tag: contexts | wg_id:uuid epoch:number tag:code same_epoch:number same_tag:code
+pr_same_part: contexts | wg_id:uuid epoch:number tag:code task_id:uuid at:time
+pr_same_total: contexts | wg_id:uuid epoch:number tag:code tasks:number
 pr_link_state: contexts | wg_id:uuid epoch:number tag:code state:code reason:code counted:flag person_id:uuid
   opened_at:time age_hours:number kept:code untold:flag auto:code rank:number obligated:flag stale:flag repo_id:uuid
   number:number shown:clear opened_known:flag task_id:uuid watcher_id:uuid

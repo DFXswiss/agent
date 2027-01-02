@@ -48,6 +48,12 @@ Links of one pull request the hub was never told about (a registration without `
 unmarked, each counted, until a device names them or `agent-platform pr same` does.
 `tests/platform/hub/contexts/test_pr_link_same.py` checks the invariant after every sequence of up to three writes.
 
+The tags themselves are kept as well, whether a link stands under them or not (`hub.pr_same_tag`, migration
+`20270102100010_pr_same_part`, `_name`): `marked` writes each tag it is given with the one tag that stands for all of
+them, and at the commit the triggers put the tasks that took part under any of them together, with their order and
+number (`agent_hub.contexts.took_part`). Nothing else reads these rows, so they decide nothing about a link, and a wrong
+naming shows no reader a task or a number of a tag they did not name themselves.
+
 Lock order of the writers of a pull request's links (stated here alone):
 
 1. The workgroup's lock of this module (`serialize`, a transaction-level advisory lock keyed by the workgroup). Every
@@ -95,6 +101,9 @@ ALIASES_MAX = 64
 """Tags one request names besides its own at most (a workgroup with more key epochs names its newest ones)."""
 PLACES_MAX = 200
 """Tags one member request names at most (`POST /v1/workgroups/{wg}/pr-links/same`)."""
+NAMED_MAX = 1000
+"""Tags kept as one pull request at most: as many as one request reads (`agent_hub.contexts.who.PLACES_POSTED`), and a
+bound for what one commit puts together again."""
 
 
 _ROOT = "(coalesce({link}.same_epoch, {link}.epoch), coalesce({link}.same_tag, {link}.tag))"
@@ -274,6 +283,40 @@ def _locked(connection: Connection, wg_id: UUID, named: list[tuple[int, str]]) -
             raise psycopg.Rollback(savepoint)
 
 
+_NAMED = (
+    "WITH named AS MATERIALIZED (SELECT * FROM unnest(%(epochs)s::int[], %(tags)s::text[]) AS n(epoch, tag)),"
+    " root AS MATERIALIZED (SELECT DISTINCT s.same_epoch, s.same_tag FROM named n JOIN hub.pr_same_tag s"
+    " ON s.wg_id = %(wg)s AND s.epoch = n.epoch AND s.tag = n.tag)"
+    " SELECT s.epoch, s.tag, s.same_epoch, s.same_tag FROM root r JOIN hub.pr_same_tag s"
+    " ON s.wg_id = %(wg)s AND s.same_epoch = r.same_epoch AND s.same_tag = r.same_tag"
+)
+"""Every tag named before as the same pull request as one of these tags, each with the tag that stands for all."""
+_KEEP_NAMED = (
+    "INSERT INTO hub.pr_same_tag AS k (wg_id, epoch, tag, same_epoch, same_tag)"
+    " SELECT %s, n.epoch, n.tag, %s, %s FROM unnest(%s::int[], %s::text[]) AS n(epoch, tag)"
+    " ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET same_epoch = EXCLUDED.same_epoch, same_tag = EXCLUDED.same_tag"
+)
+
+
+def _name(connection: Connection, wg_id: UUID, named: Sequence[tuple[int, str]]) -> None:
+    """Keep that the tags `named` are one pull request (module docstring), under the workgroup's lock. Nothing is
+    written when they are known as one already, as on every further registration, or when they and the tags named with
+    them before would be more than `NAMED_MAX`."""
+    params = {"wg": wg_id, "epochs": [key[0] for key in named], "tags": [key[1] for key in named]}
+    known = {
+        (int(row[0]), str(row[1])): (int(row[2]), str(row[3])) for row in connection.execute(_NAMED, params).fetchall()
+    }
+    roots = set(known.values())
+    every = known.keys() | set(named)
+    if (len(roots) == 1 and len(every) == len(known)) or len(every) > NAMED_MAX:
+        return
+    root = min(roots) if roots else min(named)
+    others = sorted(key for key in every if key != root and known.get(key) != root)
+    # the tag that stands for all comes last and alone: its row fires the trigger that puts the tasks together
+    for keys in (others, [root]):
+        connection.execute(_KEEP_NAMED, (wg_id, *root, [key[0] for key in keys], [key[1] for key in keys]))
+
+
 def marked(connection: Connection, wg_id: UUID, places: Sequence[tuple[int, str]]) -> Recorded:
     """`record` with the oldest link it found and the links it locked, so a caller that inserts a link of the pull
     request afterwards marks that one row alone (`join`) and locks no other link later."""
@@ -281,6 +324,7 @@ def marked(connection: Connection, wg_id: UUID, places: Sequence[tuple[int, str]
     if len(named) < 2:
         return Recorded([], None, frozenset())
     serialize(connection, wg_id)
+    _name(connection, wg_id, named)
     rows = _locked(connection, wg_id, named)
     held = frozenset((int(row[0]), str(row[1])) for row in rows)
     before = _marks(rows)

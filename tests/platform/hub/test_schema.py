@@ -109,6 +109,9 @@ NOT_PULL_REQUEST_PREFIXES = (
     # the pull request (KONZEPT E-101, migration 20270102011538_pr_task_part)
     "pr_task_part",
     "pr_part_total",
+    # which of these tags are one pull request, and the same tasks and number of all of them together (KONZEPT E-101,
+    # migration 20270102100010_pr_same_part)
+    "pr_same",
     # the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 section 8, migration
     # 20261214110324_core_pulls); every other repository keeps only the opaque tag
     "core_pull",
@@ -396,11 +399,17 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # which totals of the releases a change moves (KONZEPT E-101, migration 20270101203000_release_total)
             ("release_total_mark",),
             # which numbers of the organizations of a person a change moves (KONZEPT E-101, migration
-            # 20270102011540_attention_org_total)
+            # 20270102011540_attention_org_total; its finished ones, migration 20270102100020_attention_org_done)
             ("attention_org_mark",),
+            ("attention_org_done_mark",),
+            ("attention_org_since",),
             # the tasks that took part in a pull request and their number (KONZEPT E-101, migration
             # 20270102011538_pr_task_part)
             ("pr_task_part_keep",),
+            # the same of the tags devices named as one pull request (KONZEPT E-101, migration
+            # 20270102100010_pr_same_part)
+            ("pr_same_settle",),
+            ("pr_same_keep",),
             # the revision of a freeze, moved by every change (ADR-2363 point 5, migration
             # 20261223215905_merge_freeze_revision)
             ("merge_freeze_revision",),
@@ -907,7 +916,11 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "list_total_mark",  # migration 20261229204500_list_totals
         "list_total_mark_member",
         "attention_org_mark",  # migration 20270102011540_attention_org_total
+        "attention_org_done_mark",  # migration 20270102100020_attention_org_done
+        "attention_org_since",
         "pr_task_part_keep",  # migration 20270102011538_pr_task_part
+        "pr_same_settle",  # migration 20270102100010_pr_same_part
+        "pr_same_keep",
         "release_total_mark",  # migration 20270101203000_release_total
         "release_gesture_kept",  # migration 20261230080000_release_gesture
         "release_gesture_r",

@@ -809,7 +809,9 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 - `hub.merge_operation`: the history of the merge path, to which rows are only added; it follows item 11.
 - `hub.release_canary`, `hub.release_review_run`: part of the release process; they follow item 13.
 - `hub.attention_org_total`, `hub.attention_org_due`: per person, how many open tasks of a situation each organization has, among them those that wait for a merge; the filter of Part 3 comes before the count.
+- `hub.attention_org_day`, `hub.attention_org_done`, `hub.attention_org_done_due`: per person and start of a day, how many tasks of each organization were closed since; the filter of Part 3 comes before the count.
 - `hub.pr_task_part`, `hub.pr_part_total`: which tasks took part in a pull request the hub knows only by its tag, and how many; they follow `hub.pr_involvement`.
+- `hub.pr_same_tag`, `hub.pr_same_part`, `hub.pr_same_total`: which tags of a workgroup are one pull request, and the same tasks and number for all of them; they follow `hub.pr_involvement`.
 - `hub.release_total`, `hub.release_total_due`: per person, how many of the person's organizations keep a release and how many of the person's grants hold for it; the filter of Part 3 comes before the count.
 - `hub.core_pull_next`, since #4386 `hub.core_pull_shown`: the next step of a pull request, computed by the hub; the column `wgs` hides details from readers of other workgroups, and the filter of Part 3 comes before it.
 - `hub.core_pull_merge_after` (ADR-1153): by which level Review 2 follows the merge of a pull request, worked out by the hub; the filter of Part 3 comes before it.

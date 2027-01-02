@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/me-attention-organizations.response.json",
   "title": "GET /v1/me/attention/organizations response",
-  "description": "One page of the caller's organizations other than the one left out in which tasks of the kind asked for are readable to the caller, the newest organization first as in GET /v1/me (contracts/changes/LISTS-ELSEWHERE.md; 03-api.md section 4.6).",
+  "description": "One page of the caller's organizations other than the one left out in which tasks of the kind asked for are readable to the caller, in the order sort asks for, without it the newest organization first as in GET /v1/me (contracts/changes/LISTS-ELSEWHERE.md; 03-api.md section 4.6).",
   "type": "object",
   "properties": {
     "rows": {
@@ -37,7 +37,7 @@
           "type": "null"
         }
       ],
-      "description": "the number of these organizations, the same on every page; null while the hub has not counted them yet, and for an organization the caller is no member of"
+      "description": "the number of these organizations, the same on every page; null while the hub has not counted them yet, also for a since it is asked for the first time, and for an organization the caller is no member of"
     },
     "next_before": {
       "$ref": "../common.json#/$defs/next_before"

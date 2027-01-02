@@ -17,7 +17,7 @@ from tests.platform.hub.contexts.test_pr_involvement import (  # the fixtures by
     sealed,
 )
 from tests.platform.hub.contexts.test_pr_who import NOTHING, ROUTE, at, hidden_workgroup
-from tests.platform.hub.contexts.test_took_part import across, listed, rows_of
+from tests.platform.hub.contexts.test_took_part import across, listed, name, rows_of
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -45,6 +45,7 @@ def test_the_sessions_that_made_it_stand_beside_every_page(ops: Ops) -> None:  #
     rows_of(ops, second, adopter, minutes=[2], role="adopted", epoch=2)
     rows_of(ops, first, creator, minutes=[1], role="created", epoch=1)
     rows_of(ops, third, pusher, minutes=[9], role="pushed", epoch=1)
+    name(ops, 1, 2)
     asked = (at(ops.scene.wg), at(ops.scene.wg, epoch=2))
     page = across(ops, *asked, limit="1", made="1")
     # the page holds the task that worked on it last, and beside it who made it, the oldest row of all epochs first
@@ -144,8 +145,8 @@ def test_a_page_without_a_task_still_says_who_made_it(checkpoints: Checkpoints, 
         [],
         [],
     )
-    for name in ("made", "made_tasks", "first_review_at"):
-        assert page[name] == whole[name] != []
+    for part in ("made", "made_tasks", "first_review_at"):
+        assert page[part] == whole[part] != []
     assert post(ops, at(ops.scene.wg), limit=0, made=True) == page
 
 
@@ -198,10 +199,10 @@ def test_a_malformed_body_is_refused(ops: Ops, body: dict[str, Any], pointer: st
 
 
 def test_a_malformed_made_or_sort_is_refused(ops: Ops) -> None:  # noqa: F811
-    for name, value in (("made", "0"), ("sort", "title"), ("sort", "")):
-        params = {"at": at(ops.scene.wg), name: value}
+    for parameter, value in (("made", "0"), ("sort", "title"), ("sort", "")):
+        params = {"at": at(ops.scene.wg), parameter: value}
         answer = ops.scene.reader.browser.get(ROUTE, params=params, extensions=NOT_CONTRACT)
-        assert (answer.status_code, answer.json()["detail"]) == (400, {"pointers": [f"/{name}"]})
+        assert (answer.status_code, answer.json()["detail"]) == (400, {"pointers": [f"/{parameter}"]})
 
 
 def test_a_read_with_a_body_is_audited_like_every_post(ops: Ops) -> None:  # noqa: F811

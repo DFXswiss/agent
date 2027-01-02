@@ -1,7 +1,7 @@
 // The other organizations of the user with tasks of a situation (03-api.md section 4.6,
 // contracts/changes/LISTS-ELSEWHERE.md): `GET /v1/me/attention/organizations?of=&without=&limit=`, ten a page, the newest
-// organization first, with the hub's number of each and of all of them. The hub stores both and counts them after every
-// change; nothing is counted here. An answer of another form is refused as a whole (`unavailable`).
+// organization first or the one with the most tasks (`sort=tasks`), with the hub's number of each and of all of them.
+// The hub stores both and counts them after every change; nothing is counted or ordered here. An answer of another form is refused as a whole (`unavailable`).
 import { formatTime } from '../encoding/time';
 import { HubError, type SignedClient } from '../net/signedFetch';
 import { countedTotal, type ListPage, PREVIEW } from '../org/pages';
@@ -22,6 +22,8 @@ export interface OrgTasksAsked {
   readonly without: string;
   /** Where "Finished today" begins (the local midnight); null for every other situation. */
   readonly since: number | null;
+  /** The hub's order: the newest organization first, or the most tasks first. */
+  readonly sort: 'newest' | 'tasks';
 }
 
 function rowOf(value: unknown): OrgTasks {
@@ -38,6 +40,7 @@ export async function readOrganizations(
 ): Promise<ListPage<OrgTasks>> {
   const params = new URLSearchParams({ of: asked.of, without: asked.without, limit: String(PREVIEW) });
   if (asked.since !== null) params.set('since', formatTime(asked.since));
+  if (asked.sort !== 'newest') params.set('sort', asked.sort);
   if (before !== null) params.set('before', before);
   const body = await client.request('GET', `/v1/me/attention/organizations?${params.toString()}`);
   const { rows, total: named, next_before: next } = isRecord(body) ? body : {};

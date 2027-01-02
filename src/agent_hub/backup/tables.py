@@ -1452,6 +1452,15 @@ EXCLUDED: Mapping[str, str] = {
         " 20270102011538_pr_task_part), derived from pr_involvement and pr_link: a restore's triggers fill it"
     ),
     "pr_part_total": "the number of these tasks per pull request (same migration): filled by the same triggers",
+    "pr_same_tag": (
+        "the tags devices named as one pull request (KONZEPT E-101, migration 20270102100010_pr_same_part): a device"
+        " names them again with its next row, and until then the list has its tasks and no number"
+    ),
+    "pr_same_part": (
+        "the tasks that took part in such a pull request with their newest time (same migration), derived from"
+        " pr_same_tag and pr_task_part: its triggers fill it once the tags are named again"
+    ),
+    "pr_same_total": "the number of these tasks per such pull request (same migration): filled by the same triggers",
     "attention_org_total": (
         "the open tasks of each person per organization and situation (KONZEPT E-101, migration"
         " 20270102011540_attention_org_total), derived from the records, the memberships and the accesses: a restored"
@@ -1459,6 +1468,18 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "attention_org_due": (
         "the persons and organizations whose numbers wait for that job (same migration): a restore's triggers mark them"
+    ),
+    "attention_org_day": (
+        "the starts of a day a person's browsers named (KONZEPT E-101, migration 20270102100020_attention_org_done): a"
+        " browser names its start with its next request"
+    ),
+    "attention_org_done": (
+        "the tasks closed since such a start per person and organization (same migration), derived from the records,"
+        " the memberships and the accesses: the job attention.organizations counts them once the start is named again"
+    ),
+    "attention_org_done_due": (
+        "the persons and workgroups whose numbers since such a start wait for that job (same migration): a restore's"
+        " triggers mark them"
     ),
     "list_total_due": (
         "the scopes whose totals wait for that job (same migration): a restore's triggers mark every restored scope"
