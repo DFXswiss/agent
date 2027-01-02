@@ -310,13 +310,13 @@ def test_vm_unreachable_fails_a_session_that_is_still_starting(rig: Rig) -> None
 
 
 @pytest.mark.parametrize("event", ["vm_unreachable", "vm_lost"])
-def test_a_vm_that_answers_no_more_never_fails_a_session_that_rests_in_it(rig: Rig, event: str) -> None:
+def test_a_vm_that_answers_no_more_never_fails_a_suspended_session(rig: Rig, event: str) -> None:
     """2027-01-01: three VMs failed their health probes and every session of them that had not ended was failed
-    `guest_unreachable`, most of them `suspended` ones and resting subagents that ran nothing. What rests is left as it
-    is, an idle main session is suspended with the reason the hub knows as the platform's cut, and a session still
-    starting, one that is stopping and a child that was not resting fail. Only a working main session differs: on a
-    lost VM (HOT-38) it is suspended through idle, on an unreachable one it fails, because the hub repeats its turn
-    only after a failure and a VM that stays stopped reports none."""
+    `guest_unreachable`, most of them `suspended` ones that ran nothing. Suspended and resuming sessions are left as
+    they are, an idle main session is suspended with the reason the hub knows as the platform's cut, and a session
+    still starting, one that is stopping and a child at work fail. Two differ: on a lost VM (HOT-38) a working main
+    session is suspended and an idle child is left as it is, on an unreachable VM both fail, because a VM that stays
+    stopped reports no failure of them later."""
     from agent_hub.sessions.derive import ALLOWED, CUT_REASONS, step  # noqa: PLC0415 - the hub's state machine decides
 
     cut = {
@@ -353,11 +353,16 @@ def test_a_vm_that_answers_no_more_never_fails_a_session_that_rests_in_it(rig: R
         assert changed == (5 if event == "vm_lost" else None)
         assert (await found.transitions(working))[before[working] :] == steps
         assert (await found.transitions(idle))[before[idle] :] == [("suspended", "vm_lost")]
-        for sid in (starting, working_child, stopping):
+        fails = [starting, working_child, stopping]
+        # what is suspended or being resumed and what runs on another VM is left exactly as it was
+        kept = {suspended: "suspended", resuming: "resuming", suspended_child: "suspended", moved: "working"}
+        if event == "vm_lost":
+            kept[idle_child] = "idle"
+        else:
+            fails.append(idle_child)
+        for sid in fails:
             assert (await found.transitions(sid))[before[sid] :] == [("failed", "guest_unreachable")]
-        # what rests, what is being resumed and what runs on another VM is left exactly as it was
-        kept = {suspended: "suspended", resuming: "resuming", idle_child: "idle", suspended_child: "suspended"}
-        for sid, state in {**kept, moved: "working"}.items():
+        for sid, state in kept.items():
             assert len(await found.transitions(sid)) == before[sid]
             assert (await found.stored(sid)).state == state
         told = [line for line in found.lines if line.startswith(f"runner.session {event} session_id=")]
@@ -365,9 +370,7 @@ def test_a_vm_that_answers_no_more_never_fails_a_session_that_rests_in_it(rig: R
             [
                 f"runner.session {event} session_id={working} {outcome}",
                 f"runner.session {event} session_id={idle} state=suspended reason=vm_lost",
-                f"runner.session {event} session_id={starting} state=failed reason=guest_unreachable",
-                f"runner.session {event} session_id={working_child} state=failed reason=guest_unreachable",
-                f"runner.session {event} session_id={stopping} state=failed reason=guest_unreachable",
+                *(f"runner.session {event} session_id={sid} state=failed reason=guest_unreachable" for sid in fails),
             ]
         )
         # a second report of the same VM changes nothing more
@@ -377,14 +380,65 @@ def test_a_vm_that_answers_no_more_never_fails_a_session_that_rests_in_it(rig: R
             **before,
             working: before[working] + len(steps),
             idle: before[idle] + 1,
-            starting: before[starting] + 1,
-            working_child: before[working_child] + 1,
-            stopping: before[stopping] + 1,
+            **{sid: before[sid] + 1 for sid in fails},
         }
         # the hub takes every step, and reads the reason of the pause as a turn the platform cut off
         assert service.VM_LOST in CUT_REASONS
         for current, new in (("working", "idle"), ("idle", "suspended"), ("working", "failed"), ("stopping", "failed")):
             assert step(current, new) == ALLOWED
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize(
+    ("event", "change", "steps"),
+    [
+        ("vm_unreachable", "accepted", [("failed", "guest_unreachable")]),
+        ("vm_lost", "accepted", [("idle", "vm_lost"), ("suspended", "vm_lost")]),
+        ("vm_unreachable", "moved", []),
+        ("vm_lost", "moved", []),
+    ],
+)
+def test_a_session_of_a_vm_that_answers_no_more_is_decided_under_its_row_lock(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, event: str, change: str, steps: list[tuple[str, str]]
+) -> None:
+    """A journal page that reports the prompt of an idle session accepted, or a resume that moves it to another VM,
+    commits while the service looks at the session: the decision is made on the state after that commit. Read without
+    the row lock, the working session was suspended as an idle one, and on a VM that stays stopped its turn was never
+    repeated."""
+
+    async def body(env: Any) -> None:
+        found = await kit(env)
+        svc = make_service(found)
+        sid = await start_one(found, svc)
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET state = 'idle' WHERE id = %s", (sid,))
+        row = await vm_records.get(env.pool, "vm-00000001")
+        assert row is not None
+        before = len(await found.transitions(sid))
+        looks = asyncio.Event()
+        read = records.get
+
+        async def get(conn: Any, session_id: str, *, lock: bool = False) -> Any:
+            if lock:
+                looks.set()  # asks for the row, which the page below still holds
+            session = await read(conn, session_id, lock=lock)
+            looks.set()  # has read the row, without a lock: before the page's commit
+            return session
+
+        async with found.session_env.transaction() as page:
+            if change == "accepted":
+                await records.advance(page, found.session_env.outbox, sid, "working", at=AT)
+            else:
+                await page.execute("UPDATE runner.session SET vm_id = 'vm-0000ffff' WHERE id = %s", (sid,))
+            monkeypatch.setattr(records, "get", get)
+            deciding_it = asyncio.ensure_future(getattr(svc, event)(row))
+            await asyncio.wait_for(looks.wait(), 10)
+        await asyncio.wait_for(deciding_it, 10)
+        monkeypatch.setattr(records, "get", read)
+        accepted = [("working", None)] if change == "accepted" else []
+        assert (await found.transitions(sid))[before:] == [*accepted, *steps]
+        assert (await found.stored(sid)).state == (steps[-1][0] if steps else "idle")
 
     run(rig, body)
 

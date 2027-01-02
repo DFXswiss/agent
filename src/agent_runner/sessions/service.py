@@ -18,23 +18,24 @@ of `sessions.extensions`.
   * subagent sessions (depth > 0) belong to RUN-11 and are left alone.
 - `vm_unreachable(row)` (VM-02 health pass: the guest of a running VM failed its probes, and the VM manager stops
   the VM and starts it again right after this call) and `vm_lost(row)` (HOT-38: the VM's instance is gone, and the VM
-  manager rebuilds the VM) never fail a session that runs nothing there (`_vm_away`); they differ only in a `working`
-  main session.
-  * a `suspended` session, one being resumed right now (`resuming`) and a resting child (`idle` or `suspended`) are
-    left as they are;
+  manager rebuilds the VM) share their code (`_vm_away`), which decides each session under its row lock.
+  * a `suspended` session and one being resumed right now (`resuming`), of any depth, are left as they are;
   * an `idle` main session becomes `suspended` with the reason `vm_lost`;
   * a `working` main session of a lost VM becomes `suspended` through `idle` with that reason, as in `vms_stopped`,
     which the hub reads as a turn the platform cut off (`agent_hub.sessions.derive.CUT_REASONS`). One of an unreachable
     VM fails `guest_unreachable`: the hub repeats a turn only once its session failed, and a VM that stays stopped has
     no guest that reports the failure later, so the instruction would stay unanswered;
-  * a session still starting, one that is `stopping` and a child that was not resting fail `guest_unreachable`.
+  * an `idle` child of a lost VM is left as it is. One of an unreachable VM fails `guest_unreachable`: its agent ends
+    with the VM, and on a VM that stays stopped it could take no instruction, be suspended or end;
+  * a session still starting, one that is `stopping` and a child at work fail `guest_unreachable`.
   A lost VM is rebuilt, and its sessions continue from their checkpoints on another VM. An unreachable VM is started
-  again with its own disk, at once or - when it stayed `stopped`: a second failure, no room - with the next prompt of
-  a session of it. A session its guest had suspended (the idle rule, a pause) is still `suspended` there and its next
-  prompt resumes it on that VM with its own conversation. A session whose agent ran when the VM stopped - the `idle`
-  main session suspended here, an `idle` child - is reported `failed` with `agent_exited` by the guest of the VM that
-  runs again, as `vms_stopped` says below. A VM whose restart failed is set aside and never started again (HOT-34): the
-  next prompt of a main session of it continues on another VM from the newest checkpoint.
+  again with its own disk, at once or - when it stayed `stopped`: a second failure, no room - with the next prompt or
+  instruction of a session of it. A session its guest had suspended (the idle rule, a pause) is still `suspended` there
+  and is resumed on that VM with its own conversation. The `idle` main session suspended here, whose agent ran when the
+  VM stopped, is reported `failed` with `agent_exited` by the guest of the VM that runs again, as `vms_stopped` says
+  below. A VM whose restart failed is set aside and never started again (HOT-34): the next prompt of a main session of
+  it continues on another VM from the newest checkpoint, and a child of it fails `vm_start_failed` at its next
+  instruction (`prompts.resume`).
 - `vms_lost()` (task `guestlink`, once after the startup reconciliation of the VM area, ADR-087 section 3.7): a
   session that has not ended and ran in a VM whose instance is gone (a host reboot or a deleted instance: its row is
   `deleted` or missing) fails with `guest_unreachable`, so the hub places a successor instead of showing the task
@@ -82,6 +83,7 @@ from agent_runner.sessions.gate import QueueState
 from agent_runner.sessions.start import Starter, StartReport
 from agent_runner.sessions.stop import stop_guest, stop_session
 from agent_runner.store.pool import Lent
+from agent_runner.sync.outbox import order_lock
 from agent_runner.sync.runtime import runtime
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.records import VmRow
@@ -282,12 +284,15 @@ class SessionService:
         transaction locks one session row only. A journal page locks the rows of its sessions in the order of its
         records, so a transaction that locked several of them in another order waited for the page while the page
         waited for it (the lock-order cycle of 2026-12-03, `model.merge`). A session that ended, vanished or - for
-        one VM - moved to another VM since the listing is left out."""
+        one VM - moved to another VM since the listing is left out. Those of one VM are read under their row lock,
+        which the change then holds: a prompt the journal reports accepted meanwhile is either seen or waits."""
         async with self.env.transaction() as conn:
             listed = [session.id for session in await records.listed(conn, vm_id=vm_id)]
         for session_id in listed:
             async with self.env.transaction() as conn:
-                session = await records.get(conn, session_id)
+                if vm_id is not None:
+                    await order_lock(conn)  # before the row lock, as `records.advance` takes them
+                session = await records.get(conn, session_id, lock=vm_id is not None)
                 if session is None or session.state in records.FINAL:
                     continue  # ended or gone meanwhile
                 if vm_id is not None and session.vm_id != vm_id:
@@ -295,28 +300,31 @@ class SessionService:
                 yield conn, session
 
     async def vm_unreachable(self, row: VmRow) -> None:
-        """The VM's guest failed its health probes (VM-02; `VmManager` stops the VM and starts it again once): a session
-        that rests there is not failed (`_vm_away`), a working main session fails `guest_unreachable`, so the hub
-        repeats its turn also when the VM stays stopped. What becomes of the others says the module docstring."""
-        await self._vm_away(row, "vm_unreachable", suspends=frozenset({"idle"}))
+        """The VM's guest failed its health probes (VM-02; `VmManager` stops the VM and starts it again once): a
+        suspended session is not failed (`_vm_away`) and an idle main session is suspended; every other one fails
+        `guest_unreachable`, so nothing waits for a VM that stays stopped (module docstring)."""
+        await self._vm_away(row, "vm_unreachable", suspends=frozenset({"idle"}), keeps_idle_child=False)
 
     async def vm_lost(self, row: VmRow) -> int:
         """The VM's instance is gone (HOT-38; `VmManager` rebuilds the VM): its sessions continue from their
         checkpoints on another VM of the workgroup (`_vm_away`). Returns the number of sessions changed."""
-        return await self._vm_away(row, "vm_lost", suspends=frozenset({"working", "idle"}))
+        return await self._vm_away(row, "vm_lost", suspends=frozenset({"working", "idle"}), keeps_idle_child=True)
 
-    async def _vm_away(self, row: VmRow, event: str, *, suspends: frozenset[str]) -> int:
+    async def _vm_away(self, row: VmRow, event: str, *, suspends: frozenset[str], keeps_idle_child: bool) -> int:
         """The sessions of a VM that answers no more, for `vm_unreachable` and `vm_lost`; `event` names the caller in
-        the fact lines. A suspended session, one being resumed right now (it moves, or its resume tries again) and a
-        resting child are left as they are; a main session in a state of `suspends` is suspended like in a stopped VM
+        the fact lines. Each is decided on the state read under its row lock (`_each`). A suspended session and one
+        being resumed right now (it moves, or its resume tries again) are left as they are, and so is an idle child
+        with `keeps_idle_child`; a main session in a state of `suspends` is suspended like in a stopped VM
         (`vms_stopped`, reason `vm_lost`); every other one fails `guest_unreachable`: a session still starting, one
-        that is `stopping`, a child that was not resting (its conversation exists only on its VM) and a working main
-        session when `suspends` leaves it out. Returns the number of sessions changed."""
+        that is `stopping`, a child at work (its conversation exists only on its VM) and what the two parameters leave
+        out. Returns the number of sessions changed."""
         env = self.env
         ended: list[tuple[str, str]] = []
         async for conn, session in self._each(row.id):
-            if session.state in ("suspended", "resuming") or (session.depth > 0 and session.state in RESTING):
+            if session.state in ("suspended", "resuming"):
                 continue  # resting, or being resumed right now (`prompts.resume`)
+            if keeps_idle_child and session.depth > 0 and session.state == "idle":
+                continue
             if session.depth == 0 and session.state in suspends:
                 if session.state == "working":
                     await records.advance(conn, env.outbox, session.id, "idle", at=env.at(), reason=VM_LOST)
