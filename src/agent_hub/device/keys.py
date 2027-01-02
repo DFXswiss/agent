@@ -72,16 +72,15 @@ def resolve_device(context: KeyContext, key_id: str) -> ResolvedKey | None:
 
 
 def _again(
-    key_id: str, device_id: UUID, sig_pub: bytes, context: KeyContext, nonce: str, now: datetime
+    key_id: str, sig_pub: bytes, context: KeyContext, nonce: str, now: datetime
 ) -> tuple[ResolvedKey, bool] | None:
     """`ResolvedKey.again` of a device: its row as it is now, so a revoked device is refused at once, and the nonce, in
     one round trip on one connection in place of two (ADR-1191). None when the device is gone or was certified anew
     with another key than `sig_pub`, with which the gate verified."""
+    device_id = UUID(hex=key_id[len(DEVICE_PREFIX) :])
     signals.bind(context)
     with single(context.pool) as connection:
-        row = connection.execute(
-            RESOLVE_AND_RECORD, (*nonces.parameters(key_id, nonce, now), device_id)
-        ).fetchone()
+        row = connection.execute(RESOLVE_AND_RECORD, (*nonces.parameters(key_id, nonce, now), device_id)).fetchone()
     if row is None or bytes(row[1]) != sig_pub:
         return None
     return _resolved(key_id, device_id, row[:-1]), row[-1]
@@ -103,7 +102,7 @@ def _resolved(key_id: str, device_id: UUID, row: tuple[Any, ...]) -> ResolvedKey
         principal=principal,
         verify=ed25519_verifier(sig_pub),
         refusal="key_revoked" if revoked else None,
-        again=partial(_again, key_id, device_id, sig_pub),
+        again=partial(_again, key_id, sig_pub),
     )
 
 
