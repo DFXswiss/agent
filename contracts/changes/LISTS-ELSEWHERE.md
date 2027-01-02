@@ -15,7 +15,7 @@ Additive contract change (ADR-027 section 3) without a feature switch.
 - The order is the newest organization first; there is none by name, which the hub holds only sealed.
 - A malformed or missing parameter is `400 request_invalid` with its pointer.
 - The migration `20270101060010_list_totals_lock_order` takes the locks of this release's migrations together.
-  Since #5772 the step `20270101060002_pull_counted_lock_order` runs before it and before `20270101060005_core_check_lock_order` and takes their tables and `core_pull_counted`, so that one is the step before the first migration that holds a lock.
+  Since #5772 the step `20270101060002_pull_counted_lock_order` runs before it and before `20270101060005_core_check_lock_order` and takes their tables and `core_pull_counted`, so `20270101060002_pull_counted_lock_order` is the step before the first migration that holds a lock.
 
 ## Compatibility
 - An older client works with a newer hub: it ignores the frame and never asks the route.
