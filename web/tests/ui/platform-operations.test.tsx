@@ -362,9 +362,10 @@ describe('the operations page', () => {
   });
 
   it.each([
-    ['back', -3_600_000],
-    ['ahead', 3_600_000],
-  ])('keeps every age when the browser’s clock is set %s after the page loaded', async (_name, step) => {
+    ['back', -3_600_000, 'red'],
+    // the page cannot tell this from a sleep of the device, so the colour ends too early, never too late
+    ['ahead', 3_600_000, 'grey'],
+  ])('keeps every age when the browser’s clock is set %s after the page loaded', async (_name, step, colour) => {
     const w = await world();
     const hourAgo = formatTime(NOW - 3_600_000);
     const times = { measured_at: formatTime(NOW - 300_000), stale_at: formatTime(NOW + 600_000) };
@@ -381,9 +382,9 @@ describe('the operations page', () => {
     act(() => void vi.setSystemTime(NOW + step));
     await pass(60_000);
     expect(ages()).toEqual(['6 min ago', '6 min ago', '1 h ago', '1 h ago']);
-    expect(colours()).toEqual(['red', 'red']);
+    expect(colours()).toEqual([colour, colour]);
     await pass(539_999);
-    expect(colours()).toEqual(['red', 'red']);
+    expect(colours()).toEqual([colour, colour]);
     await pass(1);
     expect(colours()).toEqual(['grey', 'grey']);
     expect(reads(w)).toHaveLength(1);
