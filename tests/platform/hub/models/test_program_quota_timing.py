@@ -366,8 +366,9 @@ def test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_withi
         figures[f"{name}the one kept already)"] = _slowest_prepared(org_device, lambda: ending(same))
         assert kept() == written + 1
         for case, seconds, cause in (("left out", 1, "renewal_failed"), ("taken", 600, "login_ending")):
-            warned = _warned(keys, org_device, copy, seconds, cause)
-            figures[f"POST /v1/device/outbox (need login_ending, {case})"] = warned
+            figures[f"POST /v1/device/outbox (need login_ending, {case})"] = _warned(
+                keys, org_device, copy, seconds, cause
+            )
     _report(figures)
 
 
@@ -376,8 +377,10 @@ def _warned(
 ) -> list[float]:
     """The pushes of the need of a login that ends soon, each over the refusal another device reported `seconds` ago
     (`agent_hub.subscriptions.need._WORKS`): left out while no reading worked after it, and taken once one did. The
-    cause the hub keeps after them is the `expected` one."""
+    cause the hub keeps after them is the `expected` one. The login is older than every refusal (the scene stores it
+    ahead of the hub's clock), so it proves nothing."""
     record = copy["id"]
+    keys.execute("UPDATE hub.credential SET updated_at = %s WHERE id = %s", _now(keys) - timedelta(days=1), record)
 
     def refused() -> None:
         prepare()

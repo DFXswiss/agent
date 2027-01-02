@@ -12,6 +12,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.credentials.records import LOGIN_AT, SAME_LOGIN
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.models import access
 from agent_hub.subscriptions import need
@@ -190,11 +191,12 @@ def _stored(meter: Meter, record: str) -> tuple[str, bool]:
         return cause, access.needing_login(connection, [UUID(record)]) == {record}
 
 
-def _written(meter: Meter, record: str) -> None:
-    """A new version of the record is stored one second later."""
+def _written(meter: Meter, record: str, *, kept: bool = False) -> None:
+    """A new version of the record is stored one second later, with a new login or with the one it held (`kept`)."""
     meter.hub.clock.advance(1)
+    same = f"{SAME_LOGIN.format(c='credential', version='version + 1')}, " if kept else ""
     meter.execute(
-        "UPDATE hub.credential SET version = version + 1, sig = %s, updated_at = %s WHERE id = %s",
+        f"UPDATE hub.credential SET {same}version = version + 1, sig = %s, updated_at = %s WHERE id = %s",
         secrets.token_bytes(64),
         meter.hub.clock(),
         record,
@@ -285,6 +287,10 @@ def test_the_end_of_a_login_counts_for_the_version_the_device_read_alone(meter: 
     assert _stored(meter, record) == ("renewal_failed", True)
     meter.hub.clock.advance(1)
     _report(meter, kind, record, meter.time(), worked=True, wanted=ENDING, copy=former)
+    assert _stored(meter, record) == ("renewal_failed", True)
+    assert need.LOGIN_AT == LOGIN_AT
+    _written(meter, record, kept=True)  # a new key or an address: the refused login is still the one it holds
+    _word(meter, record, meter.time(), copy_of(meter, record))
     assert _stored(meter, record) == ("renewal_failed", True)
     _written(meter, record)
     _word(meter, record, meter.time(), copy_of(meter, record))
