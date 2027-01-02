@@ -780,6 +780,9 @@ What to expect and to look for:
   Look at the space and the rights of the spool.
   While it cannot be written no new check run is created (`ci.github_failed … error=hub_awaited`), and each goes out with the first write that succeeds; a run that stands still gets its result.
   Do not delete the file: the runs of closed pull requests it names would stay unfinished for up to 14 days.
+- **`ci.check_runs_full places=<count>`**, once until there is room again: every name in `check-runs.json` waits for the hub or for GitHub, so a new name gets no check run (`error=hub_awaited`).
+  Its report is made again and goes out once a name is settled or its pull request closes.
+  Look at why the hub does not answer (`runner.ci reports_failed`), and do not delete the file.
 - **`ci.github_failed … error=hub_awaited`**: the answer to the creation of a check run never came, and the controller waits for the hub's decision.
   The hub names the run once GitHub delivered it, or lets the controller send the creation again once its record proves the run missing; that takes about two minutes, and the check itself goes on.
   - **`ci.check_run_given_up`**: after ten minutes without a proof the hub granted one more creation, once and for good for this state of the check.
@@ -866,6 +869,7 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   `ci.start_revoked` says that an admin's start past the review rule releases nothing any more, because the pull request left the head, the start is older than what this controller saw of the head, or the hub refused it; the controller ends it `pull_request_left` at the hub.
   When it does so with every such start, the hub or the runner is one from before the age of a start (`age_ms`): deploy the hub first, then the runner with or before the controller.
   `ci.start_dropped reason=workgroup_unknown` and `ci.order_unproven` appear once after an upgrade from a controller that kept an admin's start without its workgroup: the start or its waiting order starts nothing, and the admin gives the start again.
+  A check that was queued for such an order waits with "its start named no workgroup: start the check again" until then.
   A single one may also be a start given right before the hub started again, or before the hub's wall clock was set back behind it: the hub then says no age, and the admin gives it again.
   `ci.start_waits` names what a start waits for: `head_not_synced` (the poll does not follow the head: a draft without the label `ci` and without a clean Review 1 record).
   `ci.start_unserved` in the log says that a start names a repository this controller's configuration does not serve.

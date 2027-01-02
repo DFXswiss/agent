@@ -6,13 +6,14 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, ClassVar
 from uuid import UUID
 
 import pytest
 
 from agent_hub.coordinator import failing, figures, machine, store
 from agent_hub.coordinator.figures import Change, Check, Outside, Pull, Review, Start, Step, Task
+from agent_hub.coordinator.light import STATUS
 from agent_hub.pulls.derive import APART
 
 START = datetime(2026, 12, 1, 8, tzinfo=UTC)
@@ -450,13 +451,21 @@ def _ran(name: str, conclusion: str | None = "success", *, workflow: str = "", n
         ((), (_ran("ci", "neutral"),), False),
         (("static",), (_ran("lint", workflow="static"), _ran("placeholder", "skipped", workflow="static")), True),
         (("static",), (_ran("static"),), True),  # a commit status has a name alone
-        (("static",), (_ran("lint", "skipped", workflow="static"), _ran("other")), False),
+        (("static",), (_ran("lint", "skipped", workflow="static"), _ran("other", workflow="other")), False),
         (("static", "pr"), (_ran("lint", workflow="static"),), False),
+        # a green run of an unknown workflow is of one alone, hides no red one and is no status known by its name
+        (("static", "pr"), (_ran("lint"),), False),
+        (("static",), (_ran("lint"), _ran("types", "failure")), False),
+        (("static",), (_ran("lint", "skipped"),), False),
+        ((STATUS,), (_ran("lint"),), False),
         (("static",), (_ran("lint", workflow="static"), _ran("types", None, workflow="static")), False),
         # a newer run of the same name replaces the cancelled one, one of another workflow does not
-        ((), (_ran("ci", "cancelled"), _ran("ci", number=2)), True),
+        ((), (_ran("ci", "cancelled", workflow="a"), _ran("ci", workflow="a", number=2)), True),
         ((), (_ran("ci", "cancelled", workflow="a"), _ran("ci", workflow="b", number=2)), False),
+        # whatever the workflow of the other one is, a red run that nothing replaced counts
         ((), (_ran("ci"), _ran("ci", "failure", number=2)), False),
+        ((), (_ran("ci"), _ran("ci", "failure", workflow="a", number=2)), False),
+        ((), (_ran("ci"), _ran("ci", workflow="a", number=2)), True),  # both are green
         ((), (_ran("ci", "failure", workflow=f"{APART}x"), _ran("ci", number=2)), False),
     ],
 )
@@ -465,6 +474,31 @@ def test_a_merge_needs_the_light_checks_of_its_repository(
 ) -> None:
     items = _compute(_led(_led_pull(light=light, checks=checks)))["items"]
     assert [item["missing"] for item in items if item["kind"] == "skipped"] == ([] if checked else [["checks"]])
+
+
+@pytest.mark.parametrize(
+    ("light", "checks"),
+    [
+        # the newer green namesake may be of another workflow, so it hides no red or unfinished run
+        ((), (_ran("ci", "failure", workflow="a"), _ran("ci", number=2))),
+        ((), (_ran("ci", None, workflow="a"), _ran("ci", number=2))),
+        ((), (_ran("ci", "failure"), _ran("ci", workflow="a", number=2))),
+        ((), (_ran("ci", "failure"), _ran("ci", number=2))),
+        # the light check passed, unless the skipped run replaced it
+        (("a",), (_ran("ci", workflow="a"), _ran("ci", "skipped", number=2), _ran("other"))),
+        # the green run may be of the light workflow without one. Red on the old state: the merge counted as skipped
+        (("a",), (_ran("lint"),)),
+        (("a", "b"), (_ran("lint", workflow="a"), _ran("types"))),
+        (("a", "b"), (_ran("lint"), _ran("types"))),
+    ],
+)
+def test_a_run_whose_workflow_is_unknown_leaves_the_merge_not_judged(
+    light: tuple[str, ...], checks: tuple[Check, ...]
+) -> None:
+    found = _compute(_led(_led_pull(light=light, checks=checks)))
+    for name in ("skipped", "permitted"):
+        assert found["all"]["figures"][name] == _none("not_stored", 1), name
+    assert [item for item in found["items"] if item["kind"] in {"skipped", "permitted"}] == []
 
 
 @pytest.mark.parametrize(
@@ -567,13 +601,13 @@ def test_what_happens_exactly_at_the_end_of_the_period_does_not_count() -> None:
     assert _all(_led(open_pull, STEPS[:4]), until=at(180.1))["lost"]["count"] == 1
 
 
-def _of_two_repositories(head: str | None, *, outside: bool = False) -> dict[str, Any]:
+def _of_two_repositories(head: str | None, *, outside: bool = False, heads: tuple[str, ...] = ()) -> dict[str, Any]:
     """The figures of a job for number 41, which a pull request of each of two repositories has, one of them with
-    `outside` from before the period; the other task has no mode."""
+    `outside` from before the period, which had the `heads`; the other task has no mode."""
     known: dict[str, Any] = {"merged": None, "closed": None, "changes": (), "reviews": (), "checks": ()}
     core = _led_pull(**known, created=at(5))
     other = _led_pull(**known, name="invented-org/invented-app#41", head=FIRST)
-    older = Outside(41, at(-60), other.name)
+    older = Outside(41, at(-60), other.name, frozenset(heads))
     steps = (Step(at(6), "review_1", "review_1", head, number=41),)
     task = Task("two", mode=True, pulls=(core,) if outside else (other, core), steps=steps)
     return _compute(replace(task, outside=(older,)) if outside else task, _alone())
@@ -602,6 +636,17 @@ def test_a_job_for_an_unknown_head_of_a_number_belongs_to_the_pull_request_befor
     assert _of_two_repositories("c" * 40, outside=True)["mode"]["figures"]["jobs_at_once"] == _some(0, max=0)
     assert _of_two_repositories(SECOND, outside=True)["mode"]["figures"]["jobs_at_once"] == _some(1, max=1)
     assert _of_two_repositories(None, outside=True)["mode"]["figures"]["lost"] == _none("not_stored", 1)
+
+
+def test_a_job_for_a_head_an_older_pull_request_of_the_number_had_too_is_not_judged() -> None:
+    """Nothing tells which of the two the row means; a head only one of them had still does."""
+    shared = _of_two_repositories(SECOND, outside=True, heads=(FIRST, SECOND))
+    for name in figures.OF_STEPS:
+        assert shared["mode"]["figures"][name] == _none("not_stored", 1), name
+    assert {item["task"] for item in shared["items"]} == {"task-alone"}
+    for head, jobs in ((FIRST, 0), (SECOND, 1)):
+        told = _of_two_repositories(head, outside=True, heads=(FIRST,))
+        assert told["mode"]["figures"]["jobs_at_once"]["count"] == jobs, head
 
 
 def test_a_lost_job_is_found_and_a_followed_or_replaced_one_is_not() -> None:
@@ -655,6 +700,33 @@ def test_a_row_without_number_and_head_means_the_highest_number_as_the_driver_do
         assert lost == [f"invented-org/invented-core#{meant}"]
 
 
+@pytest.mark.parametrize(
+    ("created", "follows", "lost"),
+    [
+        # the task handed number 50 over and goes on with 41, whose rows name no number from then on
+        (1, Step(at(12), "review_1", delivery=True), []),
+        # 50 came after the job was ordered
+        (11, Step(at(12), "review_1", delivery=True), []),
+        # a row that is no delivery is of the highest number: 50 was closed, or the task took it over just now
+        (1, Step(at(12), machine.CLOSED), [41]),
+        (1, Step(at(12), "checks"), [41]),
+        (11, Step(at(12), "checks"), [41]),
+    ],
+)
+def test_a_delivery_without_a_number_belongs_to_the_job_before_and_no_other_row_does(
+    created: int, follows: Step, lost: list[int]
+) -> None:
+    known: dict[str, Any] = {"merged": None, "closed": None, "changes": (), "reviews": (), "checks": ()}
+    low = _led_pull(**known)
+    high = _led_pull(**known, name="invented-org/invented-core#50", number=50, created=at(created), head=FIRST)
+    before = (Step(at(5), "review_1", "review_1", FIRST), Step(at(6), "review_1", delivery=True))
+    steps = (*(before if created < 5 else ()), Step(at(10), "review_1", "review_1", SECOND), follows)
+    items = _compute(Task("old", mode=True, pulls=(low, high), steps=steps))["items"]
+    found = [item["pull"] for item in items if item["kind"] == "lost"]
+    assert found == [f"invented-org/invented-core#{number}" for number in lost]
+    assert not [item for item in items if item["kind"] == "doubled"]
+
+
 def test_a_shared_pull_request_counts_once_in_a_group() -> None:
     shared = Task("other", mode=False, pulls=(_led_pull(),))
     found = _compute(shared, _led())
@@ -703,6 +775,184 @@ def test_the_same_job_ordered_by_two_tasks_is_doubled() -> None:
     assert _in_every_view(found, "jobs_at_once") == _some(5, max=2)
     [item] = [item for item in found["items"] if item["kind"] == "doubled"]
     assert (item["task"], item["what"], item["head"]) == ("task-second", "job_review_1", SECOND)
+
+
+TAKEN = (Step(at(70), "review_1", "review_1", SECOND), Step(at(71), "review_1", delivery=True))
+"""The job of minute 60 nobody had taken, ordered by the task that took the pull request over."""
+
+
+def _without_facts(minutes: float) -> tuple[Step, ...]:
+    """The rows of a task whose pull request another task drives: the coordinator has none for it any more."""
+    return Step(at(minutes), machine.START), Step(at(minutes), machine.START, reason="not_tied")
+
+
+@pytest.mark.parametrize(
+    ("earlier", "later"),
+    [
+        ((), ()),
+        ((), (Step(at(95), machine.CLOSED),)),
+        # the first task stays open, and the second one had the mode before it took the pull request over
+        ((), _without_facts(70.2)),
+        (_without_facts(5), ()),
+        (_without_facts(5), (*_without_facts(70.2), Step(at(95), machine.CLOSED))),
+    ],
+)
+def test_a_hand_over_to_another_task_is_neither_a_doubled_nor_a_lost_step(
+    earlier: tuple[Step, ...], later: tuple[Step, ...]
+) -> None:
+    """Rows that do not say that their task led the pull request tell nothing: those of the second task from `earlier`,
+    and those the first one still writes `later`."""
+    found = _sharing((*earlier, *TAKEN), (*STEPS[:4], *later), **OPEN)
+    counts = {name: _in_every_view(found, name)["count"] for name in ("doubled", "repeated", "lost")}
+    assert counts == {"doubled": 0, "repeated": 1, "lost": 0}
+    assert _in_every_view(found, "jobs_at_once") == _some(4, max=1)
+    [item] = [item for item in found["items"] if item["kind"] == "repeated"]
+    assert (item["task"], item["what"], item["head"]) == ("task-second", "job_review_1", SECOND)
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "counts", "task"),
+    [
+        # nothing followed the job of the task that took the pull request over
+        (STEPS[:4], TAKEN[:1], (0, 1, 1), "task-second"),
+        # it took it over only after the two hours of the first task's job
+        (STEPS[:4], (Step(at(181), "checks"),), (0, 0, 1), "task-led"),
+        # it ordered the job twice itself
+        (STEPS[:4], (TAKEN[0], Step(at(70.5), "review_1", "review_1", SECOND), TAKEN[1]), (1, 1, 0), "task-second"),
+        # the review was there and clean since minute 80, so nothing was left to order
+        (
+            STEPS[:4],
+            (Step(at(90), "review_1", "review_1", SECOND), Step(at(91), "review_1", delivery=True)),
+            (1, 0, 0),
+            "task-second",
+        ),
+        # the first task goes on, so both led it: no hand-over
+        ((*STEPS[:4], Step(at(72), "review_1", delivery=True)), TAKEN, (1, 0, 0), "task-second"),
+    ],
+)
+def test_a_real_doubled_or_lost_step_is_found_after_a_hand_over_too(
+    first: tuple[Step, ...], second: tuple[Step, ...], counts: tuple[int, int, int], task: str
+) -> None:
+    found = _sharing(second, first, **OPEN)
+    assert tuple(_in_every_view(found, name)["count"] for name in ("doubled", "repeated", "lost")) == counts
+    assert {item["task"] for item in found["items"] if item["kind"] in {"doubled", "lost"}} == {task}
+
+
+@pytest.mark.parametrize(
+    ("later", "kind"),
+    [
+        # the clean one of minute 80 counted no more. Red on the old state: the order counted as doubled
+        ((Review(at(85), 1, SECOND, "defects"),), "repeated"),
+        ((Review(at(85), 1, SECOND, "defects"), Review(at(86), 1, SECOND, "no_defect", record=False)), "repeated"),
+        ((Review(at(85), 1, SECOND, "defects"), Review(at(88), 1, SECOND, "no_defect")), "doubled"),
+        ((Review(at(95), 1, SECOND, "defects"),), "doubled"),  # it came after the order
+    ],
+    ids=["superseded", "the comment of an older one", "clean again", "superseded later"],
+)
+def test_the_newest_review_decides_whether_an_order_after_a_hand_over_is_doubled(
+    later: tuple[Review, ...], kind: str
+) -> None:
+    second = (Step(at(90), "review_1", "review_1", SECOND), Step(at(91), "review_1", delivery=True))
+    found = _sharing(second, STEPS[:4], **OPEN, reviews=(*_led_pull().reviews[:2], *later))
+    [item] = [item for item in found["items"] if item["what"] == "job_review_1"]
+    assert (item["kind"], item["task"], item["head"]) == (kind, "task-second", SECOND)
+
+
+FIXES = (
+    Step(at(61), "fixing", "fix_checks", SECOND, cause="light"),
+    Step(at(62), "fixing", delivery=True),
+    Step(at(64), "fixing", "fix_checks", SECOND, cause="light_findings"),
+)
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "doubled", "repeated"),
+    [
+        # a session got the job of minute 60 at minute 61: the 15 minutes hold as within one task
+        ((GIVEN,), (AGAIN,), 0, 1),
+        ((GIVEN,), (Step(at(75), "review_1", "review_1", SECOND),), 1, 0),
+        ((Step(at(68), "review_1", delivery=True),), TAKEN, 1, 0),
+        # the session the hub starts for the new task is not the one that had the job
+        (
+            (GIVEN,),
+            (
+                Step(at(65), "review_1", "review_1", SECOND),
+                Step(at(66), "review_1", "review_1", SECOND, reason=figures.SESSION_ENDED),
+            ),
+            1,
+            0,
+        ),
+        # the last order of the first task counts, which was on purpose itself
+        (
+            (GIVEN, AGAIN, Step(at(77), "review_1", delivery=True)),
+            (Step(at(78), "review_1", "review_1", SECOND),),
+            1,
+            1,
+        ),
+        (FIXES[:2], FIXES[2:], 0, 1),  # for another cause
+    ],
+)
+def test_a_job_a_session_had_got_is_no_double_after_a_hand_over_only_as_within_one_task(
+    first: tuple[Step, ...], second: tuple[Step, ...], doubled: int, repeated: int
+) -> None:
+    found = _sharing(second, (*STEPS[:4], *first), **OPEN)
+    assert _in_every_view(found, "doubled") == _some(doubled)
+    assert _in_every_view(found, "repeated") == _some(repeated)
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        STEPS[:4],  # both tasks ordered it at the same moment
+        (
+            Step(at(59), "review_1", "review_1", SECOND),
+            Step(at(60), "review_1", "review_1", SECOND, reason="undelivered"),
+        ),
+    ],
+)
+def test_a_doubled_job_names_the_task_that_ordered_it_also_at_the_same_moment(first: tuple[Step, ...]) -> None:
+    """A row of the first task with the same time and job, an order or only a reason, does not take its place."""
+    found = _sharing((STEPS[3],), first, **OPEN)
+    [item] = [item for item in found["items"] if item["kind"] in {"doubled", "repeated"}]
+    assert (item["kind"], item["task"], item["what"]) == ("doubled", "task-second", "job_review_1")
+    assert item["at"] == "2026-12-01T09:00:00.000Z"
+
+
+class _Counted(Step):
+    """A row that counts how often something of it is read: the work of a computation, whatever a clock says."""
+
+    reads: ClassVar[int] = 0
+
+    def __getattribute__(self, name: str) -> Any:
+        _Counted.reads += 1
+        return super().__getattribute__(name)
+
+
+def _reads(tasks: int, heads: int) -> int:
+    """How often the rows are read for a pull request that went through so many tasks, each of which ordered the same
+    review of so many heads."""
+    shared = []
+    for place in range(tasks):
+        begin = 1000 * place
+        rows = [
+            row
+            for minute in range(heads)
+            for row in (
+                _Counted(at(begin + minute), "review_1", "review_1", f"{minute:040x}"),
+                _Counted(at(begin + minute + 0.5), "review_1", delivery=True),
+            )
+        ]
+        shared.append(Task(f"task-{place}", mode=True, pulls=(_led_pull(**OPEN),), steps=tuple(rows)))
+    _Counted.reads = 0
+    found = _compute(*shared, until=at(1000 * tasks))
+    assert found["all"]["figures"]["repeated"]["count"] == heads
+    return _Counted.reads
+
+
+@pytest.mark.parametrize(("tasks", "heads"), [(2, 200), (4, 100)])
+def test_twice_the_rows_are_twice_the_work(tasks: int, heads: int) -> None:
+    """Neither more jobs of a task nor more tasks with the pull request make each row cost more."""
+    assert _reads(tasks, heads) < 2.5 * _reads(2, 100)
 
 
 def test_a_row_of_a_second_task_that_may_mean_two_pull_requests_leaves_the_group_not_measured() -> None:

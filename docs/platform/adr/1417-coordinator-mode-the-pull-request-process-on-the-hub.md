@@ -24,6 +24,7 @@ Amended on 2026-12-27 by [ADR-3370](3370-a-job-no-session-takes-starts-a-session
 Amended on 2026-12-27 by [ADR-3371](3371-a-finished-pull-request-names-what-holds-it.md): the step `done` reads what holds the finished pull request, orders a job for what a session can remove, names a person's step `person_merge` and gives the hub one hour for its own.
 Amended on 2026-12-27 by [ADR-3398](3398-the-hub-leads-every-open-pull-request-of-a-task.md): while the hub leads, a hand-back ends once the hub can lead the pull request and is ordered again until then, and the wait for a person holds only Ready and the merge.
 Amended by the addendum of 2026-12-28 ("Whether the hub leads is a setting of the workgroup"): whether the hub leads is a setting of each workgroup, off by default, in place of the switch `hub_leads_pulls`.
+Amended by the addendum of 2026-12-31 ("The way back"): the setting switched off ends the modes the hub switched on itself, a session learns that it leads its pull request itself again, and a new responsible task goes on from the state kept for the head.
 Amended on 2026-12-31 by [ADR-4718](4718-every-round-of-a-pull-request-counts.md): while the hub leads, a head after a review with defects counts a round in a total that survives the job `ask`, and from ten rounds in all on Review 1 waits longer each time.
 Amended by the addendum of 2026-12-31 ("One failing pull request stops no other"): each pull request of a task is decided in a savepoint of its own, and a decision that keeps failing is shown and audited.
 Amended by the addendum of 2026-12-31 ("The figures of named tasks"): one read-only command shows how the pull requests of named tasks went, with the mode or without it.
@@ -72,6 +73,7 @@ David May, an owner of this repository, decided on 2026-12-16 (quoted from the t
 - A person switches it on in the web (task page, "Arbeitsweisen"), with the agent tool (`agent-platform task mode on --task <task> --mode coordinator`) or with a sentence of the instruction (`task.mode` with the quote, ADR-098 §3).
 - Without the mode a task works exactly as today; nothing of this ADR runs for it.
 - `off` stops the machine at once and keeps its state; a later `on` clears the state (`agent_hub.modes.store.switch_on`), so the machine starts over.
+  Amended on 2026-12-31: after an `off` of the hub's own the machine goes on from the kept state (addendum "The way back").
 
 ### 2. Where it runs: only on the hub
 
@@ -579,8 +581,10 @@ Everything below holds only where the hub leads: since 2026-12-28 for the tasks 
 - **One task drives a pull request.**
   Of several tasks in the mode that opened it or name it in the title, only the responsible one gets its jobs, else the newest (`store.SOLE`).
   The others get no job and no hand-back for it, and the turn rules of a task without the mode while the hub gives them no other job.
+  When the responsible task changes, the new one goes on from the state the one before kept for the same head (addendum "The way back").
 - **A light run that only its time limit ended is started once more** by the flow of [ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md); the machine waits `RERUN_WAIT` for it before it orders a fix.
   Amended on 2026-12-31 (#4696): so is one that a proven failure of a runner or of GitHub ended ([ADR-1467](1467-coordinator-triage-of-red-checks.md) section 2).
+  Amended on 2027-01-01: when some of those runs pass and the others are still red, that is the same wait with its first begin (`State.limited`).
 - **The wait for the checks has one deadline per head** (added on 2026-12-31, #4696).
   `CHECKS_WAIT` counts from the first time the head waited for its checks, not anew with every return to the step (`State.checks_since`).
   - Where nothing makes the checks green by itself, the job `ask` comes after `LIGHT_WAIT` (15 minutes) and not after 6 hours: they are held (`checks_held`), or light checks the hub owes have no run.
@@ -598,13 +602,13 @@ Limits:
 
 - The enrolment follows the task's link: a pull request without a responsible task, or one of a closed task, is not led.
 - Nor is one whose responsible task neither opened it nor is named in its title (a task that only pushed to it): the machine drives by those two links alone (section 2), so such a pull request is handed back once its task has the mode.
-- Switching it on has no ramp: each pass takes at most `enrol.LIMIT` tasks until every one is led, and there is no switch that ends the mode for all of them at once.
+- Switching it on has no ramp: each pass takes at most `enrol.LIMIT` tasks until every one is led; switching the setting off ends the mode for all of them (addendum "The way back").
 - A job that writes the head of the pull request the session's turn is on is ordered at once and read when the turn ends.
 - A driven pull request keeps at most one undelivered job; the reason `other_job` names the wait of a `hand_back` alone.
 - The IDs of the runs a time limit, a runner or GitHub ended come from the kept fact `check_details` (#2505); while a build names none, such a run is an ordinary red check.
 - Review 2 holds the closing step as the machine did before; the merge itself is decided by the merge policy, not here.
 
-Switched off again, the hub switches no further mode on; the modes it switched on stay on until a person switches them off.
+Switched off again, the hub switches no further mode on; the modes it switched on go off again (addendum "The way back"; before 2026-12-31 they stayed on until a person switched them off).
 
 ## Addendum 2026-12-24: A draft without a change stands still for nobody
 
@@ -620,7 +624,7 @@ When that session stopped before its first push, no job came, and the early-stop
   The machine still gives such a head no job, and it is still no hand-back.
   This amends the addenda "The hand-back" and "No job for a head without change", which left such a task to the mode.
 - **A conflict the machine gives no job for** is ordered by auto-fix (ADR-1088) as before the hub led: a head on which the machine asked the person with `no_push` or `rounds` (`store.leading`, `machine.asks_on`) - unless that conflict was ordered on this head before (addendum "The hub leads every pull request").
-- None of it reads whether the hub leads but the last point, so it also holds for the modes that stay on after the hub stops leading a workgroup (addendum "Whether the hub leads is a setting of the workgroup").
+- None of it reads whether the hub leads but the last point, so it also holds for the modes a person chose, which stay on after the hub stops leading a workgroup (addendum "Whether the hub leads is a setting of the workgroup").
 
 ## Addendum 2026-12-26: Work for another pull request holds no job
 
@@ -747,7 +751,7 @@ This addendum follows an order of the orchestrator in the task of DFXswiss/agent
   Every open one the task created or names in its title, in a listed, coordinated repository (`store.has_open_pull`), also one it handed back or another task drives.
   A pull request of any other repository does not count, because the mode never drives it.
 - **Who still switches it off.**
-  A person in the web, the person's own agent and the person's hosted orchestrator ([ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md)), at any time; the hub when the chooser loses the right to write (`chooser_left`).
+  A person in the web, the person's own agent and the person's hosted orchestrator ([ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md)), at any time; the hub when the chooser loses the right to write (`chooser_left`), and for the modes it switched on itself when the workgroup's setting goes off (`hub_leads_off`).
   A session also does once no pull request of the task is open.
 - A session no longer switches the mode off on a person's word either: the person does it with one click on the task page.
 - Every other mode stays as it was.
@@ -804,6 +808,7 @@ This amends the addendum "The hub leads every pull request": what it says for th
   - its enrolment (`coordinator.enrol`), which takes only tasks of a workgroup whose setting is on and reads nothing more while no workgroup has it on;
   - the flow of [ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md) for the second start of a light run that only its time limit or, since #4696, a proven failure of a runner or of GitHub ended, by the workgroup of the pull request's responsible task; a pull request without a responsible task counts as not led;
   - auto-fix ([ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md)), which leaves a conflict to the coordinator where the setting of the workgroup of the pull request's responsible task is on (`coordinator.store.leading`); a pull request without a responsible task gets no such check, so auto-fix orders it as before.
+    Amended on 2026-12-31: where another open task in the mode drives the pull request, that task's workgroup and mode decide (addendum "The way back", "One leader").
     A conflict the coordinator ordered on this very head while the setting was on stays the coordinator's after the setting goes off (`State.conflict_given`, a conflict job with `leads`, `machine.conflict_ordered_led`), so it is never ordered a second time.
     Every new conflict of a workgroup whose setting is off, and every one of a task whose mode is off or that the hub never led, is auto-fix's, as before.
   - Every reader puts the condition (`agent_hub.coordinator.hubleads.on`) into a statement it runs anyway; auto-fix runs `leading` also while the setting is off, the same one statement, which reads the setting as a column.
@@ -811,7 +816,7 @@ This amends the addendum "The hub leads every pull request": what it says for th
 - **On and off.**
   On, the addendum "The hub leads every pull request" holds for the tasks of the workgroup.
   Off, the hub switches no mode on there, and every decision is the one of the sections before that addendum.
-  The modes the hub switched on stay on until a person switches them off.
+  The modes the hub switched on go off again, and those a person chose stay on (addendum "The way back"; before 2026-12-31 all of them stayed on).
 - **The switch `hub_leads_pulls` is gone**, with its last reader.
   `GET /v1/config` no longer names it; a client of before reads an absent switch as off.
 - The contract change is contracts/changes/HUB-LEADS.md.
@@ -820,6 +825,73 @@ This amends the addendum "The hub leads every pull request": what it says for th
 - Rejected:
   - a setting of the organization: the owner ordered the workgroup, and a workgroup can be led while the others of its organization are not;
   - the feature switch beside the setting: two places would decide the same thing, and switching needed a pull request.
+
+## Addendum 2026-12-31: The way back
+
+Before this addendum the setting `hub_leads` switched off changed its own row only.
+Every task the hub had enrolled stayed in the mode, where the machine repeated no abandoned job and no hand-back any more, while the guard of [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) still left its pull requests to the hub: one of them could stand still for good, and no session may leave the mode itself.
+
+- **The setting goes off.**
+  The job `coordinator.withdraw` switches the mode off for every task of the workgroup the hub switched it on for (way `hub`), with the reason `hub_leads_off` and the hub as actor.
+  The `PUT` wakes it after its commit, so the request itself never waits for the tasks; the interval of 60 seconds is the safety net.
+  What a timed pass switches off without a signal is logged as a loss of the event path (`coordinator_withdraw_lost`).
+  The first pass after a start of the hub is excepted, and so is a task a signalled pass had to leave.
+  Each task has a transaction of its own and is read again under its lock, and one that fails holds up no other.
+  The transaction waits at most 80 ms for the audit lock and then only tries the task's row and the mode's row; while another transaction holds one of the three, the task is tried again after 0.2 seconds.
+  A mode a person chose stays on, and so does every mode of another workgroup.
+  Closed tasks are withdrawn too, so none comes back in the mode when it is opened again.
+- **On again.**
+  `enrol` takes a task again whose mode ended by `chooser_left` or `hub_leads_off`, never one a person or a session switched off.
+  After these two ends the machine goes on from the kept driver state, whoever switches the mode on again (`modes.store.ENDED_BY_HUB`, `coordinator.store.resumed`).
+  A delivered job counts as before, so a review whose helper still runs is not ordered a second time; the rounds and a conflict that had its job stay too.
+  A job no session got ends, and the facts of the head give a new one.
+  After a person's or a session's switch-off the machine starts over, as section 1 says.
+- **A mode the hub switched on stays the hub's.**
+  A person who switches the mode on for a task that has it already changes nothing, so its way stays `hub`, and it goes off with the setting.
+- **What happens to the jobs**, whoever switches the mode off.
+  A job no session got is no longer listed.
+  A delivery reported afterwards is answered `404`, which the device takes as settled.
+  A delivered job runs to the end of its turn, and its result stays on the head; the machine decides nothing more, so neither a second review nor a merge is ordered.
+  The driver state stays on the row (rule [E-66](../KONZEPT.md#e-66)).
+- **The audit tells it for each pull request.**
+  When the hub ends the mode itself (`chooser_left`, `hub_leads_off`), it writes one row `task.mode_driver {mode, step: observe, head, number?}` for each pull request it kept, without a job or a reason (`coordinator.store.hub_ended`).
+  So the figures count a withdrawn job neither as lost nor, when it is given again, as doubled, and a standstill after the end counts as a wait.
+  The row of the task's newest pull request names no number, as every other row of it: the parity comparison takes a number for a pull request besides the newest one (`prflow.parity_waits`).
+  When the mode goes on, the reason of each wait that still stands is written again (`coordinator.store.went_on`), because a decision writes a reason only when it changes.
+  A person's or a session's switch-off writes no such row.
+- **The session learns it, and somebody is responsible at once.**
+  The guard's order of a pull request the kept driver state names waits neither for its ten minutes nor for its hour, once per pull request and switch-off, and its notice begins with the sentence that the session leads the pull request itself again (`agent_hub.openpulls.store._left_by_hub`, `agent_hub.notices.pull.LEFT_BY_HUB`).
+  The switch-off notes the task for the job `coordinator.step` ([ADR-3487](3487-a-finished-pull-request-is-decided-at-once.md) point 5), which orders the notice within a second (`agent_hub.openpulls.jobs.owed`).
+  A turn that runs is not interrupted: its end notes the task again, and so does the end of the last operation the session waited for.
+  When another task that drove the pull request leaves the mode or is closed, that notes it too, so the responsible session or the next driving task follows within the same second.
+  The intervals of the sweeps are only the safety net, for a note a restart lost.
+  This way needs the switch `open_pull_guard`, as the guard does.
+- **A closed task.**
+  Its mode row stays on, but the hub drives nothing for it, so the guard counts the mode only while the task is open.
+- **One leader.**
+  The machine drives a pull request for another open task in the mode once the responsible one is closed or out of the mode.
+  While it does, the hub leads that pull request, and nobody else does (`coordinator.store.driven_by_other`): the guard orders nothing and hands no notice for it, the supervision wakes no session for it, and auto-fix leaves its conflict to the coordinator by the setting of the driving task's workgroup.
+  Once that task leaves the mode or is closed too, the guard answers for the pull request again, and an order it still owes is told then.
+  A responsible task that was never in the mode gets the guard's normal times then.
+- **The responsible task changes.**
+  The new driving task takes over the newest state another task keeps for the same repository, number and head (`store._taken_from`, `machine.handed_over`).
+  The newest is the one whose last decision is the latest (`at`), the task's own included.
+  So a task that drove the pull request before, for example one opened again, goes on from what another task did since, and from its own state when nobody did anything.
+  Rounds, judgements, writes and a delivered review stay, so no review of the head is ordered a second time.
+  A job no session got, and a fix, conflict or `ask` job of the earlier task, end; the facts of the head give the new task its own.
+  The earlier task keeps its state with its time until the new one holds it or the head changes (`store._awaited`).
+  A state of another head is never taken over.
+- **Nobody waits for a mode's row while holding the audit lock.**
+  A decision of the coordinator holds the mode's row from its start and waits for the global audit lock at its end; whoever held that lock and waited for the row would be in a deadlock with it.
+  So every other writer of the row takes the audit lock first and then only tries the row; when it is held, the writer rolls its whole transaction back and begins again.
+  The routes that switch a mode or report its driver state try again for 0.25 seconds, then answer `503 unavailable` with `Retry-After: 1`, and nothing has changed; that stays within their 500 ms.
+  The switch-off of a chooser without write access tries again every 0.2 seconds for ten seconds, each mode in a transaction of its own.
+  `coordinator.step` holds the row only while the mode is on.
+- Limit: a Review 1 that a helper of the earlier task still runs is not work of the new task, so the machine orders it again once it saw no work on it for `REVIEW_IDLE`.
+- No feature switch: the rules hold with the deployment of the hub, and the default of the setting stays off.
+- Rejected:
+  - the withdrawal inside the `PUT`: its time would grow with the tasks of the workgroup;
+  - a job text of its own for the session: the guard's notice reaches the same session on the same way and is repeated until the head moves.
 
 ## Addendum 2026-12-31: The figures of named tasks
 
@@ -882,11 +954,14 @@ This amends the addendum "The hub leads every pull request": what it says for th
   Failures of another kind before that pass, for example statements that ran into their time limit, use up nothing of this wait.
   Then an open pull request goes on without it (`machine.rebuilt`) as if the job of the next missing review had just been delivered, because that review may be running.
   A result the hub holds moves it on at once, and a review is started again only once the run has ended or its longest wait passed, so no review is ordered twice.
+  A state parked for another task that drives the pull request now is not bound to the 15 minutes: it stays until that task has taken it over or nobody awaits it any more (`store._awaited`), and when it cannot be read, that task takes it over through `machine.rebuilt`.
+  When the other task leaves without it, the task that parked it goes on from it.
   After a clean Review 1 that review is Review 2, also while a light check runs again, when the unreadable state names a Review 2 of the head or a review of the pull request runs that started after the result of Review 1.
   Without either sign Review 2 waits for the light checks as always.
   A head without a change is observed again (`observe`) and gets no review.
   So is a new head whose changed files are not counted yet: it waits for the count as every new head does.
   The same holds for the head of the unreadable state itself when that state names exactly this pull request, was only observing it and names no job, no run and no start of a review, and while no review runs that may be for it.
+  A review the session started itself is such a review as well, also while it waits for a device.
   What reads by itself stays: the rounds and their total (ADR-4718), and for the same head its carried reviews, its scope, the hub's own writes, its closing step, its age in the queue for the heavy runs and its wait for a red base.
   The last two go on through the same pass: the queue reads that age for the place it gives (`store.Decision.start`), and the wait keeps its start, the time used before and the red checks of the base it knew.
   A job `closing` no session got is lost with the state, so the head does not count as closed and the job comes again.

@@ -2026,6 +2026,10 @@ def test_the_report_of_an_older_device_is_taken_and_held(checkpoints: Checkpoint
     assert assignment(checkpoints)["attempt"] is None
 
 
+RUNS = {"checks_running": True, "workflow_red": False}
+"""A check of the head still runs, and no required workflow ended red."""
+
+
 @pytest.mark.parametrize(
     ("changes", "reason"),
     [
@@ -2040,12 +2044,16 @@ def test_the_report_of_an_older_device_is_taken_and_held(checkpoints: Checkpoint
         ({"merge_methods": ["rebase"]}, "merge_method"),
         # a check still runs, but what holds the head is no wait for it: one failed, nobody knows whether one did
         # (an older build), or the reason is not the gate's
-        ({"checks": "failure", "red_checks": True, "checks_running": True}, "checks"),
-        ({"checks": "failure", "red_checks": None, "checks_running": True}, "checks"),
-        ({"guard": "failure", "guard_source": "approval", "red_checks": True, "checks_running": True}, "guard"),
-        ({"guard": "failure", "guard_source": "status", "checks_running": True}, "guard"),
-        ({"migrations": "failure", "checks_running": True}, "migrations"),
-        ({"mergeable": False, "checks_running": True}, "not_mergeable"),
+        ({"checks": "failure", "red_checks": True, **RUNS}, "checks"),
+        ({"checks": "failure", "red_checks": None, **RUNS}, "checks"),
+        ({"guard": "failure", "guard_source": "approval", "red_checks": True, **RUNS}, "guard"),
+        ({"guard": "failure", "guard_source": "status", **RUNS}, "guard"),
+        ({"migrations": "failure", **RUNS}, "migrations"),
+        ({"mergeable": False, **RUNS}, "not_mergeable"),
+        # a required workflow ended red without a red check of its own, or an older build does not say
+        ({"checks": "failure", **RUNS, "workflow_red": True}, "checks"),
+        ({"checks": "failure", "checks_running": True}, "checks"),
+        ({"guard": "failure", "guard_source": "approval", **RUNS, "workflow_red": True}, "guard"),
     ],
 )
 def test_a_finished_head_that_cannot_be_merged_is_told_once(

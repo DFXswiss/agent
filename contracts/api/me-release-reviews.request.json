@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-release-reviews.request.json",
+  "title": "GET /v1/me/release-reviews request",
+  "description": "query parameters (03-api.md section 4.6): repo, a repository as owner/name, and number, its release pull request staging -> main; both required. Without part the first page of both lists, with part a page of that list alone, continued with before (only with part; else 400 request_invalid with the pointer /part); limit, 1 to 10 (default 10), the most entries of a list.",
+  "type": "object",
+  "properties": {
+    "repo": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+    },
+    "number": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,9}$"
+    },
+    "part": {
+      "type": "string",
+      "enum": [
+        "reviews",
+        "places"
+      ],
+      "description": "the list whose page is answered"
+    },
+    "before": {
+      "$ref": "../common.json#/$defs/q_before"
+    },
+    "limit": {
+      "type": "string",
+      "pattern": "^([1-9]|10)$"
+    }
+  },
+  "required": [
+    "repo",
+    "number"
+  ],
+  "additionalProperties": false
+}

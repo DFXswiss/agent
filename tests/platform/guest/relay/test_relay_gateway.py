@@ -16,7 +16,7 @@ import json
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from email.message import Message
 from functools import partial
@@ -29,7 +29,7 @@ import pytest
 from agent_guest import relay_gateway, responses_usage
 from agent_guest.api_routes import model as model_routes
 from agent_guest.apisock import ApiSockError, AuthLimited
-from agent_guest.gateway import attempted
+from agent_guest.gateway import Gateway, append_record, attempted
 from agent_guest.gateway_credentials import SUBSCRIPTION_HEADER, Credential, parse_credential
 from agent_guest.responses_usage import MAX_ANSWER_BYTES, ResponsesMeter
 from agent_guest.routing import Request, Response, json_response
@@ -217,6 +217,8 @@ class Provisioned:
         self.slots = Slots()
         self.confirmed = True
         self.journaled: list[tuple[str, dict[str, Any], str]] = []
+        self.control: Any = None
+        """The control process of the last request, which takes the records of answered requests."""
 
     def provisioned(self, session_id: str) -> tuple[Credential, float] | None:
         self.asked.append(session_id)
@@ -232,10 +234,22 @@ class Provisioned:
         self.journaled.append((kind, body, session_id))
         return len(self.journaled)
 
+    def journal_usage(self, session_id: str, body: dict[str, Any], *, answers: Callable[[], bool]) -> int | None:
+        del answers
+        return append_record(self.control, "usage", body, session_id)
+
+    def overflowed(self, session_id: str) -> None:
+        append_record(self.control, "guest.error", {"code": "context_overflow"}, session_id)
+
 
 def gateway(monkeypatch: pytest.MonkeyPatch, credential: Credential | None) -> Provisioned:
     found = Provisioned(credential)
-    monkeypatch.setattr(relay_gateway, "gateway_for", lambda _control, _table="": found)
+
+    def gateway_for(control: Any, _table: str = "") -> Provisioned:
+        found.control = control
+        return found
+
+    monkeypatch.setattr(relay_gateway, "gateway_for", gateway_for)
     return found
 
 
@@ -1113,7 +1127,8 @@ def test_the_usage_record_of_a_refused_or_unjournaled_answer(monkeypatch: pytest
                 raise ApiSockError("journal_full")
             appended.append((kind, body, session_id))
 
-    control = Control()
+    control: Any = Control()
+    found = Gateway(control)
     call = SimpleNamespace(
         checked=SimpleNamespace(model="gpt-6-codex"), raw=b"{}", control=control, session_id=SESSION_ID
     )
@@ -1128,20 +1143,20 @@ def test_the_usage_record_of_a_refused_or_unjournaled_answer(monkeypatch: pytest
     assert "refusal" not in relay_gateway.usage_body(call, credential, 200, meter)  # type: ignore[arg-type]
     for wait, kept in (("30", 30), ("soon", None), ("1234567890", None)):
         upstream = SimpleNamespace(status=429, getheader=lambda _name, _wait=wait: _wait)
-        relay_gateway._journal(call, credential, upstream)(meter)  # type: ignore[arg-type]
+        relay_gateway._journal(found, call, credential, upstream)(meter)  # type: ignore[arg-type]
         assert appended[-1][1].get("retry_after") == kept
     calm = SimpleNamespace(status=200, getheader=lambda _name: "30")
-    relay_gateway._journal(call, credential, calm)(meter)  # type: ignore[arg-type]
+    relay_gateway._journal(found, call, credential, calm)(meter)  # type: ignore[arg-type]
     assert "retry_after" not in appended[-1][1]  # a wait only with a refusal
     control.fail = True
     errors = io.StringIO()
     monkeypatch.setattr(sys, "stderr", errors)
-    relay_gateway._journal(call, credential, calm)(meter)  # type: ignore[arg-type]
+    relay_gateway._journal(found, call, credential, calm)(meter)  # type: ignore[arg-type]
     unnamed = "agent-guest-api: an answered model request named no usage content_type=malformed\n"
     failed = "agent-guest-api: journal usage failed: journal_full\n"
     assert errors.getvalue() == failed + unnamed  # the record first
     meter.usage = dict(USAGE)  # an answer whose usage was read says nothing
-    relay_gateway._journal(call, credential, calm)(meter)  # type: ignore[arg-type]
+    relay_gateway._journal(found, call, credential, calm)(meter)  # type: ignore[arg-type]
     assert errors.getvalue() == failed + unnamed + failed
 
 
@@ -1163,14 +1178,13 @@ def test_an_answer_without_a_readable_usage_says_which_content_type_it_named(
     errors = io.StringIO()
     monkeypatch.setattr(sys, "stderr", errors)
     appended: list[str] = []
+    control: Any = SimpleNamespace(append=lambda record, _body, _session: appended.append(record))
     call = SimpleNamespace(
-        checked=SimpleNamespace(model="gpt-6-codex"),
-        raw=b"{}",
-        control=SimpleNamespace(append=lambda record, _body, _session: appended.append(record)),
-        session_id=SESSION_ID,
+        checked=SimpleNamespace(model="gpt-6-codex"), raw=b"{}", control=control, session_id=SESSION_ID
     )
     upstream = SimpleNamespace(status=200, getheader=lambda name: named if name == "Content-Type" else None)
-    journal = relay_gateway._journal(call, direct(9, "subscription"), upstream)  # type: ignore[arg-type]
+    credential = direct(9, "subscription")
+    journal = relay_gateway._journal(Gateway(control), call, credential, upstream)  # type: ignore[arg-type]
     read = ResponsesMeter(status=200)
     read.usage = dict(USAGE)
     untyped = "agent-guest-api: an answered model request came without a Content-Type\n" if named is None else ""
@@ -1180,6 +1194,103 @@ def test_an_answer_without_a_readable_usage_says_which_content_type_it_named(
     line = f"agent-guest-api: an answered model request named no usage content_type={kind}\n"
     assert errors.getvalue() == untyped + line
     assert appended == ["usage", "usage"]
+
+
+OVERFLOW = {"error": {"code": "context_length_exceeded", "message": "some of the content"}}
+
+
+def event(kind: str, **response: Any) -> bytes:
+    return b"data: " + json.dumps({"type": kind, "response": response}).encode() + b"\n\n"
+
+
+@pytest.mark.parametrize(
+    ("status", "answer", "overflow", "accepted"),
+    [
+        pytest.param(200, event("response.failed", **OVERFLOW), True, False, id="stream"),
+        pytest.param(400, json.dumps(OVERFLOW).encode(), True, False, id="json"),
+        pytest.param(413, json.dumps(OVERFLOW).encode(), True, False, id="json-413"),
+        pytest.param(
+            200,
+            event("response.failed", error={"code": "server_error", "message": "context_length_exceeded"}),
+            False,
+            False,
+            id="another-code-with-its-text",
+        ),
+        pytest.param(400, json.dumps({"error": "context_length_exceeded"}).encode(), False, False, id="no-object"),
+        pytest.param(200, event("response.completed", usage=USAGE, **OVERFLOW), False, True, id="completed"),
+        pytest.param(200, event("response.incomplete", usage=USAGE), False, True, id="incomplete"),
+        pytest.param(200, json.dumps({"usage": USAGE}).encode(), False, True, id="json-answer"),
+        pytest.param(200, b'data: {"type":"response.created"}\n\n', False, False, id="broken-off"),
+    ],
+)
+def test_the_meter_knows_a_refusal_as_too_long_and_an_accepted_request(
+    status: int, answer: bytes, overflow: bool, accepted: bool
+) -> None:
+    meter = ResponsesMeter(status=status)
+    meter.feed(answer)
+    meter.finish()
+    assert (meter.overflow, meter.accepted) == (overflow, accepted)
+    assert "some of the content" not in json.dumps(vars(meter), default=str)
+
+
+@pytest.mark.parametrize("form", ["direct", "relay"])
+@pytest.mark.parametrize("refused", ["stream", "json"])
+def test_an_overflow_is_journaled_once_and_the_next_answer_of_the_agents_loop_ends_it(
+    monkeypatch: pytest.MonkeyPatch, form: str, refused: str
+) -> None:
+    """The order the pinned program takes: a request refused as too long, its summary request without tools but with a
+    tool choice, then the turn's own request again. Each refusal is one fact; only the request with tools says that the
+    conversation fits again, and only the first one after the refusal."""
+    records: list[tuple[str, dict[str, Any], str]] = []
+    control: Any = SimpleNamespace(append=lambda *record: records.append(record))
+    found = Gateway(control)
+    credential = direct(9, "subscription") if form == "direct" else provisioning(9, "openai-responses")
+    done = event("response.completed", usage=USAGE)
+    too_long = (400, json.dumps(OVERFLOW).encode())
+    if refused == "stream":
+        too_long = (200, event("response.failed", **OVERFLOW))
+    tools = {"tools": [{"type": "function", "name": "shell"}], "tool_choice": "auto"}
+    summary = {"tools": [], "tool_choice": "auto"}
+    for request, (status, answer) in (
+        (tools, (200, done)),
+        (tools, too_long),
+        (summary, (200, done)),
+        (tools, (200, b"data: {}\n\n")),  # broken off before its end
+        (tools, (200, done)),
+        (tools, (200, done)),
+        (tools, too_long),
+        (summary, too_long),
+    ):
+        call = SimpleNamespace(
+            checked=SimpleNamespace(model="gpt-6-codex"),
+            raw=json.dumps({**RESPONSES, **request}).encode(),
+            control=control,
+            session_id=SESSION_ID,
+        )
+        upstream = SimpleNamespace(status=status, getheader=lambda _name: None)
+        meter = ResponsesMeter(status=status)
+        meter.feed(answer)
+        meter.finish()
+        relay_gateway._journal(found, call, credential, upstream)(meter)  # type: ignore[arg-type]
+    assert {session for _kind, _body, session in records} == {SESSION_ID}
+    overflow = ("guest.error", "context_overflow")
+    assert [(kind, body.get("context_answered", body.get("code"))) for kind, body, _session in records] == [
+        ("usage", True),  # the first one since the process started
+        *(("usage", None), overflow),
+        ("usage", None),
+        ("usage", None),
+        ("usage", True),
+        ("usage", None),
+        *(("usage", None), overflow),
+        *(("usage", None), overflow),
+    ]
+
+
+def test_a_refusal_as_too_long_reaches_the_program_unchanged_and_the_journal_once(through: Through) -> None:
+    answer = json.dumps(OVERFLOW).encode()
+    assert through.send([answer[:9], answer[9:]], 400) == answer
+    usage, overflow = through.records
+    assert (usage["status"], overflow) == (400, {"code": "context_overflow"})
 
 
 UNTYPED = "agent-guest-api: an answered model request came without a Content-Type\n"

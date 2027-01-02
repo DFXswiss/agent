@@ -15,11 +15,14 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
+from itertools import groupby
+from operator import itemgetter
 from typing import Any
 from uuid import UUID
 
 import psycopg
 
+from agent_hub.db.arrays import uuid_array
 from agent_hub.notifications.rules import COLUMNS, Notification, new_id, row
 
 Connection = psycopg.Connection[Any]
@@ -131,14 +134,35 @@ def tell_due(connection: Connection, due: UUID) -> int | None:
 def people_notices(
     connection: Connection, joined: Iterable[str], left: Iterable[str], at: datetime
 ) -> list[Notification]:
-    """`support.people` to the admins of every org with an active release."""
+    """`support.people` to the admins of every org with an active release: one read of the admins and one insert,
+    however many people and orgs there are (ADR-1191)."""
     changes = [f"joined:{user}" for user in joined] + [f"left:{user}" for user in left]
     if not changes:
         return []
-    orgs = connection.execute("SELECT DISTINCT org_id FROM hub.support_release ORDER BY org_id").fetchall()
-    written: list[Notification] = []
-    for found in orgs:
-        org = UUID(str(found[0]))
-        for ref in changes:
-            written += _write(connection, _admins(connection, org), PEOPLE, at, org=org, wg=None, ref=ref)
-    return written
+    admins = connection.execute(
+        "SELECT org_id, principal_id FROM hub.org_member WHERE role = 'admin' AND removed_seq IS NULL"
+        " AND org_id IN (SELECT org_id FROM hub.support_release) ORDER BY org_id, principal_id"
+    ).fetchall()
+    told = [
+        (org, ref, admin)
+        for org, admins_of in [(org, list(found)) for org, found in groupby(admins, itemgetter(0))]
+        for ref in changes
+        for _org, admin in admins_of
+    ]
+    if not told:
+        return []
+    rows = connection.execute(
+        "INSERT INTO hub.notification (id, recipient_id, kind, org_id, wg_id, task_id, ref, created_at)"
+        " SELECT k.id, k.recipient, %s, k.org, NULL, NULL, k.ref, %s"
+        " FROM unnest(%s::uuid[], %s::uuid[], %s::uuid[], %b::text[]) WITH ORDINALITY AS k(id, recipient, org, ref, n)"
+        f" ORDER BY k.n RETURNING {COLUMNS}",
+        (
+            PEOPLE,
+            at,
+            uuid_array(new_id(at) for _ in told),
+            uuid_array(admin for _org, _ref, admin in told),
+            uuid_array(org for org, _ref, _admin in told),
+            [ref for _org, ref, _admin in told],
+        ),
+    ).fetchall()
+    return [row(tuple(found)) for found in rows]

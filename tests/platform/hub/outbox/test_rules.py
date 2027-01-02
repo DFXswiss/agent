@@ -111,6 +111,24 @@ def test_a_conflicting_resend_is_refused_without_any_effect(outbox: Outbox) -> N
     assert outbox.position() == 2
 
 
+def test_an_item_in_front_of_a_number_never_reached_is_compared_and_never_stored(outbox: Outbox) -> None:
+    """The runner relies on it when it only asks for an item (`agent_runner.sync.push`, ADR-062 section 3)."""
+    _task, session = outbox.session()
+    never = outbox.usage(2**53 - 1, session)
+    sent = [outbox.usage(number, session) for number in range(1, 4)]
+    outbox.ok(*sent[:2])
+    for number, expected in ((1, 3), (2, 3), (3, 3)):  # below the position, at it, and not stored yet
+        assert _error(outbox.push(sent[number - 1], never)) == (
+            409,
+            {"error": "origin_seq_gap", "detail": {"expected": expected}},
+        )
+    for number in (1, 2):
+        other = outbox.usage(number, session, requests=9)
+        assert _error(outbox.push(other, never)) == (409, {"error": "origin_seq_conflict"})
+    assert (outbox.position(), len(outbox.receipts())) == (2, 2)
+    assert outbox.desk.rows("SELECT requests FROM hub.usage_counter WHERE session_id = %s", session) == [(2,)]
+
+
 def test_reseal_stops_the_batch_and_the_resealed_item_is_accepted(outbox: Outbox, published: MemoryPublisher) -> None:
     _task, session = outbox.session()
     stale = outbox.output(2, session, epoch=3)

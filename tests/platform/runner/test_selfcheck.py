@@ -24,7 +24,6 @@ from agent_runner.selfcheck import check, tasks
 from agent_runner.sessions.gate import StartGate
 from agent_runner.sessions.service import ATTRIBUTE as SERVICE_ATTRIBUTE
 from agent_runner.sessions.service import SessionService
-from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
 from agent_runner.vm import building
 
@@ -413,15 +412,14 @@ def ticking(step: int = 30) -> Callable[[], float]:
     return lambda: float(next(ticks))
 
 
-def test_the_task_stores_the_restart_and_asks_the_supervisor(runner_dsn: str) -> None:
+def test_the_task_stores_the_restart_and_asks_the_supervisor(migrated_dsn: str) -> None:
     """The restart is stored before the daemon is asked to end: the next daemon exports it
     (`agent_runner_device_self_restarts_total`) and keeps the bound of restarts within an hour, also when the exhausted
     one could no longer write its metrics."""
-    assert migrate(runner_dsn).status == "applied"
     walls = iter([1000.0, 2000.0])
 
     async def body() -> tuple[list[str], tuple[dict[str, int], list[float]], tuple[Any, ...], int | None]:
-        pool = await open_pool(runner_dsn)
+        pool = await open_pool(migrated_dsn)
         try:
             restarts: list[str] = []
             assert await tasks.load(pool) == ({}, [])
@@ -448,11 +446,9 @@ def test_the_task_stores_the_restart_and_asks_the_supervisor(runner_dsn: str) ->
     assert exported == 2
 
 
-def test_a_failed_record_never_keeps_the_daemon_from_its_restart(runner_dsn: str) -> None:
-    assert migrate(runner_dsn).status == "applied"
-
+def test_a_failed_record_never_keeps_the_daemon_from_its_restart(migrated_dsn: str) -> None:
     async def body() -> tuple[list[str], str]:
-        pool = await open_pool(runner_dsn)
+        pool = await open_pool(migrated_dsn)
         await pool.close()  # the store is gone: the record fails, the restart still comes
         context = Context(pool)
         restarts: list[str] = []
@@ -467,13 +463,12 @@ def test_a_failed_record_never_keeps_the_daemon_from_its_restart(runner_dsn: str
     assert "runner.selfcheck save_failed error=PoolClosed" in text
 
 
-def test_a_restart_the_metrics_watchdog_asks_for_is_stored_counted_and_bound(runner_dsn: str) -> None:
+def test_a_restart_the_metrics_watchdog_asks_for_is_stored_counted_and_bound(migrated_dsn: str) -> None:
     """2026-12-11: the watchdog of the `metrics` task restarts the daemon through the check, so its restarts are
     logged, stored, exported and bound by three an hour like the check's own; one restart is asked for once."""
-    assert migrate(runner_dsn).status == "applied"
 
     async def body() -> tuple[list[str], list[bool], tuple[dict[str, int], list[float]], str, bool]:
-        pool = await open_pool(runner_dsn)
+        pool = await open_pool(migrated_dsn)
         try:
             restarts: list[str] = []
             context = Context(pool)

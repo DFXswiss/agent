@@ -338,10 +338,10 @@
 ### GB-24  Own creation or adoption of an existing pull request
 - where: `src/agent_runner/github/pulls.py` `_own`, `_opened_nothing`, `_send`, `_open_pull`, `create_pull_request` (472-614); `src/agent_runner/operations/creations.py` `judge`, `settle`
 - names: `agent_runner.github.pulls:_own`, `agent_runner.github.pulls:_opened_nothing`, `agent_runner.github.pulls:_send`, `agent_runner.github.pulls:_open_pull`, `agent_runner.github.pulls:create_pull_request`,
-  `agent_runner.operations.creations:OWN_SKEW_S`, `agent_runner.operations.creations:SENT_SPAN_S`, `agent_runner.operations.creations:judge`, `agent_runner.operations.creations:settle`, `agent_runner.github.pulls:EXISTS_TEXT`
+  `agent_runner.operations.creations:OWN_SKEW_S`, `agent_runner.operations.creations:SENT_SPAN_S`, `agent_runner.operations.creations:judge`, `agent_runner.operations.creations:settle`, `agent_runner.operations.creations:keep_one`, `agent_runner.github.pulls:EXISTS_TEXT`
 - kind: measure-decide, threshold, local-state, fallback
 - decides: whether an open pull request for the same head and base is the session's own creation or `existing` (adopted), and that a `422` "already exists" is answered with the existing one.
-- inputs: GitHub's `created_at` and author, the device's clock (plus or minus 30 s), every `POST` this device sent for the same head and base with how it ended (`runner.creation_post`).
+- inputs: GitHub's `created_at` and author, the device's clock (plus or minus 30 s), every `POST` this device sent for the same head with how it ended (`runner.creation_post`), the session's own only for the same base.
 - hub knows today: the outcome (`existing` in the result; the link is sealed as adopted).
 - two devices differ: a device with a skewed clock, or one that does not hold the earlier failed operation (session moved), turns the task's own pull request into an adopted one; CI counts only a result without `existing`, and the task shows "no PR".
 - verdict: moves

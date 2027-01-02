@@ -840,6 +840,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the three fixed branches of a repository row (develop, staging, main: BRANCHES, ADR-1035)',
   },
+  'src/ui/screens/repos/repair.tsx': {
+    count: 1,
+    reason:
+      'the repairs of the open causes of one repository, at most one per kind of cause (the closed set CAUSES, four) ' +
+      'and fixed branch (BRANCHES, three), above the full list on the page repos.branches (ADR-4983)',
+  },
   'src/ui/screens/repos/verdicts.tsx': {
     count: 3,
     reason:

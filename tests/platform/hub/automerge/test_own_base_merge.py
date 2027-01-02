@@ -9,14 +9,25 @@ that its merge was refused."""
 
 from __future__ import annotations
 
+import asyncio
+import json
 from collections.abc import Iterator
 from typing import Any
 
 import pytest
 
-from agent_hub.automerge import hubdecide, store
+from agent_hub.automerge import hubdecide, hubfacts, ignores, store
+from agent_hub.automerge.reads import READ_REASONS
+from agent_hub.automerge.rules import checks, database_notice, gate
+from agent_hub.automerge.rules import policy as approval
+from agent_hub.coordinator import light as platform_light
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device.features import CHECKS_UNREAD
 from agent_hub.merging import policy
+from agent_hub.pulls.github_app import GitHubAppError
+from agent_runner.github import approval_gate
+from tests.platform.hub.automerge import test_hubfacts_backend as backend
+from tests.platform.hub.automerge.support import hub_key
 from tests.platform.hub.automerge.test_decision import (
     HEAD,
     NEW_HEAD,
@@ -30,11 +41,18 @@ from tests.platform.hub.automerge.test_decision import (
     ready,
 )
 from tests.platform.hub.automerge.test_executor_handover import core_repo
+from tests.platform.hub.automerge.test_heavyrows import LIGHT, RUNS, STATUSES, built
+from tests.platform.hub.automerge.test_heavyrows import running as head_of
 from tests.platform.hub.automerge.test_hubdecide import finished, hub_pass, hub_rows, requests, state_of
 from tests.platform.hub.automerge.test_hubdecide_again import end, handed, reported, untold
+from tests.platform.hub.automerge.test_hubfacts_build import CONFIG, MERGE, NUMBER, REPO, Rules, rules, run_
+from tests.platform.hub.automerge.test_hubfacts_build import HEAD as BUILT
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_links import TAG
 
+__all__ = ["rules"]
+
+QUEUED = {"status": "queued", "conclusion": None}
 LAST_HEAD, LAST_FACTS = "K" * 42 + "A", "D" * 42 + "Q"
 REFUSED = ("refused", "rights_denied", False)
 
@@ -157,7 +175,7 @@ HELD: dict[str, dict[str, Any]] = {
 def running(checkpoints: Checkpoints, reason: str) -> dict[str, Any]:
     """The head of the hub's own base merge while its light checks run: shown, and told by no report. Its facts."""
     moved(checkpoints, handed(checkpoints))
-    found = facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS, checks_running=True, **HELD[reason])
+    found = facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS, checks_running=True, workflow_red=False, **HELD[reason])
     finished(checkpoints, found)
     assert hub_pass(checkpoints) == 0
     for _ in range(2):
@@ -177,6 +195,512 @@ def test_a_check_that_fails_while_others_run_is_told_once(checkpoints: Checkpoin
     found = running(checkpoints, reason)
     finished(checkpoints, {**found, "facts_key": THIRD_FACTS, "red_checks": True})
     assert [reported(checkpoints)["tell"] for _ in range(2)] == [told(reason), None]
+
+
+@pytest.mark.usefixtures("rules")
+@pytest.mark.parametrize(
+    ("status", "conclusion", "tells"),
+    [
+        ("completed", "failure", [told("checks"), None]),
+        ("completed", "timed_out", [told("checks"), None]),
+        ("in_progress", None, [None, None]),
+    ],
+)
+def test_a_workflow_that_ended_red_without_a_red_check_is_told_while_another_check_runs(
+    checkpoints: Checkpoints, status: str, conclusion: str | None, tells: list[dict[str, Any] | None]
+) -> None:
+    """From GitHub's answers to the session. Red on the old state (#5203): `red_checks` counts the check runs and
+    statuses alone, so the failure of the workflow stayed silent as long as any other check ran."""
+    read = head_of(status)
+    read.answers[RUNS]["workflow_runs"][0]["conclusion"] = conclusion
+    read.answers[LIGHT] = {"check_runs": [run_("check"), {**run_("other", ident=12), **QUEUED}]}
+    seen = built(read, asked=False)
+    assert seen[checks.WORKFLOW_RED] is (status == "completed")
+    assert tells_of(checkpoints, seen) == tells
+
+
+def tells_of(checkpoints: Checkpoints, seen: dict[str, Any]) -> list[dict[str, Any] | None]:
+    """What two reports tell of the new head whose build found `seen`: a check runs, and `red_checks` names none."""
+    assert (seen["red_checks"], seen["light_missing"], seen[checks.RUNNING]) == (False, False, True)
+    said = {name: seen[name] for name in ("red_checks", "light_missing", checks.RUNNING, checks.WORKFLOW_RED)}
+    moved(checkpoints, handed(checkpoints))
+    # the gate's hold makes `checks` `failure` also while a check only runs (`hubfacts._gate_holds`)
+    finished(checkpoints, facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS, checks="failure", **said))
+    assert hub_pass(checkpoints) == 0
+    return [reported(checkpoints)["tell"] for _ in range(2)]
+
+
+def passed(*others: dict[str, Any]) -> Any:
+    """GitHub's answers for a head whose required workflow passed, with `others` and a check that is still queued."""
+    read = head_of("completed")
+    read.answers[RUNS]["workflow_runs"][0]["conclusion"] = "success"
+    read.answers[LIGHT] = {"check_runs": [run_("check"), *others, {**run_("other", ident=12), **QUEUED}]}
+    read.answers[f"/repos/{REPO}/check-runs/13/annotations"] = []  # the build asks them of a red check
+    return read
+
+
+@pytest.mark.usefixtures("rules")
+@pytest.mark.parametrize(
+    ("name", "conclusion", "tells"),
+    [
+        ("lint", "skipped", [told("checks"), None]),
+        ("lint", "neutral", [told("checks"), None]),
+        ("lint", "success", [None, None]),
+        ("lint (${{ matrix.part }})", "skipped", [None, None]),  # a documented skip is no result
+    ],
+)
+def test_a_check_that_ended_without_a_result_is_told_while_another_check_runs(
+    checkpoints: Checkpoints, name: str, conclusion: str, tells: list[dict[str, Any] | None]
+) -> None:
+    """From GitHub's answers to the session. Red on the old state (#5308): `checks` stays `failure` for a skipped or
+    neutral check, `red_checks` takes it as good, and the task heard of it only once the other check had ended."""
+    seen = built(passed(run_(name, conclusion, ident=13)), asked=False)
+    assert seen["checks"] == ("failure" if tells[0] else "pending")
+    assert tells_of(checkpoints, seen) == tells
+
+
+IGNORED_ONLY = {"required_workflows": [], "ignored_workflows": [".github/workflows/cancel.yml"]}
+REQUIRED_ONLY = {
+    "required_workflows": [".github/workflows/check.yml"],
+    "required_checks": {".github/workflows/check.yml": ["check"]},
+}
+MERGED = f"/repos/{REPO}/commits/{MERGE}/check-runs"
+TOLD_BY = ("red_checks", "light_missing", checks.RUNNING, checks.WORKFLOW_RED, checks.UNREAD, checks.REFUSED)
+"""The facts of the checks the tell asks besides `checks`."""
+
+
+def shows(checkpoints: Checkpoints, read: Any, *, running: bool, **more: Any) -> tuple[dict[str, Any], list[Any]]:
+    """What the build of GitHub's answers `read` finds of the new head, and what two reports then tell of it."""
+    seen = built(read, asked=False)
+    return seen, tells_held(checkpoints, seen, running=running, **more)
+
+
+def announce(checkpoints: Checkpoints, *tokens: str) -> None:
+    """The device that reports the link announced the features `tokens`."""
+    checkpoints.outbox.desk.execute("UPDATE hub.device SET features = %s", list(tokens))
+
+
+def tells_held(checkpoints: Checkpoints, seen: dict[str, Any], *, running: bool, **more: Any) -> list[Any]:
+    """What two reports of a runner of this release tell of the new head, held by the facts `seen` of a build."""
+    announce(checkpoints, CHECKS_UNREAD)
+    assert seen.get(checks.RUNNING, False) is running
+    said = {name: seen[name] for name in TOLD_BY if name in seen}
+    # the gate holds the head until its checks end, which makes `checks` `failure` (`hubfacts._gate_holds`)
+    state = "failure" if running else seen["checks"]
+    finished(checkpoints, facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS, checks=state, **said, **more))
+    hubdecide.WAITING.clear()
+    assert hub_pass(checkpoints) == 0  # the head stays held
+    answers = [reported(checkpoints) for _ in range(2)]
+    assert {answer["state"] for answer in answers} == {"waiting"}
+    if "guard" not in more:
+        assert {answer["reason"] for answer in answers} == {"checks"}  # and shows why
+    return [answer["tell"] for answer in answers]
+
+
+@pytest.mark.parametrize("conclusion", ["failure", "skipped"])
+@pytest.mark.parametrize(
+    ("lifecycle", "lost", "running"),
+    [
+        (IGNORED_ONLY, RUNS, True),
+        (IGNORED_ONLY, RUNS, False),
+        (REQUIRED_ONLY, RUNS, True),
+        (REQUIRED_ONLY, RUNS, False),
+        (CONFIG["lifecycle"], LIGHT, False),  # without the check runs nobody knows whether one runs
+    ],
+    ids=["ignored, running", "ignored, ended", "required, running", "required, ended", "no check runs"],
+)
+def test_an_unread_result_leaves_the_notice_to_the_real_failure(
+    checkpoints: Checkpoints, rules: Rules, lifecycle: dict[str, Any], lost: str, conclusion: str, *, running: bool
+) -> None:
+    """From GitHub's answers to the session, at one head: reads that fail again and again, told once as what they are,
+    one that works, and a check that really fails. Red on the old state (#5360): the failed read was told as a red
+    check, once per head and reason, so the task heard nothing of the failure."""
+    rules.config = {**CONFIG, "lifecycle": lifecycle}
+    moved(checkpoints, handed(checkpoints))
+
+    def answers(*others: dict[str, Any]) -> Any:
+        read = passed(*others)
+        if not running:
+            read.answers[LIGHT]["check_runs"].pop()
+        return read
+
+    for first in (told(checks.UNREAD), None, None):
+        read = answers()
+        read.answers[lost] = GitHubAppError("unavailable", 502)
+        seen, tells = shows(checkpoints, read, running=running)
+        assert (seen["checks"], seen.get(checks.WORKFLOW_RED, False), seen[checks.UNREAD]) == ("failure", False, True)
+        assert tells == [first, None]
+    # the gate has not ended yet, else the head without a running check would be merged
+    seen, tells = shows(checkpoints, answers(), running=running, **({} if running else {"guard": "pending"}))
+    assert checks.UNREAD not in seen
+    assert tells == [None, None]
+    failed = answers(run_("lint", conclusion, ident=13))
+    seen, tells = shows(checkpoints, failed, running=running)
+    assert seen["checks"] == "failure"
+    assert tells == [told("checks"), None]
+
+
+@pytest.mark.parametrize("lost", [RUNS, LIGHT])
+def test_a_failure_that_did_read_is_told_beside_an_unread_result(
+    checkpoints: Checkpoints, rules: Rules, lost: str
+) -> None:
+    """A red check of the head is known without the workflow runs, and one of the merge commit without the head's."""
+    rules.config = {**CONFIG, "lifecycle": IGNORED_ONLY}
+    moved(checkpoints, handed(checkpoints))
+    read = passed()
+    red = {"check_runs": [run_("lint", "failure", ident=13)]}
+    read.answers[LIGHT if lost == RUNS else MERGED] = red
+    read.answers[lost] = GitHubAppError("unavailable", 502)
+    seen, tells = shows(checkpoints, read, running=False)
+    assert checks.UNREAD not in seen
+    assert tells == [told("checks"), None]
+
+
+@pytest.mark.parametrize("running", [True, False], ids=["running", "ended"])
+def test_a_failed_database_notice_is_told_beside_unread_runs(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, *, running: bool
+) -> None:
+    """The hub's own judgement comes after the lists of checks are judged. Red on the old state (#5397): the runs that
+    did not read kept the failed judgement silent as long as they did not."""
+    lifecycle = {"lifecycle": dict(backend.LIFECYCLE)}
+    monkeypatch.setattr(hubfacts, "_rules", backend.JudgedRules(config=lifecycle).modules)
+    monkeypatch.setattr(platform_light, "controller", lambda: backend.LOGIN)
+    moved(checkpoints, handed(checkpoints))
+
+    def seen(body: str) -> dict[str, Any]:
+        read = backend.finished(files=[backend.MIGRATION], body=body)
+        read.answers[f"/repos/{backend.JUDGED}/actions/runs"] = GitHubAppError("unavailable", 502)
+        if running:
+            read.answers[f"/repos/{backend.JUDGED}/commits/{BUILT}/check-runs"] = {
+                "check_runs": [{**run_("other", ident=12), **QUEUED}]
+            }
+        return backend.build(read)
+
+    unread = seen(f"Summary\n\n{database_notice.MARKER}")
+    assert (unread["checks"], unread["red_checks"], unread[checks.UNREAD]) == ("failure", False, True)
+    assert tells_held(checkpoints, unread, running=running) == [told(checks.UNREAD), None]
+    failed = seen("Summary")
+    assert (failed["checks"], failed["red_checks"], checks.UNREAD in failed) == ("failure", True, False)
+    assert tells_held(checkpoints, failed, running=running) == [told("checks"), None]
+    assert tells_held(checkpoints, seen("Summary"), running=running) == [None, None]
+
+
+@pytest.mark.parametrize("running", [True, False], ids=["running", "ended"])
+def test_an_invalid_ignore_is_told_beside_unread_runs(checkpoints: Checkpoints, rules: Rules, *, running: bool) -> None:
+    """The ignored rows are judged after the build. Red on the old state (#5397), as with the database notice. A row
+    that did not read is no failure and leaves the head as unread as it was."""
+    rules.config = {**CONFIG, "lifecycle": IGNORED_ONLY}
+    moved(checkpoints, handed(checkpoints))
+    read = passed()
+    if not running:
+        read.answers[LIGHT]["check_runs"].pop()
+    read.answers[RUNS] = GitHubAppError("unavailable", 502)
+    seen = built(read, asked=False)
+
+    def with_row(reason: str) -> dict[str, Any]:
+        found = hubfacts.Built(BUILT, "develop", seen, hubfacts.Checked(True, None))
+        return ignores.with_reasons(found, [["web", reason]]).facts
+
+    unread = with_row(ignores.UNREAD)
+    assert (unread["checks"], unread["red_checks"], unread[checks.UNREAD]) == ("failure", False, True)
+    assert tells_held(checkpoints, unread, running=running) == [told(checks.UNREAD), None]
+    refused = with_row(ignores.OWN)
+    assert (refused["checks"], refused["red_checks"], checks.UNREAD in refused) == ("failure", True, False)
+    assert tells_held(checkpoints, refused, running=running) == [told("checks"), None]
+    assert tells_held(checkpoints, refused, running=running) == [None, None]
+
+
+def half_read(lost: str, *found: dict[str, Any]) -> Any:
+    """GitHub's answers while the check runs of `lost`, the head or the merge commit, do not read and `found` are those
+    of the other one."""
+    read = passed()
+    read.answers[MERGED if lost == LIGHT else LIGHT] = {"check_runs": list(found)}
+    read.answers[lost] = GitHubAppError("unavailable", 502)
+    return read
+
+
+@pytest.mark.parametrize("lost", [LIGHT, MERGED], ids=["head unread", "merge commit unread"])
+@pytest.mark.parametrize("conclusion", ["neutral", "skipped"])
+@pytest.mark.parametrize(
+    ("name", "lifecycle"),
+    [("check", CONFIG["lifecycle"]), ("lint", REQUIRED_ONLY)],
+    ids=["required", "nothing is ignored"],
+)
+def test_a_check_without_a_result_is_told_where_only_one_list_reads(
+    checkpoints: Checkpoints, rules: Rules, *, name: str, lifecycle: dict[str, Any], conclusion: str, lost: str
+) -> None:
+    """Red on the old state (#5397): without the other list no required check was judged, and `red_checks` takes neutral
+    and skipped as good."""
+    rules.config = {**CONFIG, "lifecycle": lifecycle}
+    moved(checkpoints, handed(checkpoints))
+    seen, tells = shows(checkpoints, half_read(lost, run_(name)), running=False)
+    assert (seen["checks"], seen[checks.UNREAD], tells) == ("failure", True, [told(checks.UNREAD), None])
+    failed = half_read(lost, run_(name, conclusion, ident=13))
+    seen, tells = shows(checkpoints, failed, running=False)
+    assert (seen["checks"], checks.UNREAD in seen, tells) == ("failure", False, [told("checks"), None])
+    assert shows(checkpoints, failed, running=False)[1] == [None, None]
+
+
+@pytest.mark.parametrize("lost", [LIGHT, MERGED], ids=["head unread", "merge commit unread"])
+@pytest.mark.parametrize(
+    ("name", "suite", "lifecycle"),
+    [
+        ("lint (${{ matrix.part }})", 1, REQUIRED_ONLY),
+        (checks.CANCELLER_JOB, None, REQUIRED_ONLY),
+        ("lint", 9, CONFIG["lifecycle"]),  # nobody knows whether its workflow is an ignored one
+    ],
+    ids=["placeholder", "canceller", "maybe ignored"],
+)
+def test_a_documented_skip_is_no_failure_where_only_one_list_reads(
+    checkpoints: Checkpoints, rules: Rules, *, name: str, suite: int | None, lifecycle: dict[str, Any], lost: str
+) -> None:
+    """The skip takes nothing from the failure of a required check that comes beside it."""
+    rules.config = {**CONFIG, "lifecycle": lifecycle}
+    moved(checkpoints, handed(checkpoints))
+    skip = run_(name, "skipped", suite=suite, ident=13)
+    seen, tells = shows(checkpoints, half_read(lost, run_("check"), skip), running=False)
+    assert (seen["checks"], seen[checks.UNREAD], tells) == ("failure", True, [told(checks.UNREAD), None])
+    _, tells = shows(checkpoints, half_read(lost, run_("check", "skipped"), skip), running=False)
+    assert tells == [told("checks"), None]
+
+
+@pytest.mark.usefixtures("rules")
+@pytest.mark.parametrize("asked", [False, True])
+def test_the_status_of_the_rows_is_a_failure_only_where_no_runs_verdict_is_owed(*, asked: bool) -> None:
+    """Where a run's verdict is owed, the status only shows it, and that verdict did not read."""
+    read = half_read(MERGED, run_("check"))
+    read.answers[STATUSES] = {"statuses": [{"context": checks.HEAVY_ROWS, "state": "failure"}], "total_count": 1}
+    seen = built(read, asked=asked)
+    assert (seen["checks"], seen["red_checks"], seen.get(checks.UNREAD, False)) == ("failure", True, asked)
+
+
+def without_job(conclusion: str = "failure") -> Any:
+    """GitHub's answers for a head whose required workflow ended with `conclusion` and without a red job (#5308)."""
+    read = passed()
+    read.answers[RUNS]["workflow_runs"][0]["conclusion"] = conclusion
+    return read
+
+
+@pytest.mark.usefixtures("rules")
+@pytest.mark.parametrize("conclusion", ["failure", "success"])
+def test_a_failed_workflow_is_told_while_the_runs_of_the_merge_commit_do_not_read(
+    checkpoints: Checkpoints, conclusion: str
+) -> None:
+    """Red on the old state (#5397): without the runs of the merge commit those of the head were dropped as well, so
+    the task was told that nobody knows. A workflow that passed proves no failure, and the head stays unread."""
+    moved(checkpoints, handed(checkpoints))
+    lost = without_job(conclusion)
+    items = lost.items
+
+    async def half(path: str, *, params: Any = None, **named: Any) -> Any:
+        if path == RUNS and params == {"head_sha": MERGE}:
+            raise GitHubAppError("unavailable", 502)
+        return await items(path, params=params, **named)
+
+    lost.items = half
+    red = conclusion == "failure"
+    seen, tells = shows(checkpoints, lost, running=True)
+    # the merge, its key and every other judge take the runs as unread all the same
+    assert (seen["checks"], seen[hubfacts.LIGHT_UNREAD], seen["light_missing"]) == ("failure", True, False)
+    assert (seen[checks.WORKFLOW_RED], checks.UNREAD in seen) == (red, not red)
+    assert tells == [told("checks" if red else checks.UNREAD), None]
+    _, tells = shows(checkpoints, without_job(), running=True)
+    assert tells == [None if red else told("checks"), None]
+
+
+@pytest.mark.parametrize("conclusion", ["failure", "success"])
+def test_the_light_check_rule_names_a_failed_workflow_beside_an_unread_list(
+    checkpoints: Checkpoints, rules: Rules, monkeypatch: pytest.MonkeyPatch, conclusion: str
+) -> None:
+    """Without the checks of the merge commit the build asks for no workflow runs, but the light-check rule reads those
+    of the head. Red on the old state (#5397): its yes or no lost that a workflow failed."""
+    modules = rules.modules()
+    modules["gate"].light_passes = gate.light_passes
+    monkeypatch.setattr(hubfacts, "_rules", lambda: modules)
+    moved(checkpoints, handed(checkpoints))
+    read = half_read(MERGED, run_("check"))
+    read.answers[RUNS]["workflow_runs"][0]["conclusion"] = conclusion
+    lifecycle = {"enabled": True, "auto_ready": False, "required_workflows": [PATH], "ignored_workflows": []}
+    trusted = {"schema": "pr-guard/v1", "a38": {"enforce": [], "exclude": [], "default": "enforce"}}
+    read.files[".github/pr-guard.json"] = json.dumps({**trusted, "lifecycle": lifecycle})
+    assert asyncio.run(gate.light_passes(read, REPO, NUMBER, BUILT)) is (conclusion == "success")
+    seen, tells = shows(checkpoints, read, running=False)
+    red = conclusion == "failure"
+    assert (seen["checks"], checks.UNREAD in seen) == ("failure", not red)
+    assert tells == [told("checks" if red else checks.UNREAD), None]
+
+
+@pytest.mark.usefixtures("rules")
+@pytest.mark.parametrize("cut", [False, True], ids=["502", "cut"])
+@pytest.mark.parametrize("lost", [BUILT, MERGE], ids=["head", "merge commit"])
+@pytest.mark.parametrize("conclusion", ["failure", "success"])
+def test_a_failed_check_is_told_while_the_statuses_of_its_commit_do_not_read(
+    checkpoints: Checkpoints, *, conclusion: str, lost: str, cut: bool
+) -> None:
+    """Red on the old state (#5397): a commit's checks and statuses read together or not at all, so the red check that
+    did read was dropped with the statuses."""
+    moved(checkpoints, handed(checkpoints))
+    read, status = passed(), f"/repos/{REPO}/commits/{lost}/status"
+    whole = read.answers[status]
+    read.answers[f"/repos/{REPO}/commits/{lost}/check-runs"] = {
+        "check_runs": [run_("check"), run_("lint", conclusion, ident=13)]
+    }
+    read.answers[status] = {**whole, "total_count": 300} if cut else GitHubAppError("unavailable", 502)
+    red = conclusion == "failure"
+    seen, tells = shows(checkpoints, read, running=False)
+    assert (seen["checks"], seen["red_checks"], checks.UNREAD in seen) == ("failure", True, not red)
+    assert tells == [told("checks" if red else checks.UNREAD), None]
+    if red:
+        read.answers[status] = whole
+        assert shows(checkpoints, read, running=lost == MERGE)[1] == [None, None]
+
+
+@pytest.mark.parametrize(
+    ("repo", "app", "name", "kept"),
+    [
+        (backend.JUDGED, "dfx", "agent/checks", False),  # a newer green status may have replaced it
+        (backend.JUDGED, "actions", "lint", True),
+        (REPO, "dfx", "agent/checks", True),
+        (REPO, "dfx", "agent/migrations", False),
+    ],
+)
+def test_only_what_no_status_can_replace_is_known_without_the_statuses(
+    repo: str, app: str, name: str, *, kept: bool
+) -> None:
+    own = {checks.OWN: True} if app == "dfx" else {}
+    run = {"id": 1, "name": name, "status": "completed", "conclusion": "failure", "suite": 1, **own}
+    assert hubfacts._still_known(repo, [run, {**run, "id": 2, checks.DISPLAY: True}]) == ([run] if kept else [])
+
+
+@pytest.mark.parametrize(
+    ("reasons", "reason"),
+    [
+        ((approval_gate.SHARED,), "guard"),
+        ((approval_gate.SHARED, approval_gate.RUNNING), "guard"),
+        ((approval_gate.RUNNING,), checks.UNREAD),
+        ((approval_gate.TRUNCATED,), checks.UNREAD),
+        ((f"{approval_gate.UNREADABLE}: unavailable",), checks.UNREAD),
+        (None, checks.UNREAD),  # the mirror of the check runs names no text of the verdict: nobody knows why it is red
+    ],
+    ids=["shared", "shared, running", "running", "cut", "unreadable", "no text"],
+)
+def test_a_refusal_of_the_gates_own_is_told_beside_an_unread_list(
+    checkpoints: Checkpoints,
+    rules: Rules,
+    monkeypatch: pytest.MonkeyPatch,
+    reasons: tuple[str, ...] | None,
+    reason: str,
+) -> None:
+    """From the gate's check run to the session, while the checks of the merge commit do not read. Red on the old state
+    (#5397): the refusal was told as if nobody knew it."""
+    a38 = approval.SHIPPED["a38"]
+    served = {name: [*a38[name], REPO] for name in ("inline", "guard_removed")}
+    monkeypatch.setattr(approval, "SHIPPED", {**approval.SHIPPED, "a38": {**a38, **served}})
+    modules = rules.modules()
+    modules["policy"].guard_of = approval.guard_of
+    monkeypatch.setattr(hubfacts, "_rules", lambda: modules)
+    moved(checkpoints, handed(checkpoints))
+    verdict = {**run_("agent/approval", "failure", ident=14), "app": {"id": approval.SHIPPED["check_app_id"]}}
+    if reasons is not None:
+        title, text = approval_gate.summary(approval_gate.Decision(False, reasons, False, None), BUILT)
+        verdict["output"] = {"title": title, "summary": text}
+    read = half_read(MERGED, run_("check"), verdict)
+    seen = built(read, asked=False)
+    assert (seen["guard"], seen["guard_source"], seen[checks.UNREAD]) == ("failure", "approval", True)
+    assert seen.get(checks.REFUSED, False) is (reason == "guard")
+    guard = {name: seen[name] for name in ("guard", "guard_source")}
+    assert tells_held(checkpoints, seen, running=False, **guard) == [told(reason), None]
+
+
+BLIND = {checks.WORKFLOW_RED: False, checks.UNREAD: True}
+TURNS: dict[str, dict[str, Any]] = {
+    "unread": {**HELD["checks"], **BLIND},
+    "unread guard": {**HELD["guard"], **BLIND},
+    "unread, running": {**HELD["checks"], **BLIND, checks.RUNNING: True},
+    "red": {**HELD["checks"], "red_checks": True},
+    # the gate refuses the head for a reason of its own, for example one several open pull requests share
+    "red guard": {"guard": "failure", "guard_source": "approval"},
+    "refused guard": {**HELD["guard"], **BLIND, checks.REFUSED: True},
+    "migrations": {"migrations": "failure"},
+}
+"""What a build finds of one head, by a name."""
+
+
+@pytest.mark.parametrize("older", [False, True], ids=["this runner", "older runner"])
+@pytest.mark.parametrize(
+    ("turns", "tells", "key"),
+    [
+        (["unread"] * 3, ["checks_unread", None, None], "checks_unread"),
+        (["unread, running", "unread"], ["checks_unread", None], "checks_unread"),
+        (["unread", "red", "unread", "red"], ["checks_unread", "checks", None, None], "checks"),
+        (["red", "unread", "red"], ["checks", None, None], "checks"),
+        (["unread", "unread guard"], ["checks_unread", None], "checks_unread"),
+        (["unread guard", "red guard", "unread guard"], ["checks_unread", "guard", None], "guard"),
+        (["red guard", "unread"], ["guard", None], "guard"),
+        (["unread guard", "refused guard", "red guard"], ["checks_unread", "guard", None], "guard"),
+        (["refused guard", "unread", "red"], ["guard", None, "checks"], "checks"),
+        # the key names the last reason alone: another one in between does not bring the unread notice back
+        (["unread", "migrations", "unread"], ["checks_unread", "migrations", None], "migrations_checks_unread"),
+        (["red", "migrations", "unread"], ["checks", "migrations", None], "migrations_checks_unread"),
+        (["unread", "migrations", "red"], ["checks_unread", "migrations", "checks"], "checks"),
+    ],
+)
+def test_an_unread_head_is_told_once_and_takes_no_notice_from_a_failure(
+    checkpoints: Checkpoints, *, turns: list[str], tells: list[str | None], key: str, older: bool
+) -> None:
+    """At one head, two reports after each build. Red on the old state (#5397): what did not read was told nothing, and
+    with it a red verdict of the gate that has a reason of its own. A runner without a text for `checks_unread` is told
+    the reason the link shows, as before, under the key of the unread notice: the failure is told there as well."""
+    announce(checkpoints, *([] if older else [CHECKS_UNREAD]))
+    moved(checkpoints, handed(checkpoints))
+    for turn, reason in zip(turns, tells, strict=True):
+        finished(checkpoints, facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS, **TURNS[turn]))
+        answers = [reported(checkpoints) for _ in range(2)]
+        shown = "migrations" if turn == "migrations" else "guard" if turn.endswith("guard") else "checks"
+        assert {(answer["state"], answer["reason"]) for answer in answers} == {("waiting", shown)}
+        named = shown if older and reason == checks.UNREAD else reason
+        assert [answer["tell"] for answer in answers] == [None if named is None else told(named), None], turn
+    assert state_of(checkpoints)[6] == f"{hub_key(NEW_HEAD)} {key}"
+
+
+PATH = ".github/workflows/check.yml"
+ENDED = {"path": PATH, "status": "completed", "conclusion": "success", "order": ("2026-12-15T10:00:00Z", 1, 1)}
+
+
+@pytest.mark.parametrize(
+    ("paths", "workflow_runs", "run", "ignored", "expected"),
+    [
+        ((PATH,), [ENDED], ("other", "success", 1), frozenset(), False),
+        ((PATH,), [{**ENDED, "conclusion": "failure"}], ("other", "success", 1), frozenset(), True),
+        # runs that did not read are no failure, whether the lifecycle requires or ignores some
+        ((PATH,), None, ("other", "success", 1), frozenset(), False),
+        ((), None, ("other", "success", 1), frozenset(), False),
+        ((), None, ("other", "success", 1), None, False),
+        ((PATH,), None, ("other", "skipped", 1), frozenset(), True),  # nothing is ignored, so this check is known
+        ((), None, ("other", "skipped", 1), None, False),  # nobody knows whether it is ignored
+        ((PATH,), None, ("check", "skipped", 1), None, True),
+        ((PATH,), [ENDED], ("other", "skipped", 1), frozenset(), True),
+        ((PATH,), [ENDED], ("other", "skipped", 9), frozenset({9}), False),
+        ((PATH,), [ENDED], ("check", "skipped", 9), frozenset({9}), True),  # a required check has no ignored run
+        ((PATH,), [ENDED], ("agent/approval", "neutral", 1), frozenset(), False),  # the gate's own verdict
+    ],
+)
+def test_the_fact_says_whether_something_really_ended_red(
+    paths: tuple[str, ...],
+    workflow_runs: list[dict[str, Any]] | None,
+    run: tuple[str, str, int],
+    ignored: frozenset[int] | None,
+    *,
+    expected: bool,
+) -> None:
+    name, conclusion, suite = run
+    runs: list[dict[str, Any]] = [
+        {"id": 1, "name": name, "status": "completed", "conclusion": conclusion, "suite": suite},
+        {"id": 2, "name": "late", "suite": 1, **QUEUED},
+    ]
+    verdicts = frozenset({"agent/approval"})
+    found = checks.workflow_red(paths, ("check",), workflow_runs, runs, verdicts=verdicts, ignored=ignored)
+    assert found == {checks.WORKFLOW_RED: expected}
 
 
 @pytest.mark.parametrize("reason", HELD)
@@ -216,6 +740,57 @@ def test_the_old_head_is_not_ordered_again_while_its_facts_are_still_there(
     hubdecide.WAITING.clear()
     assert hub_pass(checkpoints) == 1
     assert requests(checkpoints) == 2
+
+
+def unread(checkpoints: Checkpoints) -> None:
+    """A report while the hub has no facts of the head."""
+    [found] = full(checkpoints, merge_item(None))
+    assert (found["state"], found["reason"] in READ_REASONS) == ("waiting", True), found
+
+
+def missed(checkpoints: Checkpoints) -> None:
+    """A report on facts of the head that miss a condition."""
+    [found] = full(checkpoints, merge_item(facts(facts_key=OTHER_FACTS, changes_requested=True)))
+    assert (found["state"], found["reason"]) == ("waiting", "changes_requested")
+
+
+@pytest.mark.parametrize("way", ["report", "pass"])
+@pytest.mark.parametrize("restarted", [False, True], ids=["as it is", "after a person's setting"])
+@pytest.mark.parametrize("between", [(unread,), (missed,), (unread, missed, unread)], ids=["unread", "missed", "both"])
+def test_the_old_head_never_shows_a_refusal_whatever_came_in_between(
+    checkpoints: Checkpoints, between: tuple[Any, ...], *, restarted: bool, way: str
+) -> None:
+    """The facts of the attempt come back after a report without fresh facts or with another wait. Red on the old state
+    (#5203): that report replaced the shown `outdated`, so the link then showed `refused`, which nobody had said."""
+    moved(checkpoints, handed(checkpoints))
+    checkpoints.outbox.desk.execute("UPDATE hub.auto_merge_state SET restarted = %s WHERE tag = %s", restarted, TAG)
+    assert hub_pass(checkpoints) == 0
+    for report in between:
+        report(checkpoints)
+    finished(checkpoints, facts())
+    if way == "report":
+        [found] = full(checkpoints, merge_item(facts()))
+        assert found["tell"] is None
+    else:
+        hubdecide.WAITING.clear()
+        assert hub_pass(checkpoints) == 0
+    assert state_of(checkpoints)[:3] == ("waiting", "outdated", False)
+    assert (requests(checkpoints), counted(checkpoints)) == (1, 0)
+
+
+def test_a_later_refusal_of_the_same_head_still_shows(checkpoints: Checkpoints) -> None:
+    """The mark names the attempt the base merge ended, so it says nothing of the next one, which GitHub refuses."""
+    moved(checkpoints, handed(checkpoints))
+    assert hub_pass(checkpoints) == 0
+    again = facts(facts_key=OTHER_FACTS)
+    finished(checkpoints, again)
+    hubdecide.WAITING.clear()
+    assert hub_pass(checkpoints) == 1
+    end(checkpoints, live(checkpoints), "refused", "github_refused")
+    assert hub_pass(checkpoints) == 0
+    unread(checkpoints)
+    [found] = full(checkpoints, merge_item(again))
+    assert (found["state"], found["reason"], counted(checkpoints)) == ("waiting", "refused", 1)
 
 
 @pytest.mark.parametrize(

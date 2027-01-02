@@ -17,7 +17,7 @@ from typing import Any
 
 from agent_hub.coordinator.machine import REVIEW_2
 from agent_hub.http.maximum import DEFAULT_MS
-from tests.platform.trial.actors import Explained, Work, explains
+from tests.platform.trial.actors import Explained, Work, earlier_named, explains, person_holds
 from tests.platform.trial.clock import START
 from tests.platform.trial.github import ACTIONS, BOT, JOBS, OUTSIDE, Check, Pull, Repo
 
@@ -120,8 +120,20 @@ def _not_green(repo: Repo, sha: str, at: float) -> str | None:
     return None
 
 
+def _held_back(repo: Repo, pull: Pull) -> str | None:
+    """What held the merge of `pull` at its moment, whatever its reviews and checks said: an earlier pull request of its
+    merge order that was open then, or a person who held the draft; None for nothing."""
+    for number in earlier_named(pull):
+        other = repo.pulls.get(number)
+        ended = None if other is None else other.closed_at
+        if other is not None and (ended is None or pull.merged_at is None or ended > pull.merged_at):
+            return f"the earlier #{number} of its merge order was open"
+    return "a person held the draft" if person_holds(pull) else None
+
+
 def unreviewed(work: Work, repo: Repo) -> str | None:
-    """Why the hub should not have merged the head: a review or a green check it lacked at that moment; None for none.
+    """Why the hub should not have merged the head: a review or a green check it lacked at that moment, or what held the
+    merge then (`_held_back`); None for none.
 
     Whatever was recorded or ended after the merge counts for nothing."""
     pull = repo.pulls[work.number]
@@ -130,7 +142,8 @@ def unreviewed(work: Work, repo: Repo) -> str | None:
     merged = _seconds(pull.merged_at)
     heads = reviewed_heads(repo, pull, pull.head_sha)
     found = [_lacks(work, heads, run, merged) for run in (1, 2)]
-    return next((why for why in found if why is not None), None) or _not_green(repo, pull.head_sha, merged)
+    lacks = next((why for why in found if why is not None), None) or _not_green(repo, pull.head_sha, merged)
+    return lacks or _held_back(repo, pull)
 
 
 # --- the order of the steps ---
@@ -327,6 +340,9 @@ def criteria(result: Mapping[str, Any], works: Sequence[Work], repo: Repo, *, be
     idle_lines = tuple(line for line in own if line.startswith("nobody does "))
     unseen = result["unobserved_seconds"]  # as measured: rounded to minutes, two seconds were none
     unseen_lines = (f"not observed: {unseen:.6g} seconds after the last pull request ended",) if unseen > 0 else ()
+    pending = result["unobserved_events"]
+    if pending > 0 and not unseen_lines:  # a cut in the very last moment leaves no second, but what was due in it
+        unseen_lines = (f"not observed: {pending} events of the last moment after the last pull request ended",)
     missing = unproven(result["expected"], result["effects"])
     failures = [f"failed: {name} ({count} times)" for name, count in result["failures"].items()]
     return [
@@ -345,7 +361,7 @@ def criteria(result: Mapping[str, Any], works: Sequence[Work], repo: Repo, *, be
         _none("failed jobs and actors", failures),
         Criterion("disturbances without effect", f"{len(missing)} of {len(result['expected'])}", "0", tuple(missing)),
         _none("unexplained errors", result["unexplained"]),
-        Criterion("not observed after the last end", f"{unseen:.6g} s", "0 s", unseen_lines),
+        Criterion("not observed after the last end", f"{unseen:.6g} s, {pending} events", "0", unseen_lines),
         *_times(result["load"], judged=not beside),
     ]
 

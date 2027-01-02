@@ -28,20 +28,24 @@ from agent_hub.pulls.queue import DirtyQueue, Key
 from agent_hub.pulls.reconciler import REACH_SECONDS, Reconciler
 from agent_hub.pulls.sync import lock_head
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
-from tests.platform.hub.pulls.github_double import FakeBranch
+from tests.platform.hub.pulls.github_double import FakeBranch, FakeRepo
 from tests.platform.hub.pulls.test_pull_reader import (
+    D_SHA,
     DOCS_NAME,
     FAIL_21,
     LEFT,
     NAME,
     ORG,
+    R_SHA,
     Scene,
     delivered,
     entries,
     frames,
+    hand,
     heavy_facts,
     key,
     pool,
+    push_to,
     ran,
     reads_of_11,
     scene,
@@ -192,6 +196,34 @@ def test_a_change_without_an_event_is_read_in_the_pass_that_finds_it_and_logged_
     scene.clock.advance(60)
     reconciler.reconcile(scene.context)
     assert scene.pull(12, "state") == ("closed",)
+    assert len(lost(caplog)) == 1
+
+
+def test_a_lost_change_is_logged_once_also_when_its_base_moves_under_the_answer(
+    two: Two, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same read asks GitHub again then (ADR-3826, fourth amendment), and both answers change the row: the first one
+    brings the change, the second one the merge state."""
+    scene = two.scene
+    for _ in range(5):
+        two.both()
+    change(scene, 11, "Nobody said it", event=False)
+    scene.clock.advance(56)
+    answer = scene.github._pull
+    asked: list[Any] = []
+
+    def overtaken(repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any] | None:
+        found = answer(repo, variables)
+        asked.append(scene.pull(11, "title, mergeable_current"))
+        if len(asked) == 1:
+            hand(scene, push_to("develop", D_SHA, R_SHA))
+        return found
+
+    monkeypatch.setattr(scene.github, "_pull", overtaken)
+    lost(caplog)
+    reconciler.reconcile(scene.context)
+    assert asked[1:] == [("Nobody said it", False)]
+    assert scene.pull(11, "title, mergeable_current") == ("Nobody said it", True)
     assert len(lost(caplog)) == 1
 
 

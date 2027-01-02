@@ -467,6 +467,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one row per model the catalog ever named: its name (20261229060700_model_name)",
         ),
+        "org_model_list": (
+            "latest",
+            "one row per organization and person who ever was its member: the newest model list the person may choose"
+            " from there (ADR-5092, 20270101113202_org_model_list)",
+        ),
         "task_figure": (
             "latest",
             "one row per task: the figures a task list is ordered by (ADR-477, 20261229023000_task_figures)",
@@ -508,6 +513,16 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "retention",
             "one per change that moves a stored total; the job workgroups.list_totals counts and deletes them every 2 s"
             " (KONZEPT E-101, 20261229204500_list_totals)",
+        ),
+        "release_total": (
+            "latest",
+            "one row per person and release pull request an organization of the person keeps: its newest totals"
+            " (KONZEPT E-101, 20270101203000_release_total)",
+        ),
+        "release_total_due": (
+            "retention",
+            "one per change that moves a stored total of a release; the job release.totals counts and deletes them"
+            " right after its commit (KONZEPT E-101, 20270101203000_release_total)",
         ),
         "session_figure_delta": (
             "retention",
@@ -768,6 +783,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_repo": ("entity", "one per core repository of docs/a38.md and organization, an unlisted one kept (E-66)"),
         "installation_reach": ("entity", "one per organization with an installation of the hub (ADR-1316 D-2)"),
         "core_branch": ("entity", "one per listed branch of a core repository, an unlisted one kept (E-66)"),
+        "core_base_move": ("entity", "one per branch of a core repository that ever moved, its newest move (ADR-3826)"),
         "core_branch_place": ("entity", "one per branch name of a core repository pushed or deleted, kept (HOT-33)"),
         "core_branch_head": ("record", "one per head of a listed branch the hub saw, kept (E-66, ADR-4679)"),
         "core_branch_red": ("record", "one per red phase of a listed branch, at most one open (E-66, ADR-4679)"),
@@ -776,6 +792,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per cause of a red phase, at most one open per kind, at most 200 rows, checks and pull requests each"
             " (E-66, ADR-4679)",
         ),
+        "core_branch_repair": ("record", "at most one per cause of a red phase (E-66, ADR-4983)"),
+        "core_branch_repair_order": ("record", "at most four per repair: three attempts and its end (E-66, ADR-4983)"),
+        "core_branch_repair_owner": ("entity", "at most one per core repository: who owns its repair tasks (ADR-4983)"),
         "core_branch_notice": ("record", "at most two per red phase of a listed branch (E-66, ADR-4979)"),
         "core_branch_rule": (
             "entity",
@@ -993,6 +1012,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "report_worklog": ("entity", "one per work log booked on a sprint, at most one per row of work_log (WM-12)"),
         "report_cursor": ("latest", "one row: how far the job reports.project read the audit chain"),
         "step_wake_cursor": ("latest", "one row: how far the job notifications.wake_steps looked at the subagents"),
+        "device_ping_turn": ("latest", "one row per device: which pings left out of its full page it shows now"),
         "credential": ("entity", "one per sealed credential record"),
         "central_credential": (
             "entity",

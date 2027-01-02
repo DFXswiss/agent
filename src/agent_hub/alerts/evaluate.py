@@ -13,7 +13,8 @@ worst and of these the longest lasting; with more, the rule's own row is listed 
 before, so neither a change between two evaluations nor a gap can falsify it: the series is `pending` since that begin
 until the rule's `for` has passed, then `firing` since the evaluation that found it so. A firing period goes on while
 its begin is not before the one this violation gives; an earlier one belongs to a violation that is over, so it ends and
-the new one begins with this evaluation, at the very time the history keeps as the end of the old one (`store`).
+the new one begins with this evaluation, at the time the history keeps as the end of the old one or, when that is
+later, at the time of the evaluation (`store`).
 
 **The time of an evaluation** is PostgreSQL's (`inputs.clock`), which also dates the end of a kept period, or the
 newest time already stored for the rows it judges, when that is later (`time_of`). So time never runs backwards for

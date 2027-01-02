@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner can forget a check run GitHub refused and send it again without the hub's answer"}

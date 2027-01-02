@@ -43,7 +43,7 @@ from agent_hub.features import HUB_PR_ORCHESTRATION, MERGE_REQUESTS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.jobs import wake
-from agent_hub.merging import conditions, freeze, grants, managers, pages, requests
+from agent_hub.merging import basewait, conditions, freeze, grants, managers, pages, requests
 from agent_hub.merging.models import FreezeRequest, GrantRequest, ManagerRequest, MergeRequestBody
 from agent_hub.modes.choice import session_agent
 from agent_hub.prflow import view
@@ -184,8 +184,9 @@ async def get_merge_requests(
 
 
 def _create_request(context: HubContext, principal: Principal, wg: UUID, body: MergeRequestBody) -> dict[str, Any]:
+    ended: list[UUID] = []
     with context.pool.connection() as connection, connection.transaction():
-        return requests.create(
+        answer = requests.create(
             connection,
             cast(UUID, principal.principal_id),
             wg,
@@ -196,7 +197,11 @@ def _create_request(context: HubContext, principal: Principal, wg: UUID, body: M
             key=body.idempotency_key,
             now=context.clock(),
             session=session_agent(connection, principal),
+            ended=ended,
         )
+    for one in ended:  # the hub's request that gave way
+        requests.note_ended(context.pool, one)
+    return answer
 
 
 @router.post(REQUESTS, auth="browser", right=("wg:write", "org:admin"), feature=MERGE_REQUESTS)
@@ -214,6 +219,9 @@ def _cancel(context: HubContext, principal: Principal, wg: UUID, request: UUID) 
         )
     if answer["state"] == "cancelled":
         requests.note_ended(context.pool, request)
+    elif requests.stopped(answer):  # after the commit: the facts may be there already, or come from now on
+        basewait.waits()
+        basewait.moved()
     return answer
 
 

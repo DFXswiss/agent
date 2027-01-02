@@ -114,7 +114,8 @@ async def _write[T](context: HubContext, work: Callable[[Any], T]) -> T:
 async def post_report(context: Context, principal: ActiveDevice, body: ReportRequest) -> dict[str, Any]:
     """The target's report of a placement (`store.report`). A refusal (also of a resume, which is `stopped` again), a
     lost or ended VM and a VM that booted hint `reconcile` to the source, so its next poll of the work start places the
-    VM again or records where it runs."""
+    VM again or records where it runs. `alive` of a VM that runs changes nothing, so it hints nothing: every target
+    sends it every 30 s for each of its VMs."""
     device, now = device_id(principal), context.clock()
 
     def work(connection: Any) -> tuple[dict[str, Any], UUID]:
@@ -130,7 +131,9 @@ async def post_report(context: Context, principal: ActiveDevice, body: ReportReq
         return answer, store.source_of(connection, UUID(body.placement_id))
 
     answer, source = await _write(context, work)
-    if body.event in ("refused", "stopped") or answer["state"] in ("ended", "running", "cancelled"):
+    state = answer["state"]
+    booted = state == "running" and body.event != "alive"
+    if body.event in ("refused", "stopped") or state in ("ended", "cancelled") or booted:
         hint(source, "reconcile")
     return answer
 

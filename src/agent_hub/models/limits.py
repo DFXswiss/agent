@@ -215,8 +215,10 @@ session has an order without an access, which neither of them finds.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -288,6 +290,11 @@ answer, and a request sent just before the gateway got the new version is answer
 former token on a device other than the renewing one was measured 138 s after the write (production, 2026-12-11 to
 2026-12-14); 180 s is a margin over that, not a bound. The cost: a freshly written record whose token is really dead
 is not blocked by its refusals for up to this long."""
+LOOK_BACK = GRACE + REACH
+"""How far before an order its session's earlier orders are read (`_ORDERED`): a session that was on the access this
+long before the order is past `GRACE` there, also for an observation the device dates up to `REACH` before the order
+(its clock may run behind the hub's). One dated earlier still may be graced: a `429` then
+marks nothing, and a `401` or `403` does not block at once."""
 ONE_ACT = timedelta(seconds=600)
 DFX_KEY_TIME = timedelta(seconds=120)
 REFUSED_MODEL_TIME = timedelta(hours=6)
@@ -411,20 +418,44 @@ _RENEWING = (
 The end counts from the commit of the login, for every reader and without a lock, so no request writes it: the end goes
 with a task row and an audit row per session that ran on through the block (#4724). A block kept after the login holds.
 The worker ends the blocks in a transaction before the one that closes the row, so a block never holds in between."""
-_ACTIVE = (
-    "SELECT l.access_key, l.kind, l.at, l.until, l.model, l.device_id,"
-    " CASE WHEN l.kind = 'runner_refused' AND l.reason = '" + MODEL_NOT_SERVED + "' THEN l.session_id END"
+_HOLDING = (
     " FROM hub.access_limit l"
     " LEFT JOIN hub.credential c ON c.id = CASE WHEN l.access_key ~ %(record)s THEN l.access_key::uuid END"
     " WHERE l.access_key = ANY(%(keys)b) AND l.ended_at IS NULL AND l.at <= %(now)s"
     " AND (l.until IS NULL OR l.until > %(now)s)"
     " AND (l.identity IS NULL OR c.id IS NULL OR l.identity = c.version::text)"
-    " AND NOT (" + _RENEWING + ") ORDER BY l.access_key, l.at, l.id"
+    " AND NOT (" + _RENEWING + ")"
+)
+"""SQL: the limits `l` of some keys that hold at a time."""
+_ACTIVE = (
+    "SELECT l.access_key, l.kind, l.at, l.until, l.model, l.device_id,"
+    " CASE WHEN l.kind = 'runner_refused' AND l.reason = '"
+    + MODEL_NOT_SERVED
+    + "' THEN l.session_id END"
+    + _HOLDING
+    + " ORDER BY l.access_key, l.at, l.id"
 )
 """The limits that hold for some keys. The keys go in psycopg's binary format (`%b`), here and in the other statements
 the access decision sends every candidate's key with (`_RATE_LIMITED`, `_PROBATION`, `assigned.COUNT`,
 `access.NEEDS_LOGIN`): its text format quotes every element with a regular expression in Python
 (ADR-1191, as `agent_hub.audit.chain` found for its insert)."""
+
+
+_WATCHED: contextvars.ContextVar[set[str] | None] = contextvars.ContextVar("agent_hub_limits_watched", default=None)
+"""The access keys `active` was asked for in this context while a caller collects them (`watched`)."""
+
+
+@contextlib.contextmanager
+def watched() -> Iterator[set[str]]:
+    """Collect the access keys whose limits are read in this context until the block ends: every reader of an access
+    asks `active` for its key, so these are the accesses the result depends on. The stored model list keeps them with
+    its row, and a write that names one of them computes the row again (`agent_hub.models.lists`, ADR-5092)."""
+    found: set[str] = set()
+    token = _WATCHED.set(found)
+    try:
+        yield found
+    finally:
+        _WATCHED.reset(token)
 
 
 def active(connection: Connection, keys: Iterable[str], now: datetime) -> dict[str, list[Limit]]:
@@ -437,6 +468,9 @@ def active_sent(connection: Connection, keys: Iterable[str], now: datetime) -> C
     wanted = sorted(set(keys))
     if not wanted:
         return dict
+    collected = _WATCHED.get()
+    if collected is not None:
+        collected.update(wanted)
     answer = connection.execute(_ACTIVE, {"keys": wanted, "now": now, "record": RECORD_RE.pattern})
 
     def read() -> dict[str, list[Limit]]:
@@ -769,23 +803,26 @@ class Observed:
     """The session may have run on another access before the order (`ordered_before`): an earlier order of it named
     another access, or named one and no runner carried it out. False for a session whose earlier orders all named this
     access or none (an order without a kind: a wait, no access) - its first placement above all: no request of it can
-    have carried an access before, so a `401`/`403` within `GRACE` is a fact about this access (`_judge`)."""
+    have carried an access before, so a `401`/`403` within `GRACE` is a fact about this access (`_judge`). True as well
+    for a session that was on the access `LOOK_BACK` before the order: nothing earlier is read, its grace is over."""
 
 
 _ORDERED = (
     "SELECT CASE WHEN o.applied THEN "
     + ACCESS_KEY.format(key="o.chosen", order="o")
     + " END, (SELECT min(r.decided_at) FROM hub.access_decision r WHERE r.session_id = o.session_id"
-    " AND r.seq <= o.seq AND r.seq > COALESCE(e.seq, 0) AND (r.kind IS NOT NULL OR r.seq = o.seq)), e.seq IS NOT NULL"
-    " FROM hub.access_decision o JOIN hub.session s ON s.id = o.session_id"
+    " AND r.seq <= o.seq AND r.seq >= COALESCE(e.since, 1) AND (r.kind IS NOT NULL OR r.seq = o.seq)),"
+    " e.since IS NOT NULL FROM hub.access_decision o JOIN hub.session s ON s.id = o.session_id"
     " JOIN hub.device d ON d.id = s.device_id"
     + PROGRAM_JOIN
-    + " CROSS JOIN LATERAL (SELECT max(p.seq) AS seq FROM hub.access_decision p WHERE p.session_id = o.session_id"
-    " AND p.seq < o.seq AND p.kind IS NOT NULL AND (NOT p.applied OR "
+    + " LEFT JOIN LATERAL (SELECT CASE WHEN x.other THEN p.seq + 1 ELSE p.seq END AS since"
+    " FROM hub.access_decision p CROSS JOIN LATERAL (SELECT NOT p.applied OR "
     + ACCESS_KEY.format(key="p.chosen", order="p")
     + " IS DISTINCT FROM "
     + ACCESS_KEY.format(key="o.chosen", order="o")
-    + ")) e WHERE o.session_id = %s AND o.seq = %s"
+    + " AS other) x WHERE p.session_id = o.session_id AND p.seq < o.seq AND p.kind IS NOT NULL"
+    f" AND (x.other OR p.decided_at <= o.decided_at - interval '{LOOK_BACK.total_seconds():.0f} seconds')"
+    " ORDER BY p.seq DESC LIMIT 1) e ON true WHERE o.session_id = %s AND o.seq = %s"
 )
 """The order `seq` of a session: its access key, the time the session was put on that access and whether an earlier
 order of the session may have provisioned another access (`Observed.before`) - one with a kind that named another
@@ -793,7 +830,14 @@ access, or one with a kind that no runner carried out (that runner chose its acc
 provisions nothing and is always stored as not applied (`agent_hub.models.access.applies`), so it is none of them.
 The time is that of the first order with a kind after the newest such earlier one (`e`): an order that only begins,
 moves or ends a wait on the same access starts none, also when the waiting order named no access (a subagent's), and
-neither does a wait without an access before a move to another one: that access has the time of its own order."""
+neither does a wait without an access before a move to another one: that access has the time of its own order.
+
+The log of a session grows for its whole life, so the read goes backwards from the order and ends at the first one that
+settles the question: such an earlier order, or one on the same access at least `LOOK_BACK` older than the order. There
+the grace is over whatever came before, so the time is that order's and `Observed.before` stays True (may have). Of the
+orders with a kind the read takes only those of the last `LOOK_BACK` and one more; the orders without a kind of one
+uninterrupted wait right before them are passed over one by one
+(`tests/platform/hub/models/test_limits_ordered_timing.py`)."""
 
 
 def ordered(connection: Connection, session: UUID, seq: int) -> tuple[str | None, datetime] | None:
@@ -1325,9 +1369,10 @@ _DOUBTED = (
 def doubted(
     connection: Connection, keys: Sequence[str], record: UUID, login: datetime, *, at: datetime, later: bool
 ) -> bool:
-    """A readable reading at `at` does not show that the login of `record`, written at `login`, works: a block of the
-    record under `keys` since then, ended or not, is confirmed (`_CONFIRMED`) - a later one that is not proves nothing
-    else - or, with `later`, one was made after the reading. Without `later` the blocks after it are left out."""
+    """A fact at `at` - a readable reading, or the end of a block by one or by an answered request - does not show that
+    the login of `record`, written at `login`, works: a block of the record under `keys` since then, ended or not, is
+    confirmed (`_CONFIRMED`) - a later one that is not proves nothing else - or, with `later`, one was made after the
+    fact. Without `later` the blocks after it are left out."""
     values = {
         "keys": list(keys),
         "record": str(record),
@@ -1338,6 +1383,22 @@ def doubted(
     }
     row = connection.execute(_DOUBTED, values).fetchone()
     return row is not None and bool(row[0])
+
+
+_BLOCKS_RECORD = (
+    "SELECT 1"
+    + _HOLDING
+    + " AND l.kind = 'blocked' AND (l.identity IS NULL OR "
+    + OF_RECORD.format(limit="l", record="%(holder)s::text")
+    + ") LIMIT 1"
+)
+
+
+def blocks_record(connection: Connection, keys: Iterable[str], record: UUID, now: datetime) -> bool:
+    """A `blocked` limit of `record` holds under `keys`, the keys it is limited under now: never one of another record
+    its owner had marked before (`OF_RECORD`); one that names no record counts as one of the key."""
+    values = {"keys": sorted(set(keys)), "now": now, "record": RECORD_RE.pattern, "holder": str(record)}
+    return connection.execute(_BLOCKS_RECORD, values).fetchone() is not None
 
 
 _IN_EFFECT = (

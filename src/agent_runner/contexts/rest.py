@@ -30,6 +30,9 @@ round, the latest first; one with nothing new takes no place. The report goes on
 at least `REST_API`: an older one would reject it, and the session would never be reported again. A hub below
 `BOUND_API` knows no `attaches` and would close a task while a person types: it gets none, and `unknown` instead of
 `git`, until it is updated.
+
+No report proves that a terminal may be granted: the outbox counts a rejected item as delivered too, and an older hub
+may forget the hold. Only the hub's answer to the join says it (`terminal.requests`, `HELD_HEADER`).
 """
 
 from __future__ import annotations

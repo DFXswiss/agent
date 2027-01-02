@@ -43,9 +43,9 @@ hub/automerge: decisions of the hub,2026-12-27T13:08:56Z,392.415,4,pass,
 
 hub/automerge: read reasons,2026-12-26T18:23:51Z,233.771,2,pass,
 
-hub/backup,2026-12-27T11:59:32Z,253.121,4,pass,
+hub/backup,2027-01-02T01:25:18Z,174.625,4,pass,
 
-hub/backup: restore,2026-12-27T12:02:12Z,1278.071,4,fail,2027-01-10T00:00:00Z
+hub/backup: restore,2027-01-02T01:30:56Z,2380.541,4,pass,
 
 hub/backup: split and memory,2026-12-27T00:14:46Z,460.051,4,pass,
 
@@ -65,7 +65,7 @@ hub/capacity: rebalance and run placement,2026-12-27T14:26:22Z,441.888,4,pass,
 
 hub/capacity: work start,2026-12-31T20:52:06Z,1551.795,2,pass,
 
-hub/central,2026-12-27T09:31:31Z,180.374,4,fail,2027-01-10T00:00:00Z
+hub/central,2027-01-02T01:55:40Z,838.374,4,pass,
 
 hub/ci start,2026-12-27T03:57:11Z,194.936,2,pass,
 
