@@ -1159,7 +1159,7 @@ def _core_pull(connection: Connection) -> UUID:
         {"written_by": "delivery", "delivery_seq": 9, "read_at": LATER},
         {"claimed": True},
     ],
-    ids=lambda change: "-".join(change),
+    ids="-".join,
 )
 def test_a_core_pull_request_keeps_the_old_value_of_every_changed_column(
     writer: Connection, change: dict[str, Any]

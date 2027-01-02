@@ -6,9 +6,9 @@ not tell whether it moved since: it may have moved away and back. So every move 
 before it in the repository, whether the hub lists the branch or not, and whether it lists the repository or not:
 
 - the database numbers each delivered push to a branch: the trigger `core_branch_place_move` of the table every hub
-  writes for it (`handoff.PLACE`, hub migration `20270102043552_core_branch_place_move`), before the rest of the hand-off
-  and in a savepoint an error of the rest does not roll back. So a push has its number also where a hub of the version
-  before took it (a rolling start) and where its hand-off failed;
+  writes for it (`handoff.PLACE`, hub migration `20270102043552_core_branch_place_move`), before the rest of the
+  hand-off and in a savepoint an error of the rest does not roll back. So a push has its number also where a hub of the
+  version before took it (a rolling start) and where its hand-off failed;
 - `move`: a head the reconciliation found elsewhere (`store.write_branch`) and a merge the hub completed
   (`merging.executor._base_moved`), whose push comes later;
 - both under the lock of the repository's heads (`locks.lock_heads`), held until the commit: so the numbers become
@@ -50,8 +50,8 @@ MOVE = (
     " WHERE k.repo_id = %(repo)s HAVING octet_length(%(name)s::text) <= 255"
     " ON CONFLICT (repo_id, name) DO UPDATE SET moved = EXCLUDED.moved, moved_at = EXCLUDED.moved_at"
 )
-"""The largest number is the end of the index `core_base_move_newest`. The trigger of a push numbers as this does; a name
-over 255 bytes is the base of no kept pull request and gets none from either."""
+"""The largest number is the end of the index `core_base_move_newest`. The trigger of a push numbers as this does; a
+name over 255 bytes is the base of no kept pull request and gets none from either."""
 NEWEST = (
     "SELECT (SELECT COALESCE(max(moved), 0) FROM hub.core_base_move WHERE repo_id = %(repo)s),"
     " (SELECT COALESCE(jsonb_object_agg(name, head_sha), '{}') FROM hub.core_branch WHERE repo_id = %(repo)s)"

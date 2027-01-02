@@ -27,8 +27,8 @@ them, and two of them could each wait for a row the other one held. They follow 
    the three that hold the heads and by the sync of the list, which does not; the judge of the red branches waits for
    none (`redbranch.store`).
 
-The hub's own merge (`merging.executor._base_moved`) takes 3 and then its pull requests (5). The database takes 3 as well,
-for the number of a push, before the row of its branch's place (`moves`, `handoff.PLACE`).
+The hub's own merge (`merging.executor._base_moved`) takes 3 and then its pull requests (5). The database takes 3 as
+well, for the number of a push, before the row of its branch's place (`moves`, `handoff.PLACE`).
 
 All four run in the background, in short transactions without a request to GitHub. No route of the Agent API takes the
 lock of a commit or of the heads, but some take that of the claims (a device's involvement row, a task created, closed

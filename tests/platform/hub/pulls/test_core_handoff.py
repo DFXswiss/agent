@@ -29,6 +29,7 @@ from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.graphql import Branch, Check
 from agent_hub.pulls.handoff import Read
 from agent_hub.pulls.queue import DirtyQueue, Key
+from agent_hub.pulls.redbranch import heads as red_heads
 from agent_hub.webhooks import store
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 
@@ -2499,7 +2500,10 @@ def test_a_push_is_numbered_once_also_while_its_repository_is_not_listed(writer:
     writer.execute("UPDATE hub.core_repo SET unlisted_at = %s", (FIXED_NOW,))
     before, other = row(writer), row(writer, 13)
     assert hand(writer, "push", gh.push(double(), "refs/heads/release/next", DEVELOP, FAR, 1200), 4, at=60) == []
-    written = {"mergeable_current": False, "changed_at": FIXED_NOW + timedelta(seconds=60, microseconds=1)}
+    written: dict[str, Any] = {"mergeable_current": False}
+    written["changed_at"] = FIXED_NOW + timedelta(seconds=60, microseconds=1)
+    # the merge decision waits for the facts after the push (trigger `core_pull_merge_state`)
+    written["decision_hold"] = {"kind": "fresh_facts", "found": {"code": "facts_waiting", "values": {}}}
     assert row(writer) == {**before, **written}
     assert row(writer, 13) == other
     assert moves.newest(writer, repo).number == 2
@@ -2526,7 +2530,7 @@ def test_a_failed_hand_off_of_a_push_keeps_that_the_base_moved(
     def fail(*_given: Any, **_more: Any) -> None:
         raise psycopg.errors.LockNotAvailable("invented")
 
-    monkeypatch.setattr(handoff.red_heads, "pushed", fail)
+    monkeypatch.setattr(red_heads, "pushed", fail)
     if breaks != "the hand-off":
         monkeypatch.setattr(moves, "outdate", fail)
     caplog.set_level(logging.WARNING, logger="agent_hub.pulls")

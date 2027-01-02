@@ -1394,9 +1394,9 @@ def hand_off_safely(
 
 
 def _outdate_failed(connection: Any, payload: Mapping[str, Any], now: datetime) -> None:
-    """What stays of a push whose hand-off failed, beside its number (`PLACE`): the merge states it ended are not current
-    (`_outdate_beside`), until the reconciliation reads the pull requests. In a savepoint of its own: where this fails as
-    well, the number still keeps out every answer under way."""
+    """What stays of a push whose hand-off failed, beside its number (`PLACE`): the merge states it ended are not
+    current (`_outdate_beside`), until the reconciliation reads the pull requests. In a savepoint of its own: where this
+    fails as well, the number still keeps out every answer under way."""
     full_name = repo_of(payload)
     if full_name is None:
         return

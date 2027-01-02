@@ -78,8 +78,8 @@ def test_a_name_the_table_does_not_take_gets_no_number(
 
 def pushed(connection: Any, name: str, seconds: int, *, at: int = 0) -> None:
     """What every hub since `20270101060000_core_branch_place` writes for a push to `name` before anything else."""
-    place = {"full_name": "example-org/core", "name": name, "present": True, "now": FIXED_NOW + timedelta(seconds=at)}
-    connection.execute(handoff.PLACE, {**place, "pushed": FIXED_NOW + timedelta(seconds=seconds)})
+    times = {"received": FIXED_NOW + timedelta(seconds=at), "pushed": FIXED_NOW + timedelta(seconds=seconds)}
+    connection.execute(handoff.PLACE, {"full_name": "example-org/core", "name": name, "present": True, **times})
 
 
 def test_the_database_numbers_every_push_whichever_hub_takes_it(

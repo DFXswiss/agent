@@ -675,7 +675,7 @@ def older_relay_takes(scene: Scene, before: str, after: str) -> None:
     version's hand-off: the place (`handoff.PLACE`, the statement of both), the chain, the head where the push starts at
     the kept one, and that no merge state into the branch is current. No number: that version's reader needs none."""
     now, repo = scene.clock(), scene.repo().id
-    place = {"full_name": NAME, "name": "develop", "present": True, "now": now, "pushed": None}
+    place = {"full_name": NAME, "name": "develop", "present": True, "received": now, "pushed": None}
     chain = {"after": after, "before": before, "plain": True, "now": now, "repo": repo, "name": "develop"}
     with scene.writer.transaction():
         scene.writer.execute(handoff.PLACE, place)
@@ -1012,13 +1012,15 @@ def test_a_push_while_the_repository_was_not_listed_leaves_no_merge_state_curren
 
 
 def test_a_merge_of_the_hub_s_own_keeps_an_older_merge_state_out(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Review 2 of #4884, finding D: the hub merges another pull request into the base while GitHub's answer for this one
-    is under way, and the delivery of that push comes later. The merge counts as a move of its base, in this repository
-    alone, so the answer is kept out and GitHub is asked again. Red while the merge made only the facts old."""
+    """Review 2 of #4884, finding D: the hub merges another pull request into the base while GitHub's answer for this
+    one is under way, and the delivery of that push comes later. The merge counts as a move of its base, in this
+    repository alone, so the answer is kept out and GitHub is asked again. Red while the merge made only the facts
+    old."""
     scene.run()
     row: list[Any] = [None] * (len(executor.C.split(",")))
     row[executor.ORG], row[executor.REPO], row[executor.BASE], row[executor.NUMBER] = ORG, NAME, "develop", 1
-    numbers = "SELECT r.full_name, m.name FROM hub.core_base_move m JOIN hub.core_repo r ON r.id = m.repo_id"
+    numbers = "SELECT r.full_name, m.name, m.moved FROM hub.core_base_move m JOIN hub.core_repo r ON r.id = m.repo_id"
+    before = set(scene.writer.execute(numbers).fetchall())
 
     def merges() -> None:
         scene.github.repos[NAME].pulls[11].mergeable = "CONFLICTING"
@@ -1026,7 +1028,8 @@ def test_a_merge_of_the_hub_s_own_keeps_an_older_merge_state_out(scene: Scene, m
 
     assert overtaken(scene, monkeypatch, 11, merges) == [NOT_CURRENT]
     assert scene.pull(11, STATE) == ("conflict", True, False)
-    assert scene.writer.execute(numbers).fetchall() == [(NAME, "develop")]
+    given = set(scene.writer.execute(numbers).fetchall()) - before
+    assert [found[:2] for found in given] == [(NAME, "develop")]
 
 
 def test_a_branch_listed_again_and_pushed_while_github_was_asked_refuses_the_older_answer(
@@ -1737,10 +1740,10 @@ def test_a_writer_of_the_pull_requests_of_a_base_beside_a_reconciliation_is_no_d
 def test_a_pull_request_that_joins_a_base_beside_a_reconciliation_is_no_deadlock(
     scene: Scene, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 2 of #4884, finding F: the reconciliation has locked the pull requests into the moved `develop`, 11 and 12.
-    Then a delivery gives 9 that base, and the merge executor locks 9 and waits for 11. The reconciliation writes those
-    it locked and leaves 9 to the delivery, which made its merge state not current. Red while it took every open one
-    into the base: it asked for 9 and both waited for each other."""
+    """Review 2 of #4884, finding F: the reconciliation has locked the pull requests into the moved `develop`, 11 and
+    12. Then a delivery gives 9 that base, and the merge executor locks 9 and waits for 11. The reconciliation writes
+    those it locked and leaves 9 to the delivery, which made its merge state not current. Red while it took every open
+    one into the base: it asked for 9 and both waited for each other."""
     fake = scene.github.repos[NAME]
     fake.pulls[9] = FakePull(9, "5" * 40, base="staging")
     scene.run()

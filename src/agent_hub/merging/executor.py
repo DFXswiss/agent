@@ -1167,7 +1167,7 @@ def _base_moved(pool: Pool, now: datetime, row: tuple[Any, ...]) -> None:
     answer GitHub gave a read before the merge is no current merge state, also where it is written before that push
     event. The push has a number of its own, which costs such a read one request more. The lock of the heads comes
     before the rows (`agent_hub.pulls.locks`)."""
-    from agent_hub.pulls import locks, moves  # noqa: PLC0415 - the pulls area imports auto-merge, which imports this area
+    from agent_hub.pulls import locks, moves  # noqa: PLC0415 - pulls imports auto-merge, which imports this area
 
     keys = {"org": row[ORG], "repo": row[REPO], "base": row[BASE], "number": row[NUMBER], "now": now}
     keys["every"] = light.platform_runs(str(row[REPO]))
