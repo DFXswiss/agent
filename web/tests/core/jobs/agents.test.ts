@@ -462,6 +462,25 @@ describe('agentsPlanner and agentAddOf', () => {
     });
   });
 
+  it('states the kind of access beside its certificate and never brings an agent back with another one (ADR-4880)', () => {
+    const named = { body: { ...added('b', 2).body, alongside: true, access: 'full' } };
+    const elsewhere = fake('o2', [], [], [named]);
+    const empty = fake('o1', []);
+    expect(agentsPlanner(hub([{ id: 'b', gen: 2 }]), [empty, elsewhere])(empty, 'me')).toEqual({
+      entries: [{ ...addOf('b', 2), access: 'full' }],
+    });
+    const back = (access: 'full' | 'session' | null) =>
+      fake('o1', [principal('b', { gen: 2, removedSeq: 3, removedWithUser: true, alongside: true, access })]);
+    for (const [access, plan] of [
+      ['full', { entries: [{ ...addOf('b', 2), access: 'full' }] }],
+      [null, { entries: [{ ...addOf('b', 2), access: 'full' }] }],
+      ['session', null],
+    ] as const) {
+      const log = back(access);
+      expect(agentsPlanner(hub([{ id: 'b', gen: 2 }]), [log, elsewhere])(log, 'me')).toEqual(plan);
+    }
+  });
+
   it('reads the agent member of genesis and accept', async () => {
     const [user, bot] = [await actor('member user'), await actor('member bot')];
     const pub = bot.identity.public();

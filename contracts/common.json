@@ -939,7 +939,7 @@
             "pattern": "^[a-z0-9][a-z0-9._-]{0,31}$"
           },
           "uniqueItems": true,
-          "maxItems": 80
+          "maxItems": 88
         },
         "missing": {
           "type": "array",
@@ -948,7 +948,7 @@
             "pattern": "^[a-z0-9][a-z0-9._-]{0,31}$"
           },
           "uniqueItems": true,
-          "maxItems": 160
+          "maxItems": 176
         }
       },
       "required": [
@@ -3961,6 +3961,9 @@
         },
         {
           "$ref": "#/$defs/log_body_trust"
+        },
+        {
+          "$ref": "#/$defs/log_body_agent_access"
         }
       ]
     },
@@ -6017,7 +6020,7 @@
     },
     "log_agent_member": {
       "type": "object",
-      "description": "optional agent member of genesis and accept (ADR-082): the entry also adds the user's agent and is signed by the agent's key; cert is the user's signature over P||'agent-cert\\0'||canonical({agent, gen, pub, user, v}); alongside (ADR-432, only true): the agent joins the user's other agents instead of replacing them; a certificate with v: 2 is valid only with alongside, one with v: 1 in both forms; the agent member (written by the agent itself) needs a gen above that of every agent of the user in the log",
+      "description": "optional agent member of genesis and accept (ADR-082): the entry also adds the user's agent and is signed by the agent's key; cert is the user's signature over P||'agent-cert\\0'||canonical({agent, gen, pub, user, v}); alongside (ADR-432, only true): the agent joins the user's other agents instead of replacing them; a certificate with v: 2 is valid only with alongside, one with v: 1 in both forms; the agent member (written by the agent itself) needs a gen above that of every agent of the user in the log; access (ADR-4880, only with alongside): the kind of access the user gave the agent, cert is then the user's signature over P||'agent-cert\\0'||canonical({access, agent, gen, pub, user, v: 3}), which is valid in no other entry",
       "properties": {
         "id": {
           "$ref": "#/$defs/uuid"
@@ -6034,6 +6037,9 @@
         "alongside": {
           "type": "boolean",
           "const": true
+        },
+        "access": {
+          "$ref": "#/$defs/agent_access"
         }
       },
       "required": [
@@ -6044,9 +6050,72 @@
       ],
       "additionalProperties": false
     },
+    "agent_access": {
+      "type": "string",
+      "description": "kind of access a user gave its agent (ADR-4880): full - the agent may do everything its user may; session - an agent made from a session keeps the limits of a session",
+      "enum": [
+        "full",
+        "session"
+      ]
+    },
+    "log_body_agent_access": {
+      "type": "object",
+      "description": "body of an agent_access entry (ADR-4880): the user (by, its own key alone) states the kind of access of its active agent (subject)",
+      "properties": {
+        "org": {
+          "$ref": "#/$defs/uuid"
+        },
+        "seq": {
+          "$ref": "#/$defs/seq"
+        },
+        "prev": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/b64u_32"
+            },
+            {
+              "type": "string",
+              "const": ""
+            }
+          ]
+        },
+        "type": {
+          "type": "string",
+          "const": "agent_access"
+        },
+        "by": {
+          "$ref": "#/$defs/uuid"
+        },
+        "ts": {
+          "$ref": "#/$defs/time"
+        },
+        "v": {
+          "type": "integer",
+          "const": 1
+        },
+        "subject": {
+          "$ref": "#/$defs/uuid"
+        },
+        "access": {
+          "$ref": "#/$defs/agent_access"
+        }
+      },
+      "required": [
+        "org",
+        "seq",
+        "prev",
+        "type",
+        "by",
+        "ts",
+        "v",
+        "subject",
+        "access"
+      ],
+      "additionalProperties": false
+    },
     "log_body_agent_add": {
       "type": "object",
-      "description": "body of a agent_add entry (ADR-082): by is the user or the agent itself (subject); cert and alongside (ADR-432) as in log_agent_member",
+      "description": "body of a agent_add entry (ADR-082): by is the user or the agent itself (subject); cert, alongside (ADR-432) and access (ADR-4880) as in log_agent_member",
       "properties": {
         "org": {
           "$ref": "#/$defs/uuid"
@@ -6097,6 +6166,9 @@
         "alongside": {
           "type": "boolean",
           "const": true
+        },
+        "access": {
+          "$ref": "#/$defs/agent_access"
         }
       },
       "required": [

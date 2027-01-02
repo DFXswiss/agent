@@ -50,7 +50,7 @@ from uuid import UUID
 import psycopg
 import psycopg.errors
 
-from agent_hub.agents import hosted, orchestrator
+from agent_hub.agents import fullaccess, hosted, orchestrator, proofend
 from agent_hub.audit.chain import AuditRow, append_audit, append_audits
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.keys import Principal
@@ -395,7 +395,8 @@ def confirm(
     (`changed` False). A remote pairing needs `handover_ct` (`400 handover_required`), a loopback pairing
     refuses it (`400 handover_unexpected`). The new form (`own`) is checked by `check_own`; the old form (`bundle_ct`)
     only from the agent of an account without a passkey (a browser gets `409 client_outdated`). The log batches of
-    the new form are the caller's (`agents.identity`)."""
+    the new form are the caller's (`agents.identity`). The audit lock comes before the agent's row, as in every writer
+    of one (`agents.fullaccess`, **Locks**)."""
     if by_agent:
         lock_user(connection, user)
         if has_passkey(connection, user):
@@ -407,6 +408,7 @@ def confirm(
             # agent (ADR-082 section 9.10); the old tab reloads
             raise HubError("client_outdated")
         lock_user(connection, user)
+    fullaccess.lock_audit(connection)
     row = connection.execute(
         "SELECT state, user_id, expires_at, bundle_ct, label_ct, claim_hash, remote, handover_ct, gen, cert, user_ct,"
         " kem_pub, sig_pub, session_id FROM hub.agent WHERE id = %s FOR UPDATE",
@@ -492,13 +494,15 @@ def _raw(value: object) -> bytes | None:
 def check_own(connection: Connection, user: UUID, agent_id: UUID, pub: tuple[bytes, bytes], own: OwnIdentity) -> None:
     """The generation is the next one of the user (`409 agent_gen_mismatch` with it in `detail.expected`) and the
     certificate verifies under the user's registered identity for exactly this agent, keys and generation, in the
-    current form (`v: 2`, ADR-432: valid in a log only where the agent is added `alongside`; `401 signature_invalid`
+    current form (`v: 2`, ADR-432: valid in a log only where the agent is added `alongside`) or in the form that names
+    the kind of access (`v: 3`, ADR-4880), then exactly the kind the hub gives this agent (`fullaccess.kind_of`): a
+    person never signs full access for an agent made from a session, nor the other way round (`401 signature_invalid`
     otherwise). The caller holds the user's lock."""
     expected = next_gen(connection, user)
     if own.gen != expected:
         raise HubError("agent_gen_mismatch", detail={"expected": expected})
-    current = (agent_format.CERT_VERSION,)
-    if not cert_valid(connection, user, agent_id, pub, gen=own.gen, cert=own.cert, versions=current):
+    current, kind = (agent_format.CERT_VERSION,), (fullaccess.kind_of(connection, agent_id),)
+    if not cert_valid(connection, user, agent_id, pub, gen=own.gen, cert=own.cert, versions=current, access=kind):
         raise HubError("signature_invalid")
 
 
@@ -511,25 +515,25 @@ def cert_valid(
     gen: int,
     cert: bytes,
     versions: tuple[int, ...] = agent_format.CERT_VERSIONS,
+    access: tuple[str, ...] = agent_format.ACCESS,
 ) -> bool:
     """Whether `cert` is the user's certificate (under the registered identity) of the agent with these keys and
-    generation (ADR-082 sections 1 and 9.1), in one of `versions` (by default either form)."""
+    generation (ADR-082 sections 1 and 9.1): in one of `versions`, or naming one of the kinds of `access` (ADR-4880;
+    by default every form)."""
     row = connection.execute("SELECT sig_pub FROM hub.user_identity WHERE user_id = %s", (user,)).fetchone()
     if row is None:
         return False
-    try:
-        agent_format.verify_cert(
-            bytes(row[0]),
-            b64u_encode(cert),
-            agent_id=str(agent_id),
-            pub=_public_json(pub),
-            user_id=str(user),
-            gen=gen,
-            versions=versions,
-        )
-    except CryptoError:
-        return False
-    return True
+    named: dict[str, Any] = {"agent_id": str(agent_id), "pub": _public_json(pub), "user_id": str(user), "gen": gen}
+    forms: list[tuple[int, str | None]] = [(version, None) for version in versions]
+    forms += [(agent_format.CERT_VERSION_ACCESS, kind) for kind in access]
+    for version, kind in forms:
+        try:
+            text = agent_format.cert_text(**named, version=version, access=kind)
+            agent_format.verify_text(bytes(row[0]), b64u_encode(cert), text)
+        except CryptoError:
+            continue
+        return True
+    return False
 
 
 def agent_author_key(connection: Connection, user: UUID, agent_id: UUID) -> bytes:
@@ -657,6 +661,7 @@ def convert(connection: Connection, agent_id: UUID, user: UUID, own: OwnIdentity
     values is answered unchanged (`changed` False), other values are `409 id_conflict`; a row revoked meanwhile is
     `401 key_revoked`. The answer carries the agent's keys; the log batches are the caller's (`agents.identity`)."""
     lock_user(connection, user)
+    fullaccess.lock_audit(connection)
     row = connection.execute(
         "SELECT state, own_identity, gen, cert, user_ct, kem_pub, sig_pub FROM hub.agent WHERE id = %s FOR UPDATE",
         (agent_id,),
@@ -711,6 +716,7 @@ def install(connection: Connection, user: UUID, agent: Installed, now: datetime,
     The caller has verified the agent's proof of possession and holds the user's lock (`lock_user`)."""
     previous: list[UUID] = []
     if replace:
+        fullaccess.lock_audit(connection)
         previous = [
             agent_id
             for (agent_id,) in connection.execute(
@@ -770,7 +776,9 @@ def _agent_json(connection: Connection, row: tuple[Any, ...]) -> dict[str, Any]:
 def claim(connection: Connection, agent_id: UUID, claim_raw: bytes, now: datetime) -> dict[str, Any] | None:
     """Activate a confirmed agent that proves the claim; a repeat by an active agent with the right claim returns the
     same answer. A wrong claim is counted (the fifth deletes an unclaimed pairing, or revokes an own-identity one,
-    `unclaimed`) and answered None: the caller commits the count and refuses with `401 claim_invalid`."""
+    `unclaimed`) and answered None: the caller commits the count and refuses with `401 claim_invalid`. The audit lock
+    comes before the row (`fullaccess`, **Locks**)."""
+    fullaccess.lock_audit(connection)
     row = connection.execute(
         "SELECT state, user_id, expires_at, claim_hash, claim_misses, remote, own_identity FROM hub.agent"
         " WHERE id = %s FOR UPDATE",
@@ -885,7 +893,12 @@ REVOKED_REASONS = frozenset({"revoked", "replaced", "unclaimed", "session_ended"
 
 def revoke(connection: Connection, user: UUID, agent_id: UUID, now: datetime, *, reason: str = "revoked") -> bool:
     """Revoke the user's agent at once (`404 not_found` for an unknown or foreign one) for `reason`
-    (`REVOKED_REASONS`); False when it was revoked already (no change). The sealed identity or anchor is deleted."""
+    (`REVOKED_REASONS`); False when it was revoked already (no change). The sealed identity or anchor is deleted.
+
+    What the agent has open ends in the same transaction (ADR-4880): its challenges and its approvals nobody acted on
+    are void (`proofend.void`), and from the commit on no device is served a request the agent signed
+    (`agent_hub.requests.store.serves`). The audit lock comes before the row (`fullaccess`, **Locks**)."""
+    fullaccess.lock_audit(connection)
     row = connection.execute(
         "SELECT state FROM hub.agent WHERE id = %s AND user_id = %s FOR UPDATE", (agent_id, user)
     ).fetchone()
@@ -902,8 +915,9 @@ def revoke(connection: Connection, user: UUID, agent_id: UUID, now: datetime, *,
 
 def revoke_locked(connection: Connection, agents: Sequence[tuple[UUID, UUID]], now: datetime, *, reason: str) -> None:
     """Revoke the `(user, agent)` pairs, whose rows the caller holds locked and not revoked, for `reason`
-    (`REVOKED_REASONS`), with one audit row each in their order: one statement and one append however many they are
-    (ADR-1191), none without a pair. The sealed identity or anchor of each is deleted."""
+    (`REVOKED_REASONS`), with one audit row each in their order: two statements and one append however many they are
+    (ADR-1191), none without a pair. The sealed identity or anchor of each is deleted, and its challenges and its
+    approvals nobody acted on are void (`proofend.void`, ADR-4880): every revocation comes through here."""
     if not agents:
         return
     connection.execute(
@@ -911,19 +925,21 @@ def revoke_locked(connection: Connection, agents: Sequence[tuple[UUID, UUID]], n
         " user_ct = NULL, handover_ct = NULL, handover_sig = NULL WHERE id = ANY(%s::uuid[])",
         (now, reason, uuid_array(agent_id for _user, agent_id in agents)),
     )
+    proofend.void(connection, [agent_id for _user, agent_id in agents], now)
     append_audits(connection, [_audit_row("agent.revoke", user, each, now, remote=False) for user, each in agents])
 
 
 def revoke_all(connection: Connection, user: UUID, now: datetime) -> list[UUID]:
-    """Revoke every confirmed or active agent of the user at once; the IDs revoked."""
+    """Revoke every confirmed or active agent of the user at once, in a fixed number of statements (ADR-1191); the IDs
+    revoked."""
+    fullaccess.lock_audit(connection)
     rows = connection.execute(
         "SELECT id FROM hub.agent WHERE user_id = %s AND state IN ('confirmed', 'active') ORDER BY id FOR UPDATE",
         (user,),
     ).fetchall()
     if not rows:
         unchanged()
-    for (agent_id,) in rows:
-        revoke(connection, user, agent_id, now)
+    revoke_locked(connection, [(user, agent_id) for (agent_id,) in rows], now, reason="revoked")
     return [agent_id for (agent_id,) in rows]
 
 
@@ -940,7 +956,8 @@ def clear_expired_handovers(connection: Connection, now: datetime) -> int:
 def purge_unclaimed(connection: Connection, now: datetime) -> int:
     """Revoke (`unclaimed`) own-identity rows past their claim deadline: the agent is in its user's logs and its
     generation stays counted; delete the other open and confirmed rows one hour after their claim deadline. The number
-    of rows revoked or deleted."""
+    of rows revoked or deleted. The caller takes the audit lock before it changes a row of an agent
+    (`agents.jobs.purge`; `fullaccess`, **Locks**)."""
     expired = connection.execute(
         "SELECT id, user_id FROM hub.agent WHERE state = 'confirmed' AND own_identity AND expires_at <= %s"
         " ORDER BY id FOR UPDATE",
