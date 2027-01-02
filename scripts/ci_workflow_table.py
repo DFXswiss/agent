@@ -13,21 +13,32 @@ The table is made from `docs/ci-workflow-runs.json` and never written by hand:
   release pull request (its run belongs to the branch the release goes into), optional `deploy_jobs`, the IDs of the
   jobs that carry out a deployment, and `cells`: one entry for each column in which the workflow starts by itself;
 - `others`: the workflow files and platform checks that start nothing by themselves, which the line below the table
-  names.
+  names;
+- `disabled`, optional: of these the workflow files that are switched off on GitHub, each with the day that was read.
+
+A job of a called workflow is named `<calling job>/<job>`. The calling job alone stands for all of them, so then each
+of them has to belong to the deployment.
 
 A cell holds `runs`, each `[run ID, event, start, end]`, or `mean`, a reading in minutes without recorded runs; with
 neither it was not measured. `deploy` holds the same for the deployment jobs of the run, and a cell without `runs` and
 `mean` beside `deploy` has no check. The time of a run is from its creation to the end of its last job, as a person
 waits for it, so the wait for a runner counts. The time of a deployment is from the start of its first job to the end of
-its last one; it stands in round brackets and counts in neither limit.
+its last one; it stands in round brackets and counts in neither limit. The time of a check after a deployment leaves
+out what only the deployment took. A time is shown rounded up, so none over a limit looks like one within it. The limits
+compare the exact times, and a total adds them before it is rounded.
 
 Limits: a cell at most 3 minutes, the total of a column at most 10. `check` fails when the table is not the one the
-record gives, when a workflow file is named nowhere or twice, or when a deployment job is none. With `--base` it
-also fails for a limit the change itself breaks: a row whose workflow file the change touches is over a limit and slower
-than at the base. Every other value over a limit is an open defect, which it names as a warning.
+record gives, when a workflow file is named nowhere or twice, when one that certainly starts by itself has no cell there
+(`starts`), or when a deployment job is none (`exempt`). With `--base` it fails only for what the change itself brings:
+an error the base does not have, a row whose workflow file or platform check the change touches and that is over a limit
+and slower than at the base, or the total of its column that is over the limit and rose with it. Everything else is an
+open defect, which it names as a warning. Exit code 2: the history of the base is missing, so the change was not judged.
+The light check runs it (`scripts/light_consistency.py`), and other repositories through the action
+`.github/actions/ci-workflow-table`.
 
 `measure` reads GitHub's REST API with `GITHUB_TOKEN` or `GH_TOKEN`: per cell the newest 20 successful first attempts
-since the last change of the workflow file on the default branch, or since `--since`.
+that ran the present version of the workflow file, on a branch the version of that branch and on a pull request the one
+of the default branch; with `--since` only those created since then.
 
 agent-resources: cpus=1
 """
@@ -36,15 +47,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import subprocess
 import sys
+import tempfile
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
-from datetime import UTC, datetime
-from decimal import ROUND_HALF_UP, Decimal
+from datetime import UTC, datetime, timedelta
+from fnmatch import fnmatchcase
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -59,19 +74,55 @@ COLUMNS = ("PR", *BRANCHES)
 NONE = "\u2013"
 """The en dash of a cell where nothing starts by itself."""
 UNMEASURED = "not measured"
-RUN_LIMIT = Decimal(3)
-TOTAL_LIMIT = Decimal(10)
+RUN_LIMIT = 3
+TOTAL_LIMIT = 10
+STALE = f"{TABLE} is not the table {RECORD} gives; run `render`"
+BROKEN = (
+    ArithmeticError,
+    AttributeError,
+    IndexError,
+    KeyError,
+    RecursionError,
+    TypeError,
+    ValueError,
+    yaml.YAMLError,
+)
+"""What reading a record, a workflow file or `.agent/ci.json` of a wrong shape raises."""
 MAX_RUNS = 20
 PAGES = 5
 API = "https://api.github.com"
 BRANCH_EVENTS = ("push", "schedule", "workflow_run")
 PULL_EVENTS = ("pull_request", "workflow_dispatch", "issue_comment")
 RELEASE_EVENTS = ("pull_request", "workflow_dispatch")
+TIMED_EVENTS = ("schedule", "workflow_run", "issue_comment")
+"""The events that start a workflow by itself and name no branch."""
 DEPLOYMENT = re.compile(
-    r"deploy|publish|rollout|docker push|build-push-action|wrangler|kubectl|app ?store|testflight|play ?store|fastlane",
+    r"deploy|publish|rollout|wrangler|kubectl|app[ -]?store|testflight|play[ -]?store|fastlane", re.IGNORECASE
+)
+"""What the ID or the name of a job that carries out a deployment, or an action it uses, names."""
+DEPLOYING = re.compile(
+    r"\bdocker (?:buildx |image )?push\b|\bdocker (?:buildx )?build\b.*--push\b"
+    r"|\bkubectl (?:apply|set|rollout restart)\b"
+    r"|\bdocker buildx imagetools create\b|\bhelm upgrade\b|\bwrangler\b.*\bdeploy\b|\bfastlane\b|\bmake [\w-]*deploy"
+    r"|\b(?:npm|pnpm|yarn)(?: run| -\S+)* (?:publish|deploy)\b"
+)
+"""A command of a step that deploys. Other text of a script proves nothing: the release gate has its own `publish`."""
+CHECK = re.compile(
+    r"(?<![a-z])(?:(?:type-?)?checks?|tests?|testing|lint(?:ing)?|verif(?:y|ication)|validat(?:e|ion)|smoke|gate|e2e"
+    r"|audit|scan)(?![a-z])",
     re.IGNORECASE,
 )
-"""What a job that carries out a deployment names: in its ID, its name or one of its steps."""
+"""What the ID or the name of a job that checks something, or an action it uses, names."""
+TO_TEST = re.compile(r"(?:deploy|roll ?out)[ _-](?:to[ _-])?(?:the[ _-])?test(?![a-z])", re.IGNORECASE)
+"""The deployment to an environment that is called test, which is no check."""
+CHECKING = re.compile(
+    r"\b(?:npm|pnpm|yarn|bun)(?: run)? (?:tests?|lint|type-?check|check)\b|\b(?:go|cargo|make|dotnet|flutter) test\b"
+    r"|(?:^\s*|[;&|] *|\b(?:npx|-m) )(?:pytest|ruff|mypy|eslint|jest|vitest|playwright test)\b"
+)
+"""A command of a step that tests or lints. A job with one has checks in it, and checks are never exempt."""
+BUILD = re.compile(r"(?<![a-z])build(?![a-z])", re.IGNORECASE)
+ASKED = re.compile(r"\b(?:pr|pull request) #?[0-9]+\b", re.IGNORECASE)
+"""The title of a run that names its pull request: a gate the platform starts on the default branch does."""
 
 Json = Any
 Get = Callable[[str, dict[str, str | int]], Json]
@@ -84,13 +135,13 @@ def parse_time(text: str) -> datetime:
     return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
 
 
-def minutes(part: Json) -> Decimal | None:
-    """The mean of a part of a cell in minutes with one decimal; None when nothing was measured."""
+def minutes(part: Json) -> Fraction | None:
+    """The exact mean of a part of a cell in minutes; None when nothing was measured."""
     runs = part.get("runs", [])
     if not runs:
-        return Decimal(part["mean"]) if "mean" in part else None
+        return Fraction(part["mean"]) if "mean" in part else None
     seconds = sum(int((parse_time(end) - parse_time(start)).total_seconds()) for _, _, start, end in runs)
-    return (Decimal(seconds) / (60 * len(runs))).quantize(Decimal("0.1"), ROUND_HALF_UP)
+    return Fraction(seconds, 60 * len(runs))
 
 
 def has_check(cell: Json) -> bool:
@@ -98,8 +149,12 @@ def has_check(cell: Json) -> bool:
     return "deploy" not in cell or "runs" in cell or "mean" in cell
 
 
-def shown(value: Decimal | None) -> str:
-    return UNMEASURED if value is None else f"{value} min"
+def shown(value: Fraction | None) -> str:
+    """A time with one decimal, rounded up."""
+    if value is None:
+        return UNMEASURED
+    tenths = math.ceil(value * 10)
+    return f"{tenths // 10}.{tenths % 10} min"
 
 
 def cell_text(cell: Json | None) -> str:
@@ -111,14 +166,14 @@ def cell_text(cell: Json | None) -> str:
     return " ".join(parts)
 
 
-def counted(record: Json, column: str) -> list[Decimal | None]:
+def counted(record: Json, column: str) -> list[Fraction | None]:
     """The values of a column that count towards its total; None: not measured."""
     cells = [row["cells"][column] for row in record["rows"] if column in row["cells"]]
     return [minutes(cell) for cell in cells if has_check(cell)]
 
 
-def total(record: Json, column: str) -> Decimal:
-    return sum((value for value in counted(record, column) if value is not None), Decimal(0))
+def total(record: Json, column: str) -> Fraction:
+    return sum((value for value in counted(record, column) if value is not None), Fraction(0))
 
 
 def total_text(record: Json, column: str) -> str:
@@ -151,8 +206,8 @@ def render(record: Json) -> str:
     lines += [(name_cell(row), *(cell_text(row["cells"].get(column)) for column in COLUMNS)) for row in record["rows"]]
     lines.append(("Total", *(total_text(record, column) for column in COLUMNS)))
     table = "".join(f"| {' | '.join(line)} |\n" for line in lines)
-    others = ", ".join(f"`{file}`" for file in record["others"])
-    return table + (f"\nStarts nothing by itself: {others}.\n" if others else "")
+    others = ",\n".join(link(file, file) for file in record["others"])  # one sentence, a link on each of its lines
+    return table + (f"\nStarts nothing by itself:\n{others}.\n" if others else "")
 
 
 # --- the check
@@ -168,7 +223,11 @@ def part_errors(at: str, part: Json) -> list[str]:
         errors.append(f"{at}: {len(runs)} runs, at most {MAX_RUNS}")
     if len({run[0] for run in runs}) != len(runs):
         errors.append(f"{at}: a run is recorded twice")
-    return errors + [f"{at}: run {run[0]} ends before it starts" for run in runs if run[3] < run[2]]
+    return errors + [
+        f"{at}: run {number} ends before it starts"
+        for number, _, start, end in runs
+        if parse_time(end) < parse_time(start)
+    ]
 
 
 def record_errors(record: Json) -> list[str]:
@@ -182,23 +241,231 @@ def record_errors(record: Json) -> list[str]:
                 errors.append(f"{at}: no column of the table")
             if "deploy" in cell and not row.get("deploy_jobs"):
                 errors.append(f"{at}: brackets, but the row names no deployment job")
-            for part in (cell, cell.get("deploy", {})):
-                errors += part_errors(at, part)
-                if "mean" in part and "reading" not in record:
-                    errors.append(f"{at}: a mean without recorded runs, and `reading` does not say where it is from")
+            try:
+                for part in (cell, cell.get("deploy", {})):
+                    errors += part_errors(at, part)
+                    if "mean" in part and "reading" not in record:
+                        errors.append(
+                            f"{at}: a mean without recorded runs, and `reading` does not say where it is from"
+                        )
+            except BROKEN as error:
+                errors.append(f"{at}: not the shape of a cell ({error})")
     return errors
+
+
+# --- the deployment jobs
+
+
+def jobs_in(files: dict[str, Json], names: list[str]) -> dict[str, Json]:
+    """The jobs of these workflow files by their ID."""
+    return {name: job or {} for file in names for name, job in ((files.get(file) or {}).get("jobs") or {}).items()}
+
+
+def called(job: Json, files: dict[str, Json]) -> dict[str, Json]:
+    """The jobs of the workflow of the same repository a job calls."""
+    uses = str(job.get("uses") or "")
+    return jobs_in(files, [uses.removeprefix(f"./{WORKFLOWS}")]) if uses.startswith(f"./{WORKFLOWS}") else {}
+
+
+def commands(job: Json) -> list[str]:
+    """The commands of a job without comments, one that goes on after a backslash as one line."""
+    texts = [str(step.get("run") or "") for step in job.get("steps") or []]
+    lines = [line for text in texts for line in [*text.splitlines(), ""] if not line.lstrip().startswith("#")]
+    return re.sub(r"\\\n\s*", " ", "\n".join(lines)).splitlines()
+
+
+def deploying_action(step: Json) -> bool:
+    uses, settings = str(step.get("uses") or ""), step.get("with") or {}
+    if "build-push-action" in uses:  # without a push it is the check that the image builds
+        pushes = str(settings.get("push", "false")).lower() != "false"
+        return pushes or re.search(r"\bpush=true\b", str(settings.get("outputs"))) is not None
+    return bool(DEPLOYMENT.search(uses)) and not CHECK.search(uses)
+
+
+def has_checks(name: str, job: Json, files: dict[str, Json]) -> bool:
+    """Whether a job tests or checks something, by what it is called and by its commands."""
+    return (
+        CHECK.search(TO_TEST.sub("", f"{name} {job.get('name', '')}")) is not None
+        or any(CHECKING.search(line) for line in commands(job))
+        or any(has_checks(child, body, files) for child, body in called(job, files).items())
+    )
+
+
+def does_deploy(job: Json) -> bool:
+    """Whether an action or a command of the job deploys. The name of a step proves nothing; a dry run is a check."""
+    return any(deploying_action(step) for step in job.get("steps") or []) or any(
+        DEPLOYING.search(line) and "--dry-run" not in line for line in commands(job)
+    )
+
+
+def deploys(name: str, job: Json, files: dict[str, Json]) -> bool:
+    """Whether a job carries out a deployment and has no check in it. A job that calls a workflow does so when each job
+    of that workflow belongs to the deployment; the jobs of another repository's workflow cannot be read."""
+    if "uses" in job:
+        jobs = called(job, files)
+        return bool(jobs) and all(exempt(child, jobs, files) for child in jobs)
+    named = DEPLOYMENT.search(f"{name} {job.get('name', '')}")
+    return not has_checks(name, job, files) and (does_deploy(job) or named is not None)
+
+
+def needed(name: str, jobs: dict[str, Json]) -> set[str]:
+    """The jobs a job waits for, directly or through another one."""
+    found: set[str] = set()
+    open_names = [name]
+    while open_names:
+        needs = (jobs.get(open_names.pop()) or {}).get("needs") or []
+        new = {needs} if isinstance(needs, str) else set(needs)
+        open_names += new - found
+        found |= new
+    return found
+
+
+def exempt(name: str, jobs: dict[str, Json], files: dict[str, Json]) -> bool:
+    """Whether a job belongs to a deployment: it deploys, or it builds what a job that waits for it deploys."""
+    job = jobs[name]
+    if deploys(name, job, files):
+        return True
+    if not BUILD.search(f"{name} {job.get('name', '')}") or has_checks(name, job, files):
+        return False
+    if "uses" in job and not called(job, files):
+        return False
+    return any(name in needed(other, jobs) and deploys(other, body, files) for other, body in jobs.items())
+
+
+def resolve(path: str, jobs: dict[str, Json], files: dict[str, Json]) -> list[tuple[str, dict[str, Json]]] | None:
+    """Each job of `<job>/<job of the workflow it calls>` with the jobs beside it; None: there is no such job. A job of
+    another repository's workflow is known by its name alone."""
+    found: list[tuple[str, dict[str, Json]]] = []
+    foreign = False
+    for name in path.split("/"):
+        if foreign:
+            jobs = {name: {}}
+        if name not in jobs:
+            return None
+        found.append((name, jobs))
+        job = jobs[name]
+        jobs = called(job, files)
+        foreign = foreign or ("uses" in job and not str(job["uses"]).startswith("./"))
+    return found
 
 
 def deploy_errors(row: Json, files: dict[str, Json]) -> list[str]:
-    """A deployment job the workflow files of the row do not have, or one that deploys nothing."""
-    jobs = {name: job for file in row["files"] for name, job in ((files.get(file) or {}).get("jobs") or {}).items()}
+    """A deployment job the workflow files of the row do not have, one that belongs to no deployment, or one of a
+    release check, which is no deployment."""
+    jobs = jobs_in(files, row["files"])
     errors = []
-    for name in row.get("deploy_jobs", []):
-        if name not in jobs:
-            errors.append(f"{row['name']}: no job {name} in its workflow files")
-        elif not DEPLOYMENT.search(json.dumps({name: jobs[name]}, default=str)):
-            errors.append(f"{row['name']}: the job {name} carries out no deployment")
+    if row.get("release") and row.get("deploy_jobs"):
+        errors.append(f"{row['name']}: a release check is no deployment")
+    for path in row.get("deploy_jobs", []):
+        steps = resolve(path, jobs, files)
+        if steps is None:
+            errors.append(f"{row['name']}: no job {path} in its workflow files")
+        elif not exempt(*steps[-1], files):
+            name, beside = steps[-1]
+            hint = f"; name those that do as `{path}/<job>`" if "uses" in beside[name] else ""
+            errors.append(f"{row['name']}: the job {path} carries out no deployment, or has checks in it{hint}")
     return errors
+
+
+# --- where a workflow starts by itself
+
+
+def events(doc: Json) -> dict[str, Json]:
+    """The events of a workflow file with their filters (PyYAML reads the key `on` as True)."""
+    on = doc.get("on", doc.get(True)) or {}
+    if isinstance(on, str):
+        return {on: None}
+    return dict.fromkeys(on) if isinstance(on, list) else dict(on)
+
+
+def matches(filters: Json, branch: str) -> bool:
+    """Whether the branch filter of an event lets a branch through; the last pattern that matches decides."""
+
+    def last(patterns: Json) -> bool:
+        hit = False
+        for pattern in map(str, [patterns] if isinstance(patterns, str) else patterns):
+            if fnmatchcase(branch, pattern.removeprefix("!")):
+                hit = not pattern.startswith("!")
+        return hit
+
+    filters = filters or {}
+    if "branches" in filters:
+        return last(filters["branches"])
+    if "branches-ignore" in filters:
+        return not last(filters["branches-ignore"])
+    return "tags" not in filters and "tags-ignore" not in filters
+
+
+def certain(condition: Json, event: str, branch: str) -> bool:
+    """Whether a job condition certainly lets an event run. What this cannot read is not certain."""
+    if condition is None or isinstance(condition, bool):
+        return condition is not False
+    text = re.sub(r"^\s*\$\{\{(.*)\}\}\s*$", r"\1", str(condition), flags=re.DOTALL)
+    ref = f"github.ref == 'refs/heads/{branch}'" if event == "push" else f"github.base_ref == '{branch}'"
+    true = {"true", "always()", "success()", "!cancelled()", f"github.event_name == '{event}'", ref}
+    if re.search(r"[()]", re.sub(r"\w\(\)", "", text)):
+        return False
+    return any(all(" ".join(part.split()) in true for part in option.split("&&")) for option in text.split("||"))
+
+
+def works(jobs: dict[str, Json], files: dict[str, Json], event: str, branch: str) -> bool:
+    """Whether an event certainly starts a job that waits for no other one. A job that only calls a workflow whose every
+    job is skipped, as a canceller does, starts nothing."""
+    return any(
+        not job.get("needs")
+        and certain(job.get("if"), event, branch)
+        and (not (inner := called(job, files)) or works(inner, files, event, branch))
+        for job in jobs.values()
+    )
+
+
+def long_lived(record: Json) -> list[str]:
+    """The branches the repository has: those of its release path, without one those its cells name."""
+    release = record["release"]
+    named = {*release, *release.values()} or {column for row in record["rows"] for column in row["cells"]}
+    return [branch for branch in BRANCHES if branch in named] or list(BRANCHES)
+
+
+def starts(file: str, files: dict[str, Json], record: Json) -> set[str]:
+    """The columns in which a workflow certainly starts by itself. A job condition that decides by more than the event
+    and the branch is not judged, so what this names is never wrong, but it may miss a start."""
+    doc, branches = files[file] or {}, long_lived(record)
+    on, jobs = events(doc), jobs_in(files, [file])
+
+    def on_branches(event: str) -> set[str]:
+        return {b for b in branches if event in on and matches(on[event], b) and works(jobs, files, event, b)}
+
+    found = on_branches("push")
+    for event in ("pull_request", "pull_request_target"):
+        if (on.get(event) or {}).get("types") in ("closed", ["closed"]):
+            continue
+        bases = on_branches(event)
+        found |= {"PR"} if bases - set(record["release"].values()) else bases
+    return found
+
+
+def start_errors(record: Json, files: dict[str, Json]) -> list[str]:
+    """A workflow that starts by itself and stands in the line below the table, or whose row has no cell there."""
+    off = record.get("disabled", {})
+    errors = [f"{file} is disabled and belongs to `others`" for file in off if file not in record["others"]]
+    errors += [f"{file} is disabled, without the day that was read" for file, day in off.items() if not is_day(day)]
+    for file in record["others"]:
+        if file not in files or file in off:
+            continue
+        on, jobs = events(files[file] or {}), jobs_in(files, [file])
+        timed = {event for event in TIMED_EVENTS if event in on and works(jobs, files, event, "")}
+        if found := starts(file, files, record) | timed:
+            errors.append(f"{file} starts by itself ({', '.join(sorted(found))}) and belongs to a row")
+    for row in record["rows"]:
+        for file in row["files"]:
+            missing = starts(file, files, record) - set(row["cells"]) if file in files else set()
+            if missing:
+                errors.append(f"{row['name']}: no cell for {', '.join(sorted(missing))}, where {file} starts by itself")
+    return errors
+
+
+def is_day(text: Json) -> bool:
+    return re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", str(text)) is not None
 
 
 def file_errors(record: Json, files: dict[str, Json], checks: list[str]) -> list[str]:
@@ -210,7 +477,7 @@ def file_errors(record: Json, files: dict[str, Json], checks: list[str]) -> list
     return errors + [f"{file} is no workflow file and no platform check" for file in named if file not in expected]
 
 
-def over_limit(record: Json) -> list[tuple[str, str, Decimal]]:
+def over_limit(record: Json) -> list[tuple[str, str, Fraction]]:
     """(row or `Total`, column, value) of every value over its limit."""
     found = [
         (row["name"], column, value)
@@ -223,33 +490,37 @@ def over_limit(record: Json) -> list[tuple[str, str, Decimal]]:
     ]
 
 
-def value_at(record: Json | None, name: str, column: str) -> Decimal | None:
-    """The value of a cell of the base's record; None when it has none."""
+def value_at(record: Json | None, row: Json, column: str) -> Fraction | None:
+    """The time a row had at the base, found by its workflow files or its name, so a new name keeps the time. None: it
+    was not measured there; 0 where nothing of it started, so a new workflow brings all of its time."""
     if record is None:
         return None
-    if name == "Total":
-        return total(record, column)
-    cells = [row["cells"][column] for row in record["rows"] if row["name"] == name and column in row["cells"]]
-    return minutes(cells[0]) if cells else None
+    before = [old for old in record["rows"] if old["name"] == row["name"] or set(old["files"]) & set(row["files"])]
+    cells = [old["cells"][column] for old in before if column in old["cells"]]
+    if not any(has_check(cell) for cell in cells):
+        return Fraction(0)
+    return max((value for cell in cells if (value := minutes(cell)) is not None), default=None)
 
 
 def judge(record: Json, base: Json | None, changed: set[str]) -> tuple[list[str], list[str]]:
-    """The values over a limit: those the change itself brings (the workflow file is among `changed` and the value is
-    higher than at the base), and the open defects."""
+    """The values over a limit: those the change itself brings, and the open defects. A change brings the time of a
+    workflow file or platform check among `changed` that is higher than at the base, and a total that rose in a column
+    with such a time. A time the base did not measure proves no change, so it is an open defect."""
     red: list[str] = []
     defects: list[str] = []
-    touched = {
+    slower = {
         (name, column)
         for row in record["rows"]
-        if any(WORKFLOWS + file in changed for file in row["files"])
-        for column in row["cells"]
+        if changed & set(row["files"])
+        for column, cell in row["cells"].items()
+        if has_check(cell) and (value := minutes(cell)) is not None
+        if (before := value_at(base, row, column)) is not None and value > before
         for name in (row["name"], "Total")
     }
     for name, column, value in over_limit(record):
-        before = value_at(base, name, column)
         limit = TOTAL_LIMIT if name == "Total" else RUN_LIMIT
-        own = (name, column) in touched and (before is None or value > before)
-        (red if own else defects).append(f"{name}, {column}: {value} min, at most {limit} min")
+        own = (name, column) in slower and (name != "Total" or value > total(base, column))
+        (red if own else defects).append(f"{name}, {column}: {shown(value)}, at most {limit} min")
     return red, defects
 
 
@@ -266,44 +537,81 @@ def workflow_files(root: Path) -> dict[str, Json]:
     }
 
 
-def platform_checks(root: Path) -> list[str]:
+def platform_checks(root: Path) -> dict[str, Json]:
     path = root / PLATFORM_CHECKS
     if not path.is_file():
-        return []
-    return [f"agent/{check['name']}" for check in json.loads(path.read_text(encoding="utf-8")).get("checks", [])]
+        return {}
+    return {f"agent/{check['name']}": check for check in json.loads(path.read_text(encoding="utf-8")).get("checks", [])}
 
 
 def errors_of(root: Path, record: Json) -> list[str]:
     """Everything wrong with the table and its record, apart from the limits."""
     files = workflow_files(root)
-    errors = record_errors(record) + file_errors(record, files, platform_checks(root))
-    errors += [error for row in record["rows"] for error in deploy_errors(row, files)]
+    errors = record_errors(record) + file_errors(record, files, list(platform_checks(root)))
+    errors += [error for row in record["rows"] for error in deploy_errors(row, files)] + start_errors(record, files)
     if not (root / TABLE).is_file() or (root / TABLE).read_text(encoding="utf-8") != render(record):
-        errors.append(f"{TABLE} is not the table {RECORD} gives; run `render`")
+        errors.append(STALE)
     return errors
 
 
-def check(root: Path, base: str | None) -> int:
+def problems(root: Path) -> tuple[list[str], Json | None]:
+    """Everything wrong with the table of a checkout, and its record; None when nothing can be computed from it."""
     if not (root / RECORD).is_file():
-        print(f"::error title=CI workflow table::{RECORD} is missing (rule 8 of docs/a38.md)")
-        return 1
-    record = json.loads((root / RECORD).read_text(encoding="utf-8"))
-    errors, before, changed = errors_of(root, record), None, set()
-    if base is not None:
+        return [f"{RECORD} is missing (rule 8 of docs/a38.md)"], None
+    try:
+        record = json.loads((root / RECORD).read_text(encoding="utf-8"))
+        wrong = record_errors(record)
+        return (wrong, None) if wrong else (errors_of(root, record), record)
+    except BROKEN as error:
+        what = " ".join(f"{type(error).__name__}: {error}".split())
+        return [f"{RECORD}, {PLATFORM_CHECKS} or a workflow file has a wrong shape ({what})"], None
+
+
+def restore(root: Path, commit: str, target: Path) -> bool:
+    """Write the files the check reads as they are at a commit into `target`; False: they could not be read."""
+    (target / WORKFLOWS).mkdir(parents=True)
+    names = git(root, "ls-tree", "-r", "-z", "--name-only", commit, "--", WORKFLOWS, PLATFORM_CHECKS, TABLE, RECORD)
+    for name in (names or "").split("\0"):
+        if not name:
+            continue
+        text = git(root, "show", f"{commit}:{name}")
+        if text is None:
+            return False
+        (target / name).parent.mkdir(parents=True, exist_ok=True)
+        (target / name).write_text(text, encoding="utf-8")
+    return names is not None
+
+
+def check(root: Path, base: str | None) -> int:
+    errors, record = problems(root)
+    red = errors
+    defects: list[str] = []
+    if base is None:
+        defects = judge(record, None, set())[1] if record else []
+    else:
         fork = (git(root, "merge-base", base, "HEAD") or "").strip()
-        names = git(root, "diff", "--name-only", fork) if fork else None
-        if names is None:
-            errors.append(f"the change against {base} could not be read")
-        else:
-            changed = set(names.splitlines())
-            old = git(root, "show", f"{fork}:{RECORD}")
-            before = json.loads(old) if old else None
-    red, defects = judge(record, before, changed)
-    for text in errors + red:
+        names = git(root, "diff", "--name-only", "-z", fork) if fork else None
+        with tempfile.TemporaryDirectory() as directory:
+            then = Path(directory)
+            if names is None or not restore(root, fork, then):
+                for text in [*errors, f"the change against {base} could not be read"]:
+                    print(f"::error title=CI workflow table::{text}")
+                return 1 if errors else 2
+            paths = set(names.split("\0"))
+            old, before = problems(then)
+            kept = set(old) - ({STALE} if paths & {TABLE, RECORD} else set())  # who writes the table writes it right
+            red, defects = [text for text in errors if text not in kept], [text for text in errors if text in kept]
+            if record:
+                changed = {path.removeprefix(WORKFLOWS) for path in paths if path.startswith(WORKFLOWS)}
+                checks = platform_checks(then) if before else {}
+                changed |= {name for name, entry in platform_checks(root).items() if checks.get(name) != entry}
+                over, known = judge(record, before, changed)
+                red, defects = red + over, defects + known
+    for text in red:
         print(f"::error title=CI workflow table::{text}")
     for text in defects:
         print(f"::warning title=CI workflow table, open defect::{text}")
-    return 1 if errors or red else 0
+    return 1 if red else 0
 
 
 # --- the measurement
@@ -333,74 +641,181 @@ def queries(row: Json, column: str, release: dict[str, str]) -> list[dict[str, s
 
 def belongs(run: Json, column: str) -> bool:
     """A first attempt; in the column of the pull request none of a long-lived branch, which is a release or a start by
-    hand. GitHub names the default branch for a run a comment started."""
-    own = column != "PR" or run["event"] == "issue_comment" or run["head_branch"] not in BRANCHES
+    hand. GitHub names the default branch for a run a comment started, and the platform starts the gate of a pull
+    request there: the title of that run names the pull request."""
+    gate = run["event"] == "workflow_dispatch" and ASKED.search(run["display_title"])
+    own = column != "PR" or run["event"] == "issue_comment" or run["head_branch"] not in BRANCHES or gate
     return bool(run["run_attempt"] == 1 and own)
 
 
+def version(get: Get, repo: str, file: str, ref: str | None) -> str | None:
+    """The version of a workflow file at a branch or commit, by default the default branch; None: it is not there."""
+    try:
+        return str(get(f"repos/{repo}/contents/{WORKFLOWS}{file}", {"ref": ref} if ref else {})["sha"])
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise
+        return None
+
+
+def newest_runs(get: Get, repo: str, file: str, column: str, query: Json, *, since: str | None) -> list[Json]:
+    """The newest runs of one run list that belong to the column and ran the present version of the file. A change on
+    the default branch says nothing about another branch, which still runs its own version."""
+    branch = query.get("branch")
+    present = version(get, repo, file, branch)
+    if present is None:
+        return []
+    if since is None:
+        changes = get(
+            f"repos/{repo}/commits", {"path": WORKFLOWS + file, "per_page": 1, **({"sha": branch} if branch else {})}
+        )
+        since = changes[0]["commit"]["committer"]["date"]
+    found: list[Json] = []
+    versions: dict[str, str | None] = {}
+    for page in range(1, PAGES + 1):
+        params = {**query, "status": "success", "created": f">={since}", "per_page": 100, "page": page}
+        answer = get(f"repos/{repo}/actions/workflows/{file}/runs", params)["workflow_runs"]
+        for run in answer:
+            if not belongs(run, column):
+                continue
+            head = run["head_sha"]
+            if head not in versions:
+                versions[head] = version(get, repo, file, head)
+            if versions[head] == present:
+                found.append(run)
+            if len(found) == MAX_RUNS:
+                return found
+        if len(answer) < 100:
+            break
+    return found
+
+
+def jobs_of(get: Get, repo: str, run: Json) -> list[Json]:
+    """Every job of a run: a large matrix has more than one page of them."""
+    jobs: list[Json] = []
+    while True:
+        params: dict[str, str | int] = {"per_page": 100, "page": len(jobs) // 100 + 1}
+        answer = get(f"repos/{repo}/actions/runs/{run['id']}/jobs", params)["jobs"]
+        jobs += answer
+        if len(answer) < 100:
+            return jobs
+
+
+def covered(jobs: list[Json]) -> set[int]:
+    """The seconds in which one of the jobs ran."""
+    times = [(parse_time(job["started_at"]), parse_time(job["completed_at"])) for job in jobs]
+    return {second for start, end in times for second in range(int(start.timestamp()), int(end.timestamp()))}
+
+
+def check_end(checks: list[Json], ships: list[Json]) -> str:
+    """The end of the last check, earlier by the seconds before it in which only a deployment ran."""
+    last = parse_time(max(job["completed_at"] for job in checks))
+    alone = {second for second in covered(ships) - covered(checks) if second < last.timestamp()}
+    return (last - timedelta(seconds=len(alone))).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def spans(run: Json, jobs: list[Json], deploy: list[str]) -> tuple[Json | None, Json | None]:
-    """The recorded run of the checks and the one of the deployment; None for a part no job of the run did."""
+    """The recorded run of the checks and the one of the deployment, whose jobs the patterns `deploy` name; None for a
+    part no job of the run did."""
 
     def ships_it(job: Json) -> bool:
-        """GitHub lists `<name> / <job>` for a job of a called workflow and `<name> (<value>)` for one of a matrix."""
-        return any(job["name"] == name or job["name"].startswith((f"{name} / ", f"{name} (")) for name in deploy)
+        return any(re.fullmatch(pattern, job["name"]) for pattern in deploy)
 
     done = [job for job in jobs if job["conclusion"] == "success"]
     ships = [job for job in done if ships_it(job)]
     checks = [job for job in done if not ships_it(job)]
     head = [run["id"], run["event"]]
     return (
-        [*head, run["created_at"], max(job["completed_at"] for job in checks)] if checks else None,
+        [*head, run["created_at"], check_end(checks, ships)] if checks else None,
         [*head, min(job["started_at"] for job in ships), max(job["completed_at"] for job in ships)] if ships else None,
     )
 
 
-def job_names(row: Json, files: dict[str, Json]) -> list[str]:
-    """The names GitHub lists the deployment jobs of a row with."""
-    jobs = {name: job for file in row["files"] for name, job in ((files.get(file) or {}).get("jobs") or {}).items()}
-    return [(jobs.get(name) or {}).get("name", name) for name in row.get("deploy_jobs", [])]
+def listed(names: list[str]) -> str | None:
+    """The pattern of the names GitHub lists a job with, whose name and those of the jobs that call it are given:
+    `<name> / <job>` for a job of a called workflow, `<name> (<value>)` for one of a matrix, and any text for an
+    expression. None for a name that is only an expression: it would name every job, so its time counts as a check."""
+    any_text = r"(?:(?! / ).)*"
+    patterns = []
+    for name in names:
+        parts = re.split(r"\$\{\{.*?\}\}", name)
+        if not "".join(parts).strip():
+            return None
+        patterns.append(any_text.join(map(re.escape, parts)) + rf"(?: \({any_text}\))?")
+    return " / ".join(patterns) + r"(?: / .*)?"
+
+
+def job_patterns(row: Json, files: dict[str, Json]) -> list[str]:
+    """The patterns of the names GitHub lists the deployment jobs of a row with."""
+    found = []
+    for path in row.get("deploy_jobs", []):
+        steps = resolve(path, jobs_in(files, row["files"]), files) or []
+        pattern = listed([str(jobs[name].get("name", name)) for name, jobs in steps]) if steps else None
+        found += [pattern] if pattern else []
+    return found
+
+
+def leaves_checks(jobs: dict[str, Json], files: dict[str, Json], deploy: list[str], above: str = "") -> bool:
+    """Whether a job, also one of a called workflow, is none of the deployment jobs."""
+    return any(
+        above + name not in deploy
+        and (not (inner := called(job, files)) or leaves_checks(inner, files, deploy, f"{above}{name}/"))
+        for name, job in jobs.items()
+    )
 
 
 def measured(
-    get: Get, repo: str, row: Json, column: str, release: dict[str, str], *, since: str | None, deploy: list[str]
+    get: Get,
+    repo: str,
+    row: Json,
+    column: str,
+    release: dict[str, str],
+    *,
+    since: str | None,
+    deploy: list[str],
+    others: bool = True,
 ) -> Json:
-    """The cell of a row and a column from the newest successful runs."""
+    """The cell of a row and a column from the newest successful runs. A part no run did is left out. Without any run
+    the checks stay `not measured`, and so does a deployment where the cell already had one or the workflow does
+    nothing else: a workflow that deploys from one branch shows none on the others."""
     runs: list[Json] = []
     for file in row["files"]:
-        start = since
-        if start is None:
-            newest = get(f"repos/{repo}/commits", {"path": WORKFLOWS + file, "per_page": 1})
-            start = newest[0]["commit"]["committer"]["date"]
         for query in queries(row, column, release):
-            found: list[Json] = []
-            for page in range(1, PAGES + 1):
-                params = {**query, "status": "success", "created": f">={start}", "per_page": 100, "page": page}
-                answer = get(f"repos/{repo}/actions/workflows/{file}/runs", params)["workflow_runs"]
-                found += [run for run in answer if belongs(run, column)]
-                if len(answer) < 100 or len(found) >= MAX_RUNS:
-                    break
-            runs += found
+            runs += newest_runs(get, repo, file, column, query, since=since)
     checks, ships = [], []
     for run in sorted(runs, key=lambda run: str(run["created_at"]), reverse=True)[:MAX_RUNS]:
-        jobs = get(f"repos/{repo}/actions/runs/{run['id']}/jobs", {"per_page": 100})["jobs"]
-        check_run, deploy_run = spans(run, jobs, deploy)
+        check_run, deploy_run = spans(run, jobs_of(get, repo, run), deploy)
         checks += [check_run] if check_run else []
         ships += [deploy_run] if deploy_run else []
     if not deploy:
         return {"runs": checks}
-    return ({"runs": checks} if checks else {}) | {"deploy": {"runs": ships}}
+    had_one = "deploy" in row["cells"].get(column, {}) or not others
+    return ({"runs": checks} if checks or (not runs and others) else {}) | (
+        {"deploy": {"runs": ships}} if ships or (not runs and had_one) else {}
+    )
 
 
 def measure(root: Path, get: Get, repo: str, since: str | None) -> None:
-    """Replace every cell by its newest runs, then write the record and the table."""
+    """Replace every cell by its newest runs, then write the record and the table. The row of a platform check keeps its
+    times: no run of GitHub Actions holds them."""
     record = json.loads((root / RECORD).read_text(encoding="utf-8"))
     files = workflow_files(root)
     for row in record["rows"]:
-        deploy = job_names(row, files)
+        if any(file not in files for file in row["files"]):
+            print(f"{row['name']}: no workflow file, its times stay")
+            continue
+        deploy = job_patterns(row, files)
+        others = leaves_checks(jobs_in(files, row["files"]), files, row.get("deploy_jobs", []))
         for column in row["cells"]:
-            row["cells"][column] = measured(get, repo, row, column, record["release"], since=since, deploy=deploy)
+            row["cells"][column] = measured(
+                get, repo, row, column, record["release"], since=since, deploy=deploy, others=others
+            )
             print(f"{row['name']}, {column}: {cell_text(row['cells'][column])}")
-    record.pop("reading", None)
+    parts = [
+        part for row in record["rows"] for cell in row["cells"].values() for part in (cell, cell.get("deploy", {}))
+    ]
+    if not any("mean" in part for part in parts):
+        record.pop("reading", None)
     write(root, record)
 
 

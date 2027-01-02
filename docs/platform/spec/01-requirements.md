@@ -1944,6 +1944,12 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     It takes its room from the existing pool and queue of the work VMs, so logins have no capacity bound of their own (memory, how many run at the same time, a pool or a queue); a limit on how often the platform repeats its own login after failures is no such bound.
   - Status: teils
   - Where: [ADR-538](../adr/538-a-runner-is-only-hardware.md) section 2a: `agent_hub.requests.purposes`, `agent_hub.requests.store`, `agent_runner.login.sandbox`, `agent_runner.workvm.manager` (`obtain_login`), `agent_runner.quota.own_logins`
+- ID: E-112
+  - Ref: [E-112](../KONZEPT.md#e-112)
+  - Rule (short): A test VM and a work VM are deleted completely when their work has ended; a work VM its session expressly ordered kept is stored centrally and opens again on any device; context, history and local files of every agent session are synchronized to the central store automatically and always.
+    Git data lies in the Git mirror, and nothing is stored twice.
+  - Status: offen
+  - Where: [ADR-5898](../adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (the readings, the ten ordered steps, the open points); the built state is in [KONZEPT part D](../KONZEPT.md#d-offen)
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

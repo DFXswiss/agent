@@ -63,6 +63,7 @@ RULE_UIDS = (
     "agent-runner-reads-slow",
     "agent-runner-github-identity-foreign",
     "agent-runner-outbox-rejected",
+    "agent-runner-outbox-backlog",
     "agent-runner-subscription-unmeasurable",
     "agent-runner-workvm-unresponsive",
     "agent-runner-vm-memory",
