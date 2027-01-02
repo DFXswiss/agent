@@ -982,21 +982,6 @@ def publish_rows(rows: Iterable[Notification], pool: Any) -> bool:
     return True
 
 
-def publish_rows_on(rows: Iterable[Notification], connection: Connection) -> bool:
-    """`publish_rows` for a caller that holds a connection and committed the rows before its transaction on it began
-    (`agent_hub.push.store.counted`): the counts are read on that one, in a savepoint, so a count that cannot be read
-    leaves the caller's transaction whole."""
-    listed = list(rows)
-    try:
-        with connection.transaction():
-            counted = _counted(connection, listed)
-    except Exception:
-        LOG.error("notification frames not sent: the unread count could not be read", exc_info=True)
-        return False
-    _publish(counted)
-    return True
-
-
 def _counted(connection: Connection, rows: list[Notification]) -> list[Notification]:
     """The rows with the unread count of their recipient and when it was counted, read once per recipient."""
     counts = {recipient: store.counted(connection, recipient) for recipient in {n.recipient_id for n in rows}}
@@ -1014,9 +999,9 @@ def _publish(counted: list[Notification]) -> None:
 
 
 def tell_rows(connection: Connection, rows: Iterable[Notification]) -> None:
-    """The frames of `publish_rows`, sent by the transaction that wrote the rows (`agent_hub.stream.bus.tell`): with its
-    commit they reach the browsers at every hub process, also when this one stops right after it, and never without the
-    rows. For a kind without a push variant: nothing goes to the push service here. The count is read in the
+    """The frames of `publish_rows`, sent by the transaction that wrote the rows, or that writes them as sent
+    (`agent_hub.pulls.redbranch.notices`), with `agent_hub.stream.bus.tell`: with its commit they reach the browsers at
+    every hub process, also when this one stops right after it, and never without what it wrote. For a kind without a push variant: nothing goes to the push service here. The count is read in the
     transaction, without what commits beside it, so each hub process that delivers the frame counts again after the
     commit (`agent_hub.stream.service.StreamService._recounted`); a count that cannot be read here fails the
     transaction, which its caller does again."""

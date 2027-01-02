@@ -15,7 +15,8 @@ announcement: it drops no find, and it explains only the verdict of a branch tha
 
 A branch another transaction holds is not waited for, neither to end its red phase nor to judge it. That transaction may
 end without a change and so without an announcement, so its repository is taken again after each of `RETRIES`, and then
-with the sweep.
+with the sweep. This is no announcement of the repository: what a sweep finds meanwhile on another branch of it counts
+as any other find.
 
 A pass reads all its branches in the same few statements without a lock and judges them in the process. Only a branch
 whose verdict differs from what is stored is judged again under its lock and written, in a transaction of its own. One
@@ -29,7 +30,9 @@ again after each of `RETRIES`. What the pass wrote it looks at once more after t
 committed a verdict beside it and read the value of before; whoever commits last sees both. A value the sweep corrects
 although none of its branches changed with it is a missed event as well, and it logs that in the same way.
 
-What a pass committed goes to the pages in any case, also where a later part of it fails. Behind that a pass that
+What a pass committed goes to the pages in any case, also where a later part of it fails. Whether a repository is
+blocked goes there with its own commit (`frames.tell_org`), which brings the verdicts before it along: no later pass
+finds that change again, so a process that stops right after the commit must not lose it. Behind that a pass that
 changed something wakes the job that orders the repairs, with the causes it wrote (`agent_hub.redrepair`, ADR-4983),
 and sends the notices of the phases that began or ended (`notices.deliver`, ADR-4979), and a sweep those left over.
 """
@@ -57,6 +60,8 @@ RETRIES = tuple(timedelta(seconds=seconds) for seconds in (1, 2, 4, 8, 16))
 """How long after each try a repository is taken again that another transaction held, itself or a branch of it."""
 LOOKS = 2
 """How often a pass writes whether a repository is blocked and looks at it again after the commit."""
+Busy = dict[UUID, set[UUID]]
+"""The repositories another transaction holds, each with the branches of it that one does."""
 
 
 class Find(NamedTuple):
@@ -81,10 +86,11 @@ class Judged(NamedTuple):
 
 @dataclass(frozen=True)
 class Made:
-    """What a pass committed so far: the organizations whose page shows something differently, the notices it wrote,
-    and the causes it began, changed or ended."""
+    """What a pass committed so far: the organizations whose page shows something differently, those of them a commit
+    told of all of it (`told`), the notices it wrote, and the causes it began, changed or ended."""
 
     orgs: set[UUID] = field(default_factory=set)
+    told: set[UUID] = field(default_factory=set)
     notices: set[notices.Key] = field(default_factory=set)
     causes: set[UUID] = field(default_factory=set)
 
@@ -95,15 +101,18 @@ class Passes:
     def __init__(self) -> None:
         self.swept_at: datetime | None = None
         self.finds: dict[UUID, Find] = {}
+        self.heard: set[UUID] = set()
+        """The repositories announced to this pass, or to one before that did not come to its end."""
         self.owed: set[UUID] = set()
         """The repositories announced to a pass, or found by it, of which it could not store whether they are blocked:
-        the next pass takes them as announced."""
+        the next pass takes them, and that figure is no new find."""
         self.due: set[tuple[datetime, UUID]] = set()
         """The times that came (`told.Told.due`) for passes that did not come to their end; no announcement."""
         self.busy: dict[UUID, tuple[int, datetime]] = {}
         """The repositories another transaction held, themselves or a branch of theirs, with the number and the time of
-        the newest try asked for (`_retry`). The next pass takes them as announced: what the sweep found there is a find
-        already."""
+        the newest try asked for (`_retry`). The next pass takes them."""
+        self.held: set[UUID] = set()
+        """The branches another transaction held: what a sweep found there is a find already, and only there."""
 
     def run(self, context: Any) -> int:
         """One pass (module docstring); the number of branches judged."""
@@ -121,7 +130,7 @@ class Passes:
             raise
         finally:
             if made.orgs:
-                frames.send(sorted(made.orgs, key=str))
+                frames.send(made.orgs - made.told)
                 redrepair.announce(made.causes)
             if made.orgs or swept:
                 notices.deliver(context.pool, context.clock, made.notices)
@@ -130,13 +139,14 @@ class Passes:
         """`run` from `now`, which adds to `made` what it commits as it does."""
         announced = told.TOLD.take()
         self._report(announced, now)
-        announced |= self.owed | set(self.busy)
         # until `_block` read them: a read that fails before forgets none
-        self.owed |= announced
+        self.heard |= announced
+        self.owed |= self.heard
+        expected = set(self.owed)
         self.due |= told.TOLD.due(now)
         before = self.swept_at
         sweep = before is None or now - before >= timedelta(seconds=SWEEP_SECONDS)
-        asked = None if sweep else sorted(announced | {repo for _at, repo in self.due})
+        asked = None if sweep else sorted(expected | set(self.busy) | {repo for _at, repo in self.due})
         if sweep:
             self.swept_at = now
         if asked is not None and not asked:
@@ -148,10 +158,12 @@ class Passes:
         made.orgs.update(gone.org_id for gone in ended if gone.red)
         made.causes.update(causes)
         moved = {gone.repo_id for gone in ended}
-        busy = {gone.repo_id for gone in held}
+        busy: Busy = {}
+        for gone in held:
+            busy.setdefault(gone.repo_id, set()).add(gone.id)
         since = before if sweep else None  # None: what this pass finds is no find of the sweep
         if since is not None:
-            missed = [gone for gone in (*ended, *held) if gone.repo_id not in announced]
+            missed = [gone for gone in (*ended, *held) if not self._known(gone.repo_id, gone.id)]
             self.finds |= {gone.id: Find(gone.repo_id, gone.head, now) for gone in missed}
         with transaction(context.pool) as connection:
             found = store.standings(connection, now, asked)
@@ -164,22 +176,27 @@ class Passes:
             if judged.org is not None:
                 made.orgs.add(judged.org)
                 moved.add(one.repo_id)
-            if since is None or one.repo_id in announced:
+            if since is None or self._known(one.repo_id, one.id):
                 continue
             due = [at for at, repo in self.due if repo == one.repo_id]
             if not store.by_time(one, judged.said, since, now, due):
                 self.finds[one.id] = Find(one.repo_id, one.head, now)
         try:
-            stored = self._block(context, asked, made.orgs, busy)
+            stored = self._block(context, asked, made, busy)
         finally:
             self._retry(busy, now)
         if since is not None:
-            self.finds |= {repo: Find(repo, None, now, blocked=True) for repo in stored - moved - announced}
+            self.finds |= {repo: Find(repo, None, now, blocked=True) for repo in stored - moved - expected}
         return len(found)
 
-    def _judge(self, context: Any, one: store.Standing, now: datetime, busy: set[UUID]) -> Judged | None:
-        """Judge one branch and write what is new; None where nothing is, or where it failed. The repository of one
-        another transaction holds joins `busy`."""
+    def _known(self, repo: UUID, branch: UUID) -> bool:
+        """Whether what a sweep finds on `branch` of `repo` is no find of its own: an event announced the repository, or
+        another transaction held this very branch before."""
+        return repo in self.heard or branch in self.held
+
+    def _judge(self, context: Any, one: store.Standing, now: datetime, busy: Busy) -> Judged | None:
+        """Judge one branch and write what is new; None where nothing is, or where it failed. One another transaction
+        holds joins `busy`."""
         try:
             said = rules.decide(one.facts, now)
             if isinstance(said, rules.Wait) and said.until is not None:
@@ -196,10 +213,10 @@ class Passes:
         except Exception:
             LOG.exception("pulls.red_branches branch=%s not judged", one.id)
             return None
-        busy.add(one.repo_id)
+        busy.setdefault(one.repo_id, set()).add(one.id)
         return Judged(said, None)
 
-    def _retry(self, busy: set[UUID], now: datetime) -> None:
+    def _retry(self, busy: Busy, now: datetime) -> None:
         """Keep the repositories another transaction held, themselves or a branch of theirs, and wake the job for
         each after the next of `RETRIES`; after the last one only the sweep and other events bring it."""
         kept = {}
@@ -209,16 +226,16 @@ class Passes:
                 at, tries = now + RETRIES[tries], tries + 1
                 told.TOLD.remind(repo, at, now)
             kept[repo] = (tries, at)
-        self.busy = kept
+        self.busy, self.held = kept, {branch for branches in busy.values() for branch in branches}
 
-    def _block(self, context: Any, repos: list[UUID] | None, changed: set[UUID], busy: set[UUID]) -> set[UUID]:
+    def _block(self, context: Any, repos: list[UUID] | None, made: Made, busy: Busy) -> set[UUID]:
         """Store which of `repos`, or of all, are blocked; those whose stored value was another. One another transaction
         holds joins `busy`, and so does one that differs again after `LOOKS`."""
         found: set[UUID] = set()
         left: set[UUID] = set()  # held, or not written
         with transaction(context.pool) as connection:
             differ = store.unsettled(connection, repos)
-        self.owed, self.due = set(differ), set()
+        self.heard, self.owed, self.due = set(), set(differ), set()
         for _look in range(LOOKS):
             wrote = []
             for repo in differ:
@@ -226,16 +243,19 @@ class Passes:
                     with transaction(context.pool) as connection:
                         held = not store.hold(connection, repo)
                         org = None if held else store.block(connection, repo)
+                        if org is not None:
+                            frames.tell_org(connection, org)
                 except Exception:
                     LOG.exception("pulls.red_branches repo=%s not stored as blocked or free", repo)
                     left.add(repo)
                     continue
                 if held:
                     left.add(repo)
-                    busy.add(repo)
+                    busy.setdefault(repo, set())
                     found.add(repo)
                 elif org is not None:
-                    changed.add(org)
+                    made.orgs.add(org)
+                    made.told.add(org)
                     wrote.append(repo)
             found |= set(wrote)
             self.owed = left | set(wrote)
@@ -245,7 +265,8 @@ class Passes:
             with transaction(context.pool) as connection:
                 differ = store.unsettled(connection, wrote)
             self.owed = left | set(differ)
-        busy |= set(differ)
+        for repo in differ:
+            busy.setdefault(repo, set())
         return found
 
     def _report(self, announced: set[UUID], now: datetime) -> None:

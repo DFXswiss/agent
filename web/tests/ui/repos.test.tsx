@@ -1448,6 +1448,31 @@ describe('the verdict of the hub on the branches (ADR-4679)', () => {
     expect(screen.queryByTestId('repos.evidence.empty')).toBeNull();
   });
 
+  it('says what the hub leaves out only where the filters leave that branch and cause', async () => {
+    const t = await taskWorld();
+    const [full] = branches([{ ...rows, entries_total: 300 }, code]);
+    const green = staging!.light;
+    const shown = [{ ...develop, light: green }, { ...staging, light: full!.light }, { ...main, light: green }];
+    serveSummary(t, () => summary([summaryRepo({ branches: shown })]));
+    const path = `/o/${t.org}/repos/dfxswiss/backend/branches`;
+    // the list of the green branch is whole: no entry matches, and not only none of the loaded ones
+    const other = mount(t, `${path}?branch=main`);
+    expect(await screen.findByTestId('repos.evidence.all.none')).toBeInTheDocument();
+    expect(screen.queryByTestId('repos.evidence.capped')).toBeNull();
+    expect(screen.queryByTestId('repos.evidence.all.intro')).toBeNull();
+    other.unmount();
+    for (const [query, capped] of [
+      ['?branch=staging&cause=code', false],
+      ['?branch=staging&cause=rows', true],
+      ['', true],
+    ] as const) {
+      const page = mount(t, `${path}${query}`);
+      expect((await screen.findAllByTestId('repos.evidence')).length).toBeGreaterThan(0);
+      expect(screen.queryByTestId('repos.evidence.capped') !== null).toBe(capped);
+      page.unmount();
+    }
+  });
+
   it('names a branch without a verdict whose checks failed, also from an older hub', async () => {
     const t = await taskWorld();
     const { light: _light, ...older } = develop!;
