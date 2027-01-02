@@ -836,7 +836,7 @@ def _register_show(tree: Tree, group: Any) -> None:
 
 
 def register(tree: Tree) -> None:
-    group =tree.group("vault", "the agent vault: items sessions use without seeing them (a value only with show)")
+    group = tree.group("vault", "the agent vault: items sessions use without seeing them (a value only with show)")
     sub = tree.command(
         group,
         "list",
