@@ -195,7 +195,8 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   evidence of the current version (`_UNNAMED`), as the build of an earlier release - never on every pass; a pull
   request that cannot be merged as it is ages after `REBUILD_UNMERGEABLE_S` instead. The builds go by `_RANK`, the
   least recently built first within a rank: a live merge request or the release, then one that may be
-  finished by the reader's own rows (both reviews clean at the head, no failed check) or was taken out of draft, a head
+  finished by the reader's own rows (both reviews clean at the head, no failed check), was taken out of draft or waits
+  for the Ready the hub ordered (`_ORDERED`), a head
   without facts (no build yet, a moved head), any other change since the build, and only then the rebuilds of facts that
   merely aged, a finished pull request's first. Reviewed pull requests whose facts are older than `RENEW_S` take turns
   with the mere changes (`_RENEW_TURN`, `_RENEWAL_RANK`; incident of 2026-12-26: on a busy day the changes never
@@ -3787,16 +3788,29 @@ merge, and what waits for its Review 2 elsewhere."""
 _REDDENED = f"({_REVIEW1} AND p.ci = 'failure' AND (f.facts ->> 'checks') IS DISTINCT FROM 'failure')"
 """A check of a reviewed head failed and the kept facts do not say so yet: until they do, a decision still finds them
 without a failed check. Once they say it, a further event of the head waits for the reader like any change."""
+ORDERED_S = 3600
+"""How long after its record a Ready the hub ordered is still carried out (`prflow.store.LIVE_WINDOW`, which this module
+cannot import: the package `prflow` imports it)."""
+_ORDERED = (
+    "(p.draft AND EXISTS (SELECT 1 FROM hub.core_pull_intent o WHERE o.repo_id = p.repo_id AND o.number = p.number"
+    " AND o.head_sha = p.head_sha AND o.recorded_at > %(ordered)s AND o.kind = 'ready' AND o.mode = 'hub'"
+    " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_intent_run x WHERE x.org_id = o.org_id AND x.key = o.key)))"
+)
+"""A Ready the hub ordered for exactly the current head is not written yet (`agent_hub.prflow.ready`): it waits until
+the facts are not older than the pull request's newest change. Ready asks no check, so a failed one is no reason to
+leave these facts to the reader: DFXswiss/app#2723 was ordered out of draft on 2027-01-02 with a failed check, and five
+minutes later it was still a draft. Read by the index `core_pull_intent_pull`, then by the run's key."""
 _RANK = (
     f"(CASE WHEN {_FAILED} THEN 6 WHEN ({_REQUESTED} OR {_RELEASE}) THEN 0"
-    f" WHEN ({_FINISHED} OR {_READIED}) AND {_CHANGED} THEN 1"
+    f" WHEN ({_FINISHED} OR {_READIED} OR {_ORDERED}) AND {_CHANGED} THEN 1"
     f" WHEN {_MOVED} THEN 2 WHEN {_REVIEWED} AND {_CHANGED} THEN 2.5"
     f" WHEN {_CHANGED} THEN 3 WHEN {_FINISHED} THEN 4 WHEN {_UNMERGEABLE} THEN 6 ELSE 5 END)"
 )
 """The order of the builds (module docstring, "Due"): 0 a live merge request and the release pull request (`_RELEASE`),
 also when its facts merely aged; 1 a pull request that may be finished
-(`_FINISHED`) or was taken out of draft (`_READIED`) whose kept facts are not current; 2 a head without facts - no build
-yet or a moved head (`_MOVED`); 2.5 any other change of a head with a clean Review 1 (`_REVIEWED`, ADR-2939); 3 any
+(`_FINISHED`), was taken out of draft (`_READIED`) or waits for the Ready the hub ordered (`_ORDERED`) and whose kept
+facts are not current; 2 a head without facts - no build yet or a moved head (`_MOVED`);
+2.5 any other change of a head with a clean Review 1 (`_REVIEWED`, ADR-2939); 3 any
 other change of the row, its checks or its review comments since the build
 (`_CHANGED`): a push to the base changes every open pull request at once, and a new head never waits behind those; 4 one
 that may be finished whose facts merely aged; 5 facts that merely aged; 6 the aged facts of a pull request that cannot
@@ -3819,11 +3833,12 @@ _CLEAN = (
 """The reviews a merge of the current head needs are clean: both, or Review 1 alone where the setting of the repository
 and the base names it or an admin released the pull request or its task (`mergerules.NAMED`)."""
 _AWAITED = (
-    f"({_REQUESTED} OR {_RELEASE} OR ({_CLEAN} AND p.ci <> 'failure'"
+    f"({_REQUESTED} OR {_RELEASE} OR {_ORDERED} OR ({_CLEAN} AND p.ci <> 'failure'"
     " AND NOT coalesce(p.mergeable = 'conflict' AND p.mergeable_current, false)))"
 )
 """A merge or a Ready may wait for these facts, by the hub's own rows: a live merge request, the release pull request
-(`_RELEASE`), or clean reviews (`_CLEAN`) without a failed check or a conflict, also while the checks still run. The few
+(`_RELEASE`), a Ready the hub ordered (`_ORDERED`), or clean
+reviews (`_CLEAN`) without a failed check or a conflict, also while the checks still run. The few
 pull requests `build_told` still builds while the budget is scarce."""
 _OWED = (
     "("
@@ -3896,12 +3911,12 @@ _ASKED = "(p.repo_id, p.number) IN (SELECT * FROM unnest(%(asked_repos)s::uuid[]
 right after one that failed."""
 _TOLD_RANK = _RANK.replace(
     f"(CASE WHEN {_FAILED}",
-    f"(CASE WHEN {_ASKED} AND ({_REQUESTED} OR {_RELEASE} OR {_FINISHED} OR {_REVIEW1} OR {_READIED} OR {_MOVED})"
-    f" THEN 0.5 WHEN {_FAILED}",
+    f"(CASE WHEN {_ASKED} AND ({_REQUESTED} OR {_RELEASE} OR {_FINISHED} OR {_REVIEW1} OR {_READIED} OR {_MOVED}"
+    f" OR {_ORDERED}) THEN 0.5 WHEN {_FAILED}",
     1,
 ).replace(
     f" WHEN ({_FINISHED}",
-    f" WHEN {_TOLD} AND {_CHANGED} AND ({_REVIEWED} OR {_REDDENED} OR {_READIED} OR {_MOVED})"
+    f" WHEN {_TOLD} AND {_CHANGED} AND ({_REVIEWED} OR {_REDDENED} OR {_READIED} OR {_MOVED} OR {_ORDERED})"
     f" THEN 0.5 WHEN ({_FINISHED}",
     1,
 )
@@ -3979,7 +3994,7 @@ after a repeated one (`REPEATS`); it decides nothing about the build."""
 _DUE = (
     f"SELECT p.repo_id, p.number, r.full_name, GREATEST(p.read_at, p.changed_at), {_COORDINATED},"
     f" COALESCE(p.changed_at, p.read_at), {_LAGGING}, f.repo_id IS NULL,"
-    f" {_FIRST}, {_TRIGGER}"
+    f" {_FIRST}, {_TRIGGER}, {_ORDERED}"
     + _DUE_BODY
     # by `_RANK`: every change before every rebuild of facts that merely aged (incidents of 2026-12-22 and 2026-12-24)
     + f" ORDER BY {_RANK}, f.built_at ASC NULLS FIRST, p.repo_id, p.number LIMIT %(limit)s"
@@ -4045,7 +4060,8 @@ class Due:
     kept facts are older than it and no build failed since (`_LAGGING`) rather than only aged, and `unbuilt` whether it
     has no build at all, for the lag (`_take`); `first` whether it comes first on either turn (`_FIRST`);
     `trigger` why it is due, in the words of `buildhours`, for the count of the builds and to know a repeated one
-    (`REPEATS`)."""
+    (`REPEATS`); `ordered` whether a Ready the hub ordered waits for the facts (`_ORDERED`), so the job that writes it
+    begins right after the build (`build_told`)."""
 
     repo_id: UUID
     number: int
@@ -4058,6 +4074,7 @@ class Due:
     unbuilt: bool = False
     first: bool = False
     trigger: str = buildhours.CHANGED
+    ordered: bool = False
 
 
 def _why(trigger: str, *, renew: bool, asked: bool) -> str:
@@ -4069,9 +4086,10 @@ def _why(trigger: str, *, renew: bool, asked: bool) -> str:
 
 
 def _params(now: datetime) -> dict[str, Any]:
-    """The times of `_STALE`, `_RETRYING`, `_RENEWABLE`, `_OVERDUE` and `_WAITING`, and whether the hub
+    """The times of `_STALE`, `_RETRYING`, `_RENEWABLE`, `_OVERDUE`, `_ORDERED` and `_WAITING`, and whether the hub
     merges by itself, without which no Review 2 follows a merge (`selfmerge.on`)."""
     return {
+        "ordered": now - timedelta(seconds=ORDERED_S),
         "self_merge": selfmerge.on(),
         "stale": now - timedelta(seconds=REBUILD_S),
         "stale_unmergeable": now - timedelta(seconds=REBUILD_UNMERGEABLE_S),
@@ -4144,12 +4162,13 @@ def due(
             str(row[2]),
             cast(datetime, row[3]),
             row[4] is True,
-            prepared and bool(row[10]),
+            prepared and bool(row[11]),
             cast(datetime | None, row[5]),
             row[6] is True,
             row[7] is True,
             row[8] is True,
             _why(str(row[9]), renew=renew, asked=(row[0], row[1]) in asked),
+            row[10] is True,
         )
         for row in rows
     ]
@@ -5490,7 +5509,7 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], 
             state.now_at.discard(key)
             _IN_LANE.discard(key)
         if state.kept > before:
-            if key in state.asked:
+            if key in state.asked or job.pull.ordered:
                 wake(hubdecide.READY_JOB)  # a recorded Ready may have waited for these facts
             repaired = not missed and (key in state.asked or job.pull.trigger in REPEATS)
             _decide(context, state, job, patient=True)
