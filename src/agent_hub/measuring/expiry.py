@@ -24,11 +24,16 @@ old"): the job `measuring.renew` tells the admins of the organization once it ha
   time begins, in a notice that counts only such rows. The rows of a notice follow from the lists, so an episode ends
   by itself and needs no column. Once a row is too old the branch is red, which `branch.red` tells.
 - **At once** (KONZEPT E-105): what begins with an event - a VM that ended or was lost, a run that ended, a list of
-  develop read or refused, a pull request of a run that moved, another lead time - is told right after its commit, on
-  the notification worker (`agent_hub.measuring.signals`). Only what the time alone begins waits for the job.
+  develop read or refused, a pull request of a run that moved, another lead time, a new admin, a preference switched on
+  while nobody was told - is told right after its commit, on the notification worker (`agent_hub.measuring.signals`).
+  Only what the time alone begins waits for the job. The job tells the two apart by judging what it knows now at the
+  time of the last look (`_missed`): a warning that had begun by then is one an event brought. It leaves that one to the
+  event path for `SETTLES`, then tells it and logs it as a defect of that path (`MISSED_METRIC`). A process that has not
+  looked yet takes the time of the pass before, so it also logs what began while no hub ran.
 - **By one hub at a time**: each repository has a transaction of its own under the lock of its starts (`store.lock`),
   which writes the rows and sends the frames with its commit (`rules.tell_rows`). So no second hub and no restart tells
-  an episode twice. An error holds up its own repository alone.
+  an episode twice. It waits for a lock for `HOLDING_MS` at most, so that it holds up no other notification, and comes
+  again behind the work that waits. An error holds up its own repository alone.
 - Only the hub of `night.ENVIRONMENT` warns, as only it renews.
 """
 
@@ -42,6 +47,7 @@ from uuid import UUID
 
 from agent_hub.db.pool import transaction
 from agent_hub.github_access import IN_EFFECT
+from agent_hub.jobs.turns import HOLDING_MS, REFUSED, bound
 from agent_hub.measuring import night, plan, publish, renewal, rules, settings, store
 from agent_hub.notifications import preferences
 from agent_hub.notifications import rules as notifications
@@ -74,6 +80,30 @@ _NEWEST = (
     " ORDER BY created_at DESC, id DESC LIMIT 1"
 )
 """The newest notice of a repository, whose ID begins the reference; by the index of the kinds."""
+EVERY = timedelta(minutes=5)
+"""The time between two passes of the job."""
+SETTLES = timedelta(seconds=15)
+"""How long the job leaves a warning that an event began to the event path, as `standstill.SETTLES`."""
+MISSED_METRIC = "agent_measuring_expiry_missed_total"
+"""One per warning the job told instead of the event path."""
+_LOOKED: dict[UUID, datetime] = {}
+"""When this process last looked at each repository, whatever it found."""
+_LEFT: dict[UUID, datetime] = {}
+"""Since when the job leaves the warning of a repository to the event path."""
+
+
+class Settling(Exception):
+    """The look after the event that began the warning may still be on its way (`SETTLES`)."""
+
+
+@dataclass(frozen=True)
+class Open:
+    """What a notice says: up to when its rows end, how many they are, when the first one ends, and why."""
+
+    until: datetime
+    rows: int
+    first: datetime
+    reasons: set[str]
 
 
 @dataclass(frozen=True)
@@ -197,9 +227,8 @@ def _told_until(connection: store.Connection, repo_id: UUID) -> datetime | None:
     return None if found is None else kinds.expiring_until(found[0])
 
 
-def _warn(connection: store.Connection, read: Read, now: datetime) -> bool:
-    """Tell the admins of the rows of one repository that nobody renews in time; False when there is nothing to tell."""
-    store.lock(connection, read.id)
+def _open(connection: store.Connection, read: Read, now: datetime) -> Open | None:
+    """What a notice of the repository would say at `now`, None when there is nothing to tell."""
     repo = next((repo for repo in plan.repositories(connection, read.org_id) if repo.id == read.id), None)
     setting = settings.read(connection, read.org_id)
     warning = owner.SOON if repo is None or setting is None else min(owner.SOON, setting.lead / 2)
@@ -217,7 +246,7 @@ def _warn(connection: store.Connection, read: Read, now: datetime) -> bool:
     }
     ends = {**due, **{row: ends_at for row, (ends_at, _repaired) in ending.items()}}
     if all(ends_at > soon for ends_at in ends.values()):
-        return False
+        return None
     waiting = _reasons(connection, read, due, repo=repo, setting=setting, now=now) if due else {}
     waiting |= _unignored(connection, read, ending, now)
     told = _told_until(connection, read.id)
@@ -226,39 +255,60 @@ def _warn(connection: store.Connection, read: Read, now: datetime) -> bool:
         waiting = {row: why for row, why in waiting.items() if ends[row] > told}
     reasons = {row: why for row, why in waiting.items() if why is not None}
     if all(ends[row] > soon for row in reasons):
+        return None
+    return Open(until, len(reasons), min(ends[row] for row in reasons), set(reasons.values()))
+
+
+def _missed(connection: store.Connection, read: Read, now: datetime) -> bool:
+    """Whether the warning the job found began with an event and not with the time: what is known now gave it already
+    when the hub last looked at the repository, or, before this process looked, at the time of the pass before."""
+    return _open(connection, read, min(now, _LOOKED.get(read.id, now - EVERY))) is not None
+
+
+def _warn(connection: store.Connection, read: Read, now: datetime, *, passing: bool) -> bool:
+    """Tell the admins of the rows of one repository that nobody renews in time; False when there is nothing to tell.
+    `Settling` when the job (`passing`) found what an event began a moment ago and its look has still to tell."""
+    bound(connection, HOLDING_MS)
+    store.lock(connection, read.id)
+    found = _open(connection, read, now)
+    admins = [] if found is None else [row[0] for row in connection.execute(_ADMINS, (read.org_id,)).fetchall()]
+    people = sorted(set(admins) - preferences.switched_off(connection, admins, kinds.PREFERENCE)) if admins else []
+    if found is None or not people:
+        _LEFT.pop(read.id, None)
         return False
-    admins = [row[0] for row in connection.execute(_ADMINS, (read.org_id,)).fetchall()]
-    people = sorted(set(admins) - preferences.switched_off(connection, admins, kinds.PREFERENCE))
-    if not people:
-        return False
+    missed = passing and _missed(connection, read, now)
+    if missed and now - _LEFT.setdefault(read.id, now) < SETTLES:
+        raise Settling
     ref = kinds.expiring_ref(
-        read.id,
-        until,
-        rows=len(reasons),
-        first=min(ends[row] for row in reasons),
-        reasons=set(reasons.values()),
-        name=read.name,
+        read.id, found.until, rows=found.rows, first=found.first, reasons=found.reasons, name=read.name
     )
     notifications.branch_rule(connection, kinds.BRANCH_EXPIRING, people, now, org_id=read.org_id, ref=ref)
     notifications.tell_rows(connection, notifications.branch_rows(connection, kinds.BRANCH_EXPIRING, ref))
-    causes = ",".join(sorted(set(reasons.values())))
-    LOG.warning("measuring.renew repository=%s rows=%d not renewed in time: %s", read.id, len(reasons), causes)
+    causes = ",".join(sorted(found.reasons))
+    LOG.warning("measuring.renew repository=%s rows=%d not renewed in time: %s", read.id, found.rows, causes)
+    if missed:
+        LOG.warning("metric %s repository=%s: the event path did not tell the warning", MISSED_METRIC, read.id)
+    _LEFT.pop(read.id, None)
     return True
 
 
-def warn_waiting(context: Any) -> int:
-    """The last step of the job `measuring.renew`, and the look after an event (`agent_hub.measuring.signals`): the
-    number of repositories whose admins it told."""
+def warn_waiting(context: Any, *, passing: bool = False) -> tuple[int, bool]:
+    """The last step of the job `measuring.renew` (`passing`), and the look after an event
+    (`agent_hub.measuring.signals`): the number of repositories whose admins it told, and whether one is left to a look
+    soon, because another transaction holds its starts or the job leaves it to the event path for `SETTLES`."""
     if context.config.features.environment != night.ENVIRONMENT:
-        return 0
+        return 0, False
     now = context.clock()
     with transaction(context.pool) as connection:
         found = [Read(*row) for row in connection.execute(_READ).fetchall()]
-    count = 0
+    count, left = 0, False
     for read in found:
         try:
             with transaction(context.pool) as connection:
-                count += _warn(connection, read, now)
+                count += _warn(connection, read, now, passing=passing)
+            _LOOKED[read.id] = now
+        except (Settling, *REFUSED):
+            left = True
         except Exception:  # the other repositories are told all the same, and the next pass looks again
             LOG.exception("measuring.renew repository=%s: no warning written", read.id)
-    return count
+    return count, left

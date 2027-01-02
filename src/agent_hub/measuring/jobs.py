@@ -14,8 +14,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from agent_hub.jobs import Job
-from agent_hub.measuring.expiry import warn_waiting
+from agent_hub.jobs import Job, next_pass
+from agent_hub.measuring import expiry
 from agent_hub.measuring.night import start_waiting
 from agent_hub.measuring.place import place_waiting
 from agent_hub.measuring.plan import plan_waiting
@@ -25,7 +25,8 @@ from agent_hub.measuring.sources import fetch_waiting
 from agent_hub.measuring.standstill import watch
 
 NIGHT_SECONDS = 60.0
-RENEW_SECONDS = 300.0
+RENEW = "measuring.renew"
+RENEW_SECONDS = expiry.EVERY.total_seconds()
 """The lead time of a renewal is hours, so a few minutes change nothing."""
 PLAN_SECONDS = 5.0
 PLACE_SECONDS = 5.0
@@ -45,16 +46,18 @@ def night(context: Any) -> int:
 
 def renew(context: Any) -> int:
     """The job `measuring.renew`; the number of runs it started. It warns last, of what these starts left, and also
-    after a failure of them."""
+    after a failure of them. Its next pass comes soon when a warning is left to it (`expiry.SETTLES`)."""
     try:
         return renew_waiting(context)
     finally:
-        warn_waiting(context)
+        _told, left = expiry.warn_waiting(context, passing=True)
+        if left:
+            next_pass(RENEW, expiry.SETTLES.total_seconds())
 
 
 JOBS = (
     Job("measuring.night", NIGHT_SECONDS, night, initial_delay_seconds=NIGHT_SECONDS),
-    Job("measuring.renew", RENEW_SECONDS, renew, initial_delay_seconds=NIGHT_SECONDS),
+    Job(RENEW, RENEW_SECONDS, renew, initial_delay_seconds=NIGHT_SECONDS, wakeable=True),
     Job("measuring.plan", PLAN_SECONDS, plan_waiting, initial_delay_seconds=PLAN_SECONDS),
     Job("measuring.place", PLACE_SECONDS, place_waiting, initial_delay_seconds=PLACE_SECONDS),
     Job("measuring.source", SOURCE_SECONDS, fetch_waiting, initial_delay_seconds=SOURCE_SECONDS),

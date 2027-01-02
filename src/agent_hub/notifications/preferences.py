@@ -26,6 +26,8 @@ from agent_hub.notifications import kinds
 Connection = psycopg.Connection[Any]
 FIELD = "work_notifications"
 POINTER = f"/{FIELD}"
+CHANGED = "notifications.preferences"
+"""The signal (`user_id`) that a person's preferences changed, sent after the commit."""
 
 
 _state = {"taken": True}

@@ -405,7 +405,12 @@ So each pass of `measuring.renew` ends with a look at every repository whose lis
 - **An ignored row that is red for another reason than its age** counts too: a failed run, a time over its maximum, one nobody measured and one the hub cannot read turn develop red when their ignore ends, and no renewal is for them.
   The end of the ignore is their time, and the reason is `ignore_ends`, or `to_merge` while an open pull request repairs them.
 - **At once** ([E-105](../KONZEPT.md#e-105)): what begins with an event is told right after its commit, on the notification worker: a VM that ended or was lost, a run that ended, a list of develop read or refused, a pull request of a run that moved, another lead time (signals `measuring.moved` and `measuring.rows`).
+  So is an episode nobody could be told of, once a person becomes an admin (`log.appended`) or switches the preference on (`notifications.preferences`).
   A burst of events gives one look after the last one; only what the time alone begins waits for the job.
+  The look waits at most 320 ms for the lock of the starts and then comes again behind the other notifications.
+  The job judges what it knows now at the time of the last look: a warning that had begun by then is one an event brought.
+  It leaves that one to the event path for 15 seconds, then tells it and logs it as a defect of that path, with the ID of the repository alone (`agent_measuring_expiry_missed_total`).
+  A hub process that has not looked yet takes the time of the pass before, so it also logs what began while no hub ran.
 - **One notice per episode**: it names the repository, how many rows end within the warning time and the 6 hours after it (`TOGETHER`, or as long again as a shorter warning time), when the first one ends, and every reason.
   The reasons are `ignore_ends`, `not_measured`, `no_task`, `to_merge`, `tries_spent`, `stopped`, `no_device`, `stands_still`, `no_result`, `lists_refused`, `lists_not_read`, `run_under_way` and `not_started`.
   While a row that ends up to the last moment the notice covers is neither renewed nor too old, none of these rows is told again.
@@ -417,7 +422,7 @@ So each pass of `measuring.renew` ends with a look at every repository whose lis
   A notice keeps the reasons of its moment: what changes within the episode, such as a result that then waits for its merge, is told by no second one.
   A row already too old is not told here: the branch is red then, which `branch.red` tells ([ADR-4979](4979-the-responsible-people-hear-once-of-a-red-branch.md)).
   The lists of a branch other than develop have no warning.
-  Who becomes an admin or switches the preference on hears of an episode nobody was told of with the next pass of the job.
+  Who becomes an admin or switches the preference on while an episode was told to others hears only of the next one.
 
 ## Consequences
 

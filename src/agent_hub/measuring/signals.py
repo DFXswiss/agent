@@ -11,6 +11,8 @@
 After either the same worker tells the admins of the rows that nothing renews in time any more
 (`agent_hub.measuring.expiry.warn_waiting`), so a warning that begins with an event does not wait for the next pass of
 the job (KONZEPT E-105). It is queued last, so of a burst of events one look follows, and always one after the last.
+The same look follows `log.appended`, since an entry of the organization's log may bring the first admin to tell, and
+`notifications.preferences` (`preferences.CHANGED`), since a person may have switched the notices on.
 """
 
 from __future__ import annotations
@@ -20,12 +22,16 @@ from typing import Any
 
 from agent_hub import signals
 from agent_hub.measuring import expiry, renewal, rules, standstill
+from agent_hub.notifications import preferences
 from agent_hub.notifications import signals as worker
 
 
 def warn(context: Any) -> None:
-    """The look after an event; one function, by which `queue_last` knows that it waits already."""
-    expiry.warn_waiting(context)
+    """The look after an event; one function, by which `queue_last` knows that it waits already. It comes again behind
+    what waits then when another transaction held the starts of a repository for too long."""
+    _told, left = expiry.warn_waiting(context)
+    if left:
+        worker.queue_last(warn)
 
 
 def on_moved(_name: str, ids: Mapping[str, Any]) -> None:
@@ -36,8 +42,13 @@ def on_moved(_name: str, ids: Mapping[str, Any]) -> None:
     worker.queue_last(warn)
 
 
-def on_rows(_name: str, _ids: Mapping[str, Any]) -> None:
+def on_look(_name: str, _ids: Mapping[str, Any]) -> None:
     worker.queue_last(warn)
 
 
-SUBSCRIBERS: Mapping[str, Sequence[signals.Subscriber]] = {rules.MOVED: [on_moved], rules.ROWS: [on_rows]}
+SUBSCRIBERS: Mapping[str, Sequence[signals.Subscriber]] = {
+    rules.MOVED: [on_moved],
+    rules.ROWS: [on_look],
+    "log.appended": [on_look],
+    preferences.CHANGED: [on_look],
+}

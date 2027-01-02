@@ -14,6 +14,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub import signals
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.measuring import expiry, jobs, night, renewal, repositories, rules, store
@@ -64,7 +65,15 @@ def context(desk: Desk, now: datetime, environment: str = night.ENVIRONMENT) -> 
 
 
 def warned(desk: Desk, now: datetime) -> int:
-    return expiry.warn_waiting(context(desk, now))
+    """The look after an event; no other transaction holds the starts."""
+    told, left = expiry.warn_waiting(context(desk, now))
+    assert not left
+    return told
+
+
+def passed(desk: Desk, now: datetime) -> tuple[int, bool]:
+    """The last step of a pass of the job."""
+    return expiry.warn_waiting(context(desk, now), passing=True)
 
 
 def notices(desk: Desk) -> list[tuple[str, int, str, list[str]]]:
@@ -396,21 +405,90 @@ def test_the_job_warns_in_production_alone_and_after_its_starts(
     desk: Desk, seed: Seed, core: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     [job] = [job for job in jobs.JOBS if job.name == "measuring.renew"]
+    soon: list[tuple[str, float]] = []
+    monkeypatch.setattr(jobs, "next_pass", lambda name, seconds: soon.append((name, seconds)))
     assert job.run(context(desk, NOON)) == 1
-    assert reasons(desk) == [["no_result"]]  # of the run it started just before
+    assert (reasons(desk), soon) == ([], [("measuring.renew", 15.0)])  # the row was due before this first pass
+    now = NOON + expiry.SETTLES
+    assert job.run(context(desk, now)) == 0
+    assert (reasons(desk), len(soon)) == ([["no_result"]], 1)  # of the run it started just before
     seed.run(FORGOTTEN, {})
     seed.run(UNSET, {})
-    fail(seed, NOON)
-    assert job.run(context(desk, NOON, "staging")) == 0
+    fail(seed, now)
+    assert job.run(context(desk, now, "staging")) == 0
     assert notices(desk) == []
 
     def broken(_context: Any) -> int:
         raise ValueError
 
     monkeypatch.setattr(jobs, "renew_waiting", broken)
-    with pytest.raises(ValueError):  # noqa: PT011 - the job's own error, not one of the warning
-        job.run(context(desk, NOON))
+    for after in (timedelta(0), expiry.SETTLES):
+        with pytest.raises(ValueError):  # noqa: PT011 - the job's own error, not one of the warning
+            job.run(context(desk, now + after))
     assert reasons(desk) == [["no_task"]]
+
+
+@pytest.mark.parametrize("lost", [False, True])
+def test_the_job_tells_a_lost_event_from_the_time(
+    desk: Desk, seed: Seed, core: str, caplog: pytest.LogCaptureFixture, lost: bool
+) -> None:
+    """A warning the time began is told at once; one an event began is left to the event path for a moment, then told
+    and logged as a defect of that path (KONZEPT E-105)."""
+    seed.run(UNSET, {})
+    if lost:
+        seed.run(AGED, {"at": RUN + 2 * DAY, "row": ROW})
+    assert passed(desk, SOON - MINUTE) == (0, False)
+    if lost:  # the row is old again, and no signal says so
+        seed.run(AGED, {"at": RUN - HOUR, "row": ROW})
+        assert passed(desk, SOON) == (0, True)
+        assert notices(desk) == []
+    assert passed(desk, SOON + expiry.SETTLES) == (1, False)
+    assert reasons(desk) == [["no_task"]]
+    assert (f"metric {expiry.MISSED_METRIC} repository={core}" in caplog.text) is lost
+    assert passed(desk, SOON + 5 * MINUTE) == (0, False)
+
+
+def test_an_event_that_tells_in_time_is_no_lost_one(
+    desk: Desk, seed: Seed, core: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    seed.run(UNSET, {})
+    assert passed(desk, SOON + HOUR) == (0, True)
+    assert warned(desk, SOON + HOUR) == 1
+    assert passed(desk, SOON + HOUR + expiry.SETTLES) == (0, False)
+    assert expiry.MISSED_METRIC not in caplog.text
+
+
+def test_a_new_admin_hears_at_once_of_what_nobody_was_told(desk: Desk, seed: Seed, core: str) -> None:
+    """Not with the next pass of the job: the entry of the organization's log brings the look."""
+    role = "UPDATE hub.org_member SET role = %(role)s WHERE principal_id = %(user)s"
+    seed.run(UNSET, {})
+    seed.run(role, {"role": "member", "user": desk.scene.admin.id})
+    assert warned(desk, SOON) == 0
+    seed.run(role, {"role": "admin", "user": desk.scene.admin.id})
+    with prompted(context(desk, SOON)):
+        signals.emit("log.appended", org_id=UUID(desk.scene.org), seq=1)
+    assert reasons(desk) == [["no_task"]]
+
+
+def test_who_switches_the_notices_on_hears_at_once_of_what_nobody_was_told(desk: Desk, seed: Seed, core: str) -> None:
+    seed.run(UNSET, {})
+    for wanted in (False, True):
+        body = {"model_access": "auto", "model_id": None, "locale": "en", "work_notifications": {"branches": wanted}}
+        with prompted(context(desk, SOON)):
+            answer = desk.scene.admin.browser.put("/v1/me/settings", json=body)
+            assert answer.status_code == 200, answer.text
+        assert reasons(desk) == ([["no_task"]] if wanted else [])
+
+
+def test_the_look_waits_for_no_start_for_long(desk: Desk, seed: Seed, core: str) -> None:
+    """The worker tells every notification: a held repository is left to a look behind the work that waits."""
+    seed.run(UNSET, {})
+    with transaction(desk.hub.pool) as holder:
+        store.lock(holder, UUID(core))
+        began = time.perf_counter()
+        assert expiry.warn_waiting(context(desk, SOON)) == (0, True)
+        assert time.perf_counter() - began < 5
+    assert warned(desk, SOON) == 1
 
 
 def test_an_error_holds_up_its_own_repository_alone(
@@ -421,10 +499,10 @@ def test_an_error_holds_up_its_own_repository_alone(
     seed.run(UNSET, {})
     warn = expiry._warn
 
-    def half(connection: Any, read: expiry.Read, now: datetime) -> bool:
+    def half(connection: Any, read: expiry.Read, now: datetime, *, passing: bool) -> bool:
         if read.id == back[0]:
             raise ValueError
-        return warn(connection, read, now)
+        return warn(connection, read, now, passing=passing)
 
     monkeypatch.setattr(expiry, "_warn", half)
     assert warned(desk, SOON) == 1

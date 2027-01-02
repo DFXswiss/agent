@@ -2628,7 +2628,8 @@ Between the nights the job `measuring.renew` (every 300 s, `agent_hub.measuring.
 From 04:45 on the night ends such a run and measures its rows with its own.
 Last, each pass tells the admins of an organization of the rows that are too old within 12 hours, or within half of a shorter `renew_hours`, and that no VM renews in time, once per repository and episode (`branch.expiring`, `agent_hub.measuring.expiry`): of every repository whose lists of develop the hub reads, measured or not, and also without a setting.
 An ignored row that is red for its result counts by the end of its ignore.
-What begins with an event is told right after its commit on the notification worker (signals `measuring.moved` and `measuring.rows`), not with the next pass.
+What begins with an event is told right after its commit on the notification worker (signals `measuring.moved`, `measuring.rows`, `log.appended` and `notifications.preferences`), not with the next pass.
+One the job finds all the same it tells 15 seconds later and logs as a defect of the event path (`agent_measuring_expiry_missed_total`).
 
 1. **Placement**: the hub's job `measuring.place` (every 5 s, at most 20 VMs a round, `agent_hub.measuring.place`) places the waiting VMs: first the urgent ones, the one whose row is too old first before the others, then the one that enters results, then the longest.
    Urgent is a VM of a run of `measuring.renew` that measures or enters a row which is too old within `renew_hours` (`renewal.urgent`); the run of a night and one by hand have none.
