@@ -224,8 +224,8 @@ def assign(
 ) -> dict[str, Any]:
     """The answer of an accepted `task.capture` (module docstring; `refusal` passed `entry`): the entry's open
     target with `existing`, else the target it assigns, captured before when the request names none; `chosen`: what a
-    captured task runs (`requests.combination`). A captured task takes the profile of the asking session, without the one
-    the hub computes for an orchestrator session, as a subagent does (`agent_hub.tasks.repair_due`)."""
+    captured task runs (`requests.combination`). A captured task takes the profile of the asking session, without the
+    one the hub computes for an orchestrator session, as a subagent does (`agent_hub.tasks.repair_due`)."""
     if entry.held is not None:
         return {"target": _shown(connection, entry.held, request, task, owner), "existing": True}
     target = None if request.task_id is None else UUID(request.task_id)

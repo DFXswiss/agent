@@ -319,6 +319,7 @@ def test_a_named_task_says_its_wait_when_only_the_hour_made_it_due(red: Red) -> 
         _capture(red, f"run{number}")
     assert _run(red) == {"started": 3}
     task = _named(red)
+    red.writer.execute("UPDATE hub.task SET state = 'idle' WHERE id = %s", (task,))  # as one without a session is
     _ignored(red)
     assert _record(red, task, derived=True)[1] != "repair_place"
     assert _run(red, OVER_HOUR) == {"full": 1}
