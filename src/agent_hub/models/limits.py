@@ -290,11 +290,6 @@ answer, and a request sent just before the gateway got the new version is answer
 former token on a device other than the renewing one was measured 138 s after the write (production, 2026-12-11 to
 2026-12-14); 180 s is a margin over that, not a bound. The cost: a freshly written record whose token is really dead
 is not blocked by its refusals for up to this long."""
-LOOK_BACK = GRACE + REACH
-"""How far before an order its session's earlier orders are read (`_ORDERED`): a session that was on the access this
-long before the order is past `GRACE` there, also for an observation the device dates up to `REACH` before the order
-(its clock may run behind the hub's). One dated earlier still may be graced: a `429` then
-marks nothing, and a `401` or `403` does not block at once."""
 ONE_ACT = timedelta(seconds=600)
 DFX_KEY_TIME = timedelta(seconds=120)
 REFUSED_MODEL_TIME = timedelta(hours=6)
@@ -803,8 +798,8 @@ class Observed:
     """The session may have run on another access before the order (`ordered_before`): an earlier order of it named
     another access, or named one and no runner carried it out. False for a session whose earlier orders all named this
     access or none (an order without a kind: a wait, no access) - its first placement above all: no request of it can
-    have carried an access before, so a `401`/`403` within `GRACE` is a fact about this access (`_judge`). True as well
-    for a session that was on the access `LOOK_BACK` before the order: nothing earlier is read, its grace is over."""
+    have carried an access before, so a `401`/`403` within `GRACE` is a fact about this access (`_judge`). Past the
+    grace it is not asked, and the read may have ended before it found out: True then says nothing (`_ORDERED`)."""
 
 
 _ORDERED = (
@@ -821,8 +816,8 @@ _ORDERED = (
     + " IS DISTINCT FROM "
     + ACCESS_KEY.format(key="o.chosen", order="o")
     + " AS other) x WHERE p.session_id = o.session_id AND p.seq < o.seq AND p.kind IS NOT NULL"
-    f" AND (x.other OR p.decided_at <= o.decided_at - interval '{LOOK_BACK.total_seconds():.0f} seconds')"
-    " ORDER BY p.seq DESC LIMIT 1) e ON true WHERE o.session_id = %s AND o.seq = %s"
+    " AND (x.other OR p.decided_at <= %(settled)s::timestamptz)"
+    " ORDER BY p.seq DESC LIMIT 1) e ON true WHERE o.session_id = %(session)s AND o.seq = %(seq)s"
 )
 """The order `seq` of a session: its access key, the time the session was put on that access and whether an earlier
 order of the session may have provisioned another access (`Observed.before`) - one with a kind that named another
@@ -833,24 +828,44 @@ moves or ends a wait on the same access starts none, also when the waiting order
 neither does a wait without an access before a move to another one: that access has the time of its own order.
 
 The log of a session grows for its whole life, so the read goes backwards from the order and ends at the first one that
-settles the question: such an earlier order, or one on the same access at least `LOOK_BACK` older than the order. There
-the grace is over whatever came before, so the time is that order's and `Observed.before` stays True (may have). Of the
-orders with a kind the read takes only those of the last `LOOK_BACK` and one more; the orders without a kind of one
-uninterrupted wait right before them are passed over one by one
-(`tests/platform/hub/models/test_limits_ordered_timing.py`)."""
+settles the question: such an earlier order, or one on the same access made at `settled` or before, `GRACE` before the
+observation. For that observation the grace is over whatever came before, so the read changes none of its effects: the
+time it gives is past the grace as well, and `Observed.before`, True then, is not asked. Every observation within the
+grace gets the time and the `before` of the whole log, however early its device dates it. Without `settled` (NULL) only
+an order on another access ends the read.
+
+Of the orders with a kind the read takes those made after `settled` and one more: a few for an observation of now, all
+of them for one dated before the session's first order. The orders without a kind of one uninterrupted wait right
+before them are passed over one by one (`tests/platform/hub/models/test_limits_ordered_timing.py`)."""
 
 
-def ordered(connection: Connection, session: UUID, seq: int) -> tuple[str | None, datetime] | None:
+def _before(at: datetime, span: timedelta) -> datetime | str:
+    """The time `span` before `at`, as the parameter of a statement. `at` is a device's word and may be the earliest
+    time a `datetime` holds: where nothing that early can be expressed it is the database's `-infinity`, no cutoff, so
+    the item is judged as every very early one and never fails the push of its device."""
+    try:
+        return at - span
+    except OverflowError:
+        return "-infinity"
+
+
+def ordered(
+    connection: Connection, session: UUID, seq: int, at: datetime | None = None
+) -> tuple[str | None, datetime] | None:
     """The access key of the session's order `seq` (None for an order no runner carried out, or an access without a
-    key) and the time the session was put on it (`_ORDERED`); None for an order the hub never made."""
-    found = ordered_before(connection, session, seq)
+    key) and the time the session was put on it (`_ORDERED`); None for an order the hub never made. `at`: the time of
+    the observation it is read for, past whose grace the read ends; without it the time is exact for every one."""
+    found = ordered_before(connection, session, seq, at)
     return None if found is None else found[:2]
 
 
-def ordered_before(connection: Connection, session: UUID, seq: int) -> tuple[str | None, datetime, bool] | None:
+def ordered_before(
+    connection: Connection, session: UUID, seq: int, at: datetime | None = None
+) -> tuple[str | None, datetime, bool] | None:
     """`ordered` with `Observed.before`: whether an earlier order of the session may have provisioned another
-    access."""
-    row = connection.execute(_ORDERED, (session, seq)).fetchone()
+    access. A time so early that `GRACE` cannot be taken from it is read without a cutoff, as the whole log."""
+    settled = None if at is None else _before(at, GRACE)
+    row = connection.execute(_ORDERED, {"session": session, "seq": seq, "settled": settled}).fetchone()
     return None if row is None else (row[0], row[1], bool(row[2]))
 
 
@@ -882,9 +897,9 @@ def _pool(connection: Connection, seen: Observed, key: str) -> tuple[str, dateti
     if seen.status != "429":
         replaced = _replaced(connection, seen, key)
         guard = GRACE if replaced is None else REACH
-        if replaced or _renewed_since(connection, key, seen.at - guard):
+        if replaced or _renewed_since(connection, key, _before(seen.at, guard)):
             return NONE, None
-    acted = connection.execute(_ACTED, (seen.session, seen.at - ONE_ACT)).fetchone()
+    acted = connection.execute(_ACTED, (seen.session, _before(seen.at, ONE_ACT))).fetchone()
     if seen.status == "429":
         if acted is None and _marked(connection, key, seen.at):
             # everybody knows already: no new limit and no act, so the session can still mark the one it moves to
@@ -923,7 +938,7 @@ def _subscription(connection: Connection, seen: Observed, key: str) -> tuple[str
         # fact about the new one
         replaced = _own_replaced(connection, seen, key)
         guard = GRACE if replaced is None else REACH
-        if replaced or _renewed_since(connection, key, seen.at - guard):
+        if replaced or _renewed_since(connection, key, _before(seen.at, guard)):
             return NONE, None
         return (COUNTED if seen.status == "429" else BLOCKED), None
     return _pool(connection, seen, key)
@@ -960,11 +975,10 @@ def _own_login(key: str) -> tuple[str, str]:
     return owner, FIRST_SUBSCRIPTION if family is None else f"{family}_subscription"
 
 
-def _renewed_since(connection: Connection, key: str, since: datetime) -> bool:
-    """The subscription record of the access `key` was written after `since` (the owner's own record of the key's
-    program, or the record of the organization the key names): the refused request may still have carried the token
-    its renewal revoked, so the refusal is no fact about the record of now. A removed record has
-    no write."""
+def _renewed_since(connection: Connection, key: str, since: datetime | str) -> bool:
+    """The subscription record of the access `key` was written after `since` (`_before`; the owner's own record of the
+    key's program, or the record of the organization the key names): the refused request may still have carried the
+    token its renewal revoked, so the refusal is no fact about the record of now. A removed record has no write."""
     if key.startswith(OWN):
         owner, kind = _own_login(key)
         connection.execute(_OWNER_SHARED, (owner,))
@@ -1097,7 +1111,7 @@ def _late(connection: Connection, seen: Observed) -> bool:
         return False
     until = seen.at + wait
     values = {
-        "since": seen.at - LONGEST_WAIT,
+        "since": _before(seen.at, LONGEST_WAIT),
         "from": until - SAME_RESET,
         "to": until + SAME_RESET,
         "key": seen.key,
@@ -1307,7 +1321,7 @@ def read(
             "at": fetched,
             "cause": ENDED_BY_READING,
             "key": key,
-            "settled": fetched - SETTLED,
+            "settled": _before(fetched, SETTLED),
             "unknown": None in windows,
             "full": [resets for resets in windows if resets is not None],
             "same": SAME_RESET,

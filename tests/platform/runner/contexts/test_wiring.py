@@ -711,7 +711,7 @@ def test_a_creator_s_link_refused_for_an_adoption_is_sent_again_after_its_row(ri
         ck.store.refuse["link"] = (409, "id_conflict")
         assert await prlinks.round(ck.contexts) == 1
         del ck.store.refuse["link"]
-        assert await prlinks.round(ck.contexts) == 0  # refused for good until the hub took the row
+        assert await prlinks.round(ck.contexts) == 0  # put off: due after its backoff, or with the row
         ck.contexts.wake.clear()
         assert await involvement.round(ck.contexts) == 1
         assert ck.contexts.wake.is_set()
