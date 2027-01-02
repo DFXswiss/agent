@@ -81,7 +81,7 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    An ended one of the batch is not kept, so its turn among the ended ones comes.
    What is opened meanwhile is named by its own event and decided then, so its turn is left out and it does not prolong the walk.
    When a page of it fails, the walk ends there, and nothing of the other statement runs in that pass; the next one begins with the first page of the open pull requests again and decides each one it lists.
-   It goes on at no position it kept (#5758): the end of the ended decisions follows a walk in the same pass, so a walk in parts over several passes has to carry over which decisions still have to end, which ones were whole and which turns were missed, for an error that is rare and at the cost of decisions that only say the same again.
+   It goes on at no position it kept (#5758): the end of the ended decisions follows a walk in the same pass, so a walk in parts over several passes has to carry over which decisions still have to end, which ones were whole and which turns were missed; for an error that is rare, that saves only decisions that say the same again.
    So a name waits for the step or look that runs and one look more, and behind other names for these and the one step they went ahead of.
    After an event that outdated facts it waits, besides what runs, for the look at every view, the step back and a second look, which runs when a view aged meanwhile or the last look began 0.5 s ago: at most 1.35 s while each takes at most 0.45 s.
    The same holds for a name that comes during the look of the batch, since the step back after that look takes no names.
