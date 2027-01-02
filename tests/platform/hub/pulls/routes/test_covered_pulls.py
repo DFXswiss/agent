@@ -917,9 +917,9 @@ def test_the_states_hold_every_open_pull_request_page_by_page(
     works = {repo for repo, _number in names([row for row in whole["pulls"] if not row["display_only"]])}
     assert works == {"example-org/core", "example-org/other"}
     assert [(one["repo"], one["reader"], one["read_error"], one["display_only"]) for one in whole["repos"]] == [
-        ("example-org/core", "not_configured", None, False),
-        ("example-org/extra", "not_configured", None, True),
-        ("example-org/other", "not_configured", None, False),
+        ("example-org/core", "ok", None, False),
+        ("example-org/extra", "ok", None, True),
+        ("example-org/other", "ok", None, False),
         ("example-org/tool", "ok", None, True),
         ("second-org/zoo", "ok", None, True),
     ]

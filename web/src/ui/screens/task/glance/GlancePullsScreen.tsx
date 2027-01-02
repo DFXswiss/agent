@@ -4,9 +4,9 @@
 // 100; "The newest 100 of n are shown" when the task has more), each as its card of the head (`PullCard`), in the shared
 // sub-page shell: the way back to the task, a search over repository, number, title and branches (the text in the
 // fragment `#q=`), the order (newest first, the hub's, or oldest first, `?sort=oldest`) and the windowed list.
-// The glance is read as on the task page (`useGlance`: again on the task's frames, after a reconnect and every minute);
-// the task's row is read first when the store does not hold it (a link opened directly), and a failure of that read is
-// the page's error. While the hub has no glance (the switch `task_glance` off, an older hub) the page says so.
+// The glance is read as on the task page (`useGlance`: again on the task's frames and on `pulls`, after a reconnect and
+// every minute); the task's row is read first when the store does not hold it (a link opened directly), and a failure of
+// that read is the page's error. While the hub has no glance (the switch `task_glance` off, an older hub) the page says so.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { parseTime } from '../../../../core/encoding/time';

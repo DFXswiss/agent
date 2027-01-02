@@ -239,8 +239,8 @@ def test_a_delivery_announces_the_pull_requests_it_changed_and_wakes_the_job(mon
     ]
     handoff.enqueue(pulls, DirtyQueue())
     assert set(TOLD.known()) == {(repo, 1)}
-    # the build, the pass that plans the checks of a new head, and the one that stores what holds each merge
-    every = ["pulls.ready", "cicontrol.plan", "evaluation.hold"]
+    # the build, the pass that plans the checks of a new head, the one that stores what holds each merge and the counts
+    every = ["pulls.ready", "cicontrol.plan", "evaluation.hold", "pulls.counts"]
     assert woken == every
     handoff.enqueue([handoff.Read(Key.repo(repo), "issues")], DirtyQueue())
     assert woken == every

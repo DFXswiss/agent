@@ -816,6 +816,8 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 - `hub.core_pull_wait` (#4684): what the next step of an own open pull request waits for and since when, worked out by the hub for its guard; no route shows it.
 - `hub.core_pull_shown`, `hub.core_pull_counted`, `hub.core_repo_worked`, `hub.core_pull_figure`, `hub.core_pull_open_slot`, `hub.core_pull_open_point`, `hub.core_pull_open_window` (#4386): what the page of the open pull requests shows, worked out by the hub from rows examined here.
   Their scopes are the setting, a workgroup and a person in it; the figures per reach of Part 3 become one more scope.
+- `hub.core_pull_count` (#5241): how many open pull requests each core repository has, worked out by the hub from rows examined here, for everybody and per person who ignores some.
+  The filter of Part 3 comes before it per repository; the row over all repositories becomes one per reach.
 - `hub.core_pull_person_figure` (#4725): the figures of the same page per responsible person, already per reach, here the workgroups a member reads; the repositories of Part 3 become a second part of that reach.
 - `hub.pull_life`, `hub.pull_life_repo`, `hub.pull_course`, `hub.pull_course_line` (#4735): when the pull requests of the repositories that page counts were open, and its chart over time per the same reach; Part 3 changes that reach alone.
 - `hub.covered_repo`, `hub.covered_pull`, `hub.covered_cursor` ([ADR-4518](../adr/4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md)): per organization and repository, for display only.

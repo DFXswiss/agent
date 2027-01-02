@@ -9,7 +9,7 @@ within `decide.SPACING_SECONDS` (`decide.outdated`), and the end of the validity
 
 `evaluation.hold` stores what holds the merge of each of them, which every page reads (`agent_hub.evaluation.hold`,
 KONZEPT E-101, ADR-1869 section 7), in every state of the switches. Each change of a decision begins its next
-pass, as does every other event that changes its answer.
+pass, as does every other event that changes its answer; the events of `hold.SPACING_SECONDS` are one pass.
 """
 
 from __future__ import annotations
@@ -20,5 +20,5 @@ from agent_hub.jobs import Job
 
 JOBS = (
     Job(JOB, INTERVAL_SECONDS, run, initial_delay_seconds=INTERVAL_SECONDS, wakeable=True),
-    Job(hold.JOB, hold.INTERVAL_SECONDS, hold.run_job, wakeable=True),
+    Job(hold.JOB, hold.INTERVAL_SECONDS, hold.run_job, wakeable=True, spacing_seconds=hold.SPACING_SECONDS),
 )

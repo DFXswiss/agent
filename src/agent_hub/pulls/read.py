@@ -14,14 +14,15 @@ there: no statement here reads the hub's merge decision to say what holds a pull
   `draft`, `conflict`, `red`, `merge_ready`, `superseded` among the counted ones by class, `release` (the open release
   pull requests, never counted) and `open_issues`; the totals over the repositories and the number of blocked
   repositories. With a `Choice` (contracts/changes/LISTS-REPOSITORIES.md) the
-  repositories are filtered, ordered and cut; the totals stay those of every listed repository. Each branch has the
+  repositories are filtered, ordered and cut; the totals stay those of every listed repository. The counts of pull
+  requests are stored before the request (`agent_hub.pulls.counts`, KONZEPT E-101). Each branch has the
   stored verdict of the hub in `light`: green or red, since when and why (`agent_hub.pulls.redbranch`, ADR-4679), read
   in a second statement. Each cause there has its `repair`, and a repository its `repair_owner`
   (`agent_hub.redrepair.read`, ADR-4983), one more statement each.
 - `pulls`: the pull requests of the listed repositories with every stored field of section 4 and their task, filtered
   (`Filter`), at most `PULLS_MAX` per page, newest repository row and number first; `next` names the last one for the
-  next page (`after`); `limit` makes a page shorter, and the first page can count the pull requests of the filter
-  (`total`, at most `TOTAL_MAX` + 1) in a second statement, only when it does not hold them all. With `counted_as` it
+  next page (`after`); `limit` makes a page shorter, and the first page can name the stored number of the pull requests
+  of the filter (`total`, at most `TOTAL_MAX` + 1), none where the hub stores none (`_stored`). With `counted_as` it
   lists exactly the open pull requests of one repository that a count of the overview page of a GitHub owner counts
   (`agent_hub.pulls.owner`, ADR-2895).
 - `pull`: one pull request of a listed repository, addressed by its `owner/name` and number, with the checks of its
@@ -52,14 +53,14 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, LiteralString
 from uuid import UUID
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
-from agent_hub.pulls import overview, owner, review_source, tasks
+from agent_hub.pulls import counts, overview, owner, review_source, tasks
 from agent_hub.pulls.ignores import IGNORED, NOT_IGNORED
 from agent_hub.pulls.redbranch.store import Light, lights, shown
 from agent_hub.redrepair import read as redrepair
@@ -67,12 +68,10 @@ from agent_hub.redrepair import read as redrepair
 PULLS_MAX = 1000
 CHANGES_MAX = 1000
 TOTAL_MAX = 1000
-"""The count of a filter (`total` of `pulls`) ends at one more, which says "more than": the merged pull requests of a
-repository grow for ever, and the row of each one changed since the last vacuum is read to count it, up to 316 ms for
-10,000 open ones from a cold disk (ADR-1191, docs/platform/hub-call-inventory/V37.md)."""
+"""The `total` of `pulls` ends at one more, which says "more than" (contracts/changes/LISTS-REPOSITORIES.md)."""
 ROWS_MAX = 50
-"""The most rows a `limit` of `summary` and of `pulls` asks for: a page that loads on by itself reads short pages, and a
-count (`total`) goes only with such a page, never with one of `PULLS_MAX` rows (ADR-1191)."""
+"""The most rows a `limit` of `summary` and of `pulls` asks for: a page that loads on by itself reads short pages, and
+`total` goes only with such a page, never with one of `PULLS_MAX` rows (ADR-1191)."""
 BLOCKERS_MAX = 64
 """The most blockers a stored decision holds (the CHECK of `hub.core_pull_decision`), so the most a request can ask
 for."""
@@ -161,53 +160,14 @@ rest of the route's transaction: their up to `ignores.IGNORE_MAX` rows lie scatt
 asks the disk for the next 64 of them at once instead of waiting for each (ADR-1191, V37 has the times). Without the
 second setting the planner may read the whole table for them while it has no statistics."""
 
-COUNT_COLUMNS: LiteralString = (
-    "count(*) FILTER (WHERE p.counted) AS open,"
-    " count(*) FILTER (WHERE p.counted AND p.class = 'draft') AS draft,"
-    " count(*) FILTER (WHERE p.counted AND p.class = 'conflict') AS conflict,"
-    " count(*) FILTER (WHERE p.counted AND p.class = 'red') AS red,"
-    " count(*) FILTER (WHERE p.counted AND p.class = 'superseded') AS superseded,"
-    " count(*) FILTER (WHERE p.release) AS release"
-)
-"""The counts of the open pull requests `p` (`COUNTS`) without `merge_ready` (`READY`), over columns the index
-`core_pull_open_counts` holds. The summary counts them once over the open pull requests of
-the listed repositories (`c`, each repository by its own range of that index: grouped over all of them at once, the
-planner may sort every open pull request in a file first, 100 ms at 50,000, ADR-1191) and once over those the caller
-ignores (`x`, from the caller's few rows by `core_pull_ignore_user`, each pull request by its key) and answers the
-difference: a probe per pull request would cost the summary the 100 ms it had then (ADR-1137 section 7)."""
-READY_CLASSES = ("merge_ready", "superseded")
-"""The classes of a counted pull request whose stored `merge_ready` can be true (`agent_hub.pulls.derive.derive` writes
-both together: `superseded` and `release` come before `merge_ready`, every class between them excludes it, and a
-release pull request is not counted)."""
-READY: LiteralString = "p.counted AND p.class IN ('" + "', '".join(READY_CLASSES) + "') AND " + _SHOWN["merge_ready"]
-"""Whether the summary counts `p` as `merge_ready`: the stored column every row answers, so a pull request the hub holds
-is none of them. No index holds it, so the summary counts these in a read of their own (`m`) over the classes
-`READY_CLASSES` alone: beside the other counts it would make the summary read all rows of the table instead of the index
-(ADR-1191). The ignored ones (`x`) are counted by the same condition, so the difference never counts a pull request on
-one side only."""
-
 SUMMARY: LiteralString = (
-    "WITH listed AS MATERIALIZED (SELECT r.id, r.full_name, r.alias, r.github_id, r.private, r.default_branch,"
-    " r.listed_at, r.read_at, r.read_error, r.open_issues, r.reader, r.reconcile_seconds, r.reader_reset_at,"
-    " r.blocked FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL AND r.coordinated),"
-    " x AS (SELECT p.repo_id, "
-    + COUNT_COLUMNS
-    + ", count(*) FILTER (WHERE "
-    + READY
-    + ") AS merge_ready, count(*) AS ignored"
-    " FROM hub.core_pull_ignore i JOIN hub.core_pull p ON p.id = i.core_pull_id"
-    " WHERE i.user_id = %(user)s AND i.removed_at IS NULL AND p.state = 'open' GROUP BY p.repo_id)"
-    " SELECT r.id, r.full_name, r.alias, r.github_id, r.private, r.default_branch, r.listed_at, r.read_at,"
-    " r.read_error, r.open_issues, r.reader, r.reconcile_seconds, r.reader_reset_at,"
-    " c.open - coalesce(x.open, 0), c.draft - coalesce(x.draft, 0), c.conflict - coalesce(x.conflict, 0),"
-    " c.red - coalesce(x.red, 0), m.merge_ready - coalesce(x.merge_ready, 0), c.superseded - coalesce(x.superseded, 0),"
-    " c.release - coalesce(x.release, 0), b.branches, coalesce(x.ignored, 0), r.blocked"
-    " FROM listed r LEFT JOIN x ON x.repo_id = r.id CROSS JOIN LATERAL (SELECT "
-    + COUNT_COLUMNS
-    + " FROM hub.core_pull p"
-    " WHERE p.repo_id = r.id AND p.state = 'open') c"
-    " CROSS JOIN LATERAL (SELECT count(*) AS merge_ready FROM hub.core_pull p"
-    " WHERE p.repo_id = r.id AND p.state = 'open' AND " + READY + ") m"
+    "SELECT r.id, r.full_name, r.alias, r.github_id, r.private, r.default_branch, r.listed_at, r.read_at,"
+    " r.read_error, r.open_issues, r.reader, r.reconcile_seconds, r.reader_reset_at, "
+    + ", ".join("coalesce(n." + name + ", 0)" for name in COUNTS)
+    + ", b.branches, coalesce(n.ignored, 0), r.blocked FROM (SELECT r.* FROM hub.core_repo r WHERE "
+    + counts.LISTED
+    + " OFFSET 0) r LEFT JOIN LATERAL (SELECT n.* FROM hub.core_pull_count n WHERE n.org_id = r.org_id"
+    " AND n.repo_id = r.id" + counts.CHOSEN + ") n ON true"
     " CROSS JOIN LATERAL (SELECT coalesce(jsonb_agg(jsonb_build_object('name', b.name, 'head_sha', b.head_sha,"
     " 'ci', b.ci, 'ci_counts', b.ci_counts, 'read_at', b.read_at) ORDER BY b.listed_at, b.name), '[]'::jsonb)"
     " AS branches FROM hub.core_branch b WHERE b.repo_id = r.id AND b.unlisted_at IS NULL) b"
@@ -215,7 +175,34 @@ SUMMARY: LiteralString = (
 )
 """The summary of the core repositories (module docstring): a repository the hub reads only for the overview of
 ADR-1516 (`coordinated` false) is no row of it, nor of the list, one pull request or the feed below (each reads
-`r.coordinated`); only `agent_hub.pulls.overview.counts` counts its pull requests."""
+`r.coordinated`); only `agent_hub.pulls.overview.counts` counts its pull requests. The counts are the ones the job
+`pulls.counts` stored for the caller (`agent_hub.pulls.counts`); a repository without a row was listed a moment ago, and
+none of its pull requests is stored yet."""
+TOTALS: LiteralString = (
+    "SELECT "
+    + ", ".join("n." + name for name in counts.SUMMARY)
+    + " FROM hub.core_pull_count n WHERE n.org_id = %(org)s AND n.repo_id IS NULL"
+    + counts.CHOSEN
+)
+"""The counts over every listed repository, stored as they are answered."""
+TOTAL: LiteralString = (
+    "SELECT {count} FROM hub.core_pull_count n WHERE n.org_id = %(org)s AND n.repo_id = (SELECT r.id"
+    " FROM hub.core_repo r WHERE "
+    + counts.LISTED
+    + " AND (r.full_name = %(repo)s OR r.alias = %(repo)s) LIMIT 1)"
+    + counts.CHOSEN
+)
+"""One stored count (`_stored`) of a repository."""
+ALL: LiteralString = (
+    "SELECT {count} FROM hub.core_pull_count n WHERE n.org_id = %(org)s AND n.repo_id IS NULL" + counts.CHOSEN
+)
+"""The same over every listed repository."""
+STATE_COUNTS: Mapping[str, LiteralString] = {name: "n.state_" + name for name in COUNTED_AS}
+LISTED_AS: Mapping[str, LiteralString] = {
+    **{name: "n.listed_" + name for name in ("draft", "conflict", "red", "waiting", "superseded")},
+    "merge_ready": "n.listed_ready",
+}
+"""The stored count of a list of one class without a release pull request."""
 
 MIGRATIONS: LiteralString = (
     "(SELECT f.facts ->> 'migrations_shown' FROM hub.core_pull_facts f"
@@ -484,18 +471,18 @@ def summary(connection: Any, org: UUID, user: UUID, *, choice: Choice | None = N
     """`GET /v1/orgs/{org}/pulls/summary` (module docstring): the counts of `user`, without what `user` ignores.
     `choice` picks the repositories out of the rows the statement reads anyway: the totals need every one of them."""
     connection.execute(NO_JIT)
-    rows = connection.execute(SUMMARY, {"org": org, "user": user}, prepare=PREPARE).fetchall()
+    params = {"org": org, "user": user}
+    rows = connection.execute(SUMMARY, params, prepare=PREPARE).fetchall()
+    stored = connection.execute(TOTALS, params).fetchone() or [0] * len(counts.SUMMARY)
+    of_all = dict(zip(counts.SUMMARY, map(int, stored), strict=True))
     verdicts = {(light.repo_id, light.branch): light for light in lights(connection, org)}
     repairs, repairers = redrepair.repairs(connection, org), redrepair.owners(connection, org)
     evidence = choice is not None and choice.evidence
     repos: list[dict[str, Any]] = []
-    totals = dict.fromkeys((*COUNTS, "open_issues"), 0)
+    totals = {**{name: of_all[name] for name in COUNTS}, "open_issues": sum(row[9] or 0 for row in rows)}
     for row in rows:
         branches = [_branch(item, verdicts.get((row[0], item["name"])), repairs, evidence=evidence) for item in row[20]]
-        counts: dict[str, Any] = {name: int(value) for name, value in zip(COUNTS, row[13:20], strict=True)}
-        counts["open_issues"] = row[9]
-        for name, value in counts.items():
-            totals[name] += value or 0
+        figures: dict[str, Any] = {name: int(value) for name, value in zip(COUNTS, row[13:20], strict=True)}
         repos.append(
             {
                 "id": str(row[0]),
@@ -510,7 +497,7 @@ def summary(connection: Any, org: UUID, user: UUID, *, choice: Choice | None = N
                 "reader": {"state": row[10], "reconcile_seconds": row[11], "reset_at": _time(row[12])},
                 "branches": branches,
                 "blocked": row[22],
-                "counts": counts,
+                "counts": {**figures, "open_issues": row[9]},
                 "ignored": int(row[21]),
                 "repair_owner": repairers.get(row[0]),
             }
@@ -520,7 +507,7 @@ def summary(connection: Any, org: UUID, user: UUID, *, choice: Choice | None = N
         "repos": repos,
         "totals": totals,
         "blocked": len(blocked),
-        "ignored": sum(repo["ignored"] for repo in repos),
+        "ignored": of_all["ignored"],
     }
     if choice is None:
         return answer
@@ -621,15 +608,32 @@ def _filtered(
     return source, pulls_of + " WHERE " + " AND ".join(clauses), params
 
 
-def _total(connection: Any, org: UUID, user: UUID, found: Filter, *, records: bool) -> int:
-    """The pull requests of the filter, at most `TOTAL_MAX` + 1 (`total`). The pull requests of a repository are counted
-    in no order on purpose: they come from its range of an index either way, and with one the planner sorted all of
-    them first (measured with 90,000 in one repository: 39 instead of 5 ms)."""
-    source, matching, params = _filtered(org, user, replace(found, after=None), records)
-    pulls_of: LiteralString = " CROSS JOIN LATERAL (SELECT 1 FROM " + matching + " OFFSET 0) p"
-    query: LiteralString = "SELECT count(*) FROM (SELECT 1" + source + pulls_of + " LIMIT %(most)s) c"
-    row = connection.execute(query, {**params, "most": TOTAL_MAX + 1}, prepare=False).fetchone()
-    return int(row[0])
+def _stored(found: Filter) -> LiteralString | None:
+    """The count of `hub.core_pull_count` that is the number of the pull requests of this filter; None where the
+    background stores none: of an author, of those without a task, of the merged and closed ones, by `mergeable` or
+    `merge_ready`, and of `class`, `release` and `ignored` in a combination no page offers."""
+    if found.state != "open" or found.no_task:
+        return None
+    if any(value is not None for value in (found.author, found.mergeable, found.merge_ready)):
+        return None
+    if found.counted_as is not None:
+        return None if found.pull_class is not None else STATE_COUNTS[found.counted_as]
+    if found.ignored:
+        return "n.ignored" if found.release is None and found.pull_class is None else None
+    if found.release or (found.release is None and found.pull_class == "release"):
+        return "n.release" if found.pull_class in (None, "release") else None
+    return "n.listed" if found.pull_class is None else LISTED_AS.get(found.pull_class)
+
+
+def _total(connection: Any, org: UUID, user: UUID, found: Filter) -> int | None:
+    """The stored number of the pull requests of the filter, at most `TOTAL_MAX` + 1 (`total`); None where none is
+    stored: no request counts (KONZEPT E-101)."""
+    column = _stored(found)
+    if column is None:
+        return None
+    query: LiteralString = TOTAL.replace("{count}", column) if found.repo else ALL.replace("{count}", column)
+    row = connection.execute(query, {"org": org, "user": user, "repo": found.repo}).fetchone()
+    return None if row is None else min(int(row[0]), TOTAL_MAX + 1)
 
 
 def pulls(
@@ -645,7 +649,7 @@ def pulls(
     """`GET /v1/orgs/{org}/pulls` (module docstring): the list of `user`; `records` is the switch
     `records_decide` (`review_source.params`). The filters `class` and `merge_ready` select what the rows answer. A page
     holds at most `limit` pull requests; with `total` the first page also says how many the filter has (a later page
-    never)."""
+    never), where that number is stored or the page holds them all."""
     _after(connection, KNOWN_PULL, org, found.after)
     source, matching, filtered = _filtered(org, user, found, records)
     params = {**filtered, "limit": limit + 1}
@@ -680,7 +684,9 @@ def pulls(
     more = len(rows) > limit
     answer: dict[str, Any] = {"pulls": items, "more": more, "next": items[-1]["id"] if more else None}
     if total and found.after is None:
-        answer["total"] = _total(connection, org, user, found, records=records) if more else len(items)
+        number = _total(connection, org, user, found) if more else len(items)
+        if number is not None:
+            answer["total"] = number
     return answer
 
 

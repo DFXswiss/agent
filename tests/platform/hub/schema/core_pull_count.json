@@ -1,0 +1,41 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["org_id", "uuid"],
+    ["repo_id", "uuid"],
+    ["user_id", "uuid"],
+    ["open", "integer"],
+    ["draft", "integer"],
+    ["conflict", "integer"],
+    ["red", "integer"],
+    ["merge_ready", "integer"],
+    ["superseded", "integer"],
+    ["release", "integer"],
+    ["ignored", "integer"],
+    ["listed", "integer"],
+    ["listed_draft", "integer"],
+    ["listed_conflict", "integer"],
+    ["listed_red", "integer"],
+    ["listed_ready", "integer"],
+    ["listed_waiting", "integer"],
+    ["listed_superseded", "integer"],
+    ["state_open", "integer"],
+    ["state_conflict", "integer"],
+    ["state_red", "integer"],
+    ["state_ready", "integer"],
+    ["state_review", "integer"],
+    ["state_progress", "integer"],
+    ["stored_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["id"],
+  "indexes": ["(org_id, repo_id, user_id) NULLS NOT DISTINCT"],
+  "plaintext_allowed": ["repo_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "plaintext_allowed": ["the repository's row ID, as every core table names it (ADR-1137), no text"],
+    "columns": [
+      "how many open pull requests each core repository has, counted before a page asks (KONZEPT E-101, migration",
+      "20270101183200_core_pull_count)"
+    ]
+  }
+}

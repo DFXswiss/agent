@@ -4063,10 +4063,12 @@ The search stands on the list page: "Search a pull request" in the head leads th
 Its orders are the newest number first (the hub's), the oldest first and the last change first (`?sort=oldest`, `?sort=updated`).
 The hub counts up to 1,000; above that the link says "Show all, more than 1,000".
 A live frame reads the pages the list holds again and shows them at once, so the reader keeps the place.
+It asks for their pull requests in at most three reads at once, so a longer list takes no longer: the reads overlap by ten, and in a list of more than 120 the last one takes all that follows, without `limit`.
+Only where more came or went than they overlap does one more read take what is missing, up to the pull requests the list held.
 The user's own ignore list (ADR-1035 amendment 1): "Ignore" and "Unignore" on each pull request
 (`POST /v1/orgs/{org}/pulls/ignores`, `POST .../ignores/{id}/remove`) and "Show ignored" (`ignored=1`), which lists only
 the ignored ones.
-Every frame `pulls` of the org reads the pages again; the pages compute no figure (owner rule 2026-12-10).
+Every frame `pulls` of the org reads the pages again, one read at a time: each answer is shown, and the frames that come meanwhile are one more read after it ([KONZEPT E-105](../KONZEPT.md#e-105)); the pages compute no figure (owner rule 2026-12-10).
 
 The measuring runs ([ADR-2852](../adr/2852-the-hub-measures-develop-every-night.md)) have their page `/o/:org/repos/measuring`, which the head of the landing page links.
 It reads `GET /v1/orgs/{org}/measuring-runs` and again on the frame `pulls` with `measuring`, which the hub sends when a standstill of a run begins or ends.

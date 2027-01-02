@@ -1699,7 +1699,8 @@ The platform never writes an allowed-signers list: the line of a retired approva
     the figures of all of them (`totals`, `null` without data, never `0`), how many have no current data (`missing`), the ignored entries that expire first (at most 10, with `target` as in the result of `task.capture`, §9);
     per repository how many measurements and tests are ignored, each with its state and the time it was read, the most first and with the query `limit` (1 to 50) only the first ones (`ignored_by_repo`, `totals.repos` counts them all, [ADR-3234](../adr/3234-ignored-measurements-and-tests-per-repository.md));
     per repository its open pull requests by state, the CI of its branches, its open release pull requests with what holds them (`holds`) and the counts of its two lists on `develop` and `staging`;
-    everything is read from the hub's tables and judged at the time of the read; read log `read.org.github`;
+    the counts of the open pull requests by state are stored before the request by the job `pulls.counts` (`hub.core_pull_count`), `null` until it counted them;
+    everything is read from the hub's tables, and all but those counts judged at the time of the read; read log `read.org.github`;
     an owner without such a repository `404 not_found`, the same answer as for a caller who is no member
 - Endpoint: `GET /v1/orgs/{org}/github/{owner}/entries?list&repo&branch&state&after` **(new, [ADR-2895](../adr/2895-the-overview-page-of-a-github-owner.md))**
   - Right: org:member
@@ -6315,6 +6316,8 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     `state` is `waiting`, `rerun`, `measuring`, `ordered`, `paused`, `shared` or `person`, and `reason` says why (contracts/changes/ADR-4983.md); `shares` names the branch whose repair it shares.
     `repair_owner` of a repository is `{owner_id, wg_id, set_at}`, null without the setting.
   - Every count leaves out the open pull requests the caller ignores; `ignored` names how many open ones it left out, per repository and in total **(ADR-1035 amendment 1)**.
+  - The counts of pull requests, per repository and in `totals`, are stored before the request (`hub.core_pull_count`, [KONZEPT E-101](../KONZEPT.md#e-101)): every event that changes one wakes the job `pulls.counts`, which sends the frame `pulls` after it stored them.
+    Where only the counts of persons who ignore pull requests changed, only those of them get it who are members of the organization when the job counts.
   - The query picks the repositories of `repos` (contracts/changes/LISTS-REPOSITORIES.md); `totals`, `blocked` and `ignored` stay those of every listed one.
     `show` is `blocked` or `superseded` (with superseded pull requests), `repo` one repository (`owner/name` or an alias).
     `sort` is `name`, `open`, `merge_ready`, `red`, `conflict`, `draft` or `open_issues`, each with `_asc` or `_desc`; equal ones keep the order they were listed in, and a repository without the figure stands last.
@@ -6329,6 +6332,8 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - `merge_ready`, the class `merge_ready`, both filters and every count of them hold only while the hub's stored merge decision holds nothing (ADR-1869 section 7, contracts/changes/PULL-MERGE-HOLD.md).
     `merge_hold` (`{kind, found:{code, values}}`) names the condition of the merge that holds a pull request whose reviews, checks and merge state are clean, as the tree of the merge conditions names it, else null; its class is `waiting`.
   - `limit` (1–50, without it 1000) makes a page shorter, and with it `total=true` adds `total` to the first page: the pull requests of the filter, at most 1,001, which says more than 1,000 (contracts/changes/LISTS-REPOSITORIES.md).
+    No request counts them ([KONZEPT E-101](../KONZEPT.md#e-101)): the number is the one stored in `hub.core_pull_count`, or the number of rows when the page holds them all.
+    `total` is absent where none is stored: with `author`, `task`, `mergeable`, `merge_ready` or a `state` other than `open`, and for `class`, `release`, `ignored` and `counted_as` in a combination no page offers.
   - At most 1000 per page, newest repository row and number first; `more` true: the next page with `after` the ID `next`; an `after` that names no pull request of the organization is `400 request_invalid`.
     No pull request is on two pages; one that enters or leaves the filter between two pages can be on none of them.
   - `repo` an `owner/name` or an alias, `state` default `open`, `task=none` only those without a task; `task` is the responsible task of ADR-1137 §6 (`agent_hub.pulls.tasks.responsible_join`, in the route's one statement), `{id, number, state, last_activity_at, living, via, source, role}` (`via` `created`, `working`, `created_closed` or `title`), or null.
@@ -6794,6 +6799,7 @@ A refused client waits the
     With `measuring` true it says that the standstill of a measuring run began or ended (ADR-2852 point 20), or that other rows of develop need a person (`given_up`, §4.22): the pages of the measuring runs read them again, and the frame says nothing of a pull request.
     The registration of a review record (check H3f of `POST /v1/device/operations`) sends it as well, after its commit, while the switch `records_decide` is on and the record changed the pull request's review columns (`agent_hub.operations.review_records`).
     The job `release.totals` sends it to single persons, naming one of their organizations, with the commit of its count of the totals of `GET /v1/me/release-reviews` (`agent_hub.release.totals`): their open pages read these again.
+    `POST /v1/orgs/{org}/pulls/ignores` and its `remove` send it to the caller alone with the commit of the change, also for a merged or closed pull request, which no count holds: the caller's other open pages read their lists again.
 - Frame: `pr_watch`
   - Data: `{wg_id, epoch, tag, watch, untold}` after a device's watch report changed what a reader is shown of a link (a first report, another state or conflict, a state no longer current read again, or another `untold`: a session told, another reason; ADR-608, contracts/changes/PR-LIST-OPEN.md), and from the job `contexts.pr_watch_untold` for each link it audits past the bound;
     `watch` and `untold` as `GET /v1/workgroups/{wg}/pr-links` serves them (a client sets or clears both from the frame); only to readers of the link's workgroup.

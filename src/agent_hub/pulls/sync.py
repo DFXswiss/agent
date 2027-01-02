@@ -526,10 +526,14 @@ def _show(connection: Any, org_id: UUID | str, result: SyncResult) -> None:
 
 def _announce(result: SyncResult) -> None:
     """After the commit of a pass: the job of the red branches ends the red phases of the branches it unlisted and
-    judges the ones it listed."""
-    from agent_hub.pulls.redbranch import told  # noqa: PLC0415 - its job imports this module
+    judges the ones it listed. A changed list says in which repositories the hub merges, so what holds the merge of
+    their pull requests and the decisions on them follow as well (`agent_hub.pulls.told.outdated`, KONZEPT E-105)."""
+    from agent_hub.pulls import told  # noqa: PLC0415 - its imports reach this module
+    from agent_hub.pulls.redbranch import told as red_told  # noqa: PLC0415 - its job imports this module
 
-    told.announce(result.moved, lists=True)  # a repository that came back has the lists it had
+    red_told.announce(result.moved, lists=True)  # a repository that came back has the lists it had
+    if result.changed:
+        told.outdated()
 
 
 def _measured(connection: Any, org_id: UUID | str, result: SyncResult, now: datetime, effects: Effects) -> None:

@@ -6,8 +6,8 @@ pull request of half the repositories merged in the second part and a history of
 random order, and with the planner's statistics gone in the third: a page and its count must not depend on a plan that
 only fresh statistics bring about.
 
-Measured `ROUNDS` times each: the first page of every filter of the page, over every repository and over one - the
-count meets its end (`read.TOTAL_MAX`) or reads the whole filter; every filter but the one of nobody has rows in every
+Measured `ROUNDS` times each: the first page of every filter of the page, over every repository and over one - with its
+number where the hub stored one (`read._stored`); every filter but the one of nobody has rows in every
 part, the one of `RARE` only `RARE_ROWS`, so a filter with few or no matches is measured against the whole history -,
 a late page over every repository, which goes on in the last one of the list with such rows, the full page a request
 without `limit` gets of the merged ones (`FULL`), and in the first part every form of the summary; once, there, every
@@ -21,6 +21,7 @@ took 185 of the 208 ms a client's clock showed under coverage. The test prints t
 from __future__ import annotations
 
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import psycopg
@@ -32,6 +33,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.decisions import JUDGE, judge, settle
+from tests.platform.hub.pulls.routes.support import count
 from tests.platform.hub.pulls.routes.test_pulls_read_timing import PULLS, REPOS, SEED, SEEDED, V7
 from tests.platform.hub.quiet import quiet
 
@@ -39,6 +41,8 @@ ROUNDS = 10
 BOUND_MS = maximum.DEFAULT_MS
 PAGE = 50
 """Rows per page of a list page."""
+STEP, READERS, BURSTS = 40, 2, 20
+"""The rows between two reads at once of one list (`STEP` of the web), the open pages and the frames measured."""
 RARE, RARE_ROWS = "rare", 3
 """An author of few pull requests: so many of each state (`FEW`)."""
 SUMMARY, LIST = "GET /v1/orgs/{org}/pulls/summary", "GET /v1/orgs/{org}/pulls"
@@ -87,6 +91,8 @@ LISTS: dict[str, dict[str, str]] = {
     "releases": {"release": "1"},
     "ready": {"merge_ready": "1"},
 }
+UNCOUNTED = ("an author", "without a task", "ready")
+"""The filters of open pull requests whose number the hub does not store (`read._stored`)."""
 FULL: dict[str, dict[str, str]] = {
     "every repository": {},
     "not ready": {"merge_ready": "0"},
@@ -137,9 +143,13 @@ def _first_pages(call: Call, part: str, state: str, repo: str, page_sizes: tuple
         one = {"repo": repo} if "repo" in query else {}
         for limit in page_sizes:
             asked = {**query, **one, "state": state, "limit": str(limit), "total": "true"}
-            total = call(f"{part}: {name}", "", asked)["total"]
-            assert (total > 0) == (name != "nobody"), (part, name)
-            assert name != "every repository" or total == read.TOTAL_MAX + 1, part
+            body = call(f"{part}: {name}", "", asked)
+            total = body.get("total")
+            assert bool(body["pulls"]) == (name != "nobody"), (part, name)
+            # a number the hub stored before, or the one of a page that holds them all
+            stored = state == "open" and name not in UNCOUNTED
+            assert (total is not None) == (stored or not body["more"]), (part, name)
+            assert name != "every repository" or total == (read.TOTAL_MAX + 1 if stored else None), part
             # in the open part every row of the rare author is open still
             assert name != "a rare author" or total == RARE_ROWS * (2 if part == "open" else 1), part
 
@@ -188,12 +198,12 @@ def _hold(figures: timing.Timings, measured: dict[str, list[float]]) -> None:
     assert longest.largest * 1000 <= BOUND_MS, longest
 
 
-@pytest.mark.timing
-def test_every_short_page_answers_within_the_maximum(
-    desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _seed(
+    desk: Desk, owner: psycopg.Connection[Any], database: HubDatabase, patch: pytest.MonkeyPatch
+) -> dict[str, Any]:
+    """The volume of the first part; the parameters of its statements."""
     # the reads are measured, not the rate limit of one browser session within the fixed test clock
-    monkeypatch.setitem(limits.PER_MINUTE, "session", 10_000)
+    patch.setitem(limits.PER_MINUTE, "session", 10_000)
     params = {"org": desk.scene.org, "user": desk.scene.reader.id, "now": desk.hub.clock()}
     for statement in SEED.split(";"):
         if statement.strip():
@@ -201,8 +211,45 @@ def test_every_short_page_answers_within_the_maximum(
     owner.execute(FEW, params)
     owner.execute(JUDGE, judge(desk.hub.clock()))  # the hub's merge decision holds none of them
     settle(owner, desk.hub.clock())
+    count(owner, desk.hub.clock())
     # the seed's checkpoint and autovacuum before the first timed call
-    quiet(migrated_db, *SEEDED, "hub.core_pull_decision")
+    quiet(database, *SEEDED, "hub.core_pull_decision")
+    return params
+
+
+@pytest.mark.timing
+def test_the_reads_of_a_long_list_at_once_answer_within_the_maximum(
+    desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What the list page asks for on one frame (`web/src/ui/screens/repos/hooks.ts`, `readPages`): two pages and, for a
+    list of more than 120, all that follows, at the same time; here for `READERS` open pages at once."""
+    _seed(desk, owner, migrated_db, monkeypatch)
+    figures = HubFigures()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
+    url = f"/v1/orgs/{desk.scene.org}/pulls"
+
+    def read_page(query: dict[str, str]) -> list[dict[str, Any]]:
+        response = desk.scene.reader.browser.get(url, params=query, extensions=NOT_CONTRACT)
+        assert response.status_code == 200, response.text
+        return list(response.json()["pulls"])
+
+    first = {"repo": REPO, "limit": str(PAGE)}
+    second = {**first, "after": read_page(first)[STEP - 1]["id"]}
+    rest = {"repo": REPO, "after": read_page(second)[STEP - 1]["id"]}
+    with ThreadPoolExecutor(3 * READERS) as threads:
+        for _ in range(BURSTS):
+            found = list(threads.map(read_page, [first, second, rest] * READERS))
+            assert [len(pulls) for pulls in found[:2]] == [PAGE, PAGE]
+            assert len(found[2]) > PULLS / 2 - 2 * PAGE
+    assert len(figures.requests) == 2 + 3 * READERS * BURSTS
+    _hold(figures, {f"{3 * READERS} reads at once": figures.requests})
+
+
+@pytest.mark.timing
+def test_every_short_page_answers_within_the_maximum(
+    desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    params = _seed(desk, owner, migrated_db, monkeypatch)
     figures = HubFigures()
     measured: dict[str, list[float]] = {}
     call = _caller(desk, figures, measured)
@@ -219,8 +266,7 @@ def test_every_short_page_answers_within_the_maximum(
     owner.execute(MERGED, params)
     owner.execute(HISTORY, params)
     owner.execute(JUDGE, judge(desk.hub.clock()))
-    # a merged pull request keeps the hold its insert gave it; the pages of merged ones are asked for ready ones too
-    owner.execute("UPDATE hub.core_pull SET decision_hold = NULL WHERE state = 'merged' AND decision_hold IS NOT NULL")
+    count(owner, desk.hub.clock())
     quiet(migrated_db, *SEEDED, "hub.core_pull_decision")
     for _ in range(ROUNDS):
         _first_pages(call, "merged", "merged", names[0], (10,))

@@ -509,6 +509,37 @@ def test_a_check_of_an_unknown_head_is_not_kept(writer: Connection) -> None:
     assert checks(writer) == []
 
 
+@pytest.mark.parametrize("named", [True, False], ids=["github_names_the_pull_request", "nobody_named"])
+def test_a_check_of_githubs_merge_commit_names_the_pull_requests_whose_facts_rest_on_it(
+    writer: Connection, *, named: bool
+) -> None:
+    """KONZEPT E-105: no row of a pull request moves with such a check, so the announcement alone lets the facts and
+    what holds the merge follow. Red before: it was stored, or not even that, and told nobody."""
+    repo = listed(writer)
+    for number in (12, 13, 14):
+        opened(writer, number, seq=number)
+        writer.execute(
+            "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
+            " built_at, source_read_at, merge_sha) VALUES (%s, %s, %s, %s, 'develop', '{}', true, %s, %s, %s)",
+            (repo, number, ORG, HEAD if number != 13 else NEW_HEAD, FIXED_NOW, FIXED_NOW, FAR),
+        )
+    writer.execute("UPDATE hub.core_pull SET state = 'closed', closed_at = %s WHERE number = 14", (FIXED_NOW,))
+    runs: list[tuple[str, str | None]] = [("in_progress", None), ("completed", "failure")]
+    for seq, (status, conclusion) in enumerate(runs, 20):
+        run = CheckRun(1, "test", FAR, status, conclusion)
+        payload = gh.check_run(double(), run, "created", 1100 + seq, [12] if named else None)
+        reads = hand(writer, "check_run", payload, seq)
+        assert isinstance(reads, handoff.Reads)
+        # 13 has facts of an earlier head, 14 ended; GitHub is asked nothing
+        assert (list(reads), reads.unread) == ([], ((repo, 12),))
+        assert checks(writer) == [(FAR, "check_run", "", "test", status, conclusion, 1)]
+    # an older delivery of it stores nothing and names nothing
+    late = gh.check_run(double(), CheckRun(1, "test", FAR, "in_progress", None), "created", 1100)
+    again = hand(writer, "check_run", late, 30)
+    assert isinstance(again, handoff.Reads)
+    assert (list(again), again.unread) == ([], ())
+
+
 def test_check_runs_go_into_core_check_and_a_changed_rollup_reads_the_pull_request(writer: Connection) -> None:
     repo = listed(writer)
     opened(writer)

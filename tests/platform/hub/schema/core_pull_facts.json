@@ -14,6 +14,9 @@
     ["proven_at", "timestamp with time zone"]
   ],
   "primary_key": ["repo_id", "number"],
+  "indexes": [
+    "(repo_id, merge_sha) WHERE (merge_sha IS NOT NULL)"
+  ],
   "plaintext_allowed": [
     "repo_id"
   ],
@@ -32,6 +35,9 @@
     ],
     "primary_key": [
       "ADR-1316 P5"
+    ],
+    "indexes": [
+      "the pull requests of GitHub's merge commit a check is delivered for (migration 20270101183100_core_pull_facts_merge)"
     ],
     "plaintext_allowed": [
       "the facts of auto-merge the hub builds (ADR-1316 P5, migration 20261215213012_core_pull_facts): the repository's",

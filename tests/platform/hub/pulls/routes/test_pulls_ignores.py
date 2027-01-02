@@ -11,7 +11,9 @@ from typing import Any
 
 import pytest
 
-from agent_hub.pulls import ignores, read
+from agent_hub.pulls import counts, ignores, read, routes
+from agent_hub.stream.bus import STREAM_CHANNEL, decode
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import Seed
@@ -239,12 +241,46 @@ def test_a_stranger_ignores_nothing(desk: Desk, seed: Seed) -> None:
     unignore(desk, row["id"], status=403, actor=stranger)
 
 
-def test_the_reads_leave_out_what_the_caller_ignores(desk: Desk, seed: Seed) -> None:
+def test_every_change_of_the_list_reaches_the_other_pages_of_the_person(
+    desk: Desk, seed: Seed, migrated_db: HubDatabase
+) -> None:
+    """KONZEPT E-105, also for a merged pull request, which no count holds: the frame `pulls` leaves with the commit, to
+    the person alone. Red before: only changed counts sent one, so another tab kept the merged list of before."""
+    estate(seed)
+    reader = ("user", str(desk.scene.reader.id), {"org_id": str(desk.scene.org)})
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as listener:
+        listener.execute(f"LISTEN {STREAM_CHANNEL}")
+
+        def told() -> list[tuple[str, str, Json]]:
+            """Who got a frame `pulls` since the last look, with its data."""
+            items = [decode(one.payload).item for one in listener.notifies(timeout=0.2) if one.payload]
+            return [(one.audience.kind, str(one.audience.id), dict(one.data)) for one in items if one.frame == "pulls"]
+
+        row = ignore(desk, "dfxswiss/agent", 5)
+        assert told() == [reader]
+        assert seed.count() == 0  # no count changed, so the job tells nobody
+        assert ignore(desk, "dfxswiss/agent", 5)["added"] is False
+        ignore(desk, "dfxswiss/agent", 77, status=404)
+        assert told() == []  # nothing changed
+        unignore(desk, row["id"])
+        assert told() == [reader]
+        unignore(desk, row["id"], status=404)
+        assert told() == []
+
+
+def test_the_reads_leave_out_what_the_caller_ignores(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each change wakes the job that counts for the person (`agent_hub.pulls.counts`, KONZEPT E-105)."""
+    woken: list[str] = []
+    monkeypatch.setattr(routes, "wake", woken.append)
     ids = estate(seed)
     before = get(desk, "/summary")
     assert (before["repos"][0]["ignored"], before["ignored"]) == (0, 0)
-    for number in (2, 3, 4, 5):
-        ignore(desk, "dfxswiss/agent", number)
+    rows = [ignore(desk, "dfxswiss/agent", number) for number in (2, 3, 4, 5)]
+    assert woken == [counts.JOB.name] * 4
+    assert ignore(desk, "dfxswiss/agent", 2)["added"] is False
+    assert len(woken) == 4  # the active row: nothing changed
+    assert get(desk, "/summary")["totals"] == before["totals"]  # no request counts
+    assert seed.count() == 2  # the person's row of the repository and the one of all of them
     summary = get(desk, "/summary")
     agent = summary["repos"][0]
     # the draft and the merge-ready one leave the counts, the release one the release count; the merged one is no open
@@ -276,6 +312,12 @@ def test_the_reads_leave_out_what_the_caller_ignores(desk: Desk, seed: Seed) -> 
     assert get(desk, "/dfxswiss/agent/1")["ignored"] is False
     assert get(desk, "/dfxswiss/agent/2", actor=desk.scene.writer)["ignored"] is False
     assert ids["one"] in {item["id"] for item in get(desk)["pulls"]}
+    # the last one no longer ignored: the person's rows stay and say what everybody's do
+    for row in rows:
+        unignore(desk, row["id"])
+    assert len(woken) == 8
+    assert seed.count() == 2
+    assert get(desk, "/summary") == before
 
 
 def test_the_change_feed_leaves_out_what_the_caller_ignores(

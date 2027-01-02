@@ -3,12 +3,14 @@ them; IDs are UUIDv7 (the contracts accept only those)."""
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.evaluation.hold import Hub
+from agent_hub.pulls import counts
 from agent_hub.pulls.redbranch import store
 from tests.platform.hub.pulls.decisions import JUDGE, judge, settle
 from tests.platform.hub.seeding import storing
@@ -16,8 +18,18 @@ from tests.platform.hub.seeding import storing
 SHA_A, SHA_B, SHA_C = "a" * 40, "b" * 40, "c" * 64
 
 
+COUNTED = re.compile(r"(INTO|UPDATE) hub\.core_(repo|pull|pull_ignore|review)\b")
+"""The statements after which the job `pulls.counts` counts again."""
+
+
 def new_id(at: datetime) -> str:
     return uuid7(int(at.timestamp() * 1000))
+
+
+def count(connection: Any, now: datetime, *, records: bool = False) -> int:
+    """What the job `pulls.counts` stores of every organization; how many rows changed."""
+    orgs = connection.execute(counts.ORGS).fetchall()
+    return sum(len(counts.store(connection, org, now, records=records)) for (org,) in orgs)
 
 
 class Seed:
@@ -36,9 +48,21 @@ class Seed:
     def run(self, query: str, params: dict[str, Any]) -> None:
         with storing(self.pool) as connection:
             connection.execute(query, params)
+            if COUNTED.search(query):
+                count(connection, self.now)
+
+    def count(self, *, records: bool = False) -> int:
+        """What the job `pulls.counts` stores after a change a test made by a route or a statement of its own; how many
+        rows changed. `run` does it for the seeded rows."""
+        with storing(self.pool) as connection:
+            return count(connection, self.now, records=records)
 
     def repo(self, full_name: str | None, *, alias: str | None = None, org: str | None = None, **values: Any) -> str:
+        """A repository the hub reads (`reader` `ok`) unless the test says otherwise: what the hub cannot read holds
+        every merge (`agent_hub.evaluation.hold.REBUILT`)."""
+        reads = {} if full_name is None or "reader" in values else {"reader": "ok", "reconcile_seconds": 60}
         row = {
+            **reads,
             "id": self.id(),
             "org_id": org or self.org,
             "full_name": full_name,
@@ -101,7 +125,9 @@ class Seed:
         """What the job `evaluation.hold` stores at `now` on a hub of the fields `hub` (`agent_hub.evaluation.hold.Hub`,
         by default one whose gates are open and whose executor merges); how many rows it changed."""
         with storing(self.pool) as connection:
-            return settle(connection, now or self.now, Hub(**{"records": False, **hub}))
+            changed = settle(connection, now or self.now, Hub(**{"records": False, **hub}))
+            count(connection, self.now, records=bool(hub.get("records")))
+        return changed
 
     def child(self, task: str, wg: str, owner: str, state: str) -> None:
         """A subagent session of `task` below its main session, newer than it."""
