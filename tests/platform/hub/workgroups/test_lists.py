@@ -542,9 +542,18 @@ def test_org_devices_name_the_live_vms_of_readable_workgroups(desk: Desk) -> Non
         body = desk.scene.reader.browser.get(f"/v1/orgs/{desk.org}/devices", params={"limit": "1", **before}).json()
         pages[body["devices"][0]["device_id"]] = body["devices"][0]["vms"]
         before = {"before": body["next_before"]}
+    stand = {
+        "golden_version": "golden-1",
+        "outdated": False,
+        "sessions": {},
+        "stopped_at": None,
+        "disk_used_bytes": None,
+        "holds": [],
+    }
     assert pages == {
         device: [
-            {"vm_id": vm, "wg_id": desk.wg, "state": "running", "sessions": 0} for vm in ("vm-0000000a", "vm-0000000b")
+            {"vm_id": vm, "wg_id": desk.wg, "state": "running", "sessions": 0, "stand": stand}
+            for vm in ("vm-0000000a", "vm-0000000b")
         ],
         other: [],
     }

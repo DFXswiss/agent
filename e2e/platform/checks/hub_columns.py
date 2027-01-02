@@ -267,7 +267,7 @@ device: logs | id:uuid@ids kind:code kem_pub:bytes sig_pub:bytes owner_org:uuid 
   updated_at:time features:codes@metrics offline_since:time@metrics name_hint:hardware@metrics
   placement_paused_at:time@placement placement_paused_by:uuid@placement placement_pause_reason:operator@placement
   load_score:number@metrics load_measured_at:time@metrics placement_paused_release:code@placement
-  runner_commit:code@metrics host_name:host@metrics
+  runner_commit:code@metrics host_name:host@metrics goldens:json@metrics
   retired_at:time retired_by:uuid retire_reason:operator vm_class:code@metrics runner_version:number@metrics
   runner_below_since:time@metrics free_milli:number@metrics free_binding:code@metrics
 device_enrollment: logs | invite_id:code device_id:uuid request:json created_at:time certified_at:time
@@ -589,7 +589,7 @@ user_settings: settings | user_id:uuid model_access:code model_id:word locale:co
 vm: tasks | id:code device_id:uuid wg_id:uuid state:code golden_version:code cpus:number@metrics
   memory_mib:number@metrics disk_gib:number@metrics created_at:time state_at:time upgrade:json replaced_by:code
   switch_requested_at:time switch_requested_by:uuid
-  taken_at:time upgrade_shown:json
+  taken_at:time upgrade_shown:json stopped_at:time
 wg: logs | id:uuid@ids org_id:uuid is_default:flag created_seq:number archived_seq:number
   session_vm_cpus:number
 wg_access: logs | wg_id:uuid user_id:uuid access:code granted_seq:number revoked_seq:number inherited:flag

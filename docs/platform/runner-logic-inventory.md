@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 95 | 24 | 95 | 214 |
 | total | 427 | 69 | 113 | 609 |
 
-609 items in 1101 modules; 574 modules decide nothing (their line in the module table names why).
+609 items in 1102 modules; 575 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -142,6 +142,7 @@ On 2027-01-02 two names the guard's lists had held as deciding nothing got the s
 No item and no module line was added, and the figures were counted again from the summary and the module table, which held two module lines more than the counts above said, one of them without an item: 609 items, 1096 module lines, of which 570 name no item.
 On 2027-01-02 the module lines of `src/agent_runner/jsontext.py` and `src/agent_runner/workvm/browser_rules.py`, which #5582 had added to the detail files alone, were added; neither names an item.
 The figures were counted again, with module lines no count above included: 609 items, 1101 module lines, of which 574 name no item.
+On 2027-01-02 #5895 added the module line of `src/agent_runner/vm/outdated.py`, which names no item: 609 items, 1102 module lines, of which 575 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -7006,6 +7007,8 @@ covers that.
   - Items: none - carries out the golden's own steps in a chroot of a build VM, in a fixed order, for a build the hub places (ML-05); called by nothing yet
 - Module: `src/agent_runner/vm/golden_cleanup.py`
   - Items: VM-36
+- Module: `src/agent_runner/vm/golden_report.py`
+  - Items: none - measures the golden images on the device and reports them to the hub, which finds what keeps each (rule E-76); decides nothing
 - Module: `src/agent_runner/vm/golden_switch.py`
   - Items: VM-32, VM-33, VM-34, VM-35
 - Module: `src/agent_runner/vm/guest_hub.py`
@@ -7022,6 +7025,8 @@ covers that.
   - Items: VM-19, VM-20
 - Module: `src/agent_runner/vm/on_demand.py`
   - Items: VM-31
+- Module: `src/agent_runner/vm/outdated.py`
+  - Items: none - keeps since when a stopped outdated VM or a retired golden is there and compares it with the hub's bound `vm_held_warn_s`; what follows is the switch's (VM-32 to VM-35) and the clean-up's (VM-36)
 - Module: `src/agent_runner/vm/pool.py`
   - Items: VM-14, VM-17, VM-19, VM-20, VM-21, VM-22, VM-23
 - Module: `src/agent_runner/vm/reconcile.py`

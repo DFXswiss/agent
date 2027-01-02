@@ -27,6 +27,7 @@ export const HOLD_REASONS = [
   'checkpoint_impossible',
   'capacity',
   'switch_failed',
+  'set_aside',
 ] as const;
 
 export type HoldReason = (typeof HOLD_REASONS)[number] | 'unknown';

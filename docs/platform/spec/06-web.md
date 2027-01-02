@@ -5292,6 +5292,11 @@ all still shown, in these places:
   Below them the region "Room for VMs" keeps measurement and reservation apart: the memory really free for VMs (`memory_measured_free_mib`, "measured"), the memory promised to VMs of what may be promised and the VMs waiting with their memory ("reserved").
   A runner before CAPACITY-STATE reports the room for new VMs already less its queue (`memory_free_mib`) instead of the measured free memory; it stands under its own name ("Room for new VMs (less its queue)"), never as measured.
   Each figure shows only where the runner reports it, the region not at all without any; for an offline device it says that the figures are its last report.
+  Below it the same closed values list "VM images on this device" / "VM-Images auf diesem Gerät" (`goldens`, contracts/changes/VM-STAND.md), at most ten: the version, "Being built", "In use" or "Replaced", its written disk, when it was built, how many VMs were copied from it and the first three of them, each with the copy control of its ID.
+  A device that reported none yet has no such list.
+  VMs set aside among them are counted beside that number ("1 set aside after a failed restart", `set_aside_total`); each such VM stands in the group "Set aside" with the reason it stays.
+  The values of an agent or reserve VM name what keeps it (`stand`): every bound session per state, also the suspended ones ("Suspended: 3"), its image version, its written disk, since when it is stopped and each cause that holds it with its number and since when.
+  A VM the hub calls outdated also says "Older image" / "Älteres Image" in its line; an older hub without `stand` shows its one number of sessions as before.
   After the values of the host, a block "Scheduling: central work starts waiting" of its own shows the device's central waits, the oldest wait and the reasons in words in one line that wraps, each label beside its value (a device with every reason keeps its page within the calm height).
   The block shows the device's own queue in a sentence apart (`08-monitoring.md` §4.3).
   The block reads "not reported" for an older hub or runner, never zero.
@@ -5384,6 +5389,8 @@ The data behind these three pages, as the hub delivers it (where each value stan
 - Live like the monitoring: the overview is read again every 15 s while the page is visible (and when it becomes
   visible); a value is greyed once the client clock is past the hub's `stale_at` of its sample (60 s after it), with its
   age counted every second in its own cell.
+  On the live frame `platform_fleet` (03-api.md §5) a visible page reads at once, the page of one device and the list of its VMs included: a device reported another state of a VM or other golden images.
+  The 15 s are the safety net beside it.
 
 ### 7.6a Alert rules of the platform (`/platform/alerts`, `platform:admin`)
 

@@ -672,7 +672,9 @@ def audits(item: RawItem) -> bool:
 LOCK_FREE = frozenset({"central_channel", "dfx_key_state", "operator_quota", "relay_key", "run_usage"})
 """The kinds outside `REPORTS` whose handlers never take the audit lock: they add a row or write the device's own one,
 which its stream row serialises, or write nothing (`agent_hub.models.outbox`), or write the rows a `usage` item writes
-(`run_usage`, `agent_hub.central.runs`). They may share a part with any item that takes the lock first (`own_rows`)."""
+(`run_usage`, `agent_hub.central.runs`). `goldens` takes no audit lock either, but writes the row of the device, which
+an operator's change holds when it audits, so it counts among the `own_rows`. They may share a part with any item that
+takes the lock first (`own_rows`)."""
 
 
 def own_rows(item: RawItem) -> bool:

@@ -181,6 +181,25 @@ tests:
         exp_alerts:
           - exp_labels: { severity: critical, component: agent-platform, server: test-device }
 
+  # Outdated VM or golden kept too long (PR-5895): no `for`, the runner counts the bound itself; each kind fires on its
+  # own and a device that keeps nothing too long never fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_device_outdated_held{server="test-device", kind="vm"}'
+        values: '0x8 2x20'
+      - series: 'agent_runner_device_outdated_held{server="test-device", kind="golden"}'
+        values: '0x28'
+      - series: 'agent_runner_device_outdated_held{server="ok-device", kind="vm"}'
+        values: '0x28'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: agent-runner-outdated-held
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: agent-runner-outdated-held
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: test-device, kind: vm }
+
   # Store pool timeouts (HOT-42): no `for`, fires as soon as the counter rose and clears once the increase has left the
   # 10-minute window; a device whose counter stays (also a high one after a restart) never fires.
   - interval: 15s

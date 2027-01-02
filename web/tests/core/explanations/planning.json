@@ -404,6 +404,7 @@
     "workgroups.vm-switch.hold.checkpoint_impossible": "warning",
     "workgroups.vm-switch.hold.checkpoint_missing": "error",
     "workgroups.vm-switch.hold.session_active": "state",
+    "workgroups.vm-switch.hold.set_aside": "error",
     "workgroups.vm-switch.hold.subagent": "state",
     "workgroups.vm-switch.hold.switch_failed": "error",
     "workgroups.vm-switch.hold.unknown": "state",

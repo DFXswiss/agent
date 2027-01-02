@@ -736,6 +736,9 @@
           "$ref": "#/$defs/frame_platform_ops_sources"
         },
         {
+          "$ref": "#/$defs/frame_platform_fleet"
+        },
+        {
           "$ref": "#/$defs/frame_attention_orgs"
         },
         {
@@ -867,6 +870,29 @@
         },
         "data": {
           "$ref": "#/$defs/data_platform_ops_sources"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "data_platform_fleet": {
+      "type": "object",
+      "description": "a device reported another state of a VM or another set of goldens, and the stored answer of GET /v1/platform/fleet holds it (contracts/changes/VM-STAND.md): read the overview again; the frame names nothing",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "frame_platform_fleet": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "platform_fleet"
+        },
+        "data": {
+          "$ref": "#/$defs/data_platform_fleet"
         }
       },
       "required": [

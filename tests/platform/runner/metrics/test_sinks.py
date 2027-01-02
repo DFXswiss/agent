@@ -170,6 +170,15 @@ def test_vms_set_aside_are_counted_for_the_alert() -> None:
     assert "\nagent_runner_device_vms_broken 2\n" in textfile.render(textfile.metrics_of(found))
 
 
+def test_outdated_vms_and_goldens_kept_too_long_are_counted_by_kind_for_the_alert() -> None:
+    """PR-5895: the alert `agent-runner-outdated-held` watches this gauge; both kinds are there, also at 0."""
+    found = snapshot()
+    found = replace(found, device=replace(found.device, outdated_held={"vm": 2}))
+    text = textfile.render(textfile.metrics_of(found))
+    assert '\nagent_runner_device_outdated_held{kind="vm"} 2\n' in text
+    assert '\nagent_runner_device_outdated_held{kind="golden"} 0\n' in text
+
+
 def test_the_threads_of_the_daemon_are_exported_when_measured() -> None:
     """2026-12-02: the alert `agent-runner-threads-high` watches this gauge; without a count it is left out."""
     found = snapshot()
@@ -203,7 +212,7 @@ def test_every_metric_has_help_and_type_and_labels_are_ids() -> None:
         "agent_runner_device_outbox_held", "agent_runner_device_outbox_held_scopes",
         "agent_runner_device_vm_memory_budget_bytes",
         "agent_runner_device_vm_memory_used_bytes", "agent_runner_device_pool_ready",
-        "agent_runner_device_capacity_low", "agent_runner_device_vms_broken",
+        "agent_runner_device_capacity_low", "agent_runner_device_vms_broken", "agent_runner_device_outdated_held",
         "agent_runner_device_verify_failures_total",
         "agent_runner_device_metrics_dropped_total", "agent_runner_device_outbox_rejected_total",
         "agent_runner_vm_start_failures_total", "agent_runner_vm_placements_total", "agent_runner_vm_room_checks_total",
@@ -235,7 +244,7 @@ def test_every_metric_has_help_and_type_and_labels_are_ids() -> None:
     assert names == expected
     labelled = [line[line.index("{") + 1 : line.index("}")] for line in text.splitlines() if "{" in line]
     labels = {pair.split("=")[0] for inner in labelled for pair in inner.split(",")}
-    assert labels == {"vm", "wg", "state", "session", "direction", "window", "reason", "result"}
+    assert labels == {"vm", "wg", "state", "session", "direction", "window", "reason", "result", "kind"}
     for line in text.splitlines():
         if line.startswith("#"):
             continue

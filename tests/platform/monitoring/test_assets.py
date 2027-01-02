@@ -177,6 +177,7 @@ SPEC_RULES = {
     "agent-runner-sync-fatal": "0m",
     "agent-runner-hub-disconnected": "10m",
     "agent-runner-vm-broken": "0m",  # HOT-34
+    "agent-runner-outdated-held": "0m",  # PR-5895: the runner counts the hub's bound of one day itself
     "agent-runner-store-pool-timeouts": "0m",  # HOT-42
     "agent-runner-vm-start-failed": "0m",  # HOT-42
     "agent-runner-workvm-steps-failing": "0m",  # 2026-12-02: every step of the work VM passes failed for 27 minutes
@@ -507,6 +508,14 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert evaluator("agent-runner-hub-unreachable") == {"type": "gt", "params": [600]}
 
 
+def test_the_rule_of_outdated_vms_and_goldens_fires_for_each_one_kept_too_long() -> None:
+    """ADR-093 addendum PR-5895: the runner counts what is older than the hub's bound, so any count is a defect."""
+    found = rules(alert_doc())["agent-runner-outdated-held"]["data"]
+    expr = " ".join(found[0]["model"]["expr"].split())
+    assert expr == "max by (server, kind) (agent_runner_device_outdated_held)"
+    assert found[2]["model"]["conditions"][0]["evaluator"] == {"type": "gt", "params": [0]}
+
+
 def test_the_restart_rule_reads_what_the_hub_writes() -> None:
     """Task 01a29f27: the hub's starts after a process that ended without its orderly stop, as
     `agent_hub.health.restarts` writes them into `agent_hub.prom`; two within 24 hours fire."""
@@ -639,6 +648,7 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-runner-session-oom",
         "agent-runner-sync-fatal",
         "agent-runner-vm-broken",
+        "agent-runner-outdated-held",
         "agent-runner-store-pool-timeouts",
         "agent-runner-vm-start-failed",
         "agent-runner-workvm-steps-failing",

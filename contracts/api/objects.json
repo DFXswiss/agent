@@ -5283,6 +5283,10 @@
               "type": "null"
             }
           ]
+        },
+        "stand": {
+          "$ref": "../common.json#/$defs/vm_stand",
+          "description": "VM-STAND: absent from an older hub"
         }
       },
       "required": [

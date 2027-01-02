@@ -111,6 +111,10 @@
           "data": "ws/sse/platform_ops_sources.json"
         },
         {
+          "type": "platform_fleet",
+          "data": "ws/sse/platform_fleet.json"
+        },
+        {
           "type": "attention_orgs",
           "data": "ws/sse/attention_orgs.json"
         },

@@ -14,6 +14,7 @@
 `src/agent_runner/vm/heartbeat.py` | none - reports capacity only
 `src/agent_runner/vm/golden_switch.py` | VM-32, VM-33, VM-34, VM-35
 `src/agent_runner/vm/golden_cleanup.py` | VM-36
+`src/agent_runner/vm/outdated.py` | none - keeps since when an outdated VM or golden is there and compares it with the hub's bound
 `src/agent_runner/vm/guest_stand.py` | VM-38
 `src/agent_runner/vm/guest_hub.py` | none - carries out the hub's states of the session VMs' own links: the hub's `live` and its `own_ask_max_s` spare a VM's own ask, and only the `Retry-After` the hub names holds new codes, for the VM or the device its refusal names; a refusal without one is `decision_missing` and the VM is asked itself (transport)
 `src/agent_runner/vm/on_demand.py` | VM-31
@@ -872,7 +873,7 @@ Hub files named above were located by search in `src/agent_hub`, not read in ful
 
 - `vm/pool.py`: health and self-test polls and their timeouts are execution mechanics of the device's own hypervisor.
 - `vm/lifecycle.py`: `delete_workgroup` carries out a hub trigger and is no item.
-- `vm/reconcile.py`: hands the hub's `vm_switch` to the switch and sets `hub_reads_status`/`hub_reads_impossible`, which feed `forced` (VM-33).
+- `vm/reconcile.py`: hands the hub's `vm_switch` to the switch and sets `hub_reads_status`/`hub_reads_impossible`, which feed `forced` (VM-33), and `hub_reads_aside`, which only opens the report of a VM set aside.
 - `vm/heartbeat.py`: reports only; the shaping of the report is VM-03 and VM-04.
 - `vm/guest_stand.py`: `golden_uses` and `allocated_bytes` are status figures.
 - `vm/lima.py`: operation timeouts, prefix ownership and the removal of a partial clone are hypervisor mechanics.

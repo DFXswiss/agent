@@ -46,7 +46,9 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
   agent and work VMs; a pool, stopped, broken or stale VM is inventory, never active work), `name_number` (its number
   among the devices of the same name, `name_numbers`), `storage_notice` (`agent_hub.vmswitch.held`: the stopped VMs a
   cause has held for longer than the hub's bound, with their bytes and causes, and a disk that takes no further VM
-  start or no image build; null for a device with neither; no state and no reason of one) and `work_starts` (the
+  start or no image build; null for a device with neither; no state and no reason of one), `goldens` (the golden images
+  the device reported, each with the VMs cloned from it that are still listed on the device,
+  `agent_hub.vmswitch.goldens`; null for a device that reported none yet) and `work_starts` (the
   central work starts that wait for it now with the age of the oldest and their reasons,
   `agent_hub.capacity.starts.waiting`; null when none waits - they never count in `capacity.vms_queued`, the device's
   own queue, which such a start never joins).
@@ -55,7 +57,9 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
   - workgroup and pool VMs (`hub.vm`, not `deleted`): kind `agent` (it belongs to a workgroup) or `pool` (reserve, no
     workgroup yet); `state` as the device reported it (`vm_state`); `broken` when its newest sample carries the state
     `broken` (set aside after a failed restart, `runner.vm_broken`); the size of the row; org and workgroup; the
-    occupying sessions (`sessions`);
+    occupying sessions (`sessions`); and its `stand` (`agent_hub.vmswitch.stand`): its golden, every bound session per
+    state - also the suspended ones, which `sessions` leaves out -, since when it is stopped, the written blocks of its
+    disk and what holds it;
   - work VMs (KOR-29; the hub keeps no row, so every work VM sampled within the last `SESSION_GRACE` whose newest
     sample does not say it ended): kind `work`; the state of the newest sample; the size of that sample (`cpus`, the
     memory and disk limits: the VM's actual vCPUs); the session it belongs to (`session_id`) with its org and
@@ -187,7 +191,7 @@ from agent_hub.scheduler.load import (
     stored_load,
 )
 from agent_hub.sessions.work_cap import WORK_CAP_SCOPES
-from agent_hub.vmswitch import held
+from agent_hub.vmswitch import goldens, held, stand
 
 Connection = psycopg.Connection[Any]
 ADMIN_ROLES = ("operator", "inviter")
@@ -575,8 +579,8 @@ def require_admin(connection: Connection, user: UUID) -> None:
         raise HubError("forbidden")
 
 
-_DEVICE_LOAD = 20
-"""The first column of `LOAD_COLUMNS` in the device read (`_devices`), after 20 device columns."""
+_DEVICE_LOAD = 21
+"""The first column of `LOAD_COLUMNS` in the device read (`_devices`), after 21 device columns."""
 DEVICE_KEYS_SQL = (
     "SELECT d.id::text FROM hub.device d WHERE d.state <> 'removed' AND NOT (d.id = ANY(%s::uuid[]))"
     " ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %s"
@@ -589,7 +593,7 @@ DEVICE_DETAILS_SQL = (
     " AND o.kind = 'device' AND o.removed_seq IS NULL ORDER BY o.org_id LIMIT %s),"
     " d.placement_paused_at, d.placement_paused_by, d.placement_pause_reason,"
     f" p.disconnected_at IS NULL, {vm_size.class_sql('d')}, d.runner_version, d.placement_paused_release,"
-    f" d.runner_commit, d.host_name, d.features, p.operations_waiting, {LOAD_COLUMNS},"
+    f" d.runner_commit, d.host_name, d.features, p.operations_waiting, d.goldens, {LOAD_COLUMNS},"
     " (SELECT count(*) FROM hub.org_member o"
     " WHERE o.principal_id = d.id AND o.kind = 'device' AND o.removed_seq IS NULL)"
     " FROM unnest(%s::uuid[]) WITH ORDINALITY AS k(id, n) JOIN hub.device d ON d.id = k.id"
@@ -604,6 +608,9 @@ counts them (KONZEPT E-101)."""
 BUILDS = "takes_builds"
 """The key under which `device_rows` tells `assemble` whether the hub places image builds on a device
 (`agent_hub.vmswitch.held.takes_builds`, from the features the read already has); it is left out of the answer."""
+GOLDENS = "goldens"
+"""The golden images of a device: `device_rows` gives the stored report, and `assemble` replaces it by what the answer
+shows, each golden with the VMs cloned from it (`agent_hub.vmswitch.goldens.goldens_json`)."""
 
 
 def _devices(
@@ -670,6 +677,7 @@ def device_rows(connection: Connection, now: datetime, online_seconds: int, keys
                 # the features by which the device differs from the other platform devices; None: it does not
                 "feature_difference": apart.get(row[0]),
                 BUILDS: held.takes_builds(row[1], row[18]),
+                GOLDENS: row[20],
                 **capacity.fields(load_json(stored_load(*row[_DEVICE_LOAD : _DEVICE_LOAD + LOAD_WIDTH]), now)),
                 **({} if row[7] is None else {"name_hint": row[7]}),
                 # ADR-3033: the host name of a platform device, its own name (absent while none is known)
@@ -1046,13 +1054,13 @@ def of_devices(column: str, devices: list[str] | None, hidden: list[str] | None 
 
 AGENT_DETAILS_SQL = (
     "SELECT v.id, v.device_id::text, v.wg_id::text, w.org_id::text, v.state, v.cpus, v.memory_mib, v.disk_gib,"
-    f" {SESSIONS_SQL.format(vm='v.id')}, CASE WHEN v.state = '{held.STOPPED}' THEN v.upgrade->'holds' END"
-    " FROM unnest(%s::text[]) WITH ORDINALITY AS k(id, n) JOIN hub.vm v ON v.id = k.id"
+    f" {stand.STATES_SQL.format(vm='v.id')}, v.golden_version, {stand.OUTDATED_SQL}, v.stopped_at,"
+    " v.upgrade->'holds' FROM unnest(%s::text[]) WITH ORDINALITY AS k(id, n) JOIN hub.vm v ON v.id = k.id"
     " LEFT JOIN hub.wg w ON w.id = v.wg_id"
     " WHERE v.state <> 'deleted' ORDER BY k.n"
 )
-"""The columns and the count of occupying sessions of the workgroup and pool VMs of the keys `%s`, in their order, each
-VM by its primary key: one part of `agent_details`. Last, of a stopped VM alone, what holds it on its golden."""
+"""The columns and the sessions per state of the workgroup and pool VMs of the keys `%s`, in their order, each VM by its
+primary key: one part of `agent_details`. Last, what its `stand` shows beside them (`agent_hub.vmswitch.stand`)."""
 HOLDS = "holds"
 """The key under which `agent_vms` gives `assemble` the holds of a stopped VM; it leaves the VM before the answer."""
 
@@ -1091,8 +1099,11 @@ def agent_vms(
     rows = agent_details(connection, keys[:VMS_MAX])
     samples = newest_samples(connection, "vm", [row[0] for row in rows])
     for row in rows:
-        vm_id, device, wg, org, state, cpus, memory_mib, disk_gib, sessions = row[:9]
+        vm_id, device, wg, org, state, cpus, memory_mib, disk_gib, states, golden, outdated, stopped_at, holds = row
         pool = wg is None
+        latest = sample_of(samples.get(vm_id, NO_SAMPLE))
+        measured = view(latest)
+        disk = None if measured is None else measured["disk_used_bytes"]
         found.append(
             {
                 "vm_id": vm_id,
@@ -1102,12 +1113,13 @@ def agent_vms(
                 "size": _size(cpus, memory_mib * MIB, disk_gib * GIB),
                 "org_id": None if pool else org,
                 "wg_id": None if pool else wg,
-                "sessions": int(sessions),
+                "sessions": stand.occupying(states),
                 "session_id": None,
                 "task_id": None,
                 "assignment": None,
-                "latest": sample_of(samples.get(vm_id, NO_SAMPLE)),
-                **({HOLDS: row[9]} if row[9] else {}),
+                "stand": stand.stand_json(golden, states, stopped_at, holds, outdated=outdated, disk=disk),
+                "latest": latest,
+                **({HOLDS: holds} if holds and state == held.STOPPED else {}),
             }
         )
     return found, cut
@@ -1652,6 +1664,9 @@ def assemble(
             "vm_queue": queues.get(device["device_id"]),
             "storage_notice": held.notice(
                 device["capacity"], device["vm_class"], stopped[device["device_id"]], now, builds=device[BUILDS]
+            ),
+            GOLDENS: goldens.goldens_json(
+                device[GOLDENS], (vm for vm in mine[device["device_id"]] if vm.get("stand") is not None)
             ),
             "name_number": number,
         }

@@ -1,0 +1,175 @@
+{
+  "devices": [
+    {
+      "device_id": "01930014-0000-7000-8000-000000000081",
+      "kind": "platform",
+      "state": "active",
+      "owner_org": null,
+      "org_ids": [
+        "01930001-0000-7000-8000-000000000081"
+      ],
+      "online": true,
+      "last_seen_at": "2027-01-02T16:00:00.000Z",
+      "agent_version": "0.1.0",
+      "capacity": {
+        "vm_memory_budget_mib": 499712,
+        "vm_memory_used_mib": 8192,
+        "pool_ready": 0,
+        "cpus": 36
+      },
+      "capacity_low": false,
+      "capacity_reasons": [],
+      "memory_use": {
+        "used_mib": 8192,
+        "budget_mib": 499712,
+        "share": 0.01639344262295082,
+        "short": false,
+        "low_below_mib": 49971.2
+      },
+      "load": null,
+      "latest": null,
+      "stale": true,
+      "cpu_share": null,
+      "group_counts": {
+        "agent": 1,
+        "pool": 0,
+        "work": 0,
+        "ci": 0,
+        "test_run": 0,
+        "stopped": 1,
+        "broken": 0
+      },
+      "active": {
+        "sessions": 3,
+        "vms": 1
+      },
+      "goldens": {
+        "reported_at": "2027-01-02T15:58:00.000Z",
+        "items": [
+          {
+            "version": "2027.01.03-1",
+            "state": "deleted",
+            "built_at": null,
+            "allocated_bytes": null,
+            "kept_by": [],
+            "kept_by_total": 0,
+            "set_aside_total": 0
+          },
+          {
+            "version": "2027.01.02-1",
+            "state": "ready",
+            "built_at": "2027-01-02T04:00:00.000Z",
+            "allocated_bytes": 12884901888,
+            "kept_by": [
+              "vm-0a000092"
+            ],
+            "kept_by_total": 1,
+            "set_aside_total": 0
+          },
+          {
+            "version": "2026.12.20-1",
+            "state": "retired",
+            "built_at": "2026-12-20T04:00:00.000Z",
+            "allocated_bytes": 11811160064,
+            "kept_by": [
+              "vm-0a000091"
+            ],
+            "kept_by_total": 1,
+            "set_aside_total": 0
+          }
+        ]
+      }
+    }
+  ],
+  "vms": [
+    {
+      "vm_id": "vm-0a000091",
+      "device_id": "01930014-0000-7000-8000-000000000081",
+      "kind": "agent",
+      "state": "stopped",
+      "broken": false,
+      "size": {
+        "cpus": 4,
+        "memory_bytes": 8589934592,
+        "disk_bytes": 64424509440
+      },
+      "org_id": "01930001-0000-7000-8000-000000000081",
+      "wg_id": "01930002-0000-7000-8000-000000000081",
+      "sessions": 0,
+      "session_id": null,
+      "latest": null,
+      "stale": true,
+      "memory_share": null,
+      "group": "stopped",
+      "stand": {
+        "golden_version": "2026.12.20-1",
+        "outdated": true,
+        "sessions": {
+          "suspended": 3
+        },
+        "stopped_at": "2026-12-28T09:30:00.000Z",
+        "disk_used_bytes": 42949672960,
+        "holds": [
+          {
+            "reason": "checkpoint_impossible",
+            "count": 2,
+            "since": "2026-12-28T10:00:00.000Z"
+          },
+          {
+            "reason": "subagent",
+            "count": 1,
+            "since": "2026-12-30T10:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "vm_id": "vm-0a000092",
+      "device_id": "01930014-0000-7000-8000-000000000081",
+      "kind": "agent",
+      "state": "running",
+      "broken": false,
+      "size": {
+        "cpus": 4,
+        "memory_bytes": 8589934592,
+        "disk_bytes": 64424509440
+      },
+      "org_id": "01930001-0000-7000-8000-000000000081",
+      "wg_id": "01930002-0000-7000-8000-000000000081",
+      "sessions": 3,
+      "session_id": null,
+      "latest": null,
+      "stale": true,
+      "memory_share": null,
+      "group": "agent",
+      "stand": {
+        "golden_version": "2027.01.02-1",
+        "outdated": false,
+        "sessions": {
+          "idle": 2,
+          "suspended": 1,
+          "working": 1
+        },
+        "stopped_at": null,
+        "disk_used_bytes": null,
+        "holds": []
+      }
+    }
+  ],
+  "orgs": [
+    {
+      "org_id": "01930001-0000-7000-8000-000000000081",
+      "private": false,
+      "owner_id": null
+    }
+  ],
+  "summary": {
+    "devices": 1,
+    "online": 1,
+    "paused": 0,
+    "vms": 2,
+    "memory_alarms": 0,
+    "active_vms": 1,
+    "active_sessions": 3
+  }
+}

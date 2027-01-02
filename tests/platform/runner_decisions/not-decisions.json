@@ -623,6 +623,11 @@
       "SELFTEST_TIMEOUT_S": "physics",
       "TUI_TIMEOUT_S": "physics"
     },
+    "agent_runner.vm.golden_report": {
+      "PERIOD_S": "transport",
+      "RETRY_S": "transport",
+      "WAIT_S": "transport"
+    },
     "agent_runner.vm.guest_hub": {
       "LINK_S": "transport",
       "READ_S": "transport"

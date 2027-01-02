@@ -31,7 +31,8 @@
     ["free_binding", "text"],
     ["placement_paused_release", "text"],
     ["runner_commit", "text"],
-    ["host_name", "text"]
+    ["host_name", "text"],
+    ["goldens", "jsonb"]
   ],
   "closed": [
     ["kind", ["platform", "org"]],
@@ -58,7 +59,8 @@
       "migration 20261221172355_device_runner_below_since: since when its runner is below the minimum (ADR-1299)",
       "migration 20261222145000_device_free_figure: the copy of the newest free figure (ADR-2020 D-2020-15)",
       "migration 20261224111851_device_release_pause: the release request the device is closed for, its runner's commit",
-      "migration 20261226212419_device_host_name: the host name of a platform device, its own name (ADR-3033)"
+      "migration 20261226212419_device_host_name: the host name of a platform device, its own name (ADR-3033)",
+      "migration 20270102161500_device_goldens: the golden images on the device as it reports them (ADR-093)"
     ],
     "triggers": [
       "and the retirement of a device that stays final before every update, enabled always (ADR-1006, migration",

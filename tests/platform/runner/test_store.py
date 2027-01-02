@@ -531,6 +531,8 @@ TABLES = {
     # 0037 (HOT-24): the switch's attempts and the requests it took over survive restarts
     "golden_switch_attempt": ["vm_id", "kind", "count", "reason", "next_at"],
     "golden_switch_request": ["vm_id", "requested_at"],
+    # 20270102161500_outdated_since: since when an outdated VM or a retired golden keeps its disk
+    "outdated_since": ["kind", "name", "since", "alerted_at"],
     # 0045 (HOT-38): VMs an operator asked to replace (`agent-runner vm replace`)
     "vm_replace_request": ["vm_id", "requested_at"],
     # 0060_vm_cordon: VMs an operator closed for new sessions (`agent-runner vm cordon`)
@@ -1052,6 +1054,44 @@ def test_the_orchestrator_mark_migration_takes_over_the_sessions_of_before(runne
     with psycopg.connect(runner_dsn) as conn:
         rows = conn.execute("SELECT session_id::text FROM runner.orchestrator_session").fetchall()
     assert rows == [(session,)]
+
+
+def test_the_outdated_since_migration_takes_over_the_oldest_time_the_store_knows(
+    runner_dsn: str, tmp_path: Path
+) -> None:
+    """`20270102161500_outdated_since`: a stopped VM counts from its oldest cause, a retired golden from the build of
+    the next newer one; a running VM and the ready golden get no row."""
+    early = tmp_path / "early"
+    early.mkdir()
+    for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        if path.name < "20270102161500_":
+            (early / path.name).write_bytes(path.read_bytes())
+    migrate(runner_dsn, early)
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        for version, state, day in (("g1", "retired", 1), ("g2", "retired", 3), ("g3", "ready", 7)):
+            conn.execute(
+                "INSERT INTO runner.golden (version, lima_name, claude_version, guest_version, image_digest, built_at,"
+                " state) VALUES (%s, %s, '2.1.330', '0.1.0', 'sha256:x', make_timestamptz(2027, 1, %s, 0, 0, 0), %s)",
+                (version, f"golden-{version}", day, state),
+            )
+        for vm_id, state in (("vm-0000000a", "stopped"), ("vm-0000000b", "running")):
+            conn.execute(
+                "INSERT INTO runner.vm (id, lima_name, golden_version, wg_id, org_id, state, control_token_hash, cpus,"
+                " memory_mib, created_at) VALUES (%s, %s, 'g1', %s, %s, %s, 'x', 4, 8192, now())",
+                (vm_id, f"arp-{vm_id}", uid(), uid(), state),
+            )
+            for reason, day in (("checkpoint_due", 4), ("workspace_incomplete", 2)):
+                conn.execute(
+                    "INSERT INTO runner.golden_switch_hold (vm_id, reason, session_key, since)"
+                    " VALUES (%s, %s, '', make_timestamptz(2027, 1, %s, 0, 0, 0))",
+                    (vm_id, reason, day),
+                )
+    migrate(runner_dsn)
+    with psycopg.connect(runner_dsn) as conn:
+        rows = conn.execute(
+            "SELECT kind, name, extract(day FROM since)::int, alerted_at FROM runner.outdated_since ORDER BY kind, name"
+        ).fetchall()
+    assert rows == [("golden", "g1", 3, None), ("golden", "g2", 7, None), ("vm", "vm-0000000a", 2, None)]
 
 
 def test_the_modes_migration_ends_every_proof_from_contents_alone(runner_dsn: str, tmp_path: Path) -> None:

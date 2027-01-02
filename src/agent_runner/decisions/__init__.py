@@ -10,7 +10,8 @@ default models, decisions/CLI-355.md decision 9; `agent_runner.sessions.start.mo
 `{model_id: change}` (the guest change
 a VM's golden must hold for the first program to know a model, the amendment of decision 9 of 2026-12-23; one leaf,
 the whole object, `{}` when no model needs one) and `vm_held_warn_s` (from when `agent-runner doctor` names a stopped
-VM that is held, `agent_runner.doctor.storage`; nothing else reads it).
+VM that is held, `agent_runner.doctor.storage`, and from when the golden switch resolves or reports a stopped outdated
+VM and the clean-up reports a retired golden, `agent_runner.vm.outdated`).
 The device holds no default for any of them: `require(field)` names the value of the last verified device state, by its
 dotted name (`idle.session_s`), and raises `DecisionMissing`
 (`decision_missing <field>`) when the hub named none - for the whole section (`decision_missing decisions`: no device

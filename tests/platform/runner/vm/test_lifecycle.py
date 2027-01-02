@@ -332,8 +332,9 @@ def test_a_start_after_a_golden_build_waits_for_a_passing_refusal(harness: Harne
     """Release 44: in the 30 s after the golden build three starts were refused `capacity_exhausted` ("Devices fully
     used") for a peak that passed on its own. The start replacing a stopped VM of the old golden checks again for up to
     `SLOT_WAIT_S` while the refusal is one that passes (`PASSING`: the disk, the turn of another kind); it starts once
-    the room is there, and every refusal on the way names its numbers. The CPU is no such refusal any more: a session
-    the hub placed is never sent back for it (ADR-819 section 8)."""
+    the room is there, and every refusal on the way names its numbers. The first refusal deletes the stopped VM, whose
+    sessions may all move, and asks once more in the room that gives back (PR-5895). The CPU is no such refusal any
+    more: a session the hub placed is never sent back for it (ADR-819 section 8)."""
     first, other = golden_just_ready(harness)
 
     async def body(manager: VmManager) -> Any:
@@ -347,10 +348,11 @@ def test_a_start_after_a_golden_build_waits_for_a_passing_refusal(harness: Harne
     states = {r["id"]: r["state"] for r in harness.vms()}
     assert (states[first.id], states[other.id], states[row.id]) == ("deleted", "stopped", "running")
     refused = [fields for name, fields in harness.logs if name == "vm.slot_refused"]
-    assert refused == [{"wg_id": WG_A, "reason": "disk", "disk_free_mib": 0, "need_mib": need}] * 3
+    assert refused == [{"wg_id": WG_A, "reason": "disk", "disk_free_mib": 0, "need_mib": need}] * 4
     assert [fields["waited_s"] for name, fields in harness.logs if name == "vm.slot_wait"] == [0, 2, 4]
     failed = [fields["reason"] for name, fields in harness.logs if name == "vm.golden_replace_failed"]
-    assert failed == ["disk"] * 3  # each check is a new choice outside the lock; the stopped VM is never restarted
+    assert failed == ["disk"]  # the VM is gone at the next check; it is never restarted
+    assert not [fields for name, fields in harness.logs if name == "vm.golden_replaced"]  # never said before it is so
     assert not [fields for name, fields in harness.logs if name == "vm.placement" and "code" in fields]  # no refusal
     assert "cpu" not in lifecycle.PASSING
 
@@ -376,10 +378,11 @@ def test_the_wait_for_a_passing_refusal_leaves_the_workgroup_lock_free(harness: 
 
 
 def test_a_lasting_refusal_refuses_the_start_once_with_its_reason(harness: Harness) -> None:
-    """The disk stays too full past `SLOT_WAIT_S`: the replacement is refused with the reason, the restart of the
-    old golden is not tried against the same refusal (it needs the same slot), the stopped VM stays as it is, and the
-    placement names the reason (`detail=disk`)."""
-    first, _other = golden_just_ready(harness)
+    """The disk stays too full past `SLOT_WAIT_S`, also without the stopped VM: the replacement is refused with the
+    reason, the restart of the old golden is not tried against the same refusal (it needs the same slot), and the
+    placement names the reason (`detail=disk`). The stopped VM is gone, since its sessions may move and its disk is
+    the room a later start needs (PR-5895); the other workgroup's stays."""
+    first, other = golden_just_ready(harness)
 
     async def body(manager: VmManager) -> Any:
         slept = short_disk(manager, None)
@@ -397,7 +400,7 @@ def test_a_lasting_refusal_refuses_the_start_once_with_its_reason(harness: Harne
     assert not [argv for argv, _ in harness.fake.calls if argv[0] == "start" and argv[-1] == first.lima_name]
     placement = [fields for name, fields in harness.logs if name == "vm.placement"][-1]
     assert (placement["reason"], placement["code"], placement["detail"]) == ("refused", "capacity_exhausted", "disk")
-    assert {r["id"]: r["golden_version"] for r in harness.vms() if r["state"] == "stopped"}[first.id] == GOLDEN
+    assert {r["id"]: r["state"] for r in harness.vms()} == {first.id: "deleted", other.id: "stopped"}
 
 
 def free_gib(manager: VmManager, gib: int) -> None:

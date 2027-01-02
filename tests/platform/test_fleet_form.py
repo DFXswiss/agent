@@ -32,12 +32,14 @@ FORMS = {
     4: "4ecebffa833dd091affa23f63c5a4135afab5e47d0cc5b80c748076dfdf5b9d1",
     5: "e7e2c3e61b48a2e71121f7f44eb51d564bdfa70b1b185a6317960730fe11a911",
     6: "f984b644136c4f200470166a94f2fa5d9f7aa6c80a9a69806916d27440e385ac",
+    7: "a3fdbc067a0634ae931b74dc60783861694d2ac30a695128cef86b3e12a0ed76",
 }
 """The form -> the digest of the contract's fields and of every definition they name, without the texts; two forms may
 have the same fields and differ in the index stored beside them (`fleet_store.FORM`). Form 5 stayed when the causes of a
 held VM became a definition of their own (`vm_upgrade_hold_reason`): the contract allows the same answers, only the name
 of the definition is new. Form 6 stayed when the bound of a device's features rose to 88
-(contracts/changes/AGENT-FEATURES-BOUND.md): every answer stored before fits the wider lists."""
+(contracts/changes/AGENT-FEATURES-BOUND.md): every answer stored before fits the wider lists. Form 7 stayed for the same
+reason when a hold could be `set_aside` (contracts/changes/PR-5895.md)."""
 
 
 def fields(schema: Any, *, names: bool = False) -> Any:

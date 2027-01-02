@@ -30,6 +30,7 @@
   "storage.reason.checkpoint_impossible": "Session cannot be saved on this VM",
   "storage.reason.capacity": "No room for the new VM",
   "storage.reason.switch_failed": "Last switch failed",
+  "storage.reason.set_aside": "Set aside after a failed restart",
   "storage.reason.unknown": "Another reason",
   "vms": "VMs of your workgroups ({count})",
   "values": "Measured values",

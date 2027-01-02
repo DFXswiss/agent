@@ -24,6 +24,7 @@
     "orchestrator_claim",
     "relay_key",
     "central_channel",
-    "run_usage"
+    "run_usage",
+    "goldens"
   ]
 }

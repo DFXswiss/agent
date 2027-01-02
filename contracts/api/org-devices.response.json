@@ -109,6 +109,10 @@
                 },
                 "sessions": {
                   "$ref": "../common.json#/$defs/count"
+                },
+                "stand": {
+                  "$ref": "../common.json#/$defs/vm_stand",
+                  "description": "VM-STAND: absent from an older hub"
                 }
               },
               "required": [

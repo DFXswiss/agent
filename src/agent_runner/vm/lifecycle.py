@@ -56,7 +56,8 @@ workgroup for a session, in the deterministic order of ADR-075 section 4 (05-run
    `assigned` to this workgroup), unless its golden is not the newest ready one, no retire hook keeps it
    (`vm.extensions`: e.g. context checkpoints still due, KOR-33) and it may move (`golden_switch.judge`: every session
    on it is a paused main session with a complete checkpoint, ADR-093): then a new VM (pool or clone, as in 4.)
-   replaces it and only then it is deleted (a failed clone leaves it as it is). A stopped VM of an older golden whose
+   replaces it and only then it is deleted (a failed clone leaves it as it is) - refused for the disk alone it is
+   deleted first, and the new VM is made in its room (`_in_freed_room`). A stopped VM of an older golden whose
    sessions may not move is not restarted for a new task: it is passed over as `golden` and stays for its own
    sessions (their preference restarts it, step 1). Then a stopped VM of another size
    whose sessions may move by the same rule: a new VM of the placement's size replaces it (`vm.size_replaced`); one
@@ -519,6 +520,8 @@ class VmManager:
         self._in_handling: set[str] = set()  # the unhealthy VMs handled right now (`handles_unhealthy`)
         # Workgroup VMs whose instance was found missing, waiting for their fresh successor (`rebuild_pass`).
         self._rebuild: dict[str, VmRow] = {}
+        # Stopped outdated VM -> the last refusal of its replacement at a session start, logged once per change.
+        self._unreplaced: dict[str, str] = {}
         self._implausible = False  # the last listing of `missing_pass` was not believed (logged once)
         self._arp_re = re.compile("^" + re.escape(env.lima.prefix) + r"arp-[0-9a-f]{8}$")
         self.golden_switch = GoldenSwitch(self)
@@ -1558,23 +1561,37 @@ class VmManager:
     async def _from_stopped(self, row: VmRow, golden: GoldenRef | None, *, cpus: int, evict: bool = True) -> VmRow:
         """Step 3: restart the stopped VM, or replace it by a VM of `cpus` cores of the newest golden when it is of an
         older one (the caller passed over such a VM whose sessions may not move); `evict` False: no VM of another
-        workgroup is stopped for its slot (a VM the hub withheld is still there, ADR-1872)."""
+        workgroup is stopped for its slot (a VM the hub withheld is still there, ADR-1872).
+
+        `vm.golden_replaced` is logged once the VM is replaced, never before: a refusal is `vm.golden_replace_failed`
+        alone. A start refused for room is tried again every `SLOT_WAIT_STEP_S` and by every later attempt, so the same
+        refusal of a VM is logged once until its reason changes or the VM is replaced (`_unreplaced`, PR-5895). A
+        failure after the VM was deleted for its successor (`_in_freed_room`) is raised: nothing is left to restart,
+        and the next attempt makes a new VM."""
         env = self.env
         if golden is None or row.golden_version == golden.version:
             return await self._restart(row, evict=evict)
-        env.log("vm.golden_replaced", {"vm_id": row.id, "golden_version": golden.version})
         try:
-            return await self.replacement(
+            new = await self.replacement(
                 golden, row, replaced_by=self.golden_switch.hub_reads_status, evict=evict, cpus=cpus
             )
         except RunnerError as exc:
-            env.log("vm.golden_replace_failed", {"vm_id": row.id, "code": exc.code, "reason": exc.name or "none"})
-            if exc.code == "capacity_exhausted":
+            full, reason = exc.code == "capacity_exhausted", exc.name or "none"
+            if not full or self._unreplaced.get(row.id) != reason:
+                env.log("vm.golden_replace_failed", {"vm_id": row.id, "code": exc.code, "reason": reason})
+            left = await records.get(env.db, row.id)
+            if left is None or left.state == "deleted":
+                raise
+            if full:
+                self._unreplaced[row.id] = reason
                 # the restart needs the same slot the replacement was refused (`_take_slot`): a second check would only
                 # refuse again at once; a passing peak is waited for by `ensure_vm` (Release 44)
                 raise
             # a failed clone: the session goes on on the old golden; the switch tries again later
+            self._unreplaced.pop(row.id, None)
             return await self._restart(row, evict=evict)
+        env.log("vm.golden_replaced", {"vm_id": row.id, "golden_version": golden.version})
+        return new
 
     async def _new_vm(self, golden: GoldenRef, org_id: str, wg_id: str, *, cpus: int, evict: bool = True) -> VmRow:
         """A new VM of `cpus` cores: a pool VM when the pool has that size (`decisions.vm_size.cpus`), else a fresh
@@ -1609,7 +1626,13 @@ class VmManager:
         successor stopped before `old` is deleted, unless a session lives on it (a recorded successor a session start
         took meanwhile): a switch never leaves more running VMs than it found; the next resume restarts it (`_choose`,
         step 3). A resume placed on the successor that its guest has not taken yet (`room.held_resumes`) keeps it
-        running as well."""
+        running as well.
+
+        Refused for the disk alone, a session start (`running`) deletes `old` first and makes the new VM in the room
+        that gives back (`_in_freed_room`, PR-5895): `old` held the room its own successor needs, so nothing else ever
+        ended that refusal. Callers pass only a VM whose sessions may all move (`_movable`), and a restart of `old`
+        needs the same room, so no session loses a place it could have had. The golden switch has no session that waits
+        and retires `old` instead (`GoldenSwitch._replace`)."""
         if cpus is None:
             cpus = self._kept_cpus(old)
         env = self.env
@@ -1620,13 +1643,12 @@ class VmManager:
         if recorded is not None:
             await self.claims.own(old.wg_id, recorded)  # nobody else starts or stops the successor meanwhile
         found = None if recorded is None else await records.get(env.db, recorded)
-        if found is not None and found.state == "running":
-            new = found
-        elif found is not None and found.state in STOPPED_STATES:
-            new = await self._restart(found, evict=evict) if running else found
-        else:
-            new = await self._new_vm(golden, old.org_id, old.wg_id, cpus=cpus, evict=evict)
-            await records.record_switch(env.db, old.id, new.id, golden.version, env.now())
+        try:
+            new = await self._successor(golden, old, found, cpus=cpus, evict=evict, running=running)
+        except RunnerError as exc:
+            if not running or (exc.code, exc.name) != ("capacity_exhausted", "disk"):
+                raise
+            return await self._in_freed_room(golden, old, found, cpus=cpus, evict=evict, replaced_by=replaced_by)
         if (
             not running
             and new.state == "running"
@@ -1634,15 +1656,51 @@ class VmManager:
             and not held_resumes(env, new.id)  # a resume placed there that its guest has not taken yet
         ):
             new = await self._stop(new)
+        self._refuse_unhealthy(old)
         self._forget(old.id)
         await env.delete(old, replaced_by=new.id if replaced_by else None)
         return new
 
+    async def _successor(
+        self, golden: GoldenRef, old: VmRow, found: VmRow | None, *, cpus: int, evict: bool, running: bool
+    ) -> VmRow:
+        """The VM that takes over from `old`: its recorded successor `found` while that is live (a stopped one started
+        only with `running`), else a new one, recorded at once."""
+        assert old.org_id is not None
+        assert old.wg_id is not None
+        if found is not None and found.state == "running":
+            return found
+        if found is not None and found.state in STOPPED_STATES:
+            return await self._restart(found, evict=evict) if running else found
+        new = await self._new_vm(golden, old.org_id, old.wg_id, cpus=cpus, evict=evict)
+        await records.record_switch(self.env.db, old.id, new.id, golden.version, self.env.now())
+        return new
+
+    async def _in_freed_room(
+        self, golden: GoldenRef, old: VmRow, found: VmRow | None, *, cpus: int, evict: bool, replaced_by: bool
+    ) -> VmRow:
+        """Delete `old` and start its successor in the room that gives back (`replacement`, a session start refused for
+        the disk). Still refused - the blocks `old` shared with its golden come back only with the golden
+        (`vm.golden_cleanup`) -, the start is refused as before and the next one needs no replacement any more. The
+        successor is reported to the hub in a second `deleted` state of `old`, since `old` went before it was there."""
+        env = self.env
+        self._refuse_unhealthy(old)
+        self._forget(old.id)
+        gone = await env.delete(old)
+        assert gone is not None  # without `expect` the row is always deleted
+        env.log("vm.golden_deleted_first", {"vm_id": old.id, "golden_version": old.golden_version, "reason": "disk"})
+        new = await self._successor(golden, old, found, cpus=cpus, evict=evict, running=True)
+        if replaced_by:
+            await env.emit(gone, replaced_by=new.id)
+        return new
+
     async def retire_for_switch(self, old: VmRow) -> None:
         """Delete the stopped VM `old` without a successor (the golden switch, ADR-093 step 4): no paused session on it
-        needs a VM. The workgroup's next session start makes a VM of the newest golden as for a new workgroup
-        (`_choose`, step 4). A VM set aside is refused like in `replacement`."""
+        needs a VM, or there is no room for one before `old` is gone (PR-5895). The workgroup's next session start
+        makes a VM of the newest golden as for a new workgroup (`_choose`, step 4), and a paused session continues there
+        from its checkpoint. A VM set aside, and one handled as unhealthy, is refused like in `replacement`."""
         await self._refuse_set_aside(old, "replacement")
+        self._refuse_unhealthy(old)
         self._forget(old.id)
         await self.env.delete(old)
 
@@ -1662,6 +1720,14 @@ class VmManager:
         keeps its disk for the analysis (HOT-34). Checked here as well, so no caller can do it by mistake."""
         if await records.is_broken(self.env.db, row.id):
             raise RunnerError("vm_set_aside", step)
+
+    def _refuse_unhealthy(self, old: VmRow) -> None:
+        """Right before a VM is deleted for its switch or its successor: one whose handling as unhealthy runs
+        (`handles_unhealthy`) is not deleted. That handling still has to report the sessions that ran in the VM, and it
+        may have begun while the caller, which holds the VM, made the new one; the next attempt reuses a recorded
+        successor (PR-5895)."""
+        if self.handles_unhealthy(old.id):
+            raise RunnerError("vm_start_failed", "unhealthy")
 
     async def stop_for_switch(self, row: VmRow, *, still: Callable[[VmRow], Awaitable[bool]] | None = None) -> VmRow:
         """Stop a running VM; the retire hooks take the final checkpoints of its sessions first. `still` is asked after
@@ -2247,6 +2313,7 @@ class VmManager:
     def _forget(self, vm_id: str) -> None:
         self._failures.pop(vm_id, None)
         self._recovered.discard(vm_id)
+        self._unreplaced.pop(vm_id, None)
 
     # -- periodic passes ---------------------------------------------------------------------------------------
 

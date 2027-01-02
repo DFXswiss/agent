@@ -3118,6 +3118,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "relay_key",
                         "central_channel",
                         "run_usage",
+                        "goldens",
                     ],
                 }
             ],

@@ -291,6 +291,15 @@ async def golden_names(db: Any) -> dict[str, str]:
     return {str(row["version"]): str(row["lima_name"]) for row in rows}
 
 
+async def goldens(db: Any) -> list[dict[str, Any]]:
+    """Every golden with its state and build time, one that is being built first, then the newest
+    (`vm.golden_report`)."""
+    return await _rows(
+        db,
+        "SELECT version, lima_name, state, built_at FROM runner.golden ORDER BY built_at DESC NULLS FIRST, version",
+    )
+
+
 async def disk_of(db: Any, vm_id: str) -> int:
     """The disk of an existing VM row (`disk_gib`, a row from before the packages `LEGACY_VM_DISK_GIB`); the caller read
     the row under the slot lock (`VmManager._restart_disk`), and the store deletes no row."""
@@ -408,15 +417,16 @@ async def record_switch(db: Any, old_vm_id: str, new_vm_id: str, golden_version:
 
 
 async def hold_times(
-    db: Any, vm_id: str, keys: Sequence[tuple[str, str]], at: datetime
+    db: Any, vm_id: str, keys: Sequence[tuple[str, str]], at: datetime, *, retried: Sequence[str] = ()
 ) -> dict[tuple[str, str], datetime]:
     """Since when each cause `(reason, session_key)` holds the VM (`at` for a new one); the rows of causes that are
-    no longer named are deleted (`runner.golden_switch_hold`)."""
+    no longer named are deleted (`runner.golden_switch_hold`), but not those of the reasons `retried`: an attempt to end
+    them is under way, and a failure of it goes on with their time (PR-5895)."""
     async with db.connection() as conn, conn.transaction():
         await conn.execute(
-            "DELETE FROM runner.golden_switch_hold WHERE vm_id = %s AND NOT ((reason, session_key) IN"
-            " (SELECT * FROM unnest(%s::text[], %s::text[])))",
-            (vm_id, [key[0] for key in keys], [key[1] for key in keys]),
+            "DELETE FROM runner.golden_switch_hold WHERE vm_id = %s AND NOT (reason = ANY(%s)) AND NOT"
+            " ((reason, session_key) IN (SELECT * FROM unnest(%s::text[], %s::text[])))",
+            (vm_id, list(retried), [key[0] for key in keys], [key[1] for key in keys]),
         )
         for reason, session_key in keys:
             await conn.execute(
@@ -433,6 +443,16 @@ async def hold_times(
 
 async def forget_holds(db: Any, vm_id: str) -> None:
     await _execute(db, "DELETE FROM runner.golden_switch_hold WHERE vm_id = %s", (vm_id,))
+
+
+async def hold_causes(db: Any, vm_id: str) -> list[tuple[str, str]]:
+    """The causes `(reason, session_key)` that hold the VM now, as its last status recorded them."""
+    rows = await _rows(
+        db,
+        "SELECT reason, session_key FROM runner.golden_switch_hold WHERE vm_id = %s ORDER BY reason, session_key",
+        (vm_id,),
+    )
+    return [(str(row["reason"]), str(row["session_key"])) for row in rows]
 
 
 @dataclass(frozen=True)

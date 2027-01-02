@@ -6164,6 +6164,27 @@
             "body"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "origin_seq": {
+              "$ref": "../common.json#/$defs/positive"
+            },
+            "item_kind": {
+              "type": "string",
+              "const": "goldens"
+            },
+            "body": {
+              "$ref": "#/$defs/body_goldens"
+            }
+          },
+          "required": [
+            "origin_seq",
+            "item_kind",
+            "body"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -6874,6 +6895,64 @@
         "cost_basis",
         "access_origin",
         "at"
+      ],
+      "additionalProperties": false
+    },
+    "body_goldens": {
+      "description": "VM-STAND (contracts/changes/VM-STAND.md): every golden image on the device, the whole set each time, sent when the set, a state or a size changes; only to a hub whose device state has report_goldens",
+      "type": "object",
+      "properties": {
+        "at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "goldens": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "version": {
+                "$ref": "../common.json#/$defs/version_text"
+              },
+              "state": {
+                "$ref": "../common.json#/$defs/golden_state"
+              },
+              "built_at": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "allocated_bytes": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/count"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "the written blocks of its disk; null when it could not be measured"
+              }
+            },
+            "required": [
+              "version",
+              "state",
+              "built_at",
+              "allocated_bytes"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 32
+        }
+      },
+      "required": [
+        "at",
+        "goldens"
       ],
       "additionalProperties": false
     },

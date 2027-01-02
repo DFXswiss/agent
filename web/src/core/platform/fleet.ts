@@ -60,6 +60,7 @@ import {
   statusOf,
 } from './fleet-status';
 import { QUEUE_KINDS, QUEUE_REASONS, type QueueKind, type QueueReason } from './vm-queue';
+import { type DeviceGoldens, deviceGoldensOf, type VmStand, vmStandOf } from './vm-stand';
 import { parseWorkStarts, type WorkStartsState } from './work-starts';
 
 type Client = Pick<SignedClient, 'request'>;
@@ -144,6 +145,9 @@ export interface FleetDevice extends CapacityFigures {
   /** The device's number among the listed devices of the same name the hub knows (its host name, else its hardware
    *  name), the oldest enrolment first; null while that name is its own, absent from an older hub. */
   readonly name_number?: number | null;
+  /** The golden images on the device with what keeps each (`vm-stand.ts`, VM-STAND); null or absent when it reported
+   *  none yet, from an older hub or when malformed. */
+  readonly goldens?: DeviceGoldens | null;
 }
 
 /** The free part (0-1) of each resource of a device, null where the hub has no figure. */
@@ -251,6 +255,9 @@ export interface FleetVm {
   readonly task_id: string | null;
   /** A work, CI or test VM: what it carries and does now; null for an agent or pool VM or from an older hub. */
   readonly assignment: VmAssignment | null;
+  /** An agent or reserve VM: what keeps it on its device (`vm-stand.ts`, VM-STAND); null or absent for any other VM,
+   *  from an older hub or when malformed. */
+  readonly stand?: VmStand | null;
 }
 
 export interface FleetOrg {
@@ -583,6 +590,7 @@ function device(item: unknown): FleetDevice | null {
     free_shares: freeSharesOf(item.free_shares),
     feature_difference: isDeviceFeatureDifference(item.feature_difference) ? item.feature_difference : null,
     storage_notice: storageNoticeOf(item.storage_notice),
+    goldens: deviceGoldensOf(item.goldens),
     ...((item.name_number === null || (count(item.name_number) && item.name_number > 0)) && {
       name_number: item.name_number,
     }),
@@ -622,6 +630,7 @@ function vm(item: unknown, shared: AssignmentShared = NO_SHARED): FleetVm | null
     group: item.group as VmGroup,
     task_id: isText(item.task_id) ? item.task_id : null,
     assignment: assignmentOf(item.assignment, shared, latest?.ts ?? null),
+    stand: vmStandOf(item.stand),
   };
 }
 

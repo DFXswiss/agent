@@ -30,6 +30,7 @@
   "storage.reason.checkpoint_impossible": "Session lässt sich auf dieser VM nicht sichern",
   "storage.reason.capacity": "Kein Platz für die neue VM",
   "storage.reason.switch_failed": "Letzter Wechsel fehlgeschlagen",
+  "storage.reason.set_aside": "Nach fehlgeschlagenem Neustart beiseitegestellt",
   "storage.reason.unknown": "Anderer Grund",
   "vms": "VMs Ihrer Workgroups ({count})",
   "values": "Messwerte",

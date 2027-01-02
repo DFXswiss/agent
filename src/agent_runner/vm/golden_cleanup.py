@@ -23,6 +23,11 @@ touched, only its row), then its row - only while it is still `retired` and unus
 and its build record `$AGENT_RUNNER_HOME/golden/<version>.json`. A failed deletion is logged (`vm.golden_remove_failed
 {version, code}`) and keeps the row, so the next pass tries again and no instance is left without a row. Each removal
 is logged `vm.golden_removed {version, lima_name}`; a pass that found a release logs `vm.golden_cleanup_skipped`.
+
+A retired golden that is still there keeps its disk for the VMs that name it. Each pass keeps since when (`vm.outdated`,
+ADR-093 addendum PR-5895); one older than the hub's `decisions.vm_held_warn_s` is reported once, `runner.alert
+golden_retired_held {version, vms, since}` with the VMs that keep it (`none`: its removal fails), and by the metric
+`agent_runner_device_outdated_held{kind="golden"}` as long as it lasts.
 """
 
 from __future__ import annotations
@@ -34,9 +39,11 @@ from typing import TYPE_CHECKING
 
 from psycopg.rows import dict_row
 
+from agent_runner.vm import outdated
 from agent_runner.vm.golden import BUILD_LOCK
 from agent_runner.vm.guest_stand import newest_first
 from agent_runner.vm.lima import SHARED_PREFIX, LimaError
+from agent_runner.vm.pool import format_time
 
 if TYPE_CHECKING:
     from agent_runner.vm.pool import VmEnv
@@ -50,6 +57,13 @@ _DELETE = (
     "DELETE FROM runner.golden g WHERE g.version = %s AND g.state = 'retired' AND NOT EXISTS (SELECT 1 FROM runner.vm v"
     " WHERE v.golden_version = g.version AND v.state <> 'deleted')"
 )
+
+_KEPT = (
+    "SELECT g.version, coalesce((SELECT string_agg(v.id, ',' ORDER BY v.id) FROM runner.vm v"
+    " WHERE v.golden_version = g.version AND v.state <> 'deleted'), 'none') FROM runner.golden g"
+    " WHERE g.state = 'retired'"
+)
+"""The retired goldens that are still there, each with the VMs that keep it."""
 
 
 @dataclass
@@ -83,7 +97,21 @@ class GoldenCleanup:
                 break
             if await self._remove(version, name):
                 removed.append(version)
+        await self._watch()
         return removed
+
+    async def _watch(self) -> None:
+        """Keep since when each retired golden is still there and report one older than the bound (module docstring)."""
+        env = self.env
+        async with env.db.connection() as conn:
+            kept = {str(version): str(vms) for version, vms in await (await conn.execute(_KEPT)).fetchall()}
+        now = env.now()
+        await outdated.keep(env.db, outdated.GOLDEN, list(kept))
+        await outdated.seen(env.db, outdated.GOLDEN, list(kept), now)
+        for version, vms in sorted(kept.items()):
+            since = await outdated.overdue(env.db, outdated.GOLDEN, version, now)
+            if since is not None and await outdated.alert_due(env.db, outdated.GOLDEN, version, now):
+                env.log("alert golden_retired_held", {"version": version, "vms": vms, "since": format_time(since)})
 
     async def unused(self) -> list[tuple[str, str]] | None:
         """`(version, lima_name)` of the goldens to remove, newest first; None while a release runs."""

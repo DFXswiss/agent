@@ -4,6 +4,7 @@
 |---|---|
 | `vm-pool` | reconciliation (once), on-demand, refill, missing, golden switch, clean-up, test VMs, replace, rebuild |
 | `vm-idle` | health probe of the running VMs every 5 s, idle stop every 60 s (after the reconciliation) |
+| `vm-goldens` | report of the golden images to the hub when they change (`vm.golden_report`) |
 
 `vm-pool` runs its steps after every assignment and every 60 s; the clean-up (`vm.golden_cleanup`) at most every 10 min.
 Before the golden switch it finds the stopped workgroup VMs whose Lima instance is gone (`VmManager.missing_pass`).
@@ -47,7 +48,7 @@ from agent_runner.registry import TaskSpec
 from agent_runner.subagents.guest_features import GUEST_HUB_LINK, current_guest
 from agent_runner.sync.http import HubTransportError
 from agent_runner.sync.runtime import runtime
-from agent_runner.vm import device_class, lima, records, room
+from agent_runner.vm import device_class, golden_report, lima, records, room
 from agent_runner.vm.capacity import (
     NO_USAGE,
     Usage,
@@ -311,4 +312,21 @@ async def run_idle(context: Any) -> None:
         await sleep(HEALTH_INTERVAL_S)
 
 
-TASKS = [TaskSpec("vm-pool", run_pool), TaskSpec("vm-idle", run_idle), TaskSpec("vm-class", device_class.run)]
+async def run_goldens(context: Any) -> None:
+    """The report of the device's golden images to the hub (`vm.golden_report`)."""
+    sync = runtime(context)
+    if vm_free(context) or sync is None:
+        await context.stopping.wait()
+        return
+    home = lima_home(context.host.env)
+    await golden_report.run(
+        context, golden_report.Report(context.pool, home, sync, functools.partial(desired_of, context))
+    )
+
+
+TASKS = [
+    TaskSpec("vm-pool", run_pool),
+    TaskSpec("vm-idle", run_idle),
+    TaskSpec("vm-class", device_class.run),
+    TaskSpec("vm-goldens", run_goldens),
+]

@@ -16,6 +16,7 @@ Amended by [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-
   Since the addendum PR-5503 a job that starts and one below the child on another device keep it as well.
   Since the addendum PR-5608 this also holds over a restart of a daemon and for a child that stopped without its guest.
   Since the addendum PR-5764 the work VMs themselves keep the hold over a restart, and a long job list hides no running job.
+  Since the addendum PR-5895 a VM only the disk keeps from its switch goes first, and one held longer than a day is reported.
 
 Implements [Idee 40](../KONZEPT.md#k-idee-40) (the original session with its full context continues, also on another
 VM), [Idee 39](../KONZEPT.md#k-idee-39) (a VM is kept while sessions use it), [Idee 38](../KONZEPT.md#k-idee-38)
@@ -955,6 +956,34 @@ The addendum PR-5608 left these gaps.
 - Tests: `tests/platform/runner/subagents/test_vm_release.py` and `test_remote.py`, `tests/platform/runner/workvm/test_slots.py` and `test_placed_source.py`, `tests/platform/images/test_workvm_job_end.py`.
 - Like the earlier addenda on resting children it holds for the built state (addendum PR-5806).
 
+## Addendum VM-STAND (2027-01-02): the hub shows what keeps a VM and a golden on a device
+
+### Finding
+A stopped VM with suspended sessions read `sessions: 0` in every answer of the hub.
+That count is the one of the placement: it holds only the sessions that take a place on a VM (`agent_hub.scheduler.load.OCCUPYING`), and a suspended session takes none.
+So a VM that could not be deleted because of its sessions looked like one nobody needed.
+No answer named the golden images of a device either, so a retired one kept for a single VM was not visible outside the device.
+
+### Decision
+1. **`sessions` keeps its meaning, and a second count stands beside it** (`stand.sessions`, `agent_hub.vmswitch.stand`): every bound session that has not ended, per state.
+   Changing `sessions` itself would have changed what the placement and the active work mean.
+2. **One object `stand` in every answer that lists these VMs**: the golden, whether the VM is outdated, the sessions, the time of the stop, the written blocks of the disk and the holds per cause.
+   The holds name no session, since a reader of a device may not read every workgroup on it.
+3. **The hub derives the time of the stop** from the reports it gets (`hub.vm.stopped_at`).
+   A VM stopped before the column came has none, and the hub invents none.
+4. **The device reports its golden images** with the outbox item `goldens`, the whole set when it, a state or a size in GiB changes.
+   It measures and reports only; the hub finds the VMs that keep each (rule E-76).
+   A VM set aside after a failed restart (HOT-34) also keeps its golden, and a runner from before addendum PR-5895 reports neither `upgrade` nor a hold for it.
+   It counts as outdated by its retired golden, and each golden says how many of its VMs are set aside (`set_aside_total`).
+   A metric sample would have lost the set while the device is offline, and a heartbeat would have carried it unchanged every time.
+5. **A change reaches the open overview by an event**: the report wakes the build of the stored answer, and its commit sends the frame `platform_fleet` (rule E-105).
+   The poll of the page stays as the safety net.
+6. Nothing is deleted or placed by any of these values.
+
+### Consequences
+- Fields, compatibility and rollout: `contracts/changes/VM-STAND.md`.
+- Tests: `tests/platform/hub/vmswitch/test_stand.py`, `tests/platform/runner/vm/test_golden_report.py`, `web/tests/core/platform/vm-stand.test.ts`.
+
 ## Addendum PR-5806 (2027-01-02): once nothing rests, a switch carries nothing over
 
 ### Finding
@@ -975,3 +1004,60 @@ This addendum records the target; the steps of ADR-5806 build it, and until then
 ### Consequences
 - The addenda PR-540, PR-4761, PR-5102, PR-5503 and PR-5608 on resting children hold for the built state and end with the steps that end the rest.
 - A switch of the golden is bounded by the running work of a VM and no longer by sessions that rest on it.
+
+## Addendum PR-5895 (2027-01-02): a stopped outdated VM keeps no disk in silence
+
+### Finding
+On a device of 228 GiB two stopped workgroup VMs, two and three goldens old, kept their disk for days, and with them the retired goldens they were cloned from.
+
+1. The new VM was made before the old one was deleted (section 3).
+   With room for only one of them the disk refused the new VM, and only the deletion of the old one could have ended that refusal.
+   The switch and every session start repeated it without end.
+2. A hold that lasted was named by `agent-runner doctor` and the storage notice of the hub (addendum PR-4761), but raised no alert.
+3. The age of a `capacity` or `switch_failed` started again with every retry: the retry first reported `switching`, which names no hold, and that dropped the stored time.
+   So neither the doctor nor the notice ever saw such a hold grow old.
+4. A VM set aside after a failed restart (addendum HOT-34) is never visited by the switch, so its disk and its golden were kept without a cause in any of these reports.
+5. A session start logged `vm.golden_replaced` before it tried, so each refused attempt left a pair of lines that read like a replacement and its failure.
+
+### Decision
+1. A refusal for the disk alone no longer keeps a VM whose sessions may all move.
+   - The switch deletes the VM without a successor, as it does for a VM without paused sessions (addendum of 2026-12-22).
+     No session waits at that moment, and a clone could still be refused, because the blocks the VM shares with its golden come back only with the golden.
+   - A session start deletes the VM first and makes the new one in the freed room, because a session waits for it; the switch is recorded and reported as before.
+   - The paused sessions keep their `vm_id` and continue from their checkpoints on the workgroup's next VM, the path of a lost instance (addendum HOT-38).
+     After a switch without a successor the restore note names another VM of the device instead of the new version; what is restored is the same.
+   - This changes the sentence that nothing is deleted before the new VM exists for this refusal only.
+     The restart of the old VM needs the same room, so nothing that could have run is lost.
+2. A VM that is stopped and outdated for longer than the hub's `decisions.vm_held_warn_s` (one day) is reported.
+   The bound starts, stops and deletes nothing: the hub decides whether a VM exists (rule E-110, #5880), so the device gets no new rule that deletes a held VM and none that judges its sessions.
+   Point 1 is no such rule: that VM may move already, and only the order of its deletion and the new VM was wrong.
+   The figure exists already for `agent-runner doctor` and the storage notice; a second one on the device would break rule E-76.
+   The time is kept per VM (`runner.outdated_since`), since the time of a cause starts again with every change of the cause.
+3. What ends each hold, and what happens after the bound:
+
+| Hold | What ends it | What the runner does | After the bound |
+|---|---|---|---|
+| `checkpoint_due`, `checkpoint_missing` | a fresh checkpoint | starts the VM for it, at most 3 times | reported |
+| `workspace_incomplete` | work committed and pushed, or the session's end | nothing it could do | reported |
+| `checkpoint_impossible` | a switch by hand, or a guest below the minimum | nothing it could do | reported |
+| `session_active`, `subagent` | the session pauses, rests or ends | pauses idle sessions, ends resting children | reported |
+| `capacity`, the disk | the VM's own deletion | deletes it at once | does not last that long |
+| `capacity`, memory or turn | room on the device | tries again after the backoff | reported |
+| `capacity` of a start for a checkpoint | room on the device | tries again in every pass | reported |
+| `switch_failed` | a golden that starts, a Lima that answers | tries again after the backoff | reported |
+| `set_aside` | the end of the analysis: the operator deletes the instance | never touches it | reported |
+
+4. `capacity` and `switch_failed` keep their time while the switch tries again; it ends with the success or with another outcome.
+5. A stopped outdated VM that was set aside reports the hold `set_aside`, its only one, so the doctor, the storage notice and the web client name it like any other.
+   An older hub refuses a reason it does not know, so the runner sends it only to one with `vm_upgrade_version` 3 and otherwise reports it on the device alone.
+6. Work that git does not hold is never deleted to meet the bound (addendum PR-4761 point 8).
+7. A retired golden that is still there after the same time is reported with the VMs that keep it.
+8. No step of the switch deletes a VM while its handling as unhealthy runs (`VmManager.handles_unhealthy`, addition of #5786): that handling still reports the sessions that ran in it.
+   The pass leaves such a VM for the next one, and each deletion asks once more right before it, since the handling may begin while the switch holds the VM.
+9. `vm.golden_replaced` is logged after the replacement, and the same refusal of a VM once until its reason changes.
+
+### Consequences
+- The report is one alert line per VM or golden, `runner.alert vm_outdated_held` and `runner.alert golden_retired_held`, and the metric `agent_runner_device_outdated_held{kind}` with the alert `agent-runner-outdated-held`.
+- An older hub names no figure; until it does, point 1 works and nothing is overdue.
+- A workgroup default or a task's choice that names a VM deleted without a successor is not moved to another VM, as with every VM deleted that way.
+- Tests: `tests/platform/runner/vm/test_outdated.py`, `tests/platform/runner/vm/test_lifecycle.py`, `tests/platform/runner/test_store.py`.

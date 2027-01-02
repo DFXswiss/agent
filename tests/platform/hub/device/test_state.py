@@ -130,7 +130,8 @@ EMPTY_SECTIONS: dict[str, Any] = {
     },
     "vm_switch": [],  # KOR-70 (ADR-093 section 5)
     "vm_switch_at": {},  # HOT-24 (ADR-093 addendum)
-    "vm_upgrade_version": 2,
+    "vm_upgrade_version": 3,
+    "report_goldens": True,  # VM-STAND (ADR-093 addendum)
     "agent_profiles": {"api": 1, "sessions": {}, "workgroups": {}},  # KOR-51
     "task_modes": {"api": 1, "tasks": {}},  # KOR-75
     # ADR-940 (turns: P3; the notices moved to `GET /v1/device/notices`, ADR-1316 P4)

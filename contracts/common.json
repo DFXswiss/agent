@@ -1007,7 +1007,7 @@
                     "additionalProperties": false
                   },
                   "minItems": 1,
-                  "maxItems": 8
+                  "maxItems": 9
                 }
               },
               "required": [
@@ -6421,7 +6421,7 @@
         },
         "holds": {
           "type": "array",
-          "description": "at most 16 to a hub without vm_upgrade_version, at most 64 to a hub of vm_upgrade_version 2 (HOT-24)",
+          "description": "at most 16 to a hub without vm_upgrade_version, at most 64 to a hub of vm_upgrade_version 2 or later (HOT-24)",
           "items": {
             "$ref": "#/$defs/vm_upgrade_hold"
           },
@@ -6457,12 +6457,13 @@
         "workspace_incomplete",
         "checkpoint_impossible",
         "capacity",
-        "switch_failed"
+        "switch_failed",
+        "set_aside"
       ]
     },
     "vm_upgrade_hold": {
       "type": "object",
-      "description": "one cause that keeps an outdated workgroup VM on its golden (ADR-093 section 1): session_active (a session that is not paused; also a paused session whose agent unit still runs in the VM, or - without session_id - a VM whose agent units cannot be read at the stop, ADR-093 addendum of 2026-12-04), subagent (a child session that has not ended), checkpoint_due, checkpoint_missing (a paused session's newest checkpoint is due or missing), workspace_incomplete (a paused session's newest checkpoint is git_unsaved, since the ADR-072 addendum of 2026-12-12 - before, it left part of the workspace out: work git does not hold - edits not committed and pushed, files outside a repository - ends when a later checkpoint is complete (the session commits and pushes) or the session ends; a workspace that could not be counted - too many entries, a walk the kernel broke off, no trees sent to the guest, or an older guest's export that left its workspace out above CONTEXT_WORKSPACE_MIB (omitted_too_large) - every cause in 05-runner.md section 3.6 - ends only when the session ends: a person ends the session in its task to release the VM (except a commit's tree the runner could not learn: the next github.commit on that commit (the branch head after its push) records a whole tree and, after that commit's push, a complete checkpoint ends it; a github.checkout of the directory records a pushed whole tree, so the next checkpoint is counted and a complete one ends it); a switch by hand does not override this hold, ADR-093 section 5), checkpoint_impossible (a paused session that worked can never be checkpointed on this VM, e.g. its guest has no export route; only a switch by hand moves the VM, ADR-093 addendum HOT-24), capacity (no room for the new VM), switch_failed (the last attempt failed); session_id names the session; since is when the device first saw the cause; checkpoint_at (checkpoint_impossible only) is when the checkpoint was taken that the session would continue from after a switch by hand, absent when it would start fresh",
+      "description": "one cause that keeps an outdated workgroup VM on its golden (ADR-093 section 1): session_active (a session that is not paused; also a paused session whose agent unit still runs in the VM, or - without session_id - a VM whose agent units cannot be read at the stop, ADR-093 addendum of 2026-12-04), subagent (a child session that has not ended), checkpoint_due, checkpoint_missing (a paused session's newest checkpoint is due or missing), workspace_incomplete (a paused session's newest checkpoint is git_unsaved, since the ADR-072 addendum of 2026-12-12 - before, it left part of the workspace out: work git does not hold - edits not committed and pushed, files outside a repository - ends when a later checkpoint is complete (the session commits and pushes) or the session ends; a workspace that could not be counted - too many entries, a walk the kernel broke off, no trees sent to the guest, or an older guest's export that left its workspace out above CONTEXT_WORKSPACE_MIB (omitted_too_large) - every cause in 05-runner.md section 3.6 - ends only when the session ends: a person ends the session in its task to release the VM (except a commit's tree the runner could not learn: the next github.commit on that commit (the branch head after its push) records a whole tree and, after that commit's push, a complete checkpoint ends it; a github.checkout of the directory records a pushed whole tree, so the next checkpoint is counted and a complete one ends it); a switch by hand does not override this hold, ADR-093 section 5), checkpoint_impossible (a paused session that worked can never be checkpointed on this VM, e.g. its guest has no export route; only a switch by hand moves the VM, ADR-093 addendum HOT-24), capacity (no room for the new VM), switch_failed (the last attempt failed), set_aside (the VM was set aside after a failed restart and keeps its disk for the analysis, HOT-34; its only hold, sent only to a hub of vm_upgrade_version 3, ADR-093 addendum PR-5895); session_id names the session; since is when the device first saw the cause, kept while it tries again; checkpoint_at (checkpoint_impossible only) is when the checkpoint was taken that the session would continue from after a switch by hand, absent when it would start fresh",
       "properties": {
         "reason": {
           "$ref": "#/$defs/vm_upgrade_hold_reason"
@@ -6482,6 +6483,95 @@
         "since"
       ],
       "additionalProperties": false
+    },
+    "vm_stand": {
+      "type": "object",
+      "description": "VM-STAND: what keeps a workgroup VM on its device and what it costs there (agent_hub.vmswitch.stand): the golden it was cloned from, whether the device reported it as outdated, every bound session that has not ended per state - also the suspended ones, which take no place on the VM and are left out of its `sessions` -, since when it is stopped, the written blocks of its disk and what holds it on its golden",
+      "properties": {
+        "golden_version": {
+          "$ref": "#/$defs/version_text"
+        },
+        "outdated": {
+          "type": "boolean",
+          "description": "the VM has an older golden than its device: the device reported that it waits for or is at the switch (upgrade is set), or it reported the VM's golden as retired, as for a VM set aside after a failed restart, which the switch never visits"
+        },
+        "sessions": {
+          "type": "object",
+          "description": "the number of bound sessions per state, only states with at least one; empty without a session",
+          "propertyNames": {
+            "$ref": "#/$defs/session_state"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/positive"
+          }
+        },
+        "stopped_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the device time of the report that brought the VM to stopped; null in every other state and for a VM stopped before the hub kept it"
+        },
+        "disk_used_bytes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the written blocks of the VM's disk by its newest sample; the VM shares blocks with its golden, so its deletion gives back at most that much; null while none is measured"
+        },
+        "holds": {
+          "type": "array",
+          "description": "per cause how many holds keep the VM and since when the oldest stands, the oldest cause first; no session is named",
+          "items": {
+            "type": "object",
+            "properties": {
+              "reason": {
+                "$ref": "#/$defs/vm_upgrade_hold_reason"
+              },
+              "count": {
+                "$ref": "#/$defs/positive"
+              },
+              "since": {
+                "$ref": "#/$defs/time"
+              }
+            },
+            "required": [
+              "reason",
+              "count",
+              "since"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 9
+        }
+      },
+      "required": [
+        "golden_version",
+        "outdated",
+        "sessions",
+        "stopped_at",
+        "disk_used_bytes",
+        "holds"
+      ],
+      "additionalProperties": false
+    },
+    "golden_state": {
+      "type": "string",
+      "description": "building: being built, ready: new VMs are cloned from it, retired: replaced by a newer one and kept until the last VM cloned from it is gone (ADR-093 section 1)",
+      "enum": [
+        "building",
+        "ready",
+        "retired"
+      ]
     },
     "agent_profile_name": {
       "type": "string",

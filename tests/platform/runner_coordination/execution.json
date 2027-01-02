@@ -29,6 +29,7 @@
     "threads-watch": "execution:support",
     "usage_merge": "execution:session",
     "vm-class": "execution:VM",
+    "vm-goldens": "execution:VM",
     "vm-idle": "execution:VM",
     "vm-pool": "execution:VM",
     "workvm": "execution:VM",

@@ -187,6 +187,7 @@
     "platform-alerts.rule.agent-hub-pull-facts-late": "label",
     "platform-alerts.rule.agent-hub-pulls-read-slow": "label",
     "platform-alerts.rule.agent-hub-start-undecided": "label",
+    "platform-alerts.rule.agent-runner-outdated-held": "label",
     "platform-alerts.rule.agent-runner-self-check-failed": "label",
     "platform-fleet.broken.note": "state",
     "platform-fleet.device.gone": "state",

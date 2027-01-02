@@ -70,6 +70,7 @@
   "rule.agent-hub-github-redelivery-refused": "Erneute GitHub-Zustellung abgelehnt",
   "rule.agent-hub-github-redelivery-failing": "Erneute GitHub-Zustellung scheitert im Hub",
   "rule.agent-runner-vm-broken": "VM nach misslungenem Neustart beiseitegelegt",
+  "rule.agent-runner-outdated-held": "Veraltete VM oder veraltetes Basis-Image bleibt zu lange",
   "rule.agent-runner-store-pool-timeouts": "Zeitüberschreitung bei Datenbankverbindungen des Agent-Runners",
   "rule.agent-runner-vm-start-failed": "Start einer VM fehlgeschlagen",
   "rule.agent-runner-workvm-steps-failing": "Schritte von Arbeits-VMs schlagen wiederholt fehl",

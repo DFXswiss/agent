@@ -297,7 +297,7 @@ def test_a_member_with_administration_rights_asks_for_the_switch(
     assert (str(audit[0]), str(audit[2])) == (scene.admin.id, outbox.desk.wg)
     assert audit[1] == {"vm_id": vm, "device_id": scene.device.id, "requested": True}
     state = desired(fleet, scene.device)
-    assert (state["vm_switch"], state["vm_switch_at"], state["vm_upgrade_version"]) == ([vm], {vm: first}, 2)
+    assert (state["vm_switch"], state["vm_switch_at"], state["vm_upgrade_version"]) == ([vm], {vm: first}, 3)
     assert desired(fleet, scene.other_device)["vm_switch"] == []
     # asked again: the newest time counts - it confirms the holds shown now (HOT-24)
     outbox.hub.clock.advance(5)

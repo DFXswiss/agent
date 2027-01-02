@@ -230,6 +230,7 @@ NOT_PER_TASK = {
     "golden_switch": "a workgroup VM's move to a newer golden",
     "golden_switch_attempt": "the attempts of that move",
     "golden_switch_request": "an operator's request of that move",
+    "outdated_since": "since when an outdated VM or a retired golden keeps its disk",
     "guest_cursor": "the journal position of a workgroup VM",
     "inbox_cursor": "the inbox position of a scope",
     "inbox_begin": "how far a begin of a workgroup scope came that did not end yet (ADR-538 section 6a)",

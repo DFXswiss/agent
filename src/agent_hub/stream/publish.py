@@ -59,6 +59,7 @@ BROWSER_FRAMES = frozenset(
         "platform_alerts",
         "platform_operations",
         "platform_ops_sources",
+        "platform_fleet",
         "device_waiting",
         "org_models",
         "resync",

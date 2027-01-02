@@ -5,7 +5,8 @@ A stopped outdated workgroup VM keeps its disk and the golden it was cloned from
 section 1). The device reports each hold with `since` (`hub.vm.upgrade`) and each VM's written blocks in its samples.
 The hub alone decides from when a hold is worth a look (`HELD_SECONDS`, rule E-76) and tells the device the same figure
 (`agent_hub.vmswitch.decisions`), so `agent-runner doctor` judges by it. A notice releases nothing: unsaved work is
-never deleted for room (rule E-66).
+never deleted for room (rule E-66). A VM set aside after a failed restart reports the hold `set_aside` (HOT-34; ADR-093
+addendum PR-5895), so it and its golden count here as well.
 
 Both figures are computed while the background pass builds the overview; no request computes them (KONZEPT E-101).
 """

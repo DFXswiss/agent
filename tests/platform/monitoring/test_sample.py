@@ -41,9 +41,10 @@ def test_writes_every_metric_like_the_runner(tmp_path: Path) -> None:
     # fallback reads and the webhook counts of GitHub's webhooks (ADR-798 addendum 1)
     # + the seven series of the hub client's lanes (c92f3ca0) + the failed wipes of closed tasks (ADR-776)
     # + the requests by whether their owner's webhooks are live (ADR-2032 S0)
+    # + the outdated VMs and retired goldens kept longer than the bound (PR-5895)
     # - the moved-target counter, which left the runner (ADR-1316 P9b)
     # - the total and the free VM slots of the device (contracts/changes/VM-SLOTS.md)
-    assert len(names) == 113
+    assert len(names) == 114
     assert 'agent_runner_store_connections_retired_total{pool="agent-runner"} 3' in text
     assert 'agent_runner_hub_requests_in_flight{lane="control"} 2' in text
     assert 'agent_runner_hub_connections_max{lane="bulk"} 8' in text

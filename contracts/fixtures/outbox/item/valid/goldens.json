@@ -1,0 +1,15 @@
+{
+  "origin_seq": 7,
+  "item_kind": "goldens",
+  "body": {
+    "at": "2027-01-02T16:00:00.000Z",
+    "goldens": [
+      {
+        "version": "2027.01.02-1",
+        "state": "ready",
+        "built_at": "2027-01-02T04:00:00.000Z",
+        "allocated_bytes": 12884901888
+      }
+    ]
+  }
+}
