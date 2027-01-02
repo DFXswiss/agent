@@ -14,13 +14,13 @@ from typing import Any
 
 import pytest
 
-from agent_hub.attention import store as attention
 from agent_hub.config import HubConfig, load_config
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import MODEL_ACCESS_ORDER
 from agent_hub.features import Switches
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import HUB, lock_task, refresh_task
 from agent_hub.storage import textfile
 from agent_hub.storage.sizes import Sizes
 from agent_hub.urgency import jobs, rule
@@ -61,9 +61,12 @@ def _held(keys: Keys, **columns: Any) -> tuple[str, str]:
 
 
 def _derived(keys: Keys, task: str) -> None:
-    """Derive the task's attention record as every writer does at the end of its transaction."""
+    """Derive the task and its attention record as every writer does at the end of its transaction: a held turn is a
+    wait of the task (ADR-4759), so the task's state is derived with the record."""
     with keys.hub.pool.connection() as connection, connection.transaction():
-        attention.refresh(connection, task, now(keys), Effects())
+        row = lock_task(connection, task)
+        assert row is not None
+        refresh_task(connection, row, now(keys), HUB, Effects())
 
 
 def _task(keys: Keys, task: str) -> Json:
