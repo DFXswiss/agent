@@ -714,8 +714,8 @@ def test_the_start_of_the_session_takes_the_named_wait_back_without_the_timer(re
 def test_a_session_that_starts_before_the_wait_is_stored_gets_its_wake(
     red: Red, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The step read the starting session, which then became ready and was looked at, and only after that the step stored
-    the wait: no event follows, so the job looks once more after the commit."""
+    """The step read the starting session, which then became ready and was looked at, and only after that the step
+    stored the wait: no event follows, so the job looks once more after the commit."""
     red.task(12, state="closed")
     red.broken(12)
     assert red.pass_() == {"ordered": 1}
