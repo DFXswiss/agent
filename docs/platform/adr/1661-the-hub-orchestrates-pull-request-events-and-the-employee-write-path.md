@@ -149,6 +149,11 @@ The workflow files of the other core repositories are not scanned here; part 5 c
   It is sent only on fresh facts of the head, never on the kept ones that may start a head without any light run, and waits without them.
   Amended on 2026-12-31 (#4696): a proven failure of a runner or of GitHub counts like the time limit ([ADR-1467](1467-coordinator-triage-of-red-checks.md) section 2).
   Amended on 2026-12-31 (#4916): that start leaves out each light workflow that already passed on the head, by the kept facts alone (`check_details.PASSED`).
+  Amended on 2027-01-01 (#5155): it also leaves out each light workflow that still runs on the head (`check_details.RUNNING`), so none runs twice.
+  A run that lost a job already cannot pass any more, so its workflow does not count as running and is started again at once.
+  A workflow left out because it still ran, and lost the same way later, gets one further `ci_recover` with the same reason (`plan.RESTARTS`).
+  That one follows only while no lost workflow was started once more yet (`check_details.FIRST_LOSS`), by facts proven until `runs.KNOWN_AFTER` after the start before it; so each light run is started once more at most.
+  The coordinator waits `RERUN_WAIT` for it as for the first one before it orders a fix (`machine._second_start`).
   Amended on 2026-12-28 ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "Whether the hub leads is a setting of the workgroup"): the switch `hub_leads_pulls` is gone, and the setting `hub_leads` of the workgroup of the pull request's responsible task decides in its place.
   A pull request without a responsible task counts as not led.
 - `ready` marks a draft ready when the assessment allows it under ADR-1298.
@@ -483,7 +488,7 @@ The start of the light checks was refused before any request, counted as carried
 - Amended on 2026-12-28 (#3801): right before its claim a start leaves out each light workflow that already has a run on the head, queued, running or ended (`live.LIFECYCLE`), so it never starts one twice.
   Since #3852 it does so whether the lifecycle requires the workflow or not, and only for a run the kept facts name that was not skipped.
   Since #3872 a required workflow whose runs were all skipped counts as missing (`checks.not_run`), so the head gets its start.
-  The second start after a time limit repeats runs that ended, so it leaves out only the workflows that passed (#4916, section 5).
+  The second start after a time limit repeats runs that ended, so it leaves out only the workflows that passed (#4916, section 5) and, since #5155, those that still run.
 - `prflow.dispatch` claims nothing in the last minute of a start's hour and judges each start at its own time, as the live job does, so a start and its successor never both run.
   Both jobs read the time once more right before the claim is written, since the checks before it can take long.
   The claim is recorded at that time, so the planner's wait for a run begins with it.
@@ -713,7 +718,8 @@ Since #3542 it also lists since when, until when and after which wait the planne
     Nor does a cancel agree, or have an explanation, while an attempt nobody kept may have gone when it was sent.
     A dispatched run without a kept begin that no other case speaks of is one start that is not judged (`starter_not_kept`), whatever open cycles it can be of.
     A start marked `records` leaves out a workflow that ran before (#3801), so one with a run that may be from before is not judged where it decides (`parity._ran`).
-    Since #4916 the second start after a time limit counts as whole without the workflows that had passed by then, and is not judged where the kept rows do not say whether one had and that decides (`parity._had_passed`).
+    Since #4916 the second start after a time limit counts as whole without the workflows that had passed by then, and is not judged where the kept rows do not say whether one had and that decides (`parity._kept_going`).
+    Since #5155 the same holds for the workflows that still ran by then; the days of the last week are compared again (`parity_store.RULES`).
     While a reason is open that a delivery about a run of the head was not applied, the kept state of its runs may be an old one, so no case of them is judged (`parity_store.UNSETTLED`, the condition of `ghmirror.ci.UNHELD`).
   - Whose a run was: from when the intent was sent until it expired, one hour after its record, however late in that hour it was sent.
   - The runs of one start: all within one hour, those whose event or begin nobody kept included.

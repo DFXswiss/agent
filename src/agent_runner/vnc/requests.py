@@ -25,9 +25,10 @@ client and then joins the VNC server (`workvm-vnc connect`) with the tunnel (`ag
 connection ends when the process the screen was offered for goes on or ends (`ended`: the check passed, the login or
 the browser session ended), after `idle` seconds without input (`idle`; by default the request's whole time, so
 `timeout` comes first), when the viewer or the server closes it
-(`closed`), when no client joined (`unpaired`) or when the request's time runs out (`timeout`). The VNC server is
-stopped on every path; the final response `{step: "done", reason}` names why. Meanwhile the platform browser of a
-session stays open and the session does not act in it (`Offer.hold`, ADR-106 section 4a).
+(`closed`), when no client joined (`unpaired`) or when the request's time runs out (`timeout`, 5 s before its
+end, `usable`). The VNC server is stopped on every path; the final response `{step: "done", reason}` names why.
+Meanwhile the platform browser of a session stays open and the session does not act in it (`Offer.hold`, ADR-106
+section 4a).
 """
 
 from __future__ import annotations
@@ -59,10 +60,11 @@ TARGET = "/v1/device/vnc/{request}"
 PAIRED = '{"type":"paired"}'
 IDLE_SECONDS = 900.0
 """The whole time of a request: a viewer sends nothing while its person only looks at a picture that does not change,
-so its silence ends nothing earlier (ADR-106 section 4c)."""
+so its silence ends nothing earlier than `usable` (ADR-106 section 4c)."""
 PAIR_SECONDS = 120.0
 CHECK_SECONDS = 5.0
 MARGIN_SECONDS = 5.0
+"""The end of a request's time that no connection uses: the VNC server stops and the final response goes out in it."""
 CLOSED = {"idle": "idle"}
 """Why `splice` ended, as the final response names it (everything else: the viewer or the server closed it)."""
 
@@ -181,6 +183,11 @@ async def first_done(*futures: asyncio.Future[Any], timeout: float) -> set[async
     return done
 
 
+def usable(flow: Flow) -> float:
+    """The seconds a connection may still last: the request's remaining time without `MARGIN_SECONDS`."""
+    return flow.remaining() - MARGIN_SECONDS
+
+
 async def serve(flow: Flow, offer: Offer, key: bytes, opts: VncOptions) -> str:
     """Join the tunnel and the VNC server until the connection ends (module docstring); why it ended."""
     path = TARGET.format(request=flow.id)
@@ -192,7 +199,7 @@ async def serve(flow: Flow, offer: Offer, key: bytes, opts: VncOptions) -> str:
             socket = WsSocket(raw)
             paired = asyncio.ensure_future(_paired(socket))
             try:
-                done = await first_done(paired, ended, timeout=min(opts.pair_wait, flow.remaining() - MARGIN_SECONDS))
+                done = await first_done(paired, ended, timeout=min(opts.pair_wait, usable(flow)))
             finally:
                 paired.cancel()
             if ended in done:
@@ -218,7 +225,7 @@ async def _join(
     _line(flow, "vnc_connected")
     spliced = asyncio.ensure_future(splice(local.reader, local.writer, socket, tunnel, idle=idle))
     try:
-        done = await first_done(spliced, ended, timeout=flow.remaining() - MARGIN_SECONDS)
+        done = await first_done(spliced, ended, timeout=usable(flow))
         if spliced in done:
             return CLOSED.get(spliced.result(), "closed")
         return "ended" if ended in done else "timeout"

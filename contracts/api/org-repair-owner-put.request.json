@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-repair-owner-put.request.json",
+  "title": "PUT /v1/orgs/{org}/repair-owner request",
+  "description": "The caller owns the tasks the hub creates to repair a red branch of the core repository repo, in the workgroup wg_id they may write in; wg_id null takes the setting back (ADR-4983; org:admin, never a session: 403 mode_needs_instruction). Nobody names another person, because the work runs on the accounts of the owner. An unknown repository or workgroup of the organization is 404 not_found; an unchanged setting writes nothing.",
+  "type": "object",
+  "properties": {
+    "repo": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+    },
+    "wg_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "repo",
+    "wg_id"
+  ],
+  "additionalProperties": false
+}

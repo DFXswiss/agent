@@ -159,7 +159,7 @@ What existed before this decision:
     So is every look whose writer found the entry gone before it took it out: the queue may have merged it while GitHub's read lags behind, whichever check stopped it (amended after the reviews of #5035 and #5144).
     It waits with `merge_unconfirmed` without an attempt, also where the check would only have put it back (a freeze, a changed exemption, missing facts of a release), and GitHub is not read for it again ([E-93](../KONZEPT.md#e-93)).
     Ended `failed`, auto-merge orders it again like every request of its own without that proof, at most as often as `MAX_REFUSALS` allows for one head; the request of a person or a coordinator is not ordered again by itself.
-    Only where the hub's row of the pull request names another head by then is that doubt over (note 21): the pinned head was not merged and no fact can prove it, so the request ends at once, whichever check stopped it, and the new head can be ordered.
+    Only where the hub's row of the pull request names another, later head by then is that doubt over (note 21): the pinned head was not merged and no fact can prove it, so the request ends at once, whichever check stopped it, and the new head can be ordered.
     An entry counts as taken out by the writer only where GitHub's answer names exactly that entry; after any other answer, also where GitHub names an entry without its ID, the request stays enqueued until the next look, and nothing is read for it in between (follow-up of #5209; before, the writer read the pull request again).
     A freeze therefore still claims the enqueued requests of its organization, only to take them out.
   - A cancel of an enqueued request marks it `cancel_requested` instead of ending it at once.
@@ -181,14 +181,16 @@ What existed before this decision:
   The first of these that applies decides it: with the proof of the hub's facts it ends `merged`; with a cancel mark it waits for those facts (`S` in the table below), at every attempt; else it returns to `queued` with the reason `read_failed` and is taken again after the same wait, and after three attempts it ends `failed` with `read_failed`.
 - When that read cannot begin because the hub does not know the repository scope yet (`scope_unknown`, after a restart), the request returns to `queued` without an attempt and keeps the reason `unclear` or `read_failed` it waited with; every other reason becomes `writer_unavailable`.
   So a restart of the hub during an outage does not turn its end into `attempts_exhausted`, which counts against the head.
-- The last counted attempt names the end: two drops of the merge queue and then one failed read end with `read_failed`.
+- A request whose worker stopped while it ran (its lease ran out) keeps the reason `unclear` or `read_failed` it waited with as well, with one more attempt (`executor._EXPIRED`).
+  Without such a reason it waits with `lease_expired`: the stopped worker recorded nothing, so the hub cannot know more.
+- The last counted attempt the hub learned something from names the end: two drops of the merge queue and then one failed read end with `read_failed`.
 - An end with `unclear` or `read_failed` says nothing about the head, so auto-merge does not count it and orders the head again (`requests.PASSING_ENDS`, [ADR-695](695-auto-merge-per-task-and-pull-request.md) section 10 point 6).
 - A refusal of a first write is recorded at once; the read before `refused` is needed only after an earlier write of the same request.
   Amended after Review 2 of #4187 at 515e2272 ([E-93](../KONZEPT.md#e-93) points 3 and 8): no refusal reads GitHub, neither where no write was sent nor after one.
   A refusal that cannot hide a merge - the first write's definite refusal, or one before any write - is recorded at once.
   One that may hide a merge - an earlier write of the request may still have merged, or the answer to a sent enqueue was unclear and GitHub's queue no longer held it (`queue_refused`) - is decided by the hub's own synced facts alone: the reader's row merged at exactly the pinned head and the mirror of GitHub's deliveries with its merge commit (`hub.core_pull`, `hub.gh_pull`) end it `merged`.
   Outside the core repositories it is the hub's own read of the pull request, merged at the pinned head with its merge commit (`hub.pull_record_pull`, `records.outside_read`; follow-up of #5209): before, that commit was not kept, and such a merge ended `failed` or `cancelled`.
-  Each of these facts begins the executor's next pass after its commit, which looks at every request that waits for them, also one looked at a moment ago ([E-105](../KONZEPT.md#e-105)); the look every five seconds only recovers an event that was lost.
+  Each of these facts begins the executor's next pass after its commit, which looks at the requests that wait for them within the bounds of note 17, also one looked at a moment ago ([E-105](../KONZEPT.md#e-105)); the look every five seconds only recovers an event that was lost.
   Until they do it waits `queued` with `merge_unconfirmed` (`merge_unconfirmed_workflows` for a refusal for `workflows`), without an attempt and without a write.
   After ten minutes without them it ends `failed` with `merge_unconfirmed`, never `refused`, whatever the facts show (Review 1 of #4332 at c75779de): the hub keeps the time it wrote a pull request's facts (`read_at`), not the time GitHub was asked, so an open row read before the merge may look newer than GitHub's answer, and no read of the facts at the pinned head rules a merge out.
   Another head in the reader's row does (note 21).
@@ -207,7 +209,7 @@ What existed before this decision:
   | A refusal of a check, of the scope or of GitHub, without those facts | waits `queued` with `merge_unconfirmed`, no attempt, no read, no write |
   | It waits; the hub's facts show the merge at the pinned head with its commit | `merged` with that commit |
   | It waits; a cancel was asked | waits on, also frozen or without a writer (Review 1 of #4445) |
-  | At a refusal or while it waits, the hub's row names another head | `cancelled` after a cancel, else `refused` with `stale_head`, at once (note 21) |
+  | At a refusal or while it waits, the hub's row names a later head | `cancelled` after a cancel, else `refused` with `stale_head`, at once (note 21) |
   | It waits; 600 seconds passed since `unconfirmed_at` without that merge | `cancelled` after a cancel, else `failed` with `merge_unconfirmed` |
   | Claimed on facts that showed the merge, gone at the second read | waits on, until one of the rows above |
   | Facts that showed the merge at a refusal, gone before the end, or the lease ran out | waits with its waiting reason, no attempt, no read or write at GitHub (Review 1 of #4428) |
@@ -220,7 +222,7 @@ What existed before this decision:
   The states: `W` waits `queued` with `merge_unconfirmed` or `merge_unconfirmed_workflows` (the rows above); `S` is `W` that a cancel marked.
   `P` is the request of a person's own account (ADR-3726) that took the place of `S` or of another `P` and carries their uncertainty on (`unconfirmed_at`), its act not written.
   `P+c` is `P` that a cancel marked; `Pw` is `P` whose act was written, with GitHub's answer.
-  `L` is an ordinary request of the executor whose lease was taken back after its worker stopped (`lease_expired`, an attempt counted), or that went back after another attempt (an unclear answer, a failed read): GitHub may have merged it before the worker recorded that.
+  `L` is an ordinary request of the executor whose lease was taken back after its worker stopped (`lease_expired`, or the `unclear` or `read_failed` it waited with; an attempt counted), or that went back after another attempt (an unclear answer, a failed read): GitHub may have merged it before the worker recorded that.
   `R` is a running request of the executor that a cancel marked while it ran and whose worker stopped before its lease was taken back.
   The wait is 600 seconds: from `unconfirmed_at` for `W`, `S` and `P+c` (`executor.CONFIRM_SECONDS`, `personacts.settle.UNCLEAR`), from GitHub's answer for `Pw` (`settle.UNCLEAR`, `settle.CONFIRM` after a reported merge).
   Proof is the hub's own facts of a merge at exactly the pinned head with its merge commit ([E-93](../KONZEPT.md#e-93)): the reader's row of the pull request merged at that head and the mirror's merge commit for that same head; a merge commit the mirror names for another head is no proof (note 7).
@@ -230,7 +232,7 @@ What existed before this decision:
   | State | Event | The one outcome |
   | --- | --- | --- |
   | `W`, `S`, `L`, `P`, `P+c`, `Pw` | proof, before the request ended | `merged` with that commit at the first pass that reaches it (note 17), `L` also without a writer (notes 1 and 12) |
-  | `W`, `S`, `L` at its refusal | no proof, and the hub's row names another head | `refused` with `stale_head`, with a cancel `cancelled`, at once (note 21) |
+  | `W`, `S`, `L` at its refusal | no proof, and the hub's row names a later head | `refused` with `stale_head`, with a cancel `cancelled`, at once (note 21) |
   | `W` | the wait passed without proof | `failed` with `merge_unconfirmed` |
   | `S` | the wait passed without proof | `cancelled` with `cancelled` |
   | `W` | a cancel | `S`; nothing ends before the wait |
@@ -335,12 +337,14 @@ What existed before this decision:
     A proven request that a pass reaches but skips - beyond the first 20 proven ones of its window, of a base with a running request, or one a claim or a cancel holds locked (`_TRIED_ONE`, `SKIP LOCKED`) - waits a further whole round of up to `ceil(N / 200)` passes until the window reaches it again, and once more for every pass that skips it (Review 2 of #4464, finding 5).
     The window's place is kept in the process's memory, so a new process begins again at the oldest.
   - `W`, `S`: the waiting phase of a pass (`_settle_waiting`) takes at most `executor.BASES_PER_PASS` (20) bases with a due waiting request, the base of the oldest first (`_WAITING_BASES`).
-    Of each base it looks at up to `PENDING_PER_BASE` + 1 (6) due waiting requests, the oldest first, and claims the first one that the proof or its passed wait lets end (`_claim`, `_OLDEST_WAITING`): at most one per base in this phase.
-    One looked at without a result is due again 5 seconds later (`FACTS_RECHECK_SECONDS`), so a pass at least 5 seconds after that look looks at the same oldest ones again.
-    So a proven request behind 6 older unproven ones of its base may wait for more than one pass, while those 6 stay due before it.
+    Of each base a claim looks at up to `WAITING_PER_BASE` (50) due waiting requests, the oldest first, and takes the first one that the proof, another head or its passed wait lets end (`_claim`, `_OLDEST_WAITING`).
+    The base is claimed again until none is left that can end, at most `PENDING_PER_BASE` + 1 (6) times; a request looked at without a result is not looked at twice in one pass.
+    Where a pass stopped at the 6 of a base or at the 20 bases and ended some, the next pass begins at once (`basewait.moved`).
+    Before the follow-up of #5251 a claim looked at 6 requests, and a pass ended one per base.
+    One looked at without a result is due again 5 seconds later (`FACTS_RECHECK_SECONDS`), and at once in a pass that an event began ([E-105](../KONZEPT.md#e-105)).
+    So only a proven request behind 50 older unproven ones of its base may wait for more than one pass, while those stay due before it.
     Each of them may be ended once its wait of 600 seconds passed (`CONFIRM_SECONDS`); that time is when a pass may end it, not a promise that one ends it then, since the 20 bases and the order above still apply.
-    The proven one can end before any of the 6: a pass within 5 seconds of the last look, as at a wake, finds them not due and claims the proven one, and with a writer the ordinary phase of the same pass (`_BASES`, `_claim` without `waiting`) may claim it too, since the 6 were just looked at and are not due there.
-    So two of one base can end in one pass.
+    With a writer the ordinary phase of the same pass (`_BASES`, `_claim` without `waiting`) may claim the proven one too, since the older ones were just looked at and are not due there.
     Beyond 20 bases a base waits for the passes of the older ones.
   - `P`, `P+c`, `Pw`: a pass of `personacts.settle` reads at most `PER_PASS` (50) waiting requests of a person's act, the lowest ID first, whether proven or not, and skips a row another transaction holds (`settle.DUE`, `FOR UPDATE SKIP LOCKED`), so a request beyond the 50th can be read while a locked lower one stays open.
     A request beyond the first 50 unlocked ones is looked at only once enough of those ended, each within its own wait: 10 minutes from `unconfirmed_at` or from GitHub's answer (`settle.UNCLEAR`), 30 minutes after a reported merge (`settle.CONFIRM`), and for an act without an answer the 16 minutes of `store.ANSWER_WITHIN` and then those 10 minutes (`act_unanswered`), 26 minutes in all.
@@ -367,7 +371,9 @@ What existed before this decision:
   Before, such a look counted an attempt: a request a freeze put back then read GitHub at its next claim, and one whose head had moved kept its pull request for the ten minutes of a proof that could not come, so the new head was refused `duplicate`.
   The wait is written in the transaction that ends the request's stay in the queue, and nothing is read at GitHub between the writer's answer and that transaction, so neither a failed read nor a stop of the hub loses it.
   Note 21: new with the follow-up of #5209 (`executor._head_moved`).
-  A request is created only for the head the hub's row names, GitHub keeps the head of a merged pull request and refuses a write pinned to another one, so a row with another head shows that the pinned one was not merged and never will be.
+  A request is created only for the head the hub's row names, GitHub keeps the head of a merged pull request and refuses a write pinned to another one, so a row with another head shows that no write of the request merged the pinned one, provided that head is the later one.
+  It counts as later only where GitHub's time of the row (`hub.core_pull.updated_at`) is more than 5 seconds after the request was created (`LATER_SECONDS`; Review 2 of #5251): of two pushes in one second a late delivery may leave the earlier head in the row.
+  Any other row leaves the request waiting for the proof or the end of its wait, as before note 21.
   Before, only an entry gone from the merge queue without an earlier attempt ended so; every other request held the new head back for up to ten minutes.
   A row outside the core repositories ends no doubt this way, since its head may be a push a session registered.
 
@@ -502,7 +508,9 @@ What existed before this decision:
   The first pass after a restart asks as well, and for ten minutes one pass a minute asks again, since during a deploy the process before may still put a request back.
 - **No model turn**: the new head ends the old request `stale_head`, which tells nobody, and the guard of open pull requests leaves the pull request alone meanwhile ([ADR-1517](1517-no-open-pull-request-without-a-working-session.md) section 11).
   For auto-merge that end is no refusal where the hub sent its call for exactly this request and head (the row `sent` with `sent_at`; `automerge.store._BASE_TAKEN`): the attempt is `outdated`, no refusal is counted, and the new head is decided as every other.
+  A call whose answer was lost stays `sent`, so it counts here as well, although GitHub may have refused it.
   The old head is not ordered again, also by a report that read its facts before the new head came.
+  The link then shows `outdated` and never a refusal, also after a report without fresh facts or another wait in between.
   Every other `stale_head`, for example after a person's push or a call GitHub refused, still refuses the head and tells the task.
 - **Audit**: each base merge is a row `pr.merge_request` with its reason, the head, the base tip and its count (`head_sha`, `base_tip`, `base_round`).
 

@@ -163,8 +163,9 @@ def test_unassigned_and_removed_rows_and_missing_orgs_are_skipped(plat: Platform
             (enrolled.device_id, ghost),
         )
     with hub.pool.connection() as connection:
-        assert projection.affected_scopes(connection, enrolled.device_id).keys() == {ghost}
-        assert projection.mark_rotation_pending(connection, enrolled.device_id) == [ghost]
+        found = projection.affected_scopes(connection, [enrolled.device_id])
+        assert {device: set(orgs) for device, orgs in found.items()} == {enrolled.device_id: {ghost}}
+        assert projection.mark_rotation_pending(connection, [enrolled.device_id]) == [ghost]
     assert plat.query("SELECT rotation_pending FROM hub.org") == [([],)]
 
 

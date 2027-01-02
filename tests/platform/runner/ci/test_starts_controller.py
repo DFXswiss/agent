@@ -30,6 +30,7 @@ from agent_runner.ci.controller import (
     HELD,
     LEDGER,
     LEFT_KEEP_S,
+    NOBODY,
     PULL_LEFT,
     Controller,
     Exemption,
@@ -2444,6 +2445,36 @@ def test_a_taken_start_never_goes_to_another_workgroup_after_a_restart(tmp_path:
     link.beyond.add(FOURTH)
     _ticks(again, clock, 3)
     assert (link.hub.ended[FOURTH][0], _lints(link)) == ("taken", 1)
+
+
+def test_a_check_an_older_controller_queued_without_a_workgroup_waits_for_a_new_start(tmp_path: Path) -> None:
+    """Review 2 of #5085, a security defect: the older controller had taken a start outside the core repositories
+    without its workgroup and queued the check. After the update its order was dropped, but the queued check came back
+    with its head and started for whichever workgroup bore the run. It is borne by nobody now and waits, the ledger
+    keeps that over a further restart, and a new start of the workgroup that bears the run starts it once."""
+    control, link, github, clock, _logs = _followed(tmp_path)
+    link.fits = dict(NO_ROOM)
+    link.hub.starts[START], link.beyond = outside_start(), {START}
+    _ticks(control, clock, 3)
+    assert (link.hub.ended[START][0], _lints(link)) == ("taken", 0)
+    ledger = _ledger(tmp_path)
+    assert [entry["orders"] for entry in ledger["poll_only"]] == [["lint"]]
+    older = {key: value for key, value in ledger.items() if key != "bearers"}
+    marks = ledger["poll_only"]
+    older["poll_only"] = [{key: value for key, value in entry.items() if key != "scoped"} for entry in marks]
+    (tmp_path / "spool" / LEDGER).write_text(json.dumps(older), encoding="utf-8")
+    github.open = [Pull(7, SHA, "develop")]  # the poll follows it without an order of its own
+    link.fits = {}
+    for _start in range(2):
+        again, clock = _restarted(tmp_path, link, github)
+        _ticks(again, clock, 4)
+        assert again.bearers == {KEY: (SHA, {"lint": NOBODY})}
+        assert _lints(link) == 0
+    link.hub.starts[FOURTH] = outside_start(FOURTH)
+    link.beyond.add(FOURTH)
+    _ticks(again, clock, 4)
+    assert (link.hub.ended[FOURTH][0], _lints(link)) == ("taken", 1)
+    assert again.bearers == {KEY: (SHA, {"lint": WG})}
 
 
 OLDER: dict[str, Any] = {"repo": REPO.lower(), "number": 7, "sha": SHA, "names": ["lint"], "member": True}

@@ -45,6 +45,7 @@ ROOT = Path(__file__).resolve().parents[3]
 HUB = ROOT / "src" / "agent_hub"
 INVENTORY = ROOT / "docs" / "platform" / "github-request-inventory" / "hub.md"
 OTHER_SERVICES = {
+    "gitmirror/signal.py": "the Git mirror, a server of our own that is told of a change, ADR-4717",
     "loki/client.py": "the log store (Loki), ADR-1191",
     "pulls/skips.py": "GitHub's archive host: a download without a credential, no request of the API and of no budget",
     "push/sender.py": "web push to browsers",

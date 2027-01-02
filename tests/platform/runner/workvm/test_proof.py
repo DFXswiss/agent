@@ -30,7 +30,6 @@ from psycopg.rows import dict_row
 
 from agent_runner.cli import run_cli
 from agent_runner.store.cluster import ClusterTools
-from agent_runner.store.migrate import migrate
 from agent_runner.vm import diskfit
 from agent_runner.workvm import cli, firewall, proof, records, service
 from agent_runner.workvm.manager import WorkVms
@@ -43,9 +42,8 @@ FAILED_START = "runner.workvm proof_start_failed"
 
 
 @pytest.fixture
-def world(runner_dsn: str, tmp_path: Path) -> World:
-    assert migrate(runner_dsn).status == "applied"
-    return World(dsn=runner_dsn, tmp=tmp_path)
+def world(migrated_dsn: str, tmp_path: Path) -> World:
+    return World(dsn=migrated_dsn, tmp=tmp_path)
 
 
 def rows(world: World) -> list[dict[str, Any]]:
@@ -301,16 +299,15 @@ def test_a_request_nobody_waits_for_starts_no_vm(world: World, old: bool) -> Non
 def test_the_command_asks_the_running_daemon(
     make_host: Callable[..., Any],
     runner_home: Path,
-    runner_dsn: str,
+    migrated_dsn: str,
     monkeypatch: pytest.MonkeyPatch,
     *,
     reply: str | None,
     code: int,
     said: str,
 ) -> None:
-    assert migrate(runner_dsn).status == "applied"
     now = [100.0]
-    conn = psycopg.connect(runner_dsn, autocommit=True)
+    conn = psycopg.connect(migrated_dsn, autocommit=True)
 
     def sleep(seconds: float) -> None:
         now[0] += seconds
@@ -325,7 +322,7 @@ def test_the_command_asks_the_running_daemon(
     tools = ClusterTools(
         ensure=lambda path: "postgresql://unused",
         stop=lambda path: None,
-        create_database=lambda admin, name: runner_dsn,
+        create_database=lambda admin, name: migrated_dsn,
         exists=lambda path: True,
     )
     captured = make_host({"AGENT_RUNNER_HOME": str(runner_home), "PATH": "/usr/bin:/bin"}, cluster=tools)

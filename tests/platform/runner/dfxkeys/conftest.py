@@ -3,25 +3,19 @@
 
 from __future__ import annotations
 
-import uuid
 from collections.abc import Iterator
 
 import pytest
 
-from agent_cli.pg import create_database, drop_database
-from agent_runner.store.migrate import migrate
+from tests.platform.runner.storecopy import store_copy
 
 
 @pytest.fixture
-def store_dsn(runner_dsn: str) -> str:
-    assert migrate(runner_dsn).status == "applied"
-    return runner_dsn
+def store_dsn(migrated_dsn: str) -> str:
+    return migrated_dsn
 
 
 @pytest.fixture
-def org_dsn(runner_pg_admin: str) -> Iterator[str]:
-    name = "t_run_" + uuid.uuid4().hex[:12]
-    dsn = create_database(runner_pg_admin, name)
-    assert migrate(dsn).status == "applied"
-    yield dsn
-    drop_database(runner_pg_admin, name)
+def org_dsn(runner_pg_admin: str, runner_template: str) -> Iterator[str]:
+    with store_copy(runner_pg_admin, runner_template) as dsn:
+        yield dsn

@@ -101,7 +101,7 @@ Until the pull request that opens it lands, the code still behaves as described 
   - nothing came from the viewer for `idle_seconds` (`idle`; a VNC viewer sends nothing while nobody works on a screen
     that does not change, so since section 4c this is the request's whole time instead of 120 s);
   - the viewer or the server closed it (`closed`), no client joined in time (`unpaired`), the request's 15 minutes
-    ran out (`timeout`), a record did not open (`broken`), the hub was unreachable (`unreachable`).
+    ran out (`timeout`, 5 s before their end, section 4c), a record did not open (`broken`), the hub was unreachable (`unreachable`).
     The final response `{step: "done", reason}` names it.
 
 ### 3a. The button in the web (amendment of 2026-12-26)
@@ -213,8 +213,13 @@ Until the pull request that opens it lands, the code still behaves as described 
 - The protection is the same in every version: VNC authentication is the only security type, the one-time password is required, and one connection is joined.
 - A connection whose handshake fails uses up neither the listener nor the tunnel, so a viewer may probe first.
 - **A failed handshake is never silent**: the tool names each one on stderr at once with its step (`version`, `security_type`, `password`), its reason (`refused`, `closed`, `timeout`, `ended`) and the version or type it received, never the password or the answer to the challenge.
-  `ended` is a handshake that was still open when the device's stream ended or the device did not join; `local` keeps the device's reason (`refused`, `unpaired`).
-  When no connection was joined, the result carries the same under `handshake`, and `local` is `handshake_failed`; `not_opened` means that nothing connected.
+  `ended` is a handshake that was still open when the device's stream ended, the device did not join or the connection to the hub failed.
+  When no connection was joined in time, `local` is `handshake_failed`, and the result carries the same under `handshake`; `not_opened` means that nothing connected.
+  When the tunnel ended first, `local` says so beside `handshake`: `unpaired` when the device did not join within 120 s or the connection closed before it did, `refused` when the device's stream ended or the connection closed after that.
+  The button waits 15 s for the device and starts its viewer only afterwards, so its `unpaired` never has a `handshake`.
+  When the connection to the hub cannot be opened or the network fails later, the command ends with that error, and the handshake stands on stderr only.
+  That holds for a connection the system gives up as timed out too: only the tool's own limits count as time that ran out.
+  A stderr that is gone or closed loses the tool's lines about the screen; the command keeps its result or its error, writes none of them to stdout and ends the listening.
   For the button a password the device refuses stays `password`.
 - After a viewer the tool started itself was refused, the tool waits 15 s more for another connection instead of the rest of its 120 s.
   A viewer that closed its connection itself shortens nothing, nor does one that said no version, and neither does a refusal where the person starts the viewer.
@@ -230,12 +235,16 @@ Until the pull request that opens it lands, the code still behaves as described 
 - **The screen sends no clipboard**: both helpers start `x11vnc` with `-seldir recv`.
   A text the person copies on the own computer still reaches the sandbox; a text copied in the sandbox no longer reaches the person's clipboard, which a page in the sandbox could fill before.
 - **Silence ends nothing**: `idle_seconds` is 900 s, the request's whole time, instead of 120 s, because a person who only looks at a still picture sends nothing.
+  A connection lasts at most until 5 s before the request's end (`timeout`): in these seconds the device stops the VNC server and sends the final response.
   The price: a viewer left open holds the session's browser (section 4a) for up to 15 minutes instead of 2; closing the viewer frees it at once.
-- **The diagnosis**: `agent-platform vnc --trace FILE` writes one JSON line per message of both directions with its time, type and size, and at the end who ended the connection.
+- **The diagnosis**: `agent-platform vnc --trace FILE` writes one JSON line per message of both directions with its time, type and size, as long as it can read the direction, and at the end who ended the connection.
   It never writes a content: no picture, no key, no pointer position, no clipboard text, and it begins after the handshake, so neither the password nor its answer.
   Where the length of a message is not certain, for example of a picture on its way while the viewer changes the size of a pixel, or of any picture after a viewer's message it does not know, it reads no further in that direction and notes only the size and time of each chunk, so no byte of a picture can appear as a type or a length.
   It is an option of the command only; without it nothing is recorded.
-  The file is always a new one that only its user can read, put in the place of an earlier file in one step; when that fails, the earlier file stays as it was, and a link, a folder or a device is refused.
+  The file is always a new one of the mode 0600, whatever the umask, and has one name only.
+  An earlier file is replaced in one step and only when its user may write it, and stays as it was when that fails; a link, a folder or a device is refused.
+  What another program puts in the place of an earlier file between that look and the replacement is replaced with it.
+  Where nothing stood, the name is taken only while it is free, so a file, a link or a pipe that appears there meanwhile stays and the command is refused.
 - **Not built: a viewer that connects again to the same port.**
   A request, its key and its password serve one connection (section 3b), and the hub and the device end the tunnel with it; a second viewer would need a new message between the tool and the device and a one-time password that is valid twice.
   The command run again gives a new screen with a new password.

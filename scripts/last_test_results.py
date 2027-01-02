@@ -70,8 +70,9 @@ that failed in any report of a call has failed, whatever the others say; else it
 the future is refused, and a row of the file with such a start or with a start in another form loses its values, so the
 next real run fills it. The clocks of two machines may lie five minutes apart; a row of the file that lies ahead by less
 gives way to every real run, also an earlier one, unless it failed. A Vitest file that failed without a failed test, or
-with an error of its own (a hook, an import), has no passed test: they are entered as failed. A report that names no
-test, or a Vitest file without one, is refused. With `--leave-out` a refused report is named and left out in place of
+with an error of its own (a hook, an import), has no passed test: they are entered as failed. Of a pytest report with a
+file that was not collected only the failures count; without one it is refused (`junit`). A report that names no test,
+or a Vitest file without one, is refused. With `--leave-out` a refused report is named and left out in place of
 refusing the call, also one with a run of the future, and a test whose list is missing passes nothing. `vitest list`
 reads the source, so it names the cases of `it.each` by their template (`reads %s`): a name of a report that only a
 template of the same file fits is a case of that test. No value is guessed.
@@ -229,7 +230,10 @@ def skip_result(skipped: ET.Element | None) -> str | None:
 
 
 def junit(text: str, cores: str, root: Path) -> Cases:
+    """The cases of a JUnit report. Of one with a file pytest could not collect only the failures count, so they are
+    never lost with it; without one it is refused, because the tests of that file are missing."""
     cases: Cases = {}
+    uncollected = ""
     for suite in ET.fromstring(text).iter("testsuite"):
         for case in suite.findall("testcase"):
             bad = case.find("failure") is not None or case.find("error") is not None
@@ -242,13 +246,19 @@ def junit(text: str, cores: str, root: Path) -> Cases:
             seconds = float(case.get("time", "0"))
             classname, name = case.get("classname", ""), case.get("name", "")
             if not classname:
-                raise ReportError(f"{name}: not collected, so the report names no test")
+                uncollected = uncollected or name
+                continue
             key = pytest_junit(classname, name, root)
             # a failed test with an error in its teardown has two test cases, the second with the teardown's time alone
             if earlier := cases.get(key):
                 seconds += float(earlier.seconds)
                 result = "fail" if result == "fail" else earlier.result
             cases[key] = ran(suite.get("timestamp", ""), seconds, cores, result)
+    if uncollected:
+        cases = {key: run for key, run in cases.items() if run.result == "fail"}
+        if not cases:
+            raise ReportError(f"{uncollected}: not collected, so the report names no test")
+        print(f"{uncollected}: not collected, so only the failures of its report count")
     return some(cases)
 
 

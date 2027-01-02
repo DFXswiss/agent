@@ -12,8 +12,11 @@ child session."""
 from __future__ import annotations
 
 import secrets
+import threading
 from typing import Any
+from uuid import UUID
 
+from agent_hub.credentials import records
 from agent_hub.crypto.ids import uuid7
 from agent_hub.operations import jobs
 from tests.platform.hub.conftest import contracts_registry
@@ -188,6 +191,25 @@ def test_a_subagent_identity_waits_for_every_runner_of_the_org(ops: Ops) -> None
         {"error": "peer_outdated", "detail": {"devices": [ops.scene.other_device.id]}},
     )
     assert ops.desk.rows("SELECT count(*) FROM hub.operation") == [(0,)]
+
+
+def test_a_subagent_identity_waits_for_no_credential_write_of_the_org(ops: Ops) -> None:
+    """Such a write holds the organization's row and then waits for the audit lock, which the registration holds when it
+    asks the devices of the organization: waiting for that row there, each would wait for the other."""
+    _announce(ops, ops.scene.device, ops.scene.other_device)
+    _task, session = ops.session()
+    body = ops.request(session, "subagent.request")
+    body["github_identity"] = _identity(ops, ops.scene.writer.id)
+    answers: list[Any] = []
+    call = threading.Thread(target=lambda: answers.append(ops.register(body)))
+    with ops.hub.pool.connection() as writer, writer.transaction():
+        records.lock_owner(writer, UUID(ops.desk.org), records.ORG)
+        call.start()
+        call.join(20)
+        waited = call.is_alive()
+    call.join(30)
+    assert not waited, "the registration waits for the row the write holds"
+    assert answers[0].status_code == 200, answers[0].text
 
 
 def test_the_expiry_job_audits_the_identity(ops: Ops) -> None:
