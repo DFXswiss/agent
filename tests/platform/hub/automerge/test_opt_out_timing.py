@@ -200,6 +200,45 @@ def seed(checkpoints: Checkpoints, owner: psycopg.Connection[Any]) -> int:
     return LINKS // OPEN_EVERY
 
 
+MANY_LINKS = 500_000
+"""Ended links of one task without a name, a watch row or an involvement row."""
+
+
+@pytest.mark.timing
+def test_the_links_of_a_settings_pull_request_are_found_beside_many_links_of_its_task(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """Review 2 of #5255: the links known by their watch row alone were looked for among all links of the tasks of the
+    pull request (`contexts.linkstates._PEERS`), so the statement grew with the links of a task."""
+    scene, desk = checkpoints.scene, checkpoints.outbox.desk
+    seed(checkpoints, owner)
+    rows = desk.rows(
+        "SELECT epoch, tag, task_id FROM hub.pr_link WHERE wg_id = %s AND outcome IS NULL ORDER BY tag LIMIT %s",
+        scene.wg,
+        linkstates.BATCH,
+    )
+    owner.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at, outcome, outcome_at,"
+        f" outcome_seen_at) SELECT %s, 1, {TAG.format(i='(i + 3000000)')}, %s, {V7}, now(), 'merged', now(), now()"
+        " FROM generate_series(1, %s) i",
+        (scene.wg, rows[0][2], MANY_LINKS),
+    )
+    quiet(migrated_db, *SEEDED)
+    for some in (rows[:1], rows):
+        asked = {"wg": scene.wg, "epochs": [int(row[0]) for row in some], "tags": [str(row[1]) for row in some]}
+        found: list[int] = []
+
+        def peers(asked: dict[str, Any] = asked, found: list[int] = found) -> None:
+            with desk.hub.pool.connection() as connection, connection.transaction():
+                connection.execute(store.NO_JIT)
+                found.append(len(connection.execute(linkstates._PEERS, asked, prepare=False).fetchall()))
+
+        durations = timed(peers)
+        print(f"ms max/p99/median the links of {len(some)} settings", [round(each, 1) for each in figures(durations)])
+        assert min(found) >= len(some)
+        assert max(durations) < BOUND_SECONDS
+
+
 def timed(call: Any) -> list[float]:
     for _ in range(WARM):
         call()

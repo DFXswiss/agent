@@ -8,7 +8,7 @@ ties to the link's task - but the roots in `Tied.untied`, which stay without a t
 - `WORK pulls.linked_tied`: the transactions of `agent_hub.pulls.linked` that read the ties of a group, each from its
   begin to the end of its commit - `spread` naming `SETTLE_MAX` links (`_SPREAD_FOUND`, `_SPREAD`), `settle` settling
   `SETTLE_MAX` links (`_SETTLE`), and a member's rename of `NAMES_MAX` links that takes back the ends of the untied
-  roots (`_TAKEN_BACK`, `_REOPENED_ALL`).
+  roots (`_TAKEN_BACK`, `_REOPENED_ALL`); the same rename as a whole request, held to the maximum of its endpoint.
 - `WORK contexts.link_states_tied`: the statements of `agent_hub.contexts.linkstates` - the facts of every link
   (`_facts_sql`, a batch a statement), and in a pass the look for the links opened again (`_REOPENED`) among about 3000
   links stored as closed whose pull request the reader holds as open since before their end.
@@ -35,8 +35,17 @@ from agent_hub.pulls import linked
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.contexts.support import Checkpoints
-from tests.platform.hub.contexts.test_pr_link_pull_timing import OPEN, REPOS, SEEDED, SLOWEST, groups, seed, unname
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
+from tests.platform.hub.contexts.test_pr_link_pull_timing import (
+    BUDGET_MS,
+    OPEN,
+    REPOS,
+    SEEDED,
+    SLOWEST,
+    groups,
+    seed,
+    unname,
+)
 from tests.platform.hub.measured import measured
 from tests.platform.hub.quiet import quiet
 
@@ -257,6 +266,22 @@ def test_the_transactions_of_the_link_job_with_tied_groups_are_measured(
         assert desk.rows(ROOTS, wg, tied.renamed) == [("checking", len(tied.untied)), ("merged", kept)]
 
     figures("a member's rename of 50 links of tied groups", rename, old_names, taken_back)
+
+    # 4. the same rename as the whole request, with what it stores of the links after its commit
+    path = f"/v1/workgroups/{wg}/pr-links/pulls"
+    took: list[float] = []
+    for _ in range(ROUNDS):
+        old_names()
+        items = [{"epoch": 1, "tag": tag, "repo": repos[tag], "number": next(numbers)} for tag in tied.renamed]
+        with SLOWEST.during():
+            began = time.perf_counter()
+            response = scene.writer.browser.post(path, json={"items": items}, extensions=NOT_CONTRACT)
+            took.append((time.perf_counter() - began) * 1000)
+        assert response.status_code == 200, response.text
+        found.append(response.json())
+        taken_back()
+    print(f"POST pr-links/pulls of 50 links of tied groups: max {max(took):.1f} ms, slowest statement {SLOWEST.taken()}")
+    assert max(took) <= BUDGET_MS
 
 
 class Timed:
