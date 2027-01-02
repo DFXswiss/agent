@@ -1518,6 +1518,8 @@ def test_a_login_that_ends_soon_is_told_while_it_is_measured(store_dsn: str, pri
         assert (logins.asked, need.unmeasurable(env.context)) == ([], [])
         # the next login, whose end nobody names, ends the need
         hub.add(fields, owner=ALICE, primary=primary, version=2, record_id=record)
+        if primary:
+            await cache.fetch(env.context, ALICE, records.KIND)
         await polls.tick(ENDS, end - LEAD_S + 2 * POLL_S)
         assert needs(await quota_items(env))[-1] == ("windows", None)
 
