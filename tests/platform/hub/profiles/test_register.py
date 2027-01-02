@@ -1,7 +1,7 @@
 """U-HUB-profiles: check H2b of the registration (ADR-094 sections 1 and 3) - no profile keeps every right (A1, E-11),
 a profile limits the types of a session, a child is started with a profile within its parent's and never more, a
-child without one has its parent's rights, a session that changes pull requests orders their reviews, a restriction on the task reaches children started before it, and the
-section `agent_profiles` of the device state."""
+child without one has its parent's rights, a session that changes pull requests orders their reviews, a restriction on
+the task reaches children started before it, and the section `agent_profiles` of the device state."""
 
 from __future__ import annotations
 

@@ -1108,8 +1108,8 @@ def _profile_allowed(connection: Connection, request: RegistrationRequest, task:
     if request.child_profile in profile_model.ASSIGNED_ONLY_BY_THE_PLATFORM:
         return False  # only a hosted orchestrator's creation or a task's handling gives them
     child = profiles.resolve(connection, task.org_id, task.wg_id, request.child_profile)
-    # an orchestrator session's children are bound by its ceiling, not by its own computed profile (ADR-1012 §2); who may
-    # open or change a pull request may also start its reviewer (ADR-094 §1, amendment of 2027-01-02)
+    # an orchestrator session's children are bound by its ceiling, not by its own computed profile (ADR-1012 §2); who
+    # may open or change a pull request may also start its reviewer (ADR-094 §1, amendment of 2027-01-02)
     return child is not None and profile_model.may_start(
         child, profiles.effective(connection, request.session_id, computed=False)
     )
