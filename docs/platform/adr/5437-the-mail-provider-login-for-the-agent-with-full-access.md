@@ -1,6 +1,7 @@
 # ADR-5437: The organization's mail provider login for the agent with full access
 
-Status: Accepted (implements [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4, steps D5, D6 and D7, on the base of [ADR-4880](4880-a-full-access-agent-proves-an-act-with-its-own-key.md)); amends [ADR-418](418-subscription-mailboxes-from-kas.md), sections "The password and the reveal" and "Never to a session", and [ADR-101](101-agent-vault.md), decision 5.
+Status: Accepted (implements [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4, steps D5, D6 and D7, on the base of [ADR-4880](4880-a-full-access-agent-proves-an-act-with-its-own-key.md)).
+Amends [ADR-418](418-subscription-mailboxes-from-kas.md), sections "The password and the reveal" and "Never to a session", and [ADR-101](101-agent-vault.md), decision 5.
 
 - [KONZEPT](../KONZEPT.md): [E-107](../KONZEPT.md#e-107), [E-72](../KONZEPT.md#e-72), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -29,7 +30,10 @@ Where the person's own request is the proof today, the agent proves the act with
    The hub verifies it for exactly this organization, record and version (`proof.prove`), uses it up (`proof.act_on`) and writes `credential.reveal` with `proof: agent_key`, the agent in the detail and in `agent_id`, and the person as the actor.
    The person is told with the notification `agent_act` after the commit; telling never holds the act.
 5. Only the person's active agent with full access passes (`agents.fullaccess.require_active_full` inside `issue`, `prove` and `act_on`).
-   An agent without full access keeps `403 forbidden` `human_only`; the agent of an ordinary session is answered that before any proof; a revoked agent is `401 key_revoked`, also with a statement it got before, which its revocation voided; a proof of another agent is `404 not_found`; a used, replaced or expired proof and one for another record or version is `400 challenge_mismatch`; a person who sends a proof is `400 request_invalid`.
+   An agent without full access keeps `403 forbidden` `human_only`, and the agent of an ordinary session is answered that before any proof.
+   A revoked agent is `401 key_revoked`, also with a statement it got before, which its revocation voided.
+   A proof of another agent is `404 not_found`; a used, replaced or expired proof and one for another record or version is `400 challenge_mismatch`.
+   A person who sends a proof is `400 request_invalid`.
 6. The lock order is that of ADR-4880 section 2: the organization's row, then the audit lock, the agent's row and the row of the proof.
 7. The tool (`credentials reveal-kas`) signs a statement only when it names exactly what the command built itself: the act, the organization and record it opened, the version, this agent and its person (`agent_platform.ownproof`).
    Anything else is `response_invalid`, and no second request is sent.
