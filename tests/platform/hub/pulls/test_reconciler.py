@@ -328,8 +328,8 @@ def kept(scene: Scene) -> list[tuple[int, str]]:
 def test_an_awaited_result_outlasts_the_end_of_both_processes(
     two: Two, monkeypatch: pytest.MonkeyPatch, outdated: str
 ) -> None:
-    """Review 2 of #5614: the outdated answer had overwritten the stored failure, and only the memory of the process that
-    read it said that the failure is awaited. Also where the base overtook that answer and no later one came."""
+    """Review 2 of #5614: the outdated answer had overwritten the stored failure, and only the memory of the process
+    that read it said that the failure is awaited. Also where the base overtook that answer and no later one came."""
     scene, write = two.scene, store.write_pull
     settled(two)
     assert kept(scene) == []

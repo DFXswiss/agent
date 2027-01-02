@@ -990,7 +990,7 @@ class Reader:
         them as stored; an awaited run orders reads also when its row is gone. After `TRIES` answers without one, and
         after the one that settled the last, a read is ordered once the newest answer is `AGAIN_SECONDS` old, so no
         answer keeps a wrong CI for good. So it is for the rest of a head on which a run had two results without an
-        order (`_unordered`), whichever of them is settled. A green CI is judged only then and while a run that failed is
+        order (`_unordered`), whichever of them is settled. A green CI is judged only then and while a failed run is
         awaited, and one of none, because the answer listed no check, while any is: an outdated answer took it back
         (`_taken_back`), and GitHub's rollup, red by the heavy check, does not show it. A read of the hub's reader that
         got no answer counts as one of the tries, and its time as that of an answer (`Answer.tried`)."""
