@@ -1118,12 +1118,13 @@ def _openings(rows: list[_Known]) -> list[_Known]:
 def _spans(rows: list[_Known]) -> tuple[list[_Span], list[_Known]]:
     """The pull requests of the rows of one number by their facts, in the order they began, and the rows `_pulls`
     places by time (`_joined`): the parts between the creations that did not find their pull request open, each split
-    by its facts."""
+    by its facts. Those that began at the same moment follow each other by their last proof, then by their facts, which
+    no two of them share: never by the order the store gave the rows in, which no statement defines."""
     opening = _openings(rows)
     parts: dict[int, list[_Known]] = {}
     for row in rows:
         parts.setdefault(sum(1 for made in opening if made.at <= row.at), []).append(row)
-    spans: list[_Span] = []
+    found: list[tuple[list[tuple[str, ...]], _Span]] = []
     bare: list[_Known] = []
     for part in parts.values():
         joined, loose = _joined(part)
@@ -1132,9 +1133,10 @@ def _spans(rows: list[_Known]) -> tuple[list[_Span], list[_Known]]:
             proving = [row for row in members if _facts(row) != _NOTHING] or members
             begun = min(row.at for row in proving)
             opened = any(row.at == begun and row in opening for row in proving)
-            spans.append((begun, opened, max(row.at for row in proving), members if sound else None))
-    spans.sort(key=lambda span: span[0])
-    return spans, bare
+            facts = sorted({tuple(fact or "" for fact in _facts(row)) for row in proving})
+            found.append((facts, (begun, opened, max(row.at for row in proving), members if sound else None)))
+    found.sort(key=lambda entry: (entry[1][0], entry[1][2], entry[0]))
+    return [span for _facts_named, span in found], bare
 
 
 def _moments(rows: list[_Known]) -> list[datetime]:
@@ -1506,6 +1508,7 @@ async def pull_of_branch(
     | order, open | first those that could be open at `at`: the newest row of the scope at or before `at`, then |
     | | the first row of the device after it that names it with the branch |
     | order, later | then those opened (or opened again) after `at`, by that moment alone: the first one |
+    | order, equal | the lower number, then of one number the one that began first (`_spans`), never the ID of a row |
 
     "Opened it again": its own reopening (`github.update_issue` with `open`) after `at`; a read, which may come from the
     cache, a creation that found it open or a merge preparation proves it open, never since when. "Opened after": a
@@ -1568,8 +1571,8 @@ async def proof_of_branch(
 
     head_id = None if head_repo_id is None else str(head_repo_id)
     own = head_repo is not None and head_repo.lower() == repo.lower()
-    fitting: list[tuple[_Place, int, tuple[str, ...]]] = []
-    unknown: list[tuple[_Place, int, tuple[str, ...]]] = []
+    fitting: list[tuple[_Place, int, int, tuple[str, ...]]] = []
+    unknown: list[tuple[_Place, int, int, tuple[str, ...]]] = []
     for number, rows in by_number.items():
         try:
             value = int(number)
@@ -1577,20 +1580,20 @@ async def proof_of_branch(
             continue
         if value < 1:
             continue
-        for pull, over, after in _pulls(rows):
+        for turn, (pull, over, after) in enumerate(_pulls(rows)):  # of one number in the order they began (`_spans`)
             place = _judged(pull, (over, after), branch, at, in_scope)
             if place is None:
                 continue
             fits = _fits(pull, head_repo, head_id, head_repo_kept, own)
             proof = tuple(sorted(row.id for row in pull))
             if fits is True:
-                fitting.append((place, value, proof))
+                fitting.append((place, value, turn, proof))
             elif fits is None:
-                unknown.append((place, value, proof))
+                unknown.append((place, value, turn, proof))
     chosen = fitting or unknown
     if not chosen:
         return None
-    place, value, proof = min(chosen)
+    place, value, _turn, proof = min(chosen)
     return value, proof, place
 
 

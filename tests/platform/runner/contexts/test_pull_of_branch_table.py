@@ -88,8 +88,10 @@ from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from itertools import permutations
 from typing import Any, cast
 
+import pytest
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
@@ -1324,13 +1326,16 @@ async def _random_asks(ck: Any, rng: random.Random, ids: random.Random) -> list[
     ]
 
 
-def test_the_reduced_read_answers_as_the_full_read_over_random_rows(rig: Rig) -> None:
+@pytest.mark.parametrize(("seed", "ids"), [(4532, 5626), (9, 1), (16, 1)])
+def test_the_reduced_read_answers_as_the_full_read_over_random_rows(rig: Rig, seed: int, ids: int) -> None:
     """Review 1 of #4532: as `test_the_reduced_read_answers_as_the_full_read`, for writes into worlds of random rows
-    with many classes (`_random_world`), by the task's rows and by those of other tasks."""
+    with many classes (`_random_world`), by the task's rows and by those of other tasks. The seeds 9 and 16 were red
+    before #5626: of two pull requests of one number in the same place the IDs of their rows decided, and the two reads
+    hold different rows of them, so they chose different ones, always of the same number."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
-        asks = await _random_asks(ck, random.Random(4532), random.Random(5626))
+        asks = await _random_asks(ck, random.Random(seed), random.Random(ids))
         async with ck.contexts.sessions.transaction() as conn:
             linked, differ = await _differ(conn, asks)
         print(f"reduced read: {len(asks)} writes into random rows compared, {linked} linked, {len(differ)} differ")
@@ -1338,6 +1343,25 @@ def test_the_reduced_read_answers_as_the_full_read_over_random_rows(rig: Rig) ->
         assert linked >= len(asks) // 10, (len(asks), linked)
 
     run(rig, body)
+
+
+def test_the_pull_requests_of_a_number_do_not_depend_on_the_order_of_their_rows() -> None:
+    """#5626: two pull requests of one number begin at the same moment, a third one later. Whether the third one ends
+    the first is the same for every order the store gives the rows in. Red before: the one whose rows came last stood
+    next to the third, so in half of the orders the first one was over at its beginning."""
+    start = datetime(2027, 1, 1, tzinfo=UTC)
+
+    def read(at: int, branch: str, head: str) -> store._Known:
+        moment, name = start + timedelta(seconds=at), f"{branch}-{at}"
+        fields = ("1", branch, "open", head, None, None, False, None, None, name)
+        return store._Known("github.get_pull_request", TASK, moment, *fields)
+
+    rows = [read(10, "a", "5"), read(10, "b", "7"), read(40, "b", "7"), read(30, "c", "9")]
+    found = {
+        tuple((tuple(sorted(row.id for row in pull)), over, after) for pull, over, after in store._pulls(list(order)))
+        for order in permutations(rows)
+    }
+    assert found == {((("a-10",), None, None), (("b-10", "b-40"), None, None), (("c-30",), None, None))}
 
 
 HISTORIES = 300
