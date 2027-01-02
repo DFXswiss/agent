@@ -478,15 +478,44 @@ UNSET = (
 an organization without a page (`shown.precount`)."""
 
 
-def precounted(pool: Any, org: UUID, now: datetime, pulls: list[UUID], figures: timing.Timings) -> None:
-    """The end of a pass for an organization without a page, as `nextstore._precounted` runs it: the flag `counted` of
-    every row of a repository the pass worked out completely (`shown.precount`), each statement measured at the hub."""
+def precounted(pool: Any, org: UUID, now: datetime, pulls: list[UUID], figures: timing.Timings) -> list[float]:
+    """The end of a pass for an organization without a page, `nextstore._precounted` itself: the flag `counted` of
+    every row of a repository the pass worked out completely (`shown.precounting`, `shown.precount`), each statement
+    measured at the hub. The seconds of each of its transactions whole, from the lock asked for to its release: each
+    holds the organization, and a save waits behind it (Review 1 of #5545)."""
     context: Any = SimpleNamespace(pool=pool, clock=lambda: now)
-    job = timing.owned("job", nextstore.JOB.name, shown.precount)
+    written = nextstore._written
+    holds: list[float] = []
+
+    def timed(*args: Any, **kwargs: Any) -> Any:
+        began = time.perf_counter()
+        try:
+            return written(*args, **kwargs)
+        finally:
+            holds.append(time.perf_counter() - began)
+
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(timing, "TIMINGS", figures)
-        moved = nextstore._written(context, [org], lambda connection: job(connection, org, now, worked=pulls))
-    assert moved  # every row flipped, as the first pass after the seed leaves them
+        patch.setattr(nextstore, "_written", timed)
+        for name in ("precounting", "precount"):
+            patch.setattr(shown, name, timing.owned("job", nextstore.JOB.name, getattr(shown, name)))
+        nextstore._precounted(context, org, pulls)
+    return holds
+
+
+def all_counted(owner: psycopg.Connection[Any], admin: Any, org: str, pulls: int) -> None:
+    """Every row of the organization counts, none of its repositories is without a count, and the page reads the total
+    of every open pull request."""
+    found = owner.execute(
+        "SELECT (SELECT count(*) FROM hub.core_pull_shown WHERE counted), uncounted FROM hub.core_pull_counted"
+        " WHERE org_id = %s",
+        (org,),
+    ).fetchall()
+    assert found == [(pulls, 0)], found
+    counts = admin.get(f"/v1/orgs/{org}/pulls/open-counts")
+    assert counts.status_code == 200, counts.text
+    answer = counts.json()
+    assert (answer["uncounted"], answer["total"]) == (0, pulls), (answer["uncounted"], answer["total"])
 
 
 @pytest.mark.timing
@@ -503,7 +532,6 @@ def test_a_first_save_at_the_volume_tells_its_counts_within_one_second(
     now, org = desk.hub.clock(), desk.scene.org
     seeded(desk, owner, migrated_db)
     admin, path = desk.scene.admin.browser, f"/v1/orgs/{org}/pull-overview"
-    counts_path = f"/v1/orgs/{org}/pulls/open-counts"
     assert admin.put(path, json={"repos": SETTING}).status_code == 200
     pulls = counted(owner, migrated_db, org, now)  # the passes' note of every repository
     hub, ident = desk.hub.app.state.hub, UUID(str(org))
@@ -511,6 +539,7 @@ def test_a_first_save_at_the_volume_tells_its_counts_within_one_second(
     told: list[tuple[float, list[UUID]]] = []
     wholes: list[float] = []
     figures, kept = timing.Timings(), timing.Timings()
+    holds: list[float] = []
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(frames, "counted", lambda orgs: told.append((time.perf_counter(), list(orgs))))
         patch.setattr(nextstore, "wake", lambda name, after=0.0: False)  # no job loop runs in a test
@@ -518,7 +547,9 @@ def test_a_first_save_at_the_volume_tells_its_counts_within_one_second(
         for _ in range(FIRST_SAVES):
             for statement in UNSET:
                 owner.execute(statement, {"org": org})
-            precounted(pool, ident, now, pulls, kept)
+            holds.extend(precounted(pool, ident, now, pulls, kept))
+            [(flagged,)] = owner.execute("SELECT count(*) FROM hub.core_pull_shown WHERE counted").fetchall()
+            assert flagged == len(pulls)  # every row, as the first pass after the seed leaves them
             quiet(migrated_db, *FACTS, "hub.core_pull_overview")
             nextstore.SAVED.take()
             told.clear()
@@ -535,21 +566,15 @@ def test_a_first_save_at_the_volume_tells_its_counts_within_one_second(
     assert found_kept.failures == 0
     longest_kept = max(one.largest for one in found_kept.statements)
     print(f"the passes' flags of an organization without a page, the longest statement: {longest_kept * 1000:.1f} ms")
+    held_most = max(holds)
+    print(f"  its transactions whole: {len(holds)}, the longest {held_most * 1000:.1f} ms")
     assert longest_kept < LIMIT_SECONDS  # ADR-1191: every statement of the pass below the maximum
+    assert held_most < shown.WAIT_MS / 1000  # a save waits behind each step less than its bound in the lock's queue
     found_figures = figures.snapshot()
     assert found_figures.failures == 0
     for one in sorted(found_figures.statements, key=lambda one: one.largest, reverse=True)[:6]:
         print(f"  first save: {one.largest * 1000:6.1f} ms of {one.count}: {one.shape.text[:100]!r}")
-    found = owner.execute(
-        "SELECT (SELECT count(*) FROM hub.core_pull_shown WHERE counted), uncounted FROM hub.core_pull_counted"
-        " WHERE org_id = %s",
-        (org,),
-    ).fetchall()
-    assert found == [(len(pulls), 0)], found
-    counts = admin.get(counts_path)
-    assert counts.status_code == 200, counts.text
-    answer = counts.json()
-    assert (answer["uncounted"], answer["total"]) == (0, len(pulls)), (answer["uncounted"], answer["total"])
+    all_counted(owner, admin, org, len(pulls))
     taken = {"most": round(max(wholes) * 1000, 1), "each": [round(one * 1000, 1) for one in wholes]}
     print("a first save at the volume, from its request to the last count, in ms:", taken)
     job_summary(f"`routes/test_pull_overview_timing.py` (first save), from the save to the last count in ms: {taken}")

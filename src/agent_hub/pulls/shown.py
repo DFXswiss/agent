@@ -435,6 +435,13 @@ CURRENT_REPOS: LiteralString = (
     " jsonb_array_elements(c.repos) AS e(value) WHERE c.org_id = ANY(%s) AND e.value ->> 'id' IS NOT NULL"
 )
 """The repositories of the organizations, each with whether every open pull request of it counts."""
+PAGED: LiteralString = "SELECT org_id FROM hub.core_pull_counted WHERE org_id = ANY(%s)"
+"""The organizations with a stored row of their figures, whose rows count by it (`CURRENT_REPOS`)."""
+
+
+def _flags(source: Source) -> LiteralString:
+    """The stored flag `counted` of rows of `source`, by their pull request."""
+    return "SELECT pull_id, counted FROM " + source.shown + " WHERE pull_id = ANY(%s)"
 
 
 def _text(value: UUID | None) -> str | None:
@@ -450,11 +457,16 @@ def store(
 ) -> dict[UUID, UUID]:
     """Store the facts of a page of `source` with what happens next on each (`steps`), and the figures of each
     organization of which a row changed; the caller holds `held`. The organization of each changed pull request, by its
-    ID."""
+    ID. A row of an organization without a stored row of its figures keeps its flag `counted`, a new one is not
+    counted: the passes keep that flag for the first save (`precount`), and no page of a pass takes it back meanwhile
+    (Review 1 of #5545)."""
     from agent_hub.pulls.covered import created  # noqa: PLC0415 - its store imports this module
 
     orgs = sorted({item.org for item in found.values()})
     whole = {(org, repo): every for org, repo, every in connection.execute(CURRENT_REPOS, (orgs,)).fetchall()}
+    paged = {row[0] for row in connection.execute(PAGED, (orgs,)).fetchall()}
+    pageless = [ident for ident, item in found.items() if item.org not in paged]
+    flags = dict(connection.execute(_flags(source), (pageless,)).fetchall()) if pageless else {}
     own = created.among(connection, list(found)) if source is COVERED else set()
     rows = [
         {
@@ -462,7 +474,9 @@ def store(
             "org_id": str(item.org),
             "repo_id": str(item.repo),
             "number": item.number,
-            "counted": whole.get((item.org, item.repo), False) or (ident in own and (item.org, item.repo) in whole),
+            "counted": flags.get(ident, False)
+            if item.org not in paged
+            else whole.get((item.org, item.repo), False) or (ident in own and (item.org, item.repo) in whole),
             "state": item.state,
             "rank": STATES.index(item.state) + 1,
             "blockers": list(item.blockers),
@@ -739,28 +753,41 @@ PAGELESS: LiteralString = (
 """Whether the organization has a setting or a stored row of its figures, so `settle` keeps its rows, not `precount`."""
 
 
-def precount(connection: Connection, org_id: UUID, now: datetime, *, worked: Collection[UUID]) -> bool:
-    """Keep the flag `counted` of the rows of an organization without a setting and without a stored row of its figures,
-    as a pass that worked out `worked` leaves it (Review 2 and Review 1 of #5545): a row counts where `settle` would
-    count it at the first save, of a core repository that counts without the setting naming it (`OTHERS`) with a current
-    read and every open pull request of it worked out by this pass (`_whole`); every other row does not. So the flag
-    changes with the rows, pass by pass, and the settlement after the first save finds the rows of every repository the
-    passes' note proves (`PROVEN`) counted already: it flips none of them and counts the figures from the rows, instead
-    of writing every row before the page hears of the save (CONTRIBUTING E-105). Nothing reads the flag of such an
-    organization: without a stored row it has no known count (`counted`), so no list or figure shows a row, and `settle`
-    decides every row again at the save, with `PROVEN`, whatever this left. No figure, no entry and no time is written
-    here. An organization that has either is left to `settle`: a save committed before this snapshot is settled by the
-    job it woke, which waits for the lock this caller holds (`held`). Whether a row changed."""
+def _pageless(connection: Connection, org_id: UUID) -> bool:
     found = connection.execute(PAGELESS, {"org": org_id}).fetchone()
-    if found is None or found[0]:
-        return False
+    return found is not None and not found[0]
+
+
+def precounting(connection: Connection, org_id: UUID, now: datetime, *, worked: Collection[UUID]) -> list[UUID] | None:
+    """The repositories whose rows `precount` counts for an organization without a setting and without a stored row of
+    its figures, as a pass that worked out `worked` leaves them (Review 2 and Review 1 of #5545): each coordinated core
+    repository that counts without the setting naming it (`OTHERS`), with a current read and every open pull request of
+    it worked out by this pass (`_whole`). None for an organization that has either: `settle` keeps its rows."""
+    if not _pageless(connection, org_id):
+        return None
     done = frozenset(worked)
     present = setting(connection, org_id, now)
     read = [one.repo for one in present if one.repo is not None and one.current and one.source is CORE]
-    whole = [repo for repo in read if done and _whole(connection, repo, done)]
-    asked = {"org": org_id, "repos": whole, "created": []}
-    moved = [_flip(connection, flip(CORE), asked) for flip in (_out, _in)]
-    return any(moved)
+    return [repo for repo in read if done and _whole(connection, repo, done)]
+
+
+def precount(connection: Connection, org_id: UUID, repos: Sequence[UUID]) -> bool:
+    """One step of keeping the flag `counted` of the rows of an organization without a page (`precounting`): at most
+    `WRITE` rows that count no longer (`_out`), else at most `WRITE` that count from now on (`_in`), so the caller's
+    transaction holds the organization for one statement. Whether more may follow, a full statement. The rows the pages
+    of a pass store keep their flag (`store`), so the flag changes with the rows and the settlement after the first save
+    finds the rows of every coordinated repository the passes' note proves (`PROVEN`) counted already: it flips none of
+    them and counts the figures from the rows, instead of writing every row before the page hears of the save
+    (CONTRIBUTING E-105). Nothing reads the flag of such an organization: without a stored row it has no known count
+    (`counted`), so no list or figure shows a row, and `settle` decides every row again at the save, with `PROVEN`,
+    whatever this left. No figure, no entry and no time is written here. An organization that has a setting or a row
+    by now is left to `settle`: a save committed before this snapshot is settled by the job it woke, which waits for
+    the lock this caller holds (`held`)."""
+    if not _pageless(connection, org_id):
+        return False
+    asked = {"org": org_id, "repos": list(repos), "created": [], "after": UUID(int=0), "limit": WRITE}
+    # a flipped row leaves the statement's rows, so each step starts from the first again; `_in` only after `_out` ended
+    return any(len(connection.execute(flip(CORE), asked).fetchall()) == WRITE for flip in (_out, _in))
 
 
 def digest(pulls: Iterable[UUID]) -> bytes:
@@ -1033,8 +1060,8 @@ def settle(
     of its present facts (`PROVEN`, `worked_out`), with the time of that pass's listing as `worked_at`: so the first
     save of a setting, whose row holds no count yet, shows the counts at once (Review 1 of #5163). Only those ask
     `PROVEN`: a save that keeps every count, such as a new order, reads and flips nothing more (Review 1 of #5337).
-    Their rows the passes counted already (`precount`), so the first save flips none of a proven repository and counts
-    the figures from the rows (Review 2 and Review 1 of #5545).
+    Their rows the passes counted already (`precount`, kept by `store`), so the first save flips none of a proven
+    coordinated one and counts the figures from the rows (Review 2 and Review 1 of #5545).
 
     A repository gets a current count only here, with a current read and every open pull request of it in `worked` - of
     a covered one, which a pass works out only when it is due, with a row of its present facts and none later than

@@ -1381,7 +1381,9 @@ def test_a_first_save_flips_no_row_the_passes_kept_counted_and_tells_every_count
     the first save would set it (`shown.precount`): counted, of a repository it worked out completely, with no entry,
     no figure and no known count, so the page shows nothing before the save. The one settlement after the first save
     then flips no row and counts every figure from the rows, so the page gets every count with one frame; a row whose
-    repository the note no longer proves is left out there as before."""
+    repository the note no longer proves is left out there as before. The pages of the next pass keep the flag of each
+    row they store again (`shown.store`), so a save during a pass, before its end keeps the flags, finds them counted
+    as well (Review 1 of #5545: pass, pass, save)."""
     app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
     docs = seed.repo("example-org/docs", read_at=seed.now, reconciled_at=seed.now)
     seed.pull(app, 1)
@@ -1391,6 +1393,18 @@ def test_a_first_save_flips_no_row_the_passes_kept_counted_and_tells_every_count
     assert desk.fleet.rows(COUNTED_ROWS, seed.org) == [(3,)]
     assert desk.fleet.rows("SELECT count(*) FROM hub.core_pull_counted WHERE org_id = %s", seed.org) == [(0,)]
     assert plain(get(desk, counts_path(desk))) == {"repos": [], "total": None, "uncounted": 0}
+    seed.run(  # its facts change, so the next pass stores its row again
+        "UPDATE hub.core_pull SET title = 'changed', read_at = %(at)s WHERE id = %(id)s",
+        {"at": seed.now + timedelta(seconds=1), "id": changed},
+    )
+    ended: list[UUID] = []
+    precounted = nextstore._precounted
+    monkeypatch.setattr(nextstore, "_precounted", lambda context, org, worked: ended.append(org))
+    count(desk)  # the pages of the second pass, the save comes before its end
+    assert ended == [UUID(str(desk.scene.org))]
+    assert desk.fleet.rows(SHOWN_AGAINST_FACTS, changed) == [(True,)]  # stored again
+    assert desk.fleet.rows(COUNTED_ROWS, seed.org) == [(3,)]  # with its flag
+    monkeypatch.setattr(nextstore, "_precounted", precounted)
     flips: list[bool] = []
     flip = pulls_shown._flip
 
@@ -1411,12 +1425,7 @@ def test_a_first_save_flips_no_row_the_passes_kept_counted_and_tells_every_count
         "total": 3,
         "uncounted": 0,
     }
-    # a later pass of a changed pull request keeps that repository's rows by the same rule, and the settlement too
-    seed.run(
-        "UPDATE hub.core_pull SET title = 'changed', read_at = %(at)s WHERE id = %(id)s",
-        {"at": seed.now + timedelta(seconds=1), "id": changed},
-    )
-    count(desk)
+    count(desk)  # the next pass with the page keeps every count
     assert plain(get(desk, counts_path(desk)))["total"] == 3
 
 

@@ -342,15 +342,26 @@ def run_job(context: Any) -> int:
 
 
 def _precounted(context: Any, org: UUID, worked: Collection[UUID]) -> None:
-    """Keep the flag `counted` of the rows of an organization without a page (`shown.precount`), in a transaction of its
-    own under the lock of its figures, so it never crosses a settlement; another hub that holds them keeps them itself.
-    A failure other than a lost connection, which raises, is logged: the first save then flips those rows itself."""
+    """Keep the flag `counted` of the rows of an organization without a page (`shown.precounting`, `shown.precount`),
+    each step in a transaction of its own under the lock of its figures, so it never crosses a settlement and holds the
+    organization for one statement of at most `shown.WRITE` rows: a save waits behind it for less than `shown.WAIT_MS`.
+    Another hub that holds them keeps them itself. A failure other than a lost connection, which raises, is logged: the
+    first save then flips those rows itself."""
 
-    def work(connection: Connection) -> bool:
-        return shown.precount(connection, org, context.clock(), worked=worked)
+    def find(connection: Connection) -> list[UUID] | None:
+        return shown.precounting(connection, org, context.clock(), worked=worked)
 
     try:
-        _written(context, [org], work)
+        repos = _written(context, [org], find)
+        if repos is None:
+            return
+        counting: list[UUID] = repos
+
+        def step(connection: Connection) -> bool:
+            return shown.precount(connection, org, counting)
+
+        while _written(context, [org], step):
+            pass
     except shown.Contended:
         return
     except Exception as error:
