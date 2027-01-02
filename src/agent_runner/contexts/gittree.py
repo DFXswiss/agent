@@ -24,11 +24,11 @@ commit the files came from and which blob each path had there:
   the reference a checkpoint carries instead of the workspace (`gitpart.Reference`, ADR-072 addendum 2026-12-12) and the
   tree its unsaved files are counted against (`gitpart.UnsavedCount`). `adopt_references` writes the references of a
   restored session, `adopt` the bases of one restored from a checkpoint before 2026-12-12
-  (`agent_runner.contexts.restore`); `touch` refreshes the rows each checkpoint names, and `prune` drops rows untouched
-  for `KEEP_DAYS` only of sessions that ended or that the runner no longer has - never the rows of a session that has
-  not ended, however long it is idle or suspended. Should the rows of a session still be gone, its next checkpoint
-  adopts the references its newest checkpoint carried (`context_session.checkpoint_refs`,
-  `agent_runner.contexts.checkpoint`).
+  (`agent_runner.contexts.restore`); `touch` refreshes the rows each checkpoint names once they are older than a day,
+  without changing their order, and `prune` drops rows untouched for `KEEP_DAYS` only of sessions that ended or that
+  the runner no longer has - never the rows of a session that has not ended, however long it is idle or suspended.
+  Should the rows of a session still be gone, its next checkpoint adopts the references its newest checkpoint carried
+  (`context_session.checkpoint_refs`, `agent_runner.contexts.checkpoint`).
 
 Paths are relative to the repository directory; `files` is stored as gzip of canonical JSON (`encode`), or as
 `UNKNOWN` for a commit whose tree the runner could not learn. `executable` (runner migration
@@ -257,12 +257,13 @@ async def record_push_of_task(
     brought. They are pushed for every session of the task on this device, whichever made them and wherever the push
     ran: an earlier session must not hold the task for a commit its successor saved, also as the base of an own one.
     The directories did not change, so each row keeps its place among those of its session: just after the base it was
-    made on, which a checkpoint may have given the same time (`touch`), and before any later commit. That base can be an
-    unpushed commit checked out by its ID (no branch, `record_checkout`). It is the first row of its directory and keeps
-    its time: moved like the commit made on it, the order of their IDs would decide which one the directory stands on,
-    and moved alone it would hide that commit, which is not saved yet. A commit nobody names here stays unsaved, and a
-    push of another workgroup (`wg_id`) saves nothing, whatever task it names. The sessions whose commits were marked
-    are asked again (`store.ask_again`), and returned; the caller wakes the export loop after its commit (`saved`)."""
+    made on, which a checkpoint of an earlier runner may have given the same time, and before any later commit. That
+    base can be an unpushed commit checked out by its ID (no branch, `record_checkout`). It is the first row of its
+    directory and keeps its time: moved like the commit made on it, the order of their IDs would decide which one the
+    directory stands on, and moved alone it would hide that commit, which is not saved yet. A commit nobody names here
+    stays unsaved, and a push of another workgroup (`wg_id`) saves nothing, whatever task it names. The sessions whose
+    commits were marked are asked again (`store.ask_again`), and returned; the caller wakes the export loop after its
+    commit (`saved`)."""
     cur = await conn.execute(
         "UPDATE runner.git_tree t SET pushed = true, branch = COALESCE(t.branch, %s),"
         " updated_at = t.updated_at + interval '1 microsecond' * CASE WHEN t.branch IS NULL THEN 0 ELSE 1 END"
@@ -426,16 +427,24 @@ async def adopt_references(
 
 
 async def touch(conn: AsyncConnection[Any], session_id: str, found: Iterable[Tip]) -> int:
-    """Refresh the rows a checkpoint names (each tip's base and unpushed head), so `prune` never drops the reference
-    of a living session that made no git operation for `KEEP_DAYS` days. Both rows of a tip get the same time; `tips`
-    still takes the unpushed head first."""
-    pairs = [(tip.base.dir, base.commit) for tip in found for base in (tip.base, tip.head) if base is not None]
-    if not pairs:
+    """Refresh the rows of the directories a checkpoint names, so `prune` does not drop the reference of a session that
+    made no git operation for `KEEP_DAYS` days before it ended; returns how many it moved. The times also say which
+    commit a directory stands on (`tips`, `stands_on`), and a push can change them while a checkpoint runs. So only rows
+    older than a day move, to a day ago and in the order they have: they stay before every newer row, and a push between
+    the reading of `found` or of their order and this update changes none of it. Rows an earlier runner gave the same
+    time get the order `tips` reads them in: the unpushed commit after its base."""
+    dirs = sorted({tip.base.dir for tip in found})
+    if not dirs:
         return 0
     cur = await conn.execute(
-        "UPDATE runner.git_tree SET updated_at = now() WHERE session_id = %s"
-        " AND (dir, commit_sha) IN (SELECT * FROM unnest(%s::text[], %s::text[]))",
-        (session_id, [pair[0] for pair in pairs], [pair[1] for pair in pairs]),
+        "UPDATE runner.git_tree t SET"
+        " updated_at = now() - interval '1 day 1 second' + n.place * interval '1 microsecond'"
+        f" FROM (SELECT dir, commit_sha, row_number() OVER (PARTITION BY dir ORDER BY updated_at, {_BASE} DESC,"
+        " commit_sha DESC) AS place FROM runner.git_tree WHERE session_id = %(session)s AND dir = ANY(%(dirs)s::text[])"
+        " AND updated_at < now() - interval '1 day') n"
+        " WHERE t.session_id = %(session)s AND t.dir = n.dir AND t.commit_sha = n.commit_sha"
+        " AND t.updated_at < now() - interval '1 day'",
+        {"session": session_id, "dirs": dirs},
     )
     return cur.rowcount
 

@@ -429,7 +429,7 @@ Measured on 2026-12-12 (production, read-only): `hub.context_chunk`
    untouched for 30 days) drops only `runner.git_tree` rows of sessions that ended or that the runner no longer has,
    never those of a session that has not ended - an idle or suspended one gets no periodic checkpoint and a resume in
    place no restore, so nothing else would keep them; every checkpoint also refreshes the rows it names
-   (`gittree.touch`).
+   once they are older than a day, in the order they have (`gittree.touch`).
    As a second safety the runner keeps the references of each session's newest checkpoint
    (`context_session.checkpoint_refs`, runner migration `20261212201800_checkpoint_references`; references only, no
    content): a session whose rows are still gone adopts them again at its next checkpoint.

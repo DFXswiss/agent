@@ -6,6 +6,7 @@ v1) is still restored from the device's copies, its changes waiting aside when a
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import zlib
@@ -388,33 +389,39 @@ def test_a_push_by_the_next_session_saves_the_commit_of_the_one_before(rig: Rig)
     run(rig, body)
 
 
+async def on_a_detached_base(ck: Any, sid: str, below: str, above: str, *, days: int) -> None:
+    """The directory is a checkout by ID of `below`, a commit the task never pushed, and `above` was made on it; both
+    rows have the same time, `days` ago, as a checkpoint of an earlier runner left them."""
+    made: dict[str, Any] = {
+        "directory": REPO_DIR, "repo": "example-org/example-repo", "branch": "feature", "entries": [],
+    }  # fmt: skip
+    await checked_out(ck, sid, "3" * 40)
+    async with ck.pk.env.pool.connection() as conn:
+        assert await gittree.record_commit(conn, sid, parent="3" * 40, commit=below, **made)
+    await checked_out(ck, sid, below, None)
+    async with ck.pk.env.pool.connection() as conn:
+        assert await gittree.record_commit(conn, sid, parent=below, commit=above, **made)
+        await conn.execute("UPDATE runner.git_tree SET updated_at = now() - make_interval(days => %s)", (days,))
+    async with ck.pk.env.pool.connection() as conn:
+        [tip] = await gittree.tips(conn, sid)
+    assert tip.head is not None
+    assert (tip.base.commit, tip.head.commit) == (below, above)
+
+
 @pytest.mark.parametrize("pushes", ["one", "the base first", "the base last"])
 @pytest.mark.parametrize(("below", "above"), [(FIRST, SECOND), (SECOND, FIRST)], ids=["rising", "falling"])
 def test_a_push_of_a_detached_base_and_its_commit_keeps_their_order(
     rig: Rig, *, below: str, above: str, pushes: str
 ) -> None:
     """The directory is a checkout by ID of the task's unpushed commit `below`, `above` was made on it, and a checkpoint
-    gave both rows the same time. Red before with the rising IDs, where a push that named both moved both alike: the
-    directory stood on `below` again and the clean files of `above` counted as unsaved. Red before with a push of the
-    base alone: it moved past `above`, which counted as saved while no branch named it."""
+    of an earlier runner gave both rows the same time. Red before with the rising IDs, where a push that named both
+    moved both alike: the directory stood on `below` again and the clean files of `above` counted as unsaved. Red before
+    with a push of the base alone: it moved past `above`, which counted as saved while no branch named it."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
         sid = await clean_session(ck)
-        made: dict[str, Any] = {
-            "directory": REPO_DIR, "repo": "example-org/example-repo", "branch": "feature", "entries": [],
-        }  # fmt: skip
-        await checked_out(ck, sid, "3" * 40)
-        async with ck.pk.env.pool.connection() as conn:
-            assert await gittree.record_commit(conn, sid, parent="3" * 40, commit=below, **made)
-        await checked_out(ck, sid, below, None)
-        async with ck.pk.env.pool.connection() as conn:
-            assert await gittree.record_commit(conn, sid, parent=below, commit=above, **made)
-        async with ck.pk.env.pool.connection() as conn:
-            [tip] = await gittree.tips(conn, sid)
-            assert tip.head is not None
-            assert (tip.base.commit, tip.head.commit) == (below, above)
-            assert await gittree.touch(conn, sid, [tip]) == 2
+        await on_a_detached_base(ck, sid, below, above, days=0)
         named = {"one": [[below, above]], "the base first": [[below], [above]], "the base last": [[above], [below]]}
         saved: set[str] = set()
         for commits in named[pushes]:
@@ -427,6 +434,47 @@ def test_a_push_of_a_detached_base_and_its_commit_keeps_their_order(
                 stands = await gittree.stands_on(conn, sid, REPO_DIR)
             assert ((tip.head or tip.base).commit, tip.unpushed) == (above, above not in saved)
             assert stands == ([above] if above in saved else [above, below])
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("push", ["after the reading", "under way"])
+@pytest.mark.parametrize("days", [0, 2])
+@pytest.mark.parametrize(("below", "above"), [(FIRST, SECOND), (SECOND, FIRST)], ids=["rising", "falling"])
+def test_a_push_while_a_checkpoint_refreshes_the_rows_keeps_their_order(
+    rig: Rig, *, below: str, above: str, days: int, push: str
+) -> None:
+    """A checkpoint reads the rows, a push of the task saves them, and then the checkpoint refreshes them - or its
+    refresh waits for the push. Red before with the rising IDs: the refresh gave both the same time again, so the
+    directory stood on `below` and the clean files of `above` counted as unsaved. Rows younger than a day stay as they
+    are (`days`)."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await clean_session(ck)
+        await on_a_detached_base(ck, sid, below, above, days=days)
+        pool = ck.pk.env.pool
+
+        async def refresh(found: Any) -> int:
+            async with pool.connection() as conn, conn.transaction():
+                return await gittree.touch(conn, sid, found)
+
+        async with pool.connection() as conn:
+            found = await gittree.tips(conn, sid)
+        waiting: asyncio.Task[int] | None = None
+        async with pool.connection() as conn, conn.transaction():
+            await gittree.record_push_of_task(conn, TASK, "feature", [below, above], wg_id=WG, at=ck.contexts.now())
+            if push == "under way" and days:
+                waiting = asyncio.create_task(refresh(found))
+                await asyncio.sleep(0.2)
+                assert not waiting.done()
+        assert await (waiting or refresh(found)) == (2 if days else 0)
+        async with pool.connection() as conn:
+            [tip] = await gittree.tips(conn, sid)
+            assert (tip.base.commit, tip.head, tip.unpushed) == (above, None, False)
+            assert await gittree.stands_on(conn, sid, REPO_DIR) == [above]
+            cur = await conn.execute("SELECT bool_and(updated_at > now() - interval '25 hours') FROM runner.git_tree")
+            assert await cur.fetchone() == (True,)
 
     run(rig, body)
 
