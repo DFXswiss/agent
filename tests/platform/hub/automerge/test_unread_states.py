@@ -8,9 +8,11 @@ From the second report on the answer of the row stands there for good. `ROWS` na
 - `bound`: `hubfacts.UNREAD_LASTS_S` after the first build that held the failure back, and not before.
 - `left out`: never. The check is none of the head, which is no longer held.
 - `left out later`: the same once the answer settled.
+- `never`: the check ended neutral or skipped and may be one of an ignored workflow.
 
-Before `checks_unread` the hub told `checks` at the second report of every row but those that are left out. So each row
-ends with the same notice, at the latest after the bound, and no row lets a held head pass.
+Before a skipped check could be unread (`develop` at fd690037) the hub told `checks` at the second report of every row
+but those that are left out and those that are `never`, which it told as unread as well. So each row ends with the same
+notice, at the latest after the bound, and no row lets a held head pass.
 
 The skipped check is the one job of a workflow the base deleted, the failed one is of a workflow nothing ignores.
 
@@ -81,6 +83,7 @@ __all__ = ["rules"]
 HEAD_RUNS, MERGE_RUNS = (RUNS, BUILT), (RUNS, MERGE)
 MERGED_STATUSES = f"/repos/{REPO}/commits/{MERGE}/status"
 CONFIGURED = f"/repos/{REPO}/contents/{guard_config.CONFIG_PATH}"
+COMMIT = f"/repos/{REPO}/commits/{TIP}"
 IGNORING = cast(dict[str, Any], CONFIG["lifecycle"])
 """A lifecycle that ignores a workflow, so without the workflow runs a check may be one of it."""
 
@@ -115,7 +118,7 @@ class Hub:
 
     async def rest(self, path: str, params: Any = None, *, keep: bool = True) -> RestAnswer:
         named = (path, (params or {}).get("head_sha"))
-        answer = self.row.get(named, self.row.get(path))
+        answer = self.row.get(named, self.row.get(path, {"sha": TIP} if path == COMMIT else None))
         if answer is None:
             try:
                 answer = await self.read.get(path, params)
@@ -277,8 +280,9 @@ ROWS: dict[str, Row] = {
         "at once", {HEAD_RUNS: LOST, LIGHT: found({**SKIP, "app": ELSEWHERE})}, IGNORING
     ),
     "workflow runs of the head: a neutral check of an unknown suite": (
-        "bound", {HEAD_RUNS: LOST, LIGHT: found(NEUTRAL)}, IGNORING
+        "never", {HEAD_RUNS: LOST, LIGHT: found(NEUTRAL)}, IGNORING
     ),
+    "workflow runs of the head: a skipped check of an unknown suite": ("never", {HEAD_RUNS: LOST}, IGNORING),
     **named("workflow runs of the merge commit", failing(MERGE_RUNS, NO_LIST, flows())),
     "workflow runs of the merge commit: one is missing": ("bound", {MERGE_RUNS: Short(flows())}, REQUIRED_ONLY),
     "workflow runs of the merge commit: a skipped job of a required workflow": (
@@ -319,6 +323,9 @@ ROWS: dict[str, Row] = {
         "5xx": ("bound", {TREE: LOST}, REQUIRED_ONLY),
         "invalid answer": ("at once", {TREE: NO_LIST}, REQUIRED_ONLY),
     }),
+    # a `404` says something only where GitHub gives the commit (`AppRead._defines`)
+    "list of workflows: 404, the commit does not read": ("bound", {TREE: MISSING, COMMIT: LOST}, REQUIRED_ONLY),
+    "configuration: 404, the commit does not read": ("bound", {CONFIGURED: MISSING, COMMIT: LOST}, REQUIRED_ONLY),
     "list of workflows: it may be cut": (
         "at once",
         {TREE: [{"name": f"{at}.yml", "path": f".github/workflows/{at}.yml"} for at in range(hubfacts.LISTING_MAX)]},
@@ -340,8 +347,8 @@ ROWS: dict[str, Row] = {
     **named("tip of the base", failing(TIP_AT, NO_LIST, None)),
 }  # fmt: skip
 
-TURN = {"at once": 1, "settles": 2, "bound": 4, "left out": 1, "left out later": 2}
-"""The report that ends a row, counted from 0 (`times`)."""
+TURN = {"at once": 1, "settles": 2, "bound": 4, "left out": 1, "left out later": 2, "never": 6}
+"""The report that ends a row, counted from 0 (`times`, which has no seventh)."""
 
 
 def times(since: float) -> tuple[float, ...]:

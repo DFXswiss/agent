@@ -668,7 +668,8 @@ Then the hub orders the merge at once, with the head and the method in the attem
    This settles only whether the base deleted the workflow: while the lifecycle ignores workflows and the workflow runs did not read, a skipped check that is not required still counts as unread, also with 300 files or more.
    A required workflow whose only run on the head had no job proves no failure beside a list that did not read.
    All of this holds for ten minutes (`hubfacts.UNREAD_LASTS_S`) from the first build that held such a failure of the head back.
-   The first build after them tells everything that may be a failure as one, whatever did not read, as before this notice existed; so no failure stays silent for good, also for a reason nobody listed.
+   The first build after them tells every failed check, and every skipped one that may be of a workflow the base deleted, as a failure, whatever did not read; so none of them stays silent for good, also for a reason nobody listed.
+   A check that is not required, ended skipped or neutral and may be one of an ignored workflow stays unread as long as the workflow runs do not read.
    The time belongs to the head and not to its merge commit, which a base that moves replaces again and again, and it ends with a build that decides on every check.
    It is kept in the memory of the hub's process, so a restart begins it anew.
    The gate's verdict and the migrations have no such time: they are told under reasons of their own and hide no `checks`.
