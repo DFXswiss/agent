@@ -274,6 +274,26 @@ def test_a_head_of_result_rows_alone_starts_without_a_review_1(checkpoints: Chec
     assert stored == [(False,)]  # no start past the review rule: the rule asks for none
 
 
+def test_facts_of_result_rows_built_against_another_base_keep_the_rule_of_the_review_1(
+    checkpoints: Checkpoints,
+) -> None:
+    """The same head against another base is another change, which may hold any file: the kept fact counts only for
+    the base it was built for (`result_rows.KEPT`), so a member's start waits for the Review 1 until the facts are
+    built against the pull request's base.
+
+    Red without the base in the statement: the start went through."""
+    writer = checkpoints.scene.writer
+    pull(checkpoints, 74)
+    _kept(checkpoints, 74, '{"rows_only": true}')
+    moved = "UPDATE hub.core_pull_facts SET base_ref = %s WHERE repo_id = %s AND number = %s"
+    [(base,)] = checkpoints.outbox.desk.rows("SELECT base_ref FROM hub.core_pull_facts WHERE number = %s", 74)
+    checkpoints.outbox.desk.execute(moved, "another-base", repo_id(checkpoints), 74)
+    assert ask(checkpoints, writer, 74) == _refusal("review1_missing")
+    checkpoints.outbox.desk.execute(moved, base, repo_id(checkpoints), 74)
+    status, body = ask(checkpoints, writer, 74)
+    assert status == 200, body
+
+
 def test_a_review_1_with_a_defect_refuses_the_start_of_result_rows_alone(checkpoints: Checkpoints) -> None:
     """Such a head is owed no Review 1, but one given at exactly that head all the same that recorded a defect still
     refuses a member's start, as for any head; a defect of another head refuses nothing.
