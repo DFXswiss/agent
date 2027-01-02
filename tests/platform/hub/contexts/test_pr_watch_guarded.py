@@ -200,6 +200,29 @@ def test_a_conflict_that_returned_after_a_clean_read_is_told_again(scene: Scene)
     assert scene.told() == (KEY, scene.session, at)
 
 
+@pytest.mark.parametrize("handed", [True, False])
+def test_a_clean_report_older_than_the_order_does_not_void_it(scene: Scene, *, handed: bool) -> None:
+    """The device read its assignment before the guard ordered and reports `clean` after it: that read counts from the
+    report before it, so the order stays the prompt of the conflict and the watch tells no second one. The next clean
+    read, of a round after the order, ends it."""
+    assert report(scene.checkpoints, item("clean", key=None, pull=named()))[0] == 200
+    scene.checkpoints.outbox.hub.clock.advance(60)
+    at = scene.ordered(handed=handed)
+    assert report(scene.checkpoints, item("clean", key=None, pull=named()))[0] == 200
+    assert scene.guarded()
+    assert scene.report() == (answer("told") if handed else answer())
+    assert scene.told() == ((KEY, scene.session, at) if handed else (None, None, None))
+    assert report(scene.checkpoints, item("clean", key=None, pull=named()))[0] == 200
+    assert not scene.guarded()
+
+
+def test_a_first_report_that_reads_clean_voids_no_order(scene: Scene) -> None:
+    """Without a report before it nothing says from when the clean read counts: the order stays."""
+    scene.ordered()
+    assert report(scene.checkpoints, item("clean", key=None, pull=named()))[0] == 200
+    assert scene.guarded()
+
+
 def test_a_session_the_watch_told_first_keeps_its_time(scene: Scene) -> None:
     status, _body = report(scene.checkpoints, item(pull=named(), told_session_id=scene.session))
     assert status == 200

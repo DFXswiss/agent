@@ -676,8 +676,8 @@
 - names: `agent_runner.github.watch:_conflict_row`, `agent_runner.github.watch:_clean`, `agent_runner.github.watch:_clean_since`, `agent_runner.github.watch:claim_order`, `agent_runner.github.watch:ROW_LOCK`, `agent_runner.github.watch:ROW_WHERE`
 - kind: policy-check, local-state, measure-decide
 - decides: whether a conflict is told (again), by the rule of ADR-608 section 7 the hub applies as well: a conflict is the pull request on one head until a clean read, whatever the base tip (`_conflict_row`);
-  a new head is a new conflict once the agent took the prompt of the head before, and before that only the row's head moves;
-  a clean read ends the rows of the pull request (`stale`), so a conflict that comes back gets a new notice ID;
+  a new head is a new conflict once the agent took the prompt of the head before or the hub kept that head as told (`_untaken`), and before that only the row's head moves;
+  a clean read ends the rows of the pull request (`stale`) from before its round, so a conflict that comes back gets a new notice ID;
   a session in a turn that took the conflict of an earlier head is not asked again before its turn ends.
   The keeper's decisions (`_held`: a keeper notice not handed yet goes first, a merge in progress is left alone) are gone with ADR-1316 P9a (#1965).
 - inputs: rows `runner.branch_keeper` (since P9a only the watch's conflict rows) and `runner.platform_prompt` of this device, `Memory.clean_at`, the hub's kept state and `checked_at` (the hub's clock compared with the device's row times).
@@ -695,7 +695,7 @@
 - kind: schedule, admit, threshold, retry-policy, choose
 - decides: that the watch hands the notice itself in every live state (the keeper that handed it before is gone with ADR-1316 P9a, #1965),
   that a suspended session is resumed for it (a VM start), that a person's prompt goes first, that a pause holds it, that a working session gets it held by the guest, that a notice untaken for 600 s is handed again, and that an ended session's notice goes sealed to the hub.
-  When, how often and with which text a conflict that stands still is told again the hub decides (`remind` and `remind_text` of the assignment, ADR-608 section 7); the device hands that prompt (`remind`).
+  When, how often and with which text a conflict that stands still is told again the hub decides (`remind` and `remind_text` of the assignment, ADR-608 section 7); the device hands that prompt (`remind`), one at a time per session, and reports it once the agent took it.
   What stays on the device of it is one thing: it puts the names of the pull requests at the place `PULLS`, because a link outside the core repositories is sealed for the hub and only a device with the workgroup key can open it.
   That a prompt of the hub itself tells a conflict the hub decides too (`guarded`).
 - inputs: session state, prompt queue, deliverer lock, pause state, protected branches of the workgroup settings, the device's clock.

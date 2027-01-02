@@ -185,13 +185,18 @@ def test_conflicts_the_hub_names_as_standing_still_give_one_reminder(
         hub.frame = FRAME
         await watch.run_once(deliverer)
         assert reminders(files) == [FRAME.format(pulls=f"{REPO}#1, {REPO}#2")]
-        assert reminded(hub) == [True, True]
+        assert reminded(hub) == [False, False]  # handed, and not taken yet
         await taken(r)
         restarted(r)
         advance(github, "main", {"docs/b.md": "x\n"})
+        await watch.run_once(deliverer)  # the store knows that the session took it
+        assert (len(reminders(files)), reminded(hub)) == (1, [True, True])
         await watch.run_once(deliverer)  # the hub still names the time: its report was lost
         assert (len(reminders(files)), reminded(hub)) == (1, [True, True])
         due("2027-01-02T09:00:00.000Z")
+        await watch.run_once(deliverer)
+        assert (len(reminders(files)), reminded(hub)) == (2, [False, False])
+        await taken(r)
         await watch.run_once(deliverer)
         assert (len(reminders(files)), reminded(hub)) == (2, [True, True])
         assert len({prompt[1] for prompt in files.prompts}) == 4  # two notices and two reminders, each its own prompt
@@ -203,6 +208,118 @@ def test_conflicts_the_hub_names_as_standing_still_give_one_reminder(
         await watch.run_once(deliverer)
         assert reminded(hub) == [False, False]
         assert any(f"watch reminder_failed session_id={sid} error=RuntimeError" in line for line in r.ok.lines)
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_reminder_counts_once_its_session_took_it_and_no_second_one_waits_beside_it(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reminder the session did not take is reported of no round, and another time of the hub brings no second one
+    beside it; after `REHAND_S` it is handed again. Taken while the session already works, when the hub names the
+    conflict as due no more, it is reported in the next round, once."""
+    github = start_github(world=world())
+    hub = RemindHub()
+    with_hub(monkeypatch, hub)
+    files = guest_of(tmp_path)
+    conflicting(github)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        await watch.run_once(deliverer)
+        await taken(r)
+
+        async def told_so() -> bool:
+            await watch.run_once(deliverer)
+            return bool(hub.reports[-1].get("reminded"))
+
+        hub.items[0]["remind"] = "2027-01-02T08:00:00.000Z"
+        assert (await told_so(), len(reminders(files))) == (False, 1)
+        hub.items[0]["remind"] = "2027-01-02T08:30:00.000Z"
+        assert (await told_so(), len(reminders(files))) == (False, 1)
+        with monkeypatch.context() as patch:
+            patch.setattr(watch, "REHAND_S", -1)
+            assert (await told_so(), len(reminders(files))) == (False, 2)
+        await taken(r)
+        await state(r, sid, "working")
+        del hub.items[0]["remind"]
+        assert (await told_so(), len(reminders(files))) == (True, 2)
+        assert (await told_so(), len(reminders(files))) == (False, 2)
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+@pytest.mark.parametrize("session_state", ["idle", "working"])
+def test_a_new_head_of_a_conflict_another_session_was_told_of_is_told_at_once(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, session_state: str
+) -> None:
+    """The hub kept the conflict as told, so this device marked its row without a prompt of its own. The new head has
+    its notice in the next round of a resting session, not after `REHAND_S`; in a turn it waits for its end."""
+    github = start_github(world=world())
+    hub = CoreHub()
+    with_hub(monkeypatch, hub)
+    files = guest_of(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        tag = await assign(r, hub, sid)
+        mac = prnotice.conflict_mac_key(await wg_key(r))
+        pull = hub_pull(github, state="conflict", base_sha=head_of(github, "main"), text_due=False)
+        told = prnotice.conflict_key(mac, head_sha=head_of(github), tag=tag)
+        hub.items[0].update(core=True, pull=pull, told_key=told)
+        await watch.run_once(deliverer)
+        assert files.prompts == []
+        advance(github, "feature", {"docs/mine.md": "x\n"})
+        pull["head_sha"] = head_of(github)
+        await state(r, sid, session_state)
+        await watch.run_once(deliverer)
+        if session_state == "working":
+            assert files.prompts == []
+            await state(r, sid, "idle")
+            await watch.run_once(deliverer)
+        [(to, _id, text, _line)] = files.prompts
+        assert (to, text.startswith(NOTICE)) == (sid, True)
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_clean_read_of_an_older_assignment_keeps_the_order_handed_since(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub's order is handed between the assignment of a round and its clean read: the read is older than the
+    order, so the row stays told by it and the conflict the next round reads gets no second prompt."""
+    github = start_github(world=world())
+    hub, orders = CoreHub(), OrderHub()
+    with_hub(monkeypatch, hub)
+    with_orders(monkeypatch, orders)
+    files = guest_of(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        base = head_of(github, "main")
+        hub.items[0].update(core=True, pull=hub_pull(github, state="clean", base_sha=base, text_due=False))
+        found = order(sid)
+        found["chat"] = {**found["chat"], "head_sha": head_of(github), "base_sha": base}
+        orders.orders = [found]
+        asked = watch.assignment
+
+        async def then_ordered(one: Any) -> Any:
+            answer = await asked(one)
+            await autofix.run_once(deliverer)
+            return answer
+
+        monkeypatch.setattr(watch, "assignment", then_ordered)
+        await watch.run_once(deliverer)
+        assert (hub.reports[-1]["state"], len(fixes(files))) == ("clean", 1)
+        await taken(r)
+        monkeypatch.setattr(watch, "assignment", asked)
+        orders.orders = []
+        hub.items[0]["pull"] = hub_pull(github, state="conflict", base_sha=base, text_due=False)
+        await watch.run_once(deliverer)
+        assert hub.reports[-1]["told_session_id"] == sid
+        assert len(files.prompts) == 1
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 

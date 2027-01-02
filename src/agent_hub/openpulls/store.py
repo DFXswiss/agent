@@ -282,7 +282,7 @@ from agent_hub.sessions.derive import CLOSED, IDLE, STOPPING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import create_main_session
 from agent_hub.sessions.prompts import OPEN_PULL_REASON
-from agent_hub.sessions.taskstate import HUB, TaskRow, audit, audit_row, lock_task, read_tasks, write_state
+from agent_hub.sessions.taskstate import HUB, TaskRow, audit_row, lock_task, read_tasks, write_state
 from agent_hub.supervision.facts import HEAD_ROLES, pull_lock
 from agent_hub.tasks.completion import RUNNING
 
@@ -765,8 +765,10 @@ def _order(
     review2_model: str | None = None,
     next_step: str | None = None,
     silent_since: datetime | None = None,
+    audited: list[AuditRow] | None = None,
 ) -> None:
-    """Store the order and audit it on the task (module docstring); `review2_model` the model its notice names for a
+    """Store the order and audit it on the task (module docstring), or leave its row to the caller's one append of
+    several (`audited`, `_with_others`); `review2_model` the model its notice names for a
     new Review 2 ("Review 2 of another model"), `next_step` the open step ("The next step"), `silent_since` the
     beginning of the silence of an `unheard` ("A silent device"). A notice or start keeps the head's refused rows
     ("Refused rows"). An order of an own pull request whose open step the hub does not know keeps `wakes.UNKNOWN`, which
@@ -786,7 +788,11 @@ def _order(
     detail: dict[str, Any] = {"pull_id": str(pull.pull_id), "number": pull.number, "step": kind}
     if next_step is not None:
         detail["next_step"] = next_step
-    audit(connection, HUB, AUDIT, task, now, detail=detail, session_id=session)
+    row = audit_row(HUB, AUDIT, task, now, detail=detail, session_id=session)
+    if audited is None:
+        append_audit(connection, row)
+    else:
+        audited.append(row)
 
 
 def _record(connection: Connection, pull: Pull, kind: str, now: datetime) -> Step:
@@ -1509,14 +1515,27 @@ def _with_others(
 ) -> None:
     """Order the notices of `others` beside the one of the pass. Under the audit lock it asks again only what another
     holder of that lock may have changed since they were read: whether the conflict was told (one statement for all),
-    whether the task or the hub's lead leaves it alone (`_held`) and whether its wakes are used up (`_rests`)."""
+    whether the task or the hub's lead leaves it alone (`_held`) and whether its wakes are used up (`_rests`). Their
+    audit rows are one append (ADR-1191)."""
     asked = [(other.pull_id, other.pull_id, task.id, None) for other in others.pulls]
     told = _conflict_told(connection, asked, now)
+    audited: list[AuditRow] = []
     for other in others.pulls:
         if other.pull_id in told or _held(connection, task, now, other)[0] is not None:
             continue
         if _rests(connection, other, task, now, found=_known(other, None), effects=effects) is None:
-            _order(connection, other, task, kind=NOTICE, session=newest[0], now=now, next_step=wakes.CONFLICT)
+            _order(
+                connection,
+                other,
+                task,
+                kind=NOTICE,
+                session=newest[0],
+                now=now,
+                next_step=wakes.CONFLICT,
+                audited=audited,
+            )
+    if audited:
+        append_audits(connection, audited)
 
 
 def _review2_first(

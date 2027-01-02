@@ -8,12 +8,14 @@
 -- `reminders`: the reminders of the told conflict since its own prompt. `reminders_total`: those of every head of the
 -- link since its last clean read. A newer input of a person starts both anew.
 --
--- `remind_limit_at`: when the hub gave up reminding, null while it did not or once the conflict was told anew or ended;
+-- `remind_limit_at`: when the hub recorded that the reminders are used up or that no session took the due one, null
+-- while neither holds or once the conflict was told anew or ended;
 -- the attention record of the task `remind_limit_task` is `blocked/pulls_unfinished` since. That column stays, so the
 -- pass that derives such records again finds the task whose conflict ended.
 --
--- `clean_at`: the newest report that read the link `clean`. An order the guard made after it, at the present head, is
--- one of the present conflict, which the watch then does not tell a second time.
+-- `clean_at`: from when the newest report that read the link `clean` counts, the time of the report before it. An order
+-- the guard made after it, at the present head, is one of the present conflict, which the watch then does not tell a
+-- second time.
 --
 -- None of the columns is watched by the row history of the table (20261210092540_row_history). The defaults are
 -- constants, so no row is rewritten, and the previous hub code runs on this schema unchanged.

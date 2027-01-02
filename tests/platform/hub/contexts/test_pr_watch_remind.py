@@ -238,6 +238,107 @@ def test_after_the_last_reminder_the_task_is_shown_to_a_person_until_something_c
         assert counts(checkpoints) == (1, wakes.MAX_WAKES + 1, False)
 
 
+def moved(checkpoints: Checkpoints, session: str, *states: str) -> None:
+    """The session went through `states` now, one transition each, as a turn or a resume reports them."""
+    desk, now = checkpoints.outbox.desk, checkpoints.outbox.hub.clock()
+    for name in states:
+        desk.execute(
+            "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)"
+            " SELECT %s, coalesce(max(seq), 0) + 1, %s, %s, %s FROM hub.session_transition WHERE session_id = %s",
+            session,
+            name,
+            now,
+            now,
+            session,
+        )
+    state(checkpoints, session, states[-1])
+
+
+def test_a_reminder_no_session_took_is_shown_to_a_person_until_one_takes_it(checkpoints: Checkpoints) -> None:
+    """The due reminder never reaches the session (its resume fails in every round): `UNTAKEN_AFTER` after the last
+    prompt the task's record says so, with no reminder counted. The reminder stays due; a session that takes it after
+    all counts it and ends the record."""
+    clock = checkpoints.outbox.hub.clock
+    task, session, at = told(checkpoints, "suspended")
+    clock.advance(AGAIN)
+    jobs.pr_watch_untold(job_context(checkpoints))
+    assert (counts(checkpoints), set(reminds(checkpoints))) == ((0, 0, False), {TAG})
+    clock.advance(AGAIN)
+    moved(checkpoints, session, "resuming", "suspended")
+    jobs.pr_watch_untold(job_context(checkpoints))
+    assert counts(checkpoints) == (0, 0, True)
+    assert record(checkpoints, task) == UNFINISHED
+    assert reminds(checkpoints) == {TAG: at}
+    assert report(checkpoints, item(told_session_id=session, reminded=True))[0] == 200
+    assert counts(checkpoints) == (1, 1, False)
+    attention_jobs.recheck(checkpoints.outbox.hub.app.state.hub)
+    assert record(checkpoints, task) != UNFINISHED
+
+
+@pytest.mark.parametrize("holds", ["turn", "subagent", "interrupt", "failed"])
+def test_a_reminder_that_could_not_be_due_all_that_time_is_not_shown(checkpoints: Checkpoints, holds: str) -> None:
+    """A turn that ended within the last interval, a subagent at work, a person's interrupt and an ended session: the
+    reminder did not wait for a session that could have taken it."""
+    desk, clock = checkpoints.outbox.desk, checkpoints.outbox.hub.clock
+    _task, session, _at = told(checkpoints)
+    moved(checkpoints, session, "working")
+    if holds == "interrupt":
+        path = f"/v1/sessions/{session}/control"
+        stopped = checkpoints.scene.writer.browser.post(path, json={"action": "interrupt"})
+        assert stopped.status_code == 200, stopped.text
+        state(checkpoints, session, "idle")
+    elif holds != "turn":
+        moved(checkpoints, session, "idle")
+    clock.advance(2 * AGAIN)
+    if holds == "turn":
+        moved(checkpoints, session, "idle")
+    elif holds == "subagent":
+        desk.execute(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth,"
+            " state, created_at) SELECT %s, task_id, org_id, wg_id, owner_id, device_id, id, 1, 'working', created_at"
+            " FROM hub.session WHERE id = %s",
+            uuid7(),
+            session,
+        )
+    elif holds == "failed":
+        state(checkpoints, session, "failed")
+    jobs.pr_watch_untold(job_context(checkpoints))
+    assert counts(checkpoints) == (0, 0, False)
+    if holds == "turn":
+        clock.advance(AGAIN)
+        jobs.pr_watch_untold(job_context(checkpoints))
+        assert counts(checkpoints) == (0, 0, True)
+
+
+def test_the_reminded_conflicts_of_a_report_are_one_statement(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two links in one report: both start anew and count with one statement (ADR-1191). A link the report names twice
+    is taken item by item and counts as often as it is named."""
+    task, session, _at = told(checkpoints)
+    body = sealed(task, f"device:{session}", tag=OTHER)
+    assert device_link(checkpoints, session, tag=OTHER, sealed=body)[0] == 200
+    assert report(checkpoints, item(tag=OTHER, told_session_id=session))[0] == 200
+    checkpoints.outbox.hub.clock.advance(AGAIN)
+    asked: list[int] = []
+    kept = hub_watch._reminded
+
+    def counted(connection: Any, taken: Any, now: Any) -> None:
+        if taken:
+            asked.append(len(taken))
+        kept(connection, taken, now)
+
+    monkeypatch.setattr(hub_watch, "_reminded", counted)
+    both = [item(tag=tag, told_session_id=session, reminded=True) for tag in (TAG, OTHER)]
+    assert report(checkpoints, *both)[0] == 200
+    found = "SELECT reminders, reminders_total FROM hub.pr_link_watch ORDER BY tag"
+    assert checkpoints.outbox.desk.rows(found) == [(1, 1), (1, 1)]
+    assert asked == [2]
+    assert report(checkpoints, both[0], both[0])[0] == 200
+    assert sorted(checkpoints.outbox.desk.rows(found)) == [(1, 1), (3, 3)]
+    assert asked == [2, 1, 1]
+
+
 def test_the_reminders_over_all_heads_end_too(checkpoints: Checkpoints) -> None:
     """New heads that conflict again bring `wakes.MAX_TOTAL` reminders in all; what a person writes begins them anew."""
     clock = checkpoints.outbox.hub.clock

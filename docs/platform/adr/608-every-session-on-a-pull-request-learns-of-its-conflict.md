@@ -342,7 +342,7 @@ On 2027-01-02 between 02:30 and 08:08 UTC one session was woken 487 times.
    `conflict_key` therefore names the link and the head only.
 2. **What is told again.**
    A new head that still conflicts is a new conflict, and so is a conflict that returns after a clean read, also on the same head.
-   A new head is told once the session's agent took the notice of the head before, and during a turn only when that turn ended (`in_turn`).
+   A new head is told once the session's agent took the notice of the head before, or the hub kept that head as told, and during a turn only when that turn ended (`in_turn`).
    A clean read ends the conflict in the stores of both sides: the device sets its rows of the pull request to `stale`, and the hub clears `told_key`, `told_at` and `told_session_id`.
 3. **What keeps it.**
    The device keeps one row per conflict in `runner.branch_keeper`, and the hub keeps the key it was told of.
@@ -358,17 +358,25 @@ On 2027-01-02 between 02:30 and 08:08 UTC one session was woken 487 times.
      From then on the watch and auto-fix find it in the watch's own row, also after a restart and after the order was taken back.
    - A prompt that no session got yet counts for one hour (`REPEAT_AFTER`) and only for the live newest main session, so a device that stays away never silences the conflict for good.
    - The watch only reads what the guard and the coordinator stored; their own rules are unchanged.
-   - What remains: a report that read the pull request clean before the guard's order, and reaches the hub after it, ends the told state of that order, and the watch tells the conflict once more.
-     Both are true at their time and the hub cannot order them by GitHub's clock, so the rule prefers one notice too many to none.
+   - A clean read counts from the link's report before it, on the hub (`clean_at`) and from the start of its round on the device (`Memory.round_at`).
+     A device reports a link once per round, so the report before is older than the assignment the clean read came from, and an order made since that assignment stays the prompt of its conflict.
+     This needs no field of the report and holds for an older runner.
+   - What remains: the guard orders its notice in the same round in which the device hands the watch's own one, and the session gets both.
+     The device cannot see it, because that notice reaches it as text without the pull request and the head, and asking the hub before each hand-over is not worth it: the guard orders only ten minutes after a conflict nobody was told of.
 5. **A conflict that stands still.**
    A conflict that stays on the same head while its task rests is told again 60 minutes after its last prompt, whatever the base does.
    - For a pull request of a core repository the guard of open pull requests does this with its own interval ([ADR-1517](1517-no-open-pull-request-without-a-working-session.md) section 14).
    - For every other pull request the hub sets `remind` on the link's assignment item, after the guard's own interval (`openpulls.wakes.REPEAT_AFTER`).
-     The device hands one prompt and reports `reminded`, which starts the time anew and is counted in the link's row.
+     The device hands one prompt and reports `reminded` once the session's agent took it, which starts the time anew and is counted in the link's row.
+     Until then the session gets no second reminder.
      The device holds no interval and decides nothing about it ([KONZEPT E-76](../KONZEPT.md#e-76), [E-88](../KONZEPT.md#e-88)).
    - These reminders end where the guard's wakes end, by the same rule and the same numbers (`openpulls.wakes.used_up`): two on one head and six over all heads.
      A clean read and a person's input begin both counts anew, and a new head begins the first.
      An hour after the last one the hub records the limit, and the attention record of the idle task is `blocked/pulls_unfinished`, as for the guard, until one of these happens or the pull request ends.
+   - A reminder no session takes is not counted, so the limit would never come.
+     Two hours after the last prompt (`UNTAKEN_AFTER`) the hub records it in the same place and the task is shown the same way, if its newest main session rests, nobody stopped it and no turn of the task ran for an hour.
+     A resume without a turn is no work, because one that fails is tried again in every round.
+     The reminder stays due, and a session that takes it after all ends the record.
    - The text comes from the hub as well (`remind_text`), with one place for the names of the pull requests.
      Filling in these names is all that stays on the device: a link outside the core repositories is sealed with the workgroup key, which the hub never has, so the hub cannot name the pull request.
      Without the text, or with one that has not exactly one such place, the device hands nothing.
@@ -380,7 +388,8 @@ On 2027-01-02 between 02:30 and 08:08 UTC one session was woken 487 times.
    An older runner still binds its key to the base tip and is served as before, and it ignores `remind`, `remind_text` and `guarded`.
    A conflict that was told under such a key before the update is not told again: the runner computes the former key for the present base tip and for the tip of its own row and reports the conflict told under the new one.
    Where the base moved since and the row lies on another device, neither matches, and that conflict is told once more.
-   A runner sends `reminded` only for an item that carried `remind`, so an older hub never gets the field.
+   A conflict told by such a runner outside the core repositories gets no reminder, so it is shown to a person after two hours at rest.
+   A runner sends `reminded` only for a link that carried `remind`, so an older hub never gets the field.
 
 ## Worst-case delay
 

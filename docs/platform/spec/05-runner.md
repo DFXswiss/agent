@@ -5547,12 +5547,14 @@ GitHub's `mergeable` false only starts the check: GitHub keeps `mergeable` of an
 The device merges nothing to confirm or describe a conflict.
 A pull request a task opened from its identity's fork and moved into the repository before (a succeeded `github.create_branch` of the task in the repository at the pull request's head commit, `watch.moved`) is `checking` and told no more.
 A conflict is the pull request on one head until it is read `clean` (ADR-608 §7); it has one `conflict` row in `runner.branch_keeper` without a file list and one prompt, and a new tip of the base makes neither.
-A new conflict is a head without a row, once the agent took the prompt of the head before, or a conflict that comes back after a clean read, which ended the rows of the pull request (`stale`); so a restart of the daemon tells nothing twice.
+A new conflict is a head without a row, once the agent took the prompt of the head before or the hub kept that head as told, or a conflict that comes back after a clean read, which ended the rows of the pull request (`stale`); so a restart of the daemon tells nothing twice.
+A clean read counts from the start of its round, so the row of an order handed since stays (`watch._clean`).
 The hub's order and the watch's notice claim the same row (`order_prompt_id`), so a session gets one of them, never both (`github.autofix`).
 A clean read only the hub kept counts for the order as it does for the notice, so after a restart an order for a conflict that returned on the same head is handed (`watch.claim_order`).
 An item with `guarded` is a conflict the hub's own prompt tells (its guard or its coordinator mode): the round hands and seals nothing for it and reports `handed`.
 A conflict the hub keeps as told under the key of a runner before 2027-01-02, which also named the base tip, counts as told on the present tip and on the tip of its row, and is reported so under the present key (`watch._formerly_told`).
-An item with `remind` names a conflict the hub orders told again: the round hands the session one prompt for all of them and reports each `reminded`; the device holds no interval and no count of its own.
+An item with `remind` names a conflict the hub orders told again: the round hands the session one prompt for all of them, and the next round after the session's agent took it reports each `reminded`; the device holds no interval and no count of its own.
+While that prompt waits the session gets no other reminder; untaken for 600 s it is handed again (`watch.remind`).
 The prompt is the hub's `remind_text`; the device only puts the names of the pull requests at its place `{pulls}`, and hands nothing when the text is missing or has not exactly one such place.
 The notice (`watch._notice`, sender line `PLATFORM_BRANCH`) names the pull request, its branch, the base and the base tip, and asks for a signed merge commit into the pull request's branch (also the branch in a fork) with `github.merge_base`, which names the conflicting files;
 it names no files, no fork and no migration note, and depends only on what its prompt ID binds, so one prompt ID carries one text.

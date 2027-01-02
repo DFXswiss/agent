@@ -232,6 +232,25 @@ def test_one_notice_names_every_conflict_of_the_task(ops: Ops) -> None:
     assert _steps(ops, scene.task).count("delivered") == 3 * wakes.MAX_WAKES
 
 
+def test_the_audit_rows_of_the_others_are_one_append(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The pass holds the audit lock while it orders the others, so their rows are written at once (ADR-1191)."""
+    scene = _idle(ops)
+    _shown(ops, scene, "conflict")
+    for word in ("second", "third", "fourth"):
+        _other(ops, scene, f"invented-org/invented-{word}")
+    appends: list[int] = []
+    append = store.append_audits
+
+    def counted(connection: Any, rows: Any) -> Any:
+        appends.append(len(rows))
+        return append(connection, rows)
+
+    monkeypatch.setattr(store, "append_audits", counted)
+    _sweep(ops, scene.ended + LATER)
+    assert appends == [3]
+    assert _steps(ops, scene.task).count("notice") == 4
+
+
 def test_a_conflict_due_soon_after_the_notice_of_others_waits_for_the_next_one(ops: Ops) -> None:
     """A conflict told by its own order half an hour after the others: due half an hour after their notice, it waits
     until they are due again, and one prompt names both."""
