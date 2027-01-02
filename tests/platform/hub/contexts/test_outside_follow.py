@@ -112,7 +112,7 @@ class Follower:
     def lost(self) -> list[logging.LogRecord]:
         """`named` once no such wake comes any more, so also of the rows that still waited for their judgement."""
         self.too_late()
-        outside_merge._lost(False)
+        outside_merge._lost(None)
         return self.named()
 
 
@@ -127,6 +127,8 @@ def new_process(
     monkeypatch.setattr(outside_merge, "OWN", outside_checks.Told())
     follower = Follower(ops, retried, caplog)
     monkeypatch.setattr(outside_merge, "monotonic", lambda: follower.now)
+    monkeypatch.setattr(outside_hold, "monotonic", lambda: follower.now)
+    monkeypatch.setattr(outside_hold, "WOKEN", [])
     return follower
 
 
@@ -353,6 +355,82 @@ def test_a_retry_for_a_locked_row_judges_no_other_row_before_its_wake_can_come(o
         job()
         assert [line.getMessage() for line in job.named()] == [outside_merge.IN_DOUBT % changed]
     job()
+    assert len(job.lost()) == 1
+
+
+def test_two_lost_events_of_one_row_right_after_each_other_are_both_named(ops: Ops, job: Follower) -> None:
+    """Review 2 of #5735: the row was kept once, so the second correction within `WAKE_SECONDS` was never logged."""
+    ready(ops, guardless(wording=False))
+    merged(ops)
+    job()
+    job()
+    [(row,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
+    for wait in outside_merge.RETRIES[:2]:
+        ops.desk.execute(UNSETTLE, row)  # nobody is woken
+        job.now += wait
+        job()
+    assert job.named() == []
+    assert [line.getMessage() for line in job.lost()] == [outside_merge.LOST % row] * 2
+
+
+def test_a_wake_while_a_pass_runs_counts_from_its_own_time(
+    ops: Ops, job: Follower, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5735: the wake came in time, but the pass that ran meanwhile ended too late for the next one."""
+    ready(ops, guardless(wording=False))
+    merged(ops)
+    job()
+    job()
+    [(row,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
+    ops.desk.execute(UNSETTLE, row)
+    job()
+    job.now += outside_merge.WAKE_SECONDS - 0.5
+    judge = outside_merge.judge_again
+
+    def slow(pool: Any, org: UUID) -> int:
+        outside_hold.wake()
+        job.now += 1.0
+        outside_hold.wake()  # a later one does not take its place
+        return judge(pool, org)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(outside_merge, "judge_again", slow)
+        job()
+    assert job.named() == []
+    job()
+    assert [line.getMessage() for line in job.named()] == [outside_merge.IN_DOUBT % row]
+
+
+@pytest.mark.parametrize("unwritten", ["locked", "failed"])
+def test_a_finished_head_only_a_timed_pass_finds_is_named_while_it_is_unwritten(
+    ops: Ops, job: Follower, monkeypatch: pytest.MonkeyPatch, unwritten: str
+) -> None:
+    """Review 1 of #5735: a record nobody announced, whose hold the pass cannot write."""
+    _task, session = kept(ops, review2=False)
+    read(ops, UNCHECKED)
+    finishes(ops, session)
+    outside_merge.WATCH.seen = wakes(outside_hold.FOLLOW_JOB)  # as if the record had woken nobody
+    [(row,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
+
+    def broken(*_named: Any) -> None:
+        raise RuntimeError("the write of this row fails")
+
+    def passes() -> None:
+        job()
+        job.too_late()
+        job()
+        assert [line.getMessage() for line in job.named()] == [outside_merge.LOST % row]
+        assert shown(ops) is None
+
+    if unwritten == "locked":
+        with row_held(ops):
+            passes()
+    else:
+        with monkeypatch.context() as patch:
+            patch.setattr(outside_merge, "_hold", broken)
+            passes()
+    job()
+    assert shown(ops) == ("no_checks", "hub")
     assert len(job.lost()) == 1
 
 

@@ -327,18 +327,20 @@ def test_the_job_takes_the_time_of_each_start_and_goes_on_past_an_outcome_it_cou
     monkeypatch.setattr(shared, "current", lambda: provider)
     settle = outside_write.settle
     settled: list[Any] = []
+    before_rollback: list[Any] = []
 
     def first_fails(connection: Any, statement: Any, row: Any, *values: Any, **named: Any) -> None:
         settled.append(named["now"])
         settle(connection, statement, row, *values, **named)
         if len(settled) == 1:
             written = "SELECT light_outcome FROM hub.pull_record_pull WHERE id = %s"
-            assert connection.execute(written, (row[0],)).fetchone() == ("done",)
+            before_rollback.append(connection.execute(written, (row[0],)).fetchone())
             raise RuntimeError("the transaction of this outcome fails")
 
     monkeypatch.setattr(outside_write, "settle", first_fails)
     began = ops.hub.clock()
     assert outside_light.sweep(context(ops, ON)) == {"error": 1, "done": 1}
+    assert before_rollback == [("done",)]
     each = timedelta(seconds=len(LIGHT))
     assert settled == [began + each, began + 2 * each]
     kept_times = "SELECT light_outcome, light_at FROM hub.pull_record_pull ORDER BY light_outcome"

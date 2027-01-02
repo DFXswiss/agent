@@ -147,8 +147,8 @@ RETRIES = (0.1, 0.2, 0.4, 0.8)
 """The seconds after which that job looks again for a row another transaction held, one entry per try, the last one for
 every later try: the row follows within a second after that transaction ended."""
 WAKE_SECONDS = 2.0
-"""How long after a timed pass its next one may begin and still be the work of a wake that may belong to what the timed
-one corrected: a writer wakes the job right after its commit, and the pass begins at once (`_lost`)."""
+"""How long after the end of a timed pass a wake may belong to a row that pass found behind: a writer wakes the job right
+after its commit (`_lost`)."""
 AGAIN_ROWS = 10
 """The most rows one transaction of `judge_again` judges, each with `ROW` and one write."""
 LIMIT = 20
@@ -1120,9 +1120,10 @@ class _Watch:
     broken: dict[UUID, int] = dataclasses.field(default_factory=dict)
     """How often the write of each row failed since it was written last. A pass that found the row locked neither counts
     nor forgets it, and no other row uses up its tries."""
-    late: dict[UUID, float] = dataclasses.field(default_factory=dict)
+    late: list[tuple[UUID, float]] = dataclasses.field(default_factory=list)
     """The rows no wake announced that a pass found, written or not, each with the end of that pass (`monotonic`): a
-    wake of theirs may still come, so a later pass judges them (`_lost`)."""
+    wake of theirs may still come, so a later pass judges them (`_lost`). A row found again after it was written had
+    another change and stands here once more."""
 
 
 WATCH = _Watch()
@@ -1140,18 +1141,18 @@ IN_DOUBT = (
 be the one of this hold, whose change had just committed, or hide that there was none."""
 
 
-def _lost(told: bool) -> None:
-    """Log each row a timed pass found behind (`WATCH.late`), once it can be judged. `told`: a wake came since the pass
-    before this one began. One that came at once (`WAKE_SECONDS`) may be of the change of the row, or of another one
-    (`IN_DOUBT`); a later one is of another change, and the event of the row was lost (`LOST`). So no wake hides a lost
-    event. While the wake may still be on its way, a pass that only looks again for another row (`_retry`) judges
-    nothing."""
-    now = monotonic()
-    waiting: dict[UUID, float] = {}
-    for row, found in WATCH.late.items():
-        recent = now - found <= WAKE_SECONDS
-        if recent and not told:
-            waiting[row] = found
+def _lost(wake: float | None) -> None:
+    """Log each row a timed pass found behind (`WATCH.late`), once it can be judged. `wake`: when the first wake came
+    since the pass before this one began, None without one. One that came at once (`WAKE_SECONDS`) may be of the change
+    of the row, or of another one (`IN_DOUBT`), however long that pass went on; a later one is of another change, and
+    the event of the row was lost (`LOST`). So no wake hides a lost event. While the wake may still be on its way, a
+    pass that only looks again for another row (`_retry`) judges nothing."""
+    until = monotonic() if wake is None else wake
+    waiting = []
+    for row, found in WATCH.late:
+        recent = until - found <= WAKE_SECONDS
+        if recent and wake is None:
+            waiting.append((row, found))
         else:
             LOG.warning(IN_DOUBT if recent else LOST, row)
     WATCH.late = waiting
@@ -1183,7 +1184,7 @@ def follow(context: Any) -> int:
         return 0
     woken = job_wakes(outside_hold.FOLLOW_JOB)
     told = woken != WATCH.seen
-    _lost(told)
+    _lost(outside_hold.first_wake() if told else None)
     timed = WATCH.started and not told and not WATCH.owed
     WATCH.seen, WATCH.started, WATCH.owed = woken, True, not timed
     org = UUID(str(scope.org_id))
@@ -1197,7 +1198,8 @@ def follow(context: Any) -> int:
     unwritten = failed | locked
     if timed:
         found = {*finished.later, *done.ended, *done.followed, *done.left} - WATCH.excused
-        WATCH.late = dict.fromkeys(found, monotonic()) | WATCH.late  # one in it already keeps its time
+        ended = monotonic()
+        WATCH.late += [(row, ended) for row in found]
         WATCH.excused = unwritten & (WATCH.excused | found)
     else:
         WATCH.excused = unwritten
