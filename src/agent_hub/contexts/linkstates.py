@@ -1466,6 +1466,8 @@ TASKS = Tasks()
 MOVED = threading.Event()
 """A pull request opened, ended or got its task by a title since the last pass of this process began to read
 (`wake_moved`): the next pass finds its links itself, so nothing else here names them."""
+UNNAMED = threading.Event()
+"""Something changed that names no link (`wake`): the next pass works out every link that owes an obligation."""
 
 
 @dataclass(frozen=True)
@@ -1752,9 +1754,6 @@ def _leave(tell: set[tuple[UUID, UUID]], *, moved: bool) -> None:
     if moved:
         MOVED.set()
 
-UNNAMED = threading.Event()
-"""Something changed that names no link (`wake`): the next pass works out every link that owes an obligation."""
-
 
 class LinkStates:
     """The job `contexts.link_states` (module docstring); it remembers where its walk stopped, and the obligations it
@@ -1779,6 +1778,13 @@ class LinkStates:
             next_pass(JOB, MISSED[min(self._missed, len(MISSED) - 1)])
             self._missed += 1
 
+    def _forget(self) -> None:
+        """Forget the obligations when something changed that names no link (`UNNAMED`), before the reads of the pass: a
+        pass that fails has forgotten them too, and a change after this is the next pass's."""
+        if UNNAMED.is_set():
+            UNNAMED.clear()
+            self._owed.clear()
+
     def __call__(self, context: Any) -> int:
         """One pass; the number of changed rows."""
         now, changed = context.clock(), 0
@@ -1793,9 +1799,7 @@ class LinkStates:
             UNANNOUNCED.begin(context.clock)
             # before the reads: a reason stored after them is the next pass's to tell, a move after them its to look at
             tell, moved = TELL.take(), _moved()
-            if UNNAMED.is_set():
-                UNNAMED.clear()  # before the reads as well; a pass that fails has forgotten them too
-                self._owed.clear()
+            self._forget()
             decided: dict[UUID, int] = {}
             left: set[UUID] | None = None  # a pass that fails as a whole leaves every workgroup to the next one
             try:
