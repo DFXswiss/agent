@@ -362,26 +362,25 @@ const NONE: readonly LaterRun[] = [];
 /** Told of the runs of each page before their events are kept; false: nobody waits for the read any more. */
 type Named = (runs: readonly Pick<LaterRun, 'run'>[]) => boolean;
 
-/** The runs of `task` behind the last loaded page of `rows`, which ends at `behind` (null: nothing is read), as
+/** The runs of a task behind the last loaded page of `rows`, which ends at `behind` (null: nothing is read), as
  *  `read` finds them, and whether their read for these rows has ended. The ones found before stay until then, and after
  *  a failed read: it leaves the rows without a word on what replaced them, never without themselves. `reached`: the
  *  newest run the hub named behind a page so far, also in a read that failed later or that nobody waits for any more;
- *  its events may be in the store. */
+ *  its events may be in the store. The page of another task is mounted anew, so it stays one of this task. */
 function useLaterRuns(
-  task: string,
   rows: readonly ListedRun[] | null,
   behind: string | null,
   read: (behind: string, named: Named) => Promise<readonly LaterRun[]>,
 ): { readonly later: readonly LaterRun[]; readonly settled: boolean; readonly reached: string } {
   const [found, setFound] = useState({ read, rows, runs: NONE });
-  const [reached, setReached] = useState({ task, run: '' });
+  const [reached, setReached] = useState('');
   useEffect(() => {
     if (behind === null) return undefined;
     let current = true;
     const named: Named = (runs) => {
       if (!current) return false;
       const run = newestOf(runs);
-      setReached((was) => (was.task === task && was.run >= run ? was : { task, run }));
+      setReached((was) => (was >= run ? was : run));
       return true;
     };
     read(behind, named).then(
@@ -391,11 +390,11 @@ function useLaterRuns(
     return () => {
       current = false;
     };
-  }, [task, read, rows, behind]);
+  }, [read, rows, behind]);
   return {
     later: behind !== null && found.read === read ? found.runs : NONE,
     settled: behind === null || (found.read === read && found.rows === rows),
-    reached: reached.task === task ? reached.run : '',
+    reached,
   };
 }
 
@@ -423,7 +422,7 @@ export function useCiRuns(orgId: string, taskId: string, asked?: AskedView) {
     (behind: string, named: Named) => readLaterRuns(app.tasks, orgId, wg!, taskId, behind, view!, named),
     [app, orgId, wg, taskId, view],
   );
-  const { later, settled, reached } = useLaterRuns(taskId, rows, list.meta, readBehind);
+  const { later, settled, reached } = useLaterRuns(rows, list.meta, readBehind);
   const known = useMemo(() => {
     const held = [...(rows ?? []), ...later].flatMap((row) => row.entries);
     return ciRuns(held, live, wg ?? '', taskId);
