@@ -1169,6 +1169,8 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         "core_head_light",
         # ADR-3794: a check run of a dispatched run that changes only its retry (20261228095911_core_run_check)
         "core_run_check",
+        # ADR-3826: the next move of a branch (20261231205000_core_base_move)
+        "core_base_move",
         # ADR-1821 section 9: a re-read of a release pull request that changes nothing but its time
         # (20261219170459_release_approvals)
         "release_fact",

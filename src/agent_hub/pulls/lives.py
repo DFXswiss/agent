@@ -37,7 +37,16 @@ row either, which a hub of a release without this lock can hold during a deploym
 **The newest question counts.** Two hubs of a deployment can read one repository at once, and the one that asked first
 can finish last. So under the lock a read compares the time it asked with the stored one (`read_at`): an older answer,
 failure or hold than the stored answer changes nothing and tells nobody, and so does an older failure or hold than the
-stored failure. An older answer after a newer failure is kept, and so are that failure and its next try.
+stored failure. An older answer after a newer failure is kept, and so are that failure and its next try; only where
+`NOTE` or `TAKEN` made the repository due again since does it end that failure. A hold is no result: an older failure
+replaces it.
+
+Where the repository became due again after a read asked (`NOTE`, `TAKEN`, `SOON`, the next try of a failure), a
+failure or a hold of that read changes nothing either, and the repository is read at once. A reopening does not make one
+due again that is due already: where the read under way fails then, the next try finds the reopening.
+
+A hold is stored only where a read waits: where the repository is due or a failure waits for its next try. After the
+answer of a read that asked before it none does, until the repository is due again.
 
 **The responsible task**: where the hub keeps the pull request, that row's (`responsible_task`), as in every figure of
 the page. For one that ended before the hub kept its repository, the read stores the task the platform's records, a link
@@ -186,18 +195,20 @@ READ: LiteralString = (
 FAILED: LiteralString = (
     "UPDATE hub.pull_life_repo SET due_at = %(due)s, failure = %(code)s, failed_at = coalesce(failed_at, %(now)s),"
     " held_since = NULL WHERE repo_id = %(repo)s AND (read_at IS NULL OR read_at <= %(asked)s)"
-    " AND (failure IS NULL OR due_at <= %(due)s) RETURNING repo_id"
+    " AND (failure IS NULL OR due_at <= %(due)s) AND (due_at <= %(asked)s OR due_at > %(now)s) RETURNING repo_id"
 )
-"""The read that asked at `asked` failed; no row where a later one succeeded or failed. `due_at` is `RETRY` after
-`asked`, so it names the newest try that failed (`Reader.read`)."""
+"""The read that asked at `asked` failed; no row where a later one succeeded or failed, or where the repository became
+due again since. `due_at` is `RETRY` after `asked`, so it names the newest try that failed (`Reader.read`); a time
+between `asked` and `now` is that of becoming due again, so `now` is taken under the lock (`Reader._written`)."""
 HELD: LiteralString = (
     "WITH due AS (SELECT r.repo_id FROM hub.pull_life_repo r WHERE r.repo_id = ANY(%(repos)s) AND r.held_since IS NULL"
-    " AND (r.read_at IS NULL OR r.read_at <= %(asked)s) AND (r.failure IS NULL OR r.due_at <= %(retry)s)"
-    " ORDER BY r.repo_id FOR NO KEY UPDATE)"
+    " AND (r.read_at IS NULL OR r.read_at <= %(asked)s) AND (r.due_at <= %(asked)s"
+    " OR r.failure IS NOT NULL AND r.due_at > %(now)s AND r.due_at <= %(retry)s) ORDER BY r.repo_id FOR NO KEY UPDATE)"
     " UPDATE hub.pull_life_repo r SET held_since = %(now)s FROM due WHERE r.repo_id = due.repo_id RETURNING r.repo_id"
 )
-"""The budget holds the read of these repositories from now on; the ones it did not hold before. None of which a read
-succeeded or failed that asked after this one wanted to (`asked`; `retry` is `RETRY` after it, as in `FAILED`)."""
+"""The budget holds the read of these repositories from now on; the ones it did not hold before. Only those whose read
+waits: due since before this one wanted to ask (`asked`), or with a failure of a read that asked no later and waits for
+its next try (`retry` is `RETRY` after `asked`, and `now` is taken under the lock, as in `FAILED`)."""
 
 
 CREATED: LiteralString = (
@@ -532,7 +543,7 @@ class Reader:
         self.scope.refresh_installed()
         with transaction(context.pool) as connection:
             repos = counted(connection, UUID(self.scope.org_id))
-            due = [row[0] for row in connection.execute(DUE, (list(repos), context.clock())).fetchall()]
+            due = [row[0] for row in connection.execute(DUE, (list(repos), began)).fetchall()]
             listed = connection.execute(covered_repos.LISTED, (self.scope.org_id,)).fetchall()
         budget = Budget.of(self.app, [str(name) for name, _github_id in listed])
         done = 0
@@ -565,12 +576,14 @@ class Reader:
         raise shown.Contended(self.scope.org_id)
 
     async def _hold(self, context: Any, repos: Collection[UUID], asked: datetime) -> None:
-        """Keep since when the budget holds the read of `repos`, which stay due, and tell the pages when that is new.
-        `asked` is when the reads began."""
+        """Keep since when the budget holds the read of those `repos` whose read waits (`HELD`), and tell the pages when
+        that is new. `asked` is when the reads began."""
         if not repos:
             return
-        held = {"repos": list(repos), "now": context.clock(), "asked": asked, "retry": asked + RETRY}
-        if await self._written(context, lambda connection: connection.execute(HELD, held).fetchall()):
+        held = {"repos": list(repos), "asked": asked, "retry": asked + RETRY}
+        if await self._written(
+            context, lambda connection: connection.execute(HELD, held | {"now": context.clock()}).fetchall()
+        ):
             frames.send([self.scope.org_id])
 
     @staticmethod
@@ -611,8 +624,10 @@ class Reader:
             await self._hold(context, [repo], asked)
             return 0
         LOG.warning("pulls.lives repo=%s failed: %s", repo, code)
-        failed = {"due": asked + RETRY, "code": code, "now": context.clock(), "repo": repo, "asked": asked}
-        if await self._written(context, lambda connection: connection.execute(FAILED, failed).fetchall()):
+        failed = {"due": asked + RETRY, "code": code, "repo": repo, "asked": asked}
+        if await self._written(
+            context, lambda connection: connection.execute(FAILED, failed | {"now": context.clock()}).fetchall()
+        ):
             frames.send([self.scope.org_id])
         return 0
 

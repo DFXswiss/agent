@@ -31,7 +31,7 @@ from agent_hub.db.pool import DEVICE_POOL_MAX, HubPool, open_served_pool
 from agent_hub.device import rehearsal, routes, state
 from agent_hub.device.rehearsal import DEVICES, prepare
 from agent_hub.device.routes import STATE_SNAPSHOT
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.operations import rehearsal as registration
 from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.device.support import Fleet
@@ -221,7 +221,7 @@ def test_a_hub_with_a_pool_of_its_caller_prepares_nothing(fleet: Fleet, monkeypa
 def test_the_limit_lends_the_rest_unprepared_and_counts_them_and_the_hub_starts(
     fleet: Fleet, lines: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The clock of the limit jumps over it while the fourth connection is read: three are prepared, the other seven
+    """The clock of the limit jumps over it while the fourth connection is read: three are prepared, the others
     are lent as they are and counted, nothing failed, and the hub starts and answers."""
     connected(fleet)
     read, passed, reads = state.active_state, [0.0], [0]
@@ -237,14 +237,15 @@ def test_the_limit_lends_the_rest_unprepared_and_counts_them_and_the_hub_starts(
     app = create_app(fleet.hub.config, clock=fleet.hub.clock, jobs=[], run_jobs=False)
     with TestClient(app, base_url=fleet.hub.config.public.origin) as client:
         level, fields = written(lines)
+        rest = DEVICE_POOL_MAX - 3
         assert level == "WARNING"
         assert fields == {
-            "prepared": "3", "unprepared": "7", "failed": "0", "devices": "1", "ms": "5000", "error": "-"
+            "prepared": "3", "unprepared": str(rest), "failed": "0", "devices": "1", "ms": "5000", "error": "-"
         }  # fmt: skip
         assert reads[0] == 4  # no read after the limit
         plans = lane_plans(app.state.hub.pool)
         assert len(plans) == DEVICE_POOL_MAX  # all of them are lent
-        assert sorted(len(found) > STATEMENTS for found in plans.values()) == [False] * 7 + [True] * 3
+        assert sorted(len(found) > STATEMENTS for found in plans.values()) == [False] * rest + [True] * 3
         with app.state.hub.pool.lane(10) as connections:
             for connection in connections:
                 lent_as_before(connection)
@@ -297,6 +298,11 @@ def test_every_statement_is_bounded_and_reads_only(
     done = prepare(lane, fleet.hub.config, fleet.hub.clock)
     assert (done.prepared, done.failed, done.error) == (0, DEVICE_POOL_MAX, "QueryCanceled:57014")
     assert set(found) == {("20ms", rehearsal.LOCK_TIMEOUT, "off", "on", "repeatable read", "force_generic_plan")}
+
+
+def test_a_statement_is_stopped_at_its_maximum_and_not_before() -> None:
+    """A statement within its maximum never leaves a connection unprepared, and none runs longer than it."""
+    assert f"{maximum.DEFAULT_MS:g}ms" == rehearsal.STATEMENT_TIMEOUT
 
 
 # --- a connection that is not prepared while the hub serves ----------------------------------------------------------

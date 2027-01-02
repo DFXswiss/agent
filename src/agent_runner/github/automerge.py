@@ -718,6 +718,11 @@ or it has no writer for the organization; a `not_ready` without a reason has `TE
 REASON_TEXTS: Mapping[str, str] = {
     "guard": "the guard's verdict on the head is red",
     "checks": "a check of the head is red",
+    "checks_unread": (
+        "the hub could not read all checks or workflow runs of the head, so it does not know whether one is red; the"
+        " merge stays held, and the hub reads them again by itself. Look at the checks of the head yourself"
+        " (github.get_checks) and repair one that is red; with none red, nothing is left to do for this"
+    ),
     "migrations": "the migration check agent/migrations is not green",
     "not_mergeable": "GitHub cannot merge it cleanly (a conflict, or a merge state that is not clean)",
     "changes_requested": "a review requests changes",
@@ -740,7 +745,7 @@ REASON_TEXTS: Mapping[str, str] = {
     NOT_ADMIN: "it comes from no admin of the organization",
 }
 """The reasons of a `waiting` notice; `guard` names its source where the facts of the head named one
-(`GUARD_TEXTS`)."""
+(`GUARD_TEXTS`). `checks_unread` is a reason of the notice alone: the link shows `checks` or `guard` meanwhile."""
 GUARD_TEXTS: Mapping[str, str] = {
     "status": "the guard's commit status A38 / report on the head is red",
     "approval": "the approval gate's check run agent/approval is red",

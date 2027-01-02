@@ -103,8 +103,12 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    `ValueError`) always does. The route runs a part first without these savepoints (`bare`): each costs two
    statements while the part holds the audit lock that the pushes of all devices wait for, and it is needed only for
    an item that is refused. Such an item ends the part (`SavepointsFirst`), which is rolled back and runs again with
-   a savepoint per item, so it is answered, logged and audited as before; an item whose chain runs no statement is
-   refused in its place.
+   a savepoint per item, so it is answered, logged and audited as before. An item that wrote nothing is refused in its
+   place, since there is nothing to undo: one whose chain runs no statement, a `session_transition` the state machine
+   refused (`agent_hub.sessions.transitions.TransitionRefused`) and a `metrics` item whose samples are not the device's
+   (`ItemContext.unwritten`). A device whose queue is late reports many steps of sessions the hub ended meanwhile, and
+   each of them ran its part twice under the lock the whole hub waits for. The rows such an item locked stay locked to
+   the part's commit, as those of an item that is taken.
 3a. **Kinds that are no longer kept.** A new `event` item of a kind of `UNLOGGED_KINDS` (work VMs are not logged,
    ADR-3022) is acknowledged `ok` with its receipt and leaves nothing else: it is neither checked nor stored, no
    handler runs, no scope head is taken for it and it ends no part. A runner from before that rule still sends such
@@ -174,7 +178,7 @@ from agent_hub.errors import HubError
 from agent_hub.events.store import Ready, StoredEvent, append_events, check_alone, check_events, send_events
 from agent_hub.models import dfx
 from agent_hub.monitoring.rollup import RAW_RETENTION
-from agent_hub.outbox import handlers_event, handlers_session, runtime
+from agent_hub.outbox import base, handlers_event, handlers_session, runtime
 from agent_hub.outbox.base import Connection, EventsFirst, ItemContext, PartsSpent, PushContext, SavepointsFirst
 from agent_hub.outbox.bodies import METRICS_WORKVMS, EventBody, RawItem, RuntimeBody, UsageBody, parse
 from agent_hub.outbox.chains import chains
@@ -439,10 +443,7 @@ WORKVM_CAP = METRICS_WORKVMS
 each one (`handlers_metrics.NEWEST_WORKVM`). At most 256 locks a push, and with the hub's 10 device connections at
 most 2,560 of the database's shared lock table (64 per connection by default, 6,400 at 100 connections): the largest
 value measured within 100 ms with that room left (#1912, figures in docs/platform/hub-call-inventory.md, V2)."""
-CLAIM = (
-    "SELECT id FROM unnest(%s::text[]) AS id"
-    " WHERE NOT pg_try_advisory_xact_lock(hashtextextended('hub.workvm:' || id, 0))"
-)
+CLAIM = base.CLAIM
 """Try to lock each work VM ID a push may claim (none in `KNOWN`) without waiting (`claim_workvms`); returns the IDs
 another push holds now. A key two IDs share only makes one of their pushes end early."""
 
@@ -473,7 +474,7 @@ KNOWN = (
 their owner: one read by the primary key for at most 256 IDs."""
 
 
-def claim_workvms(connection: Connection, now: datetime, planned: list[Planned]) -> list[Planned]:
+def claim_workvms(push: PushContext, planned: list[Planned]) -> list[Planned]:
     """Before any other step of the push: lock the work VM IDs its new `metrics` items name that it may claim (below),
     without waiting, in one statement. The push ends before the first new item that names an ID another push holds
     now, so no push ever waits for another at a work VM (no deadlock, no lock wait), and a push that goes on sees in
@@ -484,7 +485,11 @@ def claim_workvms(connection: Connection, now: datetime, planned: list[Planned])
     may claim are locked: one with a newest row within the raw retention (`KNOWN`) has stored samples that decide its
     owner - another device's push drops its samples in the checks without a write, the owner's own pushes run one
     after the other (`device_stream`) - so it needs no lock, and a device that names another device's work VMs can
-    never hold that device's pushes back. Returns the items to process."""
+    never hold that device's pushes back. `now` is from before the push waited, and the rollup may have pruned the
+    samples behind such a newest row since: the item that finds its work VM open at its own read takes the lock
+    itself before it writes (`handlers_metrics.hold`), so it skips the IDs locked here (`PushContext.claimed`).
+    Returns the items to process."""
+    connection, now = push.connection, push.now
     ids: set[str] = set()
     taken: list[tuple[Planned, set[str]]] = []
     first = True
@@ -502,6 +507,7 @@ def claim_workvms(connection: Connection, now: datetime, planned: list[Planned])
     if ids:
         ids -= {row[0] for row in connection.execute(KNOWN, (sorted(ids), now - RAW_RETENTION))}
     held = {row[0] for row in connection.execute(CLAIM, (sorted(ids),))} if ids else set()
+    push.claimed = frozenset(ids - held)
     found: list[Planned] = []
     for entry, named in taken:
         if named & held:
@@ -580,7 +586,9 @@ JOINING_KINDS = BATCHED_KINDS | {
 }
 """The event kinds a part may store beside its items (rule 2a): what a device reports of its sessions and operations.
 Those outside `BATCHED_KINDS` get an audit row of their own, so their part takes the audit lock before the scope heads
-(`agent_hub.events.store.send_events`). Every other kind stands only beside events (rule 2b): a `ci.check` is checked
+(`agent_hub.events.store.send_events`): before its first item that may need it (`PushContext.before_report`), or
+before its first item at all when it runs again with the lock first (rule 2c).
+Every other kind stands only beside events (rule 2b): a `ci.check` is checked
 again under the lock of its run, and a handler may read a `prompt` or a `task.*` event, which has to be stored then."""
 
 
@@ -819,7 +827,7 @@ def run_item(item: ItemContext, raw: RawItem, parsed: object | None = None) -> R
     """Rule 3 for one item: None when its chain applied, else its content refusal. A refused session transition is
     logged with the hub's and the reported state and the code (IDs and states only, HOT-44). `parsed` is the item's
     entry of `parse_all` (None parses its body here). In a part that runs its items without a savepoint each
-    (`PushContext.bare`) a refusal of an item that ran statements is `SavepointsFirst` instead: nothing is logged or
+    (`PushContext.bare`) a refusal of an item that may have written is `SavepointsFirst` instead: nothing is logged or
     answered for it before the part has run again."""
     silent = True
     try:
@@ -830,8 +838,7 @@ def run_item(item: ItemContext, raw: RawItem, parsed: object | None = None) -> R
             for handler in chain:
                 handler(item, body)
     except TransitionRefused as error:
-        code = _content_refusal(error)
-        _undone(item, silent, error)
+        code = _content_refusal(error)  # raised before the step wrote anything: refused in its place
         LOG.warning(
             "session transition refused device_id=%s origin_seq=%d from=%s to=%s code=%s",
             item.device,
@@ -843,7 +850,7 @@ def run_item(item: ItemContext, raw: RawItem, parsed: object | None = None) -> R
         return Refusal(code, error.current)
     except HubError as error:
         code = _content_refusal(error)
-        _undone(item, silent, error)
+        _undone(item, silent or item.unwritten, error)
         return Refusal(code)
     except DATA_REFUSALS as error:
         _undone(item, silent, error)
@@ -852,9 +859,9 @@ def run_item(item: ItemContext, raw: RawItem, parsed: object | None = None) -> R
 
 
 def _undone(item: ItemContext, silent: bool, error: Exception) -> None:
-    """`SavepointsFirst` for a content refusal of an item that ran statements outside a savepoint (`PushContext.bare`):
-    only a rollback of the whole part undoes what the item wrote, and a statement the database refused has ended the
-    transaction. An item whose chain runs no statement left nothing and is refused in its place."""
+    """`SavepointsFirst` for a content refusal of an item that may have written outside a savepoint
+    (`PushContext.bare`): only a rollback of the whole part undoes what the item wrote, and a statement the database
+    refused has ended the transaction. A `silent` item left nothing and is refused in its place."""
     if item.push.bare and not silent:
         raise SavepointsFirst from error
 
@@ -1296,7 +1303,7 @@ def process(
         lambda item: _unlogged(parsed[item.origin_seq]),
     )
     size = _taken(planned[:size], limit, audited=audited)
-    planned = claim_workvms(connection, now, planned[:size])
+    planned = claim_workvms(push, planned[:size])
     fresh = [entry for entry in planned if not entry.resend]
     unlogged = {entry.origin_seq for entry in fresh if _unlogged(parsed[entry.origin_seq])}  # rule 3a
     new = [entry for entry in fresh if entry.origin_seq not in unlogged]

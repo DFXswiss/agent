@@ -31,6 +31,7 @@ from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.model_credentials import store as central_records
+from agent_hub.models import listnames
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write
 
@@ -100,7 +101,15 @@ async def put_model_credential(
             root_key=context.config.platform_root_key,
         )
 
-    return {"version": await _in_transaction(context, work)}
+    version = await _in_transaction(context, work)
+    _listed(user)
+    return {"version": version}
+
+
+def _listed(owner: UUID) -> None:
+    """After the commit of a write of the owner's record: whether the owner holds a usable one decides what the
+    owner's stored model lists offer, so they are computed again (ADR-5092; memory only, no statement)."""
+    listnames.named(users=(owner,))
 
 
 @router.delete("/v1/me/model-credentials/{kind}", auth="browser", right="user", feature=FEATURE)
@@ -108,6 +117,7 @@ async def delete_model_credential(context: Context, principal: CurrentPrincipal,
     user, found_kind, now = user_id(principal), _kind(kind), context.clock()
     owner = Author(id=user, kind="user", sig_public=b"")
     await _in_transaction(context, lambda c: central_records.remove(c, owner=owner, kind=found_kind, now=now))
+    _listed(user)
     return {}
 
 
@@ -153,4 +163,6 @@ async def put_device_model_credential(
             root_key=root,
         )
 
-    return {"version": await _in_transaction(context, work)}
+    version = await _in_transaction(context, work)
+    _listed(owner_id)
+    return {"version": version}
