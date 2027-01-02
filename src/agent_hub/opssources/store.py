@@ -36,7 +36,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.jobs import wake
 from agent_hub.ops import SOURCES_JOB
-from agent_hub.ops.store import ahead
+from agent_hub.ops.store import AHEAD_SECONDS, ahead
 from agent_hub.platform.fleet import ADMIN_ROLES
 from agent_hub.stream.publish import Audience, publish
 
@@ -201,13 +201,15 @@ PUT = (
     "UPDATE hub.ops_report r SET state = %(state)s, colour = %(colour)s, value = %(value)s,"
     " passed_tests = %(passed)s, measured_at = %(measured)s, received_at = %(now)s, stale_at = %(stale)s,"
     " changed_at = CASE WHEN r.state <> %(state)s OR r.colour <> %(colour)s"
-    " OR (r.stale_at <= %(now)s AND r.state <> 'outdated') THEN %(now)s ELSE r.changed_at END"
+    " OR (r.state <> 'outdated' AND (r.stale_at <= %(now)s OR r.received_at > %(ahead)s))"
+    " THEN %(now)s ELSE r.changed_at END"
     " FROM hub.ops_source s WHERE r.source_id = %(source)s AND r.kind = %(kind)s"
     " AND s.id = r.source_id AND s.retired_at IS NULL"
     " AND (r.measured_at IS NULL OR r.measured_at <= %(measured)s)"
 )
 """One row by its key, only of a live source and never by an older measurement. A result that had ended was shown grey,
-also while its row waited for `expire`, so the next one is a change whatever it says."""
+also while its row waited for `expire`, and so was one that arrived in what is the future since the clock was set back
+(`_item`): the next one is a change whatever it says."""
 
 
 def put(connection: Any, source: UUID, result: Result, now: datetime, *, interval_seconds: int | None = None) -> bool:
@@ -226,6 +228,7 @@ def put(connection: Any, source: UUID, result: Result, now: datetime, *, interva
             "passed": None if result.passed_tests is None else Jsonb(list(result.passed_tests)),
             "measured": result.measured_at,
             "now": now,
+            "ahead": now + timedelta(seconds=AHEAD_SECONDS),
             "stale": stale,
         },
     )

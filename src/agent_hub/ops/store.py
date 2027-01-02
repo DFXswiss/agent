@@ -33,10 +33,10 @@ is stored, without an event.
 current one: the clock was set back since (08-monitoring.md section 8.5). It counts as ended now, and the first pass of
 any writer stores that end, so it stays the same from then on. `read` serves a row that does not hold grey and orders it
 among the grey ones, and the summary not at all. That compares stored times with the clock, as the fleet does for its
-stored answer (`outdated`); it derives no state. `stale_at` is part of the answer, so a page that stays open turns grey at the same moment without
-asking. A search (`Search`) selects among all stored rows before the limit cuts them, and the cut takes what the text
-names exactly (`EXACT_SQL`) last. The summary and the items are two statements: the caller reads both from one snapshot
-(`agent_hub.db.snapshot.read`).
+stored answer (`outdated`); it derives no state. `stale_at` is part of the answer, so a page that stays open turns grey
+at the same moment without asking. A search (`Search`) selects among all stored rows before the limit cuts them, and the
+cut takes what the text names exactly (`EXACT_SQL`) last. The summary and the items are two statements: the caller reads
+both from one snapshot (`agent_hub.db.snapshot.read`).
 
 **The event.** `announce` sends the content-free frame `platform_operations` to every platform admin, the people who may
 read the page (`agent_hub.platform.fleet.ADMIN_ROLES`), when the pass wrote anything: an item appeared, left or changed,
