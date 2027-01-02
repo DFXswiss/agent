@@ -8,7 +8,8 @@ Each request goes through these steps; the first that fails answers ``{"error": 
 1. **Session** - the session token as ``Authorization: Bearer``, ``x-api-key`` or the wire's own header
    (``x-goog-api-key``), exactly one distinct value, resolved by the control process for the connecting UID: else
    ``401 unauthorized`` (``429 rate_limited`` while the UID's failure limit holds).
-2. **Wire** - the request must fit the family's wire (``wires.py``): else its status and code.
+2. **Wire** - the request must fit the family's wire (``wires.py``): else its status and code. A body that repeats a
+   field does not fit (``400 request_invalid``), so the one that is forwarded as it came is the one that was checked.
 3. **Relay** - the request is handed to ``FORWARD``, the gateway's upstream (``through_relay``): the session's
    provisioning from the runner (the hand-off and store of ``gateway.Gateway``, ``provisioned``) is
    - the relay form (``relay_grant``: upstream ``<relay>/<wire>``, ``Authorization: Bearer <grant token>``): the body
@@ -48,7 +49,6 @@ from __future__ import annotations
 
 import contextlib
 import http.client
-import json
 import re
 import ssl
 import sys
@@ -83,7 +83,7 @@ from agent_guest.gateway import (
 from agent_guest.gateway_credentials import SUBSCRIPTION_HEADER, Credential
 from agent_guest.relay import DETAIL_RELAY, DIRECT_WIRES, UNAVAILABLE
 from agent_guest.responses_usage import ResponsesMeter, WindowMeter
-from agent_guest.routing import Request, Response, json_response
+from agent_guest.routing import Request, Response, json_response, parse_json
 from agent_guest.wires import Wire, WireRefused, WireRequest, wire_for
 
 CHUNK = 64 * 1024
@@ -291,15 +291,22 @@ def _note(meter: ResponsesMeter, kind: str) -> None:
             _UNTYPED_LOCK.release()
 
 
+def _fields(raw: bytes) -> dict[str, Any] | None:
+    """The fields of a request body, read as the wire reads it (``wires.Wire.request``, ``routing.parse_json``): None
+    for one that is no JSON object or repeats a field at any depth, which the wire refused already."""
+    try:
+        data = parse_json(raw)
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def _offers_tools(raw: bytes) -> bool:
     """The Responses request is one of the agent's own loop: it offers tools. Narrower than ``_acts``: the program's
     request for a summary of the conversation offers none but names ``tool_choice`` ``auto`` (pinned program 0.166.0),
     and its answer is no sign that the conversation fits."""
-    try:
-        data = json.loads(raw)
-    except ValueError:
-        return False
-    return isinstance(data, dict) and bool(data.get("tools"))
+    data = _fields(raw)
+    return data is not None and bool(data.get("tools"))
 
 
 def _journal(
@@ -365,12 +372,9 @@ def _headers(credential: Credential, call: RelayCall) -> list[tuple[str, str]]:
 def _acts(raw: bytes) -> bool:
     """The Responses request can make the agent act: it offers tools or names a tool choice other than ``none`` (the
     first program's ``gateway.can_act`` for the Messages wire)."""
-    try:
-        data = json.loads(raw)
-    except (ValueError, UnicodeDecodeError):
+    data = _fields(raw)
+    if data is None:
         return True  # fail closed: the wire let only a JSON object through, anything else is treated as acting
-    if not isinstance(data, dict):
-        return True
     choice = data.get("tool_choice")
     return bool(data.get("tools")) or (choice is not None and choice != "none")
 
@@ -379,13 +383,8 @@ def _summary(raw: bytes) -> bool:
     """The Responses request is the program's own for a summary of the conversation (``_offers_tools``), the only acting
     one that may leave outside a confirmed turn: it offers no tools, neither itself nor by a ``prompt`` the provider
     keeps, and its ``tool_choice`` is ``auto``."""
-    try:
-        data = json.loads(raw)
-    except ValueError:
-        return False
-    return (
-        isinstance(data, dict) and not data.get("tools") and "prompt" not in data and data.get("tool_choice") == "auto"
-    )
+    data = _fields(raw)
+    return data is not None and not data.get("tools") and "prompt" not in data and data.get("tool_choice") == "auto"
 
 
 def _in_window(gateway: Gateway, call: RelayCall) -> bool | None:

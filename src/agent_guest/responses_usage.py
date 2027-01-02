@@ -44,6 +44,7 @@ from collections.abc import Iterator, Mapping
 from typing import Any
 
 from agent_guest.answers import AnswerReader, Event
+from agent_guest.routing import parse_json
 
 MAX_ANSWER_BYTES = 4 * 1024 * 1024
 COUNT_MAX = 9007199254740991
@@ -214,6 +215,15 @@ class WindowMeter(ResponsesMeter):
         self.events: list[dict[str, Any]] = []
         self.answer: dict[str, Any] | None = None
         self.tool_call = False
+
+    def _parse(self, data: bytes | None) -> dict[str, Any]:
+        """Read strictly, as the first program's window answer (``routing.parse_json``): one that repeats a field is not
+        readable, so ``unread``."""
+        try:
+            found = parse_json(data) if data else None
+        except ValueError:
+            return {}
+        return found if isinstance(found, dict) else {}
 
     def _read(self, events: list[Event]) -> None:
         super()._read(events)

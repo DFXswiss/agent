@@ -175,6 +175,8 @@ Changed 2027-01-02 by section 1b: the second agent program has a window of its o
 - In the window only the request for a summary passes: no tools, no stored `prompt` and `tool_choice` `auto`.
   Every other acting request stays refused.
   It goes out unchanged, because `tool_choice` `none` without tools is a form the pinned program never sends.
+- The gateway reads a request body strictly, in and outside the window and in both forms of the route: one that repeats a field at any depth is refused like an unreadable one (`400`, `request_invalid`) before anything is forwarded.
+  The answer in the window is read the same way.
 - Its answer is checked like one of section 1a: read whole, refused (`502`, `turn_unconfirmed`) when it is compressed, too large, cut off or not readable, and else passed on only as the gateway's own serialization.
   Only the output items `message` and `reasoning` pass; any other item, also one not known here, counts as a tool call.
 - Each shortening is journaled as `PreCompact` and, once finished, `PostCompact`: the typed one by the guest, one inside a turn from the program's item `contextCompaction` (`item/started`, `item/completed`).

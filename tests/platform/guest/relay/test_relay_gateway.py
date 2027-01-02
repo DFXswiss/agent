@@ -1490,6 +1490,82 @@ def test_the_request_for_a_summary_is_refused_without_a_shortening(
     assert post(api_port, OPENAI, SUMMARY, SENT) == (200, relayed.answer)
 
 
+def body_of(*fields: str) -> bytes:
+    """A request body with exactly these fields after the ones every request has, spelled as no serializer does."""
+    head = '"model": "gpt-6-codex",  "store":false, "stream":true, "input": "hi"'
+    return ("{" + ", ".join([head, *fields]) + " }").encode()
+
+
+OFFER = '"tools": [{"type": "function", "name": "exec_command"}]'
+NO_OFFER = '"tools": []'
+AUTO = '"tool_choice": "auto"'
+REPEATED = {
+    "tools, the empty one last": body_of(OFFER, NO_OFFER, AUTO),
+    "tools, the empty one first": body_of(NO_OFFER, OFFER, AUTO),
+    "tools, one name escaped": body_of(OFFER, '"\\u0074ools": []', AUTO),
+    "tool_choice, auto last": body_of(NO_OFFER, '"tool_choice": "required"', AUTO),
+    "tool_choice, auto first": body_of(NO_OFFER, AUTO, '"tool_choice": "required"'),
+    "tool_choice, none last": body_of(NO_OFFER, AUTO, '"tool_choice": "none"'),
+    "prompt": body_of(NO_OFFER, AUTO, '"prompt": {"id": "pmpt_1"}', '"prompt": null'),
+    "model": body_of(NO_OFFER, AUTO, '"model": "gpt-6-codex"'),
+    "stream": body_of(NO_OFFER, AUTO, '"stream": true'),
+    "store": body_of(NO_OFFER, AUTO, '"store": false'),
+    "in an item": body_of(NO_OFFER, AUTO, '"metadata": {"items": [{"type": "message", "type": "message"}]}'),
+    "in a tool": body_of('"tools": [{"type": "web_search", "type": "function", "name": "a"}]', AUTO),
+}
+
+
+@pytest.mark.parametrize("confirmed", [False, True], ids=["shortening", "confirmed turn"])
+@pytest.mark.parametrize("body", REPEATED.values(), ids=REPEATED.keys())
+def test_a_request_body_with_a_repeated_field_is_refused(
+    *, api_port: int, session: Session, relayed: Relayed, shortened: Provisioned, body: bytes, confirmed: bool
+) -> None:
+    """The answer of an unreadable body, in both forms of the route, and nothing leaves the VM."""
+    shortened.confirmed = confirmed
+    assert post(api_port, OPENAI, body, SENT) == post(api_port, OPENAI, b"not json", SENT)
+    status, raw = post(api_port, OPENAI, body, SENT)
+    assert (status, error(raw)["code"]) == (400, "request_invalid")
+    assert relayed.seen == []
+    assert shortened.slots.taken == 0
+
+
+def test_a_request_body_with_a_repeated_field_is_refused_outside_a_turn_and_on_the_other_wire(
+    api_port: int, session: Session, relayed: Relayed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = gateway(monkeypatch, direct(relayed.port, "api_key"))
+    found.confirmed = False
+    status, raw = post(api_port, OPENAI, body_of(OFFER, NO_OFFER), SENT)  # by the last field alone it could not act
+    assert (status, error(raw)["code"]) == (400, "request_invalid")
+    gateway(monkeypatch, provisioning(relayed.port, "gemini"))
+    twice = b'{"contents": [], "tools": [{"googleSearch": {}}], "tools": []}'
+    status, raw = post(api_port, GOOGLE, twice, {"x-goog-api-key": SESSION_TOKEN})
+    assert (status, error(raw)["code"]) == (400, "request_invalid")
+    assert relayed.seen == []
+
+
+@pytest.mark.parametrize("confirmed", [False, True], ids=["shortening", "confirmed turn"])
+def test_a_valid_request_body_goes_out_byte_for_byte(
+    *, api_port: int, session: Session, relayed: Relayed, shortened: Provisioned, confirmed: bool
+) -> None:
+    """Also one in a spelling of its own and with the same name in two different objects."""
+    shortened.confirmed = confirmed
+    relayed.answer = spoken(TEXT)
+    metadata = '"metadata": {"a": {"id": "\\u00e9\\ud800"}, "b": {"id": 1.0}}'
+    sent = [body_of(NO_OFFER, AUTO, metadata)]
+    if confirmed:
+        sent.append(body_of(OFFER, AUTO, metadata))
+    for body in sent:
+        assert post(api_port, OPENAI, body, SENT)[0] == 200
+    assert [body for _path, _headers, body in relayed.seen] == sent
+
+
+def test_the_gate_takes_a_body_with_a_repeated_field_for_an_acting_one() -> None:
+    for raw in REPEATED.values():
+        assert relay_gateway._acts(raw)
+        assert not relay_gateway._summary(raw)
+        assert not relay_gateway._offers_tools(raw)
+
+
 def test_what_is_the_programs_request_for_a_summary() -> None:
     assert relay_gateway._summary(json.dumps(SUMMARY).encode())
     for raw in (b"no json", b"\xff", b"[1]", json.dumps(RESPONSES).encode()):
@@ -1563,6 +1639,8 @@ CALL = {"type": "function_call", "name": "exec_command", "arguments": "{}", "cal
         (b'data: {"type":"response.mcp_list_tools.completed"}\n\n', "tool_call"),
         (b'data: {"type":"response.output_item.added","item":null}\n\n', "tool_call"),
         (b"data: no json\n\n", "unread"),
+        (b'data: {"type":"response.completed","response":{"output":[],"output":[]}}\n\n', "unread"),
+        (b'{"output":[],"output":[]}', "unread"),
         (b'data: {"item":1}\n\n', "unread"),
         (b'data: {"type":"Not A Type"}\n\n', "unread"),
         (b'data: {"type":"response.completed"}', "unread"),
@@ -1637,7 +1715,10 @@ def test_an_answer_that_did_not_arrive_whole_or_plain_is_refused_during_a_shorte
     refused_answer(shortened, status, raw, reason, capsys.readouterr().err)
 
 
-@pytest.mark.parametrize(("limit", "number", "reason"), [(10, b"1", "too_large"), (1000, b"NaN", "unrepresentable")])
+@pytest.mark.parametrize(
+    ("limit", "number", "reason"),
+    [(10, b"1", "too_large"), (1000, b"1e999", "unrepresentable"), (1000, b"NaN", "unread")],
+)
 def test_an_answer_too_large_or_not_to_be_written_again_is_refused_during_a_shortening(
     *,
     api_port: int,
