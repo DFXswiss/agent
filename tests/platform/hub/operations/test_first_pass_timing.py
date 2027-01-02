@@ -15,14 +15,16 @@ A pass only tries the audit lock and leaves the rest to the next one, `jobs.INTE
 `PAUSE_S` instead of that interval, so it prints how many passes a process needed, from which the real duration follows.
 
 The row `WORK taskstate.first_pass` takes the slowest of the pushes at the hub, of the statements of the pushes and of
-the passes, and of the waits of the other writer. The duration of a whole pass is no request and no statement, so it is
-printed alone. No test judges the figures (ADR-3753).
+the passes, and of the waits of the pushes and of the other writer for the audit lock. The duration of a
+whole pass is no request and no statement, so it is printed alone, as is the time of a batch under the lock. No test
+judges the figures (ADR-3753).
 
 The volume beside the measured tasks is the one of `test_task_state_timing.py`, whose rows this file seeds as well,
 without triggers."""
 
 from __future__ import annotations
 
+import statistics
 import threading
 import time
 from collections.abc import Iterator
@@ -36,10 +38,11 @@ import pytest
 from psycopg_pool import ConnectionPool
 
 from agent_core.record.connection import parse_connection_string
-from agent_hub.audit.chain import wait_audit_lock
+from agent_hub.audit.chain import AUDIT_LOCK, wait_audit_lock
 from agent_hub.db.pool import open_pool
 from agent_hub.http import timing
 from agent_hub.operations import jobs
+from agent_hub.sessions.taskstate import settle_all
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.measured import measured as figure
@@ -63,6 +66,8 @@ PAUSE_S = 0.05
 """Between two passes of one process, in place of the job's interval."""
 WRITER_PAUSE_S = 0.02
 """Between two turns of the other writer."""
+LOOK_S = 0.01
+"""Between two looks at who waits for the audit lock."""
 END_S = 300
 """After this time the passes give up, and the test fails on what is left."""
 OUTBOX = "POST /v1/device/outbox"
@@ -72,26 +77,26 @@ SEEDED = ("hub.task", "hub.session", "hub.operation")
 _MAINS = (
     "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at, active_at)"
     " SELECT md5('main-' || n)::uuid, md5('task-' || n)::uuid, %(org)s, %(wg)s, %(owner)s, %(device)s, 0, 'working',"
-    " %(now)s, %(now)s FROM generate_series(%(low)s, %(high)s) AS n"
+    " %(now)s, %(now)s FROM generate_series(%(low)s::int, %(high)s::int) AS n"
 )
 _CHILDREN = (
     "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
     " created_at, active_at, agent_path)"
     " SELECT md5('child-' || s.id || n)::uuid, s.task_id, s.org_id, s.wg_id, s.owner_id, s.device_id, s.id, 1,"
-    " 'working', s.created_at, s.active_at, n::text FROM hub.session s, generate_series(1, %(children)s) AS n"
+    " 'working', s.created_at, s.active_at, n::text FROM hub.session s, generate_series(1, %(children)s::int) AS n"
     " WHERE s.depth = 0 AND s.task_id = ANY(%(tasks)s::uuid[])"
 )
 _RUNNING = (
     "INSERT INTO hub.operation (id, task_id, session_id, org_id, wg_id, device_id, actor_id, type, state, created_at,"
     " decided_at, started_at) SELECT md5('run-' || n)::uuid, md5('task-' || n)::uuid, md5('main-' || n)::uuid,"
     " %(org)s, %(wg)s, %(device)s, %(owner)s, 'github.comment', 'executing', %(now)s, %(now)s, %(now)s"
-    " FROM generate_series(%(low)s, %(high)s) AS n"
+    " FROM generate_series(%(low)s::int, %(high)s::int) AS n"
 )
 _PUSHED = (
     "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number,"
     " status_at, rank) SELECT ('ffffffff-0000-7000-8000-' || lpad(n::text, 12, '0'))::uuid, %(org)s, %(wg)s, %(owner)s,"
     " 'idle', %(now)s, %(now)s, %(now)s, %(tasks)s + n, %(now)s, 'b' || lpad(n::text, 8, '0') || 'i'"
-    " FROM generate_series(1, %(pushes)s) AS n"
+    " FROM generate_series(1, %(pushes)s::int) AS n"
 )
 _PUSHED_MAINS = (
     "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at, active_at)"
@@ -103,6 +108,12 @@ _TESTS = (
     " decided_at, started_at, test_vm) SELECT ('fffffffe-0000-7000-8000-' || right(t.id::text, 12))::uuid, t.id,"
     " md5('pushed-' || t.id)::uuid, t.org_id, t.wg_id, %(device)s, t.owner_id, 'test.run', 'executing', t.created_at,"
     " t.created_at, t.created_at, 'waiting' FROM hub.task t WHERE t.id = ANY(%(tasks)s::uuid[])"
+)
+_BLOCKED = (
+    "SELECT l.pid, l.waitstart, extract(epoch FROM clock_timestamp() - l.waitstart)::float8 FROM pg_catalog.pg_locks l"
+    " WHERE l.locktype = 'advisory' AND NOT l.granted AND l.waitstart IS NOT NULL"
+    " AND l.database = (SELECT d.oid FROM pg_catalog.pg_database d WHERE d.datname = current_database())"
+    " AND l.classid = 0 AND l.objid = %s::bigint::oid AND l.objsubid = 1"
 )
 _UNWRITTEN = "SELECT count(*) FROM hub.session WHERE task_id = %s AND meaning IS NULL AND state = 'working'"
 
@@ -215,11 +226,12 @@ def _passes(context: Any) -> list[tuple[float, int]]:
     return found
 
 
-def _waits(pool: Pool, ended: threading.Event) -> list[float]:
-    """The other writer: how long each of its transactions waited for the audit lock."""
+def _waits(pool: Pool, ended: threading.Event, pids: set[int]) -> list[float]:
+    """The other writer: how long each of its transactions waited for the audit lock; `pids` takes its connections."""
     found = []
     while not ended.is_set():
         with pool.connection() as connection, connection.transaction():
+            pids.add(connection.info.backend_pid)
             started = time.perf_counter()
             wait_audit_lock(connection)
             found.append(time.perf_counter() - started)
@@ -227,11 +239,63 @@ def _waits(pool: Pool, ended: threading.Event) -> list[float]:
     return found
 
 
-def _slowest(statements: list[tuple[float, str, str]], owner: str, *, lock: bool) -> tuple[float, str]:
-    """The slowest statement of the owner: of those that take the audit lock with `lock`, else of the others."""
-    own = [(seconds, text) for seconds, name, text in statements if name == owner and ("advisory" in text) == lock]
-    assert own, (owner, lock)
+def _blocked(database: HubDatabase, ended: threading.Event) -> dict[tuple[int, Any], float]:
+    """Every wait for the audit lock as the server saw it, by its process and start: the longest age a look found, so at
+    most about `LOOK_S` too short. A push takes the lock inside a pipeline, whose wait the hub times as a whole."""
+    found: dict[tuple[int, Any], float] = {}
+    with database.admin() as admin:
+        while not ended.is_set():
+            for pid, since, seconds in admin.execute(_BLOCKED, (AUDIT_LOCK,)).fetchall():
+                found[pid, since] = max(found.get((pid, since), 0.0), seconds)
+            time.sleep(LOOK_S)
+    return found
+
+
+def _holds(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """How long each batch of the passes derived its tasks under the audit lock, its commit left out."""
+    found: list[float] = []
+
+    def timed(*args: Any) -> Any:
+        started = time.perf_counter()
+        try:
+            return settle_all(*args)
+        finally:
+            found.append(time.perf_counter() - started)
+
+    monkeypatch.setattr(jobs, "settle_all", timed)
+    return found
+
+
+def _slowest(statements: list[tuple[float, str, str]], owner: str) -> tuple[float, str]:
+    """The slowest statement of the owner."""
+    own = [(seconds, text) for seconds, name, text in statements if name == owner]
+    assert own, owner
     return max(own)
+
+
+def _tell(each: list[list[tuple[float, int]]], whole: float, turns: int, holds: list[float]) -> None:
+    """Print what is no request and no statement: the passes of each process and their batches under the audit lock."""
+    for number, found in enumerate(each, start=1):
+        seconds = [item[0] for item in found]
+        print(
+            f"process {number}: {len(found)} passes, {sum(item[1] for item in found)} tasks corrected, longest pass"
+            f" {max(seconds) * 1000:.0f} ms, all passes {sum(seconds) * 1000:.0f} ms; with the job's interval between"
+            f" them {sum(seconds) + (len(found) - 1) * jobs.INTERVAL_SECONDS:.0f} s"
+        )
+    print(f"until nothing differed: {whole * 1000:.0f} ms; the other writer took the audit lock {turns} times")
+    print(
+        f"{len(holds)} batches under the audit lock, ms: median {statistics.median(holds) * 1000:.0f},"
+        f" longest {max(holds) * 1000:.0f}"
+    )
+
+
+def _lock_waits(blocked: dict[tuple[int, Any], float], own: set[int], waits: list[float]) -> None:
+    """Hand over the longest wait for the audit lock of the pushes and of the other writer, whose connections `own` are.
+    The passes only try the lock, so whoever else waited for it was a push."""
+    others = [seconds for (pid, _since), seconds in blocked.items() if pid not in own]
+    print(f"{len(others)} waits of the pushes for the audit lock seen")
+    figure(WORK, max(others, default=0.0), "longest wait of a push for the audit lock, as the server saw it")
+    figure(WORK, max(waits), "longest wait of the other writer for the audit lock")
 
 
 @pytest.mark.timing
@@ -255,11 +319,14 @@ def test_the_first_passes_after_a_release_beside_pushes_and_another_writer_are_m
     hub_time = HubTime(hub.app.middleware_stack)
     monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
     statements = _statements(monkeypatch)
+    holds = _holds(monkeypatch)
     written = beside = 0
     ended = threading.Event()
-    with ThreadPoolExecutor(PROCESSES + 1) as threads:
+    own: set[int] = set()
+    with ThreadPoolExecutor(PROCESSES + 2) as threads:
         started = time.perf_counter()
-        writer = threads.submit(timing.owned("job", "writer", _waits), processes[-1], ended)
+        looks = threads.submit(_blocked, migrated_db, ended)
+        writer = threads.submit(timing.owned("job", "writer", _waits), processes[-1], ended, own)
         running = [threads.submit(passes, context) for context in contexts[:PROCESSES]]
         try:
             for task, operation in pushed:
@@ -274,6 +341,7 @@ def test_the_first_passes_after_a_release_beside_pushes_and_another_writer_are_m
         finally:
             ended.set()
         waits = writer.result(timeout=END_S)
+        blocked = looks.result(timeout=END_S)
     assert jobs._lagging(contexts[0], hub.clock()) == {}
     rows = ops.desk.rows("SELECT state, count(*) FROM hub.task WHERE state <> 'idle' GROUP BY state")
     assert rows == [("working", 2 * FIRST + PUSHES)]
@@ -282,20 +350,12 @@ def test_the_first_passes_after_a_release_beside_pushes_and_another_writer_are_m
     assert beside, "no push ran beside a pass"
     assert waits
     print(f"{beside} of {PUSHES} pushes ran beside a pass, {written} stored the meanings of their task's subagents")
-    for number, found in enumerate(each, start=1):
-        seconds = [item[0] for item in found]
-        print(
-            f"process {number}: {len(found)} passes, {sum(item[1] for item in found)} tasks corrected, longest pass"
-            f" {max(seconds) * 1000:.0f} ms, all passes {sum(seconds) * 1000:.0f} ms; with the job's interval between"
-            f" them {sum(seconds) + (len(found) - 1) * jobs.INTERVAL_SECONDS:.0f} s"
-        )
-    print(f"until nothing differed: {whole * 1000:.0f} ms; the other writer took the audit lock {len(waits)} times")
+    _tell(each, whole, len(waits), holds)
     requests = hub_time.seconds
     assert len(requests) == PUSHES
     print(f"every push at the hub, ms: {[round(value * 1000, 1) for value in requests]}")
     figure(WORK, max(requests), f"slowest of {PUSHES} pushes at the hub")
     for owner in (OUTBOX, f"job {JOB}"):
-        seconds_, text = _slowest(statements, owner, lock=False)
-        figure(WORK, seconds_, f"slowest statement of {owner}: {text[:120]}")
-    figure(WORK, _slowest(statements, OUTBOX, lock=True)[0], f"longest wait of {OUTBOX} for the audit lock")
-    figure(WORK, max(waits), "longest wait of the other writer for the audit lock")
+        longest, text = _slowest(statements, owner)
+        figure(WORK, longest, f"slowest statement of {owner}: {text[:120]}")
+    _lock_waits(blocked, own, waits)
