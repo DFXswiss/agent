@@ -402,7 +402,9 @@ def test_an_awaited_result_outlasts_two_reads_that_overlap(two: Two, monkeypatch
     assert kept(scene) == [(22, "failure")]
 
 
-@pytest.mark.parametrize(("workflow", "awaited"), [("Nightly", []), ("CI", [(22, "failure")]), (None, [(22, "failure")])])
+@pytest.mark.parametrize(
+    ("workflow", "awaited"), [("Nightly", []), ("CI", [(22, "failure")]), (None, [(22, "failure")])]
+)
 def test_a_delivered_run_is_of_the_workflow_the_mirror_names(
     two: Two, workflow: str | None, awaited: list[tuple[int, str]]
 ) -> None:

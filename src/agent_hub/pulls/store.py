@@ -963,7 +963,7 @@ def head_runs(connection: Any, repo: Repo, number: int) -> tuple[str | None, lis
     about to ask GitHub (`reader.Reader._learn`): one statement by the unique keys of both tables, no lock. None and no
     run where the head has none. A run that stands apart (`derive.apart`) is left out: no answer settles it. A delivery
     of a run does not name its workflow: where the row has none, the mirror of the deliveries does by the run's suite
-    (`hub.gh_check_run`, `hub.gh_workflow_run`), so a newer run of that workflow settles it also beside another one's."""
+    (`hub.gh_check_run`, `hub.gh_workflow_run`), so a newer run of that workflow settles it beside another one's too."""
     rows = connection.execute(HEAD_RUNS, (repo.id, number, derive.APART)).fetchall()
     return (rows[0][0] if rows else None), [derive.CheckRow("check_run", *row[1:]) for row in rows]
 
