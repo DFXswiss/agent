@@ -100,6 +100,14 @@ def test_missing_platform_access_asks_the_operators_until_answered(situation: Si
     assert _ask(situation, task, "credit_empty") != []  # another reason is another request
 
 
+def test_credit_a_task_no_longer_lacks_is_not_asked_for(situation: Situation) -> None:
+    """Red before: a late signal asked the operators for credit although the task worked again."""
+    _operator(situation, situation.scene.stranger.id)
+    task, _session = situation.working()
+    assert situation.record(task) is not None
+    assert _ask(situation, task, "credit_empty") == []
+
+
 def test_without_an_operator_the_request_is_logged(situation: Situation, caplog: pytest.LogCaptureFixture) -> None:
     task = _waiting(situation, "credit_exhausted")
     with caplog.at_level(logging.WARNING, logger="agent_hub.notifications"):

@@ -21,7 +21,7 @@ import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.credentials import records
-from agent_hub.models import limits, occasions
+from agent_hub.models import limits, listnames, occasions
 from agent_hub.sessions import model_retry
 from agent_hub.subscriptions import accounts, addresses
 from tests.platform.hub.central.test_renewals import online, polls
@@ -235,9 +235,12 @@ def test_a_new_name_or_note_of_the_own_second_login_is_no_new_login(desk: Desk, 
         return _marks_open(desk, key) == 1
 
     _mark(desk, key)
+    listnames.ASKED.take()
     assert write(2, same_login=True) is True
     assert len(calls) == 1
     assert _open(desk) == 0
+    # a new version all the same: the owner's stored model lists are computed again, named by the write (ADR-5092)
+    assert listnames.ASKED.take().users == {UUID(writer.id)}
     assert write(3) is False
     assert calls[1:] == [(writer.id, kind, None, False)]
 

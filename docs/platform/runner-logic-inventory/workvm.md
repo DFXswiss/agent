@@ -10,6 +10,7 @@
 - `src/agent_runner/workvm/browser_helper.py` | RV-12
 - `src/agent_runner/workvm/browser_live.py` | RV-12, WV-32, WV-35
 - `src/agent_runner/workvm/browser_records.py` | none - store rows only
+- `src/agent_runner/workvm/browser_rules.py` | none - formal argument rules of the browser tools
 - `src/agent_runner/workvm/capacity.py` | RV-02, WV-13, WV-14
 - `src/agent_runner/workvm/cli.py` | WV-28, WV-29
 - `src/agent_runner/workvm/executors.py` | none - forwards registered operations
@@ -23,6 +24,7 @@
 - `src/agent_runner/workvm/op_prechecks.py` | WV-39
 - `src/agent_runner/workvm/reconcile.py` | WV-17, WV-24
 - `src/agent_runner/workvm/records.py` | WV-05, WV-28
+- `src/agent_runner/workvm/requests.py` | VM-54
 - `src/agent_runner/workvm/resources.py` | WV-03
 - `src/agent_runner/workvm/runkeep.py` | none - keeps the sealed files of a test run while its operation is open (WV-23 decides)
 - `src/agent_runner/workvm/service.py` | WV-02, WV-10, WV-17, WV-18, WV-20, WV-22, WV-27, WV-28, WV-29, WV-49
@@ -359,9 +361,10 @@
 
 ### WV-24  VM teardown derived from local session states
 - where: `src/agent_runner/workvm/manager.py` `WorkVms.session_ended` (2967), `WorkVms.pause` (2429), `WorkVms._release_unneeded` (2843), `WorkVms._needed` (2887), `WorkVms.slot_pass` (2780); `session_state.py` `observe` (34)
-- names: `agent_runner.workvm.manager:WorkVms.session_ended`, `agent_runner.workvm.manager:WorkVms.pause`, `agent_runner.workvm.manager:WorkVms._needed`, `agent_runner.workvm.manager:WorkVms._release_unneeded`, `agent_runner.workvm.session_state:observe`, `agent_runner.workvm.records:active_sessions`
+- names: `agent_runner.workvm.manager:WorkVms.session_ended`, `agent_runner.workvm.manager:WorkVms.pause`, `agent_runner.workvm.manager:WorkVms._needed`, `agent_runner.workvm.manager:WorkVms._release_unneeded`, `agent_runner.workvm.session_state:observe`, `agent_runner.workvm.records:active_sessions`, `agent_runner.workvm.records:staying`
 - kind: policy-check, choose
 - decides: on a final or suspended state the guest journals, deletes the session VM, deletes the task VM "when no other session of the task is active on this device", stops VMs of a paused session unless a job runs, cancels its test runs and closes its browser; the slot pass deletes VMs whose local sessions all ended.
+  After an end for a move of the workgroup VM the task VM stays while a job runs in it (SE-66), until a session that neither ended nor is ending takes that hold away (`records.unmark`).
 - inputs: the guest's `session.state` record, the local `runner.session` rows, the last desired state for the reason.
 - hub knows today: the authoritative session and task states (`hub.session`) and it sends `task_closed`; it does not order these deletions.
 - two devices differ: the device sees only its own sessions of a task, and a stale local row keeps or deletes a task VM the hub's view would not.
@@ -699,7 +702,7 @@
   It is local state: a restart forgets the join target, and the key includes the device-chosen default timeout (WV-27).
 - **Transport mechanics without an item:** in `manager.py` the guest budget constants `GUEST_MARGIN`, `GUEST_MAX`, `ANSWER_RESERVE`, `BROWSE_RESERVE`, `CALL_MARGIN`, the poll `QUEUE_POLL` and the fallbacks for older guests in `_export` (`OLD_GUEST_REFUSALS`) and `_for_guest`; in `journal.py` `ANSWER_ATTEMPTS` and `PENDING_MEMORY`; in `shell.py` the `limactl` transport and output bounds;
   in `browser_helper.py` the caps `ANSWER_LIMIT`, `FRAME_LIMIT` and `SNAPSHOT_LIMIT`, which only bound memory.
-- **Not decisions, checked:** `jobs.py` and `browser_helper.py` (closed-schema checks of untrusted VM answers), `sync.py` archive validation, the formal argument rules of `journal.py` (`RULES`, `BROWSER_RULES`, `COMBINED`:
+- **Not decisions, checked:** `jobs.py` and `browser_helper.py` (closed-schema checks of untrusted VM answers), `sync.py` archive validation, the formal argument rules of `journal.py` and `browser_rules.py` (`RULES`, `BROWSER_RULES`, `COMBINED`:
   a zero-trust check of guest input that ADR-538 P7 moves into the guest), `summarize` and `_final` in `testrun.py`, `hints.watch`, `reconcile.closed_tasks` with the `close_task` calls of `reconcile.step` (they carry out the hub's desired state), `executors.py`, `records.pool_assign` (the oldest entry among identical ones), and `firewall.install_plan` / `apply` / `verify`,
   `accounts.py` and `cli.py` (operator commands run as root on the device's own hardware, for which no hub order exists).
 

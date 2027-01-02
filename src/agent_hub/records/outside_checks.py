@@ -4,10 +4,10 @@
 The hub keeps no checks of such a repository: its own read says whether the head has any (`outside_read`). While that
 read names none, the page may say that the hub merges nothing without a check (`outside_merge.UNCHECKED`), and a
 delivery is what ends that first (KONZEPT E-105). So the hand-off of a `check_run` or `status` delivery
-(`agent_hub.pulls.handoff`) looks for the rows at that head whose read names none (`NAMED`, without a lock, in the
-transaction of the feed), and hands them to the job `records.outside_follow` after its commit (`Told`). The job writes
-each row (`outside_merge.appeared`), so the relay of the deliveries waits for no row. A delivery a stopped hub did not
-write is made up for by the next read, which the schedule of `outside_read` makes anyway.
+(`agent_hub.pulls.handoff`) looks for the rows at that head whose read names none or that are held for that (`NAMED`,
+without a lock, in the transaction of the feed), and hands them to the job `records.outside_follow` after its commit
+(`Told`). The job writes each row (`outside_merge.appeared`), so the relay of the deliveries waits for no row. A
+delivery a stopped hub did not write is made up for by the next read, which the schedule of `outside_read` makes anyway.
 
 A `check_suite` alone is no check: GitHub opens one for every App at each push, also where nothing runs.
 """
@@ -25,10 +25,11 @@ EVENTS = frozenset({"check_run", "status"})
 """The deliveries that name a check of a head."""
 NAMED: LiteralString = (
     "SELECT id, head_sha FROM hub.pull_record_pull WHERE org_id = ANY(%(orgs)s) AND repo = %(repo)s"
-    " AND head_sha = %(head)s AND state = 'open' AND (facts ->> 'checks') = 'none' ORDER BY id"
+    " AND head_sha = %(head)s AND state = 'open' AND ((facts ->> 'checks') = 'none'"
+    " OR (merge_failure = 'held:no_checks' AND merge_facts = '{}'::jsonb)) ORDER BY id"
 )
-"""The open pull requests of a repository at a head for which the hub's last read names no check (one range of
-`pull_record_pull_head` per organization)."""
+"""The open pull requests of a repository at a head for which the hub's last read names no check, or which is held for
+that although the last read failed or could not tell (one range of `pull_record_pull_head` per organization)."""
 
 Row = tuple[UUID, str]
 """A row of `hub.pull_record_pull` and the head the check is of."""
@@ -42,26 +43,26 @@ def named(connection: Any, orgs: Sequence[UUID], repo: str, head: str) -> list[R
     return [(row_id, str(sha)) for row_id, sha in found]
 
 
-class Told:
+class Told[T: (UUID, Row)]:
     """The rows the job still has to bring up to date, in this process alone: each once, however many checks of its
-    head arrive."""
+    head arrive or reads find it locked (`outside_merge.OWN`)."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._rows: set[Row] = set()
+        self._rows: set[T] = set()
 
-    def add(self, rows: Collection[Row]) -> None:
+    def add(self, rows: Collection[T]) -> None:
         with self._lock:
             self._rows.update(rows)
 
-    def take(self) -> list[Row]:
+    def take(self) -> list[T]:
         """The rows told since the last call."""
         with self._lock:
             rows, self._rows = self._rows, set()
         return sorted(rows)
 
 
-TOLD = Told()
+TOLD: Told[Row] = Told()
 """The rows of the hub process."""
 
 

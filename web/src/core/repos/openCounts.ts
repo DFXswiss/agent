@@ -62,6 +62,10 @@ export interface OpenCounts {
   readonly uncounted: number;
   /** The number of all repositories, only in an answer that was asked for the first ones (`limit`). */
   readonly reposTotal?: number;
+  /** Only in an answer that was asked for the repositories without a current count (`uncounted`): whether the hub's
+   *  stored state names them. False while it does not, so `repos` is empty and says nothing about them; true also of a
+   *  hub from before this field, whose answer names them. */
+  readonly uncountedNamed?: boolean;
   /** The repositories outside every figure above (0 of a hub that does not name them). */
   readonly unreadableTotal: number;
   /** Those repositories by name, only for an admin of the organization; empty for every other member. */
@@ -179,7 +183,8 @@ async function readFor(context: TasksContext, target: string, person: string | n
  *  (`24h`, `3d`, `7d`, the feature `pulls_age_filter`) only those older than it (ADR-1516 section 11); with `limit` only
  *  the first repositories of the setting, while every figure stays that of all of them (ADR-1516 section 12); with
  *  `uncounted` the hub names only the repositories without a current count, exactly the ones its figure `uncounted`
- *  counts (contracts/changes/PULLS-UNCOUNTED-REPOS.md): the hub selects them, the client filters none. */
+ *  counts (contracts/changes/PULLS-UNCOUNTED-REPOS.md): the hub selects them, the client filters none; the hub also
+ *  says whether its stored state names them at all (`uncountedNamed`). */
 export async function loadOpenCounts(
   context: TasksContext,
   org: string,
@@ -210,6 +215,7 @@ export async function loadOpenCounts(
     !(unreadable === null || Array.isArray(unreadable)) ||
     !(pending === null || Array.isArray(pending)) ||
     (limit !== null && !isCount(body.repos_total)) ||
+    !(body.uncounted_named === undefined || typeof body.uncounted_named === 'boolean') ||
     !(body.counted_at === undefined || isText(body.counted_at))
   ) {
     invalid();
@@ -219,6 +225,7 @@ export async function loadOpenCounts(
     total: body.total,
     uncounted: body.uncounted,
     ...(limit !== null && { reposTotal: body.repos_total as number }),
+    ...(uncounted && { uncountedNamed: body.uncounted_named !== false }),
     unreadableTotal,
     unreadable: (unreadable ?? []).map(unreadableRepo),
     pendingTotal,
