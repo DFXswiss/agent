@@ -1,8 +1,9 @@
-"""U-HUB-scheduler (rule E-110, ADR-5880): the hub names the VM of every session it places, and the next one when that VM
-goes away. A device only carries it out."""
+"""U-HUB-scheduler (rule E-110, ADR-5880): the hub names the VM of every session it places, and the next one when that
+VM goes away. A device only carries it out."""
 
 from __future__ import annotations
 
+import secrets
 from datetime import timedelta
 from typing import Any
 
@@ -148,7 +149,7 @@ def test_a_device_without_a_class_shares_no_new_vm(desk: Desk) -> None:
 def test_the_id_of_a_new_vm_was_never_used(desk: Desk, monkeypatch: Any) -> None:
     used = desk.vm(desk.scene.device, "deleted")
     drawn = iter([used.removeprefix("vm-"), "0123abcd"])
-    monkeypatch.setattr(vmnames.secrets, "token_hex", lambda _size: next(drawn))
+    monkeypatch.setattr(secrets, "token_hex", lambda _size: next(drawn))
     with desk.hub.pool.connection() as connection:
         assert vmnames.new_id(connection) == "vm-0123abcd"
 

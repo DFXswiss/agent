@@ -179,7 +179,7 @@
 - kind: choose, rank, fallback
 - decides: the order preferred VM, running VM with room (the hub's order, else smallest ID first), stopped VM (restart or replace), new VM, and which candidates are passed over (`full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned`, `program`: it holds a session of another agent program, ADR-3028).
 - inputs: the hub's `vm_id_pref`/parent/own VM, local VM rows, VM-12 room, VM-14 size, golden version, cordons, broken marks, `avoid`.
-- hub knows today: it names the running VM a new session joins (`agent_hub/scheduler/sessionvms.py`), sends it as the preference (`agent_hub/sessions/device_state.py`, `vm_id_pref`, `vm_dedicated`) and learns the outcome with the session's VM; it does not know why a VM was passed over (log line `vm.placement` only).
+- hub knows today: it names the running VM a new session joins (`agent_hub/scheduler/sessionvms.py`), sends it as the preference (`agent_hub/sessions/device_state.py`, `vm_id_pref`, `vm_dedicated`) and learns the outcome with the session's VM; it does not know why a VM was passed over (log line `vm.placement` only). Since #5888 it names the VM of every session itself (`agent_hub/scheduler/vmnames.py`, `sessions[].vm`); the runner does not read that yet.
 - two devices differ: same workgroup state, different VM chosen; sessions of one task spread or pile up differently, with different cost and speed.
 - verdict: moves
 - why: the hub names the VM (or "new VM of size S from golden G") in the order; the device reports per-VM facts and carries it out.

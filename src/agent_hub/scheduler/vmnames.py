@@ -84,13 +84,9 @@ def name(
     joins = best_vm(vms, program, first=parent_vm)
     if joins is not None:
         return Named(joins.vm_id, joins.vm_id)
-    shared = _shared(connection, wg_id, device, program, vms, on_way)
-    if shared is not None:
-        return Named(shared)
-    taken = {item.vm_id for item in on_way}
-    stopped = [vm.vm_id for vm in vms if vm.restarts and not vm.outdated and vm.of(program) and vm.vm_id not in taken]
-    if stopped:
-        return Named(min(stopped))
+    waiting = _shared(vms, on_way, program, size_of(connection, wg_id, device)) or _stopped(vms, on_way, program)
+    if waiting is not None:
+        return Named(waiting)
     drains = best_vm(vms, program, first=parent_vm, outdated=True)
     if drains is not None and _holds_no_new(connection, wg_id, device, program, now):
         return Named(drains.vm_id)
@@ -102,24 +98,23 @@ def _task_vm(connection: Any, wg_id: UUID | str, device: UUID | str, task_id: UU
     return None if row is None else str(row[0])
 
 
-def _shared(
-    connection: Any,
-    wg_id: UUID | str,
-    device: UUID | str,
-    program: str,
-    vms: list[Vm],
-    on_way: list[sessionvms.OnWay],
-) -> str | None:
-    """The VM on its way that takes one more session of the program: the one most sessions wait for, so a VM fills before
-    the next is made; None when none does. A running one was judged by its room already."""
+def _stopped(vms: list[Vm], on_way: list[sessionvms.OnWay], program: str) -> str | None:
+    """The stopped VM a session of the program starts again, the first by ID; none that is on its way already."""
+    taken = {item.vm_id for item in on_way}
+    return min(
+        (vm.vm_id for vm in vms if vm.restarts and not vm.outdated and vm.of(program) and vm.vm_id not in taken),
+        default=None,
+    )
+
+
+def _shared(vms: list[Vm], on_way: list[sessionvms.OnWay], program: str, size: dict[str, int] | None) -> str | None:
+    """The VM of `size` on its way that takes one more session of the program: the one most sessions wait for, so a VM
+    fills before the next is made; None when none does. A running one was judged by its room already."""
     running = {vm.vm_id for vm in vms if vm.state == RUNNING}
     counts: dict[str, int] = {}
     for item in on_way:
         if item.program == program and not item.late and item.vm_id not in running:
             counts[item.vm_id] = counts.get(item.vm_id, 0) + 1
-    if not counts:
-        return None
-    size = size_of(connection, wg_id, device)
     if size is None:
         return None
     most = sessionroom.burst(size["cpus"], size["memory_mib"])
@@ -184,8 +179,8 @@ def follow(connection: Any, vm_id: str, device: UUID | str, now: datetime) -> bo
     if not rows:
         return False
     wg_id, replaced_by = connection.execute(
-        "SELECT v.wg_id, CASE WHEN NOT EXISTS (SELECT 1 FROM hub.vm n WHERE n.id = v.replaced_by AND n.state = 'deleted')"
-        " THEN v.replaced_by END FROM hub.vm v WHERE v.id = %s",
+        "SELECT v.wg_id, CASE WHEN NOT EXISTS (SELECT 1 FROM hub.vm n WHERE n.id = v.replaced_by"
+        " AND n.state = 'deleted') THEN v.replaced_by END FROM hub.vm v WHERE v.id = %s",
         (vm_id,),
     ).fetchone()
     nexts: dict[str, str] = {}
