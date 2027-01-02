@@ -2,12 +2,13 @@
 // with their stored results, for platform admins only.
 //
 // The hub stores the colour of a result. Here a result only ever loses it: from the moment its `stale_at` passes, or
-// when it has none, it is grey (`shownResult`), so an old or a missing result is never green. That moment is counted
-// from when the answer was asked for, by the hub's own clock at the answer (`as_of`): a colour never holds too long,
-// whatever this browser's clock says. The time of a measurement is shown, so it stays exactly the hub's.
+// when it has none, it is grey (`shownResult`), so an old or a missing result is never green. Every time here stays
+// exactly the hub's, and so is the time it is compared with (`hub-clock.ts`): a colour never holds too long, whatever
+// this browser's clock says and whenever it is set.
 import { parseTime } from '../encoding/time';
 import { HubError, type SignedClient } from '../net/signedFetch';
 import { isRecord } from '../registry';
+import { type HubClock, moment } from './hub-clock';
 
 type Client = Pick<SignedClient, 'request'>;
 
@@ -58,7 +59,7 @@ export interface OpsResult {
   readonly passedTests: readonly SingleTest[];
   /** When it was measured, as the hub dated it (Unix ms); null for a result that never came. */
   readonly measuredAt: number | null;
-  /** Until when its colour holds, on this browser's clock (Unix ms); null for a result that never came. */
+  /** Until when its colour holds, as the hub dated it; null for a result that never came. */
   readonly staleAt: number | null;
 }
 
@@ -67,6 +68,13 @@ export interface OpsSource {
   readonly name: string;
   readonly retired: boolean;
   readonly items: readonly OpsResult[];
+}
+
+export interface OpsSources {
+  /** What every time of the answer is compared with. */
+  readonly clock: HubClock;
+  /** The sources with their results in the order of the hub. */
+  readonly sources: readonly OpsSource[];
 }
 
 const isOneOf = <T extends string>(set: readonly T[], value: unknown): value is T =>
@@ -101,8 +109,7 @@ function singleTests(raw: unknown): readonly SingleTest[] {
   });
 }
 
-/** `offset` is how far this browser's clock is ahead of the hub's. */
-function result(raw: unknown, offset: number): OpsResult {
+function result(raw: unknown): OpsResult {
   if (
     !isRecord(raw) ||
     !isOneOf(RESULT_KINDS, raw.kind) ||
@@ -119,28 +126,27 @@ function result(raw: unknown, offset: number): OpsResult {
     failedTests: singleTests(raw.value.failed_tests),
     passedTests: singleTests(raw.value.passed_tests),
     measuredAt: timeOrNull(raw.measured_at),
-    staleAt: raw.stale_at === null ? null : timeOf(raw.stale_at) + offset,
+    staleAt: timeOrNull(raw.stale_at),
   };
 }
 
-function source(raw: unknown, offset: number): OpsSource {
+function source(raw: unknown): OpsSource {
   if (!isRecord(raw) || typeof raw.id !== 'string' || typeof raw.name !== 'string' || !Array.isArray(raw.items))
     return refuse();
   const retired = timeOrNull(raw.retired_at) !== null;
-  return { id: raw.id, name: raw.name, retired, items: raw.items.map((item: unknown) => result(item, offset)) };
+  return { id: raw.id, name: raw.name, retired, items: raw.items.map(result) };
 }
 
-/** The sources with their results in the order of the hub (`unavailable` for a malformed answer). */
-export async function readOpsSources(client: Client): Promise<readonly OpsSource[]> {
-  const askedAt = Date.now();
+/** The sources as the hub answers them now (`unavailable` for a malformed answer). */
+export async function readOpsSources(client: Client): Promise<OpsSources> {
+  const asked = moment();
   const answer = await client.request('GET', '/v1/platform/ops-sources');
   if (!isRecord(answer) || !Array.isArray(answer.sources)) return refuse();
-  const offset = askedAt - timeOf(answer.as_of);
-  return answer.sources.map((raw: unknown) => source(raw, offset));
+  return { clock: { asOf: timeOf(answer.as_of), asked }, sources: answer.sources.map(source) };
 }
 
-/** The state and colour of a result at `now` (module comment): out of date once `stale_at` has passed; without a
- *  `stale_at` never better than grey. */
+/** The state and colour of a result at `now` of the hub (module comment): out of date once `stale_at` has passed;
+ *  without a `stale_at` never better than grey. */
 export function shownResult(item: OpsResult, now: number): { readonly state: ResultState; readonly colour: Colour } {
   if (item.staleAt === null) return { state: item.state, colour: 'grey' };
   return now < item.staleAt ? { state: item.state, colour: item.colour } : { state: OUTDATED, colour: 'grey' };

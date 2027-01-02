@@ -232,9 +232,9 @@ def _backup_time(text: object) -> datetime | None:
 
 
 def _healthy(state: Mapping[str, Any], status: str, now: datetime) -> bool:
-    """A healthy `status` of the backup is borne out by the rest of its answer, by the rule `agent_hub.health.backup` gives
-    it: the fields are those of the contract, each reason is a known one, named once and for no worse status, the last
-    good backup is neither too old nor in the future, the last dump not in the future, and the space says the same
+    """A healthy `status` of the backup is borne out by the rest of its answer, by the rule `agent_hub.health.backup`
+    gives it: the fields are those of the contract, each reason is a known one, named once and for no worse status, the
+    last good backup is neither too old nor in the future, the last dump not in the future, and the space says the same
     (`_space_told`)."""
     reasons, last, dump = state.get("reasons"), _backup_time(state.get("last_success_at")), state.get("last_dump_at")
     dumped = _backup_time(dump)
