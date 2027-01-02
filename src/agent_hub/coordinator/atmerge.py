@@ -375,7 +375,7 @@ class _Stored:
         newest = {source: run["id"] for run, source in found}
         self.runs = [run for run, _ in found]
         self.latest = [run for run, source in found if run["id"] == newest[source]]
-        self.statuses = statuses[::-1]
+        self.statuses = list(reversed(statuses))  # the live functions read a list alone, as GitHub's answer has it
 
     async def items(self, _path: str, **_query: Any) -> list[dict[str, Any]]:
         """GitHub's latest check runs: the newest one of each source."""
