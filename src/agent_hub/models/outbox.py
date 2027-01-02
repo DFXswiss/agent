@@ -330,7 +330,13 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
     if relayed_elsewhere(item, body.session_id):
         return
     # the device's time, never later than the hub's: a limit never starts or ends by a clock that runs ahead
-    at = min(moment(body.at), item.now)
+    try:
+        at = min(moment(body.at), item.now)
+    except HubError:
+        # an order the hub never made is answered first, as before the read took the time: `not_found`
+        if limits.ordered_before(item.connection, session, body.seq) is None:
+            raise HubError("not_found") from None
+        raise
     found = limits.ordered_before(item.connection, session, body.seq, at)
     if found is None:
         raise HubError("not_found")

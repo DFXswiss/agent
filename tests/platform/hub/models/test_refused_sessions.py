@@ -505,6 +505,25 @@ def test_a_429_dated_at_the_earliest_time_is_kept_and_the_next_item_is_judged(
 
 
 @each_kind()
+def test_an_impossible_date_is_refused_only_for_an_order_the_hub_made(keys: Keys, subscription_kind: str) -> None:
+    """A body may name a date no calendar has. For an order the hub never made the answer stays `not_found`, as it was
+    before the read of the order took the time of the observation; for an order it made the date is what is wrong.
+    Neither is kept, and the next observation of the device is judged as every other. Red before: the date was read
+    first, so the missing order was answered `request_invalid` too."""
+    keys.kind = subscription_kind
+    only = _further(keys, keys.bill.scene.writer.id, 20)
+    session = _placed(keys)[0]
+    _wait(keys, limits.GRACE.total_seconds() + 1)
+    body = {"session_id": session, "status": "429", "at": "2026-02-31T00:00:00.000Z"}
+    assert keys.status("access_observation", {**body, "seq": 99}, keys.device) == ("rejected", "not_found")
+    assert keys.status("access_observation", {**body, "seq": 1}, keys.device) == ("rejected", "request_invalid")
+    assert _effects(keys, session) == []
+    assert _held(keys, only) == []
+    assert _observe(keys, session, "429", retry_after=30) == ("ok", None)
+    assert _effects(keys, session) == ["deferred"]
+
+
+@each_kind()
 @pytest.mark.parametrize("named", [False, True], ids=["no-version", "its-version"])
 @pytest.mark.parametrize("status", ["401", "403"])
 @pytest.mark.parametrize("source", [SHARED, "own"])
