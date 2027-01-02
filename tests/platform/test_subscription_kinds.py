@@ -2138,6 +2138,47 @@ def test_the_short_reading_of_the_base_finds_what_the_full_one_finds(change: str
     assert not kept.pages.keys() & CHANGES[change].keys()
 
 
+IN_PROCESSES = """
+import importlib.util, os, pathlib, sys
+spec = importlib.util.spec_from_file_location("tool", sys.argv[1])
+tool = sys.modules["tool"] = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tool)
+me, run = os.getpid(), tool.PythonScan.run
+def breaks(scan):
+    if os.getpid() != me and scan.source == sys.argv[4]:
+        raise ValueError("this copy breaks")
+    return run(scan)
+tool.PythonScan.run = breaks
+sys.exit(tool.main(["--all"], pathlib.Path(sys.argv[2]), processes=int(sys.argv[3])))
+"""
+"""Every place of a tree, found with a number of processes of which the one that judges the file named last breaks. It
+runs as a program of its own: a test run has threads, and a copy of a process with threads may hang."""
+
+
+@pytest.mark.parametrize("broken", ["", "src/agent_hub/many_7.py"], ids=["whole", "a-process-breaks"])
+def test_several_processes_find_what_one_finds(tmp_path: Path, broken: str) -> None:
+    """The same places in the same order, also when a process breaks: the one that started it judges its files."""
+    many = {
+        f"src/agent_hub/many_{number}.py": "from agent_hub.between import KEY\n\nprint('claude_subscription', KEY)\n"
+        for number in range(TOOL.MANY)
+    }
+    tree(tmp_path, {**SHARED, **many})
+    outputs = []
+    for processes in (1, 3):
+        call = [sys.executable, "-c", IN_PROCESSES, str(SCRIPT), str(tmp_path), str(processes), broken]
+        done = subprocess.run(call, check=False, capture_output=True, text=True, timeout=60)
+        assert (done.returncode, done.stderr) == (0, "")
+        outputs.append(done.stdout)
+    assert outputs[0] == outputs[1]
+    assert outputs[0].count("src/agent_hub/many_7.py:3: ") == 2
+
+
+def test_the_short_ways_through_a_tree_give_what_python_gives() -> None:
+    parsed = TOOL.ast.parse(SCRIPT.read_text(encoding="utf-8"))
+    assert TOOL.all_of(parsed) == list(TOOL.ast.walk(parsed))
+    assert all(TOOL.parts_of(node) == list(TOOL.ast.iter_child_nodes(node)) for node in TOOL.ast.walk(parsed))
+
+
 def test_a_constant_changed_in_an_imported_file_counts_as_added(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

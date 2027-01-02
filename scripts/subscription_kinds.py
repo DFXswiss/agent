@@ -45,6 +45,7 @@ import ast
 import gc
 import io
 import json
+import multiprocessing
 import os
 import re
 import signal
@@ -54,10 +55,12 @@ import time
 from bisect import bisect_left
 from collections import Counter
 from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
-from dataclasses import dataclass, field
+from contextlib import contextmanager, suppress
+from dataclasses import astuple, dataclass, field
 from functools import cache, cached_property, partial
 from itertools import takewhile
+from multiprocessing.connection import Connection
+from multiprocessing.process import BaseProcess
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -392,9 +395,30 @@ Scope = ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda | ast.ClassDef
 Loop = ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp
 
 
+def parts_of(node: ast.AST) -> list[ast.AST]:
+    """The parts of a node in their order, as `ast.iter_child_nodes` gives them. The scan asks some twenty million
+    times, and the two generators that function is made of took a tenth of its time."""
+    found: list[ast.AST] = []
+    for name in node._fields:
+        value = getattr(node, name, None)
+        if isinstance(value, list):
+            found += [item for item in value if isinstance(item, ast.AST)]
+        elif isinstance(value, ast.AST):
+            found.append(value)
+    return found
+
+
+def all_of(node: ast.AST) -> list[ast.AST]:
+    """A node and everything in it, in the order of `ast.walk`."""
+    found = [node]
+    for one in found:  # it grows by the parts of each
+        found += parts_of(one)
+    return found
+
+
 def children(node: ast.AST) -> Iterator[ast.AST]:
     """The parts of a node, without those that are a mere sign and hold nothing, such as `ast.Load` and `ast.Add`."""
-    return (child for child in ast.iter_child_nodes(node) if child._fields)
+    return (child for child in parts_of(node) if child._fields)
 
 
 def own_nodes(nodes: Iterable[ast.AST], around: bool = True) -> Iterator[ast.AST]:
@@ -420,7 +444,7 @@ def assignments(nodes: Iterable[ast.AST], around: bool = True) -> Iterator[ast.A
             yield node
             yield node.target
         if not isinstance(node, ast.Lambda):
-            yield from assignments(ast.iter_child_nodes(node), around)
+            yield from assignments(parts_of(node), around)
         elif around:
             yield from assignments(ahead(node))
 
@@ -506,7 +530,7 @@ def values_of(nodes: Iterable[ast.AST]) -> dict[str, list[ast.expr]]:
     """The names bound among `nodes`, each with every expression its value comes from."""
     found: dict[str, list[ast.expr]] = {}
     for target, value in (pair for node in nodes for pair in given(node)):
-        parts = list(ast.walk(target))
+        parts = all_of(target)
         for name in {*names_of(parts), *(part.arg for part in parts if isinstance(part, ast.arg))}:
             found.setdefault(name, []).extend([value] if value else [])
     return found
@@ -515,7 +539,7 @@ def values_of(nodes: Iterable[ast.AST]) -> dict[str, list[ast.expr]]:
 def module_of(name: str, text: str) -> Module:
     """`name` is the dotted name of the module, which a relative import starts from."""
     tree = ast.parse(text)
-    own, every = list(own_nodes(tree.body)), list(ast.walk(tree))
+    own, every = list(own_nodes(tree.body)), all_of(tree)
     times = Counter(names_of(own))
     # `NAME: str` alone binds nothing
     typed = [node.target for node in tree.body if isinstance(node, ast.AnnAssign) and node.value is None]
@@ -547,7 +571,7 @@ def scope_of(name: str, node: Scope | Loop, lends: bool = True) -> Module:
     """What a function, a class or a comprehension of the module `name` binds itself. Without `lends` no function in
     it takes a name by `nonlocal`, so none is looked for."""
     if isinstance(node, Loop):
-        targets = (part for loop in node.generators for part in ast.walk(loop.target))
+        targets = (part for loop in node.generators for part in all_of(loop.target))
         return Module(names=Counter(names_of(targets)), values=values_of(node.generators))
     body = [node.body] if isinstance(node, ast.Lambda) else node.body
     inside = list(own_nodes(body))
@@ -564,7 +588,7 @@ def scope_of(name: str, node: Scope | Loop, lends: bool = True) -> Module:
     outside = {word for part in inside if isinstance(part, ast.Global) for word in part.names}
     around = {word for part in inside if isinstance(part, ast.Nonlocal) for word in part.names}
     # a function inside that takes a name by `nonlocal` binds it here
-    for part in ast.walk(node) if lends else ():
+    for part in all_of(node) if lends else ():
         if isinstance(part, ast.FunctionDef | ast.AsyncFunctionDef) and part is not node:
             deeper = list(own_nodes(part.body))
             taken = {word for one in deeper if isinstance(one, ast.Nonlocal) for word in one.names}
@@ -675,12 +699,12 @@ class Python:
             return
         if isinstance(statement, ast.Assign | ast.AnnAssign) and statement.value:
             targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
-            settled |= set(names_of(part for target in targets for part in ast.walk(target)))
+            settled |= set(names_of(part for target in targets for part in all_of(target)))
         elif isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Import | ast.ImportFrom):
             settled |= set(names_of([statement]))
         else:
             # `except ... as` takes its name away again behind the handler
-            parts = list(ast.walk(statement))
+            parts = all_of(statement)
             settled -= {part.id for part in parts if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Del)}
             settled -= {part.name for part in parts if isinstance(part, ast.ExceptHandler) and part.name}
 
@@ -732,7 +756,7 @@ class Python:
                 if name in found.imports:
                     self._hidden[key] = found.names[name] == 1
                 else:
-                    parts = [part for value in found.values.get(name, ()) for part in ast.walk(value)]
+                    parts = [part for value in found.values.get(name, ()) for part in all_of(value)]
                     places = (root, scope) if self.importing(scope) else (root,)
                     self._hidden[key] = not any(self.tells(place, part) for place in places for part in parts)
         return self._hidden[key]
@@ -1070,7 +1094,7 @@ def python_docstrings(tree: ast.Module) -> set[int]:
     """The IDs of the string nodes that only document: every string that is a statement of its own."""
     return {
         id(node.value)
-        for node in ast.walk(tree)
+        for node in all_of(tree)
         if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)
     }
 
@@ -1103,7 +1127,7 @@ class PythonScan:
             where = f"{where}.{node.name}" if where else node.name
         elif not where and isinstance(node, ast.Assign | ast.AnnAssign):
             target = node.targets[0] if isinstance(node, ast.Assign) else node.target
-            where = ",".join(name.id for name in ast.walk(target) if isinstance(name, ast.Name))
+            where = ",".join(name.id for name in all_of(target) if isinstance(name, ast.Name))
         self.judge(node, where, scope)
         inner, within = self.opened(node, scope)
         self.judge_values(node, where, scope)
@@ -1132,7 +1156,7 @@ class PythonScan:
         if isinstance(node, ast.ClassDef) and inner != around:
             self.classes.add(inner)
         if isinstance(node, Loop):
-            return inner, {id(child) for child in ast.iter_child_nodes(node)}
+            return inner, {id(child) for child in parts_of(node)}
         return inner, {id(child) for child in ([node.body] if isinstance(node, ast.Lambda) else node.body)}
 
     def judge(self, node: ast.AST, where: str, scope: str) -> None:
@@ -2239,13 +2263,60 @@ class Read:
         )
 
 
+MANY = 50
+"""From how many Python files on several processes judge them: fewer take one process about a second."""
+
+
+def judged(registry: Registry, python: Python, files: Sequence[str], processes: int = 1) -> dict[str, list[Found]]:
+    """The places of each of these Python files. What is found in one does not depend on the others being judged, so
+    with several `processes` each judges its share, and the answer is the same. Every further process is a copy of this
+    one (`fork`), which holds the parsed modules already; its answer holds plain values alone, since a module loaded
+    from a file knows its classes by no name."""
+
+    def judge(share: Sequence[str]) -> dict[str, list[Found]]:
+        return {source: PythonScan(registry, python, module_name(source), source).run() for source in share}
+
+    count = processes if len(files) >= MANY else 1
+    context = multiprocessing.get_context("fork")
+    others: list[tuple[BaseProcess, Connection]] = []
+    for number in range(1, count):
+        answer, sender = context.Pipe(duplex=False)
+        # without the ends of the pipes it inherits, so each pipe ends when the process that writes to it is gone
+        inherited = [*(pipe for _process, pipe in others), answer]
+
+        def work(number: int = number, sender: Connection = sender, inherited: list[Connection] = inherited) -> None:
+            with suppress(Exception):
+                for pipe in inherited:
+                    pipe.close()
+                found = judge(files[number::count])
+                sender.send({source: [astuple(place) for place in places] for source, places in found.items()})
+
+        process = context.Process(target=work, daemon=True)
+        process.start()
+        sender.close()
+        others.append((process, answer))
+    found = judge(files[::count])
+    for number, (process, answer) in enumerate(others, start=1):
+        try:
+            found |= {source: [Found(*place) for place in places] for source, places in answer.recv().items()}
+        except EOFError:  # it broke: this process judges the files and meets the same error, or none
+            found |= judge(files[number::count])
+        process.join()
+    return found
+
+
 @uncollected()
 def scan(
-    registry: Registry, texts: Mapping[str, str], read: Read | None = None, wanted: Container[str] | None = None
+    registry: Registry,
+    texts: Mapping[str, str],
+    read: Read | None = None,
+    wanted: Container[str] | None = None,
+    processes: int = 1,
 ) -> list[Found]:
     """Every place of `texts` that names or singles out a kind. `read` gives the sources parsed before and takes the
-    others. With `wanted` the places of other Python files are left out: judging them takes most of the time. The
-    constants are followed through all files either way, so what is found in a wanted one stays the same."""
+    others. With `wanted` the places of other Python files are left out: judging them takes most of the time, so that
+    many `processes` share it (`judged`). The constants are followed through all files either way, so what is found in
+    a wanted one stays the same."""
     read = read or Read(texts)
     modules, pages = read.modules, read.pages
     python = Python(
@@ -2265,11 +2336,19 @@ def scan(
         ),
         pages,
     )
+    files = [
+        source
+        for source in texts
+        if source.endswith(".py")
+        and module_name(source) in python.modules
+        and (wanted is None or source in wanted)
+    ]
+    # the longest first, so that every process gets about the same
+    places = judged(registry, python, sorted(files, key=lambda source: -len(texts[source])), processes)
     found: list[Found] = []
     for source, text in texts.items():
         if source.endswith(".py"):
-            if module_name(source) in python.modules and (wanted is None or source in wanted):
-                found += PythonScan(registry, python, module_name(source), source).run()
+            found += places.get(source, [])
         elif source.endswith((".ts", ".tsx")):
             if source in scripts.modules:
                 found += scripts.scan(registry, source)
@@ -2590,13 +2669,15 @@ def read_base(
 
 
 @uncollected()
-def main(argv: Sequence[str], root: Path = ROOT) -> int:
+def main(argv: Sequence[str], root: Path = ROOT, processes: int = 1) -> int:
+    """`processes` judge the files; only the script itself asks for several, since a copy of a process with threads may
+    hang."""
     if len(argv) > 1 or not set(argv) <= {"--all", "--shrink"}:
         print(__doc__)
         return 2
     registry, texts = load_registry(root), sources(root)
     read = Read(texts)
-    places = scan(registry, texts, read)
+    places = scan(registry, texts, read, processes=processes)
     if problems := unread(texts, read.pages):
         print(*problems, sep="\n")
         return 1
@@ -2668,4 +2749,4 @@ def added(
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main(sys.argv[1:], processes=os.cpu_count() or 1))
