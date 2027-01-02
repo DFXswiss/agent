@@ -356,7 +356,7 @@ def test_more_names_than_are_kept_begin_a_pass_over_every_pull_request(monkeypat
     pool = FakePool([], {})
     decided = overrun(monkeypatch, pool)
     decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY), batch=False)
-    assert decided == [45, 41, 99, 42, 43, 44, 45, 1, 2, 3]
+    assert decided == [45, 41, 99, 42, 43, 44, 1, 2, 3], "45 was decided after the walk began"
     pages = [params[2] for sql, params in pool.asked if sql in (decide._OPEN, decide._ENDED_VIEWS)]
     assert pages == [2] * 5
     assert decide._after[0] == decide.FIRST, "the cycle keeps its own position"
@@ -374,7 +374,7 @@ def test_an_overrun_whose_pages_cannot_be_read_is_left_to_the_next_pass(monkeypa
     ended, pool.ended_views = pool.ended_views, None
     with pytest.raises(AttributeError):
         decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY), batch=False)
-    assert decided == [45, 41, 99, 42, 43, 44, 45]
+    assert decided == [45, 41, 99, 42, 43, 44]
     decided.clear()
     pool.ended_views = ended
     at[0] += decide.SPACING_SECONDS
@@ -417,7 +417,7 @@ def test_a_walk_goes_on_with_the_page_that_failed_after_a_wait(monkeypatch: pyte
     assert run() == [7], "an event brings the page no sooner"
     assert waits[2:] == [0.4]
     at[0] += 0.4
-    assert run() == [43, 44, 45]
+    assert run() == [43, 44], "45 was decided in the first pass, after the walk began"
     assert reads == [1000.0, 1000.0, 1000.25, 1000.75, 1000.75]
     assert (decide._WALK, decide._UNWALKED) == ([None], [0])
 
@@ -443,8 +443,8 @@ def test_a_walk_that_an_earlier_error_left_begins_with_the_next_pass(monkeypatch
 
 
 def test_what_is_opened_during_a_walk_does_not_prolong_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Review 2 of #5722. Each decision of the walk opens one more pull request behind the last one, which its own event
-    names. Red before: each page found the new ones, so the walk ended only after they did."""
+    """Review 2 of #5722. Each of the first 20 decisions opens one more pull request behind the last one, which its own
+    event names. Red before: each had its turn in the walk as well."""
     monkeypatch.setattr(decide, "BATCH", 2)
     decided, pool = list[int](), FakePool([(REPO_ID, number) for number in range(41, 46)], {})
 
@@ -452,12 +452,103 @@ def test_what_is_opened_during_a_walk_does_not_prolong_it(monkeypatch: pytest.Mo
         decided.append(number)
         if len(decided) <= 20:
             pool.opened.append((REPO_ID, 100 + len(decided)))
+            decide.again(REPO_ID, 100 + len(decided))
         return "wait"
 
     monkeypatch.setattr(decide, "decide_switched", one)
     pool.paged = decide._EVERY[0] = True
     decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY), batch=False)
-    assert decided == [41, 42, 43, 44, 45]
+    assert sorted(decided) == [*range(41, 46), *range(101, 121)]
+    assert decide._WALK == [None]
+
+
+def test_a_walk_decides_each_page_before_it_reads_the_next_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #5758. What a look found waits for one page, not for all of them, and no more than a page of keys is
+    kept. Red before: all pages were read before the first decision."""
+    monkeypatch.setattr(decide, "BATCH", 2)
+    order, pool = list[int | str](), FakePool([(REPO_ID, number) for number in range(41, 46)], {})
+
+    def one(_connection: Any, _repo: UUID, number: int, _now: Any, _switches: Switches, **_told: Any) -> str:
+        order.append(number)
+        return "wait"
+
+    monkeypatch.setattr(decide, "decide_switched", one)
+    pool.batch_read = lambda: order.append("page")
+    pool.paged = decide._EVERY[0] = True
+    work = decide._Pass(context(pool, E93_AGENT_DB_AUTHORITY))
+    work.find([(REPO_ID, 200)])
+    work.everything()
+    assert order == ["page", 200, 41, 42, "page", 43, 44, "page", 45]
+    assert work.decided == {(REPO_ID, 200)}, "the walk keeps none of its own"
+
+
+def test_no_frame_waits_for_a_page_of_the_walk(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #5758, KONZEPT E-105. Every decision of the batch and the walk is quick and changes a page, and each
+    read of a page takes 400 ms. Red before: the frame of the batch waited for every read, 1.2 s."""
+    at, stored_at, waited = [1000.0], list[float](), list[float]()
+    monkeypatch.setattr(decide, "_monotonic", lambda: at[0])
+    monkeypatch.setattr(decide, "BATCH", 2)
+
+    def send(_orgs: Any) -> None:
+        waited.extend(at[0] - since for since in stored_at)
+        stored_at.clear()
+
+    def one(*_args: Any, told: Any) -> str:
+        at[0] += 0.01
+        stored_at.append(at[0])
+        told(decide.Decision("wait", HEAD, ("checks",), tell=ORG_ID))
+        return "wait"
+
+    def read() -> None:
+        at[0] += 0.4
+
+    monkeypatch.setattr("agent_hub.pulls.frames.send", send)
+    monkeypatch.setattr(decide, "decide_switched", one)
+    pool = FakePool([(REPO_ID, number) for number in range(41, 48)], {})
+    pool.batch_read, pool.paged, decide._EVERY[0] = read, True, True
+    decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY))
+    assert (len(waited), stored_at) == (7, [])
+    print(f"frames during a walk of slow pages: longest wait {max(waited) * 1000:.0f} ms")
+    assert max(waited) <= decide.TELL_SECONDS
+
+
+def test_both_ranges_of_a_walk_can_fail(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """Review 2 of #5758. The first error is logged, the last one raised, and the next pass owes both ranges."""
+    monkeypatch.setattr(decide, "_monotonic", lambda: 1000.0)
+    pool = FakePool([(REPO_ID, 41)], {})
+    pool.batch_read, pool.ended_views, decide._EVERY[0] = _broken, None, True
+    with pytest.raises(AttributeError):
+        decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY), batch=False)
+    logged = [record for record in caplog.records if "a range of the walk failed" in record.getMessage()]
+    assert [str(record.exc_info[1]) for record in logged if record.exc_info] == ["not for the log"]
+    assert decide._WALK[0] is not None
+    assert decide._WALK[0].ranges == {decide._OPEN: decide.FIRST, decide._ENDED_VIEWS: decide.FIRST}
+    assert decide._UNWALKED == [1], "one try failed, not two"
+
+
+@pytest.mark.parametrize("later", [False, True], ids=["an overrun before the sweep", "one more after the find"])
+@pytest.mark.parametrize("batch", [False, True], ids=["without the batch", "with the batch"])
+def test_a_find_of_the_look_before_a_walk_has_no_turn_in_it(
+    monkeypatch: pytest.MonkeyPatch, batch: bool, later: bool
+) -> None:
+    """Review 2 of #5758. The overrun was there when the sweep began, whose look finds 42: that decision, and each of
+    the batch, already read what the lost names said. Those lost after it can have named 42 again. Red before: the walk
+    decided 42 again in the first case too."""
+    decided, pool = list[int](), FakePool([(REPO_ID, number) for number in (41, 42, 43)], {})
+
+    def one(_connection: Any, _repo: UUID, number: int, _now: Any, _switches: Switches, **_told: Any) -> str:
+        decided.append(number)
+        if later and len(decided) == 1:
+            decide._EVERY[0] = True
+        return "wait"
+
+    found = [[(REPO_ID, 42)]]
+    monkeypatch.setattr(decide, "age", lambda _pool, _now: (1, found.pop()) if found else (0, []))
+    monkeypatch.setattr(decide, "decide_switched", one)
+    pool.paged = decide._EVERY[0] = True
+    decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY), batch=batch)
+    first = [42, 41, 43] if batch or not later else [42]
+    assert decided == [*first, *([41, 42, 43] if later else [])]
 
 
 @pytest.mark.parametrize("named", [False, True], ids=["as finds", "and by an event"])
@@ -1130,8 +1221,8 @@ def test_a_name_after_outdated_facts_waits_for_two_looks_and_the_step_back(monke
 
 def test_a_pass_over_every_pull_request_looks_before_each_page(monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 1 of #5392. Each step takes `LONGEST`, a page holds one pull request, and the view ages during the read of
-    the first page. Red without the look before a page (`_Pass.page`): the read of the second page comes first and the
-    mark 1.34 s after the age."""
+    the first page, whose pull request an event named, so it has no turn. Red without the look before a page
+    (`_Pass.page`): the read of the second page comes first and the mark 1.34 s after the age."""
     monkeypatch.setattr(decide, "BATCH", 1)
     job = Simulated(monkeypatch)
     late = job.late(0.56, (LONGEST,), begins=0.1, every=True, statements=LONGEST, look=LONGEST, read=LONGEST)

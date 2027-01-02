@@ -68,9 +68,10 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    Names go before every step but the step back, also before each decision of what the looks found, which may have no end, and right after a look that ran alone.
    The finds have no end either, so the end of a sweep leaves them after the one during which the batch became due or more were named than are kept (`decide._At.TAIL`).
    The next sweep follows on the same worker and walks over the batch or over every pull request after the names and what its own look found; one find at most goes before each turn of that walk, and the rest after it.
-   A find that an event named and the pass decided since is not decided a second time, and neither is a pull request of the walk that was decided as a find or by its name since the walk began (`decide._Pass.turn`).
-   The walk over every pull request reads all keys first and then decides them, so what is opened meanwhile, which is named itself, does not prolong it.
-   When a page of it fails, what was read has its turn all the same, and the next pass goes on with that page, not with the first one (`decide._WALK`).
+   A find that an event named and the pass decided since is not decided a second time, and neither is a pull request of the walk that was decided as a find, by its name or in the batch since the walk began (`decide._Pass.turn`).
+   The walk over every pull request reads a page of 100 and decides it before the next one, so it keeps no list of all keys, a find waits for one of these reads at most, and a frame to the pages for none.
+   What is opened meanwhile is named by its own event and decided then, so its turn is left out and it does not prolong the walk.
+   When a page of it fails, the ended pull requests have their turn all the same, and the next pass goes on with that page, not with the first one (`decide._WALK`).
    So a name waits for the step or look that runs and one look more, and behind other names for these and the one step they went ahead of.
    After an event that outdated facts it waits, besides what runs, for the look at every view, the step back and a second look, which runs when a view aged meanwhile or the last look began 0.5 s ago: at most 1.35 s while each takes at most 0.45 s.
    The same holds for a name that comes during the look of the batch, since the step back after that look takes no names.
