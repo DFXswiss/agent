@@ -17,11 +17,17 @@ none has them in its `summary`, which is shown whole (`review_summary`).
 `shown` never answers null: `text` holds the words, or a sentence that says why there are none, by `text_state`:
 `available`, `review_summary`, `locked` (the reader does not hold the key, or the event does not open), `unreadable`
 (the event belongs to a workgroup or task the reader does not read) and `none` (there is no event with the words).
+
+`page` makes the page a reader shows. The summary of a review record stands there once, at the record's first to-do of
+the page; each further to-do of the record names that one's position (`SUMMARY_AT`), so a page reads by itself and never
+repeats a text. The whole answer is at most `PAGE_BYTES`: a page ends before the to-do that would pass it, and
+`next_after` is then the position of its last to-do, so the next page goes on there and no to-do is lost.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import json
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -39,6 +45,13 @@ SENTENCES: Mapping[str, str] = {
     NONE: "No text of this to-do could be found: the platform names no readable event with its words.",
 }
 """The `text` of a to-do whose words the reader cannot show, by `text_state`."""
+SUMMARY_AT = "The summary of this review stands once on this page, at the to-do of position {position}."
+"""The `text` of a further to-do of a review record whose summary the page already shows."""
+PAGE_BYTES = 32 * 1024
+"""The most bytes of JSON one answer of the list holds. An agent program takes a tool answer of about 25,000 tokens into
+the conversation and puts a longer one into a file its session may not read; a list is mostly IDs and times, of about
+two characters per token, so pages of 49 and 58 KB were out of a session's reach (task 01a2c234, 2027-01-02). One to-do
+always fits: its text has at most 4,000 characters, of at most 6 bytes each in JSON."""
 
 
 @dataclass(frozen=True)
@@ -113,3 +126,31 @@ def _finding(todo: Mapping[str, Any], params: Mapping[str, Any]) -> dict[str, st
             return own
     summary = params.get("summary")
     return shown(SUMMARY, summary) if isinstance(summary, str) and summary else None
+
+
+def json_bytes(value: object) -> int:
+    """The bytes of `value` as the guest hands it to the session's program: compact JSON, UTF-8 without escapes."""
+    return len(json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode("utf-8", "surrogatepass"))
+
+
+FRAME = json_bytes({"todos": [], "next_after": 2**31 - 1, "open_todos": 200})
+"""The bytes of an answer around its to-dos, at most."""
+
+
+def page(todos: Sequence[dict[str, Any]], following: int | None) -> tuple[list[dict[str, Any]], int | None]:
+    """The to-dos of one page, from `todos` with their words by position, and the answer's `next_after` (module
+    docstring); `following` is the hub's, for when they all fit."""
+    listed: list[dict[str, Any]] = []
+    summaries: dict[object, object] = {}
+    used = FRAME
+    for todo in todos:
+        one, record = todo, todo.get("record_id")
+        if todo.get("text_state") == SUMMARY and record in summaries:
+            one = {**todo, "text": SUMMARY_AT.format(position=summaries[record])}
+        elif todo.get("text_state") == SUMMARY:
+            summaries[record] = todo.get("position")
+        used += json_bytes(one) + 1  # the comma
+        if listed and used > PAGE_BYTES:
+            return listed, int(listed[-1]["position"])
+        listed.append(one)
+    return listed, following

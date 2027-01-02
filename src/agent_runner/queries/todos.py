@@ -11,13 +11,12 @@ A session reads its own workgroup only, and with a profile that reads only its o
 words of another one are `unreadable`, and their event is not fetched. A hub that cannot be reached, or answers out of
 contract, refuses the read `unavailable`: a missing text never stands for a failed request.
 
-A page ends before its to-dos exceed `PAGE_BYTES`, but holds at least one; `next_after` is then the position of its
-last to-do, so the next page goes on there and no to-do is lost.
+How many of the to-dos one answer holds, and that it shows the summary of a review once, is `todo_words.page`.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import Any
 
 from agent_runner.inbox.pull import TARGET, parse_page
@@ -30,8 +29,6 @@ from agent_runner.sync.runtime import runtime
 
 EVENTS = 20
 """The events of one `ref` a page of the read asks for; a to-do has one."""
-PAGE_BYTES = 60_000
-"""The most a page of to-dos with their words holds, so a session's program shows it whole."""
 
 
 async def _events(context: Any, org_id: str, place: todo_words.Place) -> list[projection.Stored]:
@@ -79,16 +76,6 @@ def _shown(todo: Mapping[str, Any], place: todo_words.Place, events: Opened) -> 
     return state
 
 
-def page(todos: Sequence[dict[str, Any]], following: int | None) -> tuple[list[dict[str, Any]], int | None]:
-    """The to-dos that fit one page and the `next_after` of the answer (module docstring)."""
-    size = 0
-    for count, todo in enumerate(todos):
-        size += projection.json_size(todo)
-        if count and size > PAGE_BYTES:
-            return list(todos[:count]), int(todos[count - 1]["position"])
-    return list(todos), following
-
-
 async def answer(
     context: Any, *, wg_id: str, org_id: str, task_id: str, own: bool, found: Mapping[str, Any]
 ) -> dict[str, Any]:
@@ -114,5 +101,5 @@ async def answer(
         else:
             text = _shown(todo, named_place, opened[named_place])
         shown.append({**todo, **text})
-    listed, following = page(shown, found["next_after"])
+    listed, following = todo_words.page(shown, found["next_after"])
     return {"todos": listed, "next_after": following, "open_todos": found["open_todos"]}

@@ -663,6 +663,8 @@ The details this concept left open, decided in its sense when the list was built
   A finding without `text`, as every verdict before the change has it, shows the verdict's whole summary (`review_summary`).
   A to-do opened again by a later record keeps its record of origin and its words; the later verdict's summary says why it is not done.
 - `task.todo_list` and `agent-platform todo list` return every to-do with its text and never with null: without readable words the text says why (`agent_runner.queries.todo_words`).
+  One page of either holds at most 32 KiB, so an agent program shows it whole, and the summary of a review once: each further to-do of that review on the page names the position of the one that holds it (`todo_words.page`).
+  The web client reads the same route as the agent tool and shows no summary, so it needs no such bound.
 - A session acts on the list of its own task; a review runs as a subagent of the task whose pull request it reviews, so "every review of one of its pull requests" is a session of that task.
 - `task.todo_add` is in the class `ask`, so a review session, whose profile does not write, may add one; `task.todo_list` is `read`, `task.todo_done` and `task.todo_drop` are `write`.
 - The hub denies `task.todo_drop` to every session (`rights_denied`); a person drops a to-do in the web, with `agent-platform todo drop`, or through the hosted orchestrator, which runs that command for its person.

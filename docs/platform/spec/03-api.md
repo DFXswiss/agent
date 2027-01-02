@@ -10131,7 +10131,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Window: –
   - Result: `{todos, next_after, open_todos}` (as `GET /v1/tasks/{task}/todos`, at most 50 a page, without `review_runs`, `review_texts` and `total`), each to-do with `text` and `text_state` / `{todo, open_todos}`;
     the runner fetches and opens the texts after the hub's answer, which carries `review_texts` when `task_todo` named `texts`; `text` is never null (`text_state` `available`, `review_summary`, `locked`, `unreadable` or `none`);
-    a page ends before its to-dos exceed 60,000 bytes with `next_after` at its last one, and a hub that does not answer the fetch fails the operation `hub_unreachable`;
+    the result is at most 32 KiB of JSON: a page ends before the to-do that would pass it, with `next_after` at its last one;
+    it shows the summary of a review record once, at the record's first to-do of the page, and each further one names that position; a hub that does not answer the fetch fails the operation `hub_unreachable`;
     only the session's own task; the hub answers when it accepts the registration, a repetition answers the to-do as it stands; 200 open to-dos ⇒ `limit_exceeded`; while the feature is off ⇒ `unknown_type`
   - Repetition (`task.todo_list`, `task.todo_add`, `task.todo_done`): the hub keeps the SHA-256 of the first accepted registration's `task_todo` in its audit row `operation.accepted` (`task_todo`), never the field itself.
     A repeated field that does not fit its type ⇒ `400 params_invalid` with the pointer `/task_todo`; a different or missing field ⇒ `409 id_conflict`; registrations accepted before the digest existed keep the check by the facts.

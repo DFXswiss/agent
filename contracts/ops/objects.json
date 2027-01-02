@@ -3903,7 +3903,7 @@
             "unreadable",
             "none"
           ],
-          "description": "What text holds: the to-do's own words (available), the whole summary of the review whose finding names no words of its own (review_summary), or the sentence why there are none - the device holds no key or the event does not open (locked), the event belongs to a workgroup or task the session does not read (unreadable), there is no readable event with the words (none). With text only"
+          "description": "What text holds: the to-do's own words (available), the whole summary of the review whose finding names no words of its own, once on a page, and at each further to-do of that review the sentence that names the position of the to-do with it (review_summary), or the sentence why there are none - the device holds no key or the event does not open (locked), the event belongs to a workgroup or task the session does not read (unreadable), there is no readable event with the words (none). With text only"
         }
       },
       "required": [
@@ -3926,7 +3926,7 @@
     },
     "params_task_todo_list": {
       "type": "object",
-      "description": "task.todo_list (pull-request-records.md, The to-do list of a task): a page of 50 to-dos of the session's own task by position, after the position after (the next_after of the page before)",
+      "description": "task.todo_list (pull-request-records.md, The to-do list of a task): a page of at most 50 to-dos and 32 KiB of the session's own task by position, after the position after (the next_after of the page before)",
       "properties": {
         "after": {
           "type": "integer",
@@ -4019,7 +4019,7 @@
     },
     "result_task_todo_list": {
       "type": "object",
-      "description": "a page of the task's to-dos by position (at most 50, fewer when their texts are long), each with its text and text_state from a runner that opens them, the cursor of the next page (null at the end) and the task's count of open to-dos",
+      "description": "a page of the task's to-dos by position (at most 50, fewer when the answer would pass 32 KiB), each with its text and text_state from a runner that opens them, the cursor of the next page (null at the end) and the task's count of open to-dos",
       "properties": {
         "todos": {
           "type": "array",

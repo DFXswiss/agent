@@ -15,7 +15,8 @@ done or dropped one again, which only a person may.
   opens, for each to-do of the page by its `ref`, the newest verified one of its own kind
   (`agent_runner.queries.todo_words`, the rules the operation `task.todo_list` reads with). `text` is never null: when
   the words cannot be read it says so, with `text_state` `locked` (a key the user does not hold), `unreadable` (a
-  workgroup the user does not read) or `none` (no readable event). A to-do of origin `order` (its task's creation named
+  workgroup the user does not read) or `none` (no readable event). A page is as long as the one of `task.todo_list`
+  and shows the summary of a review once (`todo_words.page`). A to-do of origin `order` (its task's creation named
   it, `task create --todo`, DFXswiss/agent#2402) is read like a person's, but only from the event the creation stored as
   its text, which the hub names with the to-do (`text_event_id`), with the to-do's `ref` and its `created_by` (the
   author who signed the creation) as author; when that event does not open, or the hub names none, the text is
@@ -198,12 +199,10 @@ def todo_list(account: Account, task: str, after: int | None = None) -> dict[str
     if not isinstance(listed, list) or not all(isinstance(item, dict) and "id" in item for item in listed):
         raise unverified("response_invalid")
     texts = _texts(account, {**row, "task_id": task}, listed, answer.get("review_texts")) if listed else {}
-    return {
-        "task_id": task,
-        "todos": [{**item, **texts[str(item["id"])]} for item in listed],
-        "next_after": answer.get("next_after"),
-        "open_todos": answer.get("open_todos"),
-    }
+    todos, following = todo_words.page(
+        [{**item, **texts[str(item["id"])]} for item in listed], answer.get("next_after")
+    )
+    return {"task_id": task, "todos": todos, "next_after": following, "open_todos": answer.get("open_todos")}
 
 
 def todo_add(account: Account, task: str, text: str) -> dict[str, Any]:

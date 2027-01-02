@@ -1,0 +1,7 @@
+{
+  "summary": "The answer of task.todo_list holds at most 32 KiB and shows the summary of a review once on a page.",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/result_task_todo_list",
+    "contracts/ops/objects.json#/$defs/task_todo"
+  ]
+}
