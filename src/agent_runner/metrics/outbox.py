@@ -33,7 +33,9 @@ outbox backlog is below `BACKLOG_LIMIT`: the newest rows first, at most `MOVE_SA
 `MAX_SAMPLES` per item and at most `WORKVM_CAP` work VMs per item (`items_of`), rows deleted in the same
 transaction, then the pusher is woken. So after an outage the hub gets the current samples at once and the held ones
 behind them, a few per round: the outbox is one queue, and every later item of the device waits for the samples ahead
-of it. Before that, rows older than `MAX_AGE_S` (48 h) are deleted and their
+of it. A held row that does not fit goes in parts: its first samples move, the rest stays in the row, written in the
+same transaction, so no row is ever too large to move, and every round moves at least `HELD_SAMPLES` of the held ones,
+however many the current round has. Before that, rows older than `MAX_AGE_S` (48 h) are deleted and their
 samples counted (`agent_runner_device_metrics_dropped_total`). The outbox itself cannot drop anything (its
 `origin_seq` is gapless and an item may already be on the way), so the age rule acts before it. The buffer survives a
 daemon restart and is bounded by the age rule; a device that is not enrolled has no hub and stores nothing.
@@ -62,6 +64,9 @@ MOVE_SAMPLES = 2000
 """The most samples one round moves, about 2 MiB. With 20,000 a device that came back from an outage put up to 20 MiB
 ahead of its live items every 15 s, and these reached the hub up to 17 minutes late until all held samples were sent
 (production, 2027-01-02)."""
+HELD_SAMPLES = 500
+"""The held samples a round moves at least, also when the current round alone has `MOVE_SAMPLES` or more: the held ones
+become fewer in every round that moves any, so none waits until the age rule deletes it behind rounds that are newer."""
 MOVE_ROWS = 100
 """The most held rounds one round reads: each is decoded in the daemon's event loop, also one that does not go out."""
 WORKVM_CAP = 256
@@ -284,12 +289,19 @@ class OutboxSink:
             rounds: list[list[Sample]] = []
             moved: list[int] = []
             count = 0
-            for row_id, batch in await cur.fetchall():
-                if rounds and count + len(batch) > MOVE_SAMPLES:
+            for index, (row_id, batch) in enumerate(await cur.fetchall()):
+                # the newest round goes as a whole; of the held ones what still fits, the next one at least in part
+                room = len(batch) if index == 0 else max(MOVE_SAMPLES - count, HELD_SAMPLES if index == 1 else 0)
+                if room <= 0:
                     break
-                rounds.append(batch)
+                rounds.append(batch[:room])
+                count += len(rounds[-1])
+                if len(batch) > room:
+                    await conn.execute(
+                        "UPDATE runner.metric_pending SET samples = %s WHERE id = %s", (Jsonb(batch[room:]), row_id)
+                    )
+                    break
                 moved.append(row_id)
-                count += len(batch)
             held = [sample for batch in reversed(rounds) for sample in batch]  # in the order they were taken
             for chunk in items_of(held):
                 await sync.enqueue(conn, "metrics", {"samples": chunk})

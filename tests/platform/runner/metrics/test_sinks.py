@@ -524,10 +524,51 @@ def test_sink_moves_a_bounded_number_of_samples_per_round(store_dsn: str, monkey
             await pool.close()
 
     moved, (items, pending) = asyncio.run(body())
-    assert moved == [0, 0, 0, 6]  # the two newest rounds, in their order: a third would pass MOVE_SAMPLES
-    newest = rounds[2] + rounds[3]
-    assert items == [newest[:2], newest[2:4], newest[4:]]
-    assert pending == [3, 3]
+    assert moved == [0, 0, 0, 7]  # the two newest rounds and what fits of the third, in their order
+    newest = rounds[1][:1] + rounds[2] + rounds[3]
+    assert items == [newest[:2], newest[2:4], newest[4:6], newest[6:]]
+    assert pending == [3, 2]
+
+
+@pytest.mark.parametrize("live", [4, 9], ids=["beside the current round", "a current round over the bound"])
+def test_a_held_round_that_never_fits_goes_out_in_parts(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, live: int
+) -> None:
+    """A held round of more samples than the current round leaves room for moves in parts, each of them once, also when
+    the daemon starts again between two parts and when a move fails."""
+    monkeypatch.setattr(outbox, "MOVE_SAMPLES", 8)
+    monkeypatch.setattr(outbox, "HELD_SAMPLES", 2)
+    sync = sync_runtime()
+    held = [sample(index) for index in range(5)]
+    rounds = [[sample(100 * turn + index) for index in range(live)] for turn in range(1, 6)]
+
+    async def start(turn: int, batch: list[dict[str, Any]], *, connected: bool, runtime: SyncRuntime) -> int:
+        pool = await open_pool(store_dsn)  # a sink and a pool of its own each time, as after a restart
+        try:
+            return await outbox.OutboxSink().offer(pool, runtime, float(turn), batch, connected=connected, backlog=0)
+        finally:
+            await pool.close()
+
+    async def body() -> tuple[list[int], list[list[dict[str, Any]]], list[int]]:
+        assert await start(0, held, connected=False, runtime=sync) == 0
+        moved = [await start(1, rounds[0], connected=True, runtime=sync)]
+        with pytest.raises(CryptoError):
+            await start(2, rounds[1], connected=True, runtime=sync_runtime(b"short"))
+        moved += [await start(turn, rounds[turn - 1], connected=True, runtime=sync) for turn in (3, 4, 5)]
+        pool = await open_pool(store_dsn)
+        try:
+            return moved, *(await stored(pool))
+        finally:
+            await pool.close()
+
+    moved, items, pending = asyncio.run(body())
+    sent = [one["entity_id"] for item in items for one in item]
+    kept = {one["entity_id"] for batch in (held, *rounds) for one in batch}
+    assert len(sent) == len(set(sent)) == sum(moved)  # none twice
+    assert set(sent) <= kept and len(sent) + sum(pending) == len(kept)  # and none lost
+    assert all(count > live for count in moved[:3])  # held samples go out with every round that finds some
+    if live < outbox.MOVE_SAMPLES:
+        assert set(sent) == kept and pending == []
 
 
 def test_sink_without_enrollment_stores_nothing_and_keeps_rows_when_the_outbox_fails(store_dsn: str) -> None:
