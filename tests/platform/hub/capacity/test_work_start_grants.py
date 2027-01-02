@@ -32,6 +32,8 @@ from tests.platform.hub.tasks.support import Desk
 NEED_MIB = vm_size.memory_mib(1, "M6")
 NEED_DISK = disk.need_mib(1, "M6")
 """The RAM and the disk of a work VM of one core of the class sold (M6)."""
+PROMISED_MIB = diskroom.footprint_mib(NEED_MIB)
+"""What its open grant holds of the device's RAM: the VM and its host share, as the device counts it (ADR-5880)."""
 TWO = {
     **ROOM,
     disk.CONTAINER_FREE: diskroom.reserve_mib() + 2 * NEED_DISK + 5 * GIB,
@@ -201,9 +203,9 @@ def test_a_device_without_its_measured_disk_holds_one_grant_at_a_time(scene: Mov
 @pytest.mark.parametrize(
     ("free_mib", "counting", "answer"),
     [
-        (2 * NEED_MIB + BUILD_MIB, True, "grant"),
-        (2 * NEED_MIB + BUILD_MIB - 1, True, "waiting"),
-        (2 * NEED_MIB + BUILD_MIB - 1, False, "grant"),
+        (PROMISED_MIB + BUILD_MIB + NEED_MIB, True, "grant"),
+        (PROMISED_MIB + BUILD_MIB + NEED_MIB - 1, True, "waiting"),
+        (PROMISED_MIB + BUILD_MIB + NEED_MIB - 1, False, "grant"),
     ],
     ids=["room_for_all_three", "no_room_for_the_build_too", "images_off"],
 )
