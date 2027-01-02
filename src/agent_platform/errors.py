@@ -1178,6 +1178,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "A pull request into staging or main always waits for both reviews, so it takes no release to merge after "
         "Review 1; nothing was changed."
     ),
+    ("hub_refused", "merge_release_pull_unread"): (
+        "The hub has not read GitHub's ID of this pull request yet, by which a release names it; nothing was changed. "
+        "Run the command again in a few minutes."
+    ),
     ("hub_refused", "ci_start_action_off"): (
         "Starting light checks as a platform action is switched off on this hub, or the hub does not have it yet; "
         "nothing was sent. It is switched per environment by the platform, not by a setting of yours: a person with "
@@ -1273,7 +1277,9 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "<pull>`); when that is the one you named, run it again in a few minutes. Outside the core repositories the "
         "hub may read a quiet pull request only every half an hour, and one its GitHub App cannot read never: there a "
         "session of the pull request's task or of an admin's task reads the pull request and records its Review 1 of "
-        "that head (`review.verdict`), which makes it the head the hub keeps, and the command then starts the checks."
+        "that head (`review.verdict`). The record makes it the head the hub keeps when the session read the pull "
+        "request for it at least five minutes after the last push through the platform and the hub still takes a "
+        "record of that review; the command then starts the checks."
     ),
     ("hub_refused", "ci_start_review1_missing"): (
         "The hub keeps no Review 1 without a defect of exactly this head; nothing was started. Have the head reviewed "

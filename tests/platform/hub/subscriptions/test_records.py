@@ -233,6 +233,8 @@ def test_a_user_holds_two_hundred_subscriptions_and_the_next_one_is_refused(desk
     devices = desk.client(device).get("/v1/device/subscriptions", params={"owner_id": writer.id})
     assert devices.status_code == 200, devices.text
     assert len(devices.json()["subscriptions"]) == LIMIT
+    signed = {item["id"]: item["sig"] for item in devices.json()["subscriptions"]}
+    assert signed[last["header"]["id"]] == last["sig"]
     # every one measured: its reading and the hub's state in the list, each one in the usage overview
     at = desk.hub.clock()
     with storing(desk.hub.pool) as connection:

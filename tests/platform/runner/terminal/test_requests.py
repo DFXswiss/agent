@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 
 from agent_hub.vnc.relay import CLIENT, DEVICE, Tunnels
+from agent_platform.terminal import WAIT_S
 from agent_runner import spawner
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.errors import RunnerError
@@ -28,10 +29,13 @@ from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.model import gateways
 from agent_runner.prompts import deliver
 from agent_runner.prompts.verify import UNREADABLE, PromptRefused
-from agent_runner.requests.service import FollowUp, Incoming, RequestClosed
+from agent_runner.requests.service import Flow as RequestFlow
+from agent_runner.requests.service import FollowUp, Incoming, RequestClosed, RequestService
 from agent_runner.sessions import records
 from agent_runner.subagents import controller as subagent_controller
 from agent_runner.subagents import guest_features
+from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.sync.ws import OPEN_TIMEOUT_S
 from agent_runner.terminal import attached
 from agent_runner.terminal import requests as terminal
 from agent_runner.vm import records as vm_records
@@ -49,6 +53,12 @@ BODY = {"session": SESSION, "window": WINDOW, "public_key": KEY}
 
 def paired(session: str = SESSION, access: str = "write") -> str:
     return json.dumps({"type": "paired", "session": session, "access": access})
+
+
+def answers(socket: ProgramSocket, held: str | None) -> None:
+    """The hub's answer to the join of `socket`, which names `held` as the terminal it holds the task for."""
+    headers = {} if held is None else {terminal.HELD_HEADER: held}
+    socket.response = SimpleNamespace(headers=headers)  # type: ignore[attr-defined]
 
 
 @dataclass
@@ -78,6 +88,8 @@ class Wire:
         @contextlib.asynccontextmanager
         async def opened(url: str, headers: Mapping[str, str]) -> AsyncIterator[ProgramSocket]:
             socket, task = self.end(DEVICE, url.rsplit("/", 1)[1])
+            named = headers.get(terminal.ATTACH_HEADER)
+            answers(socket, None if named is None else named.partition(":")[2])
             try:
                 yield socket
             finally:
@@ -262,24 +274,82 @@ def test_a_terminal_is_counted_before_it_is_granted_and_named_to_the_hub(number:
     """ADR-4681 section 8: nobody gets the key of a tunnel before the device's store counts the terminal, and the hub
     learns its number with the join, before it pairs anybody; a session without reports of its rest names none."""
     flow = Flow(dict(BODY))
-    joined: list[Mapping[str, str]] = []
+    seen: list[Mapping[str, str]] = []
 
     async def hold(_context: Any, session: str) -> int | None:
         assert (session, flow.responses) == (SESSION, [])
         assert SESSION in attached.sessions()
         return number
 
+    connector = joined(None if number is None else str(number))
+
+    def connect(url: str, headers: Mapping[str, str]) -> Any:
+        seen.append(headers)
+        return connector(url, headers)
+
+    flow.context.terminal_options = options(Wire(), hold=hold, connect=connect)
+    asyncio.run(terminal.terminal_attach(flow))  # type: ignore[arg-type]
+    assert [headers.get(terminal.ATTACH_HEADER) for headers in seen] == [named]
+    assert [body["step"] for body, _final in flow.responses] == ["terminal", "done"]
+
+
+def joined(held: str | None) -> Any:
+    """A connector whose hub answers the join with `held` in `HELD_HEADER`, and closes the tunnel after it."""
+
     @contextlib.asynccontextmanager
-    async def closing(url: str, headers: Mapping[str, str]) -> AsyncIterator[Any]:
-        joined.append(headers)
+    async def opened(url: str, headers: Mapping[str, str]) -> AsyncIterator[Any]:
         program: asyncio.Queue[Any] = asyncio.Queue()
         program.put_nowait(CLOSED)
-        yield ProgramSocket(program, asyncio.Queue())
+        socket = ProgramSocket(program, asyncio.Queue())
+        answers(socket, held)
+        yield socket
 
-    flow.context.terminal_options = options(Wire(), hold=hold, connect=closing)
+    return opened
+
+
+@pytest.mark.parametrize(
+    ("held", "granted"),
+    [
+        ("7", True),
+        (None, False),  # a hub of an older release, whatever it stored
+        ("6", False),  # the hold of another terminal proves nothing for this one
+    ],
+)
+def test_nobody_gets_a_terminal_before_the_hub_holds_the_task(held: str | None, granted: bool) -> None:
+    """ADR-4681 section 8. Red before: at a hub that did not say that it holds the task the device took weaker signs
+    for the proof, and the task closed while the person typed."""
+    flow = Flow(dict(BODY))
+
+    async def hold(_context: Any, _session: str) -> int | None:
+        return 7
+
+    flow.context.terminal_options = options(Wire(), hold=hold, connect=joined(held))
     asyncio.run(terminal.terminal_attach(flow))  # type: ignore[arg-type]
-    assert [headers.get(terminal.ATTACH_HEADER) for headers in joined] == [named]
-    assert [body["step"] for body, _final in flow.responses] == ["terminal", "done"]
+    if granted:
+        assert [body["step"] for body, _final in flow.responses] == ["terminal", "done"]
+    else:
+        assert flow.responses == [({"step": "failed", "code": "flow_unavailable"}, True)]
+        assert "start_failed reason=unheld" in flow.log()
+
+
+def test_a_hub_out_of_reach_is_named_to_the_window() -> None:
+    """Red before: the window got a key for a tunnel the device never joined, and then an end without a reason."""
+
+    @contextlib.asynccontextmanager
+    async def unreachable(url: str, headers: Mapping[str, str]) -> AsyncIterator[Any]:
+        await _raise(OSError("refused"))
+        yield  # never reached: entering the connection raised
+
+    flow = Flow(dict(BODY))
+    flow.context.terminal_options = options(Wire(), connect=unreachable)
+    asyncio.run(terminal.terminal_attach(flow))  # type: ignore[arg-type]
+    assert flow.responses == [({"step": "failed", "code": "upstream_unreachable"}, True)]
+    assert "start_failed reason=unreachable" in flow.log()
+
+
+def test_the_window_waits_longer_than_every_wait_of_the_device() -> None:
+    """Else the person would see a mere timeout instead of the reason."""
+    assert terminal.WAKE_SECONDS + terminal.HOST_KEY_SECONDS + OPEN_TIMEOUT_S < WAIT_S
 
 
 def test_no_terminal_is_granted_when_it_cannot_be_counted() -> None:
@@ -846,6 +916,49 @@ def test_a_request_the_hub_no_longer_serves_places_nothing() -> None:
     assert _answers(flow, "write", placed, FILES)[0][1] == {"step": "failed", "code": "forbidden"}
     assert placed.asked == []
     assert "runner.terminal files_refused code=not_found" in flow.log()
+
+
+@pytest.mark.parametrize("lost", [1, 2], ids=["root", "follow_up"])
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (HubTransportError("hub_unreachable"), "upstream_unreachable"),
+        (HubRefusal(429, "rate_limited", retry_after=1), "upstream_unreachable"),
+        (HubRefusal(503, "unavailable"), "upstream_unreachable"),
+        (HubRefusal(404, "not_found"), "forbidden"),  # the hub serves the request no more: a real refusal
+    ],
+    ids=["no_answer", "429", "503", "404"],
+)
+def test_only_a_refusal_of_the_hub_is_forbidden_and_the_next_files_are_placed(
+    error: Exception, code: str, lost: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-4880: the hub is asked about the root and about the follow-up, and the GET number `lost` ends with `error`.
+    Nothing is placed then, no answer is final, and the next attempt succeeds. Red before: a hub without an answer, and
+    later a `429` and a `503`, read `forbidden`, as if the connection could only read, although nobody had refused."""
+    asked: list[str] = []
+
+    async def request(method: str, path: str) -> dict[str, Any]:
+        asked.append(f"{method} {path}")
+        if len(asked) == lost:
+            raise error
+        return {}
+
+    flow = Flow(dict(BODY))
+    context: Any = SimpleNamespace(host=SimpleNamespace(clock=None, sleep=None), log=flow.context.log)
+    sync: Any = SimpleNamespace(client=SimpleNamespace(request=request))
+    root = Incoming(flow.id, "alice", "terminal.attach", "", 0.0, dict(BODY), b"", "alice")
+    # the real question of the request service, over a hub connection on which one GET ends with `error`
+    monkeypatch.setattr(flow, "confirm", RequestFlow(RequestService(context, sync, {}), root, 0.0).confirm)
+    placed = Placed()
+    answers = _answers(flow, "write", placed, FILES, FILES)
+    first, second = (f"0193a000-0000-7000-8000-00000000f00{number}" for number in (1, 2))
+    assert answers[0] == (first, {"step": "failed", "code": code}, False)
+    assert (answers[1][0], answers[1][1]["step"], answers[1][2]) == (second, "files", False)
+    assert placed.asked == [(SESSION, f"attachments/window-{second}", [REF])]  # nothing for the first
+    served = [f"GET /v1/device/requests/{request_id}" for request_id in (flow.id, first, flow.id, second)]
+    assert asked == (served if lost == 2 else [served[0], *served[2:]])
+    said = "not_found" if code == "forbidden" else "hub_unreachable"
+    assert f"runner.terminal files_refused code={said}" in flow.log()
 
 
 def test_a_follow_up_outside_the_contract_places_nothing() -> None:

@@ -11988,6 +11988,25 @@
       "owner": "ADR-3800"
     },
     {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/repair-owner",
+      "name": "org-repair-owner-put",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-repair-owner-put.request.json",
+      "response": "api/org-repair-owner-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-4983"
+    },
+    {
       "method": "GET",
       "path": "/v1/orgs/{org}/person-acts",
       "name": "org-person-acts",

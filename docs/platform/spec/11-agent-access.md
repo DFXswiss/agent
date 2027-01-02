@@ -937,7 +937,7 @@ commands and options as `agent-platform <group> --help` lists them):
     the tool hands it the one-time password through a script on standard input or a pipe, never in another program's arguments or in the result (on stderr only where no viewer starts),
     only the local connection that answers the one-time password in the tool's own RFB handshake joined, the tunnel through `GET /v1/vnc/{request}` with the tool's own WebSocket client (`agent_platform.wsclient`), encrypted with the key of the device's answer; returns when the connection ends (`reason`).
     Every viewer of RFB 3.x is taken (ADR-106 section 4b).
-    A viewer whose handshake fails is named on stderr at once; when none was joined, the result carries `handshake {step, reason, received?}` beside `local`: `handshake_failed` when the time ran out, `refused` or `unpaired` when the device ended first; `local` `not_opened` means that nothing connected.
+    A viewer whose handshake fails is named on stderr at once; when none was joined, the result carries `handshake {step, reason, received?}` beside `local`: `handshake_failed` when the time for a viewer ran out, `unpaired` when the device did not join the tunnel, `refused` when its stream ended first; `local` `not_opened` means that nothing connected.
     With `--trace` it writes type, size and time of every message of the joined connection to the file (mode 0600), and behind a message it cannot read only size and time of each chunk (`unread`), never a content, and names the file under `trace` (ADR-106 section 4c); `invalid_argument` `output_unwritable` before the request when the file cannot be made.
     A device whose runner is older than ADR-106 section 3b answers `no_device` `device_outdated`; never in a session (`not_in_session`)
 - Command: `settings set [--model-access] [--model] [--subagent-model <model-id|default>] [--locale] [--fallback on|off] [--fallback-platform on|off] [--theme system|light|dark]`
@@ -975,8 +975,9 @@ commands and options as `agent-platform <group> --help` lists them):
 - Command: `repo merge-owner list --org <id>`, `repo merge-owner set --org <id> --person <person_id> --merges on|off`
   - Effect: the persons whose finished pull requests the hub merges at once (`GET`/`PUT /v1/orgs/{org}/merge-owners`, ADR-695 addendum of 2026-12-28) with `counts`; `set` only by an admin, never from a session (`mode_needs_instruction`); a `--person` that is no UUIDv7 is `invalid_argument` before anything is sent
 - Command: `pr merge-after --pr <pull> [review1|inherit] [--org <id>]`, `task merge-after --task <id> [review1|inherit]`
-  - Effect: whether an admin released one pull request, or one task with every pull request of it, to merge after Review 1 (`GET`/`PUT …/merge-release`, ADR-1153 amendment of 2026-12-30): shown without a value, set with one;
-    only an admin sets it, never a session (`mode_needs_instruction`), and a pull request that takes no release is `hub_refused` with `merge_release_not_core`, `merge_release_release_pull` or `merge_release_release_base`;
+  - Effect: whether an admin released one pull request, or one task with every pull request it created or adopted, to merge after Review 1 (`GET`/`PUT …/merge-release`, ADR-1153 amendment of 2026-12-30): shown without a value, set with one;
+    only an admin sets it, never a session (`mode_needs_instruction`), and a pull request that takes no release is `hub_refused` with `merge_release_not_core`, `merge_release_release_pull` or `merge_release_release_base`,
+    and one whose ID the hub has not read yet with `merge_release_pull_unread`;
     `pr show` carries the answer as `merge_release` with one line `merge_release_line`; a failed read is `merge_release_error` with its code, stands in `not_read` and never fails the command
 - Command: `task create --id <task_id>`, `task capture --id <task_id>`
   - Effect: the task ID the creation uses (a UUIDv7, checked before anything is written; without it a new one): a failed `task create` names the `task_id` it sent, a failed `task capture` when the task may exist all the same (`hub.may_have_taken_effect`) or was captured before a later step failed,
