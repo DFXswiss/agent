@@ -96,13 +96,26 @@ class Outbox:
         return format_time(self.hub.clock() + timedelta(seconds=seconds))
 
     def push(
-        self, *items: Json, device: Actor | None = None, pace: bool = True, ahead: bool = False, **options: Any
+        self,
+        *items: Json,
+        device: Actor | None = None,
+        pace: bool = True,
+        ahead: bool = False,
+        later: bool = False,
+        **options: Any,
     ) -> httpx.Response:
-        """`ahead`: the steps of a start before the older items of the device (`agent_hub.outbox.ahead`)."""
+        """`ahead`: the steps of a start before the older items of the device (`agent_hub.outbox.ahead`). `later`: the
+        device takes the answer later (`agent_hub.outbox.later`, `answer`)."""
         if pace:
             self.hub.clock.advance(0.3)
         body: Json = {"items": list(items), "ahead": True} if ahead else {"items": list(items)}
+        if later:
+            body["later"] = True
         return self.fleet.client(device or self.device).post("/v1/device/outbox", json=body, **options)
+
+    def answer(self, push: str, device: Actor | None = None) -> httpx.Response:
+        """The device asks for the answer of a push the hub named with `queued`."""
+        return self.fleet.client(device or self.device).post("/v1/device/outbox/answer", json={"push": push})
 
     def ok(self, *items: Json, device: Actor | None = None) -> Json:
         """A push that must succeed; its body."""

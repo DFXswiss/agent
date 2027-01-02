@@ -6912,6 +6912,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     `transition_resets: true`: this hub takes null for `agent_version` and `model_id` of a `session_transition`, and a runner sends null only to a hub that sends this one;
     `starts_ahead: true`: this hub takes the steps of a start before the older items of the device's outbox (`ahead` of `POST /v1/device/outbox`, ADR-048), and a runner sends them ahead only to a hub that sends this one;
     `start_steps_ahead: true`: this hub takes the steps after `vm_ready` the same way, and a runner sends those ahead only to a hub that sends this one;
+    `outbox_answers_later: true`: this hub takes `later` with a push (`POST /v1/device/outbox`, ADR-048), and a runner sends it only to a hub that sends this one;
     `prompt_queue` (KOR-46, §4.6.4): pending prompts of this device's sessions received from the author's agent and those whose withdrawal is requested - its presence tells the runner that the hub takes `triggered_by` and `session.prompt_withdrawn`;
     ADR-081 (KOR-50): `sessions[]` also carry `fallback:{own_to_dfx,operator_to_platform}` (the owner's settings) and `model_consent` (the task's consent); `dfx_keys` only for the elected issuer, `dfx_key_held` only for an org device (one per organization it serves);
     a runner sends the items and fields of ADR-081 only to a hub whose state carries `model_fallback.api >= 1` and the cause `renewed` of `session.model_switched` (HOT-26) only with `model_fallback.api >= 2` and the cause `github_quota` of `session_wait` (HOT-52) only with `model_fallback.api >= 3` and its cause `model_retry` (FIX-02 amendment 2026-12-11) only with `model_fallback.api >= 4`;
@@ -7041,11 +7042,18 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     `GET /v1/device/state` carries `platform_join?:[{org_id,platform_seq,log_head}]` (up to 50 organizations with platform access in which the device was never a principal, or that it joined by itself and is no longer assigned to, and whose active devices announced `log.platform_join` and `log.org_assign`; only for a platform device that announced `log.platform_join`, left out while empty)
 - Endpoint: `POST /v1/device/outbox`
   - Right: device (+ item rights)
-  - Request → Response: `{items:[{origin_seq,item_kind,body}],needs?,ahead?}` (`ahead`: the steps of one start before the older items, below;
+  - Request → Response: `{items:[{origin_seq,item_kind,body}],needs?,ahead?,later?}` (`ahead`: the steps of one start before the older items, below;
     ≤ 500 items, ≤ 4 MiB; pushes paced per device by a token bucket of one push per 100 ms with a reserve of 10 pushes, beyond it `429 rate_limited` with `Retry-After: 1`, ADR-048) → `{acked_through,results:[{origin_seq,status:"ok"|"replayed"|"rejected"|"reseal",error?,state?}]}` (`state`:
     the hub's session state of a refused `session_transition`, HOT-44)
   - `needs` (`["ticks"]`, optional): what the hub must take to read the items (contracts/changes/ADR-062-needs-of-a-push.md).
     A hub that does not know the field or a name in it refuses the push with `400 request_invalid` and stores nothing.
+  - `later` (`true`, optional): a push that is not stored within 100 ms is answered `{queued:<id>}`, which acknowledges nothing (ADR-048, `agent_hub.outbox.later`, contracts/changes/OUTBOX-ANSWERS-LATER.md).
+    A copy of a push that still runs gets the ID of that push.
+- Endpoint: `POST /v1/device/outbox/answer` **(new, ADR-048)**
+  - Right: device
+  - Request → Response: `{push:<id>}` → the answer of the push in the form of `POST /v1/device/outbox`, its refusal or failure included, or `{queued:<id>}` again when it is not stored within 200 ms.
+    The hub keeps an answer in memory for 60 s after the push ended, at most 32 of a device, and hands it out as often as it is asked for.
+    `404 not_found` for an ID it does not hold: another device's, one whose time is over, or one from before a restart; the device sends the items again, and those that were stored are `replayed`.
 - Endpoint: `GET /v1/device/pull`
   - Right: device:wg / org
   - Request → Response: `?cursor=<scope_id>:<seq>` (repeatable) `&kinds=` `&limit=` → every event kind except the watched kinds `session.terminal` and `browser.action` and the workgroup kinds no device reads (`support.info`, ADR-096; `ci.check`, ADR-691; `task.fields`, ADR-455 §2: sessions never need a task's custom values;

@@ -2127,6 +2127,23 @@
       "owner": "CTR-03"
     },
     {
+      "method": "POST",
+      "path": "/v1/device/outbox/answer",
+      "name": "device-outbox-answer",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-outbox-answer.request.json",
+      "response": "api/device-outbox-answer.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-048"
+    },
+    {
       "method": "GET",
       "path": "/v1/device/pull",
       "name": "device-pull",

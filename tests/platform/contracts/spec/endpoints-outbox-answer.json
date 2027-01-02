@@ -1,0 +1,19 @@
+{
+  "description": "Endpoint added by the amendment of ADR-048 of 2027-01-02 (contracts/changes/OUTBOX-ANSWERS-LATER.md): the device asks for the answer of a push the hub took and had not stored yet (03-api.md section 6.1).",
+  "rights": [
+    "device"
+  ],
+  "auth": [
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/device/outbox/answer",
+      "rights": [
+        "device"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

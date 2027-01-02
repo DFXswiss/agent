@@ -180,6 +180,14 @@ their numbers, go with it as well and are answered `replayed` then: the order of
 and every other item are untouched, and a request whose answer is lost costs nothing. The steps after them, up to
 `prompt_delivering` or the `failed` of the start, go the same way while the device state names `start_steps_ahead`
 (`sync.starts`, `steps_ahead`).
+
+Answers later (ADR-048, amendment of 2027-01-02): a push may wait at the hub behind those of other devices. While the
+newest device state names `outbox_answers_later`, every push says that it takes its answer later (`later`). The hub
+then answers `{queued: <id>}` when the push is not stored yet, and the runner asks for the answer with that ID every
+`ANSWER_ASK_S` until it is there (`_answer_of`). `queued` acknowledges nothing: the push counts as on the way, and only
+its own answer moves the position. An ID the hub does not hold any more (it was restarted) fails the push like any
+other refusal: the items go again, and those that were stored are `replayed`. A hub gone back to one without the field
+refuses the whole push and stores nothing; it goes at once without the field.
 """
 
 from __future__ import annotations
@@ -227,6 +235,11 @@ IDLE_POLL_S = 5.0
 WAITING_REMIND_S = 3600.0
 """A scope queue that stays is logged again (`scope_waiting`) at the first push after a start and then hourly."""
 OUTBOX_TARGET = "/v1/device/outbox"
+ANSWER_TARGET = "/v1/device/outbox/answer"
+LATER = "outbox_answers_later"
+"""The field of the device state with which a hub says that it takes `later` with a push (`SyncRuntime.take`)."""
+ANSWER_ASK_S = 0.25
+"""The wait before the runner asks for the answer of a push the hub named with `queued`, each time."""
 STATE_TARGET = "/v1/device/state"
 CONFLICT = "origin_seq_conflict"
 CORRUPT = "outbox_corrupt"
@@ -378,6 +391,8 @@ class Pusher:
         self.transition_resets = False
         # whether the hub takes the steps of a start ahead of the outbox (`SyncRuntime.take`)
         self.starts_ahead = False
+        # whether the hub answers a push before it is stored (`SyncRuntime.take`)
+        self.answers_later = False
         # the starts whose later steps go ahead of the outbox as well
         self.starts = Starts(
             states=self._session_states, begun=self._starts_left, send=self.steps_ahead, line=self.line
@@ -1059,7 +1074,7 @@ class Pusher:
         self._last_start, self._begun = self.clock(), self.elapsed()
         body = self._body(batch)
         try:
-            answer = await self._post(body)
+            answer = await self._answer_of(self._post, body)
         except HubRefusal as refusal:
             compared = self._compared(refusal, batch)
             if compared is None:
@@ -1072,6 +1087,24 @@ class Pusher:
                 raise
             answer = compared
         return await self._apply(answer, pushed, batch)
+
+    async def _answer_of(
+        self, send: Callable[[dict[str, Any]], Awaitable[dict[str, object]]], body: dict[str, Any]
+    ) -> dict[str, object]:
+        """The answer of the push `send(body)`, asked for while the hub has not stored it yet (module docstring)."""
+        later = self.answers_later
+        try:
+            answer = await send(body | {"later": True} if later else body)
+        except HubRefusal as refusal:
+            if not later or (refusal.status, refusal.code) != (400, resync.SCHEMA_REFUSAL):
+                raise
+            # a hub without the field, or the refusal is about the rest of the body and comes again
+            self.answers_later = False
+            answer = await send(body)
+        while "queued" in answer:
+            await self.sleep(ANSWER_ASK_S)
+            answer = await self.client.request("POST", ANSWER_TARGET, {"push": answer["queued"]})
+        return answer
 
     def hedge_after(self) -> float | None:
         """Seconds an unanswered push waits before it is sent once more; None when hedging is off."""
@@ -1253,7 +1286,9 @@ class Pusher:
         wire: list[dict[str, Any]] = [
             {"origin_seq": item.origin_seq, "item_kind": item.item_kind, "body": item.body} for item in items
         ]
-        answer = await self.client.request("POST", OUTBOX_TARGET, {"items": wire, "ahead": True})
+        answer = await self._answer_of(
+            lambda body: self.client.request("POST", OUTBOX_TARGET, body), {"items": wire, "ahead": True}
+        )
         results = answer.get("results")
         if not isinstance(results, list) or len(results) != len(wire):
             raise HubTransportError("response_invalid")

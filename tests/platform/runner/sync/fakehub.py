@@ -92,6 +92,11 @@ class FakeHub:
     # the bodies of the steps that came ahead of the queue (`ahead`); an older hub refuses such a push
     taken: set[bytes] = field(default_factory=set)
     knows_ahead: bool = True
+    # a hub that answers a push with `later` before it is stored: how often it says `queued`, the first answer counted;
+    # the pushes that wait, by ID, each with how often it still says so; False: an older hub, which refuses the field
+    queues: int = 0
+    waiting: dict[str, tuple[int, dict[str, Any]]] = field(default_factory=dict)
+    knows_later: bool = True
     # False: a hub from before `needs` and `ticks`, which refuses a push with an unknown field as a whole and a body
     # with one as a single item, as its strict models do
     takes_ticks: bool = True
@@ -236,7 +241,10 @@ class FakeHub:
 
     def route(self, method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
         if (method, target) == ("POST", "/v1/device/outbox"):
-            return self.outbox(body)
+            waits = body.get("later") and self.knows_later and self.queues
+            return self.outbox_queued(body) if waits else self.outbox(body)
+        if (method, target) == ("POST", "/v1/device/outbox/answer"):
+            return self.outbox_answer(body)
         if (method, target) == ("GET", "/v1/device/state"):
             state = self.device_state or self.active_state()
             self.check("api/device-state.response.json", state)
@@ -294,7 +302,8 @@ class FakeHub:
         self.check("api/device-outbox.request.json", body)
         if len(canonical(body)) > 4 * 1024 * 1024:
             return 413, {"error": "size_exceeded"}
-        if ("ahead" in body and not self.knows_ahead) or ("needs" in body and not self.takes_ticks):
+        knows = {"ahead": self.knows_ahead, "needs": self.takes_ticks, "later": self.knows_later}
+        if any(name in body and not known for name, known in knows.items()):
             return 400, {"error": "request_invalid"}
         if body.get("ahead"):
             return self.ahead(body["items"])
@@ -326,6 +335,25 @@ class FakeHub:
         answer = {"acked_through": last, "results": results}
         self.check("api/device-outbox.response.json", answer)
         return 200, answer
+
+    def outbox_queued(self, body: Any) -> tuple[int, dict[str, Any]]:
+        """A push that waits for its turn: nothing of it is stored, and the answer names it."""
+        self.check("api/device-outbox.request.json", body)
+        push = f"01930029-0000-7000-8000-{len(self.requests):012x}"
+        self.waiting[push] = (self.queues - 1, {name: body[name] for name in body if name != "later"})
+        return 200, {"queued": push}
+
+    def outbox_answer(self, body: Any) -> tuple[int, dict[str, Any]]:
+        """The answer of a push that waited, which is stored now; `queued` while its turn has not come."""
+        self.check("api/device-outbox-answer.request.json", body)
+        if body["push"] not in self.waiting:
+            return 404, {"error": "not_found"}
+        left, pushed = self.waiting[body["push"]]
+        if left:
+            self.waiting[body["push"]] = (left - 1, pushed)
+            return 200, {"queued": body["push"]}
+        del self.waiting[body["push"]]
+        return self.outbox(pushed)
 
     def prune(self) -> None:
         """More than an hour passed: the receipts below the position are deleted, the one at the position stays."""

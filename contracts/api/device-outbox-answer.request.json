@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-outbox-answer.request.json",
+  "title": "POST /v1/device/outbox/answer request",
+  "description": "Body of POST /v1/device/outbox/answer (03-api.md section 6.1, ADR-048): the device asks for the answer of a push it sent with later and the hub answered with queued; 404 not_found when the hub does not hold that push any more, then the device sends the items again",
+  "type": "object",
+  "properties": {
+    "push": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "the ID the hub named in queued"
+    }
+  },
+  "required": [
+    "push"
+  ],
+  "additionalProperties": false
+}

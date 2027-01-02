@@ -236,6 +236,7 @@ def test_children_and_unassigned_workgroups(world: World, fleet: Fleet) -> None:
             "transition_resets": True,
             "starts_ahead": True,
             "start_steps_ahead": True,
+            "outbox_answers_later": True,
             "run_vm_lifetime": run_lifetime.policy(desk.hub.config.features),
             "test_run_files": run_files.policy(desk.hub.config.features),
             # ADR-1882: the hub's Review 2 model of each base with a preferred one, whatever the acceptance says

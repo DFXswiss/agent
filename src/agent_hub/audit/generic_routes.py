@@ -13,7 +13,9 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   device and its free memory, every 15 seconds while there are any (05-runner.md section 11.3); the transitions of a
   login's request and the write of its record are the trace;
 * it carries data whose own records are their trace: `POST /v1/device/outbox` (telemetry items - usage, metrics,
-  quotas, VM states - stored with the outbox receipt; events, transitions and audit items write their own rows) and
+  quotas, VM states - stored with the outbox receipt; events, transitions and audit items write their own rows) with
+  `POST /v1/device/outbox/answer`, which hands out the answer of such a push and stores nothing (their write log rows
+  wait for their place while another transaction holds the audit lock, `agent_hub.audit.readwait.OUTBOX_ROUTES`), and
   `POST /v1/device/requests/{id}/responses` (encrypted response parts; the state changes write `device_request.*`), and
   `PUT /v1/device/contexts/{object}/chunks/{index}` (sealed chunks of a context checkpoint, 128 for one of 32 MiB; the
   commit writes `session.context_saved`, a quota refusal `session.context_refused`, ADR-072; the accepted
@@ -137,6 +139,7 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/recovery/finish"),
         ("POST", "/v1/vnc/{request}/passes"),
         ("POST", "/v1/device/outbox"),
+        ("POST", "/v1/device/outbox/answer"),
         ("POST", "/v1/device/renewal-claims"),
         ("POST", "/v1/device/sign-in-places"),
         ("POST", "/v1/device/work-start"),

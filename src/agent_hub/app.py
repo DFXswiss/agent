@@ -68,6 +68,7 @@ from agent_hub.notifications import preferences
 from agent_hub.notifications import signals as notification_signals
 from agent_hub.operations import limits as operation_limits
 from agent_hub.orgs import logs as org_logs
+from agent_hub.outbox import later as outbox_answers
 from agent_hub.platform import fleet_store
 from agent_hub.platform.routes import fleet_builds
 from agent_hub.prflow import ready_writer
@@ -254,6 +255,13 @@ def _merging_stopped(*, installed: bool) -> None:
     ready_writer.unregister()
 
 
+async def _accepted_ended() -> None:
+    """What a request accepted and left running ends while the pool and the live bus are open: the log queries record
+    their outcome, then the outbox pushes that wait for their turn end."""
+    await log_answers.stop()
+    await outbox_answers.stop()
+
+
 async def _answers_stopped(app: FastAPI, context: HubContext) -> None:
     """The answers made outside the requests end before the pool closes: a running build of the fleet's answer, the
     summary of the subscriptions being made, and the verification of a membership log."""
@@ -379,7 +387,7 @@ def create_app(
         finally:
             await _shutdown_begun(context, stream)
             dfx_socket_key.stop()  # a pending key delivery ends now, not at its deadline (ADR-1759 section 5)
-            await log_answers.stop()  # the accepted log queries record their outcome while the pool is open
+            await _accepted_ended()
             await runner.stop()
             _merging_stopped(installed=installed)
             await read_log.stop()

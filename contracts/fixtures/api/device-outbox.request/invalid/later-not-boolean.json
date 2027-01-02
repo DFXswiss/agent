@@ -1,0 +1,15 @@
+{
+  "items": [
+    {
+      "origin_seq": 5042,
+      "item_kind": "session_transition",
+      "body": {
+        "session_id": "01930028-0000-7000-8000-000000000028",
+        "state": "idle",
+        "reason": null,
+        "at": "2027-01-02T12:00:00.000Z"
+      }
+    }
+  ],
+  "later": 1
+}

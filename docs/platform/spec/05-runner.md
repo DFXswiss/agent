@@ -623,6 +623,10 @@ Steps (each idempotent):
   `failed` goes with the outbox alone while an item before it there reports a prompt of the task as withdrawn or refused, an instruction of the session as refused, or the refusal of its model access (`access_refused`): the hub decides on the next attempt by them.
   The first turn and what follows it go with the outbox alone, so a turn that is over never reads as work for as long as the outbox runs behind (KONZEPT E-106).
   A daemon that starts takes up the starts whose steps an earlier one left in the outbox, and those the device state still names in a state of their start.
+  While the device state says `outbox_answers_later: true` every push, one with `ahead` included, says `later: true` (ADR-048).
+  Answered `queued`, the runner asks for the push's own answer every 250 ms (`POST /v1/device/outbox/answer`, `sync.push.ANSWER_ASK_S`); until it is there the push counts as on the way and the position stays.
+  `404 not_found` is handled as a failed push: the same items go again after the backoff.
+  A hub that refuses `later` all the same gets the push at once without it, and no `later` until a device state names the field again.
   Outbox content is kept as plaintext encrypted with
   the storage key (the combined body of a divided `runtime` item stands in the clear beside it, as it did in
   `runner.billing_item`: IDs, capacity and times); events are sealed at the first push attempt and the sealed bytes are reused for every retry,

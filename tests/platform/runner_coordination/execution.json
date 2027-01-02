@@ -357,6 +357,7 @@
     },
     "agent_runner.sync.push": {
       "/v1/device/outbox": "execution:support",
+      "/v1/device/outbox/answer": "execution:support",
       "/v1/device/state": "execution:support"
     },
     "agent_runner.sync.ws": {
