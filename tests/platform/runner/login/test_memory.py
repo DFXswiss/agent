@@ -1,5 +1,5 @@
-"""U-RUN-login: the reading of a device's free memory (`login.memory`). No login uses it any more (rule E-110); the module
-stays until the change that removes the login container."""
+"""U-RUN-login: the reading of a device's free memory (`login.memory`). No login uses it any more (rule E-110); the
+module stays until the change that removes the login container."""
 
 from __future__ import annotations
 

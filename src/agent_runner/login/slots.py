@@ -2,7 +2,7 @@
 
 No login uses this module any more: a login runs in an ordinary work VM and takes its room from the queue of the work
 VMs, without a place, an order or a memory bound of its own (rule E-110, ADR-538 section 2a). The change that removes
-the login container removes this module, `login.memory` and the hub's side too. What follows describes the module itself.
+the login container removes this module, `login.memory` and the hub's side too. What follows describes the module.
 
 An automatic sign-in runs its program and a browser of its own, with a bound of memory for each (`login.container`).
 Any number may be asked for at once. How many run, and in which order the others follow, the hub decides

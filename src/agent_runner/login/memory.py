@@ -8,8 +8,8 @@ ADR-538 section 2a). Only `login.slots`, which no login uses either, still does;
   limit less what the slice uses, without the file cache the kernel gives back first.
 - **macOS**: the installed memory less what the newest `vm_stat` probe names as used (`vm.capacity.fresh_used_mib`).
 
-`low` was the bound of the login container (less than `LAST_MIB` free: no start); nothing calls it since no login starts a
-container.
+`low` was the bound of the login container (less than `LAST_MIB` free: no start); nothing calls it since no login starts
+a container.
 """
 
 from __future__ import annotations
