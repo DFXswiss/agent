@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-attention-organizations.request.json",
+  "title": "GET /v1/me/attention/organizations request",
+  "description": "query parameters (03-api.md section 4.6): of, the tasks that count, and without, the organization that is left out, the one the page shows itself; both required. since only with of=done and at most two days back (else 400 request_invalid with the pointer /since), default the last 24 hours. before continues a page, limit 1 to 10 (default 10).",
+  "type": "object",
+  "properties": {
+    "of": {
+      "type": "string",
+      "enum": [
+        "answer",
+        "person",
+        "merge",
+        "decision",
+        "stuck",
+        "paused",
+        "pull",
+        "result",
+        "todo",
+        "unknown",
+        "pending",
+        "working",
+        "open",
+        "done"
+      ],
+      "description": "a situation of the open tasks, open for all open tasks, or done for the tasks closed since a time"
+    },
+    "without": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "since": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "before": {
+      "$ref": "../common.json#/$defs/q_before"
+    },
+    "limit": {
+      "type": "string",
+      "pattern": "^([1-9]|10)$"
+    }
+  },
+  "required": [
+    "of",
+    "without"
+  ],
+  "additionalProperties": false
+}
