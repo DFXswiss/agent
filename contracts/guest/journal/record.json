@@ -2389,7 +2389,7 @@
     },
     "body_hub_relay": {
       "type": "object",
-      "description": "a signed hub request of the orchestrator's agent tool, forwarded unchanged by the runner (05-runner.md section 17.2)",
+      "description": "a signed hub request of the orchestrator's agent tool, forwarded unchanged by the runner (05-runner.md section 17.2); with upgrade the signed upgrade request of a WebSocket the runner opens at its hub (GET, no body; section 17.2a)",
       "properties": {
         "pending_id": {
           "$ref": "../../common.json#/$defs/uuid"
@@ -2414,6 +2414,10 @@
         },
         "body": {
           "$ref": "../../common.json#/$defs/b64u"
+        },
+        "upgrade": {
+          "type": "string",
+          "const": "websocket"
         }
       },
       "required": [

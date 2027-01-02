@@ -24,6 +24,13 @@ session users (and Claude Code) can neither read the key nor start the tool.
   journaled as the pending call ``relay`` (``hub.relay``) of the orchestrator session while the handover or the claim
   is recorded; waits ``RELAY_WAIT_SECONDS`` for the runner's answer (``POST /v1/relay/{id}/answer``) and returns it,
   or the runner's refusal (``refused``, ``hub_unreachable``, ``too_large``) or ``timeout`` as the error code.
+* ``stream_open(args)``, ``stream_send(args)``, ``stream_recv(args)`` (ops ``stream.open``, ``stream.send``,
+  ``stream.recv`` on ``orch.sock``; 05-runner.md section 17.2a, ADR-5546): a WebSocket of the tool at the hub - the
+  tunnel of a screen. Its signed upgrade request is journaled as a relay with ``upgrade`` while the claim is recorded;
+  the runner opens the socket at the hub and answers the hub's status, ``101`` for an open stream. The messages then
+  pass through ``relaystream.Streams`` in memory (``POST /v1/relay/{id}/stream/down`` and ``.../stream/up`` are the
+  runner's side), never through the journal. A stream is named by its pending call, which only the tool that opened
+  it learns; it ends with the orchestrator.
 * ``mcp_socket(session_id)`` (op ``orchestrator.mcp`` on ``api.sock``): the tool's MCP socket for the session that is
   the claimed orchestrator while it starts or runs (``SERVED_STATES``), ``not_found`` for every other session.
 * ``launch_configs(context, session_id)``: every launch of the claimed orchestrator's session carries the second MCP
@@ -118,7 +125,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from agent_guest import transcribe
+from agent_guest import relaystream, transcribe
 from agent_guest.journal import JournalError, canonical
 from agent_guest.state import INACTIVE_STATES
 
@@ -149,6 +156,8 @@ PHASES = ("keys", "handover", "claimed", "failed")
 RELAY_PHASES = frozenset({"handover", "claimed"})
 RELAY_ERRORS = frozenset({"refused", "hub_unreachable", "too_large"})
 RELAY_WAIT_SECONDS = 40.0
+STREAM_OPEN_STATUS = 101
+"""The status of a relay answer that opened a stream: the hub switched protocols (``stream_open``)."""
 TOOL_TIMEOUT_SECONDS = 120.0
 FILE_TOOL_TIMEOUT_SECONDS = 600.0
 """The bound of the tool's run for a Telegram picture or file (``telegram_file``, ADR-908): it seals the file and
@@ -544,6 +553,8 @@ class Orchestrator:
     waits_fresh: Callable[[str], bool] | None = None
     """Whether a session waits in its terminal for its first prompt without one of its own (None:
     ``sessions.SessionManager.waits_fresh``; the tests replace it)."""
+    streams: relaystream.Streams = field(default_factory=relaystream.Streams)
+    """The WebSocket streams the tool opened through the relay (``stream_open``); they end with the orchestrator."""
     _reloading: set[str] = field(default_factory=set, init=False)
     _unlisted: dict[str, float] = field(default_factory=dict, init=False)
     """The sessions whose imported orchestrator's tools their agent has not listed yet (``awaits_tools``), with the
@@ -816,6 +827,73 @@ class Orchestrator:
         if refused is not None:
             raise OrchestratorError(refused if refused in RELAY_ERRORS else "unavailable")
         return dict(answer)
+
+    def stream_open(self, args: Mapping[str, Any]) -> dict[str, Any]:
+        """Op ``stream.open {target, headers}`` on ``orch.sock`` (module docstring): ``{status: 101, stream}`` once
+        the hub upgraded the request, ``{status}`` with the hub's own status when it did not; the relay's error codes
+        otherwise, and ``busy`` while ``relaystream.MAX_STREAMS`` are open."""
+        record = self.record()
+        if record is None or record.phase != "claimed":
+            raise OrchestratorError("refused")
+        session_id = record.session_id
+        if self._session_state(session_id) in (None, *INACTIVE_STATES):
+            raise OrchestratorError("refused")
+        if set(args) != {"target", "headers"}:
+            raise OrchestratorError("request_invalid")
+        body = {
+            "method": "GET",
+            "target": args["target"],
+            "headers": args["headers"],
+            "body": "",
+            "upgrade": "websocket",
+        }
+        try:
+            stream_id = self.streams.create(session_id, lambda: self.context.pending.create(session_id, "relay", body))
+        except relaystream.StreamError as failure:
+            raise OrchestratorError(failure.code) from None
+        except JournalError as failure:
+            code = "unavailable" if failure.code == "unavailable" else "request_invalid"
+            raise OrchestratorError(code) from None
+        opened = False
+        try:
+            answer = self.context.pending.wait(stream_id, RELAY_WAIT_SECONDS, session_id)
+            if answer is None:
+                raise OrchestratorError("timeout")
+            refused = answer.get("error")
+            if refused is not None:
+                raise OrchestratorError(refused if refused in RELAY_ERRORS else "unavailable")
+            status = answer.get("status")
+            opened = status == STREAM_OPEN_STATUS
+            return {"status": status, "stream": stream_id} if opened else {"status": status}
+        finally:
+            if not opened:
+                self.streams.drop(stream_id)
+
+    def stream_send(self, args: Mapping[str, Any]) -> dict[str, Any]:
+        """Op ``stream.send {stream, messages, end?}``: the tool's messages of a stream it opened, and its end."""
+        stream_id, messages, end = args.get("stream"), args.get("messages"), args.get("end")
+        if not set(args) <= {"stream", "messages", "end"} or not isinstance(stream_id, str):
+            raise OrchestratorError("request_invalid")
+        if not isinstance(messages, list) or end not in (None, "closed"):
+            raise OrchestratorError("request_invalid")
+        try:
+            self.streams.send(stream_id, messages, end)
+        except relaystream.StreamError as failure:
+            raise OrchestratorError(failure.code) from None
+        return {}
+
+    def stream_recv(self, args: Mapping[str, Any]) -> dict[str, Any]:
+        """Op ``stream.recv {stream, wait}``: ``{messages, end}``, the hub's next messages of a stream the tool opened
+        (waiting up to ``wait`` seconds) and, after the last one, why it ended."""
+        stream_id, wait = args.get("stream"), args.get("wait")
+        if set(args) != {"stream", "wait"} or not isinstance(stream_id, str):
+            raise OrchestratorError("request_invalid")
+        if isinstance(wait, bool) or not isinstance(wait, int | float):
+            raise OrchestratorError("request_invalid")
+        try:
+            return self.streams.recv(stream_id, float(wait))
+        except relaystream.StreamError as failure:
+            raise OrchestratorError(failure.code) from None
 
     def mcp_socket(self, session_id: str) -> str:
         record = self.record()
@@ -1151,6 +1229,7 @@ class Orchestrator:
         dropped - the user's content does not outlive the orchestrator it was for, also when stopping the tool or
         removing the record fails (the transcripts go first)."""
         self._forget_transcripts()
+        self.streams.end_all()
         self._release(record)
         self.tool.stop()
         self._save(None)

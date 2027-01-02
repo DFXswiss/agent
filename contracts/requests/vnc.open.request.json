@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/requests/vnc.open.request.json",
   "title": "device request body vnc.open",
-  "description": "the owner asks for a VNC connection to the screen of a sandbox that waits for a human (ADR-106): kind login (id = the claude.login request whose check for humans waits) or session (id = the session whose platform browser is open) or mac (id = a session whose dedicated Mac is assigned, ADR-325 section 4). The owner or an active agent of the owner sends it (ADR-106 section 3b; the hub refuses it to an agent paired to a platform session); no follow-up requests. owner (ADR-1892): the organization whose subscription's login waits (kind login); the sender is an active admin of it or that admin's agent, the device holds its credential key, and the request names the organization (org_id) at the hub",
+  "description": "the owner asks for a VNC connection to the screen of a sandbox that waits for a human (ADR-106): kind login (id = the claude.login request whose check for humans waits) or session (id = the session whose platform browser is open) or mac (id = a session whose dedicated Mac is assigned, ADR-325 section 4). The owner or an active agent of the owner sends it (ADR-106 section 3b; the hub refuses it to an agent paired to a platform session). One follow-up form, join (ADR-5429): the owner's agent with full access asks for the key of a screen the owner opened as a person, while the root is offered; the device answers the follow-up {step: vnc} with the same key and one-time password, sealed to the agent, and the root's connection goes on; the hub stores such a follow-up of an agent only with full access. owner (ADR-1892): the organization whose subscription's login waits (kind login); the sender is an active admin of it or that admin's agent, the device holds its credential key, and the request names the organization (org_id) at the hub",
   "oneOf": [
     {
       "type": "object",
@@ -46,6 +46,20 @@
       "required": [
         "kind",
         "id"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "join": {
+          "type": "boolean",
+          "const": true,
+          "description": "a follow-up only (ADR-5429): the key of the screen the root offers"
+        }
+      },
+      "required": [
+        "join"
       ],
       "additionalProperties": false
     }

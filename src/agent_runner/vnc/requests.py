@@ -32,6 +32,13 @@ request a newer one of the same screen replaced (`Screens.start`, `Screens.stop`
 sandbox's display is gone), `screen_unreachable` (the sandbox does not answer), `screen_not_started` (the VNC server
 failed) or `upstream_error` (any other cause, `failure_code`). Meanwhile the platform browser of a session stays open
 and the session does not act in it (`Offer.hold`, ADR-106 section 4a).
+
+**Joining.** While a screen the owner opened as a person is offered, the owner's agent may ask for its key with a
+follow-up `{join: true}` (ADR-5429): the hub stores such a follow-up of an agent only with full access, the request
+service verifies against the logs that the owner's own principal signed it, and the device asks the hub once more
+directly before it answers (`Flow.confirm`). The answer is the offer itself, sealed to the one who asked and never
+logged; it is not final, so the root's connection goes on and still has one client end. A follow-up of anything else,
+or of a screen an agent opened, is answered `failed` `forbidden` and changes nothing.
 """
 
 from __future__ import annotations
@@ -47,7 +54,7 @@ from websockets.exceptions import ConnectionClosed, WebSocketException
 
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.mac.screen import mac_offer
-from agent_runner.requests.service import Flow
+from agent_runner.requests.service import UNREACHABLE, Flow, FollowUp, RequestClosed
 from agent_runner.requests.shape import CODES
 from agent_runner.sessions import records
 from agent_runner.sync.ws import websocket_connect
@@ -69,6 +76,8 @@ PAIR_SECONDS = 120.0
 CHECK_SECONDS = 5.0
 MARGIN_SECONDS = 5.0
 """The end of a request's time that no connection uses: the VNC server stops and the final response goes out in it."""
+JOIN = {"join": True}
+"""The body of the one follow-up of a `vnc.open` (`contracts/requests/vnc.open.request.json`)."""
 JOIN_PAUSES = (1.0, 3.0)
 """Seconds before the second and the third try to join the tunnel at the hub (`hub_end`)."""
 CAUSES = {
@@ -308,7 +317,12 @@ async def _offered(flow: Flow, offer: Offer, watch: Watch | None, opts: VncOptio
         idle = max(1, round(opts.idle))
         body = {"step": "vnc", "key": b64u_encode(key), "password": password, "idle_seconds": idle}
         await flow.respond(body)
-        reason = await serve(flow, offer, key, opts)
+        joiners = asyncio.ensure_future(_joiners(flow, body))
+        try:
+            reason = await serve(flow, offer, key, opts)
+        finally:
+            joiners.cancel()
+            await asyncio.gather(joiners, return_exceptions=True)
     except ScreenError as error:
         _line(flow, f"start_failed reason={error.reason}")
         await _fail(flow, failure_code(error.reason))
@@ -319,6 +333,37 @@ async def _offered(flow: Flow, offer: Offer, watch: Watch | None, opts: VncOptio
         await screens.stop(offer, mine)
     _line(flow, f"closed reason={reason}")
     await flow.respond({"step": "done", "reason": reason}, final=True)
+
+
+async def _joiners(flow: Flow, offered: Mapping[str, object]) -> None:
+    """Answer the follow-ups of an offered screen until the connection ends (module docstring, **Joining**)."""
+    while True:
+        follow_up = await flow.wait_follow_up(max(flow.remaining(), 1.0))
+        if follow_up is None:
+            continue
+        try:
+            await _joiner(flow, follow_up, offered)
+        except RequestClosed as closed:
+            if closed.code != UNREACHABLE:
+                _line(flow, "join_refused reason=closed")
+                continue
+            # the hub did not answer: nobody was refused, so the one who asked hears that and may ask again
+            _line(flow, f"join_unanswered reason={UNREACHABLE}")
+            with contextlib.suppress(RequestClosed):
+                await flow.respond({"step": "failed", "code": "upstream_error"}, to=follow_up)
+
+
+async def _joiner(flow: Flow, follow_up: FollowUp, offered: Mapping[str, object]) -> None:
+    """One follow-up: `forbidden` unless the owner opened the screen as a person and the follow-up asks to join it;
+    else the hub is asked once more whether it still serves both requests (`Flow.confirm`: an agent revoked since is
+    refused there), and the answer is the offer, sealed to the one who asked."""
+    if not flow.person or follow_up.request.body != JOIN:
+        _line(flow, "join_refused reason=forbidden")
+        await flow.respond({"step": "failed", "code": "forbidden"}, to=follow_up)
+        return
+    await flow.confirm(to=follow_up)
+    _line(flow, f"joined by={'person' if follow_up.request.person else 'agent'}")
+    await flow.respond(offered, to=follow_up)
 
 
 HANDLERS: Mapping[str, Callable[..., Any]] = {"vnc.open": vnc_open}

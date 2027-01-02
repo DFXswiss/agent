@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/guest/relay-stream-up.response.json",
+  "title": "guest POST /v1/relay/{id}/stream/up response",
+  "description": "The tool's next messages of a relayed WebSocket and, once the last one was taken, why the stream ended: closed (the tool closed it), abandoned (the tool stopped asking), overflow (a side did not keep up), ended (the orchestrator ended), unreachable (the runner stopped asking); null while it is open (05-runner.md section 17.2a).",
+  "type": "object",
+  "properties": {
+    "messages": {
+      "$ref": "objects.json#/$defs/relay_stream_messages"
+    },
+    "end": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "closed",
+            "abandoned",
+            "overflow",
+            "ended",
+            "unreachable"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "messages",
+    "end"
+  ],
+  "additionalProperties": false
+}

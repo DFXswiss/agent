@@ -20,6 +20,11 @@ The handler runs in the journal page's transaction and answers in the background
 
 At most `MAX_RELAYS_PER_SESSION` relays of one session run at a time (more are refused); a pending call is taken
 once even when its page is read again.
+
+A record with `upgrade` (`"websocket"`, method `GET`, no body) is the signed upgrade request of a WebSocket the tool
+needs at the hub, the tunnel of a screen (05-runner.md section 17.2a, ADR-5546). It is admitted by the same rules and
+then served by `stream.serve` instead of `forward`: the runner opens the socket at its hub, answers `{status: 101}`
+(or the hub's own status, or `hub_unreachable`) and carries the messages until one side ends.
 """
 
 from __future__ import annotations
@@ -39,7 +44,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.guestlink.client import JournalRecord
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.httpshare import AsyncClient, tls_context
-from agent_runner.orchestrator import store
+from agent_runner.orchestrator import store, stream
 from agent_runner.orchestrator.env import OrchestratorEnv, orchestrator_for
 from agent_runner.orchestrator.work import org_reason
 from agent_runner.sessions.journal import JournalRecordInvalid
@@ -48,6 +53,8 @@ from agent_runner.vm.records import VmRow
 
 KIND = "hub.relay"
 METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
+UPGRADE = "websocket"
+"""The value of `upgrade` in a record that opens a stream (`stream`)."""
 MAX_BODY = 2 * 1024 * 1024
 MAX_RESPONSE = 8 * 1024 * 1024
 MAX_TARGET = 4096
@@ -81,6 +88,8 @@ class Relay:
     target: str
     headers: dict[str, str]
     body: bytes
+    upgrade: bool = False
+    """The signed upgrade request of a WebSocket the runner opens at its hub (`stream`), never a request."""
 
 
 def _target(value: object) -> bool:
@@ -103,8 +112,11 @@ def parse(body: Mapping[str, Any]) -> Relay:
     pending_id, method, target, headers, raw = (
         body.get(key) for key in ("pending_id", "method", "target", "headers", "body")
     )
+    upgrade = "upgrade" in body
+    if upgrade and (body["upgrade"] != UPGRADE or method != "GET" or raw != ""):
+        raise JournalRecordInvalid(KIND)
     if (
-        set(body) != {"pending_id", "method", "target", "headers", "body"}
+        set(body) - {"upgrade"} != {"pending_id", "method", "target", "headers", "body"}
         or not isinstance(pending_id, str)
         or not _UUID_RE.fullmatch(pending_id)
         or method not in METHODS
@@ -120,7 +132,7 @@ def parse(body: Mapping[str, Any]) -> Relay:
     assert isinstance(method, str)  # checked above
     assert isinstance(target, str)
     assert isinstance(headers, dict)
-    return Relay(pending_id=pending_id, method=method, target=target, headers=dict(headers), body=data)
+    return Relay(pending_id=pending_id, method=method, target=target, headers=dict(headers), body=data, upgrade=upgrade)
 
 
 def _error(code: str) -> dict[str, Any]:
@@ -137,6 +149,7 @@ class Relays:
     def __init__(self) -> None:
         self.answered: dict[str, None] = {}
         self.running: dict[str, int] = {}
+        self.streaming: dict[str, int] = {}
         self.tasks: set[asyncio.Task[None]] = set()
 
     def spawn(
@@ -182,6 +195,9 @@ class Relays:
         if env is None or session_id is None or not allowed:
             sessions.log(f"runner.orchestrator relay_refused vm_id={vm.id} session_id={session_id}")
             answer = _error("refused")
+        elif relay.upgrade:
+            await self._stream(env, vm, relay, session_id=session_id, sessions=sessions)
+            return
         else:
             key = session_id
             self.running[key] = self.running.get(key, 0) + 1
@@ -193,6 +209,30 @@ class Relays:
                     answer = await self._forward(env, relay)
             finally:
                 self.running[key] -= 1
+        await self._post(vm, relay, answer, sessions)
+
+    async def _stream(self, env: OrchestratorEnv, vm: VmRow, relay: Relay, *, session_id: str, sessions: Any) -> None:
+        """An admitted stream (`stream.serve`): its socket at the hub, its answer and its messages, until it ends."""
+
+        async def post(answer: dict[str, Any]) -> None:
+            await self._post(vm, relay, answer, sessions)
+
+        if not stream.allowed_target(relay.target):
+            env.line(f"relay_refused session_id={session_id} reason=stream_target")
+            await post(_error("refused"))
+            return
+        self.streaming[session_id] = self.streaming.get(session_id, 0) + 1
+        try:
+            if self.streaming[session_id] > stream.MAX_STREAMS_PER_SESSION:
+                env.line(f"relay_refused session_id={session_id} reason=busy")
+                await post(_error("refused"))
+                return
+            await stream.serve(env, vm, relay.pending_id, relay.target, relay.headers, post=post)
+        finally:
+            self.streaming[session_id] -= 1
+
+    @staticmethod
+    async def _post(vm: VmRow, relay: Relay, answer: dict[str, Any], sessions: Any) -> None:
         for attempt in range(ANSWER_ATTEMPTS):
             try:
                 async with await sessions.client(vm) as client:

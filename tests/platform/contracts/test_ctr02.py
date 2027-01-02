@@ -140,6 +140,10 @@ SPEC_GUEST = {
         "state files bytes type result boot_key",
     ),
     ("POST", "/v1/relay/{id}/answer"): ("status headers body error", ""),
+    # a WebSocket of the hosted orchestrator's tool through the relay: contracts/changes/ADR-5546.md (05-runner.md
+    # section 17.2a)
+    ("POST", "/v1/relay/{id}/stream/down"): ("messages end", ""),
+    ("POST", "/v1/relay/{id}/stream/up"): ("wait", "messages end"),
     ("GET", "/v1/metrics"): ("", "vm sessions services"),  # services: optional, HOT-55 (#394)
     ("POST", "/v1/profile"): (
         "process mode seconds rate threads gil idle native subprocesses",
@@ -265,6 +269,7 @@ JOURNAL_ADDITIONS = {
     # contracts/changes/GST-07.md (05-runner.md section 12 step 1); origin: a monitor's door (ADR-940 section 3)
     "operation.request": "local_check local_error origin",
     "session.file": "files deleted bytes paths reason",  # contracts/changes/HOT-06.md (summary of many files)
+    "hub.relay": "upgrade",  # contracts/changes/ADR-5546.md (the upgrade request of a relayed WebSocket)
 }
 SPEC_JOURNAL_RECORD = "seq ts session_id kind body"
 

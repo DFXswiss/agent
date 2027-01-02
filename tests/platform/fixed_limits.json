@@ -84,6 +84,7 @@
    "FILE_MAX_BODY": "size",
    "IMPORT_MAX_BODY": "size",
    "RELAY_ANSWER_MAX_BODY": "size",
+   "RELAY_STREAM_MAX_BODY": "size",
    "VOICE_MAX_BODY": "size"
   },
   "src/agent_guest/control_routes/pending.py": {
@@ -218,6 +219,12 @@
    "MAX_DESCRIPTION": "size",
    "MAX_MESSAGE": "size",
    "MAX_VALUES": "answer"
+  },
+  "src/agent_guest/relaystream.py": {
+   "MAX_BATCH": "answer",
+   "MAX_MESSAGE_CHARS": "size",
+   "MAX_QUEUE": "size",
+   "MAX_STREAMS": "rate"
   },
   "src/agent_guest/responses_usage.py": {
    "COUNT_MAX": "integer",
@@ -3232,6 +3239,9 @@
    "MAX_RELAYS_PER_SESSION": "rate",
    "MAX_RESPONSE": "size",
    "MAX_TARGET": "size"
+  },
+  "src/agent_runner/orchestrator/stream.py": {
+   "MAX_STREAMS_PER_SESSION": "rate"
   },
   "src/agent_runner/orgs/book.py": {
    "MAX_REFUSED": "answer"
@@ -7079,6 +7089,7 @@
    "/$defs/moved_target_rule/properties/version/maximum": "integer",
    "/$defs/psi_percent/maximum": "integer",
    "/$defs/question_rule/properties/reasons/maxItems": "answer",
+   "/$defs/relay_stream_messages/maxItems": "answer",
    "/$defs/vm_metrics/properties/cpu_psi_some_avg10/maximum": "integer"
   },
   "contracts/guest/orchestrator-export.response.json": {
@@ -7096,6 +7107,9 @@
   },
   "contracts/guest/relay-answer.request.json": {
    "/oneOf/0/properties/status/maximum": "external"
+  },
+  "contracts/guest/relay-stream-up.request.json": {
+   "/properties/wait/maximum": "time"
   },
   "contracts/guest/session-context-export.request.json": {
    "/properties/trees/items/properties/executable/maxItems": "answer",

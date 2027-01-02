@@ -46,7 +46,6 @@ from tests.platform.hub.personacts.support import Acts
 from tests.platform.hub.release import support as release_suite
 from tests.platform.hub.release.canary_support import Release
 from tests.platform.hub.stepconfirm.test_step_confirmation import Appointment, Person, required, victim
-from tests.platform.hub.stream import test_vnc_tunnel as screen_suite
 from tests.platform.hub.subscriptions import test_org_kas as org_kas_suite
 from tests.platform.hub.subscriptions import test_org_owned as org_owned_suite
 from tests.platform.hub.tasks.support import Desk as Tasks
@@ -338,18 +337,6 @@ def person_act(stage: Stage) -> None:
 
 
 # --- group D: screens, bridges and secrets ----------------------------------------------------------------------------
-
-
-@case("writer", session_refused=True)
-def screen_pass(stage: Stage) -> None:
-    request = screen_suite._open(stage.desk, stage.person, slot=uuid7())
-    stage.actor.browser.post(f"/v1/vnc/{request}/passes", json={})
-
-
-@case("writer", session_refused=True)
-def screen_open(stage: Stage) -> None:
-    desk, actor = stage.desk, stage.actor
-    desk.send(actor, desk.request(actor, stage.scene.device, "vnc.open", body={"kind": "login", "id": uuid7()}))
 
 
 @case("writer", session_refused=True, like="local")

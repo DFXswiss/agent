@@ -475,8 +475,11 @@ passkey is a WebAuthn `create()` ceremony; the agent tool opens the settings pag
 `PUT /v1/me/bundles/recovery` and its signed request as the proof).
 The client end of a VNC tunnel
 (`GET /v1/vnc/{request}`) is admitted and decided by its handler: the key that acts as the signer of the request holds it, so an agent with its own identity holds the screens it asked for itself for its user (ADR-106 section 3b).
-Every other key of the user is closed before anything is relayed unless it presents the person's unused one-time pass to that one screen (ADR-106 section 3a), and an agent paired to a platform session, also the hosted orchestrator's, gets none (`human_only`); for the person's own agents, the hosted orchestrator included, both are defects to be opened (ADR-4749 D2 and D3).
-`POST /v1/vnc/{request}/passes` (the pass for the helper on the person's computer, ADR-106 section 3a) is refused to an agent like every other route of this list.
+The person's agent with full access also holds the screen its person opened: the handler decides it in the transaction that admits the end, writes the audit row `agent.proof` and tells the person (ADR-5429).
+Every other key of the user is closed before anything is relayed unless it presents an unused one-time pass to that one screen (ADR-106 section 3a).
+An agent paired to a platform session sends a `vnc.open` and holds its client end only as the hosted orchestrator of a person who gave it full access: the handler decides it in the transaction that stores the request, writes the audit row `agent.proof` (`screen_open`) and tells the person (ADR-5546).
+Its tunnel runs through the relay of its session (`05-runner.md` section 17.2a), and every other agent of a session is `403 forbidden`.
+`POST /v1/vnc/{request}/passes` (the pass for the helper on the person's computer, ADR-106 section 3a) is no entry of this list any more: its handler gives the pass to the person and to the person's agent with full access, and refuses every other agent (ADR-5429).
 A person's own act on GitHub ([ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md), [ADR-3819](../adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)) is not an agent's own yet, a defect to be opened (ADR-4749 C1).
 An agent of the person asks for one (`POST /v1/orgs/{org}/person-acts` with `request` null, an entry of `ORCHESTRATOR_EXCEPTIONS`), the person confirms exactly it, and their browser signs the device request `github.person_act`; without that confirmation the hub answers `403 forbidden` (`human_only`).
 `POST /v1/orgs/{org}/person-pulls`, `GET /v1/orgs/{org}/person-acts/{act}` and `PUT /v1/me/github-account` are admitted to the person's own agents.
@@ -947,6 +950,19 @@ commands and options as `agent-platform <group> --help` lists them):
   - Effect: 1 to 100 steps `{"do": <command>, …}` in one conversation; all are checked before the first one runs; stops at the first that fails and names `step` and `steps`; a step names its files by their plain names, which `--file` and `--output` place.
 - Command: `browser handover --session S [--wait N]`
   - Effect: opens the same browser on the user's screen like `vnc --session` and returns when the user closed the viewer: `handed_over`, `screen` with the reason, and the page as it is then.
+- Command: `vnc (--join R | --pass R)`
+  - Effect: ADR-5429: the screen the user opened, for the user's agent with full access.
+    `--join` sends the follow-up `vnc.open {join: true}` of the user's request to its device, which answers with the key and the one-time password of the offered screen, sealed to the agent, and bridges it like a screen the tool asked for itself.
+    `--pass` returns the one-time pass of `POST /v1/vnc/{request}/passes` as the command's result.
+    The hub decides both for an agent with full access only (`403 forbidden` otherwise), audits `agent.proof` and tells the user.
+    In a session `--pass` runs as it is and `--join` with the view of the next command (ADR-5546).
+- Command: `vnc (--login R | --session S | --task T | --mac S | --join R) [--output FILE] [--key K] [--type TEXT] [--click X,Y[,BUTTON]] [--move X,Y] [--scroll X,Y,DIRECTION] [--pause S]`
+  - Effect: ADR-5546: the agent opens the screen and uses it itself, without a viewer of a person (`agent_platform.vncview`).
+    With `--output` or an event the tool starts no viewer and listens nowhere: it joins the tunnel, authenticates to the device's VNC server with the one-time password, sends the events in the order of the command line, asks for one whole picture, writes it as a PNG file and closes the connection.
+    The result names `local` `viewed` and `screen {width, height, events, output?, bytes?}`; nothing of the screen is printed or logged.
+    In a session this is the command's only form (`invalid_argument` `vnc_view` without it): the tunnel runs through the session's relay (`05-runner.md` section 17.2a), `--output` names a plain file name and the result of the MCP server's `run` carries the file, and `--trace` is refused (`not_in_session`).
+    The hub stores the `vnc.open` of an agent paired to a session only for the hosted orchestrator of a person who gave it full access (`403 forbidden` otherwise, `401 key_revoked` for a revoked agent), audits `agent.proof` with the act `screen_open` and tells the user.
+    A hub that refuses the tunnel is `hub_refused` with its `status`; a hub, runner or relay that was not reached is `hub_unreachable` with the reason `vnc_tunnel`; a device that did not join or whose screen ended is `device_request_failed` (`unpaired`, `screen_ended`).
 - Command: `vnc (--login R | --session S | --task T | --mac S) [--wait S] [--trace FILE]`
   - Effect: ADR-106 section 3b: the agent opens for its user the screen of a check for humans (a login's sandbox) of an open platform browser or of a dedicated Mac: `vnc.open {kind,id}` to the device, a listener on `127.0.0.1` only, the viewer started by the tool, connected (Screen Sharing on macOS, else `vncviewer`);
     the tool hands it the one-time password through a script on standard input or a pipe, never in another program's arguments or in the result (on stderr only where no viewer starts),
@@ -1220,8 +1236,9 @@ commands and options as `agent-platform <group> --help` lists them):
     a connection to the browser lost during an operation failing closed (connected again at once, the tab and its popups closed first), every popup of it closed after each operation, the tab and its popups closed at `host off` and when the bridge starts or stops; no user gesture for `evaluate`, no proxy for the connections to the endpoint;
     no worker started by the tab - every document it loads gets `worker-src 'none'`, frames in processes of their own attached before they run and given the same checks, a service worker registration that appears during an operation for an origin the tab loaded unregistered as a backstop, the tab's requests bypassing the site's service workers, no worker of the owner ever closed);
     the categories `applescript` and `browser` join `host allow`.
-    The agent of a platform session (a hosted orchestrator or hosted session) never switches, polls, answers or releases (`403 personal_agent_only`): only the user's personal agent tool is the bridge.
-    Errors: `invalid_argument` (reasons `wg`, `task`, `category`, `minutes`), `state_damaged` (`host.json`).
+    The agent of a platform session does not poll or answer (`403 personal_agent_only`): the user's personal agent tool is the bridge today, and serving from the hosted orchestrator is open work (ADR-4749 section 4, D4).
+    The user's hosted orchestrator with full access switches and releases (`host on`, `host off`, `host release` in its session, each the hub's write alone; ADR-5429 section 4); the agent of every other platform session does neither.
+    Errors: `invalid_argument` (reasons `wg`, `task`, `category`, `minutes`, and `serving` for `host on --once` or `--respect-off` in a session), `state_damaged` (`host.json`).
     The hub's long poll `POST /v1/me/host/poll` (held up to 20 s) has a higher maximum with that reason ([E-87](../KONZEPT.md#e-87), [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md))
 - Command: `diagnose [--task <id>]`
   - Effect: why a task does not start: device, assignment, model access, credentials (incl. expiry; the subscription logins of every provider, a finding only while none of them can be used; an expired one can be used only when a device renews it: an `oauth_login` with its refresh token), last transition, with `reason` and `next` from fixed lists;

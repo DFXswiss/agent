@@ -460,6 +460,10 @@
     "agent_runner.orchestrator.env": {
       "RELAY_TIMEOUT_S": "transport"
     },
+    "agent_runner.orchestrator.stream": {
+      "DRAIN_S": "transport",
+      "UP_WAIT_S": "transport"
+    },
     "agent_runner.profiling.host": {
       "STOP_SECONDS": "transport"
     },
@@ -772,6 +776,10 @@
     "agent_guest.relay_gateway": {
       "CONNECT_TIMEOUT": "transport",
       "READ_TIMEOUT": "transport"
+    },
+    "agent_guest.relaystream": {
+      "IDLE_SECONDS": "bound",
+      "WAIT_SECONDS": "transport"
     },
     "agent_guest.monitor": {
       "GRACE_SECONDS": "physics",

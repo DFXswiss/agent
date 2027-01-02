@@ -621,6 +621,42 @@
       },
       "additionalProperties": false
     },
+    "relay_stream_messages": {
+      "type": "array",
+      "description": "the messages of one call of a relayed WebSocket, in order (05-runner.md section 17.2a): {b} a binary message as b64u, {t} a text message; at most 64 KiB each",
+      "maxItems": 64,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "b": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]*$",
+                "maxLength": 87382
+              }
+            },
+            "required": [
+              "b"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "t": {
+                "type": "string",
+                "maxLength": 87382
+              }
+            },
+            "required": [
+              "t"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
     "context_exclude": {
       "type": "object",
       "description": "ADR-072 addendum 2026-12-12 (the hub stores no pictures): what a context checkpoint leaves out, decided by the hub (desired state contexts.exclude) and passed on by the runner with the export order; the guest only applies it. screenshot_dirs: workspace directories left out whole; download_dir with picture_suffixes: the files below it whose suffix is a picture suffix (compared without case); screenshot_tools: the tools whose written files (the path their answer names, wherever the agent put it) are left out; image_placeholder: the text block that replaces every image block of a .jsonl conversation line (another picture object keeps its shape, its base64/data strings replaced by the same text)",

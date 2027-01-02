@@ -5254,6 +5254,8 @@ covers that.
   - Items: none - fixed rules of ADR-1027 and E-62 (program to family, relay only for a relay-only family, a direct form only on its own family's wire); chooses nothing
 - Module: `src/agent_guest/relay_gateway.py`
   - Items: none - checks a request against its wire and hands it to the relay upstream, or in the direct form to the provider under the first program's gateway rules (its model-request slots, turn check and the provisioning's budget)
+- Module: `src/agent_guest/relaystream.py`
+  - Items: none - queues the messages of a relayed WebSocket between the orchestrator's tool and the runner (ADR-5546); bounded queues and an idle end protect the guest's memory, it chooses nothing
 - Module: `src/agent_guest/relay_grant.py`
   - Items: none - opens the session grant with the boot key (a cryptographic format)
 - Module: `src/agent_guest/responses_usage.py`
@@ -6366,6 +6368,8 @@ covers that.
   - Items: none - runs hub's items in order
 - Module: `src/agent_runner/orchestrator/store.py`
   - Items: MI-24
+- Module: `src/agent_runner/orchestrator/stream.py`
+  - Items: none - carries the messages of a relayed WebSocket between the hub and the guest unchanged (ADR-5546); the hub decides who may open the tunnel, the bounds protect the device's memory
 - Module: `src/agent_runner/orchestrator/vm_retire.py`
   - Items: MI-22
 - Module: `src/agent_runner/orchestrator/work.py`

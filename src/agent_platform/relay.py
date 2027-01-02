@@ -80,14 +80,16 @@ SESSION_REFUSED: dict[tuple[str, ...], str] = {
     # the agent that sends it (`agent_hub.merging.routes`, `modes.choice.session_agent`) - the hosted orchestrator
     # acts for its user like the user's local agents, and an agent acting as a session is refused there
     # (`mode_needs_instruction`): a session asks for its own task's merge with its operation `github.merge` (ADR-1905).
-    # the person's own laptop (ADR-904 section 4: only the personal agent tool there)
-    ("host", "on"): "switches the bridge of the person's own laptop: only the agent tool on that laptop",
-    ("host", "off"): "switches the bridge of the person's own laptop: only the agent tool on that laptop",
-    ("host", "release"): "releases the bridge of the person's own laptop: only the person or the agent tool there",
+    # the person's own laptop (ADR-904 section 4). `host on`, `host off` and `host release` are no entry since
+    # ADR-5429: they set the person's switch and release at the hub, which admits the hosted orchestrator there and
+    # refuses the agent of every other session. Serving and the gate from a session are open work, not yet opened
+    # (ADR-4749 section 4, D4): until a following pull request builds them the three commands of the gate stay here
     ("host", "confirm"): "confirms a request on the person's own laptop: an approval of the person there",
     ("host", "allow"): "allows a request on the person's own laptop: an approval of the person there",
     ("host", "revoke"): "revokes an allowance on the person's own laptop: only the agent tool on that laptop",
-    ("vnc",): "opens the VNC viewer on the person's own computer (ADR-106 section 3b)",
+    # `vnc` is no entry since ADR-5546: in a session the tool is the viewer of the screen itself (`vnc --output`, the
+    # tunnel through the relay), and the hub admits the hosted orchestrator with full access there and refuses the
+    # agent of every other session. Only its `--trace` stays with the person's computer (`LOCAL_OPTIONS`)
     # the organization's KAS login (ADR-418 as amended on 2026-12-23, the owner's order "never to a session"): no
     # session reads, stores, moves or removes it, and its password is shown to the person only; the hub refuses its
     # routes to an agent paired to a session as well (`agent_hub.credentials.orgkas.admit`). `credentials set-kas` and
@@ -144,8 +146,11 @@ LOCAL_OPTIONS: dict[tuple[str, ...], tuple[str, ...]] = {
     # `--from-gh` runs this computer's `gh auth token`; `--private-key` reads a key file of this computer (a key the
     # MCP server staged for the call is admitted, `unstaged`)
     ("github", "connect"): ("--from-gh", "--private-key"),
-    # the steps of a subscription login on the person's computer: the viewer of the screen (ADR-106 section 3b),
+    # the steps of a subscription login on the person's computer: the viewer of the screen (ADR-106 section 3b; in a
+    # session `vnc --login <request> --output <file>` opens the same screen without one, ADR-5546),
     # a person's click into that check (E-39) and replacing the mailbox passwords at the provider (`owner_only`)
+    # `vnc --trace` writes the diagnosis of a person's viewer to a path of this computer
+    ("vnc",): ("--trace",),
     ("subscriptions", "add"): ("--vnc",),
     ("subscriptions", "login"): ("--vnc",),
     ("subscriptions", "check"): ("--click",),

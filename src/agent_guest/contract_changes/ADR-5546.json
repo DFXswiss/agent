@@ -1,0 +1,12 @@
+{
+  "summary": "The guest carries a WebSocket of the claimed hosted orchestrator's tool through the relay: the journal kind hub.relay takes upgrade, and the runner hands the hub's messages in and takes the tool's out (POST /v1/relay/{id}/stream/down and /stream/up, ADR-5546).",
+  "parts": [
+    "contracts/guest/INDEX.json",
+    "contracts/guest/journal/record.json",
+    "contracts/guest/objects.json",
+    "contracts/guest/relay-stream-down.request.json",
+    "contracts/guest/relay-stream-down.response.json",
+    "contracts/guest/relay-stream-up.request.json",
+    "contracts/guest/relay-stream-up.response.json"
+  ]
+}

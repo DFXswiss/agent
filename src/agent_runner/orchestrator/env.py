@@ -43,6 +43,8 @@ class OrchestratorEnv:
     platform_root_key: str | None
     transport: httpx.AsyncBaseTransport | None = None
     timeout: float = RELAY_TIMEOUT_S
+    connect: Any = None
+    """Opens the WebSocket of a relayed stream at the hub (`stream.serve`; None: `sync.ws.websocket_connect`)."""
     relays: Any = field(default=None)
     """The background relays of the daemon (`journal.Relays`, created on first use)."""
 

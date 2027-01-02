@@ -984,7 +984,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: screen-take-over
   - Screen: screens/session (tab Browser), screens/task (chat card of an open platform browser): "Take over the screen", for the task owner only (ADR-106 section 3a)
-  - Command: `vnc --session|--task|--login|--mac` (the agent opens the screen for its user in the native viewer, connected; ADR-106 section 3b), `browser handover --session` (the same for the browser the agent operates, and it goes on afterwards)
+  - Command: `vnc --session|--task|--login|--mac` (the agent opens the screen for its user in the native viewer, connected; ADR-106 section 3b), `vnc --join|--pass` (the screen the user opened; ADR-5429), `vnc ... --output --key --click` (the agent uses it without a viewer; ADR-5546), `browser handover --session` (the same for the browser the agent operates, and it goes on afterwards)
   - State: done
 - Action: task-waiting
   - Screen: screens/task (held operations: the waiting card that asks the task owner to connect GitHub, ADR-066 as amended by ADR-636, or to take the one step that gives the connection access to the repository, ADR-077)
@@ -2533,7 +2533,8 @@ Every request is audited with its agent for its user.
   - Reason: a passkey needs the person's authenticator; a new recovery code is shown on the agent's terminal, so the person would never see it (ADR-1750 gap G1, still open); the laptop bridge is the person's own laptop (ADR-1750 §2); superseded by E-107, to be opened by groups A and D (ADR-4749 A4, A6 and D4)
 - Actions: the person's steps of a subscription login (`subscriptions add --vnc`, `subscriptions login --vnc`, `subscriptions check --click`, `subscriptions mailbox --from-kas`)
   - Hosted orchestrator: refused (`not_in_session`); the commands run without these options
-  - Reason: ADR-1528 §3: the viewer opens on the person's own computer (ADR-106 §3b), the click into a check for humans is the person's (E-39), and the provider's mailbox passwords are the owner's; superseded by E-107, to be opened by group D (ADR-4749 D3 and D5), but for the provider's own check for humans (section 6)
+  - Reason: ADR-1528 §3: the viewer opens on the person's own computer (ADR-106 §3b), the click into a check for humans is the person's (E-39), and the provider's mailbox passwords are the owner's; superseded by E-107, to be opened by group D (ADR-4749 D5), but for the provider's own check for humans (section 6)
+    The option `--vnc` starts a person's viewer by itself; the hosted orchestrator opens the same screen of a login with `vnc --login --output` and acts on it (ADR-5546)
 - Actions: org-kas-show, org-kas-store, org-kas-reveal, org-kas-move, org-kas-delete (`credentials show-kas`, `set-kas` while both `org_kas` and `org_subscriptions` are on, `reveal-kas`, `move-kas`, `delete-kas`) and the rotation of an organization that holds its KAS login (`subscriptions org-rotate`)
   - Hosted orchestrator: refused (`not_in_session`); the hub answers an agent paired to a session `403 forbidden` `human_only` on every route of `/v1/orgs/{org}/kas` and on the rotation while the organization holds the KAS login, and lists no `kas` item for it; the reveal's audit route refuses every agent
   - Reason: ADR-418 as amended on 2026-12-23, the owner's order "never to a session": the KAS login stays with the person, and an own login moves with the person's own key (ADR-1750 gap G1); superseded by E-107, to be opened by group D (ADR-4749 D5 and D6)
@@ -2613,16 +2614,16 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
   - Way without a person: `subscriptions mailbox --id --mailbox-password-stdin` stores a mailbox password the agent was given; replacing or showing the passwords at the mail provider needs the account's own identity, which only the agent of an account of an agent alone holds (ADR-418), and stays a step of the person (ADR-1528 §3) – defect to be opened, group D, ADR-4749 D5
   - Kind: outside
 - Step: action:screen-take-over
-  - Way without a person: `browser show`, `browser frames` (an agent watches the screen); `vnc --session` opens it in the native viewer on the person's computer when the person is needed (ADR-106 §3b) – defect to be opened, group D, ADR-4749 D1
+  - Way without a person: `browser show`, `browser frames` (an agent watches the screen); `vnc --session` opens it in the native viewer on the person's computer when the person is needed (ADR-106 §3b), and `vnc --join`, `vnc --pass` take the screen the person opened (ADR-5429); `vnc --session --output --key --click` uses it without a viewer, also from the hosted orchestrator (ADR-5546)
   - Kind: outside
 - Step: next:screen_not_opened
-  - Way without a person: `browser show`, `browser frames` (an agent watches the screen; only the person's own click on the page makes a link that opens it, ADR-106 §3a) – defect to be opened, group D, ADR-4749 D1
+  - Way without a person: `browser show`, `browser frames` (an agent watches the screen); `vnc --pass` takes the pass the person's click on the page takes, and `vnc --join` opens the screen the person opened (ADR-106 §3a, ADR-5429), from the hosted orchestrator with `vnc --join --output` (ADR-5546)
   - Kind: outside
 - Step: next:deploy_refused
   - Way without a person: `deploy pending` and `deploy sign` read and check every request without a person; the signature itself is made by a key the target's receiving device lists, which lies outside the platform by design, and a session or script never signs (ADR-849 sections 1 and 6) – defect to be opened, group B, ADR-4749 B4
   - Kind: outside
 - Step: next:vnc_target
-  - Way without a person: `vnc --login --session --task --mac` names exactly one screen, which opens for the person (ADR-106 §3b); without a person a login's check for humans is given up with `subscriptions check --relay` – defect to be opened, group D, ADR-4749 D3
+  - Way without a person: `vnc --login --session --task --mac` names exactly one screen, which opens for the person (ADR-106 §3b); without a person `vnc --login --output` with its events opens and uses the screen, also from the hosted orchestrator (ADR-5546), and a login's check for humans is given up with `subscriptions check --relay`
   - Kind: outside
 - Step: action:github-accounts
   - Way without a person: `github connect --from-gh`, `github connect --token` (a further own account through an existing token; the device page needs a person at GitHub)
@@ -2716,7 +2717,7 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
   - Way without a person: the person's passkey approval of a further orchestrator of an account with a passkey (concept idea 34, E-49, ADR-432): `pair --remote` – defect to be opened, group A, ADR-4749 A1
   - Kind: person
 - Step: next:not_in_session
-  - Way without a person: the account's own agent tool outside a session runs the step a session refuses (`agents confirm`, `recovery new`, `vault decide`, `host on`; an account of an agent alone needs no passkey, ADR-563 §10); in the hosted orchestrator's session it is still refused (ADR-1528 §3) – defect to be opened, groups A and D, ADR-4749 A1, A6, A11 and D4
+  - Way without a person: the account's own agent tool outside a session runs the step a session refuses (`agents confirm`, `recovery new`, `vault decide`; an account of an agent alone needs no passkey, ADR-563 §10); in the hosted orchestrator's session it is still refused (ADR-1528 §3) – defect to be opened, group A, ADR-4749 A1, A6 and A11; the laptop bridge: ADR-5429
   - Kind: built
 - Step: next:claim_held
   - Way without a person: `mission claim show` (who holds the passes and until when), `mission claim take` once the claim expired; the holder's own agent hands it over with `mission claim handover` (ADR-2807)

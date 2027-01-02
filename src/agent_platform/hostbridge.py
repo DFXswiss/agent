@@ -63,6 +63,7 @@ from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError, unanswered
 from agent_platform.hub import AgentClient
+from agent_platform.relay import relay_path
 from agent_platform.state import Home
 from agent_runner.crypto.encoding import b64u_decode, parse_json
 from agent_runner.crypto.errors import CryptoError
@@ -950,6 +951,13 @@ def _request_ok(request: Mapping[str, Any]) -> bool:
 
 
 def _on(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    """`host on`: switch the bridge on and serve it on this computer. In a session (the person's hosted orchestrator,
+    ADR-5429) the switch at the hub, as the person sets it from another computer. Serving from a session is open work
+    (ADR-4749 section 4, D4), so the options of serving are `invalid_argument` there for now."""
+    if relay_path() is not None:
+        if args.once or args.respect_off:
+            raise PlatformError("invalid_argument", reason="serving")
+        return switch(account, True)
     return serve(account, context.environ, once=args.once, respect_off=args.respect_off)
 
 
@@ -962,10 +970,14 @@ def close_browser(home: Home, environ: Mapping[str, str], user_home: Path) -> No
 
 
 def _off(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    home = account.home
-    home.ensure_dir()
-    hostgate.off_marker(home).touch(mode=0o600)
-    close_browser(home, context.environ, Path.home())
+    """`host off`: stop the bridge of this laptop and switch it off at the hub. In a session (the person's hosted
+    orchestrator, ADR-5429) the switch at the hub: no bridge is served there yet (ADR-4749 section 4, D4), and the
+    laptop's bridge stops itself when its next poll finds the switch off."""
+    if relay_path() is None:
+        home = account.home
+        home.ensure_dir()
+        hostgate.off_marker(home).touch(mode=0o600)
+        close_browser(home, context.environ, Path.home())
     return switch(account, False)
 
 

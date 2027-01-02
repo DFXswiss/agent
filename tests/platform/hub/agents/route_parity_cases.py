@@ -36,6 +36,7 @@ from tests.platform.hub.orgs.support import SESSION_VM_CPUS, new_id
 from tests.platform.hub.personacts.support import Acts, right
 from tests.platform.hub.release.canary_support import Release
 from tests.platform.hub.release.test_release_reviews import Page
+from tests.platform.hub.stream import test_vnc_tunnel as screen_suite
 from tests.platform.hub.subscriptions import test_org_kas as org_kas_suite
 from tests.platform.hub.subscriptions import test_org_owned as org_owned_suite
 from tests.platform.hub.subscriptions import test_org_rotation_parts as rotation_suite
@@ -262,6 +263,20 @@ def laptop_release(stage: Stage) -> None:
     """The person's laptop released to a workgroup of the person's private organization and taken back."""
     for enabled in (True, False):
         stage.actor.browser.put(f"/v1/workgroups/{stage.private.default_wg}/host", json={"enabled": enabled})
+
+
+@case("writer", session_refused=True)
+def screen_pass(stage: Stage) -> None:
+    """The pass to a screen the person opened (ADR-5429)."""
+    request = screen_suite._open(stage.desk, stage.person, slot=uuid7())
+    stage.actor.browser.post(f"/v1/vnc/{request}/passes", json={})
+
+
+@case("writer", session_refused=True)
+def screen_open(stage: Stage) -> None:
+    """A screen asked of a device (ADR-106 section 3b; from the hosted orchestrator ADR-5546)."""
+    desk, actor = stage.desk, stage.actor
+    desk.send(actor, desk.request(actor, stage.scene.device, "vnc.open", body={"kind": "login", "id": uuid7()}))
 
 
 @case("writer")
