@@ -14,7 +14,8 @@ import psycopg
 import pytest
 
 from agent_hub import redrepair
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.agents import pinning
+from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.crypto.ids import uuid7
 from agent_hub.measuring.rules import MOVED
 from agent_hub.pulls.redbranch import rules
@@ -179,6 +180,34 @@ def test_it_works_without_hub_leads_and_without_the_coordinator(red: Red) -> Non
     red.handed(red.orders()[0][2])
     assert red.rows("SELECT 1 FROM hub.wg_hub_leads WHERE enabled") == []
     assert red.rows("SELECT 1 FROM hub.task_mode WHERE mode = 'coordinator' AND state = 'on'") == []
+
+
+@pytest.mark.parametrize("open_task", [False, True], ids=["no task before", "after the lock of the causing task"])
+def test_a_new_task_is_chosen_and_written_under_the_audit_lock(
+    red: Red, monkeypatch: pytest.MonkeyPatch, *, open_task: bool
+) -> None:
+    """Red before: the first task's rows were written before the lock, and the choice of its program waited for the lock
+    of the creations, which take the audit lock while they hold that one."""
+    task, _ = red.task(12, state="failed" if open_task else "closed")
+    red.owned(task, red.ops.scene.reader)  # may not write any more, so the order goes to a new task
+    red.own()
+    red.broken(12)
+    chosen, seen = pinning.for_new_task, list[tuple[int, int, bool]]()
+    held = (
+        "SELECT count(*) FROM pg_catalog.pg_locks WHERE locktype = 'advisory' AND granted AND classid = 0"
+        " AND objid = %s AND objsubid = 1 AND pid = pg_backend_pid()"
+    )
+
+    def noted(connection: psycopg.Connection[Any], *args: Any, creator: pinning.Creator, **named: Any) -> Any:
+        [(locks,)] = connection.execute(held, (AUDIT_LOCK,)).fetchall()
+        [(tasks,)] = connection.execute("SELECT count(*) FROM hub.task").fetchall()
+        seen.append((locks, tasks, creator.starts))
+        return chosen(connection, *args, creator=creator, **named)
+
+    monkeypatch.setattr(pinning, "for_new_task", noted)
+    assert red.pass_() == {"ordered": 1}
+    assert seen == [(1, 1, False)]  # the audit lock, before the new task's row, and never the lock of the creations
+    assert len(red.tasks()) == 2
 
 
 # --- one repair per cause ---

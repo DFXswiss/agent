@@ -32,9 +32,11 @@ WAITING_PAGE = 10
 """The checks of one page; the answer says where the next one goes on."""
 
 _PLACE = (
-    "SELECT priority, created_at FROM hub.ci_placement WHERE id = %(before)s AND task_id = %(task)s AND wg_id = %(wg)s"
+    "SELECT p.priority, p.created_at FROM hub.ci_placement p JOIN hub.ci_check c ON c.id = p.check_id"
+    " JOIN hub.ci_head h ON h.id = c.head_id WHERE p.id = %(before)s AND h.task_id = %(task)s AND h.wg_id = %(wg)s"
 )
-"""Where the check a page goes on behind stands in the queue, also once it has a device."""
+"""Where the check a page goes on behind stands in the queue, also once it has a device or is over. Its head says whose
+it is: a placement that had ended before migration `20270101185500_ci_placement_task` names no task itself."""
 _COLUMNS = "SELECT p.id, p.check_id, p.priority, p.created_at, p.cpus, p.waits FROM"
 _OF_TASK = f"{_COLUMNS} hub.ci_placement p WHERE p.task_id = %(task)s AND p.wg_id = %(wg)s AND p.state = 'requested'"
 _OF_RUN = (

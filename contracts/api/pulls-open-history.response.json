@@ -82,12 +82,17 @@
       "properties": {
         "slot_seconds": {},
         "days": {},
-        "counts": { "properties": { "wg": { "type": "null" } } },
+        "counts": {
+          "type": "object",
+          "properties": { "wg": { "type": "null" }, "person": {}, "age": {} },
+          "additionalProperties": false
+        },
         "state": {},
         "counted_at": {},
         "failed_since": {},
         "held_since": {},
         "points": {
+          "type": "array",
           "items": {
             "type": "object",
             "properties": { "at": {}, "open": { "type": "integer" } },
@@ -116,7 +121,15 @@
         "age": {},
         "age_since": {},
         "coverage": {},
-        "points": { "items": { "type": "object", "required": ["state"] } }
+        "points": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": { "at": {}, "open": {}, "state": {} },
+            "required": ["state"],
+            "additionalProperties": false
+          }
+        }
       },
       "required": [
         "slot_seconds",
@@ -135,5 +148,6 @@
       "additionalProperties": false
     }
   ],
-  "required": ["slot_seconds", "days", "counts", "points"]
+  "required": ["slot_seconds", "days", "counts", "points"],
+  "additionalProperties": false
 }

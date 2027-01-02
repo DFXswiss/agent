@@ -1058,6 +1058,25 @@ def test_a_lost_stderr_changes_neither_the_exit_code_nor_stdout(closed: str) -> 
         assert process.wait(60) == 0
 
 
+def test_a_lost_stderr_hides_nothing_in_a_process_without_free_descriptors() -> None:
+    """Nothing can be opened in the place of stderr: the error the command ends with stays that error."""
+    code = (
+        "import resource, sys; from agent_platform import vnc; sys.stdin.read()\n"
+        "resource.setrlimit(resource.RLIMIT_NOFILE, (3, 3))\n"
+        "try:\n    try:\n        raise ConnectionError('the network is down')\n    finally:\n        vnc._say('a')\n"
+        "except OSError as error:\n    print(error)\n"
+    )
+    pipe = subprocess.PIPE
+    with subprocess.Popen([sys.executable, "-c", code], stdin=pipe, stdout=pipe, stderr=pipe) as process:
+        assert process.stdin is not None
+        assert process.stdout is not None
+        assert process.stderr is not None
+        process.stderr.close()
+        process.stdin.close()
+        assert process.stdout.read() == b"the network is down\n"
+        assert process.wait(60) == 0
+
+
 def test_without_a_stderr_nothing_goes_to_stdout(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
