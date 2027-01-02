@@ -42,7 +42,7 @@ from tests.platform.hub.openpulls.test_openpulls import (
     _steps,
 )
 from tests.platform.hub.openpulls.test_openpulls import _sweep as _sweep_with
-from tests.platform.hub.openpulls.test_wakes import AGAIN, APP, Scene, _kinds, _opened_by, _shown
+from tests.platform.hub.openpulls.test_wakes import AGAIN, APP, Scene, _adopted, _closed, _kinds, _opened_by, _shown
 from tests.platform.hub.operations.support import Ops
 
 SERVED = "dfxswiss/invented-core"
@@ -218,13 +218,39 @@ def test_an_idle_task_told_before_is_told_at_once_of_the_new_review2(ops: Ops) -
     assert _due(ops, repo) is None  # the new head has no Review 2 of another model
 
 
+def test_each_task_of_one_head_is_told_at_once_of_the_new_review2(ops: Ops) -> None:
+    """Two tasks at one unchanged head: another task adopted it and was told of the model, then it was closed, so the
+    first one is responsible again. Red without the task in `store._TOLD_REVIEW2`: the first one waited for the hour of
+    its own last notice, which named no model."""
+    now = _now(ops)
+    task, session = ops.session()
+    repo = _pull(ops, task, role=None, name=SERVED)
+    _session(ops, session, "idle", now)
+    at = now + LATER
+    assert _sweep(ops, at) == {"notice": 1}
+    _delivered(ops, session, now)
+    other, adopting = _adopted(ops, Scene(task, session, repo, now))
+    _session(ops, adopting, "idle", now)
+    _review2(ops, repo, now, model=OTHER)
+    at += timedelta(minutes=1)
+    assert _sweep(ops, at) == {"notice": 1}
+    _delivered(ops, adopting, now)
+    _closed(ops, other)
+    at += timedelta(minutes=1)
+    assert _sweep(ops, at) == {"notice": 1}
+    told = [(session, None), (adopting, PREFERRED), (session, PREFERRED)]
+    assert _orders(ops, repo) == [("notice", of, HEAD, model) for of, model in told]
+    _delivered(ops, session, now)
+    assert _sweep(ops, at + timedelta(minutes=1)) == {"told": 1}  # once per task
+
+
 def _own_with_another_model(ops: Ops) -> Scene:
     """An idle task with an own pull request whose Review 2 names another model than the decided one. It is a review
     record, and the guard runs with the test hub's own switches (`_sweep_with`): the list of the notices judges an own
     order again with them, so both must count the same Review 2."""
     now = _now(ops)
     task, session = ops.session()
-    repo = _opened_by(ops, _pull(ops, task, role=None, name=SERVED), APP)
+    repo = _opened_by(ops, _pull(ops, task, role=None, name=SERVED, changed=now), APP)
     _session(ops, session, "idle", now)
     _review2(ops, repo, now, model=OTHER, author=APP, record=True)
     return Scene(task, session, repo, now)

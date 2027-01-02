@@ -10,7 +10,7 @@ workflow run `{path, status, conclusion, order, suite}` (`order` = `(created_at,
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from datetime import datetime
 from typing import Any
 
@@ -387,6 +387,69 @@ def running(
         status_state(status) == "pending" for status in without_rows(statuses) if status["context"] not in verdicts
     )
     return {RUNNING: True} if open_workflows or open_runs or open_statuses else {}
+
+
+WORKFLOW_RED = "workflow_red"
+"""The kept fact whether a required workflow or a check run really ended without `success` (`workflow_red`), so `checks`
+stays `failure` whatever the running checks bring. `red_checks` counts neither a workflow without a failed check run nor
+a check run that ended `skipped` or `neutral`, so only this fact tells such a head from one whose checks only run
+(`agent_hub.automerge.store._told`). What did not read is no failure (`UNREAD`). Absent in the facts of a build before
+it: nobody knows."""
+UNREAD = "checks_unread"
+"""The kept fact, only ever `True`, of a build whose lists of checks or workflow runs did not read while no check,
+workflow or judgement of the hub that did read is a failure: `checks` stays `failure`, which holds the merge, and the
+task is told that nobody knows whether a check is red (`agent_hub.automerge.store.UNREAD`). `hubfacts._check_facts` sets
+it once every list is judged, and each failure found later takes it away (`add_failure`). It says nothing of other
+reads: a gate, a verdict of it, migrations or an ignored row that did not read never set it."""
+
+
+def add_failure(facts: dict[str, Any]) -> None:
+    """Write a real failure found after the lists of checks were judged into `facts`: `checks` and `red_checks`, and no
+    `UNREAD` any more. Every later source of a failure goes through here (the hub's own, no copy)."""
+    facts["checks"], facts["red_checks"] = "failure", True
+    facts.pop(UNREAD, None)
+
+
+REFUSED = "guard_refused"
+"""The kept fact, only ever `True` and only beside `UNREAD`, that the gate's verdict is red for a reason of its own
+(`rules.policy.refuses_itself`), which what did not read cannot change: the task is told `guard`, not `UNREAD`."""
+
+
+def add_proven(facts: dict[str, Any], proven: Collection[str]) -> None:
+    """Write what the rules of the gate proved (`proven`: `rules.policy.REFUSED`, `rules.gate.LIGHT_FAILED`) into the
+    `facts` of a head with `UNREAD`, for what its task is told alone: a light check that failed makes the head
+    `WORKFLOW_RED` and no longer `UNREAD`, a refusal of the gate's own is `REFUSED`. Without `UNREAD` every list read
+    and says the same itself (the hub's own, no copy)."""
+    if facts.get(UNREAD) is not True:
+        return
+    if "guard" in proven:
+        facts[REFUSED] = True
+    if "checks" in proven:
+        facts[WORKFLOW_RED] = True
+        del facts[UNREAD]
+
+
+def workflow_red(
+    workflows: tuple[str, ...],
+    names: tuple[str, ...],
+    workflow_runs: list[dict[str, Any]] | None,
+    runs: list[dict[str, Any]],
+    *,
+    verdicts: frozenset[str],
+    ignored: frozenset[int] | None,
+) -> dict[str, bool]:
+    """The fact `WORKFLOW_RED` (the hub's own, no copy). True when a required workflow (`workflows`) ended red, and when
+    a check run of `runs` ended without `success`: one `ran_state` counts, or one of a required check (`names`) as
+    `required_state` counts it, but none of `verdicts`, which the gate posts itself. Workflow runs that did not read
+    (`workflow_runs` None) are no failure. Without them nobody knows which check runs the lifecycle ignores (`ignored`
+    None), so only those of a required check count then."""
+    rest = [run for run in runs if run["name"] not in verdicts]
+    states = (
+        workflows_state(workflows, workflow_runs or []),
+        required_state(names, rest, []),
+        worst(run_state(run) for run in rest if ignored is not None and not documented_skip(run, ignored)),
+    )
+    return {WORKFLOW_RED: "failure" in states}
 
 
 LIFECYCLE_OPEN = "lifecycle_open"

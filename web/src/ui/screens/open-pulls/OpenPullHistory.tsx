@@ -11,6 +11,7 @@
 //   line; the live frame `pulls` brings the line once it is there. Where GitHub gives the hub no usable answer for that
 //   past, or the hub's budget of requests to GitHub holds its read, the page says so and since when. It says the same
 //   beside a line whose newest check at GitHub does not succeed.
+// - Where the line ended at another number than the total with every try, it says so with "Reload" instead of a line.
 // - The shared chart (`ui/charts/Chart`): the full width of its card (ADR-3670, ADR-3757), no legend, because the title
 //   names the one line, and "Data table" as the accessible alternative, in sight once it has the keyboard focus. It is
 //   the compact card of the start page, so the page keeps the height of calm rule C2 on a phone.
@@ -22,7 +23,7 @@ import type { Range } from '../../../core/monitoring/series';
 import type { AgeChoice } from '../../../core/pulls/age';
 import { DEFAULT_HISTORY_DAYS, HISTORY_DAYS, historyChartData } from '../../../core/repos/openHistory';
 import { Info } from '../../calm/Info';
-import { ReadState } from '../../calm/ReadState';
+import { FailedLine, ReadState } from '../../calm/ReadState';
 import { useQueryParam } from '../../calm/useQuery';
 import { Chart } from '../../charts/Chart';
 import { RangeSwitch } from '../../charts/RangeSwitch';
@@ -92,12 +93,23 @@ export function OpenPullHistory({
           <span data-testid="open-pulls.history.intro">{t('repos.open.history.intro')}</span>
         </Info>
       </div>
-      <ReadState
-        read={read}
-        failed="repos.open.history.failed"
-        loading="repos.open.history.loading"
-        testId="open-pulls.history"
-      />
+      {read.unsettled ? (
+        <FailedLine
+          reload={read.reload}
+          code="unsettled"
+          text={t('repos.open.history.unsettled')}
+          again="app.error.reload"
+          testId="open-pulls.history.unsettled"
+          againId="open-pulls.history.reload"
+        />
+      ) : (
+        <ReadState
+          read={read}
+          failed="repos.open.history.failed"
+          loading="repos.open.history.loading"
+          testId="open-pulls.history"
+        />
+      )}
       {answer !== null && answer.state !== 'ready' && (
         <p className="text-sm text-gray-700" role="status" data-testid={`open-pulls.history.${answer.state}`}>
           {t(answer.state === 'building' ? 'repos.open.history.building' : 'repos.open.history.none')}

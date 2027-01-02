@@ -282,6 +282,16 @@ UNKNOWN = {"data": {"repository": {"pullRequest": None}}, "errors": [{"type": "N
 GONE = {"data": {"repository": None}, "errors": [{"type": "NOT_FOUND", "message": "Could not resolve"}]}
 NO_ID = {"data": {"repository": {"pullRequest": {"id": "", "mergeQueueEntry": None}}}}
 NOT_AN_OBJECT = {"data": {"repository": {"pullRequest": "x"}}}
+NO_REPOSITORY: tuple[dict[str, Any], ...] = (
+    {},
+    {"data": None},
+    {"data": []},
+    {"data": {}},
+    {"data": {"repository": "x"}},
+    {"data": {"repository": []}},
+    {"data": {"repository": {}}},
+)
+"""Answers that leave the repository out or name it in another form than an object with the pull request or null."""
 
 
 @pytest.mark.parametrize(
@@ -398,6 +408,18 @@ def test_a_queue_entry_without_its_id_is_never_taken_for_none(entry: object) -> 
         writer(github).queued(REQUEST)
 
 
+@pytest.mark.parametrize("repository", [{}, {"pullRequest": {"id": "PR_1"}}], ids=["pull request", "queue entry"])
+def test_an_answer_that_leaves_a_field_out_is_no_absence(repository: dict[str, Any]) -> None:
+    """Review 2 of #5251: GitHub's answer leaves out the pull request or its queue entry instead of naming it null. It
+    tells nothing, so the request stays enqueued and nothing is sent. Red before: it was taken for out of the queue."""
+    github = GitHub()
+    github.on("POST", "/graphql", httpx.Response(200, json={"data": {"repository": repository}}))
+    assert writer(github).dequeue(REQUEST) is None
+    assert len(github.seen) == 1
+    with pytest.raises(WriterError, match="invalid_answer"):
+        writer(github).queued(REQUEST)
+
+
 def test_a_dequeue_github_does_not_answer_is_not_known_to_be_out() -> None:
     github = GitHub()
     github.on("POST", "/graphql", httpx.Response(502))
@@ -414,6 +436,8 @@ def test_a_dequeue_github_does_not_answer_is_not_known_to_be_out() -> None:
         ({"data": {}}, "invalid_answer"),
         (NO_ID, "invalid_answer"),
         (NOT_AN_OBJECT, "invalid_answer"),
+        # `NOT_FOUND` without a repository named null (Review 2 of #5291; red before: taken for out of the queue)
+        *(({**answer, "errors": GONE["errors"]}, "invalid_answer") for answer in NO_REPOSITORY),
     ],
 )
 def test_an_answer_that_tells_nothing_is_never_out_of_the_queue(answer: dict[str, Any], code: str) -> None:

@@ -9386,7 +9386,7 @@
     },
     "params_github_release_rules": {
       "type": "object",
-      "description": "github.release_rules (ADR-4767): the person whose hosted orchestrator asks releases one pull request that changes rules documents, at exactly this head; the hub accepts it only from an admin of the repository on GitHub, and a new head ends it",
+      "description": "github.release_rules (ADR-4767): the person whose hosted orchestrator asks releases one pull request that changes rules documents, at exactly this head; the hub accepts it only from an active admin of the organization the repository belongs to or from an admin of the repository on GitHub, and a new head ends it",
       "properties": {
         "repo": {
           "$ref": "#/$defs/repo"

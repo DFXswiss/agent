@@ -8,6 +8,7 @@ import base64
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -156,8 +157,11 @@ def own(checkpoints: Checkpoints, number: int, task: str, *, repo: str | None = 
 
 
 def set_pull(checkpoints: Checkpoints, number: int, **values: Any) -> None:
-    """Change the reader's facts of the pull request (`state`, `base`, `head_sha`)."""
+    """Change the reader's facts of the pull request (`state`, `base`, `head_sha`). Another head is a push from now on
+    (GitHub's time `updated_at` of a moment later), unless the caller says when."""
     desk = checkpoints.outbox.desk
+    if "head_sha" in values:
+        values.setdefault("updated_at", checkpoints.outbox.hub.clock() + timedelta(seconds=10))
     for column, value in values.items():
         desk.execute(
             f"UPDATE hub.core_pull SET {column} = %s WHERE repo_id = %s AND number = %s",
@@ -369,7 +373,8 @@ class Engine:
 @dataclass
 class Writer:
     """A fake writer that records its calls: `answer` is the next outcome, `done` what `merged_at` finds; `during` runs
-    inside the write (another worker acting meanwhile)."""
+    inside the write (another worker acting meanwhile), after the executor's check right before the send, as the hub's
+    own writer asks it (`Pinned.check`)."""
 
     answer: str = "merged"
     done: str | None = None
@@ -400,6 +405,8 @@ class Writer:
         return self.done
 
     def merge(self, request: Pinned, method: str) -> Written:
+        if request.check is not None:
+            request.check()
         self.calls.append((request.id, request.head_sha, method))
         if self.during is not None:
             self.during()

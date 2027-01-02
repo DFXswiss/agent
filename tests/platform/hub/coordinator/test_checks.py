@@ -216,6 +216,15 @@ def test_nothing_is_re_run_where_the_model_has_to_look(
 ) -> None:
     found = triage(Answers(answers), head_runs, **change)
     assert (found["red"], found["rerun"], found["going"]) == (True, [], False)
+    failed_read = any(isinstance(answer, GitHubAppError) for answer in answers.values())
+    assert found.get("unread", False) is failed_read  # every other empty list is a read one: no run starts again
+
+
+def test_a_red_status_beside_an_unread_run_leaves_nothing_unread() -> None:
+    """The head needs its fix whatever the run says, so a job `rerun` that was lost never waits for that read."""
+    read = Answers({notes(1): GitHubAppError("unavailable", 502)})
+    assert triage(read, [run_(1)])["unread"] is True
+    assert "unread" not in triage(read, [run_(1)], statuses=[{"context": "agent/ci", "state": "error"}])
 
 
 def test_the_verdicts_are_no_red_runs_and_are_not_read() -> None:

@@ -1,7 +1,7 @@
 """U-GST-mcp: arguments the runner's store cannot hold are refused at once (KOR-09, AUD-02 NA-11; 03-api.md section 8).
 
 A NUL character or a lone surrogate in a string, or a nesting deeper than the runner accepts, makes the runner skip
-the journal record (PostgreSQL ``jsonb``, ``agent_runner.operations.journal.storable``): the session got no answer and
+the journal record (PostgreSQL ``jsonb``, ``agent_runner.jsontext.storable``): the session got no answer and
 the call ended only after ``PENDING_SECONDS`` as ``pending_expired``. The guest answers such a call with the formal
 refusal ``params_invalid`` before anything is forwarded and journals ``platform.refused {code, tool}`` without the
 arguments.
@@ -18,7 +18,7 @@ from agent_guest.control import ControlContext
 from agent_guest.mcp import ToolCall, ToolRefused
 from agent_guest.mcp_tools import _forward
 from agent_guest.state import Session
-from agent_runner.operations import journal
+from agent_runner import jsontext
 from tests.platform.guest.mcp.conftest import McpClient
 from tests.platform.guest.mcp_tools.conftest import forwarded
 
@@ -93,5 +93,5 @@ def test_forwarding_helpers_refuse_unstorable_arguments() -> None:
 
 def test_the_guest_rule_is_the_runners() -> None:
     samples: list[Any] = [{"a": "b"}, {"a\x00": 1}, ["\udfff"], "\ud800x", {"k": [1, None, "ok"]}]
-    assert [_forward.storable(value) for value in samples] == [journal.storable(value) for value in samples]
-    assert _forward.MAX_DEPTH == journal.MAX_DEPTH
+    assert [_forward.storable(value) for value in samples] == [jsontext.storable(value) for value in samples]
+    assert _forward.MAX_DEPTH == jsontext.MAX_DEPTH

@@ -32,21 +32,23 @@ left to send, and a change is never kept untold: what fails is rolled back whole
 
 A begin is that time passed, so only the job finds it (`watch`). An end is an event the hub stores itself, so the hub
 judges the runs of the organization after the commit of each such event (`moved`), on the notification worker and never
-in a device's request; without a standstill that is one statement. The job does the same after the commit of a begin,
-for an event that committed while the begin was written. The job leaves a movement younger than `SETTLES` to
-that look; an older one it missed the job ends, and logs each as a defect of the event path (`MISSED_METRIC`, E-105).
+in a device's request; without a standstill or a kept error that is one statement. The job does the same after the
+commit of a begin, for an event that committed while the begin was written. The job leaves a movement younger than
+`SETTLES` to that look; an older one it missed the job ends, and logs each as a defect of the event path
+(`MISSED_METRIC`, E-105).
 
 A pass is one statement over the runs under way. It takes no lock and writes nothing; only for a run whose standstill
 begins or is over a transaction of its own follows, which waits for no lock: a run or an audit chain another transaction
 holds is left to the next pass. An error while it looks for the reason costs the reason alone. An error while it writes
 is logged and kept at the run with its code and since when (`stands_failed`, `stands_failed_at`), for the page and the
-tool; the next write that works empties both, as does a look that finds nothing to write.
+tool; the next write that works empties both, as does a look that finds nothing to write, also the one after an event.
 """
 
 from __future__ import annotations
 
 import logging
 import re
+import threading
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -89,27 +91,32 @@ and a night that takes over end every open job of their run (`store._end_jobs`),
 had no VM yet. Such an end is passed over: of one run at most as many as it may have placed at the same time, of several
 runs stopped one after the other those of each, until the last end of a VM that was there (F-PR5183: 2,000 of them)."""
 _MOVED = (
-    "SELECT r.id, r.org_id, r.state, r.stands_since, r.stands_failed,"
+    "SELECT r.id, r.org_id, r.state, r.stands_since, r.stands_failed, r.stands_failed_at,"
     " CASE WHEN r.created_at > %(since)s THEN r.created_at WHEN org.at > %(since)s THEN org.at"
     " ELSE greatest(r.created_at, org.at, (SELECT greatest(max(j.waits_since),"
     " max(j.ended_at) FILTER (WHERE j.started_at IS NOT NULL OR r.state = 'publishing'))"
-    " FROM hub.measuring_job j WHERE j.run_id = r.id)) END"
+    " FROM hub.measuring_job j WHERE j.run_id = r.id)) END, r.xmin::text"
     f" FROM hub.measuring_run r, LATERAL (SELECT CASE WHEN r.state IN ('measuring', 'entering') THEN {_ORG_MOVED} END"
     " AS at) org WHERE r.ended_at IS NULL"
 )
-"""The runs under way, at most one per repository (`measuring_run_active`), and when something moved each last. Only
-where nothing of the organization did within `rules.STANDS` are the VMs of the run read."""
+"""The runs under way, at most one per repository (`measuring_run_active`), when something moved each last and the
+version of its row. Only where nothing of the organization did within `rules.STANDS` are the VMs of the run read."""
 _UNDER_WAY = _MOVED + " ORDER BY r.created_at, r.id"
-_STANDING = _MOVED + " AND r.org_id = %(org)s AND r.stands_since IS NOT NULL ORDER BY r.created_at, r.id"
+_STANDING = (
+    _MOVED + " AND r.org_id = %(org)s AND (r.stands_since IS NOT NULL OR r.stands_failed IS NOT NULL)"
+    " ORDER BY r.created_at, r.id"
+)
 _HELD = _MOVED + " AND r.id = %(run)s FOR NO KEY UPDATE OF r SKIP LOCKED"
 """One of them, held for the write unless another transaction holds it."""
 _STANDS = (
     "SELECT r.org_id, EXISTS (SELECT FROM hub.measuring_run s"
-    " WHERE s.org_id = r.org_id AND s.ended_at IS NULL AND s.stands_since IS NOT NULL)"
+    " WHERE s.org_id = r.org_id AND s.ended_at IS NULL"
+    " AND (s.stands_since IS NOT NULL OR s.stands_failed IS NOT NULL))"
     " FROM hub.measuring_run r WHERE r.id = coalesce(%(run)s::uuid,"
     " (SELECT j.run_id FROM hub.measuring_job j WHERE j.id = %(job)s::uuid))"
 )
-"""The organization of a run or of a job's run, and whether any run under way of the organization stands still."""
+"""The organization of a run or of a job's run, and whether any run under way of the organization stands still or has
+an error kept."""
 _PLACED = (
     f"SELECT j.run_id, j.device_id::text, v.job_id IS NOT NULL FROM hub.measuring_job j LEFT JOIN {_THERE}"
     " WHERE j.org_id = %s AND j.state = 'placed' AND (v.job_id IS NOT NULL OR j.placed_at <= %s)"
@@ -117,37 +124,56 @@ _PLACED = (
 """The placed VMs of the organization that are there, and those their devices had long enough to start: one placed just
 before the look kept nothing from moving."""
 _REFUSED = (
-    "SELECT coalesce(refused_why, reason) FROM hub.measuring_job WHERE run_id = %s AND ended_at IS NULL"
-    " AND refused_at > %s ORDER BY refused_at DESC, id LIMIT 1"
+    "SELECT coalesce(j.refused_why, j.reason), j.run_id = %(run)s FROM hub.measuring_job j"
+    " JOIN hub.measuring_run r ON r.id = j.run_id WHERE r.org_id = %(org)s AND r.ended_at IS NULL"
+    " AND j.ended_at IS NULL AND j.refused_at > %(moved)s"
+    f" AND (j.run_id = %(run)s OR coalesce(j.refused_why, j.reason) <> '{rules.NO_ORDER}')"
+    " ORDER BY j.run_id <> %(run)s, j.refused_at DESC, j.id LIMIT 1"
 )
-"""Why a VM of the run was given back last, since something moved the run. A refusal from before the column
-`refused_why` has its code in `reason` alone, until the next placement empties it."""
-_FAILED = (
-    "SELECT org_id, stands_failed FROM hub.measuring_run WHERE id = %s AND ended_at IS NULL"
-    " AND stands_since IS NOT DISTINCT FROM %s FOR NO KEY UPDATE SKIP LOCKED"
-)
-"""The run, held, unless another look wrote since then what this one could not."""
-_UNTOLD: set[UUID] = set()
-"""The runs under way whose code this process kept without its frame (`_failing`). A restart ends the open connections
-of its browsers, which then read the page anew, so nothing of it is stored."""
+"""Why a VM of the run was given back last since something moved the run, and True; else why a device gave back one of
+another run of the organization, and False: that the hub has no order for another repository says nothing about this
+run. A refusal from before the column `refused_why` has its code in `reason` alone, until the next placement empties
+it; then nobody knows who gave the VM back, and it says nothing about another run."""
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 
 
 @dataclass(frozen=True)
+class Untold:
+    """An error this process kept without its frame, by its code and since when."""
+
+    code: str | None
+    since: datetime | None
+
+
+_UNTOLD: dict[UUID, tuple[Untold, ...]] = {}
+"""The errors of each run under way whose frame is missing (`_failing`): the one in its row, and one whose commit gave
+no answer. It is read, set and taken away while the run is held (`_keep_code`), so no two looks send the frame of the
+same error. An error another hub replaced and put back reads as the one kept here, so the page may hear of that one
+twice. A restart ends the open connections of its browsers, which then read the page anew, so nothing of it is
+stored."""
+_MARKS = threading.Lock()
+"""Held for every change of `_UNTOLD`."""
+
+
+@dataclass(frozen=True)
 class Run:
-    """A run under way as a pass read it; `failed` is the error that keeps the hub from writing its standstill."""
+    """A run under way as a pass read it; `failed` is the error that keeps the hub from writing its standstill, since
+    `failed_at`. `version` is the one of its row (`xmin`): another look may have replaced the error and put it back,
+    with the same time, and then only the version tells that it is newer."""
 
     id: UUID
     org_id: UUID
     state: str
     stands_since: datetime | None
     failed: str | None
+    failed_at: datetime | None
     moved_at: datetime
+    version: str
 
 
 def _why(connection: store.Connection, run: Run, setting: settings.Setting | None, now: datetime, online: int) -> str:
     """Why nothing moved the run, by the first of these the hub's rows show: what its own VMs say comes before the VMs
-    of other runs, which are the reason only where they take its turn."""
+    of other runs, which are the reason only where they take its turn, or where the devices give them back."""
     if run.state in WITHOUT_VMS:
         return WITHOUT_VMS[run.state]
     placed = connection.execute(_PLACED, (run.org_id, now - rules.NOT_STARTED)).fetchall()
@@ -161,12 +187,13 @@ def _why(connection: store.Connection, run: Run, setting: settings.Setting | Non
     serving = place.serving(connection, found, (place.FEATURE,))
     if not serving:
         return NO_DEVICE
-    refused = None if own else connection.execute(_REFUSED, (run.id, run.moved_at)).fetchone()
-    if own or refused is not None:
-        return NO_ORDER if refused is not None and refused[0] == NO_ORDER else NOT_STARTED
     # waiting checks alone are never the reason: a device without a measuring VM takes one of the guaranteed share all
     # the same (`measuring.place`), so only VMs that fill that share or are on every device keep the run from its turn
     turn = len(placed) < setting.bounds.guaranteed and not serving <= {device for _run, device, _there in placed}
+    asked = {"run": run.id, "org": run.org_id, "moved": run.moved_at}
+    refused = None if own else connection.execute(_REFUSED, asked).fetchone()
+    if own or (refused is not None and (refused[1] or turn)):
+        return NO_ORDER if refused is not None and refused[0] == NO_ORDER else NOT_STARTED
     others = VM_SILENT if any(there for _run, _device, there in placed) else NOT_STARTED
     return NOT_PLACED if turn else others
 
@@ -242,42 +269,61 @@ def _code(error: Exception) -> str:
     return _CAMEL.sub("_", type(error).__name__.strip("_")).lower()[:64]
 
 
-def _keep_code(context: Any, run: Run, code: str | None, now: datetime, *, tells: bool) -> None:
+def _keep_code(context: Any, run: Run, code: str | None, times: dict[str, Any], *, tells: bool) -> bool:
     """Write the code of `_failing`, and with `tells` the frame of the page in the same transaction, also for the same
-    code while its frame is missing (`_UNTOLD`). Without `tells` only the code this look read is replaced: another one
-    is newer, and the look that kept it tells the page."""
-    with transaction(context.pool) as connection:
-        held = connection.execute(_FAILED, (run.id, run.stands_since)).fetchone()
-        if held is None or (held[1] == code and not (tells and run.id in _UNTOLD)):
-            return
-        if not tells and held[1] != run.failed:
-            return
-        connection.execute(
-            "UPDATE hub.measuring_run SET stands_failed = %(code)s, stands_failed_at = CASE WHEN %(code)s::text IS"
-            " NOT NULL THEN coalesce(stands_failed_at, %(now)s::timestamptz) END WHERE id = %(run)s",
-            {"code": code, "now": now, "run": run.id},
-        )
-        if tells:
-            store.page_changed(connection, held[0])
-        else:
-            _UNTOLD.add(run.id)  # before the commit: its answer may be lost, and a mark too many costs one frame
-    if tells:
-        _UNTOLD.discard(run.id)
+    code while its frame is missing (`_UNTOLD`). Nothing is written, and False returned, while another transaction holds
+    the run or once anything of it changed since this look read it: what another look kept is newer, and a movement may
+    have ended what this one could not write. The missing frames are taken away before the commit that sends this one,
+    so the next look that holds the run sends none of them again; where the commit fails they are missing still."""
+    told: tuple[Untold, ...] = ()
+    try:
+        with transaction(context.pool) as connection:
+            held = connection.execute(_HELD, {**times, "run": run.id}).fetchone()
+            if held is None or Run(*held) != run:
+                return False
+            marks = _UNTOLD.get(run.id, ())
+            missing = tuple(mark for mark in marks if (mark.code, mark.since) == (run.failed, run.failed_at))
+            if run.failed == code and not (tells and missing):
+                return True
+            [(since,)] = connection.execute(
+                "UPDATE hub.measuring_run SET stands_failed = %(code)s, stands_failed_at = CASE WHEN %(code)s::text IS"
+                " NOT NULL THEN coalesce(stands_failed_at, %(now)s::timestamptz) END WHERE id = %(run)s"
+                " RETURNING stands_failed_at",
+                {"code": code, "now": times["now"], "run": run.id},
+            ).fetchall()
+            if tells:
+                store.page_changed(connection, run.org_id)
+                with _MARKS:
+                    told = _UNTOLD.pop(run.id, ())
+            else:  # before the commit, which may fail or lose its answer: then the error of before is still in the row
+                with _MARKS:
+                    _UNTOLD[run.id] = (*missing, Untold(code, since))
+    except Exception:
+        if told:
+            with _MARKS:
+                _UNTOLD[run.id] = (*told, *_UNTOLD.get(run.id, ()))
+        raise
+    return True
 
 
-def _failing(context: Any, run: Run, code: str | None, now: datetime) -> None:
+def _failing(context: Any, run: Run, code: str | None, times: dict[str, Any]) -> bool:
     """Keep at the run by which error the hub cannot write its standstill, since the first failure, or with None that it
     can again, and tell its page with the same commit. Nothing is written while the code stays the same, another
-    transaction holds the run or another look wrote its standstill meanwhile: the next pass comes again. Where that
-    transaction fails, None is left to the next pass, which finds the code still there. A code is then kept without the
-    frame, since the frame may be what fails, unless another look replaced meanwhile what this one read; the next look
-    with the same code sends the frame, once. An error here is logged and no more."""
+    transaction holds the run or it changed meanwhile: the next pass comes again. Where that transaction fails, None is
+    left to the next pass, which finds the code still there. A code is then kept without the frame, since the frame may
+    be what fails; the next look with the same code sends the frame, one alone. An error here is logged and no more.
+
+    A movement that commits while the error of a begin is kept finds no error to take back, so the hub looks once more
+    after that commit (`moved`), as it does after a begin. True when the run was left because it was held or changed."""
     for tells in (True, False) if code is not None else (True,):
         try:
-            _keep_code(context, run, code, now, tells=tells)
-            return
+            kept = _keep_code(context, run, code, times, tells=tells)
+            if code is not None and run.stands_since is None:
+                moved(context, run=run.id)
+            return not kept
         except Exception:
             LOG.exception("measuring: the error of the standstill of run %s could not be kept or told", run.id)
+    return False
 
 
 def _write(context: Any, runs: Iterable[Run], times: dict[str, Any], *, job: bool = False) -> tuple[int, bool]:
@@ -286,17 +332,19 @@ def _write(context: Any, runs: Iterable[Run], times: dict[str, Any], *, job: boo
     `SETTLES` after the movement. One it writes is one that path did not write in that time: a hub process that ended
     before its work ran, or a run or chain held for too long. It is logged as a defect of that path, by the ID of the
     run alone. An event that commits while a begin is written finds no standstill to end, so the hub looks once more
-    right after the commit of a begin (`moved`). An error of one run is logged, kept at that run (`_failing`) and holds
-    no other: the job looks at that run again with its next pass."""
+    right after the commit of a begin (`moved`). Only the job begins one, since a begin is that time passed; an event
+    that leaves a run standing keeps the error that holds its begin up. An error of one run is logged, kept at that run
+    (`_failing`) and holds no other: the job looks at that run again with its next pass."""
     count, left = 0, False
     for run in runs:
-        begins = run.stands_since is None and run.moved_at <= times["since"]
+        stands = run.stands_since is None and run.moved_at <= times["since"]
+        begins = job and stands
         settling = job and run.moved_at > times["now"] - SETTLES
         moved_on = run.stands_since is not None and run.moved_at > run.stands_since
         over = moved_on and not settling
         if not begins and not over:
-            if run.failed is not None and not moved_on:
-                _failing(context, run, None, times["now"])  # nothing is left to write
+            if run.failed is not None and not moved_on and not stands:
+                left = _failing(context, run, None, times) or left  # nothing is left to write
             continue
         try:
             with transaction(context.pool) as connection:
@@ -312,7 +360,7 @@ def _write(context: Any, runs: Iterable[Run], times: dict[str, Any], *, job: boo
             pass
         except Exception as error:  # one run's failure never holds the others
             LOG.exception("measuring: the standstill of run %s failed", run.id)
-            _failing(context, run, _code(error), times["now"])
+            left = _failing(context, run, _code(error), times) or left
             continue
         LOG.info("measuring: the standstill of run %s is left to a later look", run.id)
         left = True
@@ -324,15 +372,18 @@ def watch(context: Any) -> int:
     times = _times(context.clock())
     with transaction(context.pool) as connection:
         runs = [Run(*row) for row in connection.execute(_UNDER_WAY, times).fetchall()]
-    _UNTOLD.intersection_update({run.id for run in runs})
+    with _MARKS:
+        for ended in _UNTOLD.keys() - {run.id for run in runs}:
+            del _UNTOLD[ended]
     return _write(context, runs, times, job=True)[0]
 
 
 def moved(context: Any, *, run: UUID | None = None, job: UUID | None = None) -> None:
     """Something moved a run, or the run of a job, or ended it, and is committed: end every standstill of its
-    organization that is over by it. The standstill of the run that ended is over with it: the transaction of its end
-    told the page and the person (`store._ended_still`). It looks again for at most `place.RETRY_SECONDS` while another
-    transaction holds the run or the audit chain; what is left then the job ends."""
+    organization that is over by it, and the error kept at a run that stands no more. The standstill of the run that
+    ended is over with it: the transaction of its end told the page and the person (`store._ended_still`). It looks
+    again for at most `place.RETRY_SECONDS` while another transaction holds the run or the audit chain; what is left
+    then the job ends."""
     with transaction(context.pool) as connection:
         found = connection.execute(_STANDS, {"run": run, "job": job}).fetchone()
     if found is None:

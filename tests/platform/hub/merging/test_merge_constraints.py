@@ -505,6 +505,30 @@ def test_an_agents_event_that_names_no_constraints_sets_nothing_and_kept_ones_st
     assert check(checkpoints, pinned) is None
 
 
+@pytest.mark.parametrize("saved_again_by", ["another_writer", "the_author"])
+def test_an_agents_event_that_names_no_constraints_is_repaired_by_a_fresh_save_of_either(
+    checkpoints: Checkpoints, saved_again_by: str
+) -> None:
+    """Both senders of a publication for such an event: another writer is answered `not_settings_author`, and the
+    person whose agent saved it, or that agent, `settings_event_unbound`, so publishing by the author sets nothing
+    either. A fresh save of either of them, published by its own author, is kept: the step their texts name."""
+    scene_ = checkpoints.scene
+    agent = stored_agent(checkpoints.outbox.hub, UUID(scene_.writer.id))
+    seq, event = settings_event(checkpoints, author=agent.agent_id, kind="agent", ref="")
+    not_author = (409, {"error": "conflict", "detail": {"reason": constraints.NOT_AUTHOR}})
+    unbound = (409, {"error": "conflict", "detail": {"reason": constraints.UNBOUND}})
+    assert publish(checkpoints, body(seq, event), scene_.admin) == not_author
+    for author in (None, local_client(checkpoints, scene_.writer.id)):
+        assert publish(checkpoints, body(seq, event), author) == unbound
+    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.wg_merge_constraints") == [(0,)]
+    assert state(checkpoints) == "stale"
+    saver = scene_.admin if saved_again_by == "another_writer" else scene_.writer
+    later, newer = settings_event(checkpoints, author=saver.id)
+    status, kept = publish(checkpoints, body(later, newer), saver)
+    assert (status, kept["current"], kept["disputed"]) == (200, True, False), kept
+    assert state(checkpoints) == "current"
+
+
 @pytest.mark.parametrize("author", ["another_persons_agent", "sessions_agent", "unknown_agent", "device"])
 def test_an_event_of_no_connected_agent_of_the_person_is_not_theirs(checkpoints: Checkpoints, author: str) -> None:
     """The hub's own rows decide whose agent wrote the settings: an agent of another person, an agent of a session (a
@@ -1156,6 +1180,53 @@ def test_the_repair_of_the_existing_workgroups_waits_for_running_writers(
         assert whole(run, wgs["left"])[:4] == ("stale", 1, events["left"], 8)
         assert whole(run, wgs["right"]) == right
         assert right[:3] == ("current", 1, events["right"])
+
+
+LOCK_WAITS = (
+    "SELECT c.relname::text, count(*) FROM pg_catalog.pg_locks l JOIN pg_catalog.pg_class c ON c.oid = l.relation"
+    " WHERE c.relname IN ('wg_merge_constraints', 'wg_merge_constraints_state') AND NOT l.granted"
+    " AND l.database = (SELECT d.oid FROM pg_catalog.pg_database d WHERE d.datname = current_database())"
+    " GROUP BY c.relname"
+)
+"""The transactions of this database that wait for a lock on the kept rows or on the stored state, per table."""
+
+
+def test_a_run_of_the_migrations_takes_the_kept_rows_before_the_stored_state(
+    hub_db: HubDatabase, tmp_path: Path
+) -> None:
+    """MIG-01 for migration `20270101115900_merge_constraints_kept_rows_first`: with every migration pending that
+    takes the stored state of the merge constraints or the kept rows, the run waits for an open transaction that wrote
+    a kept row at the lock on the kept rows, before it asks for the stored state - the order of a publication. It ends
+    once that transaction does. Red without the migration: the run asks for the table of the stored state first."""
+    name = "20270101115900_merge_constraints_kept_rows_first"
+    follows = "20270101170500_merge_constraints_kept_follow_selected"
+    source = Path(migrate.__file__).with_name("migrations")
+
+    def directory(label: str, wanted: Callable[[str], bool]) -> Path:
+        made = tmp_path / label
+        made.mkdir()
+        for path in sorted(source.glob("*.sql")):
+            if wanted(path.stem):
+                shutil.copy(path, made / path.name)
+        return made
+
+    assert run_migrate(hub_db.migrate_env(), directory=directory("before", lambda stem: stem < name))[1] == 0
+    wg = UUID(str(uuid7()))
+    results: list[int] = []
+    pending = directory("pending", lambda stem: stem <= follows)
+    worker = threading.Thread(target=lambda: results.append(run_migrate(hub_db.migrate_env(), directory=pending)[1]))
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner, hub_db.connect(hub_db.writer_role) as writer:
+        kept_for(writer.execute, wg, 0, 7)  # written with its stored state, and the transaction still open
+        worker.start()
+        deadline = time.monotonic() + 30
+        while worker.is_alive() and owner.execute(LOCK_WAITS).fetchall() == [] and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert worker.is_alive()
+        assert owner.execute(LOCK_WAITS).fetchall() == [("wg_merge_constraints", 1)]
+        writer.commit()
+        worker.join(60)
+        assert results == [0]
+        assert owner.execute(SELECTED, (wg,)).fetchall()[0][:3] == ("current", 0, None)
 
 
 # ---------------------------------------------------------------------------------------------- the check

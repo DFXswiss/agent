@@ -11,7 +11,8 @@ Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's 
 stack (`Timer`, `Bench`), every one of `CALLS` calls of each route below the maximum (section 1); the 99th percentile
 and the median are printed only as an aid for reports. The writes are measured on a fresh state each call, prepared
 through the owner's connection outside the timer: a new request of an admin, who needs no grant, and one of a member
-under a grant (the measured pull request's live request cancelled before), its
+under a grant (the measured pull request's live request cancelled before), one in place of a queued request of the hub,
+whose end is noted after the commit (`requests.note_ended`), its
 repetition with the same key (unchanged), a cancel of a fresh queued request, the cancel of a fresh request that waits
 in its base's merge queue (marked) and the cancel of a cancelled one (unchanged), the same open grant again, a new
 grant (the timed grant revoked before), the revoke of a revoked grant (unchanged) and of a fresh one, a freeze
@@ -90,6 +91,7 @@ SEEDED = (*SEEDED_PULLS, "hub.merge_request", "hub.merge_grant")
 """The tables `prepare` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 MEASURED, CANCELLED = 500, 501
 """The pull request a new request names on every call, and the one whose fresh queued request each cancel ends."""
+IN_PLACE = "POST /v1/workgroups/{wg}/merge-requests (new, in place of the hub's)"
 
 
 def _without_access(owner: psycopg.Connection[Any], person: str, prepare_one: Callable[[], None]) -> Callable[[], None]:
@@ -102,20 +104,36 @@ def _without_access(owner: psycopg.Connection[Any], person: str, prepare_one: Ca
     return reset
 
 
+def _queue_hubs(
+    owner: psycopg.Connection[Any], org: str, wg: str, now: datetime, make_room: Callable[[], None]
+) -> None:
+    """A request of the hub waits for the base in the measured pull request's place."""
+    make_room()
+    ident = uuid7()
+    owner.execute(
+        "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
+        " idempotency_key, state, reason, created_at, updated_at) VALUES (%s, %s, %s, 'dfxswiss/agent', %s,"
+        " 'develop', %s, 'hub', 'auto_merge', %s, 'queued', 'base_session', %s, %s)",
+        (ident, org, wg, MEASURED, HEAD, f"hubs-{ident}", now, now),
+    )
+
+
+def _seed(owner: psycopg.Connection[Any], script: str, values: dict[str, Any]) -> None:
+    """The statements of `script` (`SEED`, `VOLUME`), each with `values` where it names one."""
+    for statement in script.split(";"):
+        if statement.strip():
+            owner.execute(statement, values if "%(" in statement else None)
+
+
 def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> Bench:
     """Seed the volume, grant the admin and the writer and put the timer around the app (module docstring)."""
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
     org, wg, now = str(scene_.org), str(scene_.wg), hub.clock()
-    for statement in SEED.split(";"):
-        if statement.strip():
-            params = {"org": org, "user": scene_.reader.id, "now": now} if "%(" in statement else None
-            owner.execute(statement, params)
+    _seed(owner, SEED, {"org": org, "user": scene_.reader.id, "now": now})
     task, _session = scene(checkpoints)
-    values = {"org": org, "wg": wg, "task": task, "admin": scene_.admin.id, "now": now}
-    for statement in VOLUME.split(";"):
-        owner.execute(statement, values if "%(" in statement else None)
+    _seed(owner, VOLUME, {"org": org, "wg": wg, "task": task, "admin": scene_.admin.id, "now": now})
     admin, reader = scene_.admin.browser, scene_.reader.browser
     grants_path = f"/v1/workgroups/{wg}/merge-grants"
     requests_path = f"/v1/workgroups/{wg}/merge-requests"
@@ -233,6 +251,14 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
                 )
             )
         ),
+        IN_PLACE: ticked(
+            lambda: ok(
+                admin.post(
+                    requests_path,
+                    json={**repeated, "number": MEASURED, "idempotency_key": next(keys)},
+                )
+            )
+        ),
         "POST /v1/workgroups/{wg}/merge-requests (repetition)": ticked(
             lambda: ok(admin.post(requests_path, json=repeated))
         ),
@@ -277,6 +303,7 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
     bench.resets = {
         "POST /v1/workgroups/{wg}/merge-requests (new)": lambda: end_live(MEASURED),
         "POST /v1/workgroups/{wg}/merge-requests (new, under a grant)": lambda: end_live(MEASURED),
+        IN_PLACE: lambda: _queue_hubs(owner, org, wg, hub.clock(), lambda: end_live(MEASURED)),
         "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel": queue_one,
         "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel (enqueued)": lambda: queue_one(enqueued=True),
         "POST /v1/workgroups/{wg}/merge-requests (new, an admin without write access)": _without_access(
@@ -303,6 +330,9 @@ def test_every_route_of_merge_requests_stays_below_the_maximum(
     measured = {name: bench.measure(name) for name in bench.routes}
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
+    gave_way = owner.execute("SELECT count(*) FROM hub.merge_request WHERE reason = 'superseded'").fetchone()
+    assert gave_way is not None
+    assert gave_way[0] >= len(measured[IN_PLACE])  # each of these calls ended a request of the hub
     over = {
         name: [round(value * 1000, 1) for value in durations if value >= BOUND_SECONDS]
         for name, durations in measured.items()
@@ -490,6 +520,19 @@ def _overdue_one(connection: psycopg.Connection[Any], ran_out: datetime) -> UUID
     return UUID(str(found[0]))
 
 
+def _ended_one(connection: psycopg.Connection[Any], org: UUID) -> UUID:
+    """A merged request of a listed repository, whose pull request `requests._ENDED_PULL` finds: a request that did not
+    end, or one of another workgroup's repository, answers no row and measures only half of the statement."""
+    ended = connection.execute(
+        "SELECT id FROM hub.merge_request WHERE org_id = %s AND repo = 'dfxswiss/agent' AND number = 3000", (org,)
+    ).fetchone()
+    assert ended is not None
+    found = connection.execute(requests._ENDED_PULL, (ended[0],)).fetchone()
+    assert found is not None
+    assert found[1] == 3000
+    return UUID(str(ended[0]))
+
+
 def _base_waits_found(connection: psycopg.Connection[Any], ran_out: datetime, keys: Any) -> None:
     """The measured waits for the base are there, each kind, and the state of the base found what it looks for."""
     assert connection.execute(basetake.ANY_WAIT).fetchone() == (True,)
@@ -590,8 +633,10 @@ def test_every_statement_of_the_executors_job_stays_below_the_maximum(
         "requests._GIVES_WAY": (requests._GIVES_WAY, (MEASURED_REQUEST,)),
         "requests._REFUSED_NOW": (requests._REFUSED_NOW, ("act_refused", "act_refused", now, now, MEASURED_REQUEST)),
         "requests._HIDES": (requests._HIDES, (now, MEASURED_REQUEST)),
-        # after each claimed request and each cancel (`requests.note_ended`)
-        "requests._ENDED_PULL": (requests._ENDED_PULL, (MEASURED_REQUEST,)),
+        # after each claimed request, each cancel and each request that gave way (`requests.note_ended`): one that ended
+        # and one that did not
+        "requests._ENDED_PULL": (requests._ENDED_PULL, (_ended_one(owner, org),)),
+        "requests._ENDED_PULL (still queued)": (requests._ENDED_PULL, (MEASURED_REQUEST,)),
         "mergepolicy.engine._ROW": (merge_engine._ROW, (MEASURED_REQUEST,)),
         # the same read with the review columns, while the switch `records_decide` is on
         "mergepolicy.engine._ROW_RECORDED": (merge_engine._ROW_RECORDED, (MEASURED_REQUEST,)),
@@ -628,6 +673,16 @@ def test_every_statement_of_the_executors_job_stays_below_the_maximum(
         "executor._OUTSIDE_MERGED_KNOWN": (
             executor._OUTSIDE_MERGED_KNOWN,
             {"org": org, "repo": "example-org/other", "number": 500, "head": "b" * 40},
+        ),
+        # whether the reader's row names a later head than the request's (`executor._head_moved`), and the time of a
+        # write, kept right before its send (`executor._proof`), rolled back each call
+        "executor._LATER_HEAD": (
+            executor._LATER_HEAD,
+            {"id": MEASURED_REQUEST, "later": timedelta(seconds=executor.LATER_SECONDS)},
+        ),
+        "executor._WRITTEN": (
+            f"{executor._WRITTEN} RETURNING id",
+            (now, RUNNING_REQUEST, RUNNING_REQUEST),
         ),
         # once per pass while a request waits: whether one still waits for the hub's facts (`executor._settle_overdue`)
         "executor._ANY_WAITING": (executor._ANY_WAITING, None),

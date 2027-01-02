@@ -336,9 +336,12 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   device keeps every `POST` before it leaves and how it ended, so the final result of an operation is no evidence about
   an earlier `POST` of it, and an operation without a `POST` claims and excludes nothing.
   A find another session's `POST` may have opened is undecided: it names those rows, is registered as `adopted` at once
-  (its link waits for the decision as long as every adopted link, `store.ADOPTED_WAIT_S`), and becomes the session's
+  (the hub links it with that row, ADR-608; the device's own registration of the link waits for the decision as long as
+  that of every adopted link, `store.ADOPTED_WAIT_S`), and becomes the session's
   creation as soon as each of them is known to have opened nothing or another pull request.
   The same operation is then registered again as `created`; the hub takes that one change of a role (03-api.md,
   `POST /v1/device/pr-involvement`), so nobody waits for the decision to know that the session works on it.
   Otherwise two sessions racing on one head could both end as adopters, or one could claim the creation of the other.
   A session of the same GitHub account on another device is not seen there.
+  Of several finds of one session one alone is its creation, whether it was decided at once or later: the result is
+  stored and compared under one lock (`operations.creations.keep_one`, follow-up of #5101).

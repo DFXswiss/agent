@@ -94,8 +94,8 @@ def test_a_night_with_an_expired_row_and_two_pull_requests_that_broke_the_branch
 
 
 def test_a_defect_beside_judged_lists_stays_open_behind_a_red_one(world: World) -> None:
-    """The consistency tests run after the static checks and may fail while the lists are judged: the statuses of the
-    lists do not say that they pass."""
+    """The guards run after the static checks and may fail while the lists are judged: the statuses of the lists do not
+    say that they pass."""
     world.platform_rule()
     world.push("a")
     world.platform_run("a")
@@ -116,6 +116,38 @@ def test_a_defect_beside_judged_lists_stays_open_behind_a_red_one(world: World) 
     world.platform_run("d")
     assert world.step(60)
     assert world.state() == ("green", world.clock() - MINUTE)
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "name"),
+    [
+        ("failure", "success", "platform consistency tests 1 of 2"),
+        ("success", "failure", "platform consistency tests 2 of 2"),
+    ],
+)
+def test_a_repaired_consistency_test_is_over_behind_a_red_list(
+    world: World, first: str, second: str, name: str
+) -> None:
+    """The consistency tests have jobs of their own beside `platform tests` (ADR-1998), so their result is known while
+    a list is red: a defect of theirs is over where its job passed, unlike one of the guards (the test above)."""
+    world.platform_rule()
+    world.push("a")
+    world.platform_run("a")
+    assert world.step(60)
+    world.push("b", "a", pull=12)
+    world.runs(missing=None)
+    world.platform_run("b", runs="failure", first=first, second=second)
+    assert world.step(60)
+    causes = world.causes()
+    assert set(causes) == {"code", "rows"}
+    assert (causes["code"].checks, causes["code"].before_lists) == ((name,), False)
+    assert causes["code"].came == Origin(sha("b"), sha("a"), pulls=(12,))
+    world.push("c", "b", pull=13)
+    world.runs(missing=None)
+    world.platform_run("c", runs="failure")
+    assert world.step(60)
+    assert set(world.causes()) == {"rows"}
+    assert world.causes()["rows"].id == causes["rows"].id
 
 
 def test_defects_before_and_beside_the_lists_have_their_own_origins(world: World) -> None:
@@ -566,7 +598,7 @@ def test_a_row_a_pull_request_turns_red_beside_an_expired_one_names_that_pull_re
     assert second.came == Origin(sha("b"), sha("a"), pulls=(13,))
     light = world.light()
     assert light is not None
-    (shown,) = store.shown(light)["red"]["causes"]
+    (shown,) = store.shown(light, {})["red"]["causes"]
     rows = [{"list": "test-results", "entry": name} for name in (["broken"] if renewed else ["broken", RUN])]
     assert (shown["entries"], shown["pulls"]) == (rows, [13])
     before = world.written()
@@ -1109,7 +1141,7 @@ def test_the_length_of_each_list_is_kept_when_it_is_written(world: World) -> Non
     assert world.rows(pulls.format("pulls = '{12,13,14}'")) == [(3,)]
     light = world.light()
     assert light is not None
-    shown = store.shown(light)["red"]
+    shown = store.shown(light, {})["red"]
     assert (shown["checks_total"], shown["causes"][0]["pulls_total"]) == (1, 3)
     assert world.rows(pulls.format("pulls = NULL")) == [(None,)]
 
@@ -1119,7 +1151,7 @@ def test_the_answer_of_the_summary_names_each_cause(world: World) -> None:
     world.green("a")
     light = world.light()
     assert light is not None
-    assert store.shown(light) == {"state": "green", "since": "2026-11-21T12:00:00.000Z", "red": None}
+    assert store.shown(light, {}) == {"state": "green", "since": "2026-11-21T12:00:00.000Z", "red": None}
     world.push("b", "a", forced=True)
     world.writer.execute("UPDATE hub.core_branch SET head_sha = %s WHERE id = %s", (sha("b"), world.id()))
     world.check("b", types="failure")
@@ -1127,7 +1159,7 @@ def test_the_answer_of_the_summary_names_each_cause(world: World) -> None:
     light = world.light()
     assert light is not None
     at = "2026-11-21T12:01:00.000Z"
-    assert store.shown(light) == {
+    assert store.shown(light, {}) == {
         "state": "red",
         "since": at,
         "red": {
@@ -1147,6 +1179,7 @@ def test_the_answer_of_the_summary_names_each_cause(world: World) -> None:
                     "pulls": None,
                     "pulls_total": None,
                     "pulls_unnamed": 0,
+                    "repair": None,
                 }
             ],
         },

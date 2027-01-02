@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+from collections import Counter
 from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
@@ -24,12 +25,12 @@ from agent_runner.metrics import textfile
 from agent_runner.metrics import workvm as workvm_metrics
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sessions.records import LocalSession
-from agent_runner.store.migrate import migrate
 from agent_runner.vm.lima import Instance, LimaError
 from agent_runner.workvm import records, service
 from agent_runner.workvm.manager import (
     RELEASE_FAILED,
     RUN_SCOPE,
+    SESSION_ENDING,
     CallFailed,
     Ended,
     SlotState,
@@ -46,9 +47,8 @@ TASK_E = "0193000a-0000-7000-8000-0000000000e1"
 
 
 @pytest.fixture
-def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
-    assert migrate(runner_dsn).status == "applied"
-    created = World(dsn=runner_dsn, tmp=tmp_path)
+def world(migrated_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    created = World(dsn=migrated_dsn, tmp=tmp_path)
 
     async def guest_for(env: Any, local: Any) -> Any:
         return created.guest()
@@ -990,6 +990,160 @@ def test_the_slot_pass_releases_vms_whose_sessions_all_ended(world: World) -> No
     reasons = sorted(row["delete_reason"] for row in rows(world) if row["state"] == "deleted")
     assert reasons == ["session_ended", "session_ended"]
     assert sum("cause=sessions_ended" in line for line in world.logs) == 2
+
+
+def reasons_of(world: World) -> list[tuple[str, str | None]]:
+    return [(row["state"], row["delete_reason"]) for row in rows(world)]
+
+
+async def task_vm_with_a_job(world: World, vms: WorkVms) -> tuple[str, str]:
+    """The task VM with a job running in it: the IDs of both."""
+    world.scripts["long"] = (b"", "running", None)
+    created = await vms.request(session(), {"cpus": 4})
+    job = await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "long", "sync": "none"})
+    return created["workvm_id"], job["job_id"]
+
+
+def test_a_task_vm_with_a_job_stays_after_an_end_for_a_move_until_the_job_ended(world: World) -> None:
+    """ADR-093 addendum PR-5503: nobody asked the task VM for a job before the end of the session, because another one
+    of the task still seemed to keep it. Its row says why it goes, so the slot pass asks it also in a later daemon."""
+    add_session(world, CHILD, TASK, "stopped")
+
+    async def body(vms: WorkVms) -> None:
+        ident, job = await task_vm_with_a_job(world, vms)
+        vms.end_begins(TASK, {CHILD})
+        assert await vms.slot_pass() == []  # its end was missed so far
+        assert reasons_of(world) == [("running", "session_ended")]
+        await vms.session_ended(session(CHILD))
+        assert vms.ending == {}
+        assert await vms.slot_pass() == []
+        assert reasons_of(world) == [("running", "session_ended")]
+        assert not any("slot_released" in line for line in world.logs)
+        world.helper.jobs[job].state, world.helper.jobs[job].exit_code = "exited", 0
+        assert await vms.slot_pass() == [ident]
+
+    world.run(body)
+    assert reasons_of(world) == [("deleted", "session_ended")]
+    assert sum("runner.workvm kept_for_job" in line for line in world.logs) == 1
+    assert sum("cause=sessions_ended" in line for line in world.logs) == 1
+
+
+def test_a_new_session_of_the_task_takes_over_a_vm_held_for_a_job(world: World) -> None:
+    """The mark goes with the need: the next end, which is none for a move, deletes the VM at once as before."""
+    add_session(world, CHILD, TASK, "stopped")
+
+    async def body(vms: WorkVms) -> None:
+        await task_vm_with_a_job(world, vms)
+        vms.end_begins(TASK, {CHILD})
+        await vms.session_ended(session(CHILD))
+        add_session(world, SESSION, TASK, "working")
+        assert await vms.slot_pass() == []
+        assert reasons_of(world) == [("running", None)]
+        await vms.session_ended(session())
+
+    world.run(body)
+    assert reasons_of(world) == [("deleted", "session_ended")]
+
+
+@pytest.mark.parametrize("case", ["no_job", "task_closed"])
+def test_a_task_vm_goes_at_once_after_an_end_for_a_move(world: World, case: str) -> None:
+    """Without a job in it, and with one when the task was closed."""
+    add_session(world, CHILD, TASK, "stopped")
+    reason = "task_closed" if case == "task_closed" else "session_ended"
+
+    async def body(vms: WorkVms) -> None:
+        if case == "no_job":
+            await vms.request(session(), {"cpus": 4})
+        else:
+            await task_vm_with_a_job(world, vms)
+        vms.end_begins(TASK, {CHILD})
+        await vms.session_ended(session(CHILD), reason=reason)
+
+    world.run(body)
+    assert reasons_of(world) == [("deleted", reason)]
+    assert not any("kept_for_job" in line for line in world.logs)
+
+
+def test_no_call_starts_a_job_for_a_session_that_ends_for_a_move(world: World) -> None:
+    """A call that may start a job counts from its first step on (`under_way`); once the end began it is refused, and
+    when the session stays after all it may start jobs again."""
+    add_session(world, SESSION, TASK, "working")
+    arguments = {"cpus": 4, "command": "true", "sync": "none"}
+
+    async def body(vms: WorkVms) -> None:
+        vms.end_begins(TASK, {SESSION})
+        with pytest.raises(CallFailed) as failed:
+            await vms.call(None, session(), "workvm_exec", arguments)
+        assert (failed.value.error, failed.value.message) == ("unavailable", SESSION_ENDING)
+        assert world.started == []
+        vms.end_withdrawn({SESSION, CHILD})
+        call = asyncio.ensure_future(vms.call(None, session(), "workvm_exec", arguments))
+        await asyncio.sleep(0)
+        assert vms.under_way({SESSION}, []) is True
+        await call
+        assert not vms.job_calls
+
+    world.run(body)
+    assert len(world.started) == 1
+
+
+def bare(**fields: Any) -> Any:
+    """A `WorkVms` without a device: only what the look for jobs reads."""
+    vms: Any = object.__new__(WorkVms)
+    vms.runs, vms.starting, vms.queue, vms.hub_calls = {}, {}, [], {}
+    vms.job_calls, vms.calls = Counter[str](), Counter[str]()
+    for name, value in fields.items():
+        setattr(vms, name, value)
+    return vms
+
+
+def run_of(session_id: str, workvm_id: str) -> Any:
+    return SimpleNamespace(identity=SimpleNamespace(session_id=session_id), workvm_id=workvm_id)
+
+
+@pytest.mark.parametrize(
+    ("fields", "found"),
+    [
+        ({}, False),
+        ({"runs": {"j": run_of(CHILD, "wvm-other")}}, True),  # a job of the session, wherever it runs
+        ({"runs": {"j": run_of(SESSION, "wvm-own")}}, True),  # a job of another session in a VM that goes
+        ({"runs": {"j": run_of(SESSION, "wvm-other")}}, False),
+        ({"job_calls": Counter({CHILD: 1})}, True),
+        ({"job_calls": Counter({SESSION: 1})}, False),
+        ({"starting": {("session", CHILD): None}}, True),
+        ({"starting": {("session", SESSION): None, ("task", TASK): None}}, False),
+        ({"queue": [SimpleNamespace(session_id=CHILD)]}, True),
+        ({"hub_calls": {"t": SimpleNamespace(session_id=CHILD)}}, True),
+        ({"queue": [SimpleNamespace(session_id=SESSION)]}, False),
+        ({"calls": Counter({"wvm-own": 1})}, True),
+        ({"calls": Counter({"wvm-other": 1})}, False),
+    ],
+)
+def test_what_counts_as_a_job_under_way(fields: dict[str, Any], found: bool) -> None:
+    own: Any = SimpleNamespace(id="wvm-own")
+    assert bare(**fields).under_way({CHILD}, [own]) is found
+
+
+def test_all_vms_are_asked_for_their_jobs_at_once() -> None:
+    """Each VM answers only once the other one was asked as well."""
+
+    async def body() -> list[bool]:
+        asked: dict[str, asyncio.Event] = {"a": asyncio.Event(), "b": asyncio.Event()}
+        busy: set[str] = set()
+
+        async def answer(vm: Any) -> bool:
+            asked[vm.id].set()
+            await asyncio.gather(*(event.wait() for event in asked.values()))
+            return vm.id in busy
+
+        vms = bare(_busy=answer)
+        both = [SimpleNamespace(id="a"), SimpleNamespace(id="b")]
+        found = [await asyncio.wait_for(vms.jobs_running(both), 5)]
+        busy.add("b")
+        found.append(await asyncio.wait_for(vms.jobs_running(both), 5))
+        return [*found, await vms.jobs_running([])]
+
+    assert asyncio.run(body()) == [False, True, False]
 
 
 def test_the_slot_pass_leaves_vms_alone_that_are_busy_or_whose_slot_it_cannot_list(world: World) -> None:

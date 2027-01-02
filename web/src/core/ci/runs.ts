@@ -179,8 +179,8 @@ export async function readCiRuns(
 }
 
 /** The runs of `task` behind the cursor `from` of a page with the oldest first (`view`), the newest event of each.
- *  `named` takes the runs of a page before their events enter the store; once it returns false nobody waits for this read
- *  any more, and it ends without them. */
+ *  `named` takes the runs of a page before their events enter the store, and again after the events of each of them; once
+ *  it returns false nobody waits for this read any more, and it ends without storing or asking for more. */
 export async function readLaterRuns(
   context: TasksContext,
   org: string,
@@ -196,8 +196,10 @@ export async function readLaterRuns(
   for (let page = 0; page < NEWER_PAGES && before !== null; page += 1) {
     const read: HubRuns = await askRuns(context, task, before, NEWER_RUNS, 1, view);
     if (!named(read.runs)) break;
-    for (const { run, events } of read.runs)
+    for (const { run, events } of read.runs) {
       found.push({ run, entries: await take(context, org, wg, events, generation) });
+      if (!named(read.runs)) return found;
+    }
     before = read.next;
   }
   return found;

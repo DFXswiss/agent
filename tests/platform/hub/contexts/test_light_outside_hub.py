@@ -22,9 +22,10 @@ from typing import Any, cast
 import pytest
 
 from agent_hub import features, github_access
+from agent_hub.jobs import wakes
 from agent_hub.operations import limits
 from agent_hub.pulls import reader
-from agent_hub.records import outside_light, outside_read, outside_ready, outside_write
+from agent_hub.records import outside_hold, outside_light, outside_read, outside_ready, outside_write
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_core_pull_task import core_org
 from tests.platform.hub.contexts.test_ready_outside_hub import (
@@ -128,7 +129,11 @@ def test_a_clean_review1_record_marks_the_start_and_the_job_dispatches_each_ligh
     marked(ops)
     client = Client()
     provider = Provider(ops.desk.org, client)
+    woken = wakes(outside_hold.FOLLOW_JOB)
+    assert started(ops, None) == {"wait": 1}
+    assert wakes(outside_hold.FOLLOW_JOB) == woken
     assert started(ops, provider) == {"done": 1}
+    assert wakes(outside_hold.FOLLOW_JOB) > woken  # a hold for a head without checks ends with the start
     inputs = {"ref": BRANCH, "inputs": {"head": HEAD, "pr": str(NUMBER)}}
     workflows = f"/repos/{REPO.lower()}/actions/workflows"
     assert client.sent == [
@@ -190,6 +195,36 @@ def test_a_start_whose_repository_became_undecided_after_the_claim_waits_again(o
     assert outside_light.run_pass(ops.hub.pool, ops.hub.clock(), writer) == {"wait": 1}
     assert (client.sent, lights(ops)) == ([], [(HEAD, None)])
     assert started(ops, found) == {"done": 1}
+
+
+def test_each_outcome_wakes_the_holds_before_the_next_start_is_sent(ops: Ops) -> None:
+    """Review 2 of #5393 (KONZEPT E-105): the holds were woken at the end of the pass, so a slow call of a later start
+    kept the page of an earlier one waiting. A start that was sent keeps the time of that in `light_at`."""
+    marked(ops)
+    ops.desk.execute(
+        "INSERT INTO hub.pull_record_pull SELECT (jsonb_populate_record(p, jsonb_build_object("
+        "'id', gen_random_uuid(), 'number', p.number + 1))).* FROM hub.pull_record_pull p"
+    )
+    ops.hub.clock.advance(1)
+    found: Any = Provider(ops.desk.org, Client())
+    scope: Any = Installation(ops.desk.org)
+    woken = [wakes(outside_hold.FOLLOW_JOB)]
+    stored: list[Any] = []
+
+    class Slow(outside_light.Dispatches):
+        def write(self, write: Any, names: tuple[str, ...]) -> None:
+            woken.append(wakes(outside_hold.FOLLOW_JOB))
+            stored.append(sorted(str(outcome) for _head, outcome in lights(ops)))
+            super().write(write, names)
+
+    writer = Slow(lambda: scope, lambda: found)
+    assert outside_light.run_pass(ops.hub.pool, ops.hub.clock(), writer) == {"done": 2}
+    assert stored == [["None", "claimed"], ["claimed", "done"]]
+    before, first, second = woken
+    assert first > before  # the claim of the first start
+    assert second >= first + 2  # its outcome and the claim of the second one
+    assert wakes(outside_hold.FOLLOW_JOB) > second
+    assert ops.desk.rows("SELECT DISTINCT light_at FROM hub.pull_record_pull") == [(ops.hub.clock(),)]
 
 
 def test_starts_of_an_undecided_account_hold_back_none_behind_them(ops: Ops) -> None:

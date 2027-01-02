@@ -20,6 +20,7 @@ from tests.platform.hub.contexts.test_pr_links import TAG
 from tests.platform.hub.operations.support import Ops, open_step
 from tests.platform.hub.operations.test_step_wake import delivered
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.outbox.support import item
 from tests.platform.hub.resting_sessions import unreported
 
 COMPLETE = "task.complete"
@@ -459,6 +460,41 @@ def test_an_operation_that_ends_after_the_turn_books_only_with_the_proof(
     assert _task(ops, task)[0] == "idle"
     assert _closes(ops, task) == []
     ops.desk.execute("UPDATE hub.session SET rest_workspace = 'git' WHERE id = %s", session)
+    jobs.recheck(ops.hub.app.state.hub)
+    assert _task(ops, task) == ("closed", "completed", "agent")
+
+
+def test_an_operation_that_ends_behind_the_turn_in_one_push_books_only_with_the_proof(
+    ops: Ops, owner: psycopg.Connection[Any]
+) -> None:
+    """ADR-4681 section 8: a push derives the task once, after the end of the turn and the end of an operation behind it
+    (`agent_hub.outbox.process`, rule 3b). That is not the end of the turn alone, which found the operation running."""
+    task, session = ops.session()
+    _end_turn(ops, session)
+    ops.hub.clock.advance(1)
+    assert ops.outbox.statuses(ops.outbox.transition(ops.outbox.position() + 1, session, "working"))[0][1] == "ok"
+    other, _answer = ops.decide(session)
+    ops.desk.execute("UPDATE hub.operation SET type = 'workvm.release' WHERE id = %s", other)  # its end wakes nobody
+    ops.step(other, "executing")
+    done, _answer = ops.decide(session, COMPLETE)
+    ops.finish(done)
+    unreported(owner)
+    seq = ops.outbox.position() + 1
+    result = ops.scene.wg_event(ops.device, "operation.result", ref=other)
+    ended = {"operation_id": other, "state": "succeeded", "at": ops.outbox.now(-0.01)}
+    statuses = ops.outbox.statuses(
+        ops.outbox.event(seq, result),
+        ops.outbox.transition(seq + 1, session, "idle"),
+        item(seq + 2, "operation_transition", {**ended, "result_event_id": result["header"]["id"]}),
+    )
+    assert [status for _seq, status, _error in statuses] == ["ok"] * 3
+    assert _task(ops, task)[0] == "idle"
+    assert _closes(ops, task) == []
+    ops.desk.execute(  # the device's report of this rest
+        "UPDATE hub.session s SET rest_workspace = 'git', rest_terminal = false, rest_attaches = 0, rest_seq ="
+        " (SELECT max(t.seq) FROM hub.session_transition t WHERE t.session_id = s.id) WHERE s.id = %s",
+        session,
+    )
     jobs.recheck(ops.hub.app.state.hub)
     assert _task(ops, task) == ("closed", "completed", "agent")
 

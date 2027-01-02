@@ -120,6 +120,7 @@ def _stored(
     return left(
         keys,
         lambda connection, effects: pending.credential(connection, effects, UUID(owner), kind, _now(keys), **options),
+        lists=options.get("record") is not None and kind in occasions.KINDS,
     )
 
 

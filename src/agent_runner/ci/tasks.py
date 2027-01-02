@@ -49,6 +49,7 @@ from agent_runner.ci.reports import HubReports
 from agent_runner.ci.repos import repo_name
 from agent_runner.ci.starts import HubStarts
 from agent_runner.github import budgets as github_budgets
+from agent_runner.operations import creations
 from agent_runner.registry import TaskSpec
 from agent_runner.sessions.events import session_event
 from agent_runner.workvm.service import browsers_of, kept_files, workvms_for
@@ -248,6 +249,7 @@ async def run_ci(context: Any) -> None:
         starts=starts_for(context),  # the hub's starts of checks (agent_hub.cistart)
         reports=reports_for(context),  # the controller's own reports as the hub holds them (agent_hub.ghmirror)
         releases=releases_for(context),  # ADR-4675: the hub keeps the release pull requests the controller opened
+        decided=lambda: creations.told(context),  # the hub learns at once who opened a pull request `pull` decided
         keep=kept_files(context, workvms),  # a restart of the runner hands its checks over (ADR-1929)
     )
     await area.take_up()  # before the socket answers: a check asked for meanwhile would count as lost

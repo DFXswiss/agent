@@ -101,7 +101,7 @@ from agent_hub import signals
 from agent_hub.audit.chain import BRIEF_WAIT_MS, AuditHeld
 from agent_hub.crypto.encoding import format_time
 from agent_hub.jobs import turns
-from agent_hub.models import access, limits, occasions
+from agent_hub.models import access, limits, listnames, occasions
 from agent_hub.models.pending_claim import claimed
 from agent_hub.models.pending_figures import PROGRESS
 from agent_hub.notifications import signals as worker
@@ -234,8 +234,8 @@ class Part:
 
 _PART: dict[tuple[str, str, str], Part] = {}
 """The begun rows (`Pending.key`). Only the drain that holds the claim of a row reads or writes its part, and a restart
-begins the row anew. A part goes with its row: when this process closes it, or when a turn finds it closed by another
-one."""
+begins the row anew. A part goes with its row: when this process closes it, when a turn finds it closed by another
+one, or when the next list of a drain holds the row no more (`_forget`)."""
 
 
 def announce(effects: Effects) -> None:
@@ -317,12 +317,18 @@ def credential(
 ) -> None:
     """A record of the owner's model access was stored, or `removed` - so is the login of a primary one its owner logged
     out - (`occasions.credential_sessions`): `record` names a
-    further subscription, None the owner's own record of `kind`. Nothing for a kind that is no model access."""
+    further subscription, None the owner's own record of `kind`. Nothing for a kind that is no model access.
+
+    The stored model lists follow the same write (ADR-5092): the owner's own lists by the kept row itself
+    (`agent_hub.models.lists.NAMED`), and for a further subscription every list, because it may be released to any
+    organization - recorded on `effects` and sent after the commit (`listnames.SIGNAL`), no statement."""
     if kind not in occasions.KINDS:
         return
     subject = f"{user}/{kind}/{'' if record is None else record}/{'removed' if removed else 'stored'}"
     trigger = access.STORED if record is None else access.RELEASE
     _write(connection, effects, CREDENTIAL, [subject], trigger, at, user, kind, record, removed)
+    if record is not None and (listnames.SIGNAL, {}) not in effects.signals:
+        effects.signal(listnames.SIGNAL)
 
 
 def _open(count: Any, oldest: datetime | None) -> dict[str, Any]:
@@ -637,7 +643,7 @@ def _turn(
             pause=pause,
         )
         if ended == DONE:
-            del _PART[row.key]
+            _PART.pop(row.key, None)  # the list of another drain may have dropped it since the row was closed
         return ended
 
 
@@ -653,6 +659,16 @@ def _list(connection: Connection, upto: datetime | None, now: datetime) -> list[
             found.extend(rows)
             if len(rows) < BATCH:
                 return found
+
+
+def _forget(kept: Mapping[tuple[str, str, str], Part], listed: Sequence[Pending]) -> None:
+    """Drop the parts `kept` before a drain read its list of every row that is due, `listed`, where the row is not in
+    it: another hub process closed the row or noted its failure, so no turn of this process may ever come to it again,
+    and a later try decides every session of it. A part begun since the list was read stays."""
+    due = {row.key for row in listed}
+    for key, part in kept.items():
+        if key not in due and _PART.get(key) is part:
+            _PART.pop(key, None)
 
 
 def _drained(  # noqa: PLR0917 - the figures of one line
@@ -683,9 +699,10 @@ def drain(context: Any) -> int:
     signal of its own. A row a held lock left open is tried again after the others (`ROUNDS_MS`), then by the next
     drain or the job. A row whose time was up goes on in the next drain, behind the rows not begun yet."""
     bound.bind(context.config)
-    begun, now = time.perf_counter(), context.clock()
+    begun, now, kept = time.perf_counter(), context.clock(), dict(_PART)
     with context.pool.connection() as connection:
         listed = _list(connection, None, now)
+        _forget(kept, listed)
         work = Round(reading(context, (row.pos for row in listed)))
         left, more = sorted(listed, key=lambda row: row.key in _PART), 0
         for wait_ms in ROUNDS_MS:

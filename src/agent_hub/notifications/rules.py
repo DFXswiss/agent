@@ -121,9 +121,14 @@ branch. Rules:
 
 The after-commit rules run from the subscribers of `agent_hub.notifications.signals` and are idempotent: a row whose
 recipient, kind, org, task, reference and time match an existing row is not written again (task and invitation rules),
-so a repeated signal never notifies twice. Every created row goes to the recipient's browsers as the stream frame
-`notification` (`publish_rows`, after the commit), with the hub's `detail` and `target` (`agent_hub.notifications.view`)
-and the recipient's unread count, read after the commit.
+so a repeated signal never notifies twice. `task_rule`, `attention_rule` and `request_rule` read what they tell again
+under the global audit lock and the lock of the task's row (`_lock`), in the transaction that writes the row: a signal
+that arrives late tells nothing of a task that went on, and of two hub processes the later one sees the row of the
+former. They wait for these locks for a moment only, and the subscriber repeats a refused one.
+
+Every created row goes to the recipient's browsers as the stream frame `notification` (`publish_rows`, after the
+commit), with the hub's `detail` and `target` (`agent_hub.notifications.view`) and the recipient's unread count, read
+after the commit.
 """
 
 from __future__ import annotations
@@ -143,6 +148,7 @@ from agent_hub.attention.derive import (
     ACCESS_MISSING,
     ASSIGNED,
     BLOCKED,
+    CLOSED,
     MODEL_REFUSED,
     NAMED_PERSON,
     NEEDS_DECISION,
@@ -155,9 +161,10 @@ from agent_hub.attention.derive import (
 from agent_hub.audit.chain import AuditRow, append_audit, wait_audit_lock
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.jobs.turns import WAITS_MS, bound
 from agent_hub.notifications import pings, view
 from agent_hub.push import sender, store
-from agent_hub.sessions.derive import unserved_subagents_sql
+from agent_hub.sessions.derive import stands_still, unserved_subagents_sql
 from agent_hub.stream.bus import tell
 from agent_hub.stream.publish import Audience, Published, publish
 from agent_hub.tasks import requests
@@ -195,6 +202,8 @@ class Notification:
     unread: int = 0
     """The recipient's unread count (`agent_hub.push.store.unread`), read by `publish_rows` after the commit; only the
     stream frame and the push payload carry it."""
+    counted_at: int | None = None
+    """When `unread` was counted (`agent_hub.push.store.counted`); None for a count the writing transaction read."""
 
     def to_json(self) -> dict[str, Any]:
         """The `notification_row` of the API, with the hub's `detail` and `target` (`agent_hub.notifications.view`)."""
@@ -212,8 +221,10 @@ class Notification:
         }
 
     def frame(self) -> dict[str, Any]:
-        """The data of the stream frame `notification`: the row and the recipient's unread count."""
-        return {**self.to_json(), "unread": self.unread}
+        """The data of the stream frame `notification`: the row, the recipient's unread count and when it was counted,
+        unless the writing transaction counted."""
+        counted = {} if self.counted_at is None else {"counted_at": self.counted_at}
+        return {**self.to_json(), "unread": self.unread, **counted}
 
 
 def row(values: tuple[Any, ...]) -> Notification:
@@ -454,13 +465,46 @@ _FAILED_AT = (
 )
 
 
-def task_rule(connection: Connection, task_id: UUID, state: str) -> list[Notification]:
-    """`task.idle` / `task.failed` for a task that entered `state` (module docstring)."""
-    if state not in ("idle", "failed"):
+def _lock(connection: Connection, task_id: UUID, wait_ms: int) -> None:
+    """The locks under which a rule decides and writes (module docstring): the global audit lock, then the row of the
+    task, in the one lock order (`agent_hub.sessions.taskstate.lock_task`). Each wait ends after `wait_ms`
+    (`agent_hub.jobs.turns.REFUSED`): the caller rolls back and repeats the rule."""
+    from agent_hub.sessions.taskstate import lock_task  # noqa: PLC0415 - its areas notify through this module
+
+    bound(connection, wait_ms)
+    lock_task(connection, task_id)
+
+
+def task_rule(connection: Connection, task_id: UUID, state: str, wait_ms: int = WAITS_MS[0]) -> list[Notification]:
+    """`task.idle` / `task.failed` for a task that entered `state` and is still in it (module docstring)."""
+    # a look without locks first: most signals have nothing to tell and hold up nobody
+    if state not in ("idle", "failed") or _end_to_tell(connection, task_id, state) is None:
         return []
-    task = connection.execute("SELECT org_id, wg_id, owner_id FROM hub.task WHERE id = %s", (task_id,)).fetchone()
+    _lock(connection, task_id, wait_ms)
+    # every writer of a session derives the state of its task under this lock, so the task rests until the commit; each
+    # statement reads what was committed before it, so a notice written while this one waited is seen
+    found = _end_to_tell(connection, task_id, state)
+    if found is None:
+        return []
+    org, wg, owner, at = found
+    kind = TASK_IDLE if state == "idle" else TASK_FAILED
+    return _write(connection, owner, kind, at, org_id=org, wg_id=wg, task_id=task_id, once=True)
+
+
+def _end_to_tell(connection: Connection, task_id: UUID, state: str) -> tuple[UUID, UUID, UUID, datetime] | None:
+    """The organization, the workgroup and the owner of a task whose end is to be told, with the time of that end. None
+    once the task left `state`: what it does next tells its own end. A close takes nothing back: the agent's own report
+    closes the task in the transaction that ends its turn, and the owner hears of that end. A task that stands still
+    (`stands_still`) rests like an idle one: when its wait `model_retry` ends without a turn, a refresh of its record
+    alone, before the job of the times settles both, says so before its row does, and while that wait lasts the record
+    holds the notice back."""
+    task = connection.execute(
+        "SELECT org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s", (task_id,)
+    ).fetchone()
     if task is None or not _wg_reader(connection, task[1], task[2]):
-        return []
+        return None
+    if task[3] not in (state, CLOSED) and not (state == "idle" and stands_still(task[3], task[4])):
+        return None
     # a failure with an open question is no decision the record notifies: the question was notified when it opened,
     # and so was an open step, whose record says of the agent that worked on it only what it waits for (`need`). A wait
     # that ends by itself (`attention.derive.QUIET_WAITS`) holds `task.idle` back: the task is not done. An end the hub
@@ -469,14 +513,12 @@ def task_rule(connection: Connection, task_id: UUID, state: str) -> list[Notific
     unproven = set(UNPROVEN) - {RESULT_UNREAD[1]}
     passed = {ASSIGNED[1], *(unproven if state == "idle" else ASKED_REASONS)}
     if _needs_attention(connection, task_id, OCCASIONS if state == "idle" else (NEEDS_DECISION,), passed):
-        return []
+        return None
     if state == "idle":
-        kind, at = TASK_IDLE, _idle_end(connection, task_id)
+        at = _idle_end(connection, task_id)
     else:
-        kind, at = TASK_FAILED, connection.execute(_FAILED_AT, {"task": task_id}).fetchone()
-    if at is None:
-        return []
-    return _write(connection, task[2], kind, at[0], org_id=task[0], wg_id=task[1], task_id=task_id, once=True)
+        at = connection.execute(_FAILED_AT, {"task": task_id}).fetchone()
+    return None if at is None else (task[0], task[1], task[2], at[0])
 
 
 def _idle_end(connection: Connection, task_id: UUID) -> tuple[Any, ...] | None:
@@ -542,10 +584,10 @@ def access_rule(connection: Connection, task_id: UUID, now: datetime) -> list[No
     return _write(connection, owner_id, TASK_ATTENTION, now, org_id=org_id, wg_id=wg_id, task_id=task_id, ref=ref)
 
 
-def attention_rule(connection: Connection, occasion: Occasion, now: datetime) -> list[Notification]:
-    """`task.attention` for a task whose record entered an occasion (module docstring)."""
-    if occasion.category == BLOCKED and occasion.task_state == "failed":
-        return []
+def _asked(connection: Connection, occasion: Occasion) -> tuple[UUID, UUID, UUID, bool] | None:
+    """The organization and the workgroup of a task whose record still is in the occasion, and who must act - the owner,
+    or the person the record names (`NAMED_PERSON`) - while that person reads the workgroup; last whether the occasion
+    is the `need` of the agent on an open step."""
     found = connection.execute(
         "SELECT a.org_id, a.wg_id, CASE WHEN %(named)s THEN a.ref_id ELSE a.owner_id END,"
         " a.reason <> %(reason)s FROM hub.task_attention a WHERE a.task_id = %(task)s AND a.category = %(category)s"
@@ -554,14 +596,20 @@ def attention_rule(connection: Connection, occasion: Occasion, now: datetime) ->
         | {"category": occasion.category, "seq": occasion.seq},
     ).fetchone()
     if found is None or not _wg_reader(connection, found[1], found[2]):
+        return None
+    return found[0], found[1], found[2], found[3]
+
+
+def attention_rule(
+    connection: Connection, occasion: Occasion, now: datetime, wait_ms: int = WAITS_MS[0]
+) -> list[Notification]:
+    """`task.attention` for a task whose record entered an occasion (module docstring)."""
+    covered = occasion.category == BLOCKED and occasion.task_state == "failed"
+    if covered or _asked(connection, occasion) is None:
         return []
     if occasion.reason == ACCESS_MISSING[1]:
+        _lock(connection, occasion.task_id, wait_ms)  # as the decision that tells the same wait
         return access_rule(connection, occasion.task_id, now)
-    # the person who must act: the owner, or the person the record names (`NAMED_PERSON`); `needed`:
-    # the agent on an open step waits. The notice of a step and that of its waiting agent say different things, so an
-    # unread one holds back only its own kind
-    org_id, wg_id, owner_id, needed = found
-    step = occasion.reason == ASSIGNED[1]
     login = False
     if occasion.reason == MODEL_REFUSED[1]:
         from agent_hub.models import refused_login  # noqa: PLC0415 - it writes its notification through this module
@@ -571,6 +619,15 @@ def attention_rule(connection: Connection, occasion: Occasion, now: datetime) ->
         told = None if stop is None else refused_login.tell(connection, stop, now, waited=False)
         if told is not None:
             return told
+    # after the login, whose notice has a lock of its own; what was read before the wait is read again
+    _lock(connection, occasion.task_id, wait_ms)
+    found = _asked(connection, occasion)
+    if found is None:
+        return []
+    # `needed`: the agent on an open step waits. The notice of a step and that of its waiting agent say different
+    # things, so an unread one holds back only its own kind
+    org_id, wg_id, owner_id, needed = found
+    step = occasion.reason == ASSIGNED[1]
     wide = login or occasion.reason in WG_WIDE
     ref = f"{occasion.category}:{occasion.reason}:{'wg' if wide else occasion.seq}"
     duplicate = connection.execute(
@@ -603,14 +660,26 @@ _ANSWERED = {
 }
 
 
-def request_rule(connection: Connection, occasion: Occasion, now: datetime) -> list[Notification]:
+_LEFT = (
+    "SELECT 1 FROM hub.task_attention WHERE task_id = %(task)s AND reason <> %(reason)s"
+    " AND need IS DISTINCT FROM %(reason)s"
+)
+"""The record of the task no longer names the reason of the occasion: nobody has to be asked for it any more."""
+
+
+def request_rule(
+    connection: Connection, occasion: Occasion, now: datetime, wait_ms: int = WAITS_MS[0]
+) -> list[Notification]:
     """`operator.request` / `device.needed` for a task whose record entered an occasion (module docstring)."""
     if occasion.reason not in (CREDIT_EMPTY, DEVICE_MISSING):
         return []
+    # the requests count per workgroup, organization or reason, not per task: the global audit lock covers them all
+    _lock(connection, occasion.task_id, wait_ms)
     task = connection.execute(
         "SELECT org_id, wg_id, owner_id, state_reason FROM hub.task WHERE id = %s", (occasion.task_id,)
     ).fetchone()
-    if task is None:
+    left = connection.execute(_LEFT, {"task": occasion.task_id, "reason": occasion.reason}).fetchone()
+    if task is None or left is not None:
         return []
     org_id, wg_id, owner_id, waiting = task
     if occasion.reason == CREDIT_EMPTY:
@@ -832,7 +901,8 @@ def _reply(connection: Connection, task_id: UUID, actor: UUID | None, at: dateti
 def ping_asker(connection: Connection, task_id: UUID, ref: str, at: datetime) -> bool:
     """The durable ping of the session that captured the task with `person.request` (ADR-351), while it is active:
     one `session_ping` row (kind `whiteboard.entry`, level `task`, `ref` = the entry or, on the close, the task), once
-    per session and reference; whether one was written."""
+    per session and reference; whether one was written. The close is the end of the step the session waits for, so its
+    row has `step_ended_at` and counts as a wake on the device's page (`pings.KIND_SQL`)."""
     asking = requests.asking_session(connection, task_id)
     if asking is None:
         return False
@@ -843,8 +913,9 @@ def ping_asker(connection: Connection, task_id: UUID, ref: str, at: datetime) ->
     if known is not None:
         return False
     connection.execute(
-        "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at) VALUES (%s, %s, %s, %s, %s, %s)",
-        (new_id(at), session, WHITEBOARD, TASK_LEVEL, ref, at),
+        "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at, step_ended_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        (new_id(at), session, WHITEBOARD, TASK_LEVEL, ref, at, at if ref == str(task_id) else None),
     )
     return True
 
@@ -887,7 +958,7 @@ def closed_rule(connection: Connection, task_id: UUID) -> list[Notification]:
 def publish_rows(rows: Iterable[Notification], pool: Any) -> bool:
     """The stream frame `notification` of every row to its recipient's browsers, after the commit of the rows.
 
-    The recipient's unread count is read here, after the commit, once per recipient (`agent_hub.push.store.unread`),
+    The recipient's unread count is read here, after the commit, once per recipient (`agent_hub.push.store.counted`),
     so the newest frame never carries a count from before a marking or another row that committed in the meantime; the
     frame (`Notification.frame`, the number the bell shows as it is) and the push payload carry that same number. An
     account notification (no org, KOR-24) reaches only the streams opened with `account=1` (`agent_hub.stream.sse`). The
@@ -907,10 +978,39 @@ def publish_rows(rows: Iterable[Notification], pool: Any) -> bool:
     except Exception:  # after the commit: a failing announcement never turns the request into an error
         LOG.error("notification frames not sent: the unread count could not be read", exc_info=True)
         return False
+    _publish(counted)
+    return True
+
+
+def publish_rows_on(rows: Iterable[Notification], connection: Connection) -> bool:
+    """`publish_rows` for a caller that holds a connection and committed the rows before its transaction on it began
+    (`agent_hub.push.store.counted`): the counts are read on that one, in a savepoint, so a count that cannot be read
+    leaves the caller's transaction whole."""
+    listed = list(rows)
+    try:
+        with connection.transaction():
+            counted = _counted(connection, listed)
+    except Exception:
+        LOG.error("notification frames not sent: the unread count could not be read", exc_info=True)
+        return False
+    _publish(counted)
+    return True
+
+
+def _counted(connection: Connection, rows: list[Notification]) -> list[Notification]:
+    """The rows with the unread count of their recipient and when it was counted, read once per recipient."""
+    counts = {recipient: store.counted(connection, recipient) for recipient in {n.recipient_id for n in rows}}
+    counted = []
+    for notification in rows:
+        unread, at = counts[notification.recipient_id]
+        counted.append(replace(notification, unread=unread, counted_at=at))
+    return counted
+
+
+def _publish(counted: list[Notification]) -> None:
     for notification in counted:
         publish(Audience("user", notification.recipient_id), FRAME, notification.frame())
     sender.deliver([notification for notification in counted if notification.read_at is None])
-    return True
 
 
 def tell_rows(connection: Connection, rows: Iterable[Notification]) -> None:
@@ -920,14 +1020,11 @@ def tell_rows(connection: Connection, rows: Iterable[Notification]) -> None:
     transaction, without what commits beside it, so each hub process that delivers the frame counts again after the
     commit (`agent_hub.stream.service.StreamService._recounted`); a count that cannot be read here fails the
     transaction, which its caller does again."""
-    for notification in _counted(connection, list(rows)):
-        tell(connection, Published(Audience("user", notification.recipient_id), FRAME, notification.frame()))
-
-
-def _counted(connection: Connection, rows: list[Notification]) -> list[Notification]:
-    """The rows with the unread count of their recipients, each read once."""
-    counts = {recipient: store.unread(connection, recipient) for recipient in {n.recipient_id for n in rows}}
-    return [replace(notification, unread=counts[notification.recipient_id]) for notification in rows]
+    listed = list(rows)
+    counts = {recipient: store.unread(connection, recipient) for recipient in {n.recipient_id for n in listed}}
+    for notification in listed:
+        data = replace(notification, unread=counts[notification.recipient_id]).frame()
+        tell(connection, Published(Audience("user", notification.recipient_id), FRAME, data))
 
 
 async def publish_rows_async(context: Any, rows: Iterable[Notification]) -> None:

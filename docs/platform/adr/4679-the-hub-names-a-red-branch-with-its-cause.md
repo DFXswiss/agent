@@ -125,10 +125,18 @@ The orders for open pull requests start from pull requests alone, and the note a
     Of the checks, rows and pull requests a page shows ten each with their number; `evidence=all` answers all of them for the list page `/o/:org/repos/:owner/:name/branches`.
     That list page also names each red branch with since when and its causes, so a branch red without any check, row or pull request shows why as well.
     `blocked` and the numbers of the checks and pull requests are stored with the verdict (hub migration `20270101073000_core_branch_stored_figures`), so no request works out a verdict or one of them.
+    A pass waits for no repository another transaction holds while it stores `blocked`: it takes it again as it does a held branch (point 1), and its verdicts reach the page and the responsible people before.
+    After its commit the pass compares what it stored with the verdicts once more, because two hubs run beside each other during a rollout and neither sees what the other has not committed.
+    That migration runs in one transaction with the others of its release, which keeps the locks of all of them.
+    The migrations `20270101030200_quota_shown_lock_order`, `20270101030300_core_branch_notice_lock_order`, `20270101030400_core_branch_repair_lock_order` and `20270101030500_core_branch_lock_order` come before them, and the first takes every table they lock against a running hub together, so a migration and a request never wait for each other.
+    It added the two tables of the readings that [ADR-4686](4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md) changes, and the second those of the notices.
+    The third added the tables of [ADR-4983](4983-the-hub-orders-the-repair-of-a-red-branch.md); like it, the first two queue for a vacuum of their tables before, which gives way only to somebody who queues.
+    A migration that joins the same release and locks a further table needs a lock step of its own before these, because a migration that ran anywhere is never changed.
 11. **What it does not do:** it orders nothing and holds no merge.
     Whom the hub tells is the matter of [ADR-4979](4979-the-responsible-people-hear-once-of-a-red-branch.md).
     It reads no setting of a workgroup and no working mode.
     `store.episodes` is the read a later change starts from.
+    Amended on 2027-01-01: [ADR-4983](4983-the-hub-orders-the-repair-of-a-red-branch.md) orders the repair of each cause, which this job only announces.
 
 ## Consequences
 
@@ -136,6 +144,8 @@ The orders for open pull requests start from pull requests alone, and the note a
 - While the check of a list is red, a failure hidden inside a check that turns red with it shows only once the row is renewed.
 - The list statuses do not prove the consistency tests of `platform tests`, because the lists are judged after a failed one as well.
   So a defect that showed beside posted list statuses stays open behind a red list, repaired or not, until the lists pass.
+  Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md), amendment of 2027-01-02: these tests have two checks of their own, `platform consistency tests 1 of 2` and `platform consistency tests 2 of 2`.
+  No list turns them red, so a cause they name is over when they pass; for `platform tests` the sentence holds for the guards it still runs.
 - On `develop` the check `web checks and release build` works only in a run started by hand; in the run of a push it has nothing to do and passes.
   So a cause it named there ends at the next push without a proof that the defect is repaired, and an earlier pushed commit reads as free of it.
 - When the script of a list crashes or GitHub does not take its status, a head whose static checks passed looks like one where they failed.

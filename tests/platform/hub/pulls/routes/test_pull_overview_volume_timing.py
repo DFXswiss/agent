@@ -54,7 +54,7 @@ READS = 50
 """Requests per read and state of the counted row."""
 SETTING_ROUTE = "/v1/orgs/{org}/pull-overview"
 READ_ROUTES = ("/v1/orgs/{org}/pulls/open-counts", "/v1/orgs/{org}/pulls/open-list", "/v1/orgs/{org}/pulls/open-all")
-COUNTED_OR_SET = "SELECT c.repos, c.size, c.uncounted, c.known, c.counted_at, o.repos, o.size"
+COUNTED_OR_SET = "SELECT c.repos, c.size, c.uncounted, c.known, c.counted_at, o.unsettled, o.size"
 """The start of `shown.COUNTED_OR_SET`, the one statement of the state of the setting behind the reads, as the shape of
 a statement keeps it (`timing.SQL_SHOWN` characters)."""
 

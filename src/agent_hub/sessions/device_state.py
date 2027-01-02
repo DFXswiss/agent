@@ -44,6 +44,8 @@
   as "none any more" (`agent_hub.sessions.transitions`); a device leaves the two fields out for a hub without it.
 - `starts_ahead` (always true): this hub takes the steps of a start ahead of the device's outbox
   (`agent_hub.outbox.ahead`, ADR-048); a device sends none ahead to a hub without it.
+- `start_steps_ahead` (always true): this hub takes the steps after `vm_ready` the same way, up to `prompt_delivering`
+  or the `failed` of the start; a device sends only `vm_assigning` and `vm_ready` ahead to a hub without it.
 
 - `review2_models` (ADR-1882): the hub's decision of the Review 2 model of every base of the approval policy that names
   a preferred one (`agent_hub.sessions.review2`), which the device's gates take instead of deciding it.
@@ -183,6 +185,9 @@
   nothing keeps them (`agent_hub.operations.resting`, ADR-093 addendum PR-4761): the hub's word that nobody is about to
   instruct the child, with which its device ends it before an outdated VM moves although it does not know the parent
   (05-runner.md section 3.6 step 0); an older runner reads past the field and keeps the VM.
+- `jobs_below: true` on a `suspended` child while a job is reported running for a session at any depth below it, on
+  whatever device (`agent_hub.operations.resting.jobs_below`, ADR-093 addendum PR-5503): the end of the child would end
+  that session and its job, so its device keeps it; `parent_rests` is then left out. An older runner reads past it.
 - per session, only when an area registers it (ADR-820, work package WP-00): the fields of
   `<area>/session_decisions.py:FIELDS` (`agent_hub.device.decisions.session_fields`), each read once for all entries.
 """
@@ -195,11 +200,12 @@ from typing import Any, cast
 from uuid import UUID
 
 from agent_hub import vm_size
-from agent_hub.agents import hosted, programs
+from agent_hub.agents import hosted, programs, review2_fallback, session_decisions, session_types
 from agent_hub.capacity import marks
 from agent_hub.central import relay
 from agent_hub.contexts import start_failures
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db import kept
 from agent_hub.db.arrays import uuid_array
 from agent_hub.device import decisions, runner_version
 from agent_hub.device import row as device_row
@@ -230,6 +236,8 @@ TRANSITION_RESETS = "transition_resets"
 """The field of the device state that says this hub takes null in a `session_transition` (module docstring)."""
 STARTS_AHEAD = "starts_ahead"
 """The field that says this hub takes the steps of a start ahead of the outbox (module docstring)."""
+START_STEPS_AHEAD = "start_steps_ahead"
+"""The field that says it takes those after `vm_ready` as well (module docstring)."""
 SETTING_MODEL = access.SETTING_MODEL
 """SQL over a session `s`: the model of its owner's setting for subagents the hub kept with a child (ADR-1032), the
 column the hub's decision reads (`agent_hub.models.access.DECIDED_MODEL`)."""
@@ -264,6 +272,22 @@ RESUME_FROM_SQL = (
 )
 """`resume_from` of the main sessions (module docstring): per session the task's newest main session before it that
 did not end without an agent, named when it had ended by the time the session was created."""
+CHAINS_SQL = "SELECT id::text, retry_of::text FROM hub.session WHERE id = ANY(%s::uuid[]) AND retry_of IS NOT NULL"
+"""`retry_of` of each child placed here that is the hub's next attempt of a refused child
+(`agent_hub.sessions.child_retry`): the first child of the chain, whose ID the parent's instructions name; only for a
+device that announced `subagent.retry` (an older runner refuses the field)."""
+
+
+@dataclass(frozen=True)
+class _Placed:
+    """What the device gets of its children the hub placed itself (`_name_placed`)."""
+
+    found: dict[str, tuple[bool, list[dict[str, Any]]]]
+    """Per child whether its parent runs on another device, and its open instructions (`remote.handed`)."""
+    running: set[str]
+    """Those with a job reported running (`remote.with_jobs`)."""
+    chains: dict[str, str]
+    """`retry_of` by child (`CHAINS_SQL`)."""
 
 
 @dataclass(frozen=True)
@@ -285,26 +309,95 @@ class _Mains:
     """`vm_id_pref`: the tasks whose stored VM an operator chose (`load.pinned_tasks`)."""
 
 
-def _mains(request: StateRequest, rows: list[tuple[Any, ...]]) -> _Mains:
+def _resume_read(mains: Sequence[tuple[str, str]]) -> kept.Read:
+    """The read of `resume_from` of the main sessions `(session, task)`."""
+    return kept.Read(
+        RESUME_FROM_SQL,
+        (uuid_array(session for session, _task in mains), uuid_array(task for _session, task in mains)),
+    )
+
+
+def _chosen_vm_tasks(rows: list[tuple[Any, ...]]) -> list[UUID]:
+    """The tasks with a stored VM: SESSIONS_SQL names one (`row[10]`) for a main session only, and a dedicated VM
+    (`row[18]`) needs none."""
+    return [row[1] for row in rows if row[10] is not None and not row[18]]
+
+
+def _mains(request: StateRequest, rows: list[tuple[Any, ...]], offers: dict[str, start_failures.Offer]) -> _Mains:
     mains = [(str(row[0]), str(row[1])) for row in rows if row[6] == 0]
     if not mains:  # no main session: every read below is of an empty list (ADR-1191, V1)
         return _Mains(kept={}, resumed={}, overflowed={}, offers={}, pinned=set())
-    resumed = request.connection.execute(
-        RESUME_FROM_SQL,
-        (uuid_array(session for session, _task in mains), uuid_array(task for _session, task in mains)),
-    ).fetchall()
     return _Mains(
-        # SESSIONS_SQL names a stored VM (`row[10]`) for a main session only; a dedicated VM (`row[18]`) needs none
-        pinned=load.pinned_tasks(request.connection, [row[1] for row in rows if row[10] is not None and not row[18]]),
+        pinned=load.pinned_tasks(request.connection, _chosen_vm_tasks(rows)),
         kept=hosted.kept_on_suspend(request.connection, [session for session, _task in mains]),
-        resumed={str(row[0]): str(row[1]) for row in resumed if row[2]},
+        resumed={str(row[0]): str(row[1]) for row in kept.rows(request.connection, _resume_read(mains)) if row[2]},
         overflowed=start_failures.overflowed_sessions_of(request.connection, sorted({task for _s, task in mains})),
-        offers=start_failures.offered_many(
-            request.connection,
-            request.config.model_catalog,
-            [(str(row[1]), str(row[0]), row[17]) for row in rows if row[6] == 0],
-        ),
+        offers=offers,
     )
+
+
+@dataclass(frozen=True)
+class _InRounds:
+    """What the sessions need several dependent reads for, read side by side (`_together`)."""
+
+    offers: dict[str, start_failures.Offer]
+    """`context` / `context_refused` by main session (`start_failures.offering`)."""
+    routed: dict[str, prompts.Routed]
+    """The prompts of each main session (`prompts.routing_in_rounds`)."""
+    placed: _Placed
+    """What the device gets of the children the hub placed (`_placing`)."""
+
+
+def _together(request: StateRequest, rows: list[tuple[Any, ...]]) -> _InRounds:
+    """Read what the entries of the device's sessions `rows` need together instead of one area after the other: each
+    wait for the database gives up the interpreter and has to get it back, which takes the longer the more the hub's
+    process computes beside (ADR-1191, V1: about thirty waits per request before). The reads without a condition on
+    another one go out first; the functions of the areas then find their rows (`agent_hub.db.kept.rows`)."""
+    sessions = [str(row[0]) for row in rows]
+    mains = [(str(row[0]), str(row[1])) for row in rows if row[6] == 0]
+    main_ids = [session for session, _task in mains]
+    ahead = []
+    if rows:
+        ahead += [
+            access.orders_read(sessions),
+            density.facts_read(request.device_id, request.now),
+            review2_fallback.of_tasks_and_models_read([row[1] for row in rows]),
+        ]
+        if request.announced(relay.RUNNER_FEATURE):
+            ahead += relay.grant_reads(sessions)
+    interruptible = [str(row[0]) for row in rows if row[4] in controls.INTERRUPTIBLE]
+    if interruptible:
+        ahead.append(controls.pending_interrupts_read(interruptible))
+    if mains:
+        ahead += [
+            _resume_read(mains),
+            hosted.kept_on_suspend_read(main_ids),
+            start_failures.overflowed_read(sorted({task for _session, task in mains})),
+            marks.listing_read(main_ids),
+            marks.held_read(main_ids),
+            pull_repos.of_tasks_read({str(row[2]) for row in rows if row[6] == 0}),
+        ]
+    typed = sorted({str(row[1]) for row in rows if session_decisions.asks(row[6], row[23])})
+    if typed:
+        ahead.append(session_types.types_read(typed))
+    chosen = _chosen_vm_tasks(rows)
+    if chosen:
+        ahead.append(load.pinned_tasks_read(chosen))
+    suspended = [str(row[0]) for row in rows if row[6] > 0 and row[4] == SUSPENDED]
+    if suspended:
+        ahead += [resting.resting_read(suspended), resting.jobs_below_read(suspended)]
+    offers, routed, placed = kept.rounds(
+        request.connection,
+        [
+            start_failures.offering(
+                request.config.model_catalog, [(str(row[1]), str(row[0]), row[17]) for row in rows if row[6] == 0]
+            ),
+            prompts.routing_in_rounds(main_ids),
+            _placing(request, [str(row[0]) for row in rows if row[6] > 0]),
+        ],
+        ahead,
+    )
+    return _InRounds(offers=offers, routed=routed, placed=placed)
 
 
 def _interrupts(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
@@ -336,54 +429,52 @@ def _orders(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
             item["relay"] = grants[item["session_id"]]
 
 
-def _placed(request: StateRequest, sessions: list[dict[str, Any]], below: bool) -> None:
+def _placing(request: StateRequest, children: list[str]) -> kept.Asking[_Placed]:
+    """`_Placed` of the device's `children` in rounds (`agent_hub.db.kept.rounds`): those the hub placed itself, their
+    instructions, then their jobs and `retry_of`."""
+    if not children:  # no child here: every read below is of an empty list (ADR-1191, V1)
+        return _Placed({}, set(), {})
+    beside = request.announced(SUBAGENT_BESIDE)
+    handed = yield from remote.handing(children)
+    found = {child: item for child, item in handed.items() if item[0] or beside}
+    if not found:  # no child the hub placed itself
+        return _Placed({}, set(), {})
+    chained = [] if not request.announced(SUBAGENT_RETRY) else [kept.Read(CHAINS_SQL, (list(found),))]
+    running, *chains = yield [remote.with_jobs_read(list(found)), *chained]
+    return _Placed(
+        found, {str(row[0]) for row in running}, {str(row[0]): str(row[1]) for rows in chains for row in rows}
+    )
+
+
+def _name_placed(placed: _Placed, sessions: list[dict[str, Any]], below: bool) -> None:
     """`parent_elsewhere` and `child_prompts` of each child whose parent runs on another device (module docstring), and
     `child_prompts` alone of a child the hub placed beside its parent, for a device that starts one
     (`subagent.beside`); no `child_prompts` while they are withheld (`agent_hub.device.runner_version.withheld`)."""
-    children = [item["session_id"] for item in sessions if item["depth"] > 0]
-    if not children:  # no child here: every read below is of an empty list (ADR-1191, V1)
-        return
-    beside = request.announced(SUBAGENT_BESIDE)
-    found = {child: item for child, item in remote.handed(request.connection, children).items() if item[0] or beside}
-    if not found:  # no child the hub placed itself
-        return
-    running = remote.with_jobs(request.connection, list(found))
-    chains = _chains(request, list(found))
     for item in sessions:
-        if item["session_id"] not in found:
+        if item["session_id"] not in placed.found:
             continue
-        apart, prompts_of = found[item["session_id"]]
+        apart, prompts_of = placed.found[item["session_id"]]
         if apart:
             item["parent_elsewhere"] = True
         if prompts_of and not runner_version.withheld(below, item["state"]):
             item["child_prompts"] = prompts_of
-        if item["session_id"] in running:
+        if item["session_id"] in placed.running:
             item["jobs"] = True
-        if item["session_id"] in chains:
-            item["retry_of"] = chains[item["session_id"]]
+        if item["session_id"] in placed.chains:
+            item["retry_of"] = placed.chains[item["session_id"]]
 
 
 def _resting(request: StateRequest, sessions: list[dict[str, Any]], routed: Mapping[str, prompts.Routed]) -> None:
-    """`parent_rests` of each suspended child whose parent rests (module docstring); without a suspended child nothing
-    is read."""
+    """`jobs_below` of each suspended child with a job running below it, and `parent_rests` of each other one whose
+    parent rests (module docstring); without a suspended child nothing is read."""
     children = [item["session_id"] for item in sessions if item["depth"] > 0 and item["state"] == SUSPENDED]
     found = resting.of(request.connection, children, routed)
+    busy = resting.jobs_below(request.connection, children)
     for item in sessions:
-        if item["session_id"] in found:
+        if item["session_id"] in busy:
+            item["jobs_below"] = True
+        elif item["session_id"] in found:
             item["parent_rests"] = True
-
-
-def _chains(request: StateRequest, children: list[str]) -> dict[str, str]:
-    """`retry_of` of each child placed here that is the hub's next attempt of a refused child
-    (`agent_hub.sessions.child_retry`): the first child of the chain, whose ID the parent's instructions name; only to
-    a device that announced `subagent.retry` (an older runner refuses the field)."""
-    if not children or not request.announced(SUBAGENT_RETRY):
-        return {}
-    rows = request.connection.execute(
-        "SELECT id::text, retry_of::text FROM hub.session WHERE id = ANY(%s::uuid[]) AND retry_of IS NOT NULL",
-        (children,),
-    ).fetchall()
-    return {str(row[0]): str(row[1]) for row in rows}
 
 
 def _moves(request: StateRequest, mains: list[dict[str, Any]]) -> set[str]:
@@ -549,6 +640,12 @@ the IDs it knows how many rows it reads. Both reads run in the request's one rep
 (`agent_hub.device.routes`), and the second keeps every condition of the first, so the rows are the same."""
 
 
+def of_sessions(request: StateRequest) -> tuple[kept.Read, ...]:
+    """The read of the rows of the device's sessions; none without a session."""
+    live = [session for session, _wg in request.live_sessions()]
+    return (kept.Read(SESSIONS_SQL, (LOGS_READ_OUTCOME, live, request.device_id)),) if live else ()
+
+
 def _pull_repos(request: StateRequest, mains: list[dict[str, Any]]) -> None:
     """`pull_repos` of every main session whose task has an open pull request (module docstring): one statement over
     the open pull requests of the sessions' organizations, whatever the number of sessions (`pull_repos.of_tasks`)."""
@@ -561,17 +658,13 @@ def _pull_repos(request: StateRequest, mains: list[dict[str, Any]]) -> None:
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """The five fields for the device of `request` (module docstring)."""
-    live = [session for session, _wg in request.live_sessions()]
-    rows = (
-        request.connection.execute(SESSIONS_SQL, (LOGS_READ_OUTCOME, live, request.device_id)).fetchall()
-        if live
-        else []
-    )
+    rows = [row for read in of_sessions(request) for row in kept.rows(request.connection, read)]
     listed = [row for row in rows if request.view.reads_wg(row[3])]
-    mains_read = _mains(request, listed)
+    read = _together(request, listed)
+    mains_read = _mains(request, listed, read.offers)
     sessions = [_entry(request, row, mains_read) for row in listed]
     below = request.runner_below()
-    _placed(request, sessions, below)
+    _name_placed(read.placed, sessions, below)
     if sessions:  # without a session every read of these is of an empty list (ADR-1191, V1)
         _interrupts(request, sessions)
         _orders(request, sessions)
@@ -580,7 +673,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     mains = [item for item in sessions if item["depth"] == 0]
     held = _moves(request, mains) if mains else set()
     # only the main sessions and prompts of each task from its newest start of the routing on (ADR-1191, KONZEPT E-87)
-    routed = prompts.routing_of(request.connection, [item["session_id"] for item in mains]) if mains else {}
+    routed = read.routed
     _resting(request, sessions, routed)
     pending: list[dict[str, Any]] = []
     delivered: dict[str, list[str]] = {}
@@ -602,6 +695,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     _pull_repos(request, mains)
     ids = [item["event_id"] for item in pending]
     # without a pending prompt neither read can find one (ADR-1191, V1: two statements on an empty list per request)
+    if ids:
+        kept.foresee(request.connection, (), [prompts.via_agent_read(ids), prompts.withdrawing_read(ids)])
     agent: set[str] = prompts.via_agent(request.connection, ids) if ids else set()
     withdrawn: set[str] = prompts.withdrawing(request.connection, ids) if ids else set()
     # the requesting device's row exists: the signature gate admitted it; its class (`vm_size.class_sql`, the stored
@@ -651,6 +746,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         start_failures.RESTORE_REPORTS: True,
         TRANSITION_RESETS: True,
         STARTS_AHEAD: True,
+        START_STEPS_AHEAD: True,
     }
 
 
@@ -680,6 +776,8 @@ SECTION = Section(
         start_failures.RESTORE_REPORTS,
         TRANSITION_RESETS,
         STARTS_AHEAD,
+        START_STEPS_AHEAD,
     ),
     provide=provide,
+    of_sessions=of_sessions,
 )

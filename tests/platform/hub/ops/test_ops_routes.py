@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db import snapshot
 from agent_hub.http import timing
 from agent_hub.ops import store
 from agent_hub.ops.store import GREEN, RED, YELLOW
@@ -105,6 +106,28 @@ def test_the_numbers_and_the_items_are_of_one_pass(watch: Watch, monkeypatch: py
     assert browser.get(PATH).json()["summary"]["red"] == 2
 
 
+@pytest.mark.parametrize("method", ["GET", "POST"])
+def test_an_answer_that_waited_has_the_time_of_its_rows(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    """The request waits for a connection while an item ends: the answer is of the time it read the rows, not of the
+    time it arrived."""
+    write(watch.hub, [item("a", GREEN, watch.now(), seconds=3)])
+    browser, original = admin(watch).browser, snapshot.read
+
+    def waited(pool: Any, work: Any) -> Any:
+        def late(connection: Any) -> Any:
+            watch.hub.clock.advance(5)
+            return work(connection)
+
+        return original(pool, late)
+
+    monkeypatch.setattr(snapshot, "read", waited)
+    body = (browser.get(PATH) if method == "GET" else browser.post(SEARCH, json={"q": "device"})).json()
+    assert body["as_of"] == format_time(watch.now())
+    assert ([row["colour"] for row in body["items"]], body["summary"]) == (["grey"], None)
+
+
 def test_the_search_finds_what_the_list_cuts(watch: Watch) -> None:
     now = watch.now()
     items = [item(f"bad-{n}", RED, now) for n in range(3)] + [item("needle", GREEN, now)]
@@ -119,6 +142,9 @@ def test_the_search_finds_what_the_list_cuts(watch: Watch) -> None:
         assert found["summary"]["total"] == 4  # of all items: no request counts the hits
     both = browser.post(SEARCH, json={"q": "nothing", "order": "kind", "kinds": ["probe"], "states": [], "rules": []})
     assert len(both.json()["items"]) == 4
+    write(watch.hub, [item("seventh", GREEN, now, name="Rack", value={"reasons": [], "number": 7})])
+    label = browser.post(SEARCH, json={"q": "Rack · no. 7", "numbered": "Rack 7"})
+    assert [row["key"] for row in label.json()["items"]] == ["seventh"]
 
 
 @pytest.mark.parametrize(
@@ -129,6 +155,10 @@ def test_the_search_finds_what_the_list_cuts(watch: Watch) -> None:
         ({"q": "  "}, "/q"),
         ({"q": "a\n"}, "/q"),
         ({"q": "a" * 129}, "/q"),
+        ({"q": "a", "numbered": None}, "/numbered"),
+        ({"q": "a", "numbered": ""}, "/numbered"),
+        ({"q": "a", "numbered": "a 7\n"}, "/numbered"),
+        ({"q": "a", "numbered": "a" * 128 + "7"}, "/numbered"),
         ({"q": "a", "order": "name"}, "/order"),
         ({"q": "a", "limit": 0}, "/limit"),
         ({"q": "a", "limit": store.LISTED_MAX + 1}, "/limit"),

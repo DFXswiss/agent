@@ -95,7 +95,8 @@ record of rule 2b (ADR-4759):
    `blocked/pulls_unheard`; a task whose instruction waits for a suspended subagent until a used-up model quota is free
    and whose state names no wait for it (`Inputs.instruction_until`) → `blocked/quota_wait` (ref: the main session)
    with that time; a task whose main session the hub could not wake for the end of a step it waited for
-   (`Inputs.wake_undelivered`, ADR-4685: the hub's attempts are used up and the session began no turn since) →
+   (`Inputs.wake_undelivered`, ADR-4685: the hub's attempts are used up, nothing proves since that the session was told
+   and it began no turn since but those of the platform's prompts) →
    `blocked/wake_undelivered` (ref: the main session); a task whose live main session is being woken for the end of a
    step (`Inputs.wake_since`, ADR-4685: the hub's attempts still run) → `blocked/wake_pending` (ref: the main session),
    or `blocked/wake_unknown` while the session's device is offline or retired, since nobody knows then what the session
@@ -115,7 +116,9 @@ record of rule 2b (ADR-4759):
    only when every one of them fulfils its merge conditions at its head and a person's merge is all that is missing,
    else `done/pull_*` (`PULL_LACKS`: nobody is asked, the task's agent, the hub or another person has the next step);
    neither has a ref, the entry names its pull requests itself; a task that never had a main session (a captured task
-   nobody started) → `done/unstarted` (HOT-53: no agent ever worked on it, so no result is ready); a task that rested
+   nobody started) → `done/unstarted` (HOT-53: no agent ever worked on it, so no result is ready); a task whose live
+   main session holds a prompt no turn took yet (`Inputs.prompt_waits`, ADR-4783) → `pending/device` (`PROMPT_WAITS`):
+   the next turn is on its way, so what the last one left is neither a result nor an unproven end; a task that rested
    15 minutes and whose end the hub cannot prove (`UNPROVEN`, ref: the main session): nobody checked the end of its
    turn (`Inputs.end_unchecked`) → `blocked/end_unchecked`; one with an early stop nothing settled since
    (`Inputs.ended_early`, ADR-4681 section 7) → `blocked/ended_early` (ref: the main session); its last turn left an
@@ -174,6 +177,7 @@ from agent_hub.sessions.work import (
     CAUSES,
     CONFIRMATION,
     CONTINUED_STOPS,
+    DEVICE,
     DEVICE_SILENT,
     QUEUED,
     STARTING,
@@ -428,8 +432,8 @@ RESTING: frozenset[Outcome] = frozenset({(DONE, IDLE), ENDED_EARLY, *((BLOCKED, 
 """The records of `RESTS`."""
 WAKE_UNDELIVERED: Outcome = (BLOCKED, "wake_undelivered")
 """Rule 6 (ADR-4685): a step the idle task waited for ended, and the hub could not wake its main session for it within
-its attempts (`agent_hub.notifications.steps`); the reason is stored on the ping. The next turn of the session ends
-it."""
+its attempts (`agent_hub.notifications.steps`); the reason is stored on the ping. A late acknowledgement, a read of the
+step or the next turn that no prompt of the platform began ends it."""
 WAKE_PENDING: Outcome = (BLOCKED, "wake_pending")
 """Rule 6 (ADR-4685, KONZEPT E-106): a step the idle task waited for ended, and the hub is waking its main session for
 it. No agent works yet and the task is not finished: a wait of its own, which ends when the session's device confirms
@@ -440,6 +444,10 @@ WAKE_UNKNOWN: Outcome = (BLOCKED, "wake_unknown")
 WAKES = frozenset({WAKE_PENDING, WAKE_UNKNOWN})
 """The wait for the wake of an agent, which begins with the end of the step the agent is woken for
 (`Inputs.wake_since`)."""
+PROMPT_WAITS: Outcome = (PENDING, DEVICE)
+"""Rule 6 (ADR-4783, KONZEPT E-106): the task rests and its main session holds a prompt that its computer has not handed
+to the agent yet. The task goes on by itself with it, so it is no result, and no step of it ended, so it is no
+`WAKE_PENDING`. It is the cause `device` of ADR-4759, the wait for a computer to take the work."""
 MODEL_QUOTA = "model_quota_exhausted"
 SUSPENDED = "suspended"
 ENDED = frozenset({"stopped", "failed"})
@@ -877,8 +885,8 @@ class Inputs:
     unsaved: str | None = None
     """What a close of the idle task that rested as long may lose, one of `UNSAVED` (rule 6, ADR-4681 section 8)."""
     wake_undelivered: bool = False
-    """The hub gave up waking the main session for the end of a step, and the session began no turn since (ADR-4685,
-    rule 6)."""
+    """The hub gave up waking the main session for the end of a step, nothing proves that it was told, and it began no
+    turn since but those of the platform's prompts (ADR-4685, rule 6)."""
     wake_since: datetime | None = None
     """Since when the hub is waking the live main session: the end of the oldest step whose wake its device has not
     confirmed (ADR-4685, rule 6), None while it is not."""
@@ -891,7 +899,8 @@ class Inputs:
     """Since when a device is offline or retired on which the task's turn, start, operation, test, wake or own wait
     depends: nobody knows whether it goes on (ADR-4783). None while none is."""
     prompt_waits: bool = False
-    """The task rests, its main session is live and holds a prompt that no turn took yet: the hub hands it on."""
+    """The task rests, its main session is live and holds a prompt that no turn took yet: the hub hands it on (rule 6,
+    `PROMPT_WAITS`)."""
     closes: bool = False
     """The task rests and nothing keeps it open any more: the hub books it as finished within its next passes
     (`agent_hub.tasks.completion.closes_sql`)."""
@@ -1037,6 +1046,14 @@ def _idle(inputs: Inputs) -> Attention:
         return Attention(*MERGE) if inputs.pull == MERGE[1] else Attention(DONE, inputs.pull)
     if inputs.main_id is None:
         return Attention(DONE, UNSTARTED)
+    return _after_turn(inputs)
+
+
+def _after_turn(inputs: Inputs) -> Attention:
+    """Rule 6: the last turn ended and nothing else holds the task - the next one is on its way (`PROMPT_WAITS`), which
+    may still finish what this one left open, or its end is judged."""
+    if inputs.prompt_waits:
+        return Attention(*PROMPT_WAITS)
     open_end = _open_end(inputs)
     return Attention(DONE, IDLE) if open_end is None else _session(open_end, inputs.main_id)
 

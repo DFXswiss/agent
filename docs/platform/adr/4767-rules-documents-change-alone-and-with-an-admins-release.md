@@ -4,6 +4,7 @@ Status: Accepted (2026-12-31), on the owner's order of that day.
 It amends [ADR-695](695-auto-merge-per-task-and-pull-request.md) sections 3 and 4, [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) sections 2 and 4.
 It also amends [ADR-1822](1822-an-authorized-agent-tells-the-hub-to-merge-now.md) and [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md).
 Two more conditions hold every merge of the hub, and nothing those decisions grant covers them.
+Amended on 2027-01-02: an admin of the organization on the platform releases too ([addendum](#addendum-of-2027-01-02-an-admin-of-the-organization-on-the-platform-releases-too)).
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66), [E-88](../KONZEPT.md#e-88), [E-91](../KONZEPT.md#e-91), [E-93](../KONZEPT.md#e-93), [E-102](../KONZEPT.md#e-102), [E-108](../KONZEPT.md#e-108)
 - Deviates from DESIGN.md: no
@@ -54,6 +55,7 @@ Its text is `docs/a38.md`, "Rules documents", which [E-108](../KONZEPT.md#e-108)
   The hub deletes no release and changes none (rule E-66).
 - **Who.**
   The person is the user of the signed request, never a name an agent hands over.
+  Since 2027-01-02 an active admin of the organization the repository belongs to counts as an admin without any GitHub account (addendum); what follows holds for everybody else.
   They count as an admin only when GitHub gives their confirmed account the role `admin` in this repository, as the hub read it itself in the last 15 minutes (`hub.github_right`, [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md) point 5, [ADR-3819](3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)).
   A missing or older reading refuses the release and names why; no request and no merge reads GitHub (rule E-93).
 - **Through whom.**
@@ -82,6 +84,7 @@ Its text is `docs/a38.md`, "Rules documents", which [E-108](../KONZEPT.md#e-108)
   The executor merges exactly the head it checked.
   A release says what its giver saw, and a merge of the base with a conflict in a Markdown file is just where the text of a rule can change unseen.
 - **An admin of the organization on the platform is no admin of the repository.**
+  Replaced on 2027-01-02 by the addendum below; the reason of then was:
   The rule speaks of the repository, and the platform already takes that right from GitHub for a person's own acts.
 - **The release stands in for an admin's pull request and for a class.**
   An admin decided on exactly this change, which says more than who opened it or what kind of change it is.
@@ -121,3 +124,43 @@ Its text is `docs/a38.md`, "Rules documents", which [E-108](../KONZEPT.md#e-108)
 - An author splits a change that touches rules documents and code into two pull requests.
 - A guard (`tests/platform/hub/automerge/test_rules_documents.py`) turns red when a switch of the conditions or a list of lifted conditions starts to cover one of the two.
 - Raising the version of the decision engine ends merge requests that wait at the rollout (`policy_changed`); the hub or their requester asks again.
+
+## Addendum of 2027-01-02: an admin of the organization on the platform releases too
+
+Decided by the owner on 2027-01-02.
+It replaces the point "An admin of the organization on the platform is no admin of the repository" above.
+
+**The rule.**
+An active admin, on the platform, of the organization a repository belongs to releases its rules pull requests.
+They need neither the role `admin` on GitHub nor a connected GitHub account.
+GitHub's role `admin` in the repository, as section 2 describes it, stays the second way; one of the two is enough.
+
+**Which organization a repository belongs to.**
+
+- That an organization lists a repository proves nothing.
+  `hub.core_repo` has one row per organization and name, so two organizations can list the same repository.
+- The proof is GitHub's own answer on the organization's installation of the GitHub App (`GET /installation/repositories`), kept in `hub.installation_reach`.
+  GitHub names a repository there only where the App is installed on the account that owns it, and the hub holds its installations for one organization of the platform ([ADR-1759](1759-one-github-app-for-dfx-agent.md) section 1, [ADR-1778](1778-github-access-is-the-organizations-decision.md)).
+  Only the hub's synchronizer writes that table, and only for the organization its installation is bound to (`agent_hub.pulls.linked.keep_installed`); no request and no setting writes it.
+- So the release asks for three things at once: the repository's row of the organization named, the person's row as its active admin, and the name of the repository in that organization's reach.
+  An admin of an organization that only lists the repository fails the third and is judged by GitHub's right like everybody else.
+- While no organization has such an answer, nobody releases by this way.
+
+**How long it counts.**
+
+- The row of `hub.rules_release` then names no account (`account_id` and `role_read_at` null).
+- Every decision and the merge executor, right before the write, ask the role and the reach anew by the same condition (`agent_hub.automerge.rulesrelease.by_org_admin`).
+  Whoever is no longer an active admin of the organization has no release any more, and neither has a repository the installation no longer reaches.
+- The reach has no age limit, as for the re-run of [ADR-3800](3800-re-run-of-workflow-runs-in-every-repository.md).
+  A failed ask keeps GitHub's last answer, and the hub writes the merge through that very installation, so one that is gone merges nothing.
+- A release rests on the one role it was given with.
+  Who has both roles and loses the one in the organization releases again with the other.
+
+**The audit** names the role in `basis`: `org_admin` or `repo_admin`.
+
+**What stays.**
+One pull request, one head, the end with every new head, both reviews, the checks, `rules_mixed`, and that no session releases by itself.
+The other acts on GitHub (a person's own merge, approval and closing, ADR-3726) still need the person's own GitHub account.
+
+**Older hubs.**
+The hub of before writes only rows with an account and joins the right of that account, so it counts no release of an admin of the organization: it holds the pull request.

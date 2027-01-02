@@ -47,7 +47,33 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    A pass begins when the next stored view reaches 600 s, and within 0.25 s after a change or an unreadable repository outdated kept facts (`decide.outdated`), or right after a pass that still runs.
    Amended on 2027-01-01 (#5145): a running pass repeats the ageing step between two decisions once the last one is 0.5 s ago, and the wait for the next expiry counts from the last ageing step, so a view that ages during a pass waits for no interval.
    Amended on 2027-01-01 (#5302): a running pass also repeats the step before its next decision once a stored view reached 600 s since the last one; it asks for that time 0.1 s after a step at the earliest.
-   The 0.25 s before the next pass count from the last step too, so the time the decisions took is no wait on top and a view that ages during a pass waits for one decision at most.
+   The 0.25 s before the next pass count from the last step too, so the time the decisions took is no wait on top.
+   Amended on 2027-01-01 (#5355): the next expiry is compared with the clock after the statement that reads it, in the pass and in the wait after it.
+   An expiry that is known stays known for the next pass until the next step, so no pass reads it a second time.
+   Amended on 2027-01-01 (#5374): once the last step is 0.35 s ago, a pass that decided something does not run that statement any more: the step comes first, before the next decision or, after the last one, with a pass that begins at once.
+   Only a pass that decided nothing still runs it then, unless a known expiry has passed, so that a slow step never brings the next one by itself.
+   Amended on 2027-01-01 (#5392): the job knows when each stored view reaches 600 s, and a step no longer ends that knowledge; this replaces the 0.1 s and the 0.35 s above.
+   It reads these times of all views in one statement, before the first step of the process and after a pass, and no longer between two decisions.
+   Whoever stores a view says its time in memory after the commit (`decide.stored`): the job itself, the merge executor and the job `openpulls.step`; no other process stores views, and a database has one hub process.
+   Only while a release replaces it two hubs run side by side (`docs/platform/runbooks/hub-operation.md`, section 3.1): what one of them stores the other learns with its next read or look, within 60 s.
+   After each look, decision or statement the job compares the times with the clock, and a view that aged meanwhile is looked at before anything else begins; a job that waits begins its pass at the next time.
+   The hand-over of a pass to a worker of the job runner is a wait of its own, and a view waits for it only when it ages while nothing of the job runs (#5517): a pass does not give its worker back while a view is due, it goes on with that look.
+   So from the time a view ages, or from its later commit, to its mark it takes at most the greater of 0.05 s plus the longest single step and 0.25 s plus the hand-over, plus the look that marks it.
+   That is 0.95 s while a step and a look take at most 0.45 s each and the hand-over at most 0.25 s, and never the sum of a look, a read, a decision and a wait; `test_no_order_of_events_marks_a_view_a_second_late` holds it over their orders.
+   Amended on 2027-01-02 (#5517): no step waits for more than one look, however many views age.
+   When views aged during a look, the next look runs beside the next step, on a thread and a connection of its own (`decide._beside`), so what an event named is decided and the bound stays.
+   What a writer says between the check of the times and their read is not lost: the read replaces only times that were said before the check and had not passed then, and a time that has passed is taken out by a look alone, also when the first read of the process is repeated.
+   One function decides the order of looks, named events, decisions, reads and the hand-over from one snapshot, taken in one hold of the lock with what the answer uses up (`decide._next`, `decide._take`).
+   What of the bound is enforced, measured and assumed:
+   - Enforced by the code and held by tests: the order, so that one step, or the spacing and the hand-over, and one look at most come between the age and the mark, also in a pass over every pull request and with writers that store views during every look.
+   - Measured: `test_decide_timing.py` measures whole looks over 5,000 stored views, above the real number.
+     One that marks none took at most 18.9 ms, one that marks 100 at most 40.1 ms; both are held to 0.45 s.
+     One that marks 2,000 at once took up to 474.1 ms and one that marks all 5,000 up to 1,298.8 ms, which only many views of facts built in the same moment bring.
+     In operation the job takes the time from the first known age a look answers to the end of that look, the hand-over with it, and logs `evaluation.decide late` when it is longer than 1 s.
+   - Assumed: that no step and no look takes longer than 0.45 s and no hand-over longer than 0.25 s; nothing ends one that does, and then the mark is later and logged.
+     A view nobody told the process of is not measured.
+   After a failure the bound does not hold: a failed look keeps the known ages, and the next one begins 0.25 s after it began, then after twice as long each time, at most 5 s.
+   The first read of the ages is repeated in the same way, and a pass that ends with an error still asks for its next one.
    A pass that only a named pull request begins leaves the step out within 0.25 s of the last one, so a stream of events costs no walk each.
    A reconciliation wakes the job right after the commit of its first page (`Reader._write_first`), not at its end.
    After a lost wake or a restart the interval of 60 s finds it.

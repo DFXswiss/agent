@@ -166,8 +166,8 @@ stores a `program.login` that names one of them only for such a device; every ot
 primary record and logs that one in, as before.
 
 `wait.self_pull` (ADR-1191): the runner asks for its own pull wherever it waits for one, so the hub leaves out the
-`events` hint of a kind no device consumes for a connection that announced it (`SELF_PULL`); a device without it gets
-every hint as before.
+`events` hint of a kind no device waits for (`agent_hub.events.notify.HINTED_KINDS`) for a connection that announced it
+(`SELF_PULL`); a device without it gets every hint as before.
 
 `loki.pending` (ADR-1191, ADR-775): the runner takes the answer `pending` of `POST /v1/device/loki/query` and asks again
 (`LOKI_PENDING`); the hub answers it only to such a device, and the request of a device without it waits for the log
@@ -256,6 +256,10 @@ HOLD_FILES = "hold.files"
 """The runner has a text for the reasons of auto-merge about the changed files of a head, `rules_mixed`,
 `rules_release` and `files_unread` (ADR-4767): the hub tells them (`agent_hub.automerge.store.FILE_HOLDS`) only to such
 a device. An older runner drops a waiting reason it has no text for, so the hub keeps the notice untold for it."""
+CHECKS_UNREAD = "notice.checks_unread"
+"""The runner has a text for the reason `checks_unread` of a notice of auto-merge (ADR-695 section 10 point 7): the hub
+names it (`agent_hub.automerge.store.UNREAD`) only to such a device. An older runner drops a waiting reason it has no
+text for, so it is told `checks` or `guard` as before."""
 IDLE_LIVE = "idle.live"
 """The runner takes a new `idle.session_s` and `idle.vm_s` of `decisions` without a restart of its daemon
 (contracts/changes/IDLE-LIVE.md): the hub shortens the two while sessions wait for room (`agent_hub.device.decisions`,
@@ -420,8 +424,8 @@ follows the frame `run.relay` that answers its `run.open`. The hub sends that fr
 on their present connection (`agent_hub.relay.paths`); otherwise the frames pass over the device sockets as before."""
 SELF_PULL = "wait.self_pull"
 """The runner asks for its own pull wherever it waits for one (`agent_runner.subagents.remote`, `_settled` and `_late`),
-so it needs no `events` hint of a kind it does not consume (ADR-1191): the hub leaves those hints out only for a
-connection that announced it, read from the socket in memory (`agent_hub.stream.service`, `UNCONSUMED` of
+so it needs no `events` hint of a kind it does not consume or fetches by name (ADR-1191): the hub leaves those hints out
+only for a connection that announced it, read from the socket in memory (`agent_hub.stream.service`, `UNCONSUMED` of
 `agent_hub.stream.publish`); every other runner still gets them. The name sorts after every other token but
 `work.placed`, so a hub of an older, smaller `MAX_FEATURES` cuts these two before any other."""
 PROGRAM_SESSIONS = "program.sessions"
@@ -607,7 +611,15 @@ configured central executor.
 
 Since `hold.files` (ADR-4767) every runner announces one more, so the largest valid announcement is 76 tokens and 80
 leaves room for four. The token sorts early and stays; a hub of 72 or less cuts one more token for it, only of a fully
-configured central executor."""
+configured central executor.
+
+Since `notice.checks_unread` (ADR-695 as amended on 2027-01-01) every runner announces one more, so the largest valid
+announcement is 77 tokens and 80 leaves room for three. A hub of 72 or less cuts one more token for it, only of a fully
+configured central executor.
+
+Since `browser.operate` (ADR-5285) every runner announces one more: counted as `test_features.py` does, the largest
+valid announcement is 79 tokens, so the next feature has to raise the bound. The token sorts early and stays; a hub of
+72 or less cuts one more token for it, only of a fully configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 
