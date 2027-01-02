@@ -502,11 +502,16 @@ def test_a_creation_registered_after_a_later_adoption_takes_no_link(
 def test_a_creation_registered_after_a_later_adoption_leaves_the_own_link_an_adoption_s(
     ops: Ops, before: int | None, after: int | None, *, anew: bool
 ) -> None:
-    """The same row, where the session itself holds the link: its body stays sealed as adopted."""
+    """The same row, where the session itself holds the link: its body stays sealed as adopted. The creation's own link
+    request replaces that body, which the hub cannot read, and the device's read still says how the session came to the
+    pull request."""
     _task, session = ops.session()
     late_creation(ops, session, before, after)
     assert holder(ops)[1] == session
     assert told_as_adopted(ops) == anew
+    assert link(ops, session) == REPLAYED
+    assert not told_as_adopted(ops)
+    assert opened_as(ops, 1) == ["adopted" if anew else "created"]
 
 
 @IDS

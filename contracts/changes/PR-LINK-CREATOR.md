@@ -17,6 +17,10 @@ registered anything.
   A `created` row counts no more where its session later adopted a pull request of another ID of GitHub under the same
   tag, which is that of a repository made anew under the name.
   This holds also where that row comes only after the adoption: it then takes no link and seals none again.
+  The link request of that creation (`POST /v1/device/pr-links`) takes no link of another session either, but it still
+  replaces the body of the session's own link: the hub cannot read a body, so it cannot tell the request from the
+  adoption's own.
+  The device's read says `adopted` all the same (PR-LINK-OPENED-AS), and that is what a runner decides by.
 - The rows count under every link the hub holds of the pull request (`same.Recorded.every`), also under an epoch the
   request names no alias for.
 - `POST /v1/device/pr-links` of a session whose row has not come yet, or says `adopted` for less than a day, answers

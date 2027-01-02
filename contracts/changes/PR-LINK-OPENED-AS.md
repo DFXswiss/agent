@@ -28,7 +28,9 @@ The sealed body says only whether the session adopted it, so the link alone does
   - `created` of an answer without `opened_as_by_id` counts only where no answer with it says how the session came to the
     pull request: the older process may name the creation of an older pull request of the number.
     Where two links of a session are not known as one pull request's and only the older process names the creation, the
-    session is the creator once a newer process answers that link; the controller asks again on every poll.
+    session is the creator once a newer process answers that link; the controller asks again on every poll for
+    `ci.bounds.LINK_WAIT_S` after the pull request was opened.
+    After that time it refuses a new head while only the older process names the creation.
 - The raise `PR-5816` asks for a runner that reads `opened_as_by_id`.
 - The raise `PR-5745` (`runner_raises`) asks for a runner that reads the field: an older one reads past it.
 
