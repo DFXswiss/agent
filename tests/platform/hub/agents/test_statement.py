@@ -20,6 +20,7 @@ runs: an append to the log of an organization with other members ends every sess
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -61,19 +62,20 @@ def next_gen(hub: HubHarness, member: Actor) -> int:
     return 1 if highest is None else int(highest) + 1
 
 
-def connected(desk: Desk, member: Actor, access: str | None = None) -> Actor:
+def connected(desk: Desk, member: Actor, access: str | None = None, *, further: Sequence[OrgDraft] = ()) -> Actor:
     """An agent of `member` with a key of its own: paired, confirmed by the member with the next generation, added to
     the organization's log with the member's `CK` wrapped to it, and claimed. Its certificate and its entry name
-    `access`, if given. The confirmation signs in with a passkey of the member."""
-    hub, draft = desk.hub, desk.scene.draft
+    `access`, if given. The confirmation signs in with a passkey of the member. It carries one batch for every
+    organization of the member (`agents.identity.apply_batches`): the scene's, then the `further` ones."""
+    hub, drafts = desk.hub, [desk.scene.draft, *further]
     agent, gen = paired(hub), next_gen(hub, member)
     recipient = Actor(str(agent.agent_id), "agent", agent.identity)
-    batch = add_batch(draft, member, agent, gen=gen, access=access)
+    batches = [add_batch(draft, member, agent, gen=gen, access=access) for draft in drafts]
     wraps = [desk.wrap(member, member, 1, recipient)]
-    confirm = handover(agent, member.id, member.identity, gen=gen, access=access, batches=[batch], cred_wraps=wraps)
+    confirm = handover(agent, member.id, member.identity, gen=gen, access=access, batches=batches, cred_wraps=wraps)
     response = gesture_client(hub, user_uuid(member), agent.agent_id).post("/v1/me/agents", json=confirm.body)
     assert response.status_code == 200, response.text
-    submitted(draft)
+    submitted(*drafts)
     agent.user_id = user_uuid(member)
     assert agent.client(hub).post("/v1/agent/claim", json=confirm.claim_body).status_code == 200
     return Actor(recipient.id, "agent", agent.identity, agent.client(hub))
@@ -108,8 +110,10 @@ class Scene:
 
     def connect(self, member: Actor, access: str | None = None) -> Actor:
         """A further agent of `member` with a key of its own in the organization's log, as `connected` makes one; the
-        member's account has no passkey afterwards."""
-        found = connected(self.desk, member, access)
+        member's account has no passkey afterwards. The writer is a member of the private organization too, so the
+        confirmation of an agent of theirs adds it to that log as well."""
+        further = [self.private] if member.id == self.person.id else []
+        found = connected(self.desk, member, access, further=further)
         self.without_passkey(member)
         return found
 
@@ -263,16 +267,20 @@ def test_only_an_active_agent_of_the_same_user_with_full_access_is_stated(scene:
 
 
 def test_the_batches_of_a_confirmation_take_no_statement(scene: Scene) -> None:
+    """The confirmation is complete, with one batch for each of the writer's two organizations, so the refusal is the
+    one of the entry and not of a missing batch."""
     hub, person, draft = scene.hub, scene.person, scene.draft
     agent, gen = paired(hub), next_gen(hub, person)
     batch = add_batch(draft, person, agent, gen=gen)
     draft.add("agent_access", person, subject=scene.local.id, access="full")
     batch["entries"] = draft.pending()
+    batches = [batch, add_batch(scene.private, person, agent, gen=gen)]
     recipient = Actor(str(agent.agent_id), "agent", agent.identity)
     wraps = [scene.desk.wrap(person, person, 1, recipient)]
-    confirm = handover(agent, person.id, person.identity, gen=gen, batches=[batch], cred_wraps=wraps)
+    confirm = handover(agent, person.id, person.identity, gen=gen, batches=batches, cred_wraps=wraps)
     response = scene.holder.client(hub).post("/v1/me/agents", json=confirm.body)
     draft.drop_pending()
+    scene.private.drop_pending()
     assert (response.status_code, response.json()) == (
         400,
         {"error": "request_invalid", "detail": {"pointers": ["/batches/0/entries/1"]}},
