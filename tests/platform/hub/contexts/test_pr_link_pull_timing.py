@@ -503,7 +503,7 @@ def test_the_jobs_other_transactions_within_the_maximum(checkpoints: Checkpoints
     def keep() -> None:
         linked.STATE.kept = (0, 0)
         with transaction(job.hub.pool) as connection:
-            linked.keep_installed(connection, scope)
+            linked.keep_installed(connection, scope.org_id, scope.answered())
 
     took = measured(keep)
     report("keep_installed (1000 repositories)", took)

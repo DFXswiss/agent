@@ -30,9 +30,11 @@ on and never the fork:
   /repos/{fork}/merge-upstream {branch}` brings the fork's base branch to the repository's state. A branch missing in
   the fork or diverged from the repository (`404`, `409`, `422`) is left as it is: the new branch starts at the
   repository's commit anyway (forks share their objects with the repository).
-- `pull_route(client, repo, answer, head)` (`github.create_pull_request`): without the right to push and with a fork
-  that holds `head` the pull request is opened from the fork (`head` = `<fork owner>:<head>`); otherwise as before. The
-  fork is found as for `route`, with the same messages.
+- `pull_route(client, repo, answer, head)` (`github.create_pull_request`): where the hub says that the head lives in the
+  fork (`branch_home.FORK`), the pull request is opened from there (`head` = `<fork owner>:<head>`). The fork is
+  found as for `route`, with the same messages. An account without a fork, or a fork without the head, is `not_found`
+  and says so: the repository is never taken in its place, where a branch of the same name could be another one
+  (Review 2 of #5252).
 
 `repo_read_only` is never held (`operations.pipeline` holds only `github_not_connected` and `repo_not_accessible`):
 nothing the platform waits for would change it, so the session and the person get the exact sentence at once. Every
@@ -103,6 +105,12 @@ MESSAGES = {
     "author_here": (
         "The GitHub account that acts here may only read {repo} (its rights there: {rights}), and {author} opened pull"
         " request #{number}: GitHub lets only its author or an account that may write {repo} change it."
+    ),
+    "head_missing": (
+        "The head of this pull request belongs in the fork of {login}, because the GitHub account may only read {repo}"
+        " (its rights there: {rights}), and {missing}; nothing was written. Next step: push the branch with"
+        " github.push, then request the operation again. For a branch that is in {repo} itself, name a GitHub App that"
+        " writes {repo} in the parameter github_identity."
     ),
     "lookup_failed": (
         "The GitHub account {login} may only read {repo} (its rights there: {rights}), so the platform writes through"
@@ -293,27 +301,30 @@ async def route(client: GitHubClient, repo: str, answer: Mapping[str, Any]) -> d
     return {"repo": None, "owner": account, "create": True, "html_url": None, "rights": granted}
 
 
-async def pull_route(client: GitHubClient, repo: str, answer: Mapping[str, Any], head: str) -> dict[str, Any] | None:
-    """The fork a pull request comes from (module docstring), None for a head in the repository itself (always for a
-    company account's GitHub App, `app_writes_itself`)."""
-    if app_writes_itself(client) or may_push(answer):
-        return None
-    account = await login(client)
-    found = await _search(client, repo, account, rights(answer))
+async def pull_route(client: GitHubClient, repo: str, answer: Mapping[str, Any], head: str) -> dict[str, Any]:
+    """The fork a pull request comes from whose head lives there by the hub's word (module docstring)."""
+    account, granted = await login(client), rights(answer)
+    found = await _search(client, repo, account, granted)
     if found is None:
-        return None
+        raise _head_missing(client, repo, account, granted, "that account has no fork of it")
     fork = _named(found)
     path = f"/repos/{fork}/git/ref/heads/{quote(head, safe='/')}"
     try:
-        if await gitdata.tip(client, fork, head) is None:
-            return None
+        there = await gitdata.tip(client, fork, head) is not None
     except GitHubError as error:
         if passes_on(error):
             raise
-        values = {"login": account, "rights": rights(answer), "request": f"GET {path}", "status": _status(error)}
+        values = {"login": account, "rights": granted, "request": f"GET {path}", "status": _status(error)}
         raise CheckFailed("upstream_error", message=read_only(client, repo, "lookup_failed", **values)) from None
+    if not there:
+        raise _head_missing(client, repo, account, granted, f"{fork} has no branch of that name")
     owner = ops.text(ops.obj(found.get("owner")).get("login"), ops.LOGIN_RE)
     return {"repo": fork, "head": f"{owner}:{head}"}
+
+
+def _head_missing(client: GitHubClient, repo: str, account: str, granted: str, missing: str) -> CheckFailed:
+    message = read_only(client, repo, "head_missing", login=account, rights=granted, missing=missing)
+    return CheckFailed("not_found", message=message)
 
 
 async def _ready(client: GitHubClient, fork: str, branch: str) -> bool:

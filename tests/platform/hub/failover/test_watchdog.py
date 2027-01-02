@@ -603,6 +603,47 @@ def test_a_start_that_moved_on_is_held_back_up_to_the_bound(desk: Desk) -> None:
     assert mains(desk, task)[0][1:3] == ("failed", "stalled")
 
 
+@pytest.mark.parametrize("named", ["idle", "suspended"])
+@pytest.mark.parametrize("state", ["requested", *START_CHAIN])
+def test_a_subagent_that_rests_after_its_first_turn_is_no_stalled_start(desk: Desk, state: str, named: str) -> None:
+    """The steps of a start pass the device's outbox, its first turn and the end of it do not (ADR-048): a subagent with
+    a short first turn is read in its start until the outbox catches up, which took two and a half hours on 2027-01-01.
+    Its device names it at rest: it is neither ended nor started again. One its device names in the very state the hub
+    reads hangs there, and its limit ends it."""
+    task, main = desk.started()
+    desk.walk(main, "vm_assigning", "prompt_delivering", "working")
+    child = new_id()
+    desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, parent_session_id, state,"
+        " agent_kind, created_at) SELECT %s, task_id, org_id, wg_id, owner_id, device_id, 1, id, 'requested',"
+        " agent_kind, created_at FROM hub.session WHERE id = %s",
+        child,
+        main,
+    )
+    if state != "requested":
+        desk.transition(child, state)
+    desk.hub.clock.advance(watchdog.MAX_SECONDS[state] + 2 * watchdog.HELD_SECONDS)
+    keep_online(desk)
+    heartbeat_names(desk, child, named)
+    assert run(desk) == 0
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert not watchdog.handle(connection, UUID(task), UUID(child), desk.hub.clock(), Effects())
+    assert desk.session(child)["state"] == state
+    heartbeat_names(desk, child, state)
+    assert run(desk) == 1
+    assert (desk.session(child)["state"], desk.session(child)["state_reason"]) == ("failed", "stalled")
+
+
+def test_rests() -> None:
+    """Only a subagent in its start chain: a main session may hold a prompt nobody delivered, and a resume keeps its
+    limit."""
+    assert watchdog.rests("prompt_delivering", 1, "idle")
+    assert not watchdog.rests("prompt_delivering", 0, "idle")
+    assert not watchdog.rests("resuming", 1, "idle")
+    assert not watchdog.rests("prompt_delivering", 1, "agent_starting")
+    assert not watchdog.rests("prompt_delivering", 1, None)
+
+
 @pytest.mark.parametrize("state", ["idle", "suspended"])
 def test_a_follow_up_prompt_reported_late_does_not_end_the_session_that_works_on_it(desk: Desk, state: str) -> None:
     """The hub learns the delivery of a follow-up prompt only from the transition `working`, which was more than

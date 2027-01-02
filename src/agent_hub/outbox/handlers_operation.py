@@ -45,7 +45,7 @@ registration.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import datetime
 from functools import partial
 from typing import Any, cast
@@ -128,6 +128,17 @@ def operation_row_sent(connection: Connection, operation_id: UUID | str) -> Call
         return {name: _json(value) for name, value in zip(ROW_FIELDS, row, strict=True)}
 
     return read
+
+
+def tasks_of(connection: Connection, operations: Collection[str]) -> dict[str, UUID]:
+    """The task of each of these operations, whoever reports them, in one read without a lock: the push asks before it
+    takes the audit lock (`agent_hub.outbox.process`, rule 3b). An unknown one is left out; its step is refused."""
+    return dict(
+        connection.execute(
+            "SELECT id::text, task_id FROM hub.operation WHERE id = ANY(%b::uuid[])",
+            ([UUID(operation) for operation in sorted(operations)],),
+        ).fetchall()
+    )
 
 
 def _check_result_event(item: ItemContext, event_id: str, operation_id: UUID) -> None:
