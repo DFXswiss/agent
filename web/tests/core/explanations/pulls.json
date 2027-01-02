@@ -270,6 +270,7 @@
     "repos.open.reason.not_read_yet": "state",
     "repos.open.reason.read_failing": "error",
     "repos.open.uncounted.empty": "empty",
+    "repos.open.uncounted.unknown": "state",
     "repos.open.uncounted.unnamed": "state",
     "repos.open.unreadable": "state",
     "repos.open.workgroup": "label",

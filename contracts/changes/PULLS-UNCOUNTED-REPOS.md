@@ -31,6 +31,7 @@ A covered one the hub once read completely, whose read is no longer current, sti
   The request reads them and marks none itself, also when the first save left the row of the counts out and the pass that held it rolled back.
 - An entry of `hub.core_pull_counted.repos` a hub from before stored has no such key, and a hub from before can store such a row again during a deployment.
   The answer then says `uncounted_named` false until the first pass of the job of the present hub.
+  The row stores that statement: the column `uncounted_named` is set by a trigger in the statement that writes the entries, whichever hub writes them (migration `20270102094514_pull_counted_named`, follow-up of #5365), and the request selects it.
   That pass changes what the reads answer, so the frame `pulls` follows it and the pages read again.
 
 ## Clients
@@ -39,7 +40,8 @@ A covered one the hub once read completely, whose read is no longer current, sti
 - A hub from before refuses the unknown parameter with `400 request_invalid`, so during a deployment that page says that the read failed; the hub of this change answers it from its start on.
 - A client that does not send `show` gets the answer of before.
 - The web client shows a sentence of its own for each empty answer: that every repository has a current count (`uncounted_named` true), or that the hub has not named these repositories yet (`uncounted_named` false).
-  An answer without `uncounted_named`, of a hub from before the field, is read as one that names them.
+  An answer without `uncounted_named`, of a hub from before the field, does not say whether it names them, and such a hub can answer no row beside an `uncounted` above 0.
+  The web client then says only that the hub names no repository and that the answer does not tell whether every repository has a current count (follow-up of #5365).
 
 ## Fixtures
 

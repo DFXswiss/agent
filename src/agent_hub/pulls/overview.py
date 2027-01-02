@@ -47,7 +47,8 @@ compares a time.
   (contracts/changes/PULLS-UNCOUNTED-REPOS.md) `repos` holds only the repositories `uncounted` counts, in the setting's
   order, as the pass stored them (`shown.UNCOUNTED`); every figure stays that of the whole setting. That answer adds
   `uncounted_named`: false while the stored row is one from before the mark, so an empty `repos` that names nothing is
-  told apart from one that says that every repository has a count.
+  told apart from one that says that every repository has a count. The row stores that statement itself, set by the
+  statement that writes its entries (`shown.NAMED`), and the request selects it (Review 2 of #5365).
 - `open_list(...)`: `GET /v1/orgs/{org}/pulls/open-list` (a member of the organization, owner decision of 2026-12-19 on
   the one entry "Pull Requests"): the open pull requests of one repository of the setting, exactly the rows its count of
   `counts` counts, newest number first, at most `OPEN_LIST_MAX` per page; `after` is the number of the last row of the
@@ -275,8 +276,9 @@ def counts(
     `reader` is the caller, for the bars of the whole setting; a scope within a workgroup has none. With `uncounted`
     the repositories are only the ones the stored state marks as without a current count (`shown.UNCOUNTED`), so they
     are as many as the figure `uncounted` beside them, which the same row stores. `uncounted_named` beside them says
-    whether the stored entries carry that mark at all (`shown.Counted.marked`): false for a row a hub from before
-    stored, whose empty `repos` then names nothing and is no statement that every repository has a count."""
+    whether the stored entries carry that mark at all, as the row itself stores it (`shown.Counted.marked`, the column
+    `shown.NAMED`; this read looks at no entry for it): false for a row a hub from before stored, whose empty `repos`
+    then names nothing and is no statement that every repository has a count."""
     counted, aged = shown.counted(connection, org_id), older or shown.ALL
     figures = persons.read(connection, org_id, scope, aged) if counted.known else None
     repos = [
@@ -299,7 +301,7 @@ def counts(
         "people": people,
         "repos": repos if limit is None else repos[:limit],
         **({} if limit is None else {"repos_total": counted.size}),
-        **({"uncounted_named": counted.marked} if uncounted else {}),
+        **({shown.NAMED: counted.marked} if uncounted else {}),
         "total": None if split is None else split[shown.ALL]["open"],
         "uncounted": counted.uncounted,
         "figures": split,

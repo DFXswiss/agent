@@ -471,15 +471,25 @@ export function Empty() {
   );
 }
 
+/** The sentence of `UncountedEmpty` by what the hub says of its stored state; any other word is the neutral one. */
+const UNCOUNTED_EMPTY: Readonly<Record<string, string>> = {
+  true: 'repos.open.uncounted.empty',
+  false: 'repos.open.uncounted.unnamed',
+  unknown: 'repos.open.uncounted.unknown',
+};
+
 /** The sentence of the repositories without a current count (`?show=uncounted`) when the hub's answer holds no row:
  *  that every repository has a current count, or, while the hub's stored state does not name these repositories yet
- *  (`named` false, `OpenCounts.uncountedNamed`), that they follow. Never the sentence of an overview without a
- *  repository (`Empty`), which is not what an empty answer says here. */
-export function UncountedEmpty({ named }: { readonly named: boolean }) {
+ *  (`named` false, `OpenCounts.uncountedNamed`), that they follow. When the answer does not say whether it names them
+ *  (`named` null: a hub from before that field, whose empty list can stand beside a figure above 0) the sentence says
+ *  only what the answer holds - no repository is named - and claims a current count of none (Review 2 of #5365).
+ *  Never the sentence of an overview without a repository (`Empty`), which is not what an empty answer says here. */
+export function UncountedEmpty({ named }: { readonly named: boolean | null }) {
   const { t } = useI18n();
+  const state = named === null ? 'unknown' : String(named);
   return (
-    <p className="text-sm text-gray-600" data-testid="open-pulls.uncounted.empty" data-named={String(named)}>
-      {t(named ? 'repos.open.uncounted.empty' : 'repos.open.uncounted.unnamed')}
+    <p className="text-sm text-gray-600" data-testid="open-pulls.uncounted.empty" data-named={state}>
+      {t(UNCOUNTED_EMPTY[state] ?? 'repos.open.uncounted.unknown')}
     </p>
   );
 }
@@ -887,7 +897,7 @@ function All({ org }: { readonly org: string }) {
         answer === null ? (
           <Read read={read} />
         ) : only ? (
-          <UncountedEmpty named={answer.uncountedNamed !== false} />
+          <UncountedEmpty named={answer.uncountedNamed ?? null} />
         ) : (
           <Empty />
         )

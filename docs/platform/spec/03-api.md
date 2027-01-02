@@ -6442,6 +6442,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     The job `coordinator.next_steps` stores with each repository whether it is one of them (`hub.core_pull_counted`), so the request selects stored entries and works out nothing.
     Before that row exists the entries are those the setting's row stores with their mark (`hub.core_pull_overview.unsettled`), written with the names; the request marks none itself.
     That answer adds `uncounted_named` (boolean): true when the stored state names these repositories, also when there is none; false while the stored row is one a hub from before the mark wrote, whose empty `repos` names nothing.
+    The row stores that value (`hub.core_pull_counted.uncounted_named`, set by a trigger in the statement that writes the entries, whichever hub writes them), and the request selects it.
     A repository of them is not without any pull request in the figures: a covered one whose read is no longer current still counts the open pull requests the platform created.
     Any other value is `400 request_invalid` at `/show`.
   - The repositories of this answer are more than the setting's ([ADR-4518](../adr/4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md), contracts/changes/PULLS-EVERY-REPOSITORY.md).

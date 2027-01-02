@@ -5,15 +5,26 @@
     ["size", "integer"],
     ["uncounted", "integer"],
     ["known", "boolean"],
-    ["counted_at", "timestamp with time zone"]
+    ["counted_at", "timestamp with time zone"],
+    ["uncounted_named", "boolean"]
   ],
   "primary_key": ["org_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["core_pull_counted_named", "A", ["row", "before", "insert", "update"], "core_pull_counted_named"]
+  ],
   "notes": {
     "columns": [
       "which repositories of an organization's overview setting have a current count, how many they are, whether the",
       "totals are known, and when the hub last checked the figures of the open pull requests (ADR-1516 section 13,",
-      "migration 20261229140500_pull_figures)"
+      "migration 20261229140500_pull_figures); uncounted_named says whether every entry of repos carries the mark of a",
+      "repository without a current count, stored for the read that names them (KONZEPT E-101, migration",
+      "20270102094514_pull_counted_named)"
+    ],
+    "triggers": [
+      "whether the entries carry that mark, set before every insert and update whichever code writes the row, also the",
+      "hub of the release before and in the replica role (KONZEPT E-101, migration",
+      "20270102094514_pull_counted_named; 4 = insert, 16 = update)"
     ]
   }
 }
