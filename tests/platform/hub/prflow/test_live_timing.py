@@ -46,7 +46,7 @@ import pytest
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http import maximum
 from agent_hub.prflow import dispatch, facts, handoff, live, store
-from agent_hub.prflow.plan import TIME_LIMIT
+from agent_hub.prflow.plan import LIMITED_TRIES, TIME_LIMIT
 from agent_hub.pulls import handoff as pulls_handoff
 from agent_hub.pulls import moves as pulls_moves
 from agent_hub.pulls import store as pulls_store
@@ -401,7 +401,7 @@ def _second_starts(
     )
     quiet(migrated_db, "hub.core_pull_intent", "hub.core_pull_intent_run", "hub.core_pull_change")
     assert live.restarted(writer, repo, number, head) == (at, RUN)
-    place = {"repo": repo, "number": number, "head": head, "reason": TIME_LIMIT}
+    place = {"repo": repo, "number": number, "head": head, "reason": TIME_LIMIT, "tries": LIMITED_TRIES}
     plan = writer.execute("EXPLAIN " + live.RESTARTED, place).fetchall()
     _enters(plan, "core_pull_intent_pull", "(repo_id = ", "(number = ", "(head_sha = ")
     _each_call("newest second start", lambda: live.restarted(writer, repo, number, head))

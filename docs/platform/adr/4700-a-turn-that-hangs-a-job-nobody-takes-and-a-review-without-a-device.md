@@ -103,7 +103,8 @@ There is no feature switch.
       Checks that are held or have no run end that wait, and the 15 minutes for them begin (`LIGHT_WAIT`).
       The wait counts as the head's wait for its checks, from the delivery of the job or from where that wait began before it (`State.checks_since`), so no second six hours follow it.
       A deadline that began before the job does not cut it short: the head would lose its one retry to a single pass with stale facts.
-      A successor of a session that ended long after the delivery has its time too: the six hours of a job `rerun` left to it count from its own newest change while it starts (`machine.Facts.gone_at`).
+      The loss is the first end of the session that got the job (`machine.Facts.gone_at`), and the delivery where the hub knows no such end.
+      A successor that has not begun keeps the job within the same six hours; no later session that starts or ends moves their end, so a chain of failing ones comes to the question to the person.
       When such checks or a review moved the head on to another step meanwhile, a red head waits there for the same proof as long, and the retry that never ran is offered from there once it is given (`machine._rerun_again`).
     - A job `rerun` no session got yet is hidden while nobody knows the red attempts (`machine.hidden`): no device gets it and no session is started for it.
       It keeps its ID and is offered again once a run it names is proven red; the wait has the reason `rerun_pending` and ends six hours after the pass that hid the job, or after `LIGHT_WAIT` where nothing makes the checks green.

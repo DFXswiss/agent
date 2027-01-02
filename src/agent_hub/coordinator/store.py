@@ -1861,7 +1861,11 @@ def _facts_of(
         # run is judged by the task's subagents ("A review that runs or ended", test (a) of 2026-12-23)
         gone=ended,
         before_loss=kept is not None and _before_loss(pull[32], newest if ended else None, work),
-        gone_at=newest[3] if newest is not None and (ended or (work is not None and work.starting)) else None,
+        gone_at=(
+            _first_end(connection, task_id, key_of(repo, number), once)
+            if ended or (work is not None and (work.lost or work.starting))
+            else None
+        ),
         helpers_read=True,
         helper_busy_since=busy_since,
         helper_quiet_since=quiet_since,
@@ -1931,6 +1935,39 @@ def _facts_of(
     ):
         found = _unstarted(connection, found, repo_id)
     return _held(connection, task_id, found, pull, kept), device
+
+
+_FIRST_END = (
+    "SELECT min(t.at) FROM hub.session_transition t WHERE t.session_id = %s AND t.state = ANY(%s) AND t.at >= %s"
+)
+"""When a session first ended since a time (`_first_end`), by the primary key of its transitions."""
+
+
+def _driver_state(connection: Connection, task_id: UUID) -> dict[str, Any] | None:
+    """The kept state of the task's mode, None without one."""
+    row = connection.execute(
+        "SELECT driver_state FROM hub.task_mode WHERE task_id = %s AND mode = %s", (task_id, MODE)
+    ).fetchone()
+    return None if row is None else cast(dict[str, Any] | None, row[0])
+
+
+def _first_end(connection: Connection, task_id: UUID, pull: str, once: Once) -> datetime | None:
+    """`machine.Facts.gone_at`: when the session that got the delivered job `rerun` of `pull` (`key_of`) first ended
+    since the delivery. Its transitions are append-only, so no later session and no later end moves it. None for every
+    other job, and for a session without a known end."""
+    from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as `newest_main`
+
+    stored = once(_driver_state, connection, task_id) or {}
+    got: tuple[UUID, datetime] | None = None
+    for state in (stored, *(stored.get(OTHERS) or {}).values()):
+        with suppress(*_UNREADABLE):
+            order = state["order"]
+            if order["kind"] == machine.RERUN and key_of(str(state["repo"]), int(state["number"])) == pull:
+                got = UUID(order["session_id"]), parse_time(order["delivered_at"])
+    if got is None:
+        return None
+    row = connection.execute(_FIRST_END, (got[0], list(openpulls.ENDED), got[1])).fetchone()
+    return None if row is None else cast(datetime | None, row[0])
 
 
 def _before_loss(proven_at: datetime | None, ended: Any, work: Work | None) -> bool:

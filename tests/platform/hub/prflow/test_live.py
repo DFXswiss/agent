@@ -1367,6 +1367,24 @@ def test_the_hub_says_when_it_carried_out_a_second_start_of_lost_light_runs(
     assert live.restarted(owner, repo, 7, HEAD) == (later, 1)  # the one of the cycle that is open now
 
 
+def test_a_second_start_beyond_the_tries_of_the_rate_limit_counts_for_both_as_carried_out(
+    owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """Red on the old state: the planner waited for the run of such a start, and the coordinator knew of none."""
+    repo = _seed(owner)
+    last = clock()
+    for number in range(1, plan.LIMITED_TRIES + 2):
+        last = clock() + timedelta(minutes=number)
+        key = _intent(owner, repo, "ci_recover", last, records=True, reason="time_limit", cycle="0")
+        _ran(owner, key, "refused:limited_until", last)
+        pull = store.read_pull(owner, repo, 7)
+        assert pull is not None
+        done = store.read_done(owner, pull, last, records=True, live=True)
+        expected = (last, 1) if number > plan.LIMITED_TRIES else (None, 0)
+        assert (done.restarted_at, done.restarts) == expected
+        assert live.restarted(owner, repo, 7, HEAD) == expected
+
+
 def test_the_hub_owns_the_re_run_only_with_both_switches_and_a_registered_writer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

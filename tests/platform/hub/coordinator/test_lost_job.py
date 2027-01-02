@@ -855,7 +855,7 @@ def test_a_lost_rerun_is_judged_by_the_time_its_facts_prove(ops: Ops) -> None:
 @pytest.mark.usefixtures("leads")
 def test_the_end_of_a_session_with_a_rerun_is_read_from_its_stored_rows(ops: Ops) -> None:
     """`machine.Facts.gone_at` from `hub.session_transition`, from which the wait for the proof counts (`_lost_from`):
-    none while the session that got the job runs, and the time of its end once it is gone."""
+    none while the session that got the job runs, and the time of its end once it is gone, whatever session follows."""
     now = _now(ops)
     task, session = _on(ops)
     repo = _pull(ops, task)
@@ -881,11 +881,15 @@ def test_the_end_of_a_session_with_a_rerun_is_read_from_its_stored_rows(ops: Ops
     _ended(ops, session, "failed", now + 41 * MINUTE)
     over = read(now + 80 * MINUTE)
     assert (over.gone, over.gone_at) == (True, now + 41 * MINUTE)
-    # the next one has not begun: the job is left to it, counted from its own newest change
-    after = _successor(ops, session, now + 81 * MINUTE, "requested")
-    _ended(ops, after, "requested", now + 81 * MINUTE)
-    starts = read(now + 90 * MINUTE)
-    assert (starts.starting, starts.gone, starts.gone_at) == (True, False, now + 81 * MINUTE)
+    # every further session that starts and ends leaves it as it is
+    for minutes in (81, 121):
+        after = _successor(ops, session, now + minutes * MINUTE, "requested")
+        _ended(ops, after, "requested", now + minutes * MINUTE)
+        starts = read(now + (minutes + 5) * MINUTE)
+        assert (starts.starting, starts.gone, starts.gone_at) == (True, False, now + 41 * MINUTE)
+        _ended(ops, after, "failed", now + (minutes + 10) * MINUTE)
+        ends = read(now + (minutes + 30) * MINUTE)
+        assert (ends.starting, ends.gone, ends.gone_at) == (False, True, now + 41 * MINUTE)
 
 
 @pytest.mark.parametrize("end", ["lost", "gone"])
@@ -1081,23 +1085,46 @@ def test_a_rerun_lost_long_after_its_delivery_still_gets_its_proof(end: str, unk
     that counts from the delivery: `fix_checks` came at once, although the retry was still to come."""
     red, given = _given_late()
     at = SEVEN + timedelta(hours=8)
-    ended: dict[str, Any] = {end: True, f"{end}_at": NOW + at}
+    lost_at = NOW + at + 5 * MINUTE if end == "lost" else None
+    ended: dict[str, Any] = {end: True, "gone_at": NOW + at, "lost_at": lost_at}
     lost = replace(red, **ended)
     held = step(replace(lost, before_loss=True), given, at + 10 * MINUTE)
     stale = step(replace(lost, **unknown), held, at + 15 * MINUTE)
     for kept in (held, stale):
         assert (order_of(kept).id, kept.wait_reason) == (order_of(given).id, machine.RERUN_PENDING)
         assert kept.wait_until == NOW + at + machine.CHECKS_WAIT
-    # a next session has its time too, whether it still starts or its first turn began
-    began = NOW + at + 16 * MINUTE
-    left = step(replace(red, starting=True, gone_at=began), stale, at + 17 * MINUTE)
-    assert (order_of(left).id, left.wait_until) == (order_of(given).id, began + machine.CHECKS_WAIT)
-    left = step(replace(red, lost_at=began + 15 * MINUTE), stale, at + 18 * MINUTE)
-    assert (order_of(left).id, left.wait_until) == (order_of(given).id, began + 15 * MINUTE)
+    # a next session has its time too, whether it still starts or its first turn began, within the same six hours
+    left = step(replace(red, starting=True, gone_at=NOW + at), stale, at + 17 * MINUTE)
+    assert (order_of(left).id, left.wait_until) == (order_of(given).id, NOW + at + machine.CHECKS_WAIT)
+    grace = NOW + at + 31 * MINUTE
+    left = step(replace(red, lost_at=grace, gone_at=NOW + at), stale, at + 18 * MINUTE)
+    assert (order_of(left).id, left.wait_until) == (order_of(given).id, grace)
     again = order_of(step(lost, stale, at + 20 * MINUTE))
     assert (again.kind, again.reoffered, again.delivered_at) == ("rerun", 1, None)
     over = order_of(step(replace(lost, **unknown), stale, at + machine.CHECKS_WAIT + MINUTE))  # not without an end
     assert over.kind == ("ask" if unknown is PENDING else "fix_checks")
+
+
+def test_a_chain_of_sessions_that_start_and_end_never_moves_the_end_of_a_lost_rerun() -> None:
+    """A check stays pending for good, and every session after the one with the job fails. Red on the old state: each of
+    them began the six hours anew, so the question to the person never came."""
+    red, given = _rerun_given()
+    pending = replace(red, **PENDING, gone_at=NOW + 10 * MINUTE)
+    until, kept = NOW + 10 * MINUTE + machine.CHECKS_WAIT, given
+    for hour in range(1, 7):
+        at = hour * 60 * MINUTE
+        for after, found in (
+            (0, replace(pending, starting=True)),
+            (5, replace(pending, lost=True, lost_at=NOW + at + 4 * MINUTE)),
+            (9, replace(pending, gone=True)),
+        ):
+            kept = step(found, kept, at + after * MINUTE)
+            assert (order_of(kept).id, kept.wait_reason) == (order_of(given).id, machine.RERUN_PENDING)
+            assert kept.wait_until == until
+    for ended in ({"starting": True}, {"lost": True, "lost_at": NOW + 369 * MINUTE}, {"gone": True}):
+        changes: dict[str, Any] = ended
+        asked = order_of(step(replace(pending, **changes), kept, 371 * MINUTE))
+        assert (asked.kind, asked.reason) == ("ask", machine.CHECKS_REASON)
 
 
 def test_the_findings_of_review_1_wait_for_no_delivered_rerun() -> None:

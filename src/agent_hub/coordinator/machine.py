@@ -970,8 +970,9 @@ class Facts:
     session was `gone` (`hub.core_pull_facts.proven_at`): what that session started last may be missing in them, so they
     prove no red attempt for a job `rerun` (`_interrupted`, `_rerun_again`)."""
     gone_at: datetime | None = None
-    """When the session that is `gone` ended, or the one that is `starting` last changed its state; None without such a
-    session or change (`_lost_from`)."""
+    """When the session that got the delivered job `rerun` (`Order.session_id`) first ended since, read while the job is
+    `lost` or `starting` or the newest session is `gone` (`store._first_end`); None without a known end
+    (`_lost_from`)."""
     operating: bool = False
     """An operation of the task is `accepted` or `executing` (`store.operating`): the session works on its job - a
     `test.run` of the review, for example - although no session runs, so a review run is not judged
@@ -2869,11 +2870,11 @@ def _rerun_left(facts: Facts, state: State, now: datetime) -> datetime | None:
 
 
 def _lost_from(facts: Facts, state: State) -> datetime:
-    """Since when the delivered job `rerun` is lost (`Facts.lost_at`, `Facts.gone_at`), at the earliest its delivery: a
-    session may end hours after it, and facts from before its end prove nothing (`Facts.before_loss`). Where the job is
-    left to the session of today (`_left`), when that one last changed while it starts, or when its time ends. Only a
-    main session that starts or ends moves it, never a pass or the facts of the checks."""
-    return max(at for at in (_rerun_began(facts, state), facts.lost_at, facts.gone_at) if at is not None)
+    """Since when the delivered job `rerun` is lost: the first end of the session that got it (`Facts.gone_at`), which
+    may come hours after the delivery, and the delivery where no end is known. Every further session that starts or ends
+    leaves it as it is, so a chain of failing ones never holds the head without an end."""
+    began = _rerun_began(facts, state)
+    return began if facts.gone_at is None else max(began, facts.gone_at)
 
 
 def _rerun_held(facts: Facts, state: State, reviews: Mapping[int, Review | None], now: datetime) -> State | None:
