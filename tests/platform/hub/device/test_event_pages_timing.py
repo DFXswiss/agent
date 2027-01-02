@@ -54,7 +54,7 @@ NEWEST = 9_999_999_999_999_999
 TASK, SESSION = str(uuid7()), str(uuid7())  # the device pull takes no other version
 HUB_LINE = re.compile(
     r"hub\.request method=GET route=(/v1/scopes/\{scope_id\}/events|/v1/device/pull) kind=plain status=200 ms=([0-9.]+)"
-    r" budget=\w+ statements=(\d+) db_ms=([0-9.]+)"
+    r" max_ms=[0-9.]+ budget=\w+ statements=(\d+) db_ms=([0-9.]+)"
 )
 SEED = """
 INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, task_id, session_id, author_id, author_kind,

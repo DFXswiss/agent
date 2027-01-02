@@ -290,8 +290,9 @@ def with_reasons(built: Built, found: Sequence[Sequence[str]]) -> Built:
         )
     if found:
         red = any(reason != UNREAD for _name, reason in found)
-        facts["checks"] = "failure"
-        facts["red_checks"] = facts.get("red_checks") is True or red
+        facts["checks"], facts["red_checks"] = "failure", facts.get("red_checks") is True
+        if red:
+            checks.add_failure(facts)
         if isinstance(facts.get("triage"), dict):
             facts["triage"] = {**facts["triage"], "checks": "failure"}
             if red:  # no run of GitHub is behind it, so none can be started again
