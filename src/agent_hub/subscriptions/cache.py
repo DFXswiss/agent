@@ -16,8 +16,8 @@ decides whether a row is written.
 
 **The answers.** `of_session`: the sums of one session per gap, change and lifetime, over the rows of the primary
 key's prefix. `of_org`: the sums of an organization's sessions over a span of at most seven days (`SPAN`) per model,
-gap, change and lifetime, over the rows of the index `cache_usage_org`. Each is one statement that reads one bounded range
-and sums in the database; a row of the table is one session's hour, so a span holds few rows.
+gap, change and lifetime, over the rows of the index `cache_usage_org`. Each is one statement that reads one bounded
+range and sums in the database; a row of the table is one session's hour, so a span holds few rows.
 """
 
 from __future__ import annotations
