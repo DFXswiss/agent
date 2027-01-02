@@ -477,8 +477,7 @@ This corrects a fact of the amendment of 2026-12-24 on the push run of `check`; 
 2. A test run without the plugin of `tests/platform/heap.py` freezes the heap once, when every test file is loaded.
 3. Tests that worked out the same value again for each case work it out once per file.
    The collection of the tests, which each of the four workers does for itself, no longer walks the folder of the contract fixtures.
-4. ESLint and Prettier read the changed files of the web client ([ADR-2546](2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md)).
-5. Every listed test and every check stays, and no limit and no figure of the budget changes.
+4. Every listed test and every check stays, and no limit and no figure of the budget changes.
 
 ### Consequences
 
@@ -491,3 +490,6 @@ This corrects a fact of the amendment of 2026-12-24 on the push run of `check`; 
 
 - More jobs for the consistency tests: each costs a setup of about 31 s, for which the budget of the event has no room.
 - A cache of the scan of the subscription kinds: a wrong hit would hide a finding, and the scan follows constants through all files.
+- ESLint and Prettier on the changed files of the web client alone: a file that already fails on `develop` would no longer show in a pull request that leaves it unchanged.
+  Both run beside the slower type checks, so the static web checks take 74 s with them and 62 s without them (test run tr-43fbdcd07dcb).
+- Several threads for ESLint: alone it takes 34 s instead of 52 s, but beside the other static web checks they take 75 s with two threads and 104 s with four instead of 74 s.
