@@ -1465,7 +1465,8 @@ There is no new feature switch; the owner asked for none.
   A read whose answer names none keeps the row's ID only beside the same node ID, else it leaves none.
 - **The author's account** (`owners.AUTHOR`) is compared in the same way: the mirror's row that names it never counts when its ID is another one than `hub.core_pull.github_id`.
   The same creation time and login do not prove the same account, as GitHub gives a login that was given up to another account.
-  The limit is the one above: where the reader's row has no ID, or still the old pull request's, the time and the login decide alone.
+  The limit is the one above: where the reader's row has no ID, or still the old pull request's while the mirror's row is the old one too, the time and the login decide alone.
+  Once the mirror holds the present pull request beside the old ID, the two differ and its rightful author is unknown as well, until an accepted delivery or read renews or clears the ID.
 - **Two reads that began at the same time** (`agent_hub.pulls.store`), or in processes whose clocks differ, stay without an order; of their two writes the later one stands.
   This is accepted for these reasons:
   - the ID, the creation time and the author of a row this version writes come from the same answer or delivery of GitHub, so the creation proof compares no parts of two pull requests, apart from the row of an older hub named above;

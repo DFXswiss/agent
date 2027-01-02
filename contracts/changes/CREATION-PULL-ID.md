@@ -30,6 +30,7 @@ No body, code or field of an existing answer changes.
   - `admins.CORE` and `agent_hub.automerge.owners` let a proven creation count for an exemption; a row of anybody else, a creation or adoption too, counts against it whatever pull request it names.
 - `agent_hub.automerge.owners` reads the author of a pull request without a proven creation from the mirror's row only when GitHub's creation time in it is the reader's and its login is the reader's author, compared without case, and never when its ID is another one than the reader keeps (`hub.core_pull.github_id`, ADR-695, addendum of 2027-01-02).
   Otherwise the author is unknown and gives no exemption: until the next read of a replaced repository, and after it until a delivery of the present pull request was projected.
+  It is unknown as well while the reader's row still has the old pull request's ID beside the mirror's row of the present one, until an accepted delivery or read renews or clears that ID.
 - In front of these rules stands the ID the reader keeps with its own row (`hub.core_pull.github_id`, ADR-695, addendum of 2027-01-02): a creation that names another ID is never proven, whatever the mirror and the times say.
   An equal ID, or one missing on either side, leaves the decision to the rules above.
 - One gap stays, only where the two IDs cannot tell the pull requests apart: the creation has none (an older device), the reader's row has none (nothing wrote it since the column exists, or the newest accepted delivery or read named no usable ID), or the row still has the old pull request's.

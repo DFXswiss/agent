@@ -120,11 +120,13 @@ old pull request GitHub created in the same second as the present one passes the
 comparison of the logins refuses it unless the same login opened both (follow-up of #4777, to-do 208). GitHub gives a
 login that was given up to another account, so the same login is not always the same account: where the reader's row
 keeps GitHub's ID of the present pull request (`hub.core_pull.github_id`), a mirror's row of another ID is refused as
-well. Where the reader's row has no ID, or still the old pull request's (`admins.creation_counts` says when), the time
-and the login decide alone: the limit ADR-695 names (addendum of 2027-01-02). The mirror holds only what its projection
-of a delivery wrote (`agent_hub.ghmirror.projector`): a read of the repository moves its GitHub ID but writes no mirror
-row, so without a projected delivery of the present pull request the author is unknown and gives no exemption, however
-often the repository is read.
+well. Where the reader's row has no ID, or still the old pull request's (`admins.creation_counts` says when) while the
+mirror's row is the old one too, the time and the login decide alone: the limit ADR-695 names (addendum of 2027-01-02).
+Once the mirror holds the present pull request beside the old ID, the rightful author is refused as well, until an
+accepted delivery or read renews or clears that ID. The mirror holds only what its projection of a delivery wrote
+(`agent_hub.ghmirror.projector`): a read of the repository moves its GitHub ID but writes no mirror row, so without a
+projected delivery of the present pull request the author is unknown and gives no exemption, however often the
+repository is read.
 
 The guard of open pull requests reads it as well, for whose pull requests its limit holds
 (`agent_hub.openpulls.store`, "Own pull requests")."""
