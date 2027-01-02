@@ -3154,7 +3154,7 @@ The backup exports none of them: a restored hub projects its audit again.
     The history trigger also keeps no version for a change of `read_at` alone.
   - Since migration `20261224111500_pull_record_pull_light`, behind the same switch, all NULL without a default: `light_head` text (CHECK a full SHA) and `light_at` timestamptz, both or none (CHECK `pull_record_pull_light`), the start of the light checks a clean Review 1 record of the head asked for.
     `light_outcome` text (CHECK `^[a-z][a-z0-9_:]{0,63}$`): what the job `records.outside_light` made of it.
-    With the outcome `done`, `light_at` becomes the time the start was sent, by which a read before it is told from one after it.
+    With the outcome `done`, `light_at` becomes the time the start was sent or, when later, that of a read which began before it: no read up to then tells the checks of the start.
     `read_due_at` timestamptz: the time the hub's last read named for the next one, a minute while the row is busy, else half an hour (`agent_hub.records.outside_read`, "The read budget").
     Partial index `pull_record_pull_light_due` (`light_at`, `id`) of the starts without an outcome.
     `pull_record_pull_due` is made anew as (`org_id`, `read_due_at` NULLS FIRST, `id`) of the rows open or unread, with `pull_record_pull_changed` (`org_id`, `read_at`, `id`) of the rows whose `updated_at` or `head_at` is after `read_at`, and `pull_record_pull_compare` (`ready_at`, `id`) of the Readies GitHub answered without their head once a later read named facts (`ready_outcome` `compare`).

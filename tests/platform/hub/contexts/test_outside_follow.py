@@ -517,6 +517,34 @@ def test_a_hold_judged_as_a_forks_is_judged_again_once_the_read_tells_the_own_br
     assert holds_audited(ops) == [("no_checks", "person")]  # the reason is the same one
 
 
+def test_the_own_branch_reaches_a_row_another_transaction_held(
+    ops: Ops, job: Follower, frames_sent: list[str]
+) -> None:
+    """Review 2 of #5513 (KONZEPT E-105): the read passed over such a row in silence, and no wake brings it back, so the
+    page named a person until another read. It waits for the row without the audit lock."""
+    kept(ops)
+    read(ops, {**UNCHECKED, "head_ref": None})
+    job()
+    assert shown(ops) == ("no_checks", "person")
+    read(ops, {**UNCHECKED, "head_ref": None, "own_branch": True})
+    frames_sent.clear()
+    [(row,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
+    again = threading.Thread(target=outside_merge.unchecked, args=(context(ops, ON), row), daemon=True)
+    with ops.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("UPDATE hub.pull_record_pull SET updated_at = updated_at")
+        again.start()
+        until = time.monotonic() + 10
+        while not ops.desk.rows(ROW_WAIT):
+            assert again.is_alive(), "the judgement did not wait for the row"
+            assert time.monotonic() < until
+            time.sleep(0.01)
+        assert ops.desk.rows(AUDIT_HELD, AUDIT_LOCK) == []
+        assert (shown(ops), frames_sent) == (("no_checks", "person"), [])
+    again.join(10)
+    assert not again.is_alive()
+    assert (shown(ops), frames_sent) == (("no_checks", "hub"), [str(ops.desk.org)])
+
+
 def test_a_merge_blocker_ends_the_hold_also_after_a_read_that_failed(
     ops: Ops, job: Follower, frames_sent: list[str]
 ) -> None:
@@ -780,6 +808,31 @@ def test_a_failed_hold_leaves_nothing_behind_and_is_no_lost_event(
     for _pass in range(3):
         job()
     assert ops.desk.rows(HOLDS) == [("held:no_checks", False)] * 2
+    assert job.lost() == []
+
+
+def test_a_failed_row_that_is_locked_in_the_retry_is_no_lost_event(
+    ops: Ops, job: Follower, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #5513: the retry counts as timed, and a row it found locked was no longer excused, so the next pass
+    logged it as lost although its wake had come."""
+    _task, session = kept(ops, review2=False)
+    read(ops, UNCHECKED)
+    finishes(ops, session)
+
+    def broken(*_named: Any) -> None:
+        raise RuntimeError("the write of this row fails")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(outside_merge, "_hold", broken)
+        job()
+    with row_held(ops):
+        for _pass in range(2):
+            job()
+    assert shown(ops) is None
+    for _pass in range(2):
+        job()
+    assert shown(ops) == ("no_checks", "hub")
     assert job.lost() == []
 
 

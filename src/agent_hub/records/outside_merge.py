@@ -256,12 +256,13 @@ _STARTED: LiteralString = (
     "COALESCE(p.light_head = p.head_sha AND CASE WHEN p.light_outcome IS NULL"
     " THEN p.light_at > p.read_at AND (p.facts -> 'light_workflows') <> '[]'::jsonb"
     " AND (p.facts ->> 'head_ref') IS NOT NULL ELSE p.light_outcome = 'claimed'"
-    " OR (p.light_outcome = 'done' AND p.light_at > p.read_at) END, false)"
+    " OR (p.light_outcome = 'done' AND p.light_at >= p.read_at) END, false)"
 )
 """The hub starts the light checks of the row's head, or started them, since its last read (`outside_light`): a start
 asked for after that read which the read does not rule out, one that is being sent now, or one sent after that read
-(`outside_light.OUTCOME` keeps that time in `light_at`; another change of the row after the read says nothing of it).
-That `none` of the read says nothing of the checks the start brings, so only the next read does."""
+began (`light_at` of `outside_light.OUTCOME` and `outside_read.WRITE` is then no earlier than `read_at`; another change
+of the row after the read says nothing of it). That `none` of the read says nothing of the checks the start brings, so
+only the next read does."""
 _BLOCKED: LiteralString = (
     "(COALESCE(p.open_blockers, 0) > 0 OR COALESCE(" + outside.BLOCKERS_1 + ", 0) > 0"
     " OR COALESCE(" + outside.BLOCKERS_2 + ", 0) > 0)"
@@ -327,11 +328,11 @@ it failed or could not tell, so `APPEARED` has nothing to write. The change make
 OWN_BRANCH_HELD: LiteralString = (
     "SELECT org_id, repo, number, hold FROM hub.pull_record_pull WHERE id = %s AND hold = 'held:no_checks'"
     " AND merge_facts = '{}'::jsonb AND merge_by = 'person' AND facts @> '{\"own_branch\": true}'::jsonb"
-    " FOR NO KEY UPDATE SKIP LOCKED"
+    " FOR NO KEY UPDATE"
 )
 """A row whose hold `no_checks` stays with a person although the newest read tells that its head is a branch of the
 repository itself (`outside_read.OWN_BRANCH`), by its primary key: the hold may have been judged on a read that took it
-for a fork's (`_judged_own`)."""
+for a fork's (`_judged_own`). Only for such a row it waits for a transaction that holds it."""
 PREVIOUS: LiteralString = "SELECT merge_head, merge_failure FROM hub.pull_record_pull WHERE id = %s FOR NO KEY UPDATE"
 """The head and the outcome of the build `KEEP` replaces, by the row's primary key, held to the end of the transaction:
 read after GitHub answered, so a hold the job kept meanwhile is known."""
@@ -805,8 +806,8 @@ def unchecked(context: Any, row_id: Any) -> None:
 
 def _judged_own(context: Any, row_id: Any) -> None:
     """Judge again who can merge a head held `no_checks` once the read tells its own branch (`OWN_BRANCH_HELD`), and
-    write and announce it only where the answer changed. The reason stays, so nothing is audited. A row another
-    transaction holds is left to the next read."""
+    write and announce it only where the answer changed. The reason stays, so nothing is audited, and it waits for a row
+    another transaction holds without the audit lock, as `_checked` does: no wake would bring that row back."""
     with outside_hold.announced(context.pool) as connection:
         row = connection.execute(OWN_BRANCH_HELD, (row_id,)).fetchone()
         found = None if row is None else merger_at(connection, row[0], str(row[1]), int(row[2]), str(row[3]))
@@ -856,8 +857,8 @@ class Finished(NamedTuple):
 
     written: list[UUID]
     """The rows written that changed after their last read."""
-    locked: bool
-    """Whether another transaction still holds a row."""
+    locked: frozenset[UUID]
+    """The rows another transaction still holds."""
     failed: frozenset[UUID]
     """The rows whose write failed."""
 
@@ -884,8 +885,10 @@ def finished_later(context: Any, org: UUID) -> Finished:
 
 
 def _finished(written: list[UUID], outcomes: Mapping[UUID, str | None]) -> Finished:
-    failed = frozenset(row_id for row_id, outcome in outcomes.items() if outcome == "failed")
-    return Finished(written, "locked" in outcomes.values(), failed)
+    locked, failed = (
+        frozenset(row_id for row_id, outcome in outcomes.items() if outcome == name) for name in ("locked", "failed")
+    )
+    return Finished(written, locked, failed)
 
 
 def _appeared(context: Any, row_id: UUID, head: str) -> str | None:
@@ -1081,8 +1084,8 @@ class _Watch:
     """Whether the pass before failed as a whole or left a row another transaction held, and was no timed one: what
     began it counts for the next one too."""
     excused: frozenset[UUID] = frozenset()
-    """The rows whose write failed in a pass that was no timed one and in each since: what began that pass counts for
-    them until they are written, and for no other row."""
+    """The rows whose write failed in a pass that was no timed one and which each pass since found failing or locked:
+    what began that pass counts for them until they are written, and for no other row."""
     tries: int = 0
     """The passes in a row that left such a row or failed for one."""
     late: list[UUID] = dataclasses.field(default_factory=list)
@@ -1137,12 +1140,13 @@ def follow(context: Any) -> int:
     finished = finished_later(context, org)
     again = judge_again(context.pool, org)
     done = outside_follow.settle(context.pool, org)
-    left = done.left or finished.locked or checks.locked
+    locked = finished.locked | checks.locked
+    left = done.left or bool(locked)
     failed = finished.failed | checks.failed
     if timed:
         late = [*finished.written, *done.ended, *done.followed]
         WATCH.late, WATCH.ended = [row for row in late if row not in WATCH.excused], monotonic()
-    WATCH.excused = failed & WATCH.excused if timed else failed
+    WATCH.excused = (failed | locked) & WATCH.excused if timed else failed  # a locked one is not written yet either
     WATCH.owed = left and not timed
     WATCH.tries = WATCH.tries + 1 if left or failed else 0
     if left or (failed and WATCH.tries <= len(RETRIES)):  # a write that fails for good waits for the timer then
