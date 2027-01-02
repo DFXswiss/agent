@@ -4685,7 +4685,8 @@ wipe never changes the identity (legacy rule).
   - Columns: `key` PK, `value`
   - Notes: `pushed_origin_seq`, `hub_ws_last_connect`, `outbox_asked` (the `runtime` item the runner asks the hub for and whether it met a conflict, `05-runner.md` §2.3),
     `outbox_narrowed` (the last number of a push of several items that met a conflict, until that is settled),
-    `outbox_unproven` (the hub's position at a stop for a missing receipt, until every item up to it is done; a new item gets a number behind it, `05-runner.md` §2.3), `outbox_numbering` (counted up by every renumbering that moved or took away a numbered item of the outbox, `sync.outbox.position`), `workvm_proof_request` and `workvm_proof_result` (`13-work-vm.md` §6)
+    `outbox_unproven` (the end of the open range: the hub's position when the receipt of an item in conflict was missing, until the stop that follows; a new item gets a number behind it, `05-runner.md` §2.3),
+    `outbox_numbering` (counted up by every renumbering that moved or took away a numbered item of the outbox, `sync.outbox.position`), `workvm_proof_request` and `workvm_proof_result` (`13-work-vm.md` §6)
 - Table: `inbox_cursor`
   - Columns: `scope_id` PK, `scope_seq`
 - Table: `inbox_start`

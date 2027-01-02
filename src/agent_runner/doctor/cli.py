@@ -35,8 +35,8 @@ Never printed: keys, tokens, codes, decrypted content.
 
 `last_origin_seq` is the highest number the device assigned: the highest stored item, or the hub position adopted by a
 wiped store that has not written an item since (DR-01; the outbox is empty then, KOR-10); `next_origin_seq` is the
-number the next item takes (`sync.outbox.enqueue`), after a stop for a missing receipt the one behind the hub's position
-then (`sync.outbox.UNPROVEN`). `position=unknown`: the store has not learned the hub's position
+number the next item takes (`sync.outbox.enqueue`), while a range of items is open the one behind it
+(`sync.outbox.UNPROVEN`). `position=unknown`: the store has not learned the hub's position
 yet (fresh or wiped, before the first reconnect); `pushed_origin_seq` is shown as 0 then and the numbers are not final
 (the items are renumbered to follow the hub's position when it is adopted).
 """

@@ -688,19 +688,33 @@ Steps (each idempotent):
   Three conflicts are a foreign item, and the conflict is handled like any other, when the hub's position comes within 10 s of the start of the last push or that many answers in a row agreed; else the runner goes on asking (`position_late origin_seq=…`).
   A conflict between two `replayed` proves that the receipt is there and the hub has the body that was `replayed`: the item counts as acknowledged and nothing follows (`runtime_taken origin_seq=… as=first|combined`).
   Three `replayed` from a hub beyond the item prove that the receipt is gone.
-  When the item met a conflict, alone or as one of several, this is fatal whatever its age (`conflict_fatal reason=unproven`).
+  When the item met a conflict, alone or as one of several, this ends in a stop whatever its age (`conflict_fatal reason=unproven`).
   The hub may have charged the item or its first measurement, or hold a foreign item there, and the age tells none of these apart, because the hub's clock may have been set forward for a while.
   So no item gets another number for a receipt that is missing, only after conflicts the hub compared.
   Nothing proves more about the other items stored by then, as far as the hub's position reaches.
-  So the stop names all of them (`conflict_range from=… to=… hub=… items=<kind>:<count>,…`) and keeps that position in `runner.sync_state` (`outbox_unproven`).
-  Once an operator cleared the marker, each of them that is answered `replayed` by a hub beyond it counts as acknowledged, whatever its age, and the log names it (`item_unproven origin_seq=… item_kind=…`); one that still meets a conflict is handled as above.
-  The items then follow the stored position, not the one the hub has by now.
-  So when a power cut takes this repair after they were sent, the next one gives them the same numbers and the hub answers `replayed`.
-  The limit of 500 counts to the stored position as well, and an item written after such a power cut may be repaired once more.
-  An item written after the stop gets a number behind that position from the start, however far ahead the hub is, so it meets no item of the hub and never needs another number for this conflict.
-  The numbers in between stay free: a push ends before such a hole, and once the items before it are done the position counts as pushed and is forgotten.
-  It is also forgotten when the hub was restored and when a conflict moved the items.
-  A hub restored to before the hole asks for a number nothing stands under, and the items behind the hole follow its position (`outbox_items_lost`, as above).
+  They form the open range: the log names all of them (`conflict_range from=… to=… hub=… items=<kind>:<count>,…`), and `runner.sync_state` keeps that position (`outbox_unproven`).
+  The runner settles the range before it stops: its items go on alone, and an item written meanwhile gets a number behind the range.
+  One commit closes the range (`sync.outbox.close_range`, the only place that decides the numbers): it stores the number every item keeps, drops the position and sets the marker.
+  Nothing behind the range is sent before that commit, so once the operator cleared the marker this conflict changes no number any more.
+  All states of an item while a range is open or was just closed; each row is one commit, and a runner that ends after it goes on with the row that fits what the store has:
+
+  | Item | Sent before | Hub's answer now | Receipt | Position in the store | What follows |
+  | --- | --- | --- | --- | --- | --- |
+  | In conflict, first of the range | yes | three times `replayed` | gone | not yet | the position is stored, the range is open |
+  | Of the range | yes or no | `replayed` | gone or not known | stored | acknowledged, named (`item_unproven`), no other number |
+  | Of the range | yes or no | `replayed`, the hub's position is the item | there | stored | acknowledged |
+  | Of the range | no | conflict, for a combined item three times | there, a foreign item | stored | range closed: this item and all behind it follow the hub's position |
+  | None of the range is left | – | – | – | stored | range closed: the stored position counts as pushed |
+  | Any, the hub's position is beyond the stored one | not known, the store lost it | any | any | stored | range closed: all up to the hub's position acknowledged and named (`conflict_range`), no other number |
+  | Of the range | lost by a restored hub | `origin_seq_gap` | none | dropped | the items go again from the number the hub names, no stop |
+  | Behind the range | no | not asked | none | stored | waits until the range is closed |
+  | Any, after the stop | no | `ok` | there | dropped | charged under the number it has |
+  | Any, after the stop | yes, the store lost it | `replayed` | there or gone | dropped | acknowledged under the number it has |
+
+  The sixth row follows from the eighth: a hub beyond the stored position has items that were sent after the range was closed, so the store lost that commit in a power cut and no longer knows the numbers.
+  An item not sent before that power cut, or written only after it, may then stay uncharged, which its name in the log tells.
+  When the hub is at the stored position and more than 500 items ahead, a conflict of an item of the range stops as `too_far`, as above: no number changes and the range stays open.
+  Two cases stay as they are for every other repaired conflict: a store that loses also the commits from before the range was found, or a repair without an open range, after the items were sent, gives them new numbers once more, and they are charged twice.
   An item that met none counts as acknowledged, whatever its age (`runtime_taken … as=unproven`).
   A conflict of its first measurement alone is none of the item: mostly the hub has the combined item of a late push, and a foreign item there, which leaves the runtime uncharged, cannot be told from it once the receipt is gone.
   After a conflict of several items the last number of that push stands in `runner.sync_state` (`outbox_narrowed`) until the conflict is settled: up to it also a later process sends single items, and asks in the same way for a combined one written less than 30 minutes ago that is answered `replayed` by a hub beyond it.

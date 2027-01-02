@@ -126,10 +126,13 @@ device can therefore neither cause nor avoid a charge.
   The exception is a hub that had already needed more than 10 s for an answer about this item, or whose answers had come that late 12 times, and is restored in just the last of these requests: the item may then be charged twice, because nothing tells the restore from its usual slowness, and without a limit its outbox would stand still.
   When all three are `replayed`, the receipt was deleted, and an item in conflict stops the outbox for an operator, so nothing is left out or charged twice unseen.
   Its age proves nothing: a hub whose clock was set forward for a while deletes the receipt of an item it charged minutes ago, so an item never gets a new number because a receipt is missing.
-  The same holds for the other items stored by then, as far as the hub's position reaches: the stop names all of them, and once the operator cleared it each one without a receipt counts as acknowledged and is named in the log.
-  An item written after the stop gets a number behind the hub's position from the start, however far ahead the hub is, so it is charged under that number and needs no other for this conflict.
-  When an item in front of it still meets a conflict after the stop was cleared, all of them follow the hub's position stored at the stop.
-  So a power cut that takes this step after they were sent changes none of their numbers, and none is charged twice.
+  The same holds for the other items stored by then, as far as the hub's position reaches: the log names all of them, and each one without a receipt counts as acknowledged.
+  The runner settles them before it stops: the first one the hub proves to be foreign moves behind the hub's position with everything behind it, and these numbers are stored in the same commit as the stop.
+  Nothing behind them is sent before, so after the stop this conflict changes no number any more; the table in `05-runner.md` §2.3 names every state.
+  When a power cut takes that commit after the operator cleared the stop and items were sent, the hub is beyond the position the store kept: then no item gets another number, each up to the hub's position counts as acknowledged, and the outbox stops again.
+  An item not sent before that power cut, or written only after it, may stay uncharged then, which its name in the log tells.
+  A store that loses also the commits from before the conflict was found, or any other repair of a conflict after the items were sent, gives them new numbers once more, and they are charged twice.
+  An item written after the stop is charged under the number it gets, however far ahead the hub is.
   When the hub is then restored to before that position, such an item follows the restored position; a push still under way under its former number that arrives after the hub reached that number again charges it twice, as after every other repaired conflict.
   The same questions follow when a conflict of several items is narrowed, also by a later process, and a combined one of them written less than half an hour ago is `replayed` without a receipt.
   The exception is an older item there or one of any other form, which the log names, and every item without a conflict the runner knows of: answered `replayed`, it counts as acknowledged, because a receipt may be gone for other reasons, such as an hour without a connection or a hub whose clock was wrong for a while.

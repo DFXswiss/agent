@@ -9,8 +9,11 @@ whichever answer was lost on the way.
 from __future__ import annotations
 
 import contextlib
+import json
+import re
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -295,11 +298,12 @@ def prune_at_a_conflict(env: Env) -> None:
     env.hub.outbox = pruning  # type: ignore[method-assign]
 
 
-async def stopped(env: Env, reason: str = "unproven") -> None:
-    """The conflict of item 2 stopped the outbox for an operator: no item moved, and the alert says why."""
+async def stopped(env: Env, reason: str = "unproven", *, moved: bool = False) -> None:
+    """The conflict of item 2 stopped the outbox for an operator, and the alert says why. Without its receipt item 2 is
+    done, and everything up to the hub's position is settled; item 3 `moved` when the hub has a foreign one there."""
     assert env.log().count(f"runner.sync conflict_fatal reason={reason}\n") == 1
-    assert "conflict_recovered" not in env.log()
-    assert await state(env) == (1, "origin_seq_conflict")
+    assert ("conflict_recovered" in env.log()) == moved
+    assert await state(env) == (env.hub.last if reason == "unproven" else 1, "origin_seq_conflict")
     async with env.pool.connection() as conn:
         assert await outbox.stored(conn, 2)
 
@@ -461,7 +465,7 @@ def test_a_later_process_stops_at_a_conflict_it_did_not_see(
             with pytest.raises(SyncFatal, match="origin_seq_conflict"):
                 await env.sync.pusher.drain()
             assert charged() == expected(*had)
-            await stopped(env)
+            await stopped(env, moved=kept and not more)  # the receipt at the hub's position is there: item 3 is foreign
             async with env.pool.connection() as conn:
                 assert await outbox.get_state(conn, outbox.NARROWED) is None
 
@@ -520,7 +524,7 @@ def test_a_failure_of_the_store_leaves_no_item_uncharged_and_none_charged_twice(
             with pytest.raises(SyncFatal, match="origin_seq_conflict"):
                 await env.sync.pusher.drain()
             assert charged() == []
-            await stopped(env)
+            await stopped(env, moved=len(items) > 1)  # item 3, which the hub compared
 
     run(body)
 
@@ -800,9 +804,9 @@ def test_an_unproven_stop_names_every_item_and_loses_none_written_later(
     harness: Harness, restarted: bool, second: str, age: int
 ) -> None:
     """The finding of Review 1 of #5531: the hub is at 5, the store gave the numbers from 2 on to new items, and the
-    receipts are gone. The stop at item 2 names each item stored by then. Cleared, these are done and named one by one;
-    what was written after the stop got a number behind the hub's position and is charged, also when the store is from
-    an old backup and the hub is more than 500 items ahead."""
+    receipts are gone. The range that begins at item 2 names each item stored by then. They are done and named one by
+    one before the stop; what was written after it got a number behind the hub's position and is charged, also when the
+    store is from an old backup and the hub is more than 500 items ahead."""
     hub = 701 if second == "hub-far-ahead" else 5
 
     async def body() -> None:
@@ -889,7 +893,7 @@ def test_an_item_in_front_of_an_unproven_stop_is_named_as_well(harness: Harness,
             kind = "runtime" if front == "one-tick" else "metrics"
             assert log.count(f"runner.sync item_unproven origin_seq=2 item_kind={kind}\n") == 1
             assert "runner.sync conflict_range from=3 to=3 hub=5 items=runtime:1\n" in log
-            assert await state(env) == (2, "origin_seq_conflict")
+            assert await state(env) == (5, "origin_seq_conflict")
             assert charged() == []
             later = await clear_and_drain(env)
             assert charged() == later
@@ -898,11 +902,13 @@ def test_an_item_in_front_of_an_unproven_stop_is_named_as_well(harness: Harness,
 
 
 @pytest.mark.parametrize("committed", [False, True], ids=["nothing-stored", "confirmation-lost"])
+@pytest.mark.parametrize("name", ["set_unproven", "close_range"])
 def test_an_unproven_stop_whose_commit_fails_is_named_and_loses_nothing(
-    harness: Harness, monkeypatch: pytest.MonkeyPatch, committed: bool
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, name: str, committed: bool
 ) -> None:
     """The finding of Review 1 of #5531: with the confirmation lost, the same process stopped twice, and the second
-    stop took in what was written after the first one."""
+    stop took in what was written after the first one. Both commits are meant: the one that opens the range and the one
+    that closes it."""
 
     async def body() -> None:
         async with harness.env() as env:
@@ -911,18 +917,18 @@ def test_an_unproven_stop_whose_commit_fails_is_named_and_loses_nothing(
             assert env.hub.outbox({"items": items})[0] == 200
             charged = book(env)
             prune_at_a_conflict(env)
-            fail_once(monkeypatch, "set_unproven", committed)
+            fail_once(monkeypatch, name, committed)
             with pytest.raises(psycopg.OperationalError):
                 await env.sync.pusher.drain()
-            named = "runner.sync conflict_range from=2 to=2 hub=5 items=runtime:1\n"
-            assert env.log().count(named) == 1
-            if not committed:
-                with pytest.raises(SyncFatal, match="origin_seq_conflict"):
-                    await env.sync.pusher.drain()
-            assert await state(env) == (1, "origin_seq_conflict")
+            line = "runner.sync conflict_range from=2 to=2 hub=5 items=runtime:1\n"
+            assert env.log().count(line) == 1
+            with pytest.raises(SyncFatal, match="origin_seq_conflict"):
+                await env.sync.pusher.drain()
+            assert await state(env) == (5, "origin_seq_conflict")
             later = await clear_and_drain(env)
             assert charged() == later
-            assert env.log().count(named) == env.log().count("runner.sync conflict_range ") == (1 if committed else 2)
+            times = 2 if name == "set_unproven" and not committed else 1
+            assert env.log().count(line) == env.log().count("runner.sync conflict_range ") == times
 
     run(body)
 
@@ -972,7 +978,6 @@ def test_an_item_written_after_a_stop_is_charged_once_when_the_hub_is_restored(h
             await env.enqueue("runtime", later)
             async with env.pool.connection() as conn:
                 await outbox.clear_fatal(conn)
-            await env.sync.pusher.push_once()
             env.hub.scripted = [(503, {"error": "unavailable"}, {})]
             with pytest.raises(HubRefusal):
                 await env.sync.pusher.push_once()
@@ -988,127 +993,191 @@ def test_an_item_written_after_a_stop_is_charged_once_when_the_hub_is_restored(h
     run(body)
 
 
-@pytest.mark.parametrize("hub", [5, 701])
-def test_a_power_cut_after_a_cleared_stop_charges_nothing_twice(harness: Harness, hub: int) -> None:
-    """The finding of Review 1 of #5531: the commits after the clear are lost, so the store holds the state of the stop
-    again. An item that had been moved was moved and charged once more."""
+@dataclass(frozen=True)
+class Step:
+    """What the store and the hub had right after a commit of the runner, and how long its log was."""
 
-    async def body() -> None:
-        async with harness.env() as env:
-            await behind_two_lost(env)
-            for start in range(4, hub + 1, 100):
-                numbers = range(start, min(start + 100, hub + 1))
-                items = [{"origin_seq": n, "item_kind": "metrics", "body": METRICS} for n in numbers]
-                assert env.hub.outbox({"items": items})[0] == 200
-            charged = book(env)
-            prune_at_a_conflict(env)
-            with pytest.raises(SyncFatal, match="origin_seq_conflict"):
-                await env.sync.pusher.drain()
-            later = await clear_and_drain(env)
-            assert charged() == later
-            async with env.pool.connection() as conn:
-                await outbox.set_state(conn, outbox.PUSHED, "1")
-                await outbox.set_unproven(conn, hub)
-            restart(env)
+    items: str
+    state: str
+    stored: dict[int, bytes]
+    pruned: set[int]
+    logged: int
+
+
+class Steps:
+    """The pool of a push loop that keeps a `Step` after every commit."""
+
+    def __init__(self, env: Env) -> None:
+        self.env = env
+        self.kept: list[Step] = []
+
+    @contextlib.asynccontextmanager
+    async def connection(self) -> AsyncIterator[Any]:
+        async with self.env.pool.connection() as conn:
+            yield conn
+        await self.keep()
+
+    async def keep(self) -> None:
+        async with self.env.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT (SELECT COALESCE(jsonb_agg(to_jsonb(o)), '[]')::text FROM runner.outbox o),"
+                " (SELECT COALESCE(jsonb_agg(to_jsonb(s)), '[]')::text FROM runner.sync_state s)"
+            )
+            [(items, kept)] = await cur.fetchall()
+        hub = self.env.hub
+        step = Step(items, kept, dict(hub.stored), set(hub.pruned), len(self.env.log()))
+        if not self.kept or (items, kept) != (self.kept[-1].items, self.kept[-1].state):
+            self.kept.append(step)
+
+
+async def put_back(env: Env, store: Step, hub: Step) -> None:
+    """The store is the one of `store` again, while the hub is the one of `hub`; the runner starts anew."""
+    async with env.pool.connection() as conn, conn.transaction():
+        for table, rows in (("outbox", store.items), ("sync_state", store.state)):
+            await conn.execute(f"DELETE FROM runner.{table}")
+            await conn.execute(
+                f"INSERT INTO runner.{table} SELECT * FROM jsonb_populate_recordset(NULL::runner.{table}, %s::jsonb)",
+                (rows,),
+            )
+    env.hub.stored, env.hub.pruned = dict(hub.stored), set(hub.pruned)
+    env.sync.pusher.pool = env.pool
+    restart(env)
+
+
+def runtimes(env: Env) -> list[str]:
+    """The `runtime` items the hub charged."""
+    return [json.dumps(one["body"], sort_keys=True) for one in env.hub.items() if one["item_kind"] == "runtime"]
+
+
+async def uncharged(env: Env) -> dict[str, int]:
+    """The `runtime` items of the store the hub never charged, with their numbers."""
+    async with env.pool.connection() as conn:
+        items = await outbox.load_batch(conn, env.sync.storage_key, 0, 999)
+    had = {json.dumps(one.body, sort_keys=True): one.origin_seq for one in items if one.item_kind == "runtime"}
+    return {one: number for one, number in had.items() if one not in runtimes(env)}
+
+
+def named(log: str) -> set[int]:
+    """The numbers of the items the log names as not proven."""
+    numbers = {int(number) for number in re.findall(r"item_unproven origin_seq=(\d+) ", log)}
+    for first, last in re.findall(r"conflict_range from=(\d+) to=(\d+) ", log):
+        numbers |= set(range(int(first), int(last) + 1))
+    return numbers
+
+
+async def until_done(env: Env) -> None:
+    """Push until nothing is left; an operator clears every stop, and the daemon starts again."""
+    for _ in range(9):
+        try:
             await env.sync.pusher.drain()
-            assert charged() == later
-            assert await state(env) == (env.hub.last, None)
-
-    run(body)
-
-
-@pytest.mark.parametrize("pruned", [False, True], ids=["receipts-there", "receipts-deleted"])
-@pytest.mark.parametrize("written", [0, 2], ids=["nothing-new", "written-since"])
-@pytest.mark.parametrize("hub", [3, 501])
-def test_a_power_cut_after_a_repair_behind_a_stop_charges_nothing_twice(
-    harness: Harness, hub: int, written: int, pruned: bool
-) -> None:
-    """The stop is cleared, item 3 meets a foreign one, and the items move behind the hub's position. The store loses
-    that step after they were sent: they get the same numbers again, not ones behind what the hub has by now."""
-
-    async def body() -> None:
-        async with harness.env() as env:
-            await behind_two_lost(env)
-            for start in range(4, hub + 1, 100):
-                items = [
-                    {"origin_seq": n, "item_kind": "metrics", "body": METRICS}
-                    for n in range(start, min(start + 100, hub + 1))
-                ]
-                assert env.hub.outbox({"items": items})[0] == 200
-            in_range = combined_runtime(session_id=uuid())
-            await env.enqueue("runtime", in_range)
-            charged = book(env)
-            answers = env.hub.outbox
-            prune_at_a_conflict(env)
-            with pytest.raises(SyncFatal, match="origin_seq_conflict"):
-                await env.sync.pusher.drain()
-            env.hub.outbox = answers  # type: ignore[method-assign]
-            env.hub.pruned = {2}  # the hub still compares item 3: it has a foreign one
-            later = combined_runtime(session_id=uuid())
-            await env.enqueue("runtime", later)
-            async with env.pool.connection() as conn:
-                await outbox.clear_fatal(conn)
-                await conn.execute("CREATE TABLE runner.outbox_before AS TABLE runner.outbox")
-            restart(env)
-            await env.sync.pusher.drain()
-            assert charged() == expected(in_range, later)
-            async with env.pool.connection() as conn, conn.transaction():
-                await conn.execute("DELETE FROM runner.outbox")
-                await conn.execute("INSERT INTO runner.outbox SELECT * FROM runner.outbox_before")
-                await conn.execute("DROP TABLE runner.outbox_before")
-                await outbox.set_state(conn, outbox.PUSHED, "1")
-                await outbox.set_unproven(conn, hub)
-            new = [combined_runtime(session_id=uuid()) for _ in range(written)]
-            for item in new:
-                await env.enqueue("runtime", item)
-            if pruned:
-                env.hub.prune()
-                env.hub.pruned.discard(3)
-            restart(env)
-            if pruned and written:  # the new item meets a conflict together with the two whose receipts are gone
-                with pytest.raises(SyncFatal, match="origin_seq_conflict"):
-                    await env.sync.pusher.drain()
-                assert charged() == expected(in_range, later)
-                async with env.pool.connection() as conn:
-                    await outbox.clear_fatal(conn)
-            await env.sync.pusher.drain()
-            assert charged() == expected(in_range, later, *new)
-            assert await state(env) == (env.hub.last, None)
-
-    run(body)
-
-
-@pytest.mark.parametrize("pruned", [False, True], ids=["receipts-there", "receipts-deleted"])
-def test_a_way_back_of_the_release_after_a_stop_is_over_with_the_next_update(harness: Harness, pruned: bool) -> None:
-    """The release before pushes the items on both sides of the hole together. The hub stores them, but that release
-    cannot read the answer and stands still: this one goes on where it stopped and charges each once."""
-
-    async def body() -> None:
-        async with harness.env() as env:
-            await behind_two_lost(env)
-            charged = book(env)
-            prune_at_a_conflict(env)
-            with pytest.raises(SyncFatal, match="origin_seq_conflict"):
-                await env.sync.pusher.drain()
-            later = [combined_runtime(session_id=uuid()) for _ in range(2)]
-            for item in later:
-                await env.enqueue("runtime", item)
+        except SyncFatal:
             async with env.pool.connection() as conn:
                 await outbox.clear_fatal(conn)
-                items = await outbox.load_batch(conn, env.sync.storage_key, 1, 99)
-            assert [item.origin_seq for item in items] == [2, 4, 5]
-            together = [{"origin_seq": one.origin_seq, "item_kind": "runtime", "body": one.body} for one in items]
-            status, found = env.hub.outbox({"items": together, "needs": ["ticks"]})
-            assert (status, [one["status"] for one in found["results"]]) == (200, ["replayed", "ok", "ok"])
-            if pruned:
-                env.hub.prune()
             restart(env)
-            await env.sync.pusher.drain()
-            assert charged() == expected(*later)
-            assert await state(env) == (5, None)
+        else:
+            return
+    raise AssertionError("the outbox never goes on")
+
+
+async def life_of_a_range(env: Env, hub: int, foreign: bool) -> tuple[list[Step], set[str]]:
+    """The hub is at `hub`, and the store gave number 2 and 3 to new items. Both met a conflict, and the receipt of
+    item 2 is gone; that of item 3 is there when it is to be proven `foreign`. One more item is written while the range
+    is open and one after the stop. The hub stores one item per push. Returns every step, and which items it never
+    charges."""
+    await behind_two_lost(env)
+    for start in range(4, hub + 1, 100):
+        numbers = range(start, min(start + 100, hub + 1))
+        items = [{"origin_seq": n, "item_kind": "metrics", "body": METRICS} for n in numbers]
+        assert env.hub.outbox({"items": items})[0] == 200
+    await env.enqueue("runtime", combined_runtime(session_id=uuid()))
+    steps = Steps(env)
+    env.sync.pusher.pool = steps
+    env.hub.stores = 1
+    push = env.hub.outbox
+
+    def pruning(body: Any) -> tuple[int, dict[str, Any]]:
+        status, found = push(body)
+        if status == 409 and not env.hub.pruned:
+            env.hub.prune()
+            env.hub.pruned -= {3} if foreign else set()
+        return status, found
+
+    env.hub.outbox = pruning  # type: ignore[method-assign]
+    await steps.keep()
+    written = ended = False
+    while not ended:
+        try:
+            await env.sync.pusher.push_once()
+        except SyncFatal:
+            ended = True
+        if not written and outbox.UNPROVEN in steps.kept[-1].state:
+            written = True
             await env.enqueue("runtime", combined_runtime(session_id=uuid()))
-            await env.sync.pusher.drain()
-            assert await state(env) == (env.hub.last, None) == (6, None)
+            await steps.keep()
+    assert written
+    env.hub.outbox = push  # type: ignore[method-assign]
+    await env.enqueue("runtime", combined_runtime(session_id=uuid()))
+    await steps.keep()
+    async with env.pool.connection() as conn:
+        await outbox.clear_fatal(conn)
+    await steps.keep()
+    restart(env)
+    await env.sync.pusher.drain()
+    assert await state(env) == (env.hub.last, None)
+    left = await uncharged(env)
+    assert len(left) == (1 if foreign else 2)
+    return steps.kept, set(left)
+
+
+@pytest.mark.parametrize("receipts", ["as-they-were", "range-deleted", "all-deleted"])
+@pytest.mark.parametrize("written", [False, True], ids=["nothing-new", "written-since"])
+@pytest.mark.parametrize(
+    ("hub", "foreign"), [(3, True), (5, True), (5, False), (501, True)], ids=["at-3", "foreign", "unproven", "far"]
+)
+def test_every_state_of_a_range_charges_no_item_twice(
+    harness: Harness, *, hub: int, foreign: bool, written: bool, receipts: str
+) -> None:
+    """The table of 05-runner.md section 2.3: after every commit from the conflict to the last acknowledgement the
+    runner ends, and the store has that commit or only an earlier one, while the hub goes on with all it got. No item
+    is ever charged twice, and the log names each one that is not charged."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            steps, never = await life_of_a_range(env, hub, foreign)
+            is_open = [outbox.UNPROVEN in step.state for step in steps]
+            found = is_open.index(True)
+            closed = is_open.index(False, found)
+            # the items behind the range went one by one: two, with a foreign item also that one and the alert
+            assert len({len(step.stored) for step in steps}) == (5 if foreign else 3)
+            for at, store in enumerate(steps):
+                for later, had in enumerate(steps[at:], start=at):
+                    if later > at and had.stored == steps[later - 1].stored:
+                        continue
+                    if at < found and had.stored != store.stored:
+                        break  # a repair lost before the range was found: the document names it
+                    await put_back(env, store, had)
+                    if receipts == "range-deleted":
+                        env.hub.pruned = {n for n in env.hub.stored if n <= hub and n < env.hub.last}
+                    elif receipts == "all-deleted":
+                        env.hub.prune()
+                    before, new = len(env.log()), combined_runtime(session_id=uuid())
+                    if written:
+                        await env.enqueue("runtime", new)
+                    await until_done(env)
+                    case = f"store {at}, hub {later} of {len(steps)}, found {found}, closed {closed}"
+                    charged = runtimes(env)
+                    assert len(charged) == len(set(charged)), case
+                    async with env.pool.connection() as conn:
+                        assert await outbox.unproven(conn) == 0, case
+                    if at < found:
+                        continue
+                    left = await uncharged(env)
+                    if receipts == "all-deleted":  # an hour passed: a number the hub gave to another item says nothing
+                        left.pop(json.dumps(new, sort_keys=True), None)
+                    log = env.log()[: had.logged] + env.log()[before:]
+                    assert set(left.values()) <= named(log), case
+                    if receipts == "as-they-were" and (at == later or at >= closed):
+                        assert set(left) <= never, case
 
     run(body)
 
@@ -1117,7 +1186,7 @@ async def numbers(env: Env, conn: Any) -> list[int]:
     return [item.origin_seq for item in await outbox.load_batch(conn, env.sync.storage_key, 0, 99)]
 
 
-def test_an_item_behind_a_stop_stays_behind_it_when_others_leave(harness: Harness) -> None:
+def test_an_item_behind_an_open_range_stays_behind_it_when_others_leave(harness: Harness) -> None:
     async def body() -> None:
         async with harness.env() as env:
             await adopt(env)
@@ -1131,16 +1200,18 @@ def test_an_item_behind_a_stop_stays_behind_it_when_others_leave(harness: Harnes
                 assert await numbers(env, conn) == [1, 2, 5, 6]
                 await outbox.hold(conn, env.sync.storage_key, 1)
                 assert await numbers(env, conn) == [1, 5, 6]
-                assert (await outbox.unproven(conn, 3), await outbox.unproven(conn, 4)) == (4, 0)
-                assert (await outbox.pass_unproven(conn, 0), await outbox.pass_unproven(conn, 1)) == (0, 4)
-                assert await outbox.get_state(conn, outbox.UNPROVEN) is None
-                assert await outbox.pushed_origin_seq(conn) == 4
+                assert (await outbox.range_done(conn, 0), await outbox.range_done(conn, 1)) == (False, True)
+                await outbox.acknowledge(conn, 1)
+                assert await outbox.close_range(conn, env.sync.storage_key, 4, foreign=False) == 0
+                assert await outbox.unproven(conn) == 0
+                assert await numbers(env, conn) == [1, 5, 6]
+            assert await state(env) == (4, "origin_seq_conflict")
 
     run(body)
 
 
 @pytest.mark.parametrize("hub", [2, 3, 9])
-def test_a_repaired_conflict_closes_the_hole_of_a_stop(harness: Harness, hub: int) -> None:
+def test_a_repaired_conflict_closes_the_hole_of_a_range(harness: Harness, hub: int) -> None:
     async def body() -> None:
         async with harness.env() as env:
             await adopt(env)
@@ -1513,8 +1584,8 @@ def test_an_item_whose_receipt_went_long_ago_is_no_conflict(harness: Harness) ->
 def test_an_unproven_conflict_ends_when_an_operator_clears_it(
     harness: Harness, age: int, flushed: bool, newer: str
 ) -> None:
-    """The runbook: once the marker is cleared, the hub answers the item `replayed` and pushing goes on, also when a
-    new item meets the receipt at the hub's position. The daemon that set the marker still runs then, and pushes once
+    """The runbook: once the marker is cleared, pushing goes on, and a new item gets a number behind the hub's position.
+    The daemon that set the marker still runs then, and pushes once
     more when the restart ends it (`agent_runner.shutdown`)."""
 
     async def body() -> None:
@@ -1588,7 +1659,7 @@ def test_a_conflict_whose_receipt_is_gone_stays_fatal_when_nothing_settles_it(
                 await env.sync.pusher.drain()
             assert f"runner.sync conflict_fatal reason={reason}\n" in env.log()
             assert charged() == []
-            assert await state(env) == (1, "origin_seq_conflict")  # still in the outbox, for an operator
+            assert await state(env) == (1 if answered else 3, "origin_seq_conflict")  # without a receipt it is done
 
     run(body)
 
@@ -1622,7 +1693,7 @@ def test_a_first_tick_with_items_behind_it_is_never_charged_again(harness: Harne
                 await env.sync.pusher.drain()
                 assert "runner.sync runtime_taken origin_seq=1 as=first\n" in env.log()
             assert charged() == expected(sent)[:1]
-            assert await state(env) == ((0, "origin_seq_conflict") if pruned else (1 + behind, None))
+            assert await state(env) == ((2, "origin_seq_conflict") if pruned else (1 + behind, None))
 
     run(body)
 

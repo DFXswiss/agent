@@ -1523,8 +1523,8 @@ def test_status_after_a_store_wipe_shows_the_adopted_hub_position(case: Case) ->
     assert _outbox(case.dsn, lambda conn, key: outbox.enqueue(conn, key, "metrics", metrics)) == 42
 
 
-def test_status_after_a_stop_for_a_missing_receipt_shows_the_number_behind_the_hub(case: Case) -> None:
-    """The next item follows the hub's position at the stop (`outbox.UNPROVEN`), not the highest stored one."""
+def test_status_while_a_range_is_open_shows_the_number_behind_it(case: Case) -> None:
+    """The next item follows the end of the range (`outbox.UNPROVEN`), not the highest stored one."""
     case.enroll(kind="org")
     metrics: dict[str, Any] = {"samples": []}
     assert _outbox(case.dsn, lambda conn, key: outbox.adopt_hub_position(conn, key, 1)) is True
