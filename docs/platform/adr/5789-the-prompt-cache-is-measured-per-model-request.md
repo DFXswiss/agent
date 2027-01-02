@@ -67,12 +67,12 @@ Status: Accepted (2027-01-02), built by the pull request that adds it.
 - Every push writes the two tables in the same order, each in the order of its keys, as the last counters of this area at the end of its transaction.
   Pushes of one organization in the same hour add to the same rows, so one waits until the other has committed; two never wait for each other at once, so they cannot deadlock.
   The wait is short because the rows are taken at the end.
-  Of 160 pushes, eight devices of one organization at a time, the slowest took 134.9 ms, and the longest statement, a wait included, 31.6 ms; without the measurement these were 124.4 ms and 23.0 ms ([V2.PR5789](../hub-call-inventory/V2.PR5789.md)).
+  Of 160 pushes, eight devices of one organization at a time, the slowest took 149.3 ms, and the longest statement, a wait included, 69.7 ms; without the measurement these were 77.3 ms and 9.9 ms ([V2.PR5789](../hub-call-inventory/V2.PR5789.md)).
 - The counters only add, and no row is deleted ([E-66](../KONZEPT.md#e-66)).
 - The counts are `numeric`: a measurement never fails a push or the charges in it, and the stored sums are exact.
   An item names at most 2^53 - 1 per count, and nothing bounds the number of items, so a sum has no bound either.
   `bigint`, the type of `hub.token_usage`, ends at 2^63 - 1: one addition beyond it fails the statement and with it the whole push, at every retry.
-  `numeric` is the type of the other sums here whose size nothing bounds (`core_seconds` of the runner usage), and the time it costs is in the figures below.
+  `numeric` is the type of the other sums here whose size nothing bounds (`core_seconds` of the runner usage), and every figure of this record was measured with it.
 
 ### 4. Two endpoints and two commands read it
 
@@ -88,7 +88,7 @@ Status: Accepted (2027-01-02), built by the pull request that adds it.
   The statement walks the primary key backwards and ends at the bound: bitmap and table scans are off for its transaction, because the planner else reads and sorts the whole span, which grows with the model names devices send.
 - The five counts of both answers are a `total` of `contracts/common.json`: an integer without a maximum, which every stored sum is.
   `count` ends at 2^53 - 1, so an answer with a larger sum would break its contract.
-- The slowest request took 12.9 ms for a session with all 48 rows and 78.7 ms for an organization with more rows than that bound ([M-PR5789](../hub-call-inventory/M-PR5789.md)).
+- The slowest request took 12.1 ms for a session with all 48 rows, 85.0 ms for an organization whose span has 1.1 times as many rows as that bound, and 84.0 ms for one with ten times as many ([M-PR5789](../hub-call-inventory/M-PR5789.md)).
 - `agent-platform session cache` and `agent-platform subscriptions cache` show the answers as they are.
 - No page of the web client shows them: the measurement answers a question of the operator, and the two commands are enough for it.
 
