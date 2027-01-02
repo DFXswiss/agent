@@ -9,6 +9,7 @@ Who is needed:
 - An admin of the organization, who switches the setting of a workgroup; no agent of a session may do that.
 - A person with access to the monitoring, for the queries.
 - A platform admin (`platform:admin`), who reads one figure of the whole hub.
+- A person who can read the hub's log lines, or a platform operator with the hub's read-only owner connection, for the starts of the hub (section 6.1).
 
 Three values are written down for every stage and used by every command and query below:
 
@@ -288,7 +289,20 @@ sum_over_time(clamp_min(max(agent_hub_starts{window="24h"}) - max(agent_hub_star
 
 - Each rise of the graph is a start of the hub, a rise by two is two starts; the moment of the rise is the first complete file after it.
 - The other two queries count the rises.
-  Each can miss a start that comes in the same file in which an older one leaves its window, so the larger of the two has to be the number of starts in the list.
+  Each can miss a start that comes in the same file in which an older one leaves its window, so the list never holds fewer starts than the larger of the two.
+  Both miss the same start when in its file one older start leaves the hour and another one the 24 hours: then neither number rises, and no query of the monitoring shows it.
+- The list is therefore compared with the starts the hub recorded itself, in one of two ways: its log line `hub.start`, or its table `hub.hub_start` over the hub's read-only owner connection.
+  The first line below is the query for the log store, the second one the statement for the database, with both times in UTC, for example `2027-01-04T08:00:00Z`:
+
+  ```text
+  {<hub stream>} |= "hub.start oom_kill="
+  SELECT at, clean, oom_kill, commit_sha FROM hub.hub_start WHERE kind = 'start' AND at >= '<start>' AND at <= '<end>' ORDER BY at;
+  ```
+
+  Each line and each row is one start; the audit holds no row of a start.
+  A start that no rise shows joins the list with that time.
+  Where neither can be read for the period, its starts are not known, and this point does not hold.
+  A process that ended before the first pass of its jobs, in its first moments, leaves neither a line nor a row; only the gap in the files shows it.
 - Each start is written down with its time and the commit that `/v1/health` names after it, and is compared with the releases of the hub to production, as the operator who made them recorded them.
   For an earlier period the commit comes from that record too.
   A release that turned red and took its way back can explain two starts.
@@ -306,6 +320,7 @@ One minute after each rise, as an instant query, in seconds:
 max_over_time((max(agent_hub_textfile_timestamp_seconds) - max(agent_hub_textfile_timestamp_seconds offset 15s))[2m:15s])
 ```
 
+- For a start that no rise shows, the query runs three minutes after its recorded time, with `[4m:15s]` in place of `[2m:15s]`.
 - The answer is the time from the last file before the start to the first complete one after it, and all of it counts as unmeasured.
   Two starts with one rise have one gap; a gap over the edge of the period counts whole.
 - Each gap is at most 180 seconds.
@@ -623,7 +638,15 @@ max_over_time((sum(increase(agent_hub_coordinator_pass_seconds_count{job="coordi
 
   A rise of either of these two numbers is a start of the hub (section 6.1).
   Each of them can miss a start that comes in the same file in which an older one leaves its window, so both are read; a rise of both at the same minute is one start.
-  The first value of the long passes at or after that rise is compared with 0 and not with the value before: all of it are long passes since the start, at that minute.
+  Both can stay flat at the same start (section 6.1), so a platform operator reads the table `hub.hub_start` with the statement of section 6.1, from `<start>` to `<start + 20m>`.
+  A row without a rise within the two minutes after its `at` is a start as well: every value of the long passes read two minutes or more after `at` is of the new process, and the first of them is compared with 0.
+- Where nobody can read the table at once, a platform admin reads `hub_starts.last_start`, the time of the newest start, at `<start + 20m>`.
+  They open `https://agent.dfx.swiss/platform/fleet` signed in and look, in the network view of the browser's developer tools, at the answer of the request `GET /v1/platform/fleet?part=overview`.
+  Neither the page itself nor `agent-platform platform fleet` shows it, and the address of the request cannot be opened by itself, because the hub takes only signed requests.
+  - A time before `<start>` proves that no start came in these minutes.
+  - A time at or after `<start>` is a start and is treated like a row of the table, but an earlier one beside it stays unknown.
+    When any reading of the long passes was above 0 as well, the stage is stopped, because an unknown start can hide a second long pass.
+- The first value of the long passes at or after a rise of the starts is compared with 0 and not with the value before: all of it are long passes since the start, at that minute.
   For example, the long passes read 0, 1, 1 and the starts rise between the second and the third reading: the third one is a second long pass.
   A long pass that ended in the last minute before a start can be missing in every reading, so the log lines are still read as soon as somebody can.
   Two long passes within 10 minutes stop the stage here too, and two further apart do not.

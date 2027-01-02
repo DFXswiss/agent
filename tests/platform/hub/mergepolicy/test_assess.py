@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.automerge.conditions import CHECKS, Conditions
+from agent_hub.automerge.conditions import CHECKS, Conditions, Facts, without_review
 from agent_hub.automerge.rules.policy import SHIPPED, load
 from agent_hub.mergepolicy import assess as assess_module
 from agent_hub.mergepolicy.assess import (
@@ -298,6 +298,53 @@ def test_a_recorded_blocker_holds_also_where_review_2_follows_the_merge(review2:
     failing = [rule.code for rule in found.rules if rule.outcome == "fail"]
     expected = (["review2"] if review2 == "defects" else []) + (["merge_blockers"] if classes else [])
     assert (found.verdict, failing) == ("wait" if expected else "merge", expected)
+
+
+def _rows(**changes: Any) -> Facts:
+    """The facts of a head of result rows alone without any review, as every assessment reads them
+    (`conditions.without_review`)."""
+    unreviewed: dict[str, Any] = {"review1": "missing", "review2": "missing", "rows_only": True}
+    return without_review(feature_facts(APP, **{**unreviewed, **changes}))
+
+
+@pytest.mark.parametrize("after", [False, True])
+def test_result_rows_alone_merge_without_any_review_record(*, after: bool) -> None:
+    """Switch `finding_classes` on: a head of result rows alone is owed no review, so no review record of it is no
+    unknown count of merge blockers, also where Review 2 holds the merge (`review2_after` false).
+
+    Red on the old state with `after` false: `merge_blockers` was `unknown` and the verdict `wait`, for a review that
+    nobody gives."""
+    conditions = Conditions(self_merge=True, review2_after=after)
+    found = assess(_inputs(facts=_rows(), conditions=conditions, classes=True, open_blockers=None))
+    assert [rule.code for rule in found.rules if rule.outcome != "pass"] == []
+    assert (found.verdict, found.authorization, found.first_failing) == ("merge", "unattended", None)
+    other = feature_facts(APP, review1="missing", review2="missing")
+    owed = assess(_inputs(facts=other, conditions=conditions, classes=True, open_blockers=None))
+    assert (owed.verdict, owed.first_failing, _outcome(owed, "merge_blockers")) == ("wait", "review1", "unknown")
+    reviewed = assess(_inputs(conditions=Conditions(self_merge=True), classes=True, open_blockers=None))
+    assert (reviewed.verdict, _outcome(reviewed, "merge_blockers")) == ("wait", "unknown")  # any other head, as before
+
+
+@pytest.mark.parametrize("after", [False, True])
+@pytest.mark.parametrize(
+    ("changes", "blockers", "failing"),
+    [
+        ({}, 2, ["merge_blockers"]),  # a record of the head all the same, and it names merge blockers
+        ({"review1": "defects"}, 1, ["review1", "merge_blockers"]),
+        ({"review1": "defects"}, None, ["review1", "merge_blockers"]),  # a defect no record counts is no zero
+        ({"review2": "defects"}, 1, ["review2", "merge_blockers"]),
+        ({"checks": "failure"}, None, ["checks"]),
+    ],
+)
+def test_result_rows_alone_keep_every_blocker_a_review_recorded(
+    changes: dict[str, Any], blockers: int | None, failing: list[str], *, after: bool
+) -> None:
+    """Only the missing count is answered: a count the hub read stays, a review with a defect holds, and so does every
+    other rule of the stage."""
+    conditions = Conditions(self_merge=True, review2_after=after)
+    found = assess(_inputs(facts=_rows(**changes), conditions=conditions, classes=True, open_blockers=blockers))
+    assert [rule.code for rule in found.rules if rule.outcome in ("fail", "unknown")] == failing
+    assert found.verdict == "wait"
 
 
 def _outcome(found: Assessment, code: str) -> str:

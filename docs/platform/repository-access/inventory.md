@@ -808,6 +808,8 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 - `hub.measuring_run`, `hub.workflow_run_request`, `hub.workflow_run_outside`: per organization and repository; only who sees them changes (Part 3).
 - `hub.merge_operation`: the history of the merge path, to which rows are only added; it follows item 11.
 - `hub.release_canary`, `hub.release_review_run`: part of the release process; they follow item 13.
+- `hub.attention_org_total`, `hub.attention_org_due`: per person, how many open tasks of a situation each organization has, among them those that wait for a merge; the filter of Part 3 comes before the count.
+- `hub.pr_task_part`, `hub.pr_part_total`: which tasks took part in a pull request the hub knows only by its tag, and how many; they follow `hub.pr_involvement`.
 - `hub.release_total`, `hub.release_total_due`: per person, how many of the person's organizations keep a release and how many of the person's grants hold for it; the filter of Part 3 comes before the count.
 - `hub.core_pull_next`, since #4386 `hub.core_pull_shown`: the next step of a pull request, computed by the hub; the column `wgs` hides details from readers of other workgroups, and the filter of Part 3 comes before it.
 - `hub.core_pull_merge_after` (ADR-1153): by which level Review 2 follows the merge of a pull request, worked out by the hub; the filter of Part 3 comes before it.
@@ -1076,8 +1078,9 @@ The routes of tasks, counters, attention and boards in this and the two tables a
 | Route | Handler in `H/` | Reveals | Filter |
 |---|---|---|---|
 | `GET /me/tasks/counts` | `tasks/routes.py:965` | counts of tasks waiting for a merge | Count |
-| `GET /me/attention/summary` | `attention/routes.py:151` | the counts of all organizations | Count |
-| `GET /me/open-steps` | `attention/routes.py:165` | open steps with reasons | Task |
+| `GET /me/attention/summary` | `attention/routes.py:152` | the counts of all organizations | Count |
+| `GET /me/attention/organizations` | `attention/routes.py:166` | the count of every organization, also of tasks waiting for a merge | Count |
+| `GET /me/open-steps` | `attention/routes.py:191` | open steps with reasons | Task |
 | `GET /me/release-reviews` | `release/routes.py:141` | releases with number, head and review state | Row, Task |
 | `GET /me/audit` | `audit/routes.py:160` | own actions with repository and number | Row |
 | `GET /me/pr-involvement` | `contexts/routes.py:1250` | involvement across workgroups | Task |

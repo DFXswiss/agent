@@ -299,7 +299,16 @@ _UNTOUCHED = (
 """A request nothing changed since it was created, so no hub wrote it before this claim (`_running`): its `written_at`
 begins at its creation, and a head pushed after that ends its doubt at once also where the executor stopped before its
 first send (follow-up of #5562). One in place of a tried request begins with an attempt (`requests._TRIED`) and keeps no
-time; one that changed before its first claim keeps none either and waits for the facts."""
+time; one with any change between its creation and its first claim keeps none either and waits for the facts. The limit:
+`written_at` holds only the writes of hubs that know the column. Where a hub from before it runs beside this one while a
+release starts, or comes back after it, and claims and writes the request later, that write leaves the earlier time, so
+a head pushed between the two and taken back before that write can count as later (`_LATER_HEAD`; ADR-1660 note 21)."""
+_CLAIMED = (
+    "UPDATE hub.merge_request SET state = 'running', lease_until = %s, claim_id = %s, updated_at = %s,"
+    " facts_since = CASE WHEN waits_for IS NULL THEN facts_since ELSE %s END, waits_for = NULL,"
+    f" written_at = CASE WHEN {_UNTOUCHED} THEN created_at ELSE written_at END WHERE id = %s RETURNING {C}"
+)
+"""The claim of a queued request by its primary key (`_running`), under the lock of its base."""
 _WRITTEN = "UPDATE hub.merge_request SET written_at = %s WHERE id = %s AND state = 'running' AND claim_id = %s"
 """The moment a write of the claimed request goes out (`_proof`), by its primary key (migration
 `20270101221700_merge_request_written_at`)."""
@@ -886,13 +895,8 @@ def _lock_base(connection: Connection, org: Any, repo: str, base: str) -> bool:
 
 
 def _running(connection: Connection, row: tuple[Any, ...], now: datetime) -> tuple[Any, ...]:
-    claimed = connection.execute(
-        "UPDATE hub.merge_request SET state = 'running', lease_until = %s, claim_id = %s, updated_at = %s,"
-        " facts_since = CASE WHEN waits_for IS NULL THEN facts_since ELSE %s END, waits_for = NULL,"
-        f" written_at = CASE WHEN {_UNTOUCHED} THEN created_at ELSE written_at END WHERE id = %s RETURNING {C}",
-        (now + timedelta(seconds=LEASE_SECONDS), UUID(uuid7()), now, now, row[ID]),
-    ).fetchone()
-    claimed = cast(tuple[Any, ...], claimed)
+    values = (now + timedelta(seconds=LEASE_SECONDS), UUID(uuid7()), now, now, row[ID])
+    claimed = cast(tuple[Any, ...], connection.execute(_CLAIMED, values).fetchone())
     requests.audit(connection, claimed, "claimed", now=now, actor=None)
     return claimed
 

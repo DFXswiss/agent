@@ -387,6 +387,7 @@ platform_policy: logs | name:code on:flag seq:number
 platform_role: logs | user_id:uuid role:code granted_seq:number revoked_seq:number
 support_access: support | wg_id:uuid user_id:uuid granted_seq:number first_at:time
 support_access_due: support | id:uuid org_id:uuid user_id:uuid wg_ids:uuids at:time
+support_people_due: support | id:uuid joined_ids:uuids left_ids:uuids org_ids:uuids at:time
 support_person: support | user_id:uuid active:flag name:operator changed_at:time
 support_release: support | wg_id:uuid org_id:uuid access:code granted_seq:number granted_at:time
 pr_link: contexts | wg_id:uuid@ids epoch:number tag:code task_id:uuid@ids session_id:uuid@ids created_at:time
@@ -519,6 +520,8 @@ task_follow: tasks | task_id:uuid org_id:uuid wg_id:uuid topic_id:uuid requested
 task_mode: modes | task_id:uuid mode:code version:number state:code chosen_by:uuid way:code op_id:uuid
   origin_task:uuid changed_at:time changed_by:uuid reason:code driver_state:json settings_sealed:json@ciphertext
   wg_id:uuid
+attention_org_total: attention | person_id:uuid of:code org_id:uuid tasks:number others:number
+attention_org_due: attention | id:number person_id:uuid org_id:uuid closed_wg:uuid
 task_attention: attention | task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid category:code reason:code
   ref_kind:code ref_id:uuid since:time seq:number subagents_total:number subagents_active:number updated_at:time
   wait_until:time asked_since:time need:code
@@ -1110,6 +1113,8 @@ pr_link_outcome_compare: contexts | wg_id:uuid epoch:number tag:code task_id:uui
 pr_link_outcome_compare_cycle: contexts | job:code started_at:time completed_at:time
 pr_link_outcome_compare_day: contexts | day:time kind:code changes:number
 pr_link_outcome_report_day: contexts | day:time kind:code items:number
+pr_task_part: contexts | wg_id:uuid epoch:number tag:code task_id:uuid at:time
+pr_part_total: contexts | wg_id:uuid epoch:number tag:code tasks:number
 pr_link_state: contexts | wg_id:uuid epoch:number tag:code state:code reason:code counted:flag person_id:uuid
   opened_at:time age_hours:number kept:code untold:flag auto:code rank:number obligated:flag stale:flag repo_id:uuid
   number:number shown:clear opened_known:flag task_id:uuid watcher_id:uuid
