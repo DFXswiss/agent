@@ -5349,7 +5349,8 @@ moved it to `resuming` and no request went to a guest since; one resume of a ses
 transition with the reason `terminal_wake` (a resume for a monitor run or a platform prompt, also a
 notice of the conflict watch or of a merge obligation, a fix order and the continuation after a model error, carries
 `platform_wake` and ends the same way, ADR-1495 section 7), kept as the row's
-`resume_reason` - and its pane awaited (180 s): once its guest reports the
+`resume_reason` - and its pane awaited (180 s from the start of the request, the resume included, so the answer comes
+while the window still waits; a resume that takes longer goes on): once its guest reports the
 resumed agent ready (`prompt_delivering`, no transition from `resuming`) the journal makes it `idle`
 (`sessions/journal.py`), also when the window closed meanwhile; else `failed no_terminal`.
 The VM's host key (`agent-guest-attach.sh hostkey` over `limactl shell`; `failed
@@ -5357,7 +5358,7 @@ upstream_error` when it cannot be read) is read first; then the device
 joins `GET /v1/device/terminal/{request}`, sends the host key and a fresh tunnel key as `{step:"terminal", key, host_key}`
 and waits up to 120 s for the hub's `{"type":"paired","session","access"}`
 (`unpaired`; another session or no access: `refused`; a closed socket: `closed`).
-For a main session the device counts the terminal in its store before the join, and names session and number in the header `Agent-Terminal-Attach` of the join, so the hub holds the task open before it pairs anybody (ADR-4681 section 8).
+For a main session, also the main orchestrator's (§17.6), the device counts the terminal in its store before the join, and names session and number in the header `Agent-Terminal-Attach` of the join, so the hub holds the task open before it pairs anybody (ADR-4681 section 8).
 It sends the keys only once the hub holds the task: the hub's answer to the join names the number (`Agent-Terminal-Held`).
 Without that header, or with another number, the hub is of an older release: the answer is `failed flow_unavailable` and no key is sent, whatever `contexts.api` the hub named.
 When the join fails, it is `failed upstream_unreachable`.
@@ -7452,8 +7453,9 @@ Billing is unchanged.
 Nor is it suspended when idle (§6.3): a suspend would end its run, and the guest keeps
 the keys only while the session runs; the guest ends the orchestrator only when the session is stopped or failed (and
 when the runner ends it).
-The runner deletes the row once the session ended, together with a checkpoint still due
-for it.
+The runner deletes the row once the session ended or its pairing moved to the next main session (§17.7), together with a checkpoint still due
+for it and a terminal noted as open from before the pairing, whose end would ask for one.
+A person's terminal on it is counted and held like on every main session (ADR-4681 section 8); what was known of its workspace before ends with it, and the runner reports `unknown`.
 The relay also stops once the verified log no longer shows the organization private with the task owner as
 its only user (§17.2), and only the pairing's own key (`Agent-Key` = `agent.<pairing id hex>`) is relayed.
 
