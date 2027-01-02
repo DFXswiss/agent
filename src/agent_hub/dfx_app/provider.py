@@ -620,12 +620,11 @@ class DfxAppProvider:
         self._guards: dict[int, RateGuard] = {}
         """The rate guard of each other installation than the provider's own, a further one or the head read one
         (`guard_of`), made with its first request and kept over its verifications."""
-        self._refusals = 0
-        """How often the provider's own binding was refused (`_refuse`): a check of another installation that saw it
-        change is dropped (`verify_head_read`, `verify_further`)."""
-        self._refusals_before = 0
-        """`_refusals` when the last verification of the own installation began: while it is the same, the refusal that
-        stands is one from before, and that verification had no definite answer (`renew`, `ended`)."""
+        self._refusals = self._refusals_before = 0
+        """How often the provider's own binding was refused (`_refuse`), now and when the last verification of the own
+        installation began. A check of another installation that saw it change is dropped (`verify_head_read`,
+        `verify_further`). While both are the same, a refusal that stands is one from before, and that verification had
+        no definite answer (`renew`, `ended`)."""
         self._account: Account | None = None
         self._clock = clock
         self._http = github_calls.counted(  # every request counted (ADR-2032 S0); the client is as before
