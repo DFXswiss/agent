@@ -1,5 +1,5 @@
-"""The task that repairs an entry of a repository's lists gets its session and its order (`agent_hub.tasks.repair_starts`,
-`agent_hub.notices.row_repair`, ADR-5456)."""
+"""The task that repairs an entry of a repository's lists gets its session and its order
+(`agent_hub.tasks.repair_starts`, `agent_hub.notices.row_repair`, ADR-5456)."""
 
 from __future__ import annotations
 
@@ -173,8 +173,9 @@ def _started(red: Red) -> str:
     return task
 
 
-def test_the_order_reaches_the_session_and_ends_with_its_prompt(red: Red, published: MemoryPublisher) -> None:
-    """The device is told when the session can take it, and gets it until the task has its first prompt."""
+def test_the_order_reaches_the_session_and_ends_with_its_turn(red: Red, published: MemoryPublisher) -> None:
+    """The device is told when the session can take it, and gets it until the session starts its first turn; the same
+    session never gets it again."""
     ops, task = red.ops, _started(red)
     session = red.started(task, "agent_starting")
     assert red.notices() == []
@@ -189,11 +190,20 @@ def test_the_order_reaches_the_session_and_ends_with_its_prompt(red: Red, publis
     assert data == {"task": task, "rows": rows, "rows_total": 1}
     assert red.report(notice, session, "held") == (200, {"state": "open"})
     assert red.notices() == [notice]
-    ops.scene.append(ops.device, ops.scene.prompt(ops.device, task))
-    assert red.notices() == []
     red.move(session, "working")
     assert red.report(notice, session) == (200, {"state": "delivered"})
-    red.move(session, "idle")
+    for state in ("idle", "prompt_delivering"):
+        red.move(session, state)
+        assert red.notices() == []
+    with ops.hub.pool.connection() as connection:
+        assert repair_starts.takers(connection, [UUID(task)]) == []
+
+
+def test_a_prompt_of_a_person_ends_the_order(red: Red) -> None:
+    ops, task = red.ops, _started(red)
+    red.started(task)
+    assert len(red.notices()) == 1
+    ops.scene.append(ops.scene.writer, ops.scene.prompt(ops.scene.writer, task))
     assert red.notices() == []
 
 

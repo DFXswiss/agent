@@ -42,8 +42,8 @@ OUTCOMES = ("delivered", "held", "refused")
 
 
 def _note(connection: Any, device: UUID, key: UUID, outcome: str, **named: Any) -> dict[str, Any]:
-    """The outcome of a notice of the kind `note`: an order of the repair of a red branch or of a row of a list, or notes
-    of other tasks."""
+    """The outcome of a notice of the kind `note`: an order of the repair of a red branch or of a row of a list, or
+    notes of other tasks."""
     if repair.takes(connection, key):
         return repair.outcome(connection, device, key, outcome, **named)
     if row_repair.takes(connection, key):

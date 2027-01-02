@@ -31,9 +31,10 @@ It amends points 2, 4 and 12 of [ADR-2778](2778-a-session-assigns-who-repairs-an
    Three of these sessions work in an organization at the same time; the end of a turn starts the next one.
 4. **The order is a notice of the kind `note`** (`agent_hub.notices.row_repair`), as in [ADR-4983](4983-the-hub-orders-the-repair-of-a-red-branch.md) point 6, because the hub has no key and writes no prompt.
    It names the repository, the list and the row, and says that the cause is repaired and never the test loosened.
-   It is listed while the newest main session of the task waits for its first prompt, and the prompt the device stores ends it.
+   It is listed while the newest main session of the task waits for its first input, and the turn that session starts with it ends it.
+   A later session the platform starts for the same task gets it again, once; a prompt of a person in the task ends it for good.
 5. **Nothing new is stored.**
-   The session, the reason of its first transition and the first prompt of the task say everything, so there is no table, column or migration.
+   The session, its transitions and the prompts of the task say everything, so there is no table, column or migration.
 6. The task that asks still never waits for the repair.
    No ignore gets longer, no check weaker, and no setting or switch turns this on.
 
@@ -50,5 +51,5 @@ It amends points 2, 4 and 12 of [ADR-2778](2778-a-session-assigns-who-repairs-an
 
 - **Refuse an ignore whose task has no session**: refused, it holds back a pull request that did not cause the failure.
 - **Start the task in the registration**: refused, the start chooses a device, and a request does not wait for that.
-- **A mark in `hub.entry_repair` for started and told**: refused, it repeats what the session and the prompt say already.
+- **A mark in `hub.entry_repair` for started and told**: refused, it repeats what the session and its transitions say already.
 - **Start a named task at once**: refused, the one who names it may be about to start it or to write to it.

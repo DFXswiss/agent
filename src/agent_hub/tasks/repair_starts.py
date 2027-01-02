@@ -15,7 +15,7 @@ a start that fails is the matter of the platform's own attempts (`agent_hub.sess
 The session is the one a person's first prompt creates (`handling.task.on_first_start`, `openpulls.store.start_main`),
 for the owner of the task, who must still write in the workgroup. The hub has no key, so it writes no prompt: the order
 is a notice (`agent_hub.notices.row_repair`), and `takers` names the devices to tell. Nothing is stored for any of it:
-the session's first transition holds the reason `ROW_REPAIR_REASON`, and the task's first prompt ends the order.
+the session's first transition holds the reason `ROW_REPAIR_REASON`, and its first turn ends the order.
 
 Each start runs in a transaction of its own that waits for a lock only for a moment (`agent_hub.jobs.turns`).
 """
@@ -83,10 +83,12 @@ WAITING = (
     " WHERE n.task_id = s.task_id AND n.depth = 0 ORDER BY n.created_at DESC, n.id DESC LIMIT 1)"
     " AND EXISTS (SELECT 1 FROM hub.session f JOIN hub.session_transition x ON x.session_id = f.id AND x.seq = 1"
     f" AND x.reason = '{ROW_REPAIR_REASON}' WHERE f.task_id = s.task_id AND f.depth = 0)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.session_transition w WHERE w.session_id = s.id AND w.state = 'working')"
     " AND NOT EXISTS (SELECT 1 FROM hub.event e WHERE e.task_id = s.task_id AND e.kind = 'prompt')"
     " AND EXISTS (SELECT 1 FROM hub.task t WHERE t.id = s.task_id AND t.state <> 'closed')"
 )
-"""SQL over `hub.session s`: the newest main session of an open task this job started waits for the order."""
+"""SQL over `hub.session s`: the newest main session of an open task this job started waits for the order and never had
+a turn."""
 _TAKERS = (
     "SELECT DISTINCT s.device_id FROM hub.session s"
     f" WHERE s.task_id = ANY(%s) AND s.device_id IS NOT NULL AND {WAITING}"

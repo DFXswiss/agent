@@ -3,9 +3,9 @@
 
 It goes out as the kind `note` (`agent_hub.notices.note`), which every runner knows, like the order of the repair of a
 red branch (`agent_hub.notices.repair`). Nothing is stored for it: its `id` is the ID of the session it is for, the one
-the job started or a later attempt of the platform, and it is listed while that session waits for its first prompt and
-the task never had one. The prompt the device stores is the notice itself, so it ends the order; another prompt that
-comes first does too. An outcome changes nothing.
+the job started or a later one of the platform, and it is listed while that session waits for its first input. The turn
+the session starts with it ends the order, so each session gets it once; a prompt of a person in the task ends it for
+good. An outcome changes nothing.
 
 The names of the entries stand in one JSON block that the text calls data, at most `LIST_MAX`, without a character that
 could close the block. The title and text of the task are sealed and never in this text.
