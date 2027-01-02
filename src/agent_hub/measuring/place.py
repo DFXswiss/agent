@@ -44,6 +44,10 @@ one of the organization's own devices, and under these rules:
   other, every other rule holds for it too, and nothing ends for it: it waits until the device has room. Whether it is
   still urgent is asked again under the placement lock (`renewal.still_urgent`): one whose row somebody renewed since
   the pass read what waits is left to the next pass. The run of the night has no such VM.
+- **The repositories take turns** (`_in_turn`): after the urgent VMs and those that enter results, each repository gets
+  one VM after the other, however long its VMs take or how many it has: the one that had its turn longest ago comes
+  first (`store.waiting`), also over the passes. Within a repository the VM whose row is oldest comes first. A
+  repository none of whose VMs finds a device leaves its turn to the next one and keeps its place for the next pass.
 - **Undistorted times:** a VM that measures endpoints goes to a device with a low load and without another measuring VM,
   and no other measuring VM joins it there. People's work may still arrive beside it, so the VM checks itself for a
   disturbance and reports a disturbed row as not finished.
@@ -52,7 +56,8 @@ one of the organization's own devices, and under these rules:
 from __future__ import annotations
 
 import time
-from collections.abc import Iterable, Mapping
+from collections import deque
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -403,6 +408,29 @@ def _step(context: Any, job: store.Job, until: float) -> store.Placement | None:
             time.sleep(PAUSE_SECONDS)
 
 
+def _in_turn(jobs: Iterable[store.Job], out: Callable[[store.Job], bool]) -> Iterator[store.Job]:
+    """The jobs of `store.waiting` with those of the runs in turn (module docstring): one of each run, the first that is
+    not `out`, then the next one of each. A job that is `out` after the caller tried it found no device, so its run
+    still has its turn. The urgent jobs and those that enter results come before, in their order."""
+    runs: dict[UUID, deque[store.Job]] = {}
+    for job in jobs:
+        if job.due_at is not None or job.kind == rules.ENTER:
+            yield job
+        else:
+            runs.setdefault(job.run_id, deque()).append(job)
+    turns = deque(runs.values())
+    while turns:
+        own = turns.popleft()
+        while own:
+            job = own.popleft()
+            if out(job):
+                continue
+            yield job
+            if not out(job):
+                turns.append(own)
+                break
+
+
 def place_waiting(context: Any) -> int:
     """One pass of the job `measuring.place` (module docstring); the number of VMs it placed."""
     _tell(_watch(context.pool, context.clock(), context.config.device_online_seconds))
@@ -420,11 +448,15 @@ def place_waiting(context: Any) -> int:
     count = 0
     full: set[tuple[Any, ...]] = set()
     until = time.monotonic() + RETRY_SECONDS
-    for job in jobs:
+
+    def shaped(job: store.Job) -> tuple[Any, ...]:
         # what found no device once finds none in this pass for the next job of the same kind and size that the same
         # devices refused; an urgent one may find one where others, also of another run, do not (`_preferred`)
         urgent = job.due_at is not None
-        shape = (job.org_id, job.kind, job.cores, _held_out(job, now), job.run_id if urgent else None)
+        return job.org_id, job.kind, job.cores, _held_out(job, now), job.run_id if urgent else None
+
+    for job in _in_turn(jobs, lambda job: shaped(job) in full):
+        shape = shaped(job)
         if count == PER_PASS:
             break
         if shape in full:

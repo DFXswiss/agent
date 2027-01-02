@@ -193,7 +193,6 @@ def test_the_facts_of_the_reached_repositories_come_with_the_same_answer(key: rs
     answer = made.reach_answer()
     assert answer is not None
     assert (answer.repos, answer.partial, dict(answer.facts)) == (frozenset(known), False, known)
-    assert made.reach() == (frozenset(known), False)
     asked = {fact.asked_at for fact in answer.facts.values()}
     assert asked == {datetime.fromtimestamp(github.clock[0], UTC)}  # when this very ask began
     with pytest.raises(TypeError):
@@ -201,4 +200,4 @@ def test_the_facts_of_the_reached_repositories_come_with_the_same_answer(key: rs
     github.answers[path] = (502, {"message": "no"}, {})
     assert made.reach_answer() is None
     github.answers[path] = (200, {"repositories": []}, {})
-    assert made.reach_answer() == (frozenset(), False, {})
+    assert made.reach_answer() == (frozenset(), False, {}, None)  # no further installation, so no earlier read

@@ -6,6 +6,7 @@ import '../../../core/i18n/lazy/measuring';
 import { useMemo, useState } from 'react';
 import { formatNumber } from '../../../core/i18n';
 import {
+  type Lacking,
   nameOf,
   type Run,
   type RunState,
@@ -46,6 +47,7 @@ const RUN_REASONS: ReadonlySet<string> = new Set([
   'lists_refused',
   'nothing_changed',
   'night_began',
+  'source_missing',
 ]);
 /** The reasons of a run that stands still with a sentence of their own. */
 const STANDS_REASONS: ReadonlySet<string> = new Set([
@@ -177,6 +179,19 @@ function StandsFailed({ failed }: { readonly failed: StandsFailure }) {
   );
 }
 
+/** The repository whose code GitHub refused for the run, and the code of that refusal on demand. */
+function Lacks({ lacks }: { readonly lacks: Lacking }) {
+  const { t } = useI18n();
+  return (
+    <div className="flex min-w-0 flex-col text-sm text-gray-900">
+      <p className="[overflow-wrap:anywhere]" data-testid="measuring.run.lacks" data-code={lacks.reason}>
+        {t('measuring.lacks', { repo: nameOf(lacks) })}
+      </p>
+      <Code code={lacks.reason} />
+    </div>
+  );
+}
+
 /** One run, as both pages show it. */
 export function RunLine({ item }: RowProps<Item>) {
   const { t } = useI18n();
@@ -204,6 +219,7 @@ export function RunLine({ item }: RowProps<Item>) {
         )}
       </div>
       {item.reason !== null && <Reason code={item.reason} />}
+      {item.lacks !== null && <Lacks lacks={item.lacks} />}
       {item.stands !== null && <Stands stands={item.stands} />}
       {item.standsFailed !== null && <StandsFailed failed={item.standsFailed} />}
       <Counts item={item} />

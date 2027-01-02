@@ -22,8 +22,8 @@ The integration contract of the merge executor's writer (`agent_hub.merging.gith
   the kept one, so the next `token` exchanges a new one for the same scope; another organization drops nothing.
 - Every refusal is the contract's own `merging.policy.TokenUnavailable` with the provider's code (`not_configured`,
   `cross_tenant`, `org_not_bound`, `installation_unbound`, `installation_ambiguous`, `identity_mismatch`,
-  `installation_mismatch`, `installation_suspended`, `repo_outside_account`, `repo_outside_scope`, `forbidden`,
-  `not_granted`, `permission_missing`, `scope_refused`,
+  `identity_unclear`, `installation_mismatch`, `installation_suspended`, `repo_outside_account`, `repo_outside_scope`,
+  `forbidden`, `not_granted`, `permission_missing`, `scope_refused`,
   `throttled`, `rate_limited`, `unreachable`, ...), never a token or a key, so the writer turns it into its
   `WriterError("token_<code>")` and the executor records the request as unwritten.
 - The writer sends its requests with its own client, so the provider's rate guard holds and observes only the mints
@@ -45,7 +45,7 @@ from typing import Any
 
 from agent_hub.dfx_app import identity as identity_file
 from agent_hub.dfx_app import shared, socket_key
-from agent_hub.dfx_app.provider import DfxAppError, DfxAppProvider
+from agent_hub.dfx_app.provider import DfxAppError, DfxAppProvider, Reached
 from agent_hub.github_budgets import hub_meter
 from agent_hub.merging.policy import TokenUnavailable
 
@@ -109,11 +109,12 @@ class HubTokens:
         provider = self._source()
         return None if provider is None else provider.installed_repositories()
 
-    def reach(self) -> tuple[frozenset[str], bool] | None:
-        """`installed` and, in the same answer, whether it may lack a further installation's repositories
-        (`DfxAppProvider.reach`)."""
+    def reach(self) -> Reached | None:
+        """`installed` with all its answer says beside it (`DfxAppProvider.reach_answer`): whether it may lack a further
+        installation's repositories, and since when its part of these holds, which is the time of their last check and
+        not of this answer (`github_access.Scope.seen`)."""
         provider = self._source()
-        return None if provider is None else provider.reach()
+        return None if provider is None else provider.reach_answer()
 
     def token(self, repo: str, permissions: Mapping[str, str], *, org: str) -> str:
         return self.metered_token(repo, permissions, org=org)[0]

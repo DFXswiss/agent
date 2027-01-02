@@ -31,6 +31,7 @@ const KNOWN: ReadonlySet<string> = new Set([
   'lists_not_read',
   'lists_refused',
   'not_placed',
+  'source_missing',
 ]);
 
 /** The key of the sentence of a reason. */

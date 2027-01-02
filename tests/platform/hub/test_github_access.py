@@ -384,6 +384,43 @@ def test_a_dropped_or_failed_result_changes_neither_the_names_nor_the_facts() ->
     assert scope.failures == 1
 
 
+def test_a_look_at_the_scope_says_when_the_older_of_its_two_reads_began() -> None:
+    now = [100.0]
+    answers: list[frozenset[str] | None] = [frozenset({"synthetic-org/alpha"}), None, frozenset()]
+
+    def source() -> frozenset[str] | None:
+        now[0] += 5  # GitHub takes its time
+        return answers.pop(0)
+
+    def listed() -> None:
+        scope.refresh(SimpleNamespace(execute=lambda *_: SimpleNamespace(fetchall=list)))
+
+    scope = github_access.Scope(ORG_A, source, clock=lambda: now[0], wall=lambda: now[0])
+    assert scope.seen().read_on is None
+    scope.refresh_installed()
+    assert scope.seen().read_on is None  # the organization's list is not read yet
+    listed()
+    assert scope.seen().read_on == 100
+    now[0] += github_access.INSTALLED_SECONDS
+    listed()
+    scope.refresh_installed()  # a failed ask is no answer
+    assert scope.seen().read_on == 100
+    now[0] += github_access.INSTALLED_RETRY_SECONDS
+    scope.refresh_installed()
+    assert scope.seen().read_on == 105 + github_access.INSTALLED_SECONDS  # now the list is the older one
+
+
+@pytest.mark.parametrize(("earlier", "holds"), [(40.0, 40.0), (None, 100.0), (140.0, 100.0)])
+def test_an_answer_that_rests_on_an_earlier_read_holds_from_that_read(earlier: float | None, holds: float) -> None:
+    """As the repositories of a further installation, which come from its last check; never from after the ask."""
+    answer: tuple[Any, ...] = (frozenset({"synthetic-org/alpha"}), False, {}, earlier)
+    scope = github_access.Scope(ORG_A, reach=lambda: answer, clock=lambda: 100.0, wall=lambda: 100.0)
+    scope.refresh(SimpleNamespace(execute=lambda *_: SimpleNamespace(fetchall=list)))
+    scope.refresh_installed()
+    assert scope.seen().read_on == holds
+    assert scope.answered_on == 100.0
+
+
 def _wait(done: Callable[[], bool]) -> bool:
     """Whether `done` came true within ten seconds: only the order of the threads is waited for, no interval."""
     ends = time.monotonic() + 10

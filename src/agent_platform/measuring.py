@@ -6,7 +6,9 @@
   the newest runs with their state and the counts of their VMs and rows, and the repositories a run can be started for;
   `stands` of a run that makes no progress says since when (`since`), when the hub noticed (`at`) and why as of that
   time (`reason`), else it is null; `stands_failed` says since when the hub fails to write that and by which error
-  (`since`, `reason`), else it is null; `next_before` is the `--before` of the next page. `nights` are the nights in
+  (`since`, `reason`), else it is null; `lacks` names the repository whose source GitHub refused for good (`repo`,
+  `alias`) and the code of that refusal (`reason`), for which the hub ended VMs of the run, else it is null;
+  `next_before` is the `--before` of the next page. `nights` are the nights in
   which a measured repository got no run, the newest first or in the order of `--nights-sort`, each with its `reason`;
   `next_nights_before` is the `--nights-before` of their next page, which needs the same `--nights-sort` as the page
   before. `given_up` are the rows of develop that are too old soon or already (`due_at`) and that need a person: their

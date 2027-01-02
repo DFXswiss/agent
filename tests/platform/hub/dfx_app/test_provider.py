@@ -115,6 +115,12 @@ def test_a_stale_verification_is_renewed_before_the_next_token(made: DfxAppProvi
     [
         ("id", 1, "identity_mismatch"),
         ("slug", "dfx-agent-ci", "identity_mismatch"),
+        ("id", None, "identity_unclear"),  # no fact GitHub names is another one: nothing is confirmed
+        ("slug", 7, "identity_unclear"),
+        ("id", 0, "identity_unclear"),  # nor is one out of its form
+        ("id", 2**63, "identity_unclear"),
+        ("slug", "", "identity_unclear"),
+        ("slug", "no slug", "identity_unclear"),
     ],
 )
 def test_another_app_is_refused(made: DfxAppProvider, github: GitHub, field: str, value: object, code: str) -> None:
@@ -132,21 +138,48 @@ def test_another_app_is_refused(made: DfxAppProvider, github: GitHub, field: str
         ({"app_id": 1}, "installation_mismatch"),
         ({"id": 1}, "installation_mismatch"),
         ({"account": {"id": 1001, "login": "DFXswiss", "type": "User"}}, "installation_mismatch"),
-        ({"account": {"login": "DFXswiss", "type": "Organization"}}, "installation_mismatch"),
-        ({"account": {"id": 1001, "login": "../x", "type": "Organization"}}, "installation_mismatch"),
-        ({"account": "DFXswiss"}, "installation_mismatch"),
+        ({"account": {"login": "DFXswiss", "type": "Organization"}}, "identity_unclear"),
+        ({"account": {"id": 1001, "login": "../x", "type": "Organization"}}, "identity_unclear"),
+        ({"account": "DFXswiss"}, "identity_unclear"),
+        ({"app_id": None}, "identity_unclear"),
+        ({"id": str(INSTALLATION)}, "identity_unclear"),
+        ({"target_type": None}, "identity_unclear"),
         ({"target_type": "User"}, "installation_mismatch"),
-        ({"permissions": None}, "installation_mismatch"),  # no permission dictionary: no grant (Review 2 of #4357)
+        ({"target_type": "User", "permissions": None}, "installation_mismatch"),
+        ({"permissions": None}, "identity_unclear"),  # no permission dictionary: no grant (Review 2 of #4357)
         ({"suspended_at": "2026-12-19T00:00:00Z"}, "installation_suspended"),
+        ({"account": {"id": 9999, "login": "DFXswiss", "type": "Organization"}}, "installation_mismatch"),
+        ({"account": {"id": 0, "login": "DFXswiss", "type": "Organization"}}, "identity_unclear"),
+        ({"account": {"id": -1001, "login": "DFXswiss", "type": "Organization"}}, "identity_unclear"),
+        ({"account": {"id": True, "login": "DFXswiss", "type": "Organization"}}, "identity_unclear"),
+        ({"account": {"id": 1001, "login": "DFXswiss", "type": ""}}, "identity_unclear"),
+        ({"app_id": 0}, "identity_unclear"),
+        ({"id": 2**63}, "identity_unclear"),
+        ({"target_type": "an organization"}, "identity_unclear"),
+        ({"suspended_at": 0}, "identity_unclear"),
+        ({"suspended_at": "yesterday"}, "identity_unclear"),
+        ({"permissions": {**FULL, "contents": 2}}, "identity_unclear"),
+        ({"permissions": {**FULL, "contents": None}}, "identity_unclear"),
     ],
 )
 def test_an_unexpected_or_stale_installation_is_refused(
     made: DfxAppProvider, github: GitHub, change: dict[str, object], code: str
 ) -> None:
+    made.role("coordinator").client("status.hub", "DFXswiss/agent", tenant=TENANT)
     github.installation.update(change)
     with pytest.raises(DfxAppError) as raised:
         made.verify()
     assert raised.value.code == code
+    assert (made.status()["code"], made.ready(), made.kept_keys()) == (code, False, frozenset())
+
+
+@pytest.mark.parametrize("level", [2, None, "", ["read"]])
+def test_a_level_out_of_its_form_of_a_permission_no_operation_asks_for_is_left_out(
+    made: DfxAppProvider, github: GitHub, level: object
+) -> None:
+    github.installation["permissions"] = {**FULL, "administration": level, "members": "read"}
+    assert made.verify().permissions == {**FULL, "members": "read"}
+    assert made.ready()
 
 
 def test_a_missing_installation_is_refused(made: DfxAppProvider, github: GitHub) -> None:

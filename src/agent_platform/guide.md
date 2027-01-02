@@ -1714,7 +1714,7 @@ agent-platform measure setting --org <org_id> --task <task_id> [--free 30]   # o
 agent-platform measure setting --org <org_id> --task <task_id> --device-vms 2 --device-cores 4 --total-vms 8 --total-cores 24   # the bounds; what is not named stays, the free share as well
 agent-platform measure setting --org <org_id> --task <task_id> --renew-hours 12   # how many hours before a row of develop is too old the hub renews it
 agent-platform measure start --org <org_id> [--repo <owner/name>]     # org admins; without --repo every measured repository
-agent-platform measure list --org <org_id> [--before <run_id>]        # the newest runs with state and counts, `stands` (`since`, `at` when the hub noticed, `reason` as of then) for one that makes no progress, `stands_failed` (`since`, `reason`) while the hub cannot record that, and what can be measured
+agent-platform measure list --org <org_id> [--before <run_id>]        # the newest runs with state and counts, `stands` (`since`, `at` when the hub noticed, `reason` as of then) for one that makes no progress, `stands_failed` (`since`, `reason`) while the hub cannot record that, `lacks` (`repo`, `alias`, `reason`) for a repository whose source GitHub refused, and what can be measured
 agent-platform measure list --org <org_id> --nights-before <night_id> # its `nights`: the nights without a run, each with its `reason`; the next ten
 agent-platform measure list --org <org_id> --nights-sort oldest       # the nights without a run, the oldest first; every further page (`--nights-before`) needs the same `--nights-sort`
 agent-platform measure list --org <org_id> --given-from <place>      # the next ten rows of `given_up`, from the `next_given_from` of the page before

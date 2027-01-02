@@ -2628,7 +2628,9 @@ A pass starts the runs first and records the nights afterwards, so a record that
 Between the nights the job `measuring.renew` (every 300 s, `agent_hub.measuring.renewal`) starts a run of the rows of develop that would be too old within `renew_hours` of the setting, 24 at first: its VMs are bounded and entered like those of every other run, the urgent ones are placed first (point 1), and a row gets at most three such runs per expiry.
 From 04:45 on the night ends such a run and measures its rows with its own.
 
-1. **Placement**: the hub's job `measuring.place` (every 5 s, at most 20 VMs a round, `agent_hub.measuring.place`) places the waiting VMs: first the urgent ones, the one whose row is too old first before the others, then the one that enters results, then the longest.
+1. **Placement**: the hub's job `measuring.place` (every 5 s, at most 20 VMs a round, `agent_hub.measuring.place`) places the waiting VMs: first the urgent ones, the one whose row is too old first before the others, then the one that enters results, then those of the repositories in turn.
+   One VM is one turn: the repository whose last VM was placed longest ago is next (`store.waiting`, `place._in_turn`), and one whose VMs find no device leaves its turn to the next one.
+   Within a repository the VM whose row without a result ran longest ago on develop is next, a row that never ran before all others, then the longest VM.
    Urgent is a VM of a run of `measuring.renew` that measures or enters a row which is too old within `renew_hours` (`renewal.urgent`); the run of a night and one by hand have none.
    Eligible are those of these devices that are online, announce `ci.measuring`, have a class that offers the cores and have room, in the order of ADR-1452; the free share stays free beside the VM.
    A VM that gets the whole memory of its device goes only to a device that holds no VM.
@@ -2672,6 +2674,10 @@ From 04:45 on the night ends such a run and measures its rows with its own.
 2. **Start**: the device reads the job in `measuring` of its desired state, claims it (`POST /v1/device/measuring-jobs/{id}/start`) and obtains the VM only with the order it gets.
    The order names the task and session the placement was made for; when the administrator named another task before the start, nothing starts and the job is placed again.
    Once the VM is there, the device asks the hub for GitHub's download links, which the hub's job `measuring.source` fetches, and the VM downloads the commit itself, as that of a placed check does; it gets no credential (`agent_runner.ci.measuring`).
+   A source GitHub refuses for good (`sources.LASTING`) ends the run at once (ADR-2852 point 19): its VMs without their links end `unfinished` with the reason `source_missing`, and the run names the repository (`lacks`).
+   A refusal by what the hub read of the installations before the VM asked for its source ends nothing yet: the VM waits for the next read.
+   Nor does one whose VM ended meanwhile.
+   Any other failure, also a 403, a 307 or a 302 without an address the hub trusts, leaves the VM waiting for at most 10 minutes; then its device gives it up, and it is repeated once.
    Beside the commit a VM that measures downloads the repositories its entry in `repositories.json` names in `beside`, each into a new directory at the root.
    It runs the platform's program (`agent_runner.ci.measuring_program`), which knows no repository.
    `.agent/measuring.json` of the commit names the commands that prepare the VM (`setup`) and, per list, renew one row (`run`) and enter the results (`enter`, `file`).

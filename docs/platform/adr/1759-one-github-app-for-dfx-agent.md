@@ -62,6 +62,8 @@ The App stays the organization's, and the provider goes on serving one organizat
   The choice is durable and belongs to the record's App: a version of the record with another App clears it, one without an App removes it, and only the organization's admin changes it.
 - The provider mints nothing for the organization unless that choice exists (`installation_unbound`), is one (`installation_ambiguous` for two records with different choices) and names exactly the installation the production hub is configured with (`AGENT_HUB_DFX_APP_INSTALLATION_ID`, `installation_mismatch`) - all decided from the binding before any request to GitHub.
   GitHub must then name that installation on exactly the chosen account by its ID (`installation_mismatch` otherwise; a renamed account keeps its ID and is still the chosen one).
+  An answer that lacks one of these facts or has it out of its form is refused the same way, with the code `identity_unclear`.
+  So is one with a level out of its form of a permission an operation may ask for; that of any other permission decides nothing and is left out.
   So the operator's setting never chooses or switches the installation or its account, also not after a restart: a changed setting is refused until the organization's admin chooses that installation.
 - No setting of the environment widens an operation; the environment of the production hub holds only the organization's ID, the installation's ID (`AGENT_HUB_DFX_APP_INSTALLATION_ID`) and the path of the per-device secrets socket (`AGENT_HUB_DFX_APP_KEY_SOCKET`, section 5); the key itself is no setting.
 - `agent_hub.dfx_app.identity.load` refuses a file out of form and every breach of section 3.

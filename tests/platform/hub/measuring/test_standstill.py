@@ -1210,10 +1210,10 @@ def test_two_runs_whose_vms_all_wait_since_night_are_told_once(scene: Moves, fra
 
 
 def test_a_long_run_and_one_that_waits_for_its_turn_are_healthy(scene: Moves) -> None:
-    """One VM of the organization runs at a time: the first run takes 13.5 hours, and the second gets none all along."""
+    """One VM of the organization runs at a time and nine repositories take turns: after 13.5 hours each had one VM, the
+    last one none for 12 hours, and the first waits for its second turn all along."""
     bound(scene, total_vms=1)
-    run_of(scene, *vms(9, 2, seconds=300))
-    waits = run_of(scene, *vms(2, 2), name=SECOND)
+    runs = {run_of(scene, *vms(2, 2), name=f"invented-org/turn-{number}") for number in range(9)}
     for _turn in range(9):
         online(scene)
         assert placed(scene) == 1
@@ -1222,7 +1222,8 @@ def test_a_long_run_and_one_that_waits_for_its_turn_are_healthy(scene: Moves) ->
         assert watch(scene) == 0
         assert end(scene, device, job)
     assert watch(scene) == 0
-    assert scene.desk.rows("SELECT sum(attempts)::integer FROM hub.measuring_job WHERE run_id = %s", waits) == [(0,)]
+    had = scene.desk.rows("SELECT run_id, sum(attempts)::integer FROM hub.measuring_job GROUP BY run_id")
+    assert dict(had) == dict.fromkeys(runs, 1)
     assert (standing(scene), notices(scene), audited(scene)) == ({}, [], [])
 
 

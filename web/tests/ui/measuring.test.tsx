@@ -174,6 +174,23 @@ describe('the page of the measuring runs', () => {
     expect(within(sound!).queryByTestId('measuring.run.stands.failed')).toBeNull();
   });
 
+  it('names the repository whose code a run could not get, with the code of the refusal on demand', async () => {
+    const lacks = { repo: 'dfxswiss/moved', alias: null, reason: 'source_http_301' };
+    const ended = { state: 'failed', reason: 'source_missing', number: null };
+    await open(runPage([runRow(RUN, { ...ended, lacks }), runRow(OLDER, { lacks: null })]));
+    const [failed, sound] = await screen.findAllByTestId('measuring.run');
+    expect(within(failed!).getByTestId('measuring.run.reason')).toHaveTextContent(
+      'could not get all the code they need',
+    );
+    expect(within(failed!).getByTestId('measuring.run.lacks')).toHaveTextContent(
+      'GitHub does not give out the code of dfxswiss/moved.',
+    );
+    expect(failed).not.toHaveTextContent('source_http_301');
+    fireEvent.click(within(failed!).getByRole('button', { name: 'Show the code' }));
+    expect(failed).toHaveTextContent('source_http_301');
+    expect(within(sound!).queryByTestId('measuring.run.lacks')).toBeNull();
+  });
+
   it('reads the runs again at once when the hub says that a standstill began or ended', async () => {
     const under = { state: 'measuring', number: null, ended_at: null };
     const stands = { since: '2026-12-31T01:00:00.000Z', at: '2026-12-31T03:15:00.000Z', reason: 'vm_silent' };

@@ -24,6 +24,7 @@ Amended on 2027-01-01 ([#4984](https://github.com/DFXswiss/agent/pull/4984)): a 
 Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): the transaction that writes a standstill also sends its frames, every event counts by its own time, the named reason is that of the run itself, and an error while the hub writes one is shown at the run (point 20).
 Amended on 2027-01-01 ([#5257](https://github.com/DFXswiss/agent/pull/5257)): a line that no reported duration covers is judged by the maximum it is written with, and the header of a list is no row (point 8).
 Amended on 2027-01-01 ([#5325](https://github.com/DFXswiss/agent/pull/5325)): a value without a reported duration enters a line with another maximum only while the row still says the same, and the header of a list is no row (point 8).
+Amended on 2027-01-02 ([#5644](https://github.com/DFXswiss/agent/pull/5644)): the repositories take turns in the queue, each with its oldest row first, and a run whose source is missing for good ends at the first failure and names the repository (points 3 and 19).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -62,7 +63,12 @@ Amended on 2027-01-01 ([#5325](https://github.com/DFXswiss/agent/pull/5325)): a 
 3. A run is a list of jobs, and a job is one VM: one per test run, one per batch of endpoints, and the last ones enter the results.
    The hub plans them from the two lists of develop it holds itself ([ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md)), so no VM reads a list.
    One VM renews or enters at most 200 rows, so that its report stays below 100 ms ([E-87](../KONZEPT.md#e-87)).
-   The urgent VMs of the renewals are placed first (point 12), then the VM that enters the results, then the longest job.
+   The urgent VMs of the renewals are placed first (point 12), then the VM that enters the results, and then the repositories take turns (amendment of 2027-01-02, [#5644](https://github.com/DFXswiss/agent/pull/5644)).
+   Before, the longest job of all repositories was next, so the many short ones of a repository came last, and the limit of 20 hours ended them unmeasured.
+   A turn is one VM, however long it takes or how many the repository has: the repository whose last VM was placed longest ago is next, also over the passes, whatever became of that VM.
+   One whose VMs find no device leaves its turn to the next one and keeps its place for the next pass.
+   Within a repository the VM whose row ran longest ago on develop is next, a row that never ran before all others and of equally old ones the longer VM; one whose rows all left the list comes last.
+   Only a row without a result counts, so a VM repeated after a loss is as old as what it still has to measure.
 4. The repository's own scripts run, measure and enter.
    The hub keeps the line a script printed for a row and gives it back to the script that enters it; it knows no format of a repository beyond that.
 5. The device reports the finished rows of a VM when it ends, also when it was lost; the hub keeps them at once, so a restart of the hub loses none.
@@ -222,6 +228,19 @@ Amended on 2027-01-01 ([#5325](https://github.com/DFXswiss/agent/pull/5325)): a 
     This is a read of GitHub outside the central synchronizer, as are the reads of `measuring.publish` before it writes a commit: both are gaps of [E-93](../KONZEPT.md#e-93), listed under its [open deviations](../KONZEPT.md#d-offen), and no exception.
     A link of a private repository lets whoever holds it download that commit for some minutes, so only the device that started the VM gets it, the hub empties it after two minutes, and neither its history, its export nor a log holds it.
     A hub without the App, as every one but production, gives the public address of a repository and none for one it knows by an alias alone.
+    A source GitHub refuses for good ends the run at the first failure (amendment of 2027-01-02, [#5644](https://github.com/DFXswiss/agent/pull/5644)): the repository moved or is gone, or the hub may not read it, and every VM of the run needs the same one (`agent_hub.measuring.sources.LASTING`).
+    Its waiting VMs and those that wait for their links end with the reason `source_missing`, so none of them holds a place for ten minutes, and no later one is placed.
+    A VM that has its source goes on, and the results of the run are entered; a run without any fails with the same reason.
+    The run keeps the repository and the code of the refusal (`lacks`), which the page and `measure list` show, and the pages read it at once by the frame `pulls` with `measuring`.
+    The pull request lists each row such a VM had to measure under "Not finished", and the run names the repository and the code.
+    For good are the answers 301, 308, 404, 410 and 451, a repository the hub has no name for, one the organization does not list or did not give to its installation, and an installation that is missing, suspended, not chosen or not the one of the hub's setting.
+    The repositories and the permissions of the installation are what the hub read at GitHub up to ten minutes ago, so a refusal by them ends a run only when they were read after a VM of it asked for its source.
+    What an installation on a further account reaches comes from the last check of that installation, so the oldest of these reads counts.
+    Until then the VM waits: the hub reads them again every five minutes, so a repository that was just added or renamed gets its run.
+    The failure ends the run only while the VM it was found for is still placed, which the hub reads again once it holds the run: when that VM ended meanwhile, the run goes on to its next step.
+    Any other failure may be over soon: the VM waits for its source for ten minutes at most and is repeated once (point 6).
+    Such are an error of GitHub, a limit of requests, a 403, a temporary redirect (307), a 302 without an address the hub trusts, which it never follows, an answer about the App or its installation that lacks a fact or has one out of its form (`identity_unclear`), and lists of the organization or its accounts that are not read completely yet.
+    A code the hub does not know counts as such a failure, so it ends no run.
 20. A run under way that nothing moved for 2 hours and 15 minutes stands still, and the hub says so (`agent_hub.measuring.standstill`).
     A run moves with its start, its plan, and every VM of it that is there, ends after its start or is lost.
     While it measures or enters its results, a VM of any run of its organization moves it as well: it waits for its turn within the bounds of point 12.
@@ -393,6 +412,8 @@ A row can still turn develop red by its age:
 - A run of many VMs takes hours, and longer while CI checks wait.
   The figures below come from the lists of four of the five repositories on 2026-12-30: per row its newest duration and cores with its entries, the cores rounded up to a size of VM and half an hour for a row without a duration, as the hub plans them; the VMs then start longest first under the default bounds.
   The set-up of a VM stands in no list, so 5 minutes for each are an assumption, and devices without room or with waiting checks are left out.
+  Since the amendment of 2027-01-02 the order is another one (point 3): a long VM can be the last to start, so a run can end later than these figures say, by about the time of its longest VM.
+  They were not calculated again.
 
   | Lists | VMs | Core hours | VMs with more than 4 cores | These one after the other |
   |---|---|---|---|---|
@@ -470,4 +491,9 @@ A row can still turn develop red by its age:
 - **Ending a running measuring VM for a waiting check**: its work would be lost and repeated, and the bounds already leave most of every device to others.
 - **A device kept free for an urgent renewal**: test runs would wait beside free room, and it needs a mark every start of a VM has to read.
 - **An urgent renewal before CI checks**: a pull request and a release wait for a check, and a check no device has room for would wait behind a VM of up to two hours.
+- **The shortest VM first**: the long ones would wait until the limit instead, and a long row is as red as a short one.
+- **The oldest row of all repositories first**: a repository whose rows are all old would hold the others back for a night, and its rows grow no younger when a VM of it fails.
+- **A turn counted in hours or cores instead of VMs**: a repository with long VMs would then wait for many short ones of the others, and the rows, not the hours, are what a release needs.
+- **A check of every source before the first VM**: more requests to GitHub for each run, a state of its own, and a repository that moves an hour later would still need the rule of point 19.
+- **The end of a run at any failure of its source**: a short outage of GitHub would cost a repository its night.
 - **One row per run with its results as one document**: every finished result would rewrite it, and two results at the same moment would wait for each other.

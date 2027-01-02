@@ -253,6 +253,9 @@ class Answer:
     """When GitHub last answered which repositories the installation reaches (None: never)."""
     failed_at: float | None = None
     """When the last read failed (None: the last read answered); the next is due after `INSTALLED_RETRY_SECONDS`."""
+    began_on: float | None = None
+    """The wall time from which that answer holds: when its ask began, or an older read its source says the answer rests
+    on as well, as the last check of a further installation (`Scope._ask`); None: never."""
     answered_on: float | None = None
     failed_on: float | None = None
     answers: int = 0
@@ -276,6 +279,9 @@ class Seen:
     installed: frozenset[str]
     partial: bool
     known: bool
+    read_on: float | None = None
+    """The wall time from which both hold, the organization's list and GitHub's answer: when the older of the two reads
+    began; None before both were read."""
 
     def decides(self, repo: str) -> bool:
         """Whether GitHub's answer decides on `repo` (`owner/name`, any case): `known`, and not while that answer may
@@ -342,10 +348,14 @@ class Scope:
         self._reach = reach
         """The source of several installations (ADR-2842), asked in place of `installed`: the repositories and, in the
         same answer, whether it may lack those of a further installation; a third value, where the source gives one, is
-        what the same answer said of each repository beside its name (`_ask`)."""
+        what the same answer said of each repository beside its name, and a fourth the wall time of the oldest earlier
+        read the answer rests on (`_ask`)."""
         self._clock = clock
         self._wall = wall
         self._listed: frozenset[str] = frozenset()
+        self._listed_on: float | None = None
+        """The wall time at which the read of `_listed` began (None: never read): put in place after it and looked at
+        before it (`seen`), so a list is never taken for a newer one."""
         self._answer = Answer()
         self._lock = threading.Lock()
         """Held only while an ask takes its number or its result is published, never during a request to GitHub."""
@@ -381,14 +391,19 @@ class Scope:
 
     def refresh(self, connection: Any) -> frozenset[str]:
         """Read what the organization lists (`AUTHORIZED`, one keyed statement); the scope after it."""
+        began = self._wall()
         rows = connection.execute(AUTHORIZED, (self.org_id,)).fetchall()
         self._listed = frozenset(str(row[0]) for row in rows)
+        self._listed_on = began
         return self.repos
 
     def seen(self) -> Seen:
         """The scope at this moment, for a decision that asks it more than one question; from memory only."""
-        answer = self._answer
-        return Seen(self.org_id, self._listed, answer.installed, answer.partial, answer.installed_at is not None)
+        answer, listed_on = self._answer, self._listed_on
+        listed = self._listed
+        read_on = None if listed_on is None or answer.began_on is None else min(listed_on, answer.began_on)
+        known = answer.installed_at is not None
+        return Seen(self.org_id, listed, answer.installed, answer.partial, known, read_on)
 
     def facts(self) -> Mapping[str, Any]:
         """What GitHub's answer said of each reached repository beside its name (`InstalledRepositories.answer`), from
@@ -403,21 +418,23 @@ class Scope:
         kept = INSTALLED_RETRY_SECONDS if last.partial else INSTALLED_SECONDS
         return last.installed_at is None or now - last.installed_at >= kept
 
-    def _ask(self) -> tuple[frozenset[str], bool, Mapping[str, Any] | None] | None:
-        """The source's answer: the repositories, whether it may lack some, and what the same answer said of each
-        beside its name (None: a source that says none, `_publish`); None for no answer."""
+    def _ask(self) -> tuple[frozenset[str], bool, Mapping[str, Any] | None, float | None] | None:
+        """The source's answer: the repositories, whether it may lack some, what the same answer said of each beside its
+        name (None: a source that says none, `_publish`), and when the oldest earlier read it rests on began (None: it
+        rests on this ask alone); None for no answer."""
         if self._reach is not None:
             reached = self._reach()
             if reached is None:
                 return None
             # the one answer of the shared App carries the facts of its names (`DfxAppProvider.reach_answer`)
-            return reached[0], reached[1], reached[2] if len(reached) > 2 else None
+            facts = reached[2] if len(reached) > 2 else None
+            return reached[0], reached[1], facts, reached[3] if len(reached) > 3 else None
         whole = getattr(self._source, "answer", None)
         if whole is not None:  # the names with their facts, of one ask (`InstalledRepositories.answer`)
             answered = whole()
-            return None if answered is None else (answered[0], False, answered[1])
+            return None if answered is None else (answered[0], False, answered[1], None)
         found = None if self._source is None else self._source()
-        return None if found is None else (found, False, None)
+        return None if found is None else (found, False, None, None)
 
     def refresh_installed(self, *, anew: bool = False) -> bool:
         """Ask GitHub again which repositories the installation reaches when due (never inside a request or a
@@ -434,12 +451,14 @@ class Scope:
         verified = not anew or self._renew is None or self._renew()
         now = self._clock()
         if sourced and (anew or self._due(now)):
-            asked = self._number()
+            asked, began = self._number(), self._wall()
             found = self._ask()
             if found is None:
                 self._publish(asked, now, None)
                 return verified and not anew
-            self._publish(asked, now, (found[0], found[1]), facts=found[2])
+            repos, partial, facts, read_on = found
+            began = began if read_on is None else min(began, read_on)
+            self._publish(asked, now, (repos, partial), facts=facts, began=began)
         return verified
 
     def _number(self) -> int:
@@ -455,12 +474,13 @@ class Scope:
         found: tuple[frozenset[str], bool] | None,
         *,
         facts: Mapping[str, Any] | None = None,
+        began: float | None = None,
     ) -> None:
-        """Put the result of ask number `asked`, begun at `now`, in place of the last one (None: a failed ask, which
-        keeps GitHub's last answer); a result that comes after the one of a later ask is dropped. `facts` are what the
-        same answer said of each repository beside its name: they take their place in the same assignment as the names,
-        under the same check of the ask's number, so a dropped or failed result changes neither. None is an answer that
-        says none, which keeps the facts there are."""
+        """Put the result of ask number `asked`, begun at `now` (`began`: `Answer.began_on`, None: just now), in place
+        of the last one (None: a failed ask, which keeps GitHub's last answer); a result that comes after the one of a
+        later ask is dropped. `facts` are what the same answer said of each repository beside its name: they take their
+        place in the same assignment as the names, under the same check of the ask's number, so a dropped or failed
+        result changes neither. None is an answer that says none, which keeps the facts there are."""
         wall = self._wall()
         with self._lock:
             last = self._answer
@@ -473,6 +493,7 @@ class Scope:
                 installed=found[0],
                 partial=found[1],
                 installed_at=now,
+                began_on=wall if began is None else began,
                 answered_on=wall,
                 answers=last.answers + 1,
                 failures=last.failures,

@@ -39,11 +39,13 @@ read, is no longer in the list there, does not fit there, or came back without a
 
 
 class NotWritten(Exception):
-    """The commit or the pull request was not written; `code` says which step failed and how."""
+    """The commit or the pull request was not written; `code` says which step failed and how, and `read_on` when the hub
+    began to read what that rests on (epoch seconds; None: at the failure itself)."""
 
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, read_on: float | None = None) -> None:
         super().__init__(code)
         self.code = code
+        self.read_on = read_on
 
 
 class Client(Protocol):

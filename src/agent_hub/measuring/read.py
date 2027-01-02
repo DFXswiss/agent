@@ -30,14 +30,18 @@ _COLUMNS = (
     "stands_why",
     "stands_failed",
     "stands_failed_at",
+    "lacks",
+    "lacks_repo",
+    "lacks_alias",
 )
 _RUNS = (
     "SELECT m.id, r.full_name, r.alias, m.head, m.night, m.started_by, m.state, m.reason, m.stopped_by, m.number,"
     " m.created_at, m.ended_at, m.stands_since, m.stands_at, m.stands_why, m.stands_failed, m.stands_failed_at,"
-    " j.waiting, j.placed, j.done, j.unfinished, w.total, w.passed, w.failed"
+    " m.lacks_why, b.full_name, b.alias, j.waiting, j.placed, j.done, j.unfinished, w.total, w.passed, w.failed"
     " FROM (SELECT * FROM hub.measuring_run WHERE org_id = %(org)s AND (%(before)s::uuid IS NULL OR (created_at, id) <"
     " (SELECT created_at, id FROM hub.measuring_run WHERE org_id = %(org)s AND id = %(before)s))"
-    " ORDER BY created_at DESC, id DESC LIMIT %(limit)s) m JOIN hub.core_repo r ON r.id = m.repo_id,"
+    " ORDER BY created_at DESC, id DESC LIMIT %(limit)s) m JOIN hub.core_repo r ON r.id = m.repo_id"
+    " LEFT JOIN hub.core_repo b ON b.id = m.lacks,"
     " LATERAL (SELECT count(*) FILTER (WHERE state = 'waiting') AS waiting,"
     " count(*) FILTER (WHERE state = 'placed') AS placed, count(*) FILTER (WHERE state = 'done') AS done,"
     " count(*) FILTER (WHERE state = 'unfinished') AS unfinished FROM hub.measuring_job WHERE run_id = m.id) j,"
@@ -84,6 +88,7 @@ def _described(row: Any) -> dict[str, Any]:
     counts = row[len(_COLUMNS) :]
     since, at, why = run.pop("stands_since"), run.pop("stands_at"), run.pop("stands_why")
     error, failing = run.pop("stands_failed"), run.pop("stands_failed_at")
+    lacks, repo, alias = run.pop("lacks"), run.pop("lacks_repo"), run.pop("lacks_alias")
     # an ended run stands still no more, and the hub judges it no more; its row keeps both
     stands = since is not None and run["ended_at"] is None
     fails = error is not None and run["ended_at"] is None
@@ -97,6 +102,7 @@ def _described(row: Any) -> dict[str, Any]:
         "ended_at": None if run["ended_at"] is None else format_time(run["ended_at"]),
         "stands": {"since": format_time(since), "at": format_time(at), "reason": why} if stands else None,
         "stands_failed": {"since": format_time(failing), "reason": error} if fails else None,
+        "lacks": None if lacks is None else {"repo": repo, "alias": alias, "reason": lacks},
         "vms": dict(zip(("waiting", "placed", "done", "unfinished"), counts[:4], strict=True)),
         "rows": dict(zip(("total", "passed", "failed"), counts[4:], strict=True)),
     }

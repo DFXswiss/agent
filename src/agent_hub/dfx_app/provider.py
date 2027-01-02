@@ -14,7 +14,8 @@ the merge writer, the coordination writes and the approval check - takes its tok
   `dfx_app.json` (ID and slug) and `GET /app/installations/{id}` that installation of that App, on exactly the chosen
   account (by its ID) of type Organization, not suspended. Its granted permissions are kept. A verification
   older than `VERIFY_SECONDS` is stale and is renewed before the next token; any mismatch drops every kept token and
-  refuses every operation until a verification passes again (`refusal`).
+  refuses every operation until a verification passes again (`refusal`). So does an answer that lacks one of these facts
+  or has it out of its form (`identity_unclear`): it confirms nothing, but names no other App or installation either.
 - **Scope** (`RoleView.client`): an operation of `dfx_app.json`, only for the role it belongs to; only for the
   provider's organization (`cross_tenant` for any other); only for a repository of the installation's account or of a
   further installation's (`repo_outside_account`), and only for one the account's owners selected for the installation -
@@ -110,7 +111,7 @@ the merge writer, the coordination writes and the approval check - takes its tok
   (`further_pending`): it had no definite result since the start, a refusal or its naming, or an earlier one of two
   checks at once contradicted the later one after it had ended, or was refused while it still asked, or a good result
   was cut by an answer that arrived after its check was sent, or not taken as a definite refusal arrived after its
-  check was sent (`_take_further`).
+  check was sent, or GitHub's last answer about it was out of its form (`UNCLEAR`, `_take_further`).
   With the App JWT GitHub must name it as an
   installation of this App on exactly the named account (by its ID, of type Organization), not suspended, and the
   repositories its account's owners selected are read. A definite refusal, and a name the
@@ -158,7 +159,7 @@ from agent_hub import github_calls, github_echo
 from agent_hub.deliveryledger import listing as ledger_listing
 from agent_hub.dfx_app import base_take, boundary, ci_checks, display, release_pull, results
 from agent_hub.dfx_app.binding import Binding
-from agent_hub.dfx_app.identity import LEVELS, Identity, Operation
+from agent_hub.dfx_app.identity import LEVELS, PERMISSIONS, Identity, Operation
 from agent_hub.dfx_app.pending import Pending
 from agent_hub.github_access import MAX_INSTALLED
 from agent_hub.github_budgets import hub_meter
@@ -298,7 +299,8 @@ class DfxAppError(Exception):
     `named_at` is the time GitHub's answer itself names (`Retry-After`, or the reset with no points
     left), None when `reset_at` is the client's own hold of an answer that names none.
     `unsent`: the request the caller asked for provably never left the hub - the rate guard held it, its token could
-    not be had, or no connection was made; False says nothing (a timeout may come after GitHub took the request)."""
+    not be had, or no connection was made; False says nothing (a timeout may come after GitHub took the request).
+    `read_on` is when the hub began to read what the refusal rests on (epoch seconds), None when it read it for this."""
 
     def __init__(
         self,
@@ -309,8 +311,10 @@ class DfxAppError(Exception):
         named_at: float | None = None,
         message: str | None = None,
         unsent: bool = False,
+        read_on: float | None = None,
     ) -> None:
         super().__init__(code if status is None else f"{code} ({status})")
+        self.read_on = read_on
         self.unsent = unsent
         self.code = code
         self.status = status
@@ -452,11 +456,14 @@ def listed_facts(repos: frozenset[str]) -> Mapping[str, RepositoryFacts]:
 
 class Reached(NamedTuple):
     """One answer of `DfxAppProvider.reach_answer`: the repositories, whether the answer may lack those of a further
-    installation, and the facts of exactly these repositories, each from the ask that named it."""
+    installation, and the facts of exactly these repositories, each from the ask that named it. `read_on` is when the
+    oldest read of the further installations began that it rests on (epoch seconds): of their list, or of the last
+    definite answer about one of them, also a refusal. None without one; their part is never read for this answer."""
 
     repos: frozenset[str]
     partial: bool
     facts: Mapping[str, RepositoryFacts]
+    read_on: float | None = None
 
 
 HEAD_OPERATION = "heads.read"
@@ -480,6 +487,9 @@ class Further(HeadRead):
     as the head read installation's."""
 
 
+UNCLEAR = "further_unclear"
+"""GitHub's answer about a further installation lacks a fact or has one out of its form: it ends the installation like
+every refusal and leaves it open, as it says nothing of what the installation reaches (`_take_further`)."""
 TRANSIENT = frozenset(
     {"throttled", "rate_limited", "timeout", "unreachable", "unavailable", "invalid_answer", "binding_unavailable"}
 )
@@ -533,6 +543,47 @@ def _account(value: object) -> Account | None:
     if _LOGIN_RE.fullmatch(login) is None:
         return None
     return Account(account_id, login)
+
+
+def _other(value: object, wanted: object) -> bool:
+    """Whether GitHub names another ID or name than `wanted`; a missing one, one of another type and one out of its
+    form (an ID that is no positive number of 64 bits, a name that is none) names nothing."""
+    if type(value) is not type(wanted) or value == wanted:
+        return False
+    return 0 < value < 2**63 if isinstance(value, int) else _LOGIN_RE.fullmatch(str(value)) is not None
+
+
+def _permissions(value: object) -> dict[str, str] | None:
+    """The permissions an answer of GitHub shows, None for anything but names and for a level out of its form of one an
+    operation may ask for (`PERMISSIONS`); such a level of any other permission decides nothing and is left out."""
+    if not isinstance(value, dict):
+        return None
+    shown = {str(name): level for name, level in value.items() if isinstance(level, str) and level}
+    return None if any(name in value and name not in shown for name in PERMISSIONS) else shown
+
+
+def _shown(
+    found: Mapping[str, Any], installation_id: int, app_id: int, account_id: int
+) -> tuple[Account, dict[str, str]] | str:
+    """The account and the permissions of the answer of `GET /app/installations/{id}`; the code of its refusal when it
+    names another installation, App or account (`installation_mismatch`), or else lacks a fact or has one out of its
+    form, also the time of a suspension (`identity_unclear`)."""
+    value = found.get("account")
+    named = value if isinstance(value, dict) else {}
+    facts = (
+        (found.get("id"), installation_id),
+        (found.get("app_id"), app_id),
+        (found.get("target_type"), "Organization"),
+        (named.get("type"), "Organization"),
+        (named.get("id"), account_id),
+    )
+    if any(_other(said, wanted) for said, wanted in facts):
+        return "installation_mismatch"
+    account, permissions, since = _account(value), _permissions(found.get("permissions")), found.get("suspended_at")
+    whole = all(said == wanted for said, wanted in facts) and (since is None or _expires(since) is not None)
+    if account is None or permissions is None or not whole:
+        return "identity_unclear"
+    return account, permissions
 
 
 def _reading(headers: httpx.Headers, now: float) -> tuple[int, float] | None:
@@ -601,6 +652,9 @@ class DfxAppProvider:
         GitHub: the list read last is the list in force. Only the hub's jobs wait for it."""
         self._further_named: Mapping[int, int] = {}
         """The list in force: the account's ID by the ID of each installation the organization names."""
+        # when the last check of each further installation began whose definite result was taken, a refusal included,
+        # and under None when the read of the list in force began (`reach_answer`)
+        self._further_checked: dict[int | None, float] = {}
         self._further_asks: dict[int, int] = {}
         """The number of the last check of each further installation, given before it asks GitHub."""
         self._further_decided: dict[int, int] = {}
@@ -954,28 +1008,23 @@ class DfxAppProvider:
                 raise self._refuse("unauthorized", status)
             if status != 200 or not isinstance(app, dict):
                 raise DfxAppError("unavailable" if status >= 500 else "invalid_answer", status)
-            if app.get("id") != identity.app_id or app.get("slug") != identity.slug:
-                raise self._refuse("identity_mismatch", status)
+            facts = ((app.get("id"), identity.app_id), (app.get("slug"), identity.slug))
+            if any(said != wanted for said, wanted in facts):
+                other = any(_other(said, wanted) for said, wanted in facts)
+                raise self._refuse("identity_mismatch" if other else "identity_unclear", status)
             asked = self._clock()  # the verification's time: before GitHub is asked for the permissions (`Verified.at`)
             status, found = self._app_get(f"/app/installations/{self._app.installation_id}")
             if status == 404:
                 raise self._refuse("installation_missing", status)
             if status != 200 or not isinstance(found, dict):
                 raise DfxAppError("unavailable" if status >= 500 else "invalid_answer", status)
-            account = _account(found.get("account"))
-            permissions = found.get("permissions")
-            if (
-                found.get("id") != self._app.installation_id
-                or found.get("app_id") != identity.app_id
-                or account is None
-                or account.id != bound.account_id
-                or found.get("target_type") != "Organization"
-                or not isinstance(permissions, dict)
-            ):
-                raise self._refuse("installation_mismatch", status)
+            shown = _shown(found, self._app.installation_id, identity.app_id, bound.account_id)
+            if isinstance(shown, str):
+                raise self._refuse(shown, status)
             if found.get("suspended_at") is not None:
                 raise self._refuse("installation_suspended", status)
-            verified = Verified(asked, {str(k): str(v) for k, v in permissions.items()})
+            account, permissions = shown
+            verified = Verified(asked, permissions)
             self._account, self._verified, self._refusal = account, verified, None
             self._drop_withdrawn(self._app.installation_id, verified.permissions)
             return verified
@@ -1066,13 +1115,13 @@ class DfxAppProvider:
         return found.installation_id, found.account.login
 
     def _grant(self, operation: Operation, canonical: str, tenant: str) -> TokenKey:
-        permissions = self._fresh().permissions
+        verified: Verified | Further = self._fresh()
         installation_id, _login = self._installation_on(canonical.partition("/")[0])
         if installation_id != self._app.installation_id:
-            permissions = self._current_further(installation_id).permissions
+            verified = self._current_further(installation_id)
         for permission, level in operation.permissions.items():
-            if LEVELS.get(permissions.get(permission, ""), 0) < LEVELS[level]:
-                raise DfxAppError("permission_missing", message=permission)
+            if LEVELS.get(verified.permissions.get(permission, ""), 0) < LEVELS[level]:
+                raise DfxAppError("permission_missing", message=permission, read_on=verified.at)
         key = TokenKey(
             self._app.app_id,
             operation.role,
@@ -1167,14 +1216,9 @@ class DfxAppProvider:
         counts. None when the provider is refused or not verified,
         or GitHub gives no complete answer (the scope keeps its last answer and asks again). Used by the hub's jobs
         only, never in a request (ADR-1191).
-        With them, the repositories of the verified further installations (`reach`)."""
+        With them, the repositories of the verified further installations (`reach_answer`)."""
         found = self.reach_answer()
         return None if found is None else found.repos
-
-    def reach(self) -> tuple[frozenset[str], bool] | None:
-        """The names and the completeness of `reach_answer`, for a caller that takes no facts."""
-        found = self.reach_answer()
-        return None if found is None else (found.repos, found.partial)
 
     def reach_answer(self) -> Reached | None:
         """`installed_repositories`, whether it may lack the repositories of a further installation
@@ -1212,7 +1256,8 @@ class DfxAppProvider:
                 facts.update(may_write(listed_facts(found.repos), found.permissions))
             facts.update(may_write(listed_facts(own), self._verified.permissions))
             repos = own.union(*(found.repos for found in further))
-            return Reached(repos, self.further_pending(), MappingProxyType(facts))
+            reads = [began for key, began in self._further_checked.items() if key is None or key in self._further_named]
+            return Reached(repos, self.further_pending(), MappingProxyType(facts), min(reads, default=None))
 
     def _installed(self, installation_id: int, login: str) -> frozenset[str] | None:
         """What installation `installation_id` reaches of the repositories of account `login`, as GitHub reports it
@@ -1411,6 +1456,7 @@ class DfxAppProvider:
         """Read the organization's list, put it in force and end what it no longer names (`verify_further`): the list
         and the count of refusals (`_refusals`) at that moment."""
         with self._further_naming:
+            began = self._clock()
             try:
                 chosen = listed(self.tenant, self.identity.app_id)
             except Exception:  # nothing of a failed read is named
@@ -1430,7 +1476,7 @@ class DfxAppProvider:
                     for named, account_id in wanted.items()
                     if still is None or named in still or before.get(named) != account_id
                 )
-                self._further_named = wanted
+                self._further_named, self._further_checked[None] = wanted, began
                 for named, account_id in before.items():
                     if wanted.get(named) != account_id:
                         # also one no check verified yet: an answer asked for before its name went comes too late, also
@@ -1443,7 +1489,9 @@ class DfxAppProvider:
             raise DfxAppError("further_ambiguous")
         return wanted, refusals
 
-    def _take_further(self, installation_id: int, account_id: int, ask: int, result: Further | str) -> Further | str:
+    def _take_further(
+        self, installation_id: int, account_id: int, ask: int, result: Further | str, *, began: float | None = None
+    ) -> Further | str:
         """Take the result of the check number `ask` of one further installation (`verify_further`), under the lock, and
         answer it as it counts:
 
@@ -1452,7 +1500,11 @@ class DfxAppProvider:
           back on, comes too late (`further_overtaken`), be it good or a refusal; a good one contradicts also when it
           read a wider grant or another list of repositories than the kept verification holds (`_agrees`, Review 2 of
           #4443). What GitHub says now is not known, so the installation is open and asked again soon;
-        - an earlier refusal counts while a later check still asks, and the installation stays open until that ends.
+        - an earlier refusal counts while a later check still asks, and the installation stays open until that ends; one
+          for an answer out of its form (`UNCLEAR`) leaves it open as well.
+
+        `began` is when the check began (None: not known). It is kept for a definite result that is taken, so that
+        `reach_answer` can say from when its answer holds (`_further_checked`).
 
         The one rule where a check is taken (Review 2 of #4420, Review 1 of #4443): a definite result counts unless a
         newer definite one was taken; a refusal counts as it is, and a good result only cut down to every answer that
@@ -1522,6 +1574,8 @@ class DfxAppProvider:
             cut = narrowed != read
             result = replace(result, permissions=narrowed)
         self._further_decided[installation_id] = ask
+        if began is not None:
+            self._further_checked[installation_id] = began
         self._forget_late(installation_id)
         if isinstance(result, Further):
             self._further = {**self._further, installation_id: result}
@@ -1529,7 +1583,8 @@ class DfxAppProvider:
             self._drop_withdrawn(installation_id, result.permissions)
         else:
             self._end_further(installation_id)
-            self._further_open = still - this if ask == self._further_asks[installation_id] else still | this
+            settled = result != UNCLEAR and ask == self._further_asks[installation_id]
+            self._further_open = still - this if settled else still | this
         return result
 
     def _ceiling(self, installation_id: int, ask: int) -> dict[str, str] | None:
@@ -1605,7 +1660,7 @@ class DfxAppProvider:
                     # name that no longer holds, so its answer never counts once the name is back
                     outcome[installation_id] = "further_ended"
                     continue
-                ask = self._ask_further(installation_id)
+                ask, began = self._ask_further(installation_id), self._clock()
             result: Further | str
             try:
                 account, granted, asked = self._named("further", installation_id, account_id)
@@ -1619,7 +1674,7 @@ class DfxAppProvider:
                 result = error.code
             with self._lock:  # no `_refuse` falls between the check and the store (as `verify_head_read`)
                 self._unrefused(refusals)
-                outcome[installation_id] = self._take_further(installation_id, account_id, ask, result)
+                outcome[installation_id] = self._take_further(installation_id, account_id, ask, result, began=began)
         return outcome
 
     def _withdraw_further(self, installation_id: int, account_id: int, ask: int, granted: Mapping[str, str]) -> None:
@@ -1753,20 +1808,15 @@ class DfxAppProvider:
             raise DfxAppError(f"{use}_installation_missing", status)
         if status != 200 or not isinstance(found, dict):
             raise DfxAppError("unavailable" if status >= 500 else "invalid_answer", status)
-        other = _account(found.get("account"))
-        permissions = found.get("permissions")
-        if (
-            found.get("id") != installation_id
-            or found.get("app_id") != identity.app_id
-            or other is None
-            or other.id != account_id
-            or found.get("target_type") != "Organization"
-            or not isinstance(permissions, dict)
-        ):
+        shown = _shown(found, installation_id, identity.app_id, account_id)
+        if shown == "installation_mismatch":
             raise DfxAppError(f"{use}_mismatch", status)
+        if isinstance(shown, str):
+            raise DfxAppError(f"{use}_unclear", status)
         if found.get("suspended_at") is not None:
             raise DfxAppError(f"{use}_suspended", status)
-        return other, {str(k): str(v) for k, v in permissions.items()}, asked
+        other, permissions = shown
+        return other, permissions, asked
 
     def head_read_installation(self) -> tuple[int, int] | None:
         """The verified head read installation and the ID of its account, from memory; None without a fresh one. A

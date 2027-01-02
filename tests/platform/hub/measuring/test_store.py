@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import shutil
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -251,6 +253,178 @@ def test_the_urgent_jobs_come_first_and_count_for_themselves(writer: psycopg.Con
     found = [(one.cores, one.due_at) for one in store.waiting(writer, 1, None, urgent)]
     assert found == [(16, due[0]), (16, None), (2, None)]
     assert {one.due_at for one in store.waiting(writer, 5)} == {None}
+
+
+def ran(writer: psycopg.Connection[Any], repo: UUID, **hours: int | None) -> None:
+    """Develop's list of test runs has these rows, each of a run so many hours ago; None for one that never ran."""
+    writer.execute(
+        "INSERT INTO hub.core_list (org_id, repo_id, branch, list, path, seen_sha, seen_at, blob_sha, written_at)"
+        " VALUES (%s, %s, 'develop', 'test-results', 'docs/test-results.csv', %s, %s, %s, %s)",
+        (ORG, repo, HEAD, NOW, HEAD, NOW),
+    )
+    for entry, ago in hours.items():
+        at = None if ago is None else NOW - timedelta(hours=ago)
+        writer.execute(
+            "INSERT INTO hub.core_list_row (org_id, repo_id, branch, list, entry, state, at)"
+            " VALUES (%s, %s, 'develop', 'test-results', %s, %s, %s)",
+            (ORG, repo, entry, "never" if at is None else "run", at),
+        )
+
+
+def vm_of(seconds: int, *entries: str) -> store.Planned:
+    return store.Planned(rules.TEST, 2, seconds, tuple(("test-results", entry) for entry in entries))
+
+
+def test_the_vm_with_the_oldest_row_comes_first(writer: psycopg.Connection[Any], repo: UUID) -> None:
+    """Whatever it takes; of two with equally old rows the longer one. A row that never ran is the oldest of all, and a
+    VM whose rows all left the list comes last."""
+    ran(writer, repo, young=1, old=50, short=20, long=20, never=None)
+    rows = {"gone": 900, "young": 800, "short": 5, "long": 10, "never": 1}
+    jobs = [*(vm_of(seconds, entry) for entry, seconds in rows.items()), vm_of(2, "old", "young 2")]
+    run_id = begin(writer, repo).run_id
+    assert plan(writer, run_id, jobs)
+    seconds = [job(writer, found.id, "seconds")[0] for found in store.waiting(writer, 9)]
+    assert seconds == [1, 2, 10, 5, 800, 900]
+    # the limit keeps the first of this order, not the longest
+    assert [job(writer, found.id, "seconds")[0] for found in store.waiting(writer, 2)] == [1, 2]
+
+
+def test_a_repeated_vm_is_as_old_as_the_rows_it_still_has_to_measure(
+    writer: psycopg.Connection[Any], repo: UUID
+) -> None:
+    ran(writer, repo, old=50, young=1, middle=20)
+    assert plan(writer, begin(writer, repo).run_id, [vm_of(100, "old", "young"), vm_of(50, "middle")])
+    first = take(writer)
+    assert store.open_rows(writer, first.job_id) == [("test-results", "old"), ("test-results", "young")]
+    assert store.lost(writer, first, "vm_lost", NOW, [report(("test-results", "old"))])
+    assert [found.id == first.job_id for found in store.waiting(writer, 5)] == [False, True]
+
+
+@pytest.mark.parametrize("gives", ["placed", "refused", "lost", "done"])
+def test_the_run_that_had_its_turn_longest_ago_comes_first(
+    writer: psycopg.Connection[Any], repo: UUID, gives: str
+) -> None:
+    """However much longer its VMs take, and whatever became of the VM it had."""
+    long, short = begin(writer, repo).run_id, begin(writer, listed(writer, "invented-org/other")).run_id
+    assert plan(writer, long, [vm_of(900 - number, f"long {number}") for number in range(4)])
+    assert plan(writer, short, [vm_of(10 - number, f"short {number}") for number in range(4)])
+    given = []
+    for turn in range(4):
+        at = NOW + timedelta(minutes=turn)
+        found = store.waiting(writer, 1)
+        assert {one.run_id for one in found} == {long, short}
+        given.append(found[0].run_id)
+        placed = store.place(writer, found[0].id, DEVICE, at, SESSION)
+        assert placed is not None
+        assert store.claim(writer, placed, UUID(uuid7()), at) == "first"
+        if gives == "refused":
+            assert store.refused(writer, placed, "no_capacity", at)
+        elif gives == "lost":
+            assert store.lost(writer, placed, "vm_lost", at)
+        elif gives == "done":
+            assert store.finished(writer, placed, [], at)
+    assert given in ([long, short, long, short], [short, long, short, long])
+
+
+def test_a_missing_source_ends_what_waits_for_it_alone(writer: psycopg.Connection[Any], repo: UUID) -> None:
+    """The VM that has its links goes on, a placed one without them ends as one that waits, and the run names the
+    repository."""
+    run_id, jobs = measuring(writer, repo)
+    beside = listed(writer, "invented-org/beside")
+    source = (
+        "INSERT INTO hub.measuring_source (org_id, job_id, placement, wanted, asked_at, links, fetched_at)"
+        " VALUES (%s, %s, 1, %s, %s, NULL, %s)"
+    )
+    writer.execute(source, (ORG, jobs["pulls"].job_id, False, NOW, NOW))
+    writer.execute(source, (ORG, jobs["tasks"].job_id, True, NOW, None))
+    lacks = (beside, "source_http_404")
+    assert store.unsourced(writer, jobs["tasks"].job_id, 2, *lacks, now=NOW) is None
+    assert store.unsourced(writer, jobs["tasks"].job_id, 1, *lacks, now=NOW) == [DEVICE]
+    assert store.unsourced(writer, jobs["tasks"].job_id, 1, *lacks, now=NOW) is None  # it ended a moment ago
+    assert job(writer, jobs["pulls"].job_id, "state") == ("placed",)
+    for name in ("tasks", "times"):
+        assert job(writer, jobs[name].job_id, "state, reason") == ("unfinished", rules.SOURCE_MISSING)
+    assert state(writer, run_id) == ("measuring", None)
+    assert store.finished(writer, jobs["pulls"], [report(PULLS)], NOW)
+    assert state(writer, run_id) == ("entering", None)
+    kept = writer.execute("SELECT lacks, lacks_why FROM hub.measuring_run WHERE id = %s", (run_id,)).fetchone()
+    assert kept == (beside, "source_http_404")
+    assert store.lost(writer, take(writer), "vm_lost", NOW)
+    assert store.lost(writer, take(writer), "vm_lost", NOW)
+    assert state(writer, run_id) == ("failed", "enter_unfinished")  # not for the source its tests lacked
+
+
+@pytest.mark.parametrize("ends", ["done", "lost", "nothing"])
+def test_a_missing_source_ends_nothing_once_its_vm_is_gone(
+    writer: psycopg.Connection[Any],
+    repo: UUID,
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    ends: str,
+) -> None:
+    """The last VM of the run ends, and `settle` makes the jobs that enter its results, right before the run is locked
+    for the failure of that VM: those jobs stay. A VM that was lost meanwhile keeps its repetition."""
+    run_id, jobs = measuring(writer, repo)
+    for name in ("pulls", "times"):
+        assert store.finished(writer, jobs[name], [report(PULLS)] if name == "pulls" else [], NOW)
+    last, lacks, locks = jobs["tasks"], (listed(writer, "invented-org/beside"), "not_permitted"), store._run
+
+    def meanwhile(connection: psycopg.Connection[Any], ident: UUID) -> store.Run | None:
+        monkeypatch.setattr(store, "_run", locks)
+        with migrated_db.connect(migrated_db.writer_role, autocommit=True) as other:
+            if ends == "done":
+                assert store.finished(other, last, [report(TASKS)], NOW)
+            elif ends == "lost":
+                assert store.lost(other, last, "vm_lost", NOW)
+            assert store.settle(other, NOW) == ([run_id] if ends == "done" else [])
+        return locks(connection, ident)
+
+    monkeypatch.setattr(store, "_run", meanwhile)
+    with writer.transaction():
+        told = store.unsourced(writer, last.job_id, last.number, *lacks, now=NOW)
+    assert told == ([DEVICE] if ends == "nothing" else None)
+    kept = writer.execute("SELECT state, lacks, lacks_why FROM hub.measuring_run WHERE id = %s", (run_id,)).fetchone()
+    if ends == "nothing":
+        assert kept == ("measuring", *lacks)
+        return
+    assert kept == ("entering" if ends == "done" else "measuring", None, None)
+    [waits] = store.waiting(writer, 5)
+    assert waits.kind == (rules.ENTER if ends == "done" else rules.TEST)
+    assert store.finished(writer, take(writer), [], NOW)
+    assert state(writer, run_id) == ("publishing" if ends == "done" else "entering", None)
+
+
+def test_a_missing_source_waits_for_a_report_under_way(
+    writer: psycopg.Connection[Any], repo: UUID, migrated_db: HubDatabase
+) -> None:
+    """The device reports the end of the VM in a transaction that is still open: the failure holds the run and waits
+    for the job, the report needs nothing of the run, and then the failure ends nothing."""
+    run_id, jobs = measuring(writer, repo)
+    for name in ("pulls", "times"):
+        assert store.finished(writer, jobs[name], [], NOW)
+    last, beside = jobs["tasks"], listed(writer, "invented-org/beside")
+    with (
+        ThreadPoolExecutor(max_workers=1) as threads,
+        migrated_db.connect(migrated_db.writer_role, autocommit=True) as other,
+        migrated_db.admin() as admin,
+    ):
+
+        def fails() -> list[UUID] | None:
+            with other.transaction():
+                return store.unsourced(other, last.job_id, last.number, beside, "not_permitted", now=NOW)
+
+        with writer.transaction():
+            assert store.finished(writer, last, [report(TASKS)], NOW)
+            failure = threads.submit(fails)
+            until = time.monotonic() + 30
+            asks = "SELECT cardinality(pg_blocking_pids(%s))"
+            while admin.execute(asks, (other.info.backend_pid,)).fetchone() == (0,):
+                assert time.monotonic() < until
+                time.sleep(0.01)
+            assert store.settle(writer, NOW) == []  # the run is locked: it is left to the next pass
+        assert failure.result(timeout=30) is None
+    assert job(writer, last.job_id, "state") == ("done",)
+    assert state(writer, run_id) == ("entering", None)
 
 
 def test_a_job_its_device_never_started_has_no_end(writer: psycopg.Connection[Any], repo: UUID) -> None:
