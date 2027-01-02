@@ -330,8 +330,11 @@ Size limits from `04-crypto.md` E8.
     The main session of an orchestrator does not follow it (`agent_hub.sessions.compaction`); the subagents do.
   - Column `compaction` jsonb NOT NULL (the same migration, KONZEPT E-101): what the task row of the API shows, `{chosen, early, tokens, reason}`, for the newest main session of the task.
     `agent_hub.sessions.compaction_kept` writes it in the transaction that changes an input of the rule, and the job `tasks.compaction` where no transaction does; no read derives it.
-    A new default model of the task's owner reaches it by that job within one second.
-    Its default is what the rule said of an ordinary task when the migration was written, `{"chosen": true, "early": true, "tokens": 217000, "reason": null}`; a later threshold leaves the default, and the job corrects the rows.
+    A new default model of the task's owner reaches an open task by that job within one second.
+    The value of a closed task is frozen: the job leaves it alone once it is decided, and the transaction that opens the task again writes what applies then.
+    Its default is what the rule said of an ordinary task when the migration was written, `{"chosen": true, "early": true, "tokens": 217000, "reason": null}`; a later threshold leaves the default, and the job corrects the rows of the open tasks.
+  - Column `compaction_decided` boolean NOT NULL default false (the same migration): whether the rule has decided `compaction`.
+    False is a row with only the column's default, of before the migration or from the previous hub code; the job decides each one once, also of a closed task.
     The same migration adds `hub.session.early_compaction` boolean NULL: what the `subagent.request` of a child named itself, NULL to follow the task.
 - Table: `org_task_handling`
   - Columns: `org_id` PK (no FK), `orchestrator_model`, `executor_model`, `session_model` (model IDs, 1-128 characters), `default_handling` CHECK in (`todo`,`session`,`orchestrator`), `set_by`, `set_at`; writer grants SELECT, INSERT, UPDATE; history trigger `org_task_handling_history` (hub migration `20261212092241_task_handling`, ADR-1012 §4)

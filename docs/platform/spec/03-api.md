@@ -1383,6 +1383,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     A repetition names the same choice (`409 id_conflict`); audit `task.create` with `early_compaction` when the request named it.
     The task row names the stored choice and what applies to the main session as `compaction {chosen, early, tokens, reason}`; `reason` is `hosted`, `handling` or `mode` for an orchestrator, `program` for the third agent program, which has no setting for it, `choice` or `window` else, null while it compacts early.
     It is the stored `hub.task.compaction` (02-data-model.md section 2.4), written when an input changes; no read derives it.
+    A closed task keeps the value it was closed with; the request that opens it again writes what applies then.
     `release_request?` (ADR-1821 section 13): the ID of a release request of the workgroup (64 lower-case hex) whose canary the task is.
     Only a person whose stored approval of that request counts now, or their agent with full access (`403 forbidden` reason `release_approval_required`; a session `403 mode_needs_instruction`); `404 not_found` for an unknown request, `409 conflict` reason `request_void` or `exists` (one canary per request).
     Never with a captured task, `start`, `analysis` or `orchestrator` (`400 request_invalid` at `/release_request`), a device in `placement` (`/placement`) or the handling `orchestrator` (`/handling`); a repetition names the same (`409 id_conflict`).

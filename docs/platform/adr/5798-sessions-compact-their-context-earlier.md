@@ -54,7 +54,7 @@ The trigger point, 217,000 tokens, is derived from both, and every other place r
 
 The column default of the migration `20270102111204_early_compaction` also names 217,000, and that number is historical: it is what the rule said on the day of the migration, and a later threshold does not change it.
 Nothing shows it for long: the hub writes what applies with every task and every main session it creates.
-When the threshold changes, the hub starts with the new code, and the first pass of the job `tasks.compaction` corrects every stored row ("What the task shows").
+When the threshold changes, the hub starts with the new code, and the first pass of the job `tasks.compaction` corrects the row of every open task; a closed one keeps what it showed ("What the task shows").
 
 **How much context the sessions carry** [M], from the platform's usage of one workgroup, 2026-12-27 to 2027-01-02 11:00 UTC:
 
@@ -164,16 +164,31 @@ A read selects the column and derives nothing.
 - `agent_hub.sessions.compaction_kept.keep` writes it by the rule of decision 1, in the transaction that changes an input, and only where it differs:
   - the creation of a task and of every main session;
   - the binding of a main session to its model, by the hub's access order or by the runner's first transition;
-  - a change of the handling, of the working mode `coordinator`, of the task's model or of its agent program.
+  - a change of the handling, of the working mode `coordinator`, of the task's model or of its agent program;
+  - the opening of a closed task, by a prompt, by its status or by the hub, with or without a new session.
+- **The value of a closed task is frozen.**
+  It says what applied when the task was closed, and nothing runs there that a later setting could reach.
+  - No default model, no threshold, no model catalog and no late report of its session rewrites it.
+    Otherwise a page would show a change that no event told it within the second of [E-105](../KONZEPT.md#e-105).
+  - The transaction that opens the task again writes what applies then, and the frame `task` of the opening carries it.
+  - A person's own change of a closed task, such as its handling, still writes it in its transaction.
+- **Decided or not is stored**, in `hub.task.compaction_decided`.
+  False, the column's default, marks a row that holds only the default of `compaction`: every task from before the migration, and every task the previous hub code creates during a deploy.
+  - Until the rule decides such a row, a page shows that default with the choice "on", which is also the stored choice of each of these tasks.
+  - The job decides each one once, also a closed one; after that a closed row is frozen.
+  - A row whose default is right is only marked, 50 in one transaction, without the audit lock and without a frame, because nothing a page shows changes.
+  - The migration leaves the rows it writes undecided too, because the previous hub code may still change their inputs until the first pass.
+  - One case stays: the previous hub code changes an input of a task the new hub has decided already, and closes it before the next pass reaches it.
+    The task then keeps the value from before that change until it is opened again.
 - The job `tasks.compaction` writes what no such transaction can.
   - A new default model of a person begins its pass at once, for their open tasks without a model of their own.
     Each changed row reaches an open page by its frame `task`, within one second of the change ([E-105](../KONZEPT.md#e-105)).
     `PUT /v1/me/settings` itself writes no task, because one person may own many.
   - For each task it writes it takes the audit lock first, briefly, and only tries the row.
     What another transaction holds is tried again after 0.1, 0.2 and then every 0.4 seconds until it is written.
-  - Its first pass in a process goes through all tasks, so a new threshold, a new model catalog and the rows the migration left are followed.
+  - Its first pass in a process goes through all tasks but the frozen ones, so a new threshold, a new model catalog and the rows the migration left are followed.
     A change of a default model goes before each task of that pass.
-  - Every 60 seconds it looks, as the safety net, at the tasks of persons whose settings changed and at the next 200 tasks.
+  - Every 60 seconds it looks, as the safety net, at the open tasks of persons whose settings changed and at the next 200 tasks that are not frozen.
     What it corrects there no event brought, so it logs the task with the old and the new value as a defect of the event path.
 - The migration enters the reason of the open tasks the rule keeps off, and every other task gets the column's default without a rewrite.
   The job's first pass writes the closed ones, each in a transaction of its own.
@@ -244,6 +259,8 @@ Nothing was built for them here:
 - **Say in the form whether the program of the chosen agent has a setting, as a field of its row in `agent_combinations`**: refused, the hub would work that field out while the page asks.
 - **A table of the agent programs for that one fact**: refused, it would be the only stored fact of a program beside the table in the code, and a second place to keep right.
 - **One column each for the tokens and the reason**: refused, three columns would have to agree, and the one object is what the row answers.
+- **Follow a new default model in closed tasks as well, by the event**: refused, one person may own thousands of them, and nothing in a closed task runs with that model.
+- **Leave `compaction` NULL until the rule has decided it**: refused, every read would have to put an object in its place, and a read derives nothing ([E-101](../KONZEPT.md#e-101)).
 - **Set 1,000,000 where the choice is off**: refused, it would move today's 367,000 up and make off something new.
 - **Write a window into the second program's catalog entry**: refused, it would also change the sessions with the choice off.
 - **A percentage of the window**: refused, the same work would be compacted at other sizes on other models.

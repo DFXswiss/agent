@@ -261,12 +261,11 @@ def test_a_new_default_model_wakes_the_job_which_follows_it(
 def test_the_first_pass_takes_every_task_and_a_later_one_the_next_of_them(
     world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """What the hub before this change or the migration left: each pass corrects it, a closed task too. What a later one
-    finds, a writer missed: each such task is logged with its old and its new value."""
+    """What the hub before this change or the migration left: each pass corrects it, but for a closed task whose value is
+    decided. What a later one finds, a writer missed: each such task is logged with its old and its new value."""
     desk = org_desk(world)
-    tasks = sorted(desk.started()[0] for _ in range(3))
-    closed = tasks[0]
-    assert desk.scene.writer.browser.post(f"/v1/tasks/{closed}/close", json={}).status_code == 200
+    closed, *tasks = sorted(desk.started()[0] for _ in range(4))
+    _close(desk, closed)
     monkeypatch.setattr(compaction_kept, "BATCH", 2)
     desk.execute("UPDATE hub.task SET handling = 'orchestrator'")
     assert _run(desk) == 3
@@ -274,8 +273,141 @@ def test_the_first_pass_takes_every_task_and_a_later_one_the_next_of_them(
     assert _lost(caplog) == []
     desk.execute("UPDATE hub.task SET handling = 'session'")
     assert [_run(desk), _run(desk)] == [2, 1]
-    assert [_stored(desk, task) for task in tasks] == [EARLY] * 3
+    assert [_stored(desk, task) for task in (closed, *tasks)] == [EARLY] * 4
     assert _lost(caplog) == [(task, _late("handling"), EARLY) for task in tasks]
+
+
+# --- a closed task is frozen ---
+
+
+def _close(desk: Desk, task: str) -> None:
+    closed = desk.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
+    assert closed.status_code == 200, closed.text
+
+
+def _closed_before_its_first_session(desk: Desk) -> str:
+    """A captured task without a model of its own, closed."""
+    response, body = _create(desk, captured=True, **PLATFORM)
+    assert response.status_code == 200, response.text
+    _close(desk, body["task_id"])
+    return str(body["task_id"])
+
+
+def _decided(desk: Desk, task: str) -> bool:
+    [(found,)] = desk.rows("SELECT compaction_decided FROM hub.task WHERE id = %s", task)
+    return bool(found)
+
+
+def _undecided(desk: Desk, task: str) -> None:
+    """The row as the migration and the previous hub code leave it: the defaults of the columns."""
+    desk.execute("UPDATE hub.task SET compaction = DEFAULT, compaction_decided = DEFAULT WHERE id = %s", task)
+    assert (_stored(desk, task), _decided(desk, task)) == (EARLY, False)
+
+
+@pytest.mark.parametrize("way", ["status", "prompt"])
+def test_a_closed_task_keeps_its_value_until_it_is_opened_again(
+    world: World, monkeypatch: pytest.MonkeyPatch, published: publish.MemoryPublisher, way: str
+) -> None:
+    """A new default of the owner reaches it neither by the event nor by the timed pass. The transaction that opens it
+    again writes what applies then, without the job, and its frame tells the page."""
+    desk = org_desk(world)
+    _small(monkeypatch, DEEPSEEK)
+    task = _closed_before_its_first_session(desk)
+    assert (_run(desk), _stored(desk, task), _decided(desk, task)) == (0, EARLY, True)
+    published.clear()
+    _default(desk, DEEPSEEK)
+    assert _run(desk) == 0  # the pass of the event alone
+    assert (_stored(desk, task), compaction_kept.STATE.owners) == (EARLY, set())
+    assert _run(desk) == 0  # a timed pass
+    assert (_stored(desk, task), _shown(published, task)) == (EARLY, [])
+
+    if way == "status":
+        answer = desk.scene.writer.browser.put(f"/v1/tasks/{task}/fields", json={"status": "todo"})
+    else:
+        answer = desk.prompt(desk.scene.writer, task)
+    assert answer.status_code == 200, answer.text
+    assert desk.task(task)["state"] != "closed"
+    assert _stored(desk, task) == _late("window")
+    assert _shown(published, task)[0] == _late("window")
+
+
+@pytest.mark.parametrize("found_by", ["first pass", "timed pass"])
+def test_a_closed_task_nobody_decided_is_decided_exactly_once(
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    published: publish.MemoryPublisher,
+    caplog: pytest.LogCaptureFixture,
+    found_by: str,
+) -> None:
+    desk = org_desk(world)
+    _small(monkeypatch, DEEPSEEK)
+    _default(desk, DEEPSEEK)
+    if found_by == "timed pass":
+        assert _run(desk) == 0  # the first pass of the process is over when the previous hub code writes the row
+    task = _closed_before_its_first_session(desk)
+    _undecided(desk, task)
+    published.clear()
+    assert _run(desk) == 1
+    assert (_stored(desk, task), _decided(desk, task)) == (_late("window"), True)
+    assert _shown(published, task) == [_late("window")]
+    assert _lost(caplog) == ([] if found_by == "first pass" else [(task, EARLY, _late("window"))])
+    _default(desk, None)
+    assert [_run(desk), _run(desk)] == [0, 0]
+    assert _stored(desk, task) == _late("window")
+
+
+def test_a_value_that_is_right_is_only_marked_as_decided(
+    world: World, monkeypatch: pytest.MonkeyPatch, published: publish.MemoryPublisher
+) -> None:
+    """Nothing a page shows changes, so no frame is sent. A task another transaction holds is left for the next walk."""
+    desk = org_desk(world)
+    _small(monkeypatch, DEEPSEEK)
+    held, free = (_closed_before_its_first_session(desk) for _ in range(2))
+    for task in (held, free):
+        _undecided(desk, task)
+    published.clear()
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", (held,))
+        assert _run(desk) == 0
+    assert (_decided(desk, held), _decided(desk, free)) == (False, True)
+    assert _run(desk) == 0
+    assert _decided(desk, held)
+    assert frames(published, "task") == []
+    _default(desk, DEEPSEEK)
+    assert [_run(desk), _run(desk)] == [0, 0]
+    assert (_stored(desk, held), _stored(desk, free)) == (EARLY, EARLY)
+
+
+def test_a_task_closed_while_the_pass_comes_to_it_stays_as_it_is(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    desk = org_desk(world)
+    _small(monkeypatch, DEEPSEEK)
+    task, _ = _started(desk, **PLATFORM)
+    _run(desk)
+    write = compaction_kept._write
+
+    def closed_first(context: Any, found: UUID) -> Any:
+        _close(desk, str(found))
+        return write(context, found)
+
+    monkeypatch.setattr(compaction_kept, "_write", closed_first)
+    _default(desk, DEEPSEEK)
+    assert _run(desk) == 0
+    assert (_stored(desk, task), desk.task(task)["state"]) == (EARLY, "closed")
+
+
+def test_a_late_report_of_its_session_does_not_change_a_closed_task(
+    world: World, monkeypatch: pytest.MonkeyPatch, published: publish.MemoryPublisher
+) -> None:
+    """A closed task gets no frame from a transition of its session, so what it shows stays."""
+    desk = org_desk(world)
+    _small(monkeypatch, SMALL)
+    task, session = _started(desk)
+    desk.walk(session, "prompt_delivering", "working")
+    _close(desk, task)
+    published.clear()
+    desk.transition(session, "stopped", model_access="subscription", model_id=SMALL)
+    assert desk.rows("SELECT bound_model_id FROM hub.session WHERE id = %s", session) == [(SMALL,)]
+    assert (_stored(desk, task), _shown(published, task)) == (EARLY, [])
 
 
 def test_a_default_the_job_was_not_told_of_is_found_by_the_timed_pass_and_logged(
@@ -498,12 +630,14 @@ def test_the_migration_enters_what_applies_to_every_task_stored_before(
     third, _ = _started(desk, **THIRD)
     closed, _ = _started(desk, handling="orchestrator")
     assert desk.scene.writer.browser.post(f"/v1/tasks/{closed}/close", json={}).status_code == 200
-    owner.execute("ALTER TABLE hub.task DROP COLUMN compaction, DROP COLUMN early_compaction")
+    owner.execute(
+        "ALTER TABLE hub.task DROP COLUMN compaction, DROP COLUMN compaction_decided, DROP COLUMN early_compaction"
+    )
     owner.execute("ALTER TABLE hub.session DROP COLUMN early_compaction")
 
     def rows() -> tuple[Any, int]:
         found = owner.execute(
-            "SELECT to_jsonb(t) - 'compaction' - 'early_compaction' FROM hub.task t ORDER BY id"
+            "SELECT to_jsonb(t) - 'compaction' - 'compaction_decided' - 'early_compaction' FROM hub.task t ORDER BY id"
         ).fetchall()
         return found, len(history(desk.hub.pool, "task"))
 
@@ -519,6 +653,8 @@ def test_the_migration_enters_what_applies_to_every_task_stored_before(
     }
     assert {task: _stored(desk, task) for task in expected} == expected
     assert _stored(desk, closed) == EARLY
+    assert desk.rows("SELECT DISTINCT compaction_decided FROM hub.task") == [(False,)]
     assert _run(desk) == 1
     assert {task: _stored(desk, task) for task in expected} == expected
     assert _stored(desk, closed) == _late("handling")
+    assert desk.rows("SELECT DISTINCT compaction_decided FROM hub.task") == [(True,)]

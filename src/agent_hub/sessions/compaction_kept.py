@@ -14,6 +14,13 @@ the same:
 | the working mode `coordinator` | `agent_hub.modes.store` |
 | the model of the task | `agent_hub.models.choice` |
 | its agent program, chosen again by the hub | `agent_hub.sessions.rechoice` |
+| a closed task is opened again, with or without a new session | `agent_hub.sessions.taskstate` |
+
+**A closed task is frozen.** It keeps what it showed when it was closed: neither a new default model of its owner, a new
+threshold nor a late report of its session rewrites it, for no event would tell the page. The transaction that opens it
+again writes what applies then, with the frame `task` of the opening. Only a closed task no rule has decided yet
+(`hub.task.compaction_decided` false: a row the migration or the previous hub code left with the column's default) is
+written by the job, once. `keep` marks each task it looks at as decided, also where the value stays.
 
 The model is the one the device state names for that session (`agent_hub.sessions.device_state`): the one it is bound
 to, else the one of the session it continues, else the task's, else its owner's default (`access.main_model`). So what
@@ -30,13 +37,15 @@ ends; the next one is decided when it is created.
   then the task's row, only tried - the one lock order of `agent_hub.sessions.taskstate`. Where another transaction
   holds one of them the task is tried again after `HELD_SECONDS` until it is written, whatever else the job does. A task
   whose writing failed is logged and tried again after `FAILED_SECONDS`.
-- **The first pass of a process** goes through every task. It completes the backfill of the migration
-  `20270102111204_early_compaction` and corrects every stored value when the threshold or the model catalog changed,
-  since both change only with a start of the hub.
+- **The first pass of a process** goes through every task but the frozen ones. It completes the backfill of the
+  migration `20270102111204_early_compaction` and corrects the stored value of every open task when the threshold or the
+  model catalog changed, since both change only with a start of the hub.
 - **The safety net**: a pass that no event began, at the latest every `INTERVAL_SECONDS`, looks for the tasks of persons
-  whose settings changed since the last one and at the next `BATCH` of all tasks. What it corrects no event brought: it
-  is logged as a defect of the event path, by the task with its old and its new value (`LOST`). That also names what
-  the previous hub code still wrote while a new one is deployed.
+  whose settings changed since the last one and at the next `BATCH` of the tasks that are not frozen. What it corrects
+  no event brought: it is logged as a defect of the event path, by the task with its old and its new value (`LOST`).
+  That also names what the previous hub code still wrote while a new one is deployed.
+- **Right already, but not decided**: such tasks change nothing a page shows, so both passes only mark them, `MARKED` in
+  one short transaction that waits for no lock and sends no frame (`_mark`).
 """
 
 from __future__ import annotations
@@ -58,7 +67,7 @@ from agent_hub.jobs import next_pass, wake
 from agent_hub.scheduler import settings
 from agent_hub.sessions import compaction, rows
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import try_lock_task
+from agent_hub.sessions.taskstate import ROW_LOCK, try_lock_task
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.sessions")
@@ -71,6 +80,8 @@ FAILED_SECONDS = 5.0
 """The seconds to the next try after an error, which no free lock ends."""
 BATCH = 200
 """The tasks one statement of the job reads."""
+MARKED = 50
+"""The tasks one transaction marks as decided: it holds their rows, and a writer may wait for one of them."""
 OVERLAP = timedelta(minutes=2)
 """How far the safety net looks back before the start of the last one: settings carry the time of their request, which
 may commit after the pass that began later has read."""
@@ -79,7 +90,8 @@ LOST = (
     " (a defect of the event path)"
 )
 _FACTS = (
-    f"SELECT t.id, t.compaction, {compaction.MAIN_FACTS}, c.agent_program, c.provider_family, c.access_kind,"
+    "SELECT t.id, t.compaction, t.compaction_decided, t.state = 'closed',"
+    f" {compaction.MAIN_FACTS}, c.agent_program, c.provider_family, c.access_kind,"
     " COALESCE(s.bound_family, f.bound_family),"
     " CASE WHEN s.bound_family IS NOT NULL THEN s.bound_model_id ELSE f.bound_model_id END,"
     " t.model_id, u.model_id FROM hub.task t"
@@ -91,8 +103,13 @@ _FACTS = (
     " WHERE t.id = ANY(%b::uuid[])"
 )
 """What is stored with each task and what the rule reads of it, by primary keys and the task's newest main session."""
-_STORE = "UPDATE hub.task SET compaction = %s WHERE id = %s"
-_NEXT = "SELECT id FROM hub.task WHERE id > %s ORDER BY id LIMIT %s"
+_STORE = "UPDATE hub.task SET compaction = %s, compaction_decided = true WHERE id = %s"
+_DECIDED = "UPDATE hub.task SET compaction_decided = true WHERE id = ANY(%b::uuid[])"
+_HOLD = f"SELECT id FROM hub.task WHERE id = ANY(%b::uuid[]) ORDER BY id {ROW_LOCK} SKIP LOCKED"
+_NEXT = (
+    "SELECT id FROM hub.task WHERE id > %s AND (state <> 'closed' OR NOT compaction_decided) ORDER BY id LIMIT %s"
+)
+"""The next tasks of the walk through all that are not frozen."""
 _OPEN = " AND t.model_id IS NULL AND t.state <> 'closed' AND t.id > %s ORDER BY t.id LIMIT %s"
 _OF_OWNERS = "SELECT t.id FROM hub.task t WHERE t.owner_id = ANY(%s::uuid[])" + _OPEN
 """The open tasks without a model of their own of some persons."""
@@ -103,35 +120,55 @@ _OF_CHANGED = (
 _FIRST = UUID(int=0)
 
 
-def outdated(connection: Connection, tasks: Sequence[UUID]) -> dict[UUID, tuple[Any, dict[str, Any]]]:
-    """Of `tasks` those that hold something else than the rule says now, each with what it holds and what the rule
-    says; one statement."""
+@dataclass(frozen=True)
+class Found:
+    """A task that holds something else than the rule says now, or that no rule has decided yet."""
+
+    held: Any
+    value: dict[str, Any]
+    """What the rule says."""
+    frozen: bool
+    """It is closed and decided: only a transaction that changes the task itself writes it (module docstring)."""
+
+    @property
+    def differs(self) -> bool:
+        return bool(self.held != self.value)
+
+
+def outdated(connection: Connection, tasks: Sequence[UUID]) -> dict[UUID, Found]:
+    """Of `tasks` those with something to write (`Found`); one statement."""
     from agent_hub.models import access  # noqa: PLC0415 - it imports modules that import a writer of this one
 
     known = settings.access()
     catalog = None if known is None else known.catalog
     found = {}
     for row in connection.execute(_FACTS, (list(tasks),)).fetchall():
-        task, held, facts, program, family, kind, bound_family, bound_model, chosen, default = row
+        task, held, decided, closed, facts, program, family, kind, bound_family, bound_model, chosen, default = row
         model = access.main_model(
             catalog, chosen, default, bound=(bound_family, bound_model), pinned=(program, family, kind)
         )
         value = compaction.stored(facts, compaction.window_of(catalog, model), program)
-        if value != held:
-            found[task] = (held, value)
+        if value != held or not decided:
+            found[task] = Found(held, value, closed and decided)
     return found
 
 
 def keep(connection: Connection, tasks: Iterable[UUID]) -> list[UUID]:
     """Store what applies to the main session of each task (module docstring), in the transaction that changed an input
-    of it and holds the tasks or has just created them; the tasks it wrote."""
+    of it and holds the tasks or has just created them; the tasks whose value it changed."""
     asked = list(dict.fromkeys(tasks))
-    if not asked:
-        return []
-    found = outdated(connection, asked)
-    for task, (_held, value) in found.items():
-        connection.execute(_STORE, (Jsonb(value), task))
-    return list(found)
+    return _store(connection, outdated(connection, asked)) if asked else []
+
+
+def _store(connection: Connection, found: dict[UUID, Found]) -> list[UUID]:
+    """Write the tasks of `found`, which the transaction holds, as decided; those whose value it changed."""
+    changed = [task for task, each in found.items() if each.differs]
+    for task in changed:
+        connection.execute(_STORE, (Jsonb(found[task].value), task))
+    right = [task for task, each in found.items() if not each.differs]
+    if right:
+        connection.execute(_DECIDED, (right,))
+    return changed
 
 
 @dataclass(frozen=True)
@@ -198,20 +235,39 @@ def _pages(context: Any, sql: str, first: Any) -> Iterator[list[UUID]]:
         after = found[-1]
 
 
-def _look(context: Any, tasks: list[UUID], *, told: bool) -> list[_Due]:
-    """Which of `tasks` are to be written, without a lock."""
+def _open(connection: Connection, tasks: Sequence[UUID]) -> dict[UUID, Found]:
+    """What the job may write of `tasks`: a frozen one is left alone."""
+    return {task: each for task, each in outdated(connection, tasks).items() if not each.frozen}
+
+
+def _look(context: Any, tasks: list[UUID], *, told: bool) -> tuple[list[_Due], list[UUID]]:
+    """Which of `tasks` are to be written, and which hold the right value and are only to be marked as decided;
+    without a lock."""
     if not tasks:
-        return []
+        return [], []
     with context.pool.connection() as connection:
-        return [_Due(task, old, told) for task, (old, _new) in outdated(connection, tasks).items()]
+        found = _open(connection, tasks)
+    due = [_Due(task, each.held, told) for task, each in found.items() if each.differs]
+    return due, [task for task, each in found.items() if not each.differs]
+
+
+def _mark(context: Any, tasks: list[UUID]) -> None:
+    """Mark the tasks as decided whose value the rule still says under their lock. It takes no audit lock and only the
+    rows no other transaction holds, so it waits for nothing (`agent_hub.sessions.taskstate`); the walk comes again to
+    a task it left out."""
+    with context.pool.connection() as connection, connection.transaction():
+        held = [row[0] for row in connection.execute(_HOLD, (tasks,)).fetchall()]
+        found = _open(connection, held)
+        _store(connection, {task: each for task, each in found.items() if not each.differs})
 
 
 def _write(context: Any, task: UUID) -> dict[str, Any] | None:
-    """Write one task and tell its frame; its row, None where there was nothing to write any more."""
+    """Write one task and tell its frame; its row, None where there was nothing to write any more, also because the
+    task was closed meanwhile."""
     effects = Effects()
     with context.pool.connection() as connection, connection.transaction():
         brief_audit_lock(connection)
-        if try_lock_task(connection, task) is None or not keep(connection, [task]):
+        if try_lock_task(connection, task) is None or not _store(connection, _open(connection, [task])):
             return None
         row = rows.task_json(connection, task) or {}
         effects.org_frame(UUID(row["org_id"]), "task", row)
@@ -245,7 +301,7 @@ def _urgent(context: Any, work: _Pass) -> bool:
         work.told |= owners
         try:
             for page in _pages(context, _OF_OWNERS, list(owners)):
-                for due in _look(context, page, told=True):
+                for due in _look(context, page, told=True)[0]:
                     _settle(context, work, due)
         except Exception:
             with STATE.lock:
@@ -259,12 +315,17 @@ def _urgent(context: Any, work: _Pass) -> bool:
 
 
 def _timed(context: Any, work: _Pass, tasks: list[UUID], *, told: bool) -> None:
-    """Write what is outdated of a page of the safety net or of the first pass; the urgent tasks go before each one."""
+    """Write what is outdated of a page of the safety net or of the first pass, and mark what is right but undecided;
+    the urgent tasks go before each step."""
     _urgent(context, work)
-    for due in _look(context, tasks, told=told):
+    found, right = _look(context, tasks, told=told)
+    for due in found:
         _urgent(context, work)
         if due.task not in STATE.left:
             _settle(context, work, due)
+    for start in range(0, len(right), MARKED):
+        _urgent(context, work)
+        _mark(context, right[start : start + MARKED])
 
 
 def _net(context: Any, work: _Pass) -> None:

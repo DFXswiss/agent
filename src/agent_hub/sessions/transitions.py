@@ -434,11 +434,15 @@ def record_all(
     ).fetchall()
     models = {cast(UUID, row[0]): (cast(str | None, row[1]), cast(str | None, row[2])) for row in updated}
     # a transition that reports a model access may have bound its session: what the task shows of its main session
-    # follows (ADR-5798), before the frames of the task
+    # follows (ADR-5798), before the frames of the task; a closed task gets no frame here, so what it shows stays
     main = {cast(UUID, row[0]) for row in updated if row[3] == 0}
     compaction_kept.keep(
         connection,
-        [each.task.id for each in steps if each.session.id in main and (each.details or {}).get("model_access")],
+        [
+            each.task.id
+            for each in steps
+            if each.session.id in main and each.task.state != CLOSED and (each.details or {}).get("model_access")
+        ],
     )
     written = []
     for each in steps:
