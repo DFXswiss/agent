@@ -87,7 +87,8 @@ A figure nothing can be computed for has `count` null and a code in `not_measure
   Checked means: of the check runs and commit statuses begun until the merge at least one succeeded, none was red or unfinished, and each light check of the repository succeeded.
   A skipped run checks nothing, a newer run of the same name replaces an older one, and the hub's own statuses do not count.
   A run or an attempt begun after the merge changes nothing: the newest one known at the merge counts.
-  The hub keeps no time a check run of an earlier attempt began: one last seen after the merge, with a newer run after it, may have been running at the merge, so it is unknown how that check stood.
+  The hub keeps no time a check run of an earlier attempt began: one that ended after the merge, with a newer run after it, may have been running at the merge, so it is unknown how that check stood.
+  Where every run before it was red too, the check was red or unfinished either way; a run of another App proves that only when it ended before the merge, because an App may end its run a second time.
   A run replaces only one of its own workflow: while the hub does not know the workflow of one of two runs of a name, and the verdict depends on it, it is unknown how that check stood.
   The same holds while each light workflow without a green run may be the one of a green run whose workflow the hub does not know; each such run stands for one workflow alone.
   Only a run of its workflow passes a light check, never a job of another workflow or a commit status that carries its name.
@@ -99,7 +100,12 @@ A figure nothing can be computed for has `count` null and a code in `not_measure
   The newest aggregate the hub knows decides; while nobody kept whose a newer one is, an older green one is unknown.
   That a green aggregate was of the definition of the base stands only in the hub's facts of the head: without facts that stood at the merge and say so, it is unknown how it stood.
   A red or missing aggregate needs no such proof; of its commit status and check run the later one counts, and the red one where they are at most a minute apart, also when the facts missed it.
+  A check run `agent/ci` of the controller that began after the merge is left out, and the one before it counts.
+  One that began before the merge and ended after it was unfinished at the merge, so the merge counts as skipped.
+  Only beside an older green aggregate is that unknown, because the controller may create a run later than the start it names; the same holds for a run of one of its single checks.
+  A commit status of a heavy check, and a check run of it by the controller, is no check of the head where the platform runs the light checks: the facts of the merge name the heavy checks of the base, and without them such a report leaves the merge not judged.
   Where the setting of the repository asked for the verdict of a run on the rows of the heavy runs, the commit status `heavy test rows` decides nothing: the verdict in the facts of the merge does, and without a green one there it is unknown.
+  A branch `develop`, `staging` or `main` of the repository itself owes no such verdict, so there the status decides; a head of a fork always owes it.
   The facts count as those of the merge by when they were replaced; the very first facts of a pull request leave no such time, so they count when their build began before the merge.
   A review the visual baseline carry kept for the merged head counts when the facts at the merge name it; a later visual review with another result changes nothing.
   Where the hub holds no such facts and an approved visual review may have carried a missing review, the merge is not judged.

@@ -47,7 +47,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agent_hub.automerge import mergerules, owners, selfmerge, visual_carry
+from agent_hub.automerge import heavyrows, mergerules, owners, selfmerge, visual_carry
 from agent_hub.automerge.rules import checks as rules
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7, uuid7_ms
@@ -56,8 +56,8 @@ from agent_hub.dfx_app import display
 from agent_hub.errors import HubError
 from agent_hub.jobs import Job
 from agent_hub.orgs import rights
-from agent_hub.pulls import result_rows
-from agent_hub.pulls.derive import APART, HUB_STATUSES, RELEASE_HEADS, apart
+from agent_hub.pulls import leftovers, result_rows
+from agent_hub.pulls.derive import APART, HUB_STATUSES, apart
 
 from . import carry, figures, light, store
 
@@ -215,10 +215,11 @@ _LISTED = f"{_then('r', 'unlisted_at')} IS NULL AND {_then('r', 'coordinated')} 
 _VERIFIED = (
     "EXISTS (SELECT 1 FROM hub.core_merge_rule vr WHERE vr.org_id = r.org_id AND vr.repo = lower(r.full_name)"
     f" AND {_then('vr', 'verified_rows')} = 'true' AND {_then('vr', 'set_at')}::timestamptz <= %(merged)s OFFSET 0)"
-    f" AND lower(p.head) NOT IN {tuple(sorted(RELEASE_HEADS))}"
 )
-"""The head owed the verdict of a run on the rows of its heavy runs (`agent_hub.automerge.heavyrows.owes`), by the
-setting of then for any base of the repository (`mergerules.verified_rows`)."""
+"""The setting of then, for any base of the repository, asked for the verdict of a run on the rows of the heavy runs
+(`mergerules.verified_rows`)."""
+_FORK = "(SELECT n.facts ->> 'fork' FROM hub.core_pull_facts n WHERE n.repo_id = p.repo_id AND n.number = p.number)"
+"""Whether the head is one of a fork, which never changes, so the facts of now say it too."""
 _LATER = (
     "WITH changed AS MATERIALIZED (SELECT table_name, changed_at, row_key, old_values FROM hub.row_history"
     " WHERE table_name IN ('core_merge_rule', 'core_pull_merge_release', 'task_merge_release')"
@@ -229,14 +230,15 @@ _LATER = (
     f" OR {_OF_TASK}lt.pull_id = p.github_id AND lt.role IN {owners.WRITES} OFFSET 0)))),"
     f" {_LISTED} AND {mergerules.RELEASABLE} AND ({_OF_PULL}({_NODE} IS NULL OR p.node_id IS NULL) OFFSET 0)"
     f" OR {_OF_TASK}(lt.pull_id IS NULL OR p.github_id IS NULL) AND lt.role IN ('created', 'adopted') OFFSET 0)),"
-    f" {_VERIFIED} FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    f" {_VERIFIED}, p.head, {_FORK} FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " WHERE p.repo_id = %(repo)s AND p.number = %(number)s"
 )
 """Whether Review 2 could follow the merge when the pull request was merged, by the setting of the repository or by an
 admin's release of the pull request or of a task of it (docs/a38.md, "Which reviews Ready and a merge need";
 `agent_hub.automerge.mergerules`, whose `FACT` knows only the present rows). Then whether a release stood that the hub
 cannot prove to be of this pull request: a row or a link that names no ID of GitHub, as those from before the IDs were
-kept (`mergerules.released_to`, `TASK_RELEASE`). Last whether the head owed the verdict on its heavy runs (`_VERIFIED`).
+kept (`mergerules.released_to`, `TASK_RELEASE`). Last what says whether the head owed the verdict on its heavy runs
+(`heavyrows.owes`): the setting (`_VERIFIED`), the branch and whether it is one of a fork (`_FORK`).
 `OFFSET 0` keeps PostgreSQL from answering a part by hashing."""
 _FACTS = (
     "WITH changed AS MATERIALIZED (SELECT c.table_name, c.changed_at, c.row_key, c.old_values"
@@ -245,7 +247,7 @@ _FACTS = (
     " AND c.row_key ->> 'repo_id' = f.repo_id::text AND c.row_key ->> 'number' = f.number::text"
     " WHERE f.repo_id = %(repo)s AND f.number = %(number)s)"
     f" SELECT k.built, k.facts -> 'checks', k.facts -> 'light_missing', k.facts -> '{rules.ROWS}',"
-    f" k.facts -> '{result_rows.KEY}', k.facts -> '{visual_carry.KEY}'"
+    f" k.facts -> '{result_rows.KEY}', k.facts -> '{visual_carry.KEY}', k.facts -> '{leftovers.KEY}'"
     f" FROM (SELECT {_then('f', 'head_sha')} AS head, {_then('f', 'base_ref')} AS target, {_then('f', 'failure')}"
     f" AS failure, {_then('f', 'built_at')}::timestamptz AS built, {_value('f', 'facts')} AS facts, p.head_sha, p.base"
     " FROM hub.core_pull_facts f JOIN hub.core_pull p ON p.repo_id = f.repo_id AND p.number = f.number"
@@ -297,20 +299,21 @@ _CHECKS = (
     "SELECT k.name, k.conclusion, COALESCE(k.started_at, k.updated_at), COALESCE(k.completed_at, CASE WHEN k.status ="
     " 'completed' THEN COALESCE(k.updated_at, k.started_at) END), CASE WHEN k.workflow <> '' THEN k.workflow"
     f" WHEN k.kind = 'status' THEN {_NO_WORKFLOW} ELSE COALESCE((SELECT {_WORKFLOW} FROM hub.gh_check_run c"
-    " WHERE c.id = k.github_id AND c.owner = %s), '') END, k.github_id, k.kind, k.id FROM hub.core_check k"
-    " WHERE k.repo_id = %s AND k.head_sha = %s AND (k.kind = 'check_run' OR (k.kind = 'status' AND k.name <> ALL(%s)))"
+    " WHERE c.id = k.github_id AND c.owner = %s), '') END, k.github_id, k.kind, k.id, k.started_at"
+    " FROM hub.core_check k WHERE k.repo_id = %s AND k.head_sha = %s"
+    " AND (k.kind = 'check_run' OR (k.kind = 'status' AND k.name <> ALL(%s)))"
     " LIMIT %s"
 )
 """The check runs and the commit statuses of a head without the hub's own (`HUB_STATUSES`). A status has no time of its
 completion: its last update is it. A run the hub learned of by a delivery may name no workflow: the mirror tells it,
-whose key is the run and its owner."""
+whose key is the run and its owner. Last the start GitHub named, for which nothing stands in."""
 _EARLIER_RUNS = (
     f"SELECT c.name, c.conclusion, CASE WHEN c.status = 'completed' THEN c.as_of END, c.id, {_WORKFLOW}, c.as_of"
     " FROM hub.gh_check_run c WHERE c.repository_id = %s AND c.head_sha = %s AND c.owner = %s AND c.name = ANY(%s)"
     " ORDER BY c.id DESC LIMIT %s"
 )
-"""The runs of a name as the mirror keeps them, the newest first, with the time each was last seen: the mirror keeps no
-time a run began."""
+"""The runs of a name as the mirror keeps them, the newest first, with their time: the end of one that ended, else its
+start (`agent_hub.ghmirror.checks.CheckRunFact.as_of`). When an ended one began the mirror does not keep."""
 _EARLIER_STATUSES = (
     "SELECT context, CASE WHEN state <> 'pending' THEN state END, CASE WHEN state <> 'pending' THEN as_of END, id,"
     f" {_NO_WORKFLOW}, as_of FROM hub.gh_status WHERE repository_id = %s AND sha = %s AND owner = %s"
@@ -496,6 +499,8 @@ class _Facts:
     """The check of the rows of the heavy runs was green, which such a change needs in place of a review."""
     carried: frozenset[tuple[Any, Any]]
     """The reviewed heads the visual baseline carry kept, each with the visual record that decided it."""
+    heavy: frozenset[str]
+    """The heavy checks of the base, of which a report left on the head counts for nothing (`leftovers`)."""
 
 
 def _facts(connection: Connection, row: _Row, merged: datetime) -> _Facts | None:
@@ -504,7 +509,7 @@ def _facts(connection: Connection, row: _Row, merged: datetime) -> _Facts | None
     found = connection.execute(_FACTS, values).fetchone()
     if found is None:
         return None
-    built, checks, missing, judged, alone, carried = found
+    built, checks, missing, judged, alone, carried, heavy = found
     entries = carried if isinstance(carried, list) else []
     return _Facts(
         built=built,
@@ -512,6 +517,7 @@ def _facts(connection: Connection, row: _Row, merged: datetime) -> _Facts | None
         alone=alone is True,
         judged=judged == "success",
         carried=frozenset((one.get("base"), one.get("record")) for one in entries if isinstance(one, Mapping)),
+        heavy=leftovers.of_facts({leftovers.KEY: heavy}),
     )
 
 
@@ -550,11 +556,18 @@ def _rules(connection: Connection, row: _Row, merged: datetime) -> _Rules:
     """The rules as they stood at the merge. A setting and a release act only while the hub merges by itself
     (`selfmerge.review2_after`), and no row keeps the course of that switch, which changes with a deployment alone:
     while it is off, what they permitted is not proven, and while it is on, it is taken as on at the merge as well
-    (docs/platform/coordinator-figures.md, `permitted`)."""
+    (docs/platform/coordinator-figures.md, `permitted`). Whether the head owed the verdict on its heavy runs says the
+    live rule. Without any facts nobody knows whether the head is one of a fork: then it is taken as one, which owes it,
+    so how that check stood stays unknown."""
     found = connection.execute(_LATER, {"merged": merged, "repo": row.repo, "number": row.number}).fetchone()
-    follows, unproven, verified = [value is True for value in found or (None, None, None)]
+    follows, unproven, asked, branch, fork = found or (None, None, None, None, None)
     acts = selfmerge.on()
-    return _Rules(follows and acts, unproven or (follows and not acts), verified)
+    head = {"ref": branch, "repo": {"full_name": row.name} if fork == "false" else None}
+    return _Rules(
+        follows=follows is True and acts,
+        unproven=unproven is True or (follows is True and not acts),
+        verified=heavyrows.owes(row.name, {"head": head}, asked=asked is True),
+    )
 
 
 def _at_merge(reads: _Reads, row: _Row, merged: datetime, facts: _Facts | None, ruled: _Rules) -> dict[str, Any]:
@@ -618,18 +631,26 @@ def _light_runs(reads: _Reads, row: _Row, merged: datetime, kept: Sequence[figur
     return checks
 
 
+def _own_workflow() -> str | None:
+    """What stands for the workflow of a check run of the CI controller (`_WORKFLOW`); None while its App is unknown."""
+    login = light.controller()
+    return None if login is None else f"{_APP}{login.removesuffix('[bot]')}"
+
+
 def _failed(run: tuple[Any, ...], merged: datetime) -> bool:
-    """Whether a run of the mirror (`_EARLIER_RUNS`) was red or unfinished at the merge if it was there. One last seen
-    after the merge proves it only as a run of a known workflow: a run of another App may turn from green to red."""
+    """Whether a run of the mirror (`_EARLIER_RUNS`) was red or unfinished at the merge if it was there. One whose time
+    is after the merge had not ended at it, whatever it said then. That proves nothing of a run of another App, which
+    may end its run a second time, nor of one whose workflow nobody knows."""
     _, conclusion, _, _, workflow, seen = run
-    told = seen <= merged or (workflow and not workflow.startswith((APART, _APP)))
-    return bool(told) and (conclusion is None or conclusion in figures.RED)
+    if seen > merged:
+        return bool(workflow and (workflow == _own_workflow() or not workflow.startswith((APART, _APP))))
+    return conclusion is None or conclusion in figures.RED
 
 
 def _before_merge(reads: _Reads, row: _Row, merged: datetime, kept: list[tuple[Any, ...]]) -> list[figures.Check]:
     """For each check of the merged head whose row (`kept`, `_CHECKS`) is of a run begun after the merge, the newest one
-    of its name and workflow that stood at the merge. A run between that one and the row's that was seen after the merge
-    may have been running at the merge (`_EARLIER_RUNS`), so it is unknown how the check stood. So it is when the newest
+    of its name and workflow that stood at the merge. A run between that one and the row's that ended after the merge
+    may have been running at it (`_EARLIER_RUNS`), so it is unknown how the check stood. So it is when the newest
     one stood then but its workflow or the row's is not known: it may be the run of another workflow. Neither matters
     where that one failed and so did every newer run of the name (`_failed`): whichever counted then, it was red.
     Without one that stood then the check did not exist yet if the row is younger than the merge, else that is unknown
@@ -640,7 +661,7 @@ def _before_merge(reads: _Reads, row: _Row, merged: datetime, kept: list[tuple[A
     key = (row.github_id, row.head, row.owner, [one[0] for one in late])
     known = {"check_run": reads.rows(_EARLIER_RUNS, *key), "status": reads.rows(_EARLIER_STATUSES, *key, merged)}
     checks: list[figures.Check] = []
-    for name, _, _, _, workflow, number, kind, own in late:
+    for name, _, _, _, workflow, number, kind, own, _ in late:
         before = [one for one in known[kind] if one[0] == name and one[3] < number]
         same = [one for one in before if not workflow or one[4] in ("", workflow)]
         stood = next((one for one in same if one[5] <= merged), None)
@@ -657,10 +678,45 @@ def _before_merge(reads: _Reads, row: _Row, merged: datetime, kept: list[tuple[A
     return checks
 
 
-def _may_be_green(conclusion: str | None, merged: datetime, *times: datetime | None) -> bool:
-    """Whether an entry may have been green at the merge: it is, or one of its `times` is later or not known, so that it
-    may have changed since."""
-    return conclusion == "success" or any(at is None or at > merged for at in times)
+def _left_over(row: _Row, facts: _Facts | None, check: tuple[Any, ...]) -> bool:
+    """Whether the row `check` (`_CHECKS`) of the merged head of a repository whose light checks the platform runs is no
+    check of it: a status, or a check run of the CI controller, of a heavy check, as the live decision leaves them out
+    (`checks.without_heavy`, `without_heavy_runs`). The facts of the merge name these checks. Without them every name of
+    the controller's checks may be one but those the hub knows as light; the aggregate is unknown or failed then, so
+    leaving it out never makes a merge pass."""
+    name, workflow, kind = check[0], check[4], check[6]
+    if kind != "status" and workflow != _own_workflow():
+        return False
+    if facts is not None:
+        return name in facts.heavy
+    known = {f"{leftovers.PREFIX}{one}" for one in light.PLATFORM.get(row.name.lower(), ())}
+    return bool(name.startswith(leftovers.PREFIX)) and name not in known
+
+
+def _maybe_later(reads: _Reads, row: _Row, merged: datetime, kept: Sequence[tuple[Any, ...]]) -> list[tuple[Any, ...]]:
+    """The check runs of the CI controller among the rows `kept` that began before the merge and ended after it while an
+    older one of the name was green. The controller may create a run later than the start it names
+    (`cicontrol.checkruns._create`), so nobody knows which of the two counted at the merge. Without such an older one
+    the check was unfinished or not yet shown, which no merge may have."""
+    ours = _own_workflow()
+    open_then = [
+        one
+        for one in kept
+        if (one[4], one[6]) == (ours, "check_run")
+        and one[8] is not None
+        and one[8] <= merged
+        and (one[3] is None or one[3] > merged)
+    ]
+    if not open_then:
+        return []
+    names = [one[0] for one in open_then]
+    older = [run for run in reads.rows(_EARLIER_RUNS, row.github_id, row.head, row.owner, names) if run[4] == ours]
+    found = []
+    for one in open_then:
+        stood = next((run for run in older if run[0] == one[0] and run[3] < one[5] and run[5] <= merged), None)
+        if stood is not None and not _failed(stood, merged):
+            found.append(one)
+    return found
 
 
 def _foreign(
@@ -668,10 +724,10 @@ def _foreign(
 ) -> list[figures.Check]:
     """The check runs named like the aggregate that are not the controller's (`runs`, the newest first, each in the form
     of `_EARLIER_RUNS`) as the ordinary checks of the head they are (`hubfacts.Aggregate.others`): of each workflow the
-    newest one at the merge. The hub's own rows (`kept`, `_CHECKS`) say when a run began. One last seen after the merge
+    newest one at the merge. The hub's own rows (`kept`, `_CHECKS`) say when a run began. One that ended after the merge
     whose begin nobody kept may have been running at it, so how the check stood is unknown, unless every run that may
     have counted was red (`_failed`)."""
-    begun = {one[5]: one for one in kept if one[6] == "check_run" and one[2] is not None}
+    begun = {one[5]: one for one in kept if one[6] == "check_run" and one[8] is not None}
     sources: dict[str, list[tuple[Any, ...]]] = {}
     for run in runs:
         number, of = run[3], run[4]
@@ -692,40 +748,75 @@ def _foreign(
     return checks
 
 
-Entry = tuple[figures.Check, datetime, bool]
-"""A status or check run that may be the controller's aggregate: when it was seen, and whether it may have been green at
-the merge (`_may_be_green`)."""
+@dataclass(frozen=True)
+class _Entry:
+    """A status or check run that may be the controller's aggregate, as it stood at the merge."""
+
+    check: figures.Check
+    at: datetime
+    """The time the live decision compares two forms by: its end, of an unfinished one its start."""
+    sure: bool = True
+    """It was there at the merge. Of an unfinished check run that is not proven (`_run_then`)."""
+
+    @property
+    def green(self) -> bool:
+        """It passed, or nobody knows that it did not (`_kept_alone`)."""
+        return self.check.conclusion == "success"
 
 
-def _entry(row: _Row, merged: datetime, found: tuple[str, Any, datetime, int], *times: datetime | None) -> Entry:
-    """The entry of a form, conclusion, time and number; `times`: when it may have changed, else its own time."""
-    kind, conclusion, seen, number = found
+def _entry(row: _Row, kind: str, conclusion: str | None, at: datetime, number: int) -> _Entry:
+    ended = None if conclusion is None else at
+    return _Entry(figures.Check(row.head, light.STATUS, conclusion, None, ended, figures.AGGREGATE, number, kind), at)
+
+
+def _run_then(
+    row: _Row, merged: datetime, run: tuple[str | None, datetime, int], kept: tuple[Any, ...] | None
+) -> _Entry | None:
+    """A check run of the aggregate (its conclusion, its time and its number, as in `_EARLIER_RUNS`) as it stood at the
+    merge; `kept` is the hub's own row of it (`_CHECKS`), which alone says when it began. None for one that began after
+    the merge. The controller writes the end of a run only with its result and never changes it again, so one that ended
+    later was unfinished at the merge, whatever it said then. It may also not have been there yet: the controller may
+    create a run later than the start it names (`cicontrol.checkruns._create`)."""
+    conclusion, seen, number = run
     ended = None if conclusion is None else seen
-    check = figures.Check(row.head, light.STATUS, conclusion, None, ended, figures.AGGREGATE, number, kind)
-    return check, seen, _may_be_green(conclusion, merged, *(times or (seen,)))
+    if kept is not None and conclusion is None:
+        conclusion, ended = kept[1], kept[3]
+    if ended is not None and ended <= merged:
+        return _entry(row, "check_run", conclusion, ended, number)
+    began = None if kept is None else kept[8]
+    if began is not None and began > merged:
+        return None
+    unfinished = _entry(row, "check_run", None, min(seen, merged) if began is None else began, number)
+    return replace(unfinished, sure=False)
 
 
-def _kept_alone(row: _Row, merged: datetime, kept: Sequence[tuple[Any, ...]], forms: Collection[str]) -> list[Entry]:
-    """The entries of the hub's own rows `kept` that the mirror does not know: nobody kept whose they are. One that
-    began until the merge stood at it. One that began later replaced what the row held before: where the mirror has none
-    of the controller in this form (`forms`) and the hub kept the row before the merge, there was one, of which nothing
-    is known."""
-    entries: list[Entry] = []
-    for _, conclusion, began, ended, _, number, kind, own in kept:
-        times = began, ended or began
-        if began is not None and began <= merged:
-            entries.append(_entry(row, merged, (kind, conclusion, min(times[1], merged), number or 0), *times))
-        elif kind not in forms and uuid7_ms(str(own)) <= merged.timestamp() * 1000:
-            entries.append(_entry(row, merged, (kind, conclusion, merged, number or 0), *times))
+def _kept_alone(row: _Row, merged: datetime, kept: Sequence[tuple[Any, ...]], forms: Collection[str]) -> list[_Entry]:
+    """The entries of the hub's own rows `kept` that the mirror does not know, of which nobody kept whose they are, or
+    that began after the merge. One that began until the merge is taken as it stood at it. One that began later replaced
+    what the row held before: where the mirror has none of the controller in this form (`forms`) and the hub kept the
+    row before the merge, there was one, of which nothing is known. It is taken as green, the best it can have been."""
+    entries: list[_Entry] = []
+    for one in kept:
+        _, conclusion, began, ended, _, number, kind, own, _ = one
+        found = None
+        if began is not None and kind == "check_run":
+            found = _run_then(row, merged, (conclusion, ended or began, number or 0), one)
+        elif began is not None and began <= merged:
+            found = _entry(row, kind, conclusion, began, number or 0)
+        if found is None and kind not in forms and uuid7_ms(str(own)) <= merged.timestamp() * 1000:
+            found = _entry(row, kind, "success", merged, number or 0)
+        if found is not None:
+            entries.append(found)
     return entries
 
 
-def _stands(red: Entry, hopes: Sequence[Entry], merged: datetime) -> bool:
-    """Whether the red entry counted although each of `hopes` may have been green, as `hubfacts._deciding` decides: of
-    one form the newer entry counts, of two forms the red one unless the other is more than `TOGETHER` later."""
-    check, at, _ = red
+def _stands(red: _Entry, hopes: Sequence[_Entry]) -> bool:
+    """Whether the red entry, if it was there, counted although each of `hopes` may have been green, as
+    `hubfacts._deciding` decides: of one form the newer entry counts, of two forms the red one unless the other is more
+    than `TOGETHER` later."""
     return all(
-        hope.id < check.id if hope.kind == check.kind else min(seen, merged) <= at + TOGETHER for hope, seen, _ in hopes
+        hope.check.id < red.check.id if hope.check.kind == red.check.kind else hope.at <= red.at + TOGETHER
+        for hope in hopes
     )
 
 
@@ -742,42 +833,57 @@ def _aggregate(
     definition, which no row of the mirror holds: the facts that stood at the merge prove it when they were built after
     it and said that everything passed. Without that proof it is unknown how the aggregate stood. So it is while a newer
     entry names nobody, or is one the hub's own rows alone know (`_kept_alone`): it may be the controller's. Such a red
-    check run counts like one of the controller, since a foreign one is a red check as well. Where no entry can have
-    been green the aggregate was red or missing, whoever wrote them."""
+    check run counts like one of the controller, since a foreign one is a red check as well. Of the controller's check
+    runs the older ones count too until one that surely stood at the merge (`_run_then`): an unfinished newer one that
+    may not have been there yet leaves the aggregate unknown only beside a green one. Where no entry can have been green
+    the aggregate was red, unfinished or missing, whoever wrote them."""
     values = {"github": row.github_id, "head": row.head, "owner": row.owner, "name": light.STATUS, "merged": merged}
     found = reads.named(_AGGREGATE, **values)
-    login = light.controller()
-    newest: dict[str, Entry] = {}
-    nameless: list[Entry] = []
+    login, rows = light.controller(), {one[5]: one for one in kept if one[6] == "check_run"}
+    own: list[_Entry] = []
+    nameless: list[_Entry] = []
     foreign: list[tuple[Any, ...]] = []
+    surely: dict[str, int] = {}  # of each form the number of the controller's newest entry that stood at the merge
+    gone: set[int] = set()  # the check runs begun after the merge
     for kind, conclusion, seen, number, account, app, slug, workflow in found:
-        entry = _entry(row, merged, (kind, conclusion, seen, number))
-        if login is None or not any((account, app, slug)):
+        proven = login is not None and any((account, app, slug))
+        if proven and not (account == login if kind == "status" else display.own(app, slug)):
+            if kind == "check_run":
+                of = apart(number) if slug is None or display.unproven(app, slug) else workflow
+                foreign.append((light.STATUS, conclusion, None if conclusion is None else seen, number, of, seen))
+            continue
+        entry: _Entry | None = _entry(row, kind, conclusion, seen, number)
+        if kind == "check_run":
+            entry = _run_then(row, merged, (conclusion, seen, number), rows.get(number))
+        if entry is None:
+            gone.add(number)
+        elif not proven:
             nameless.append(entry)
-        elif account == login if kind == "status" else display.own(app, slug):
-            newest.setdefault(kind, entry)
-        elif kind == "check_run":
-            of = apart(number) if slug is None or display.unproven(app, slug) else workflow
-            foreign.append((light.STATUS, conclusion, entry[0].completed, number, of, seen))
+        elif kind not in surely:
+            own.append(entry)
+            if entry.sure:
+                surely[kind] = number
     known = {(kind, number) for kind, _, _, number, *_ in found}
     unseen = [one for one in kept if (one[6], one[5]) not in known]
     named = [one for one in unseen if one[6] == "check_run" and one[4]]  # another App or a workflow of GitHub wrote it
     checks = [*_foreign(row, merged, foreign, kept), *_before_merge(reads, row, merged, named)]
     checks += [figures.Check(row.head, *one[:7]) for one in named]
-    nameless += _kept_alone(row, merged, [one for one in unseen if one not in named], newest)
-    later = [one for one in nameless if one[0].kind not in newest or one[0].id > newest[one[0].kind][0].id]
+    alone = [one for one in unseen if one not in named]
+    alone += [rows[number] for number in gone]  # such a row may have held an older run at the merge
+    nameless += _kept_alone(row, merged, alone, {one.check.kind for one in own})
+    later = [one for one in nameless if one.check.id > surely.get(one.check.kind, -1)]
     # an older status is replaced whoever wrote it, an older red check run only if it is the controller's
-    doubted = [one for one in nameless if one in later or (one[0].kind == "check_run" and not one[2])]
-    greens = [one for one in newest.values() if one[2]]
-    reds = [one for one in newest.values() if not one[2]]
-    reds += [one for one in later if one[0].kind == "check_run" and not one[2]]
-    hopes = [*greens, *(one for one in later if one[2])]
-    stands = [red[0] for red in reds if _stands(red, hopes, merged)]
-    if stands or not hopes:
-        return [*checks, *stands]
-    last = max((seen for _, seen, _ in newest.values()), default=merged)
-    if greens and not doubted and facts is not None and facts.passed and last <= facts.built:
-        return [*checks, *(green[0] for green in greens)]
+    runs = [one for one in nameless if one.check.kind == "check_run" and not one.green]
+    greens = [one for one in own if one.green]
+    hopes = [*greens, *(one for one in later if one.green)]
+    reds = [*(one for one in own if not one.green), *(one for one in runs if one in later)]
+    stands = [one for one in reds if _stands(one, hopes)]
+    sure = [one.check for one in stands if one.sure]
+    if sure or not hopes:
+        return [*checks, *sure]
+    doubted = later or runs or stands
+    if greens and not doubted and facts is not None and facts.passed and max(one.at for one in greens) <= facts.built:
+        return [*checks, *(one.check for one in greens)]
     return [*checks, _unknown(row, light.STATUS, figures.AGGREGATE)]
 
 
@@ -822,6 +928,12 @@ def _pull(connection: Connection, period: Period, row: _Row) -> figures.Pull:
         rows = ruled.verified, rules.HEAVY_ROWS, "status"  # `_heavy_rows` judges these
         judged = [*reported, *(check for check in every if (True, check[0], check[6]) == rows)]
         kept = [check for check in every if check not in judged]
+        if platform and row.merged is not None and head == row.head:
+            judged += [check for check in kept if _left_over(row, facts, check)]
+            unclear = _maybe_later(reads, row, row.merged, [check for check in kept if check not in judged])
+            checks += [_unknown(row, check[0], check[4], check[5]) for check in unclear]
+            judged += unclear
+            kept = [check for check in kept if check not in judged]
         checks += [figures.Check(head, *check[:7]) for check in kept]
         checks += [replace(figures.Check(head, *check[:7]), counts=False) for check in judged]
         runs = reads.rows(_RUNS, row.github_id, head, row.owner)
