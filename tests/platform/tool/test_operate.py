@@ -13,7 +13,7 @@ import time
 from collections.abc import AsyncIterator, Callable, Mapping
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
@@ -622,7 +622,7 @@ def test_a_device_that_offers_nothing_names_its_cause(
     relay(hub).script[devicereq.OPERATE_KIND] = []
     assert act(tool, session, "snapshot")[1]["failure"] == "timeout"
     with monkeypatch.context() as patch:
-        patch.setattr(operate, "device_keys", lambda _account, _device: None)
+        patch.setattr(operate, "device_keys", lambda *_: None)
         found = act(tool, session, "snapshot")[1]
         assert (found["error"], found["reason"]) == ("no_device", "device_not_assigned")
     platform = state_of(hub).rows[session]["device_id"]
@@ -790,6 +790,47 @@ def test_no_part_of_opening_begins_once_the_time_is_over(
     with pytest.raises(PlatformError):
         operate.converse(account, "session", AsyncMock(), options=Options(clock=lambda: now[0]), deadline=deadline)
     assert [name for name in parts if name != "read"] == began
+
+
+@pytest.mark.parametrize("slow", ["home_wg", "_close_unprompted"])
+def test_no_sandbox_is_made_once_the_time_is_over(
+    slow: str,
+    *,
+    tool: Tool,
+    hub: HubFake,
+    device: Device,
+    sandboxes: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = [0.0]
+    asked = getattr(operate, slow)
+
+    def late(*args: Any) -> Any:
+        found = asked(*args)
+        now[0] += 10
+        return found
+
+    monkeypatch.setattr(operate, slow, late)
+    monkeypatch.setattr(operate, "OPTIONS", Options(connect=device.connect, poll=0.01, clock=lambda: now[0]))
+    device.answers = [_opened("stopped"), _opened()]  # the first sandbox is gone, so it is closed for another one
+    code, found = tool.run("browser", "open", "--wait", "5")
+    assert (code, found["reason"], found["failure"]) == (1, "not_offered", "timeout")
+    assert len(sandboxes) == (0 if slow == "home_wg" else 1)
+
+
+def test_no_further_log_is_read_for_a_device_once_the_time_is_over() -> None:
+    account, read = MagicMock(), list[int]()
+    account.me.return_value = {"orgs": [{"org_id": uuid7()}, {"org_id": uuid7()}]}
+    account.org_log.side_effect = PlatformError("hub_unreachable")
+
+    def in_time() -> None:
+        if account.org_log.call_count:
+            raise PlatformError("browser_failed")
+        read.append(1)
+
+    with pytest.raises(PlatformError, match="browser_failed"):
+        devicereq.device_keys(account, uuid7(), in_time)
+    assert (account.org_log.call_count, read) == (1, [1])
 
 
 @pytest.mark.parametrize(("clock", "sent"), [(2.0, 1), (3.0, 0)])

@@ -403,10 +403,9 @@ class Talk:
 Conversation = Callable[[Talk], Awaitable[dict[str, Any]]]
 
 
-def _offer(account: Account, prepared: dict[str, Any], seconds: float, options: Options) -> dict[str, Any]:
-    """The device's offer of the conversation, or how the request ended instead; no read starts once `seconds` are
-    over."""
-    deadline = options.clock() + seconds
+def _offer(account: Account, prepared: dict[str, Any], deadline: float, options: Options) -> dict[str, Any]:
+    """The device's offer of the conversation, or how the request ended instead; no read starts at or after `deadline`
+    of the clock."""
     found: dict[str, Any] = {"step": "waiting"}
     while options.clock() < deadline:
         view = read(account, prepared)
@@ -426,7 +425,7 @@ def _device(
     if not isinstance(device, str) or row.get("state") in FINAL:
         raise PlatformError("no_device", reason="session_not_running", session_id=session)
     in_time()
-    keys = device_keys(account, device)
+    keys = device_keys(account, device, in_time)
     if keys is None:
         raise PlatformError("no_device", reason="device_not_assigned")
     in_time()
@@ -449,18 +448,20 @@ def converse(
     further try of the tunnel, the other end or the device's word for a failure - and no step is sent after it."""
     opts = options or OPTIONS
 
-    def left(most: float) -> float:
-        return most if deadline is None else min(most, max(0.0, deadline - opts.clock()))
+    end = math.inf if deadline is None else deadline
+
+    def late() -> bool:
+        return opts.clock() >= end
 
     def in_time() -> None:
-        if not left(1.0):
+        if late():
             raise PlatformError("browser_failed", reason="not_offered", failure="timeout")
 
     in_time()
     target = _device(account, session, session_row(account, session)["session"], in_time)
     in_time()
     prepared = submit(account, target, OPERATE_KIND, {"session": session}, slot=uuid7())
-    found = _offer(account, prepared, left(OFFER_SECONDS), opts)
+    found = _offer(account, prepared, min(end, opts.clock() + OFFER_SECONDS), opts)
     if found["step"] != "operate":
         cause = str(found.get("code") or found.get("reason") or "timeout")
         raise PlatformError("browser_failed", reason="not_offered", failure=cause, request_id=prepared["id"])
@@ -470,13 +471,13 @@ def converse(
     tunnel = Tunnel(b64u_decode(found["key"], 32), prepared["id"], CLIENT)
 
     async def hold() -> dict[str, Any]:
-        if not left(1.0):
+        if late():
             raise Ended(False)
         async with contextlib.AsyncExitStack() as stack:
-            async with asyncio.timeout(None if deadline is None else left(math.inf)):
+            async with asyncio.timeout(None if deadline is None else max(0.0, deadline - opts.clock())):
                 socket = await stack.enter_async_context(connect(url, headers))
                 paired = await asyncio.wait_for(socket.recv(), PAIR_SECONDS)
-            if paired != PAIRED or not left(1.0):
+            if paired != PAIRED or late():
                 raise Ended(False)
             channel = Channel(socket, tunnel)
             result = await conversation(Talk(channel, secrets or {}, opts.answer))
@@ -490,7 +491,7 @@ def converse(
         raise PlatformError(
             "browser_failed",
             reason="conversation_ended",
-            failure=_why(account, prepared, left(REASON_SECONDS), opts),
+            failure=_why(account, prepared, min(end, opts.clock() + REASON_SECONDS), opts),
             request_id=prepared["id"],
             may_have_run=sent,
             **({"hub_status": error.status} if isinstance(error, Unjoined) else {}),
@@ -505,10 +506,9 @@ async def _leave(channel: Channel) -> None:
         return
 
 
-def _why(account: Account, prepared: dict[str, Any], seconds: float, options: Options) -> str:
-    """The device's own word for the end of a conversation that broke off, `unreachable` without one in `seconds`; no
-    read starts once they are over."""
-    deadline = options.clock() + seconds
+def _why(account: Account, prepared: dict[str, Any], deadline: float, options: Options) -> str:
+    """The device's own word for the end of a conversation that broke off, `unreachable` without one before `deadline`
+    of the clock; no read starts at or after it."""
     while options.clock() < deadline:
         try:
             found = progress(read(account, prepared))
@@ -662,7 +662,10 @@ def _first_page(found: dict[str, Any]) -> dict[str, Any]:
 
 
 def _sandbox(account: Account, wg: str, step: Step, deadline: float) -> dict[str, Any]:
-    """A new sandbox with its open browser; its task is closed again when that fails."""
+    """A new sandbox with its open browser; its task is closed again when that fails. None is made at or after
+    `deadline`."""
+    if OPTIONS.clock() >= deadline:
+        raise PlatformError("browser_failed", reason="not_offered", failure="timeout")
     task = uuid7()
     created = tasks.task_create(account, wg, None, title=_title(task), task=task)
     session = uuid_argument(str(created["session_id"]))

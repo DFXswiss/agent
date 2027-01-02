@@ -2287,7 +2287,8 @@ search is not switched on: open a search page with url, like a person."
   The field itself is covered from then on: in every snapshot it is a field with the value `"••••"`, whatever it holds or its type is, in every picture dots, and no name is read from it.
   A field that takes only a part of the value is emptied, also of what stood in it before, and the action fails.
   It is a part when a character of the value is missing, whatever the field adds and however long it gets.
-  Another writing of the whole value stays and is masked as well; these are all there are:
+  Another writing of the whole value stays and is masked as well; a text shorter than the value only when nothing but spaces or line breaks is missing.
+  These are all there are:
   - another order or case, Latin and Greek letters without their accents or strokes, other kinds of quotes and dashes;
   - dots in place of characters, one for each as it was typed, also for a space or a separator unless the field shows as many between its characters;
   - dropped spaces or line breaks;
