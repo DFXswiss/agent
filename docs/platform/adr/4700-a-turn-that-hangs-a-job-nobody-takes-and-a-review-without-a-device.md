@@ -145,7 +145,7 @@ There is no feature switch.
 Point 5 ended only a review subagent that gave its verdict, and only in a task whose workgroup the hub leads.
 Every other subagent that had delivered its result rested until its parent stopped it, its parent ended or its task closed.
 Measured in production on 2027-01-01 and 2027-01-02: 437 subagents that had delivered their result sat idle until the runtime limit of their unit ended them as `failed` with `agent_exited`, and of the 95 subagents of one task the 53 that ended regularly lived a median of 596 minutes after the end of their last turn.
-This amendment is step 2 of the rule that an agent ends with its job, which pull request #5806 records; its entry in the concept and its decision record land with that pull request.
+This amendment builds step 2 of [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md), the rule that an agent ends with its job ([E-109](../KONZEPT.md#e-109)).
 
 1. **One rule for every subagent.**
    The rule of point 5 becomes the hub job `sessions.end_finished` (`agent_hub.sessions.finished`), outside the pass of the coordinator and whoever leads the pull requests.
@@ -178,7 +178,7 @@ Consequences:
   - An instruction that comes later is refused with `not_found`, which names the new subagent as the way on.
 - One migration with six partial indexes, built concurrently (`20270102122142_finished_subagents`); no table and no column changes.
 - `state_reason` of a session row may be `job_done` while the session is `stopping` (contracts/changes/PR-5811.md).
-- The answer of an ended subagent is read from the outbox of its device as for every stopped one, which keeps it for about an hour after the hub acknowledged it; keeping it longer is a later step of #5806.
+- The answer of an ended subagent is read from the outbox of its device as for every stopped one, which keeps it for about an hour after the hub acknowledged it; keeping it longer is step 3 of [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md).
 - A job in a work VM that no report names to the hub, and a background process in the subagent's own VM, end with the subagent, as they do for `subagent.stop`.
 - An event wakes the job, not an interval ([E-105](../KONZEPT.md#e-105)).
   Whoever stores the end of something that keeps a subagent signals it after the commit: the end of a turn, of an operation, of a subagent of its own and of a reported job, the delivery of the hub's ping, the close of a terminal tunnel, and its device coming online.
@@ -193,4 +193,8 @@ Consequences:
     That ends when the device delivers the ping after all or the parent reads the result; otherwise the subagent stays until its parent stops it or ends, its task closes, or the runtime limit of its unit ends it.
   - A person's terminal request that is not paired yet has no `terminal.connect` row, so it does not keep the subagent.
     A terminal that joins in the instant of the end meets a subagent that is ending.
-- Two ends have no event and are left to the walk, recorded in [KONZEPT part D](../KONZEPT.md#d-offen): a job in a work VM, which the hub knows from the samples of its device alone, and a terminal tunnel whose hub process died without writing its closing row.
+- Four holds end without an event and are left to the walk, recorded in [KONZEPT part D](../KONZEPT.md#d-offen):
+  - A job in a work VM, which the hub knows from the samples of its device alone.
+  - A terminal tunnel whose hub process died without writing its closing row.
+  - The interruption of a session whose device failed: the pass `failover.sweep` ends it once the device is back (`agent_hub.failover.sweep`) and signals nothing for the subagent; the signal that the device came online comes before it.
+  - A device whose heartbeat is fresh again although its connection never counted as ended: only a device that counted as offline is announced as online.

@@ -5083,8 +5083,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Changes the sentence of [E-56](#e-56) on a terminal attached to the pane of a subagent: it no longer holds a pause, it holds the end.
   Changes [E-71](#e-71) and [E-89](#e-89) where they move or continue a resting session: once nothing rests, only the start of a successor is placed.
   Keeps [E-106](#e-106): an ended agent is shown as ended, and a follow-up the hub has ordered is shown as a wait with its cause.
-- **Umsetzung:** offen – [ADR-5806](adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) names ten ordered steps: step 1 is the pull request of this entry, #5806, which brings the rule texts only, and steps 2 to 10 are later pull requests.
-  The built state still lets agents rest, see [Offene Abweichungen](#d-offen).
+- **Umsetzung:** teilweise – [ADR-5806](adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) names ten ordered steps, and two of them are built.
+  Step 1 brought the rule texts.
+  Step 2, the hub ends every finished subagent, is pull request #5811 ([ADR-4700](adr/4700-a-turn-that-hangs-a-job-nobody-takes-and-a-review-without-a-device.md), amendment PR-5811).
+  Steps 3 to 10 are later pull requests, and until they are merged the built state still lets agents rest, see [Offene Abweichungen](#d-offen).
 
 <a id="regel-pull-request-records"></a>
 
@@ -5451,7 +5453,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Since pull request #4657 the commit of a stored delivery wakes `webhooks.relay` by a database notification, and its pass every second is only the safety net (ADR-4518 section 2); `pulls.read` is unchanged.
     A Reload reads what the hub stored last and orders no comparison with the source.
     A periodic comparison does not log an event it finds as a defect of the event path everywhere.
-    Two ends that keep a finished subagent have no event, so the walk of the job `sessions.end_finished` every 30 seconds finds them ([ADR-4700](adr/4700-a-turn-that-hangs-a-job-nobody-takes-and-a-review-without-a-device.md), amendment PR-5811): a job in a work VM the samples of its device no longer name, and a terminal tunnel whose hub process died without its closing row.
+    Four holds of a finished subagent end without an event, so the walk of the job `sessions.end_finished` every 30 seconds finds their end ([ADR-4700](adr/4700-a-turn-that-hangs-a-job-nobody-takes-and-a-review-without-a-device.md), amendment PR-5811).
+    They are a job in a work VM the samples of its device no longer name, a terminal tunnel whose hub process died without its closing row, an interruption the pass `failover.sweep` ends once the device is back, and a device whose heartbeat is fresh again although its connection never counted as ended.
     [spec/06-web.md](spec/06-web.md) section 1 marks the reads by an interval that document describes.
     [spec/03-api.md](spec/03-api.md), [spec/05-runner.md](spec/05-runner.md), [spec/13-work-vm.md](spec/13-work-vm.md) and [spec/16-ci-runners.md](spec/16-ci-runners.md) mark theirs with one sentence near the top and at individual places, `README.md` the poll of `agent knock`.
     `AGENTS.md` does not name the rule yet
@@ -5511,11 +5514,12 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4 names every step still kept for the person with its group.
   - Schließt: the repair of every place the inventory calls "unintended", the guards of ADR-4749 section 3, and one pull request per group A to D of its section 4
 - Regel / Stelle: [E-109](#e-109) An agent ends with its job
-  - Gebauter Stand heute: An agent outlives its job.
-    A subagent keeps running after its turn, is suspended when idle and is resumed by the next instruction, and a main session rests on its VM between two prompts.
-    The hub ends only a finished review subagent, and only where it leads the pull requests.
+  - Gebauter Stand heute: An agent still outlives its job.
+    The hub ends every finished subagent, whoever leads the pull requests, but at the earliest 15 minutes after the regular end of its turn and only once nothing of it is open ([ADR-4700](adr/4700-a-turn-that-hangs-a-job-nobody-takes-and-a-review-without-a-device.md), amendment PR-5811).
+    Until then the subagent rests, may be suspended when idle and is resumed by an instruction that comes in time; a later instruction is refused with `not_found` and starts no successor.
+    A main session rests on its VM between two prompts.
     Subagents have no archive at the hub, a device keeps stopped VMs and the directories of resting agents, and the states `suspended` and `resuming` and the refusal `vm_full` exist.
-  - Schließt: the steps 2 to 10 of [ADR-5806](adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md), each a pull request of its own and none behind a feature switch
+  - Schließt: the steps 3 to 10 of [ADR-5806](adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md), each a pull request of its own and none behind a feature switch
 - Regel / Stelle: [E-92](#e-92) In sich geschlossene VMs und unabhängige Platzierung
   - Gebauter Stand heute (`develop` 0e570ae): Die VMs einer Session hängen an deren Gerät: die Arbeits-VM (ihr Spiegel kommt vom Gerät der Session), die Browser-VM und, solange es nicht stärker belegt ist, der Subagent; eine Arbeits-VM, die dort nicht passt, kommt nur auf ein anderes Gerät, wenn die ganze Session umzieht, sonst bleibt sie auf dem Gerät der Session.
     Den `test.run` platziert der Hub auf dem am wenigsten belasteten geeigneten Gerät ([ADR-1776](adr/1776-placed-test-runs.md)), solange der Schalter `placed_test_runs` an ist (`src/agent_hub/features.json`); solange er aus ist, läuft der `test.run` wie bisher auf dem Gerät der Session.
