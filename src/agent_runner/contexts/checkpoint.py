@@ -58,7 +58,8 @@ takes the turn's end:
    under the **current** epoch key of the workgroup (`runner.scope_key`), written to the cache; the manifest is signed
    with the device key and the object recorded `sealed` together with the content hash (one transaction); the upload
    task is woken. That transaction first asks again whether the session may have a checkpoint (`store.storable`): one
-   that became the main orchestrator during the export gets none, and the sealed pieces leave the cache (`_record`).
+   that became the main orchestrator during the export, or whose task was wiped meanwhile, gets none, and the sealed
+   pieces leave the cache (`_record`).
 
 Export failures: a guest refusal (`not_found`: no such session - or a guest without the export route, which answers
 the same, HOT-24; `state_conflict`: no conversation yet; `size_exceeded`: transcript over its limit) drops this request
@@ -533,10 +534,11 @@ class Checkpointer:
 
     async def _storable(self, conn: AsyncConnection[Any], sid: str) -> None:
         """`_Stop` when the session became the main orchestrator since `_as_now` (`store.storable`, 05-runner.md
-        section 17.6): its checkpoint is dropped, whatever the export held. The answer holds until the transaction of
-        `conn` ends."""
+        section 17.6), or its task was wiped (`session_gone`): its checkpoint is dropped, whatever the export held. The
+        answer holds until the transaction of `conn` ends."""
         if not await store.storable(conn, sid):
-            raise _Stop("orchestrator_session")
+            gone = await records.get(conn, sid) is None
+            raise _Stop("session_gone" if gone else "orchestrator_session")
 
     async def _record(
         self,

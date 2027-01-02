@@ -13,6 +13,8 @@ The fast path of an idle or suspended session on its own VM falls away, because 
 §§1, 4 and 6 mark the three sentences this replaces, and they describe the built state until steps 4, 5 and 8 of ADR-5806 are merged.
 Step 4 is built with pull request #5835 (amendment of 2027-01-02 below): a subagent that ends gets a final archive at the hub, kept per conversation.
 For main sessions §§1, 4 and 6 still describe the built state.
+Amended by [ADR-5898](5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (2027-01-02, rule [E-112](../KONZEPT.md#e-112)) for the target design: the local files of a session are synchronized to the central store, so what git does not hold is no longer lost with the VM, and a restored session gets its local files back.
+The addendum of 2026-12-12 ("a checkpoint holds no workspace") describes the built state until steps 8, 9 and 10 of ADR-5898 are merged.
 
 - [KONZEPT](../KONZEPT.md): [Idee 39](../KONZEPT.md#k-idee-39), [Idee 40](../KONZEPT.md#k-idee-40), [Idee 43](../KONZEPT.md#k-idee-43), [Idee 44](../KONZEPT.md#k-idee-44), [§16](../KONZEPT.md#k-16)
 - Deviates from DESIGN.md: no

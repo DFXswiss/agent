@@ -233,6 +233,7 @@ async def restore(
         # of it may be stored once it serves the orchestrator
         async with env.sessions.transaction() as conn:
             await store.mark(conn, session.id, env.now())
+        env.marked()
     try:
         async with await env.sessions.client(vm) as guest:
             await guest.orchestrator_import(session.id, state)

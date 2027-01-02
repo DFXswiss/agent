@@ -21,7 +21,8 @@
 A session that is or was the main orchestrator (a row in `runner.orchestrator`, or the lasting mark in
 `runner.orchestrator_session`; 05-runner.md section 17.6) never becomes due: `mark_due`, `mark_periodic` and
 `mark_vm_due` leave it out, and `due` and `due_on_vm` never name it (also a checkpoint that was due before the session
-became the orchestrator). An export that began before asks `storable` before anything of it is stored.
+became the orchestrator). An export that began before asks `storable` before anything of it is stored. The pairing makes
+the row of such a session where it has none, so its rest is reported (`orchestrator.store.mark`, `contexts.rest`).
 
 HOT-24 (ADR-093 addendum): a session *worked* when a prompt was accepted for it on this device (`runner.prompt_delivery`
 `accepted`, `_TURNS`). A request that ended for good is `drop_due` with an outcome: `dropped` (as before), `nothing`
@@ -355,8 +356,11 @@ async def storable(conn: AsyncConnection[Any], session_id: str) -> bool:
     """Whether a checkpoint of the session may be stored: it neither is nor was the main orchestrator. The caller's
     export had a request, so the session has a row here, which stays locked until the transaction ends; a session that
     becomes the orchestrator writes the same row first (`orchestrator.store.mark`). So either that came first and is
-    seen here, or the checkpoint is stored before it and holds nothing of the orchestrator."""
-    await conn.execute("SELECT 1 FROM runner.context_session WHERE session_id = %s FOR UPDATE", (session_id,))
+    seen here, or the checkpoint is stored before it and holds nothing of the orchestrator. Without the row the task was
+    wiped during the export (`taskwipe.wipe`), its mark with it: nothing of it is stored again."""
+    cur = await conn.execute("SELECT 1 FROM runner.context_session WHERE session_id = %s FOR UPDATE", (session_id,))
+    if await cur.fetchone() is None:
+        return False
     # a statement of its own: it sees what was committed while the one before waited for the lock
     cur = await conn.execute(f"SELECT {_NOT_ORCHESTRATOR.format(column='%s::uuid')}", (session_id,))
     row = await cur.fetchone()
