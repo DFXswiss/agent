@@ -869,8 +869,8 @@ _HUB_CLEAN = (
     " AND p.state = 'merged' AND p.written_by <> 'delivery' AND p.read_at >= p.merged_at"
     " AND ((p.review1_on_head AND p.review1_result = 'no_defect'"
     " AND p.review2_on_head AND p.review2_result = 'no_defect')"
-    f" OR ({ROWS_ONLY} AND p.review1_result IS DISTINCT FROM 'defects'"
-    " AND p.review2_result IS DISTINCT FROM 'defects'))"
+    f" OR ({ROWS_ONLY} AND NOT coalesce(p.review1_on_head AND p.review1_result = 'defects', false)"
+    " AND NOT coalesce(p.review2_on_head AND p.review2_result = 'defects', false)))"
     " AND NOT EXISTS (SELECT 1 FROM hub.pull_record b WHERE b.repo_id = p.repo_id AND b.number = p.number"
     " AND b.head_sha = p.head_sha AND b.kind = 'review' AND b.blockers > 0)"
     " AND NOT EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = l.task_id AND m.mode = 'coordinator'"
@@ -881,7 +881,9 @@ _HUB_CLEAN = (
 reviews of the merged head as clean (ADR-4681 section 1; the times as `_CORE_PULL`): the link then waits for no device.
 The pull request is the one the watch names, only while the hub's own records tie it to the link's task
 (`hub.core_pull_task`, as `agent_hub.contexts.watch.PULL_STATE`). A merged pull request of result rows alone
-(`ROWS_ONLY`) owes no review, so it waits for none either unless the newest review of a run names a defect. A merge
+(`ROWS_ONLY`) owes no review, so it waits for none either unless the newest review of a run is one of the merged head
+and names a defect; a defect a review named at an earlier head says nothing of the merged one, as for every merge
+(`core_facts` reads such a review as stale). A merge
 blocker recorded at that head holds whoever reviewed. Anything else - no such row, a missing, stale or unparsed
 review, a defect, a task a person put into the working mode `coordinator`, whose behaviour stays as it is - says
 nothing here, and the link waits for the facts its device reports as before. So it does while something of the task
