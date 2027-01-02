@@ -112,14 +112,15 @@ platform-web-check:
 # platform-e2e: no build, test, service or browser, so the required light job `check` of platform-pr-check runs them for
 # a pull request that changes what they read, and platform-static-e2e-py alone for every other (ADR-902, addendum of
 # #1489, amended by ADR-2546). It needs the installed web/node_modules (`npm ci --prefix web`).
-# Keep ESLint and Prettier independent so make -j4 can schedule both immediately.
+# Keep ESLint and Prettier independent so make -j4 can schedule both immediately. With WEB_BASE in the environment, the
+# merge base of the branch, both read the changed files alone (scripts/web_lint.py).
 platform-static-web: platform-static-web-lint platform-static-web-format platform-static-web-types platform-static-e2e-js platform-static-e2e-py
 
 platform-static-web-lint:
-	cd web && ./node_modules/.bin/eslint . --max-warnings 0
+	$(PYTHON) scripts/web_lint.py eslint
 
 platform-static-web-format:
-	cd web && ./node_modules/.bin/prettier --check .
+	$(PYTHON) scripts/web_lint.py prettier
 
 platform-static-web-types:
 	cd web && npm run typecheck

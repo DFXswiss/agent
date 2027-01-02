@@ -1080,6 +1080,32 @@ def test_the_guard_of_the_web_paths_sees_each_form_of_a_path(text: str, found: s
     assert ts_reads("web/tests/core/a.test.ts", text) == found
 
 
+ESLINT_PARTS = {
+    "@eslint/js",
+    "eslint-config-prettier",
+    "eslint-plugin-react-hooks",
+    "globals",
+    "typescript-eslint",
+    "./eslint/i18n.js",
+}
+"""What the configuration of ESLint for the web client loads. The rules of each judge a file by its own text."""
+NEEDS_MORE = re.compile(r"parserOptions|projectService|TypeChecked|\bimport\(|\brequire\(|getTypeChecker|readFile")
+"""What a rule needs that reads types or another file."""
+
+
+def test_no_rule_of_eslint_judges_a_file_by_another_one() -> None:
+    """The light check lints the changed files of the web client alone (`scripts/web_lint.py`, ADR-2546). A rule that
+    reads types, or a plugin that follows imports, could find something new in a file nobody changed: a configuration
+    with one fails here until that script reads every file again or the plugin is known to judge each file alone."""
+    config = (ROOT / "web/eslint.config.js").read_text(encoding="utf-8")
+    assert set(re.findall(r"^import .* from '([^']+)';$", config, re.M)) == ESLINT_PARTS
+    assert config.count("\nimport ") == len(ESLINT_PARTS)
+    own = (ROOT / "web/eslint/i18n.js").read_text(encoding="utf-8")
+    assert re.findall(r"^import ", own, re.M) == []
+    assert [NEEDS_MORE.findall(text) for text in (config, own)] == [[], []]
+    assert [path.name for path in (ROOT / "web/eslint").iterdir()] == ["i18n.js"]
+
+
 PLANNED_SECONDS = 320.0
 """The most the listed platform tests may hold in `tests/platform/shard_seconds`, in seconds of that table. A table sum
 of about 300 s took 176 and 178 s in the push runs 51555144266 and 51555578349, where the tests run alone, and 320 and
@@ -1112,7 +1138,13 @@ def test_the_light_job_stays_light() -> None:
         for step in job["steps"]
         for found in re.findall(r"scripts/[\w./-]+", str(step.get("run") or ""))
     }
-    assert scripts == {"scripts/check_markdown.py", "scripts/light_consistency.py", "scripts/list_checks.py"}
+    # the last one stands among the paths of the web checks alone: `make platform-static-web` starts it
+    assert scripts == {
+        "scripts/check_markdown.py",
+        "scripts/light_consistency.py",
+        "scripts/list_checks.py",
+        "scripts/web_lint.py",
+    }
 
 
 def test_the_script_runs_exactly_the_listed_tests() -> None:

@@ -839,7 +839,9 @@ jobs:
   # base the step asks for first. The web checks: a dispatch on a feature branch whose own commits change nothing they
   # read (`web_paths`) runs only the Python checks of the E2E harness, whose mypy follows imports into src/. The
   # release build checks (Makefile `platform-web-check`, web/scripts/build-check.mjs): such a dispatch skips them when
-  # the branch changes neither the web client nor a file its build reads (`paths`, all of them among `web_paths`), so
+  # the branch changes neither the web client nor a file its build reads (`paths`, all of them among `web_paths`). ESLint
+  # and Prettier judge each file alone, so they read only those the branch changed since the same merge base
+  # (`WEB_BASE`, scripts/web_lint.py), and every file where there is none or a setting of theirs changed. So
   # wherever they run, the web checks installed web/node_modules with the same `npm ci` and they run `npm run
   # build:check` on it; a checkout without it runs `make platform-web-check`, which installs its own. A push skips both
   # (ADR-1998): develop gets the same `npm ci` and `npm run build:check` in the heavy run `web/build lint and types`, of
@@ -1057,8 +1059,8 @@ jobs:
           web_static() {
             web_paths=(web e2e/platform contracts src/agent_platform/guide.md
               docs/platform/calm-pages-work-packages.md tests/platform/light-consistency.json
-              scripts/light_consistency.py Makefile .github/workflows/platform-pr-check.yml
-              .editorconfig e2e/.editorconfig)
+              scripts/light_consistency.py scripts/web_lint.py Makefile
+              .github/workflows/platform-pr-check.yml .editorconfig e2e/.editorconfig)
             if unchanged "${web_paths[@]}"; then
               echo "the branch changes nothing the web checks read: only the Python checks of the E2E harness run"
               make --output-sync=target PYTHON=python3 platform-static-e2e-py
@@ -1067,7 +1069,7 @@ jobs:
             npm ci --prefix web \
               && python3 -I scripts/light_consistency.py web \
               && python3 -I scripts/light_consistency.py ui \
-              && make -j4 --output-sync=target PYTHON=python3 platform-static-web
+              && WEB_BASE="$base" make -j4 --output-sync=target PYTHON=python3 platform-static-web
           }
           web_build() {
             paths=(web src/agent_platform/guide.md Makefile .github/workflows/platform-pr-check.yml)
