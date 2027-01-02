@@ -667,51 +667,71 @@ _SPREAD_FOUND: LiteralString = (
     " WHERE t.state = 'closed' AND l.outcome IS NULL AND (l.same_tag IS NOT NULL OR EXISTS (SELECT 1 FROM hub.pr_link m"
     " WHERE m.wg_id = l.wg_id AND m.same_epoch = l.epoch AND m.same_tag = l.tag)) AND NOT EXISTS (SELECT 1"
     " FROM hub.pr_link_pull n WHERE n.wg_id = l.wg_id AND n.epoch = l.epoch AND n.tag = l.tag))"
-    # the names of the other links of each group: taken only where they all name one pull request of one organization;
-    # the first name stored gives the source and the namer. The links `m` of a group, as `agent_hub.contexts.same`
-    # reads one: its root and every link marked with it, two lookups by key (an OR over both took 121 ms for 200)
-    " SELECT f.wg_id, f.epoch, f.tag, f.root_epoch, f.root_tag, f.org, f.repo, f.number, f.source, f.namer"
-    " FROM (SELECT u.wg_id, u.epoch, u.tag, u.root_epoch, u.root_tag, min(p.org_id::text) AS org,"
+    # the names of the links of each group, once for the group and not for each of its unnamed links (an unnamed link
+    # has none itself): taken only where they all name one pull request of one organization; the first name stored
+    # gives the source and the namer. The links `m` of a group, as `agent_hub.contexts.same` reads one: its root and
+    # every link marked with it, two lookups by key (an OR over both took 121 ms for 200)
+    ", named AS MATERIALIZED (SELECT u.wg_id, u.root_epoch, u.root_tag, min(p.org_id::text) AS org,"
     " min(p.repo) AS repo, min(p.number) AS number,"
     ' (array_agg(p.source ORDER BY p.named_at, p.epoch, p.tag COLLATE "C"))[1] AS source,'
-    ' (array_agg(p.named_by ORDER BY p.named_at, p.epoch, p.tag COLLATE "C"))[1] AS namer FROM unnamed u'
+    ' (array_agg(p.named_by ORDER BY p.named_at, p.epoch, p.tag COLLATE "C"))[1] AS namer'
+    " FROM (SELECT DISTINCT wg_id, root_epoch, root_tag FROM unnamed) u"
     " JOIN LATERAL (SELECT r.wg_id, r.epoch, r.tag FROM hub.pr_link r WHERE r.wg_id = u.wg_id"
     " AND r.epoch = u.root_epoch AND r.tag = u.root_tag UNION ALL SELECT s.wg_id, s.epoch, s.tag FROM hub.pr_link s"
     " WHERE s.wg_id = u.wg_id AND s.same_epoch = u.root_epoch AND s.same_tag = u.root_tag"
     " AND s.same_tag IS NOT NULL) m ON true"
     " JOIN hub.pr_link_pull p ON p.wg_id = m.wg_id AND p.epoch = m.epoch AND p.tag = m.tag"
-    " GROUP BY u.wg_id, u.epoch, u.tag, u.root_epoch, u.root_tag"
-    " HAVING count(DISTINCT (p.org_id, p.repo, p.number)) = 1 OFFSET 0) f WHERE "
-    # no name for a group with a link the hub's own records tie to another pull request than that name says
+    " GROUP BY u.wg_id, u.root_epoch, u.root_tag HAVING count(DISTINCT (p.org_id, p.repo, p.number)) = 1)"
+    # no name for a group with a link the hub's own records tie to another pull request than that name says: the ties
+    # of a group are read once for it too (for each of 200 unnamed links of one pull request they took 1.3 s)
+    ", tied AS MATERIALIZED (SELECT f.* FROM named f WHERE "
     + held.TIED.format(wg="f.wg_id", root="(f.root_epoch, f.root_tag)", pull="f.org::uuid, f.repo, f.number")
-    + ' IS NOT FALSE ORDER BY f.wg_id, f.epoch, f.tag COLLATE "C" LIMIT %(max)s'
+    + " IS NOT FALSE)"
+    " SELECT u.wg_id, u.epoch, u.tag, u.root_epoch, u.root_tag, f.org, f.repo, f.number, f.source, f.namer"
+    " FROM unnamed u JOIN tied f ON f.wg_id = u.wg_id AND f.root_epoch = u.root_epoch AND f.root_tag = u.root_tag"
+    ' ORDER BY u.wg_id, u.epoch, u.tag COLLATE "C" LIMIT %(max)s'
 )
-"""The candidates of `spread`, read without a lock: each unnamed link with its group's root and the group's one name."""
-_SPREAD: LiteralString = (
-    "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_by, named_at)"
-    " SELECT k.wg_id, k.epoch, k.tag, k.org_id, k.repo, k.number, k.source, k.named_by, %(now)s"
-    " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[], %(root_epochs)s::int[],"
+"""The candidates of `spread`, read without a lock: each unnamed link with its group's root and the group's one name.
+What holds for a group - its one name and that no tie contradicts it - is worked out once per group."""
+_SPREAD_KEYS: LiteralString = (
+    "unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[], %(root_epochs)s::int[],"
     " %(root_tags)s::text[], %(orgs)s::uuid[], %(repos)s::text[], %(numbers)s::int[], %(sources)s::text[],"
     " %(namers)s::uuid[]) AS k(wg_id, epoch, tag, root_epoch, root_tag, org_id, repo, number, source, named_by)"
+)
+"""The candidates `_SPREAD_FOUND` read, as rows `k`."""
+_SPREAD: LiteralString = (
+    # what holds for a group with the name its candidates take, checked once for the group and not for each candidate
+    # (for each of 200 candidates of one pull request the ties alone took 0.9 s)
+    "WITH groups AS MATERIALIZED (SELECT k.* FROM (SELECT DISTINCT wg_id, root_epoch, root_tag, org_id, repo, number,"
+    " source, named_by FROM "
+    + _SPREAD_KEYS
     # under the names lock: still no other name in the group (a name stored since the read is seen here), the root's
     # name and the names of the links marked with it in two lookups by key
-    " WHERE NOT EXISTS (SELECT 1 FROM hub.pr_link_pull p WHERE p.wg_id = k.wg_id AND p.epoch = k.root_epoch"
+    + ") k WHERE NOT EXISTS (SELECT 1 FROM hub.pr_link_pull p WHERE p.wg_id = k.wg_id AND p.epoch = k.root_epoch"
     " AND p.tag = k.root_tag AND (p.org_id, p.repo, p.number) IS DISTINCT FROM (k.org_id, k.repo, k.number))"
     " AND NOT EXISTS (SELECT 1 FROM hub.pr_link m JOIN hub.pr_link_pull p ON p.wg_id = m.wg_id AND p.epoch = m.epoch"
     " AND p.tag = m.tag WHERE m.wg_id = k.wg_id AND m.same_epoch = k.root_epoch AND m.same_tag = k.root_tag"
     " AND m.same_tag IS NOT NULL"
     " AND (p.org_id, p.repo, p.number) IS DISTINCT FROM (k.org_id, k.repo, k.number))"
-    # and what else the candidates were read by: the link's root, the name it takes and the ties of its group
-    " AND EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.wg_id = k.wg_id AND l.epoch = k.epoch AND l.tag = k.tag"
-    " AND l.outcome IS NULL"
-    " AND (coalesce(l.same_epoch, l.epoch), coalesce(l.same_tag, l.tag)) = (k.root_epoch, k.root_tag))"
+    # and what else the candidates were read by: the name they take and the ties of their group
     " AND EXISTS (SELECT 1 FROM "
     + held.MEMBERS.format(wg="k.wg_id", root="(k.root_epoch, k.root_tag)")
     + " JOIN hub.pr_link_pull p ON p.wg_id = g.wg_id AND p.epoch = g.epoch AND p.tag = g.tag"
     " WHERE (p.org_id, p.repo, p.number, p.source) = (k.org_id, k.repo, k.number, k.source)"
     " AND p.named_by IS NOT DISTINCT FROM k.named_by) AND "
     + held.TIED.format(wg="k.wg_id", root="(k.root_epoch, k.root_tag)", pull="k.org_id, k.repo, k.number")
-    + ' IS NOT FALSE ORDER BY k.wg_id, k.epoch, k.tag COLLATE "C" ON CONFLICT (wg_id, epoch, tag) DO NOTHING'
+    + " IS NOT FALSE)"
+    " INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_by, named_at)"
+    " SELECT k.wg_id, k.epoch, k.tag, k.org_id, k.repo, k.number, k.source, k.named_by, %(now)s FROM "
+    + _SPREAD_KEYS
+    + " JOIN groups d ON d.wg_id = k.wg_id AND d.root_epoch = k.root_epoch AND d.root_tag = k.root_tag"
+    " AND (d.org_id, d.repo, d.number, d.source) = (k.org_id, k.repo, k.number, k.source)"
+    " AND d.named_by IS NOT DISTINCT FROM k.named_by"
+    # each candidate itself: still without an outcome and with the root it was read with
+    " WHERE EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.wg_id = k.wg_id AND l.epoch = k.epoch AND l.tag = k.tag"
+    " AND l.outcome IS NULL"
+    " AND (coalesce(l.same_epoch, l.epoch), coalesce(l.same_tag, l.tag)) = (k.root_epoch, k.root_tag))"
+    ' ORDER BY k.wg_id, k.epoch, k.tag COLLATE "C" ON CONFLICT (wg_id, epoch, tag) DO NOTHING'
     " RETURNING wg_id, epoch, tag"
 )
 """The names of `spread`'s candidates, under the names lock: by key, each only while the link still has the root it was
@@ -1106,34 +1126,40 @@ def _settle_sql() -> LiteralString:
     second = {"p": "p", "cr": "cr", "cp": "cp", "w": "w"}
     state0, state1 = _STATE.format(**first), _STATE.format(**second)
     return (
-        # 1. the links, `FOR KEY SHARE` in key order without waiting (a link a person changes is left to the next pass)
-        "WITH links AS (SELECT l.wg_id, l.epoch, l.tag, coalesce(l.same_epoch, l.epoch) AS root_epoch,"
-        " coalesce(l.same_tag, l.tag) AS root_tag FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
+        # 0. the links that would change, each with its group's root and its name, read without a lock
+        "WITH changing AS MATERIALIZED (SELECT l.wg_id, l.epoch, l.tag, coalesce(l.same_epoch, l.epoch) AS root_epoch,"
+        " coalesce(l.same_tag, l.tag) AS root_tag, p0.org_id, p0.repo, p0.number FROM hub.pr_link l"
+        " JOIN hub.task t ON t.id = l.task_id"
         " JOIN hub.pr_link_pull p0 ON p0.wg_id = l.wg_id AND p0.epoch = l.epoch AND p0.tag = l.tag"
         + _PULL.format(**first)
         + " {watcher} WHERE t.state = 'closed' AND l.outcome IS NULL AND {unwatched}"
-        " AND w0.state IS DISTINCT FROM 'merged' AND CASE WHEN "
+        " AND w0.state IS DISTINCT FROM 'merged' AND "
         + _CHANGES.format(s=state0, w="w0")
-        # which pull request the group is, only for a link that would change: as a condition of its own the planner may
-        # look it up for every named link before the watch row is joined
-        + " THEN "
-        + _GROUPS_OWN.format(
-            wg="l.wg_id",
-            root="(coalesce(l.same_epoch, l.epoch), coalesce(l.same_tag, l.tag))",
-            pull="p0.org_id, p0.repo, p0.number",
-        )
-        + ' END ORDER BY l.wg_id, l.epoch, l.tag COLLATE "C" LIMIT %(max)s FOR KEY SHARE OF l SKIP LOCKED),'
+        # which pull request a group is, only for the groups of links that would change, and once for each group and
+        # name and not for each link: the ties of a group are read for all its links (for each of 200 links of one
+        # pull request they took 2.6 s)
+        + "), own AS MATERIALIZED (SELECT d.wg_id, d.root_epoch, d.root_tag, d.org_id, d.repo, d.number"
+        " FROM (SELECT DISTINCT wg_id, root_epoch, root_tag, org_id, repo, number FROM changing) d WHERE "
+        + _GROUPS_OWN.format(wg="d.wg_id", root="(d.root_epoch, d.root_tag)", pull="d.org_id, d.repo, d.number")
+        # 1. the links, `FOR KEY SHARE` in key order without waiting (a link a person changes is left to the next pass)
+        + "), links AS (SELECT l.wg_id, l.epoch, l.tag, c.root_epoch, c.root_tag FROM hub.pr_link l"
+        " JOIN changing c ON c.wg_id = l.wg_id AND c.epoch = l.epoch AND c.tag = l.tag"
+        " JOIN own o ON o.wg_id = c.wg_id AND o.root_epoch = c.root_epoch AND o.root_tag = c.root_tag"
+        " AND (o.org_id, o.repo, o.number) = (c.org_id, c.repo, c.number)"
+        " WHERE l.outcome IS NULL"
+        " AND (coalesce(l.same_epoch, l.epoch), coalesce(l.same_tag, l.tag)) = (c.root_epoch, c.root_tag)"
+        ' ORDER BY l.wg_id, l.epoch, l.tag COLLATE "C" LIMIT %(max)s FOR KEY SHARE OF l SKIP LOCKED),'
         # 2. their naming rows, `FOR UPDATE` in key order without waiting (a member's rename is left to the next pass);
         # the state is taken from the locked row, so a rename committed meanwhile is read in its new, unread form, and
-        # so is the name that has to be the group's
+        # so is the name that has to be the group's: a name that is not the one `own` judged settles nothing
         " named AS MATERIALIZED (SELECT p.wg_id, p.epoch, p.tag, "
         + state1
         + " AS pull, w.tag IS NULL AS missing FROM links k"
         " JOIN hub.pr_link_pull p ON p.wg_id = k.wg_id AND p.epoch = k.epoch AND p.tag = k.tag"
         + _PULL.format(**second)
-        + " WHERE "
-        + _GROUPS_OWN.format(wg="k.wg_id", root="(k.root_epoch, k.root_tag)", pull="p.org_id, p.repo, p.number")
-        + ' ORDER BY p.wg_id, p.epoch, p.tag COLLATE "C" FOR UPDATE OF p SKIP LOCKED),'
+        + " WHERE EXISTS (SELECT 1 FROM own o WHERE o.wg_id = k.wg_id AND o.root_epoch = k.root_epoch"
+        " AND o.root_tag = k.root_tag AND (o.org_id, o.repo, o.number) = (p.org_id, p.repo, p.number))"
+        ' ORDER BY p.wg_id, p.epoch, p.tag COLLATE "C" FOR UPDATE OF p SKIP LOCKED),'
         # 3. their existing watch rows, `FOR UPDATE` in key order without waiting (one a device's report holds is left
         # to the next pass); the state is read under that lock
         " watched AS MATERIALIZED (SELECT w.wg_id, w.epoch, w.tag, w.state FROM hub.pr_link_watch w"

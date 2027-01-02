@@ -3,8 +3,8 @@
 that ended, every link named in the clear, 20 involvement rows per link. On top of that seed the 20 repositories are
 core ones a reader keeps (`hub.core_repo`), 200 open links of closed tasks are marked same with a link that ended
 (`groups`) - in two distributions, each test once with either (`DISTRIBUTIONS`): 200 pairs, and one pull request of all
-200 links with one root, whose links each find 200 others -, and every link has a watch row that names the pull request of its group's root, which `hub.core_pull_task`
-ties to the link's task - but the roots in `Tied.untied`, which stay without a tie.
+200 links with one root, whose links each find 200 others -, and every link has a watch row that names the pull
+request of its group's root, which `hub.core_pull_task` ties to the link's task - but the roots in `Tied.untied`, which stay without a tie.
 
 - `WORK pulls.linked_tied`: the transactions of `agent_hub.pulls.linked` that read the ties of a group, each from its
   begin to the end of its commit - `spread` naming `SETTLE_MAX` links (`_SPREAD_FOUND`, `_SPREAD`), `settle` settling
@@ -132,9 +132,15 @@ class Tied:
     roots: dict[str, str]
 
     def ends_taken_back(self) -> list[tuple[str, int]]:
-        """What `ROOTS` gives for `renamed` after a rename: `checking` for each link whose root has no tie, so its end
-        was taken back, and `merged` for each link whose root the hub's records tie to its pull request."""
-        states = Counter("checking" if self.roots[tag] in self.untied else "merged" for tag in self.renamed)
+        """What `ROOTS` gives for `renamed` after a rename: `checking` for each link whose root has no tie and whose
+        group has no link that keeps the old name, so the root's end was taken back, and `merged` for each other one:
+        a root the hub's records tie to its pull request keeps its end, and so does the root of the one large group,
+        whose other links still say that pull request."""
+        stays = {self.roots[tag] for tag in self.members if tag not in self.renamed}
+        states = Counter(
+            "checking" if self.roots[tag] in self.untied and self.roots[tag] not in stays else "merged"
+            for tag in self.renamed
+        )
         return sorted(states.items())
 
 
