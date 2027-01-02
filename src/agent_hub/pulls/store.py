@@ -16,7 +16,7 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
 - `set_read_failure`: the newest failed read of a repository (`Failure`: GitHub's code, status and message and the
   App's rate budget then, ADR-1316 P5); `write_repo` clears it, so it stands while no reconciliation succeeded since.
 - `write_branch`: a listed branch's head, CI and checks; a head no delivery brought makes the kept facts of the open
-  pull requests into it old where the platform runs the light checks of the repository (`BASE_UNKNOWN`); an answer
+  pull requests into it old where the platform runs the light checks of the repository (`moves.OUTDATE`); an answer
   that names another head than the row writes nothing when the branch moved while GitHub was asked
   (`BranchWritten.older`).
 - `stored_pulls`: the state fields of the stored pull requests of a repository (with base, head and `counted`, and
@@ -49,7 +49,7 @@ count for nothing. Which rows count is written once, in `agent_hub.pulls.review_
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from operator import itemgetter
@@ -653,22 +653,6 @@ def lock_branches(connection: Any, repo: Repo, branches: Sequence[Branch]) -> No
         lock_head(connection, repo.id, sha)
 
 
-BASE_UNKNOWN = (
-    "UPDATE hub.core_pull SET mergeable_current = false,"
-    " changed_at = GREATEST(%(now)s, changed_at, read_at) + interval '1 microsecond'"
-    " WHERE (repo_id, number) IN (SELECT repo_id, number FROM hub.core_pull WHERE repo_id = %(repo)s"
-    " AND base = %(base)s AND state = 'open' ORDER BY number FOR NO KEY UPDATE)"
-    " RETURNING number"
-)
-"""The merge state of every open pull request into a base whose head a read found elsewhere is not current: GitHub
-computed it for the head before (`write_branch`), as the hand-off of a push says. `changed_at` moves beyond the row's
-newest time with it, as `agent_hub.pulls.handoff.OUTDATED` moves it for a delivery: in the same statement, so each row
-is written once while a route may wait for it (hub migration `20270101031900_core_pull_own_change` lets the trigger of
-the table keep the time). The rows are found by the partial
-index `core_pull_open_counts` (the repository's open pull requests) and written by the unique key, locked in the order
-of their numbers after the row of the branch, as that hand-off locks them. The reconciliation that wrote the branch
-reads each of the numbers returned again (`agent_hub.pulls.reader.Reader.reconcile`), which computes the derived
-columns."""
 _TOUCHED = (
     "SELECT number FROM hub.core_pull WHERE repo_id = %(repo)s AND number = ANY(ARRAY("
     "SELECT p.number FROM unnest(%(names)s::text[], %(heads)s::text[]) AS n (name, head_sha)"
@@ -682,15 +666,21 @@ the open ones into a branch that moved (index `core_pull_open_counts`) and those
 of a changed check locks (index `core_pull_head_sha`), each locked by the unique key."""
 
 
-def lock_pulls(connection: Any, repo: Repo, branches: Sequence[Branch]) -> None:
+def lock_pulls(connection: Any, repo: Repo, branches: Sequence[Branch]) -> frozenset[int]:
     """Take the locks of what a page's `branches` reach before the first of them is written, after those of
-    `lock_branches` and the repository's row (`agent_hub.pulls.locks`): the heads of the repository, then the pull
-    requests the writes reach (`_TOUCHED`), so that the writes of one branch after the other lock none out of order."""
+    `lock_branches` and the repository's row (`agent_hub.pulls.locks`): the heads of the repository, the rows of the
+    branches, then the pull requests the writes reach (`_TOUCHED`), so that the writes of one branch after the other
+    lock none out of order. The numbers locked, which `write_branch` takes as `reached`: a delivery that opens a pull
+    request again or moves it to another base takes no lock of the heads, so it may add one to those of a branch after
+    this statement, and locked then it would come behind the larger ones."""
     locks.lock_heads(connection, repo.id)
     found = [(branch.name, branch.head_sha) for branch in branches if branch.head_sha is not None]
-    if found:
-        names, heads = zip(*found, strict=True)
-        connection.execute(_TOUCHED, {"repo": repo.id, "names": list(names), "heads": list(heads)})
+    if not found:
+        return frozenset()
+    names, heads = zip(*found, strict=True)
+    locks.lock_branches(connection, repo.id, names)
+    asked = {"repo": repo.id, "names": list(names), "heads": list(heads)}
+    return frozenset(row[0] for row in connection.execute(_TOUCHED, asked).fetchall())
 
 
 class BranchWritten(NamedTuple):
@@ -713,6 +703,7 @@ def write_branch(
     *,
     written: datetime | None = None,
     late: bool = False,
+    reached: Collection[int] | None = None,
 ) -> BranchWritten:
     """A listed branch's head and CI with its checks, under the locks of `lock_branches` and `lock_pulls`, which the
     caller took for all branches it writes before the first; whether its head, CI or a check changed, and the open pull
@@ -724,9 +715,11 @@ def write_branch(
     out of order, `agent_hub.pulls.handoff._push`), which counts as a move like a push (`moves.move`). What the hub
     keeps of the open pull requests into it was computed for the head before: their merge state is not current any
     more, and their kept facts, which where the platform runs the light checks judged the aggregate under the
-    definition at that head, decide nothing and are built again (`BASE_UNKNOWN`, ADR-3826, #4601). `written` is the
+    definition at that head, decide nothing and are built again (`moves.outdate`, ADR-3826, #4601). `written` is the
     hub's time after GitHub answered (default `now`, the time before the read): facts of a build begun until then may
-    have read the older tip.
+    have read the older tip. Written are the pull requests `reached` alone (default: every one), those `lock_pulls`
+    locked. One that came to the branch since needs nothing: the delivery that opened it again or gave it this base
+    made its merge state not current and its facts old (`handoff.write_pull`), and it asks for a read of its own.
 
     `late` says that the branch moved after the read asked GitHub (`moves.since`): a delivered push, also a forced one
     back to an earlier head, or a head another read found. When the answer then names another head than the row, or no
@@ -737,7 +730,8 @@ def write_branch(
     checks under their own order (`_write_checks`), and the row's time never goes back."""
     outdated: frozenset[int] = frozenset()
     row = connection.execute(
-        "SELECT head_sha, ci, ci_counts, lists_sha FROM hub.core_branch WHERE repo_id = %s AND name = %s FOR UPDATE",
+        "SELECT head_sha, ci, ci_counts, lists_sha FROM hub.core_branch WHERE repo_id = %s AND name = %s"
+        " FOR NO KEY UPDATE",  # the mode of the update, as `locks.lock_branches` took it
         (repo.id, branch.name),
     ).fetchone()
     if late and row is not None and row[0] != branch.head_sha:
@@ -747,8 +741,7 @@ def write_branch(
     before = None if row is None else tuple(row[:3])
     if before is not None and before[0] != branch.head_sha:
         moves.move(connection, repo.id, repo.org_id, branch.name, written or now)
-        moved = {"now": written or now, "repo": repo.id, "base": branch.name}
-        outdated = frozenset(row[0] for row in connection.execute(BASE_UNKNOWN, moved).fetchall())
+        outdated = moves.outdate(connection, repo.id, branch.name, written or now, reached=reached)
     checks, ci, counts, waits = _write_checks(connection, repo, branch.head_sha, branch.checks, now=now)
     connection.execute(
         "UPDATE hub.core_branch SET head_sha = %s, lists_sha = %s, ci = %s, ci_counts = %s,"
@@ -962,9 +955,9 @@ class Context:
     """The switch `task_todos` (`agent_hub.records.contained.on`): a write that makes a release pull request new or
     changes its state, base or head, or that links a merged pull request to a task by its title, queues the count of
     the repository's release pull requests at its end (`write_pull`); off, it runs not one statement more."""
-    seen: int | None = None
-    """The number of the repository's newest move before the read asked GitHub (`moves.newest`): an answer whose base
-    moved after it is no current merge state; None for a writer whose answer no push can have overtaken, and then
+    seen: moves.Mark | None = None
+    """What the hub knew of the repository's branches before the read asked GitHub (`moves.newest`): an answer whose
+    base moved after it is no current merge state; None for a writer whose answer no push can have overtaken, and then
     nothing is compared."""
 
 

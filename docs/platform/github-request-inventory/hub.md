@@ -595,8 +595,8 @@ Each event with its handler in `pulls/handoff.py`, what it writes from the paylo
   - Written: the branch's head and CI.
   - Queued: the branch, reason `push`.
 - **`push` to any branch** (`_push`):
-  - Written: `mergeable_current` false on the open pulls into it, since #4601 also where the hub does not list the branch.
-  - Written: the number of the branch's newest move, `hub.core_base_move`, also while the repository is not listed (#4884).
+  - Written: `mergeable_current` false on the open pulls into it, since #4601 also where the hub does not list the branch, and since #5668 also while the repository is not listed and after a hand-off that failed.
+  - Written: the number of the branch's newest move, `hub.core_base_move`, also while the repository is not listed (#4884); since #5668 by the trigger of `hub.core_branch_place`, so also where the rest of the hand-off fails.
   - Queued: every open pull into it (reason `base_moved`) and every open pull with that head branch (reason `push`).
 - **`issues`** (`_issues`):
   - Written: nothing.

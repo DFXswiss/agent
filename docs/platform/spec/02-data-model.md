@@ -1364,8 +1364,9 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
   - Notes: the newest move of each branch of a core repository, listed or not (hub migration `20261231205000_core_base_move`, `agent_hub.pulls.moves`).
     `20270102001000_core_base_move_repo` adds the foreign key, because it locks `core_repo` and so has to run after the lock step of its release.
     `moved` counts up over all branches of a repository, given under the lock of its heads, so it never goes back when a branch does.
-    A delivered push writes it, also while the repository is not listed, and so does a head the reconciliation finds elsewhere.
-    A read of the reader compares with it whether a branch moved after it asked GitHub.
+    Every delivered push gets its number from the trigger `core_branch_place_move` of `core_branch_place` (hub migration `20270102043552_core_branch_place_move`), whichever version of the hub takes it, also while the repository is not listed and where the rest of the hand-off fails.
+    A head the reconciliation finds elsewhere gives one too, and so does a merge the hub completed.
+    A read of the reader compares with it, and with the kept heads of the branches, whether a branch moved after it asked GitHub.
     Never deleted (E-66); an overwrite keeps no version, since both columns only say how often the branch moved.
 
 #### 2.4.3 Shared sessions (KOR-46, ADR-083)
@@ -2829,6 +2830,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Keys: PK (`repo_id`, `name`)
   - Notes: whether a branch of a listed core repository is there, one row per branch pushed or deleted since hub migration `20270101060000_core_branch_place`, written with a delivered push (`agent_hub.pulls.handoff.signs`), also when the rest of its hand-off fails and while the repository is not listed.
     A push GitHub made before the kept one changes nothing, whenever it is delivered.
+    Each delivered push also gets its number in `core_base_move`, by the trigger `core_branch_place_move` before the insert.
     A push and a deletion of the same second, or one of them without GitHub's time, prove no order: `present` is NULL until a push of a later second.
     `pushed_at` is then the latest time either of them can have happened, for one without GitHub's time that of its delivery.
     `GET /v1/device/core-writer/{owner}/{name}` reads it: a write of a task (`core_head_write`) counts until a later deletion, by the time its operation began, and after a later lost push (`gh_delivery_gap`) neither the row nor a write from before it counts.
@@ -4403,6 +4405,7 @@ row only when one of them changed; empty: every column), 5 the digested columns,
 changed kept columns are all bump columns writes no row, any other change keeps the bump columns' old values with the
 rest.
 Only `dfx_issuer` (`announced_at`) and `personal_rules_use` (`set_at`) pass it.
+An update of `core_pull` that changes only the merge state, what the hub derives from it and bump columns takes a short way through the function, which writes the same row without turning both rows into JSON (migration `20270102044800_row_history_merge_state`, ADR-3826, fifth amendment).
 `vm.state_at` is no bump column
 (its version keeps the time a VM entered its state), and neither is `set_at` of `subscription_use` and `mailbox_use`
 (no insert is kept, so the first update's version keeps the time a release began): their writers

@@ -423,7 +423,7 @@ def _branch_order(writer: psycopg.Connection[Any], repo: UUID, now: datetime) ->
     names = [f"release/{n}" for n in range(1, BRANCHES + 1)]
     # the first call of each is the one measured: none before it may warm the statement (Review 2 of #5265)
     mark = _from_the_first("the newest move", lambda: pulls_moves.newest(writer, repo))
-    assert mark == BRANCHES
+    assert mark.number == BRANCHES
     _from_the_first("the number of a move", lambda: pulls_moves.move(writer, repo, ORG, BRANCH, now))
     moved = _from_the_first("the branches that moved since", lambda: pulls_moves.since(writer, repo, names, mark))
     assert moved == {BRANCH}

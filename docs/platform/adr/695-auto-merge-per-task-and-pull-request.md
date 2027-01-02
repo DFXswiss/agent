@@ -1126,18 +1126,16 @@ A read of a pull request that began before the hub handed a delivery of it over 
 A listed branch is not ordered by a time but by the number of its newest move, which only goes up (`agent_hub.pulls.moves`, ADR-3826, fourth amendment, point 1).
 When it moved between the read's request and the write - a delivered push, also a forced one back to an earlier head, or another read's head - and the answer names another head than the row or no branch, the row keeps its head: the branch is read again, the blob IDs of its lists that the same answer named are not kept, and the reconciliation is not marked (`store.BranchWritten.older`).
 A check of the head is no move and changes only `hub.core_branch.read_at`, so continuous checks refuse no reconciliation, also after a push whose delivery is late or lost (Review 2 of #4838).
-A push is numbered whether the hub lists the branch or not, and also while the repository itself is not listed (`handoff._move_unlisted`).
+A push is numbered whether the hub lists the branch or not, and also while the repository itself is not listed: the database gives the number with the place of the branch, which every version of the hub writes first (trigger `core_branch_place_move`, ADR-3826, fifth amendment, point 1).
 So a base that was unlisted, pushed and listed again, or listed, pushed and unlisted again, while GitHub was asked counts as moved without a comparison of when it was listed (follow-up of #5195).
 A branch that is unlisted when the answer is written takes no older head either once it was pushed: that push has its number too (follow-up of #5265).
 Listing or unlisting alone moves no branch and gives no number: without a push in between the answer is still the one of the branch's head, and it is written, also to a branch that is unlisted by then.
-A push to an unlisted branch that got no number, because its delivery was lost or a hub of the version before took it, is not seen at that write: the branch is listed again with the head of the answer, and the first reconciliation after that reads it as it is.
+A push to an unlisted branch that got no number, because its delivery was lost, is not seen at that write: the branch is listed again with the head of the answer, and the first reconciliation after that reads it as it is.
 Until then no row could name the pushed head, whether the answer was written or not, so no time of the list is compared for it.
 A branch listed again always gets a later `listed_at` than before, also where the clocks of the hub's processes show the same time or an earlier one, so no listing looks like the one before (follow-up of #5321).
-While a hub of the version before the numbers runs beside this one (a rolling start), what it writes has no number, so an answer under way is not refused for it.
-A reconciliation that GitHub answered with the branch's present head then writes that head over the older one that hub stored, and is marked.
-One that GitHub answered before a push that hub took sets the head back, and a pull request read before that push keeps its older merge state as current.
-The first reconciliation that began after the last write of that hub puts both right: it finds the branch at another head, which is a move, or the merge state different from GitHub's list, and reads the pull requests again.
-Nothing holds the older hub back: it stops with the start that replaces it, and a fence for that minute would need a rule in the database that outlives it.
+While a hub of the version before runs beside this one (a rolling start), a push it takes has its number from the database, as one this hub takes.
+The reconciliation of that hub writes a head it found elsewhere without a number, so a kept head that is another one than when the read began counts as a move too (`moves.since`).
+So an answer under way is refused for either, and neither sets the head of a branch back nor keeps an older merge state as current (ADR-3826, fifth amendment, point 1).
 An answer that names the stored head writes as before, its checks under their own order, and the row keeps the newer time.
 A read that began at the same time as the stored one still writes, so equal facts stay a write without a change.
 This leaves a gap (to-do 221): reads that began at the same time, or in processes whose clocks differ, are not ordered, and of two such reads the later write stands.

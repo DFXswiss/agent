@@ -1151,6 +1151,11 @@ _BASE_MOVED = (
 """The other open pull requests of a base that just moved, but, unless `every`, those whose head changes no migration:
 their facts are older than their newest change now, so no decision takes them before the next build
 (`hubfacts.fresh`)."""
+_MERGED_INTO: LiteralString = (
+    "SELECT id FROM hub.core_repo WHERE org_id = %(org)s AND full_name = %(repo)s ORDER BY id"
+)
+"""The rows of the merged request's repository, listed or not, none for one the hub does not keep; in the order every
+writer of several takes them (`agent_hub.pulls.locks`, point 2)."""
 
 
 def _base_moved(pool: Pool, now: datetime, row: tuple[Any, ...]) -> None:
@@ -1158,10 +1163,20 @@ def _base_moved(pool: Pool, now: datetime, row: tuple[Any, ...]) -> None:
     two pull requests may add the same number, each sound on the base before the merge. In a repository whose light
     checks the platform runs, that of every other pull request of the base: the merge may have changed the definition
     of the checks they passed under (ADR-3826, #4579). It is kept before the request ends, and a base runs one request
-    at a time, so the next one never sees the older judgement, however late GitHub's push event comes."""
+    at a time, so the next one never sees the older judgement, however late GitHub's push event comes.
+
+    The merge moved the base, so it counts as a move of it (`agent_hub.pulls.moves`, ADR-3826, fifth amendment): an
+    answer GitHub gave a read before the merge is no current merge state, also where it is written before that push
+    event. The push has a number of its own, which costs such a read one request more. The lock of the heads comes
+    before the rows (`agent_hub.pulls.locks`)."""
+    from agent_hub.pulls import locks, moves  # noqa: PLC0415 - the pulls area imports auto-merge, which imports this area
+
     keys = {"org": row[ORG], "repo": row[REPO], "base": row[BASE], "number": row[NUMBER], "now": now}
     keys["every"] = light.platform_runs(str(row[REPO]))
     with pool.connection() as connection, connection.transaction():
+        for (repo_id,) in connection.execute(_MERGED_INTO, keys).fetchall():
+            locks.lock_heads(connection, repo_id)
+            moves.move(connection, repo_id, row[ORG], str(row[BASE]), now)
         connection.execute(_BASE_MOVED, keys)
     _facts_outdated()
 

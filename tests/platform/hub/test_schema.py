@@ -289,6 +289,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("community_reader_member",),
             ("community_reader_posted",),
             ("community_reader_removed",),
+            # the number of a delivered push, whichever hub takes it (ADR-3826, migration core_branch_place_move)
+            ("core_branch_place_move",),
             # how many pull requests are in question for a red branch and how many checks are red on it (KONZEPT E-101,
             # migration 20270101073000_core_branch_stored_figures)
             ("core_branch_red_cause_pulls_total",),
@@ -879,6 +881,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "core_pull_decision_blockers_total",  # migration 20261229125830_decision_blockers_total
         "core_pull_overview_size",  # migration 20261231082400_pull_overview_size
         "core_pull_overview_unsettled",  # migration 20270101235000_pull_overview_unsettled
+        "core_branch_place_move",  # the number of a delivered push (ADR-3826)
         "core_branch_red_checks_total",  # migration 20270101073000_core_branch_stored_figures
         "core_branch_red_cause_pulls_total",
         "core_pull_merge_state",  # migration 20261231145500_core_pull_merge_state

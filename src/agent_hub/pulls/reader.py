@@ -730,7 +730,7 @@ class Reader:
 
     def _stored(
         self, context: Any, repo: store.Repo, now: datetime, *, records: bool
-    ) -> tuple[dict[int, store.Stored], Any, int]:
+    ) -> tuple[dict[int, store.Stored], Any, moves.Mark]:
         """The stored rows of the repository's pull requests, what the first page asks GitHub about the default branch
         - the kept tip and the heads the merge owner's proofs rest on whose time has come at `now` (`heads.wanted`,
         ADR-695 addendum of 2026-12-30) -, and the number of the newest move of a branch (`moves.newest`), all read
@@ -1183,7 +1183,7 @@ class Reader:
         *,
         ask: Any,
         answers: Mapping[str, bool | None],
-        mark: int,
+        mark: moves.Mark,
     ) -> tuple[bool, frozenset[int], str | None, bool] | None:
         """Write the repository and its listed branches from the first page, and first GitHub's answers of the default
         branch's ancestry for `ask` (`heads.answered`, which orders its reads itself); `now` is the hub's time before
@@ -1226,11 +1226,11 @@ class Reader:
             outdated: frozenset[int] = frozenset()
             refused: set[str] = set()
             relisted = False
-            store.lock_pulls(connection, repo, page.branches)
+            reached = store.lock_pulls(connection, repo, page.branches)
             late = moves.since(connection, repo.id, [branch.name for branch in page.branches], mark)
             for branch in page.branches:
                 wrote, moved, older, listed, waits = store.write_branch(
-                    connection, repo, branch, now, written=context.clock(), late=branch.name in late
+                    connection, repo, branch, now, written=context.clock(), late=branch.name in late, reached=reached
                 )
                 changed, outdated, relisted = wrote or changed, outdated | moved, relisted or listed
                 refused.update([branch.name] if older else [])

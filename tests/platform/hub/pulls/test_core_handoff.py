@@ -2474,33 +2474,69 @@ def test_a_push_to_an_unlisted_base_outdates_its_pull_requests_as_one_to_a_liste
     assert row(writer, 13, "mergeable_current, changed_at") == {"mergeable_current": True, "changed_at": FIXED_NOW}
     assert writer.execute("SELECT count(*) FROM hub.core_branch WHERE name = 'release/next'").fetchone() == (0,)
     # the merge state is not current any more: only the outdating itself is left to do, where the platform runs the
-    # light checks. What tells a read under way of the push is the number of the move, of any branch (`moves.move`)
+    # light checks. What tells a read under way of the push is the number of the move, of any branch (`moves`)
     marks = [moves.newest(writer, repo)]
     hand(writer, "push", gh.push(double(), "refs/heads/release/next", DEVELOP_NEXT, FAR, 1200), 4, at=120)
     assert (row(writer)["changed_at"] >= FIXED_NOW + timedelta(seconds=120)) is platform
     marks.append(moves.newest(writer, repo))
-    assert marks == [1, 2]
-    assert moves.since(writer, repo, ["develop", "release/next"], 1) == {"release/next"}
+    assert [mark.number for mark in marks] == [1, 2]
+    assert moves.since(writer, repo, ["develop", "release/next"], marks[0]) == {"release/next"}
 
 
 def test_a_push_is_numbered_once_also_while_its_repository_is_not_listed(writer: Connection) -> None:
     """A read that began before the repository left the list may write after it came back (follow-up of #5195): only the
-    number tells it of the push in between. Nothing else of the pull requests is written for it, a tag moves no branch,
-    and a repository the hub never listed has no row to number."""
+    number tells it of the push in between. The merge state of the pull requests into the branch is not current from
+    then on, those into another one stay (Review 2 of #4884, finding C, red while the rows stayed as they were); a tag
+    moves no branch, and a repository the hub never listed has no row to number."""
     repo = listed(writer)
     opened(writer, base="release/next")
-    hand(writer, "push", gh.push(double(), "refs/heads/develop", DEVELOP, DEVELOP_NEXT, 1100), 2)
-    assert moves.newest(writer, repo) == 1
+    opened(writer, 13, seq=2)
+    hand(writer, "push", gh.push(double(), "refs/heads/develop", DEVELOP, DEVELOP_NEXT, 1100), 3)
+    mark = moves.newest(writer, repo)
+    assert mark.number == 1
+    writer.execute("UPDATE hub.core_pull SET mergeable = 'clean', mergeable_current = true")
     writer.execute("UPDATE hub.core_repo SET unlisted_at = %s", (FIXED_NOW,))
-    before = row(writer)
-    assert hand(writer, "push", gh.push(double(), "refs/heads/release/next", DEVELOP, FAR, 1200), 3, at=60) == []
-    assert row(writer) == before
-    assert moves.newest(writer, repo) == 2
-    assert moves.since(writer, repo, ["develop", "release/next"], 1) == {"release/next"}
-    hand(writer, "push", gh.push(double(), "refs/tags/v1", "0" * 40, FAR, 1300), 4)
-    hand(writer, "push", gh.push(double("Other"), "refs/heads/develop", DEVELOP, FAR, 1400), 5)
-    assert moves.newest(writer, repo) == 2
+    before, other = row(writer), row(writer, 13)
+    assert hand(writer, "push", gh.push(double(), "refs/heads/release/next", DEVELOP, FAR, 1200), 4, at=60) == []
+    written = {"mergeable_current": False, "changed_at": FIXED_NOW + timedelta(seconds=60, microseconds=1)}
+    assert row(writer) == {**before, **written}
+    assert row(writer, 13) == other
+    assert moves.newest(writer, repo).number == 2
+    assert moves.since(writer, repo, ["develop", "release/next"], mark) == {"release/next"}
+    hand(writer, "push", gh.push(double(), "refs/tags/v1", "0" * 40, FAR, 1300), 5)
+    hand(writer, "push", gh.push(double("Other"), "refs/heads/develop", DEVELOP, FAR, 1400), 6)
+    assert moves.newest(writer, repo).number == 2
     assert writer.execute("SELECT count(DISTINCT repo_id) FROM hub.core_base_move").fetchone() == (1,)
+
+
+@pytest.mark.parametrize("breaks", ["the hand-off", "the hand-off and the outdating"])
+def test_a_failed_hand_off_of_a_push_keeps_that_the_base_moved(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, breaks: str
+) -> None:
+    """Review 2 of #4884, finding E: the delivery commits although its hand-off failed, and no later one names the push
+    again. Its number is given before the hand-off's savepoint and stays, so an answer under way is kept out; the merge
+    state of the pull requests into the base is not current either, whatever the hand-off had written is gone. Where
+    even that fails, the number stays. Red while the number came with the hand-off."""
+    repo = listed(writer)
+    opened(writer)
+    writer.execute("UPDATE hub.core_pull SET mergeable = 'clean', mergeable_current = true")
+    mark = moves.newest(writer, repo)
+
+    def fail(*_given: Any, **_more: Any) -> None:
+        raise psycopg.errors.LockNotAvailable("invented")
+
+    monkeypatch.setattr(handoff.red_heads, "pushed", fail)
+    if breaks != "the hand-off":
+        monkeypatch.setattr(moves, "outdate", fail)
+    caplog.set_level(logging.WARNING, logger="agent_hub.pulls")
+    assert hand(writer, "push", gh.push(double(), "refs/heads/develop", DEVELOP, DEVELOP_NEXT, 1100), 2, at=60) == []
+    assert moves.since(writer, repo, ["develop", "main"], mark) == {"develop"}
+    assert row(writer, columns="mergeable, mergeable_current") == {
+        "mergeable": "clean",
+        "mergeable_current": breaks != "the hand-off",
+    }
+    assert ("merge states not outdated" in caplog.text) is (breaks != "the hand-off")
+    assert "pulls.handoff event=push seq=2 failed (LockNotAvailable)" in caplog.text
 
 
 def test_a_check_keeps_the_marks_of_the_last_read(writer: Connection) -> None:

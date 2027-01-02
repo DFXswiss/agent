@@ -18,11 +18,17 @@ them, and two of them could each wait for a row the other one held. They follow 
 5. the rows of `hub.core_branch`, `hub.core_pull` and `hub.core_check`. Whoever writes several pull requests in one
    transaction locks all it reaches before it writes the first, in the order of their numbers (of several repositories:
    by the repository's ID first). So the four agree with the writers of pull requests that take no lock of the heads:
-   the hand-off of a pull request (`handoff.write_pull`), the hub's own merge (`merging.executor._base_moved`), the
-   counts of the release pull requests (`records.contained`) and the triggers of a task and of a repository
-   (`hub.core_pull_claimed()`). The trigger of a check locks the pull requests of its head itself, in this order, when
-   the writer has not done so; none can join that head meanwhile, since every writer of a head holds the lock of its
-   commit (point 1).
+   the hand-off of a pull request (`handoff.write_pull`), the counts of the release pull requests
+   (`records.contained`) and the triggers of a task and of a repository (`hub.core_pull_claimed()`). The trigger of a
+   check locks the pull requests of its head itself, in this order, when the writer has not done so; none can join that
+   head meanwhile, since every writer of a head holds the lock of its commit (point 1). Into a base one can come
+   meanwhile, by the delivery that opens it again or moves it there, so a writer writes only those it locked
+   (`store.lock_pulls`). Several branches of a repository are locked in the order of their names (`lock_branches`), by
+   the three that hold the heads and by the sync of the list, which does not; the judge of the red branches waits for
+   none (`redbranch.store`).
+
+The hub's own merge (`merging.executor._base_moved`) takes 3 and then its pull requests (5). The database takes 3 as well,
+for the number of a push, before the row of its branch's place (`moves`, `handoff.PLACE`).
 
 All four run in the background, in short transactions without a request to GitHub. No route of the Agent API takes the
 lock of a commit or of the heads, but some take that of the claims (a device's involvement row, a task created, closed
@@ -37,8 +43,21 @@ and none of the four writes a check of it."""
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import Any
 from uuid import UUID
+
+LOCK_BRANCHES = (
+    "SELECT id FROM hub.core_branch WHERE repo_id = %s AND (%s::text[] IS NULL OR name = ANY(%s::text[]))"
+    " ORDER BY name FOR NO KEY UPDATE"
+)
+
+
+def lock_branches(connection: Any, repo_id: UUID | str, names: Collection[str] | None = None) -> None:
+    """Lock the rows of the branches `names` of a repository, of all without them, before the first of them is written
+    (module docstring, 5)."""
+    asked = None if names is None else list(names)
+    connection.execute(LOCK_BRANCHES, (repo_id, asked, asked))
 
 
 def lock_heads(connection: Any, repo_id: UUID) -> None:

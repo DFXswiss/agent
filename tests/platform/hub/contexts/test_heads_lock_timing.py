@@ -23,8 +23,11 @@ locked waits for that statement too. So a figure is the longest a request can wa
 request that was sent. It ends with the answer: the scheduler's worker places the session of a created or reopened task
 after it, as in production beside the other requests, and the client does not wait for it (`scheduler_hold.unwaited`).
 
-The figures measured on 2027-01-01 in a test VM of 2 cores, before and after the holds were shortened: see ADR-3826,
-fourth amendment, point 5.
+Before the first round every connection of the hub's pool is opened and warmed as the served hub does before it serves
+(`warm`), so no request plans under the audit lock what the served hub has planned at its start.
+
+The figures measured in a test VM of 2 cores, before and after the holds were shortened, with and without that
+warm-up: see ADR-3826, fifth amendment, point 2.
 
 A test of the software fails for no time (ADR-3753): this one judges what is stored, prints each figure with whether it
 is within the maximum, and hands the slowest route of each round to the row `WORK core_heads.routes_beside_holders` of
@@ -52,7 +55,7 @@ from agent_hub.automerge import heads
 from agent_hub.coordinator import light
 from agent_hub.crypto import context
 from agent_hub.crypto.ids import uuid7
-from agent_hub.db.pool import open_pool, transaction
+from agent_hub.db.pool import configure_warm, open_pool, transaction
 from agent_hub.http import limits as http_limits
 from agent_hub.http import maximum
 from agent_hub.operations import limits
@@ -73,7 +76,7 @@ from tests.platform.hub.scheduler_hold import unwaited
 
 BOUND_MS = maximum.DEFAULT_MS
 """The maximum of the routes of this test, none of which has a written higher one, and of every statement under them."""
-ROUNDS = 5
+ROUNDS = 10
 OPEN, ENDED, CHECKS, LINKS = 1_000, 5_000, 100, 50
 NAME = "example-org/core"
 BRANCHES = ("develop", "main", "staging")
@@ -395,6 +398,17 @@ def pool(migrated_db: HubDatabase) -> Iterator[Any]:
         opened.close()
 
 
+def warm(pool: Any) -> None:
+    """Every connection of the hub's pool opened and warmed (`configure_warm`), as the served hub opens and warms every
+    connection of its lanes before it serves (`agent_hub.db.pool.open_served_pool`); the pool of the tests opens them
+    cold, during its first requests."""
+    opened = [pool.getconn() for _ in range(pool.max_size)]
+    for connection in opened:
+        configure_warm(connection)
+    for connection in opened:
+        pool.putconn(connection)
+
+
 def bench_of(ops: Ops, pool: Any, owner: Any, monkeypatch: pytest.MonkeyPatch) -> Bench:
     bench = Bench(ops, pool, owner)
     bench.task, bench.session = ops.session()
@@ -421,6 +435,7 @@ def test_a_route_that_waits_for_the_heads_of_a_repository_stays_within_its_maxim
 ) -> None:
     bench, over = bench_of(ops, pool, owner, monkeypatch), []
     quiet(migrated_db, *SEEDED)
+    warm(ops.hub.pool)
     for name, holder in {"push": bench.push, "reconciliation": bench.reconciliation, "read": bench.read}.items():
         slowest, rounds = Slowest(), []
         for _ in range(ROUNDS):

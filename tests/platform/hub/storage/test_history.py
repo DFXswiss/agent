@@ -1114,6 +1114,74 @@ def test_a_new_bump_time_alone_keeps_nothing_and_a_real_change_keeps_it_too(writ
     assert {kept.bumped for kept in HISTORY[table]} == {tuple(column for column in old if column.endswith("_at"))}
 
 
+MERGE_STATE: dict[str, Any] = {
+    "mergeable_current": False,
+    "class": "waiting",
+    "counted": False,
+    "merge_ready": False,
+    "release": True,
+    "review1_on_head": False,
+    "review2_on_head": False,
+}
+"""The merge state of a pull request and what the hub derives from it, each with another value than `_core_pull`."""
+OTHER: dict[str, Any] = {"title": "Another title", "mergeable": None, "ci": "failure", "open_blockers": 1}
+
+
+def _core_pull(connection: Connection) -> UUID:
+    """A mergeable pull request of a core repository, with a value in every column of `MERGE_STATE`."""
+    org, repo, pull = _org(connection), uuid7(), uuid7()
+    connection.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at) VALUES (%s, %s, 'example-org/core', %s)",
+        (repo, org, FIXED_NOW),
+    )
+    connection.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, mergeable, mergeable_current, review1_on_head, review2_on_head, class, counted,"
+        " merge_ready, release, read_at, written_by) VALUES (%(id)s, %(org)s, %(repo)s, 7, 'Invented change',"
+        " 'dev-one', false, 'open', 'develop', 'feature-7', %(sha)s, %(now)s, %(now)s, 'clean', true, true, true,"
+        " 'merge_ready', true, true, false, %(now)s, 'reconcile')",
+        {"id": pull, "org": org, "repo": repo, "sha": "a" * 40, "now": FIXED_NOW},
+    )
+    return pull
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        *({column: value} for column, value in MERGE_STATE.items()),
+        *({column: value} for column, value in OTHER.items()),
+        MERGE_STATE,
+        {**MERGE_STATE, **OTHER},
+        # what a push's delivery writes, with every bump column a writer sets
+        {"mergeable_current": False, "written_by": "delivery", "delivery_seq": 9, "read_at": LATER, "claimed": True},
+        {"mergeable_current": False, "responsible_task": UUID(int=7)},
+        {"class": "waiting", "decision_hold": Jsonb({"kind": "fresh_facts", "found": {"code": "x", "values": {}}})},
+        {"written_by": "delivery", "delivery_seq": 9, "read_at": LATER},
+        {"claimed": True},
+    ],
+    ids=lambda change: "-".join(change),
+)
+def test_a_core_pull_request_keeps_the_old_value_of_every_changed_column(
+    writer: Connection, change: dict[str, Any]
+) -> None:
+    """ADR-3826, fifth amendment (`20270102044800_row_history_merge_state`): an update that changes only the merge state
+    takes the short way of `hub.keep_row()`. Whichever way an update takes, its version names exactly the columns that
+    differ between the row before and after it, with the old values, and bump columns alone keep nothing."""
+    pull = _core_pull(writer)
+    read = "SELECT to_jsonb(p), p.org_id FROM hub.core_pull p WHERE id = %s"
+    [(before, org)] = writer.execute(read, (pull,)).fetchall()
+    assigned = sql.SQL(", ").join(
+        sql.SQL("{} = {}").format(sql.Identifier(name), sql.Placeholder(name)) for name in change
+    )
+    writer.execute(sql.SQL("UPDATE hub.core_pull SET {} WHERE id = {}").format(assigned, pull), change)
+    [(after, _)] = writer.execute(read, (pull,)).fetchall()
+    old = {name: value for name, value in before.items() if after[name] != value}
+    assert set(change) <= set(old), "the update did not change every column of the case"
+    [kept] = HISTORY["core_pull"]
+    expected = [] if set(old) <= set(kept.bumped) else [("update", {"id": str(pull)}, old, "org", org)]
+    assert _history(writer, "core_pull") == expected
+
+
 def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -> None:
     plain = Kept(history.DEVICE, ("device_id",))
     bumped = Kept(history.DEVICE, ("device_id",), bumped=("announced_at", "seen_at"))

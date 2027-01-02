@@ -6,13 +6,14 @@ delivery's row of the feed (`hub.github_delivery`, whose `seq` it passes) and mo
 delivery new in the feed (never a replay), with the payload it parsed from the stored body
 (`hub.github_delivery_raw`). A delivery of a repository that is no listed core repository (`hub.core_repo` with
 `unlisted_at` NULL, matched by its `full_name`) writes nothing of the core repositories' tables here but, of one that
-was listed before, the place of a pushed branch (`PLACE`) and the number of its move (`UNLISTED`). A `pull_request`
-delivery of any repository the installation reaches also writes the state it carries on the named links of that pull
-request (`agent_hub.pulls.linked.from_delivery`, ADR-1316 D-2: open, merged or closed with GitHub's `updated_at`, never
-older than the stored one), after the listed repository's pull request, so the repository's claim lock comes before
-the naming rows (the lock order of `agent_hub.pulls.linked`, "Locks"). A `check_run` or `status` delivery of a
-repository no organization lists names the rows outside the core repositories whose head got its first check, which a
-job brings up to date after the commit (`agent_hub.records.outside_checks`).
+was listed before, the place of a pushed branch with the number of its move (`PLACE`), and that the merge state of the
+pull requests it keeps into that branch is not current (`_outdate_beside`). A `pull_request` delivery of any repository
+the installation reaches also writes the state it carries on the named links of that pull request
+(`agent_hub.pulls.linked.from_delivery`, ADR-1316 D-2: open, merged or closed with GitHub's `updated_at`, never older
+than the stored one), after the listed repository's pull request, so the repository's claim lock comes before the naming
+rows (the lock order of `agent_hub.pulls.linked`, "Locks"). A `check_run` or `status` delivery of a repository no
+organization lists names the rows outside the core repositories whose head got its first check, which a job brings up to
+date after the commit (`agent_hub.records.outside_checks`).
 
 **Written at once, without a call to GitHub** (every change of a pull request's state, head, draft, CI or class is a
 row of `hub.core_pull_change` with cause `delivery` and the delivery's `seq`). Only a `pull_request` payload marks the
@@ -64,7 +65,8 @@ bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.fac
 - `push` to any branch of a core repository, its deletion included, also while the repository is not listed: whether
   the branch is there (`hub.core_branch_place`, `PLACE`), the order GitHub's time of the push (`repository.pushed_at`)
   where both name one, else the deliveries'; the account that writes the branch is chosen by it
-  (`agent_hub.pulls.device_writer`). It is written with the signs below, so an error of the rest does not lose it.
+  (`agent_hub.pulls.device_writer`). It is written with the signs below, so an error of the rest loses neither it nor
+  the number of the push, which the database gives with it.
 - `pull_request_review` (every action), and `issue_comment` `edited` or `deleted` while the review comments decide (the
   switch `records_decide` off): the open pull request's `changed_at` alone (`OUTDATED`), so the kept facts from before
   the delivery decide nothing any more and no Ready keeps them (ADR-3487); what it says is read by the queued read.
@@ -96,8 +98,8 @@ not roll back, every delivery that names a listed core repository keeps its sign
 code - rolls back the hand-off only (a savepoint), is logged and counted (`hub.github_delivery_count` outcome
 `handoff_failed` by event, the textfile's `agent_hub_github_handoff_failures_total`, rule
 `agent-hub-github-handoff-failed`): the delivery is stored all the same, and the reconciliation corrects the state
-within 60 seconds. A text field that PostgreSQL cannot store (a lone surrogate or NUL) and a time without a UTC value
-count as missing.
+within 60 seconds; until then the merge states a push ended are not current (`_outdate_failed`). A text field that
+PostgreSQL cannot store (a lone surrogate or NUL) and a time without a UTC value count as missing.
 """
 
 from __future__ import annotations
@@ -862,9 +864,10 @@ def recompute_head(
     (`branch_ci`, `head_ci`). `branches` takes the repository when a listed branch changed (`Reads.branches`)."""
     rows = head_rows(connection, repo.id, head_sha)
     ci, counts = rollup(rows)
-    written = connection.execute(
-        "UPDATE hub.core_branch SET ci = %s, ci_counts = %s, read_at = %s WHERE repo_id = %s AND head_sha = %s"
-        " AND unlisted_at IS NULL AND (ci <> %s OR ci_counts <> %s)",
+    written = connection.execute(  # several branches may stand at one head: in the order of their names (`locks`, 5)
+        "UPDATE hub.core_branch SET ci = %s, ci_counts = %s, read_at = %s WHERE id IN (SELECT id FROM hub.core_branch"
+        " WHERE repo_id = %s AND head_sha = %s AND unlisted_at IS NULL AND (ci <> %s OR ci_counts <> %s)"
+        " ORDER BY name FOR NO KEY UPDATE)",
         (ci, Jsonb(counts), now, repo.id, head_sha, ci, Jsonb(counts)),
     )
     if branches is not None and written.rowcount:
@@ -1026,7 +1029,7 @@ Every push it takes counts in `delivered_pushes` (hub migration `20270101074000_
 that leaves the chain as it is: after a missed push forced back to an ancestor, the plain push forward to the kept head
 again changes neither `pushed_sha` nor `head_sha` (follow-up of #4838). No read compares the count: what tells one that
 the branch moved since it asked GitHub is the number of its newest move, which such a push raises as well
-(`agent_hub.pulls.moves`, `store.write_branch`)."""
+(`PLACE`, `agent_hub.pulls.moves`, `store.write_branch`)."""
 
 
 PLACE = (
@@ -1047,7 +1050,10 @@ A push and a deletion of the same second, or two of which only one names GitHub'
 prove: a branch made again would be lost to the late delivery of its deletion, so `present` is null, the place is not
 known, until a push of a later second (hub migration `20270101150500_core_branch_place_unknown`). `pushed_at` is then
 the latest time either of them can have happened, for one without GitHub's time that of its delivery: a write of a task
-from before it proves nothing (Review 2 of #5185), and a push GitHub made later is later than both."""
+from before it proves nothing (Review 2 of #5185), and a push GitHub made later is later than both.
+
+The database numbers the push with it, as the branch's newest move in each of these repositories, also where the place
+stays (trigger `core_branch_place_move`, `agent_hub.pulls.moves`), and takes the lock of their heads for that."""
 
 
 def _place(ref: object) -> str | None:
@@ -1075,8 +1081,8 @@ def signs(connection: Any, event: str, payload: Mapping[str, Any], now: datetime
     is the default branch. A tag push or an event the reader does not take still compares the ID. A delivery of a check
     or of a pull request, which take the lock of its head (`write_check`, `write_pull`), takes it first (`lock_head`),
     as the reader does before it writes the repository's row. A push or a deletion also keeps whether its branch is
-    there (`PLACE`), here because no error of the hand-off may lose it. The repositories the delivery counts against,
-    for `Reads.doubted`."""
+    there and that it moved (`PLACE`), here because no error of the hand-off may lose either. The repositories the
+    delivery counts against, for `Reads.doubted`."""
     from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
 
     full_name = repo_of(payload)
@@ -1133,23 +1139,24 @@ def _pushed_branch(payload: Mapping[str, Any]) -> str | None:
     return _text(ref[11:], BRANCH_MAX) if isinstance(ref, str) and ref.startswith("refs/heads/") else None
 
 
-UNLISTED = "SELECT id, org_id FROM hub.core_repo WHERE full_name = %s AND id <> ALL(%s::uuid[]) ORDER BY id"
-"""The kept rows of a repository's name beside those a push was handed to: of a repository that is not listed now."""
+BESIDE = "SELECT id FROM hub.core_repo WHERE full_name = %s AND id <> ALL(%s::uuid[]) ORDER BY id"
+"""The kept rows of a repository's name beside those a push was handed to: of a repository that is not listed now, and
+after a hand-off that failed every one."""
 
 
-def _move_unlisted(
+def _outdate_beside(
     connection: Any, full_name: str, payload: Mapping[str, Any], now: datetime, handed: Collection[UUID]
 ) -> None:
-    """Number the push for the rows of a repository that is not listed now (`UNLISTED`), as `PLACE` keeps its branch's
-    place there: a read that asked GitHub before the repository left the list may write its answer once it is listed
-    again, and only the number then tells that the branch moved in between (`agent_hub.pulls.moves`). Listing and
-    unlisting move no branch and give none."""
+    """Make the merge state of the pull requests into the pushed branch not current in the rows of the repository's name
+    the push was not `handed` to (`BESIDE`). The number of the push (`PLACE`) keeps out an answer GitHub gave before it;
+    one that asks later and hears `UNKNOWN` keeps the last state as the row has it (`store._merge_state`), so the row
+    has to say that it is the one of before."""
     branch = _pushed_branch(payload)
     if branch is None:
         return
-    for repo_id, org_id in connection.execute(UNLISTED, (full_name, list(handed))).fetchall():
+    for (repo_id,) in connection.execute(BESIDE, (full_name, list(handed))).fetchall():
         locks.lock_heads(connection, repo_id)
-        moves.move(connection, repo_id, org_id, branch, now)
+        moves.outdate(connection, repo_id, branch, now)
 
 
 def _push(hand: Hand) -> list[Read]:
@@ -1159,8 +1166,7 @@ def _push(hand: Hand) -> list[Read]:
         return []  # its signs are kept before (`signs`)
     before = _sha(hand.payload.get("before"))
     reads: list[Read] = []
-    locks.lock_heads(connection, repo.id)
-    moves.move(connection, repo.id, repo.org_id, branch, hand.now)  # a read under way notices it, whatever its base
+    locks.lock_heads(connection, repo.id)  # held since the number of the push (`PLACE`) where the relay hands it over
     if branch in repo.branches:
         plain = hand.payload.get("forced") is False and after is not None
         chain = {"after": after, "before": before, "plain": plain, "now": hand.now, "repo": repo.id, "name": branch}
@@ -1270,7 +1276,7 @@ def hand_off(
         hand = Hand(connection, repo, event, payload, seq, now, count_contained, alone, moved, tied, effects)
         reads.extend(handler(hand))
     if event == "push":
-        _move_unlisted(connection, full_name, payload, now, [repo.id for repo in repos])
+        _outdate_beside(connection, full_name, payload, now, [repo.id for repo in repos])
     if checked is not None and not repos:
         checked.extend(_outside_checks(connection, event, payload, full_name))
     if event == "pull_request":
@@ -1359,7 +1365,23 @@ def hand_off_safely(
             "pulls.handoff event=%s seq=%d failed (%s); the reconciliation reads it", event, seq, type(exc).__name__
         )
         _count_failure(connection, event, now)
+        if event == "push":
+            _outdate_failed(connection, payload, now)
         return Reads(doubted=doubted)
+
+
+def _outdate_failed(connection: Any, payload: Mapping[str, Any], now: datetime) -> None:
+    """What stays of a push whose hand-off failed, beside its number (`PLACE`): the merge states it ended are not current
+    (`_outdate_beside`), until the reconciliation reads the pull requests. In a savepoint of its own: where this fails as
+    well, the number still keeps out every answer under way."""
+    full_name = repo_of(payload)
+    if full_name is None:
+        return
+    try:
+        with connection.transaction():
+            _outdate_beside(connection, full_name, payload, now, ())
+    except psycopg.Error as exc:
+        LOG.warning("pulls.handoff event=push merge states not outdated (%s)", type(exc).__name__)
 
 
 def _count_failure(connection: Any, event: str, now: datetime) -> None:
