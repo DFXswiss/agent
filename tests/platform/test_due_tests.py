@@ -68,6 +68,7 @@ def repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Repository:
     monkeypatch.setattr(tempfile, "tempdir", None)
     made = Repository(tmp_path / "repository", tmp_path)
     made.write("tests/test_a.py", TESTS)
+    made.write("scripts/leave_out.py", (ROOT / "scripts" / "leave_out.py").read_text(encoding="utf-8"))
     made.write("pytest.ini", "[pytest]\nmarkers =\n    timing: a time bound\n")
     made.definition["kinds"][0]["commands"] = [PYTEST % ("not timing", "results"), PYTEST % ("timing", "timing")]
     made.definition["kinds"][1]["commands"] = ["VITEST_RESULTS={out}/results.json npx vitest run {paths}"]
@@ -119,6 +120,33 @@ def test_a_red_run_is_entered_red_and_the_others_still_run(
     assert len(capfd.readouterr().out.splitlines()) == 2
 
 
+@pytest.mark.parametrize("workers", ["", "-n 2 "])
+@pytest.mark.parametrize(
+    ("red", "result"),
+    [
+        ("group", {ONE: "pass", GROUP: "fail"}),
+        ("generated", {ONE: "fail", GROUP: "pass"}),
+        ("longer", {ONE: "fail", GROUP: "pass"}),
+    ],
+)
+def test_each_test_of_a_shared_file_runs_in_one_run(
+    repository: Repository, workers: str, red: str, result: dict[str, str]
+) -> None:
+    """`GROUP` names a class of the file and `ONE` has the rest: also a test that only a call makes, which no list of
+    the source knows, and a class whose name begins like the other run's."""
+    commands = repository.definition["kinds"][0]["commands"]
+    repository.definition["kinds"][0]["commands"] = [
+        command.replace("-m pytest ", f"-m pytest {workers}") for command in commands
+    ]
+    repository.save()
+    source = TESTS.replace("test_two(self): ...", f"test_two(self): assert {red != 'group'}")
+    source += f"class TestGroupOfOthers:\n    def test_three(self): assert {red != 'longer'}\n"
+    source += f"def made():\n    assert {red != 'generated'}\nglobals()['test_generated'] = made\n"
+    repository.write("tests/test_a.py", source)
+    assert call(repository, "run", ONE, GROUP) == 1
+    assert {name: run.result for name, run in rows(repository).items()} == result
+
+
 @pytest.mark.parametrize(("value", "code", "result"), [("0", 0, "pass"), ("1", 1, "fail")])
 def test_a_strict_expected_failure_is_a_result(repository: Repository, value: str, code: int, result: str) -> None:
     """What pytest itself writes: the mark that holds passes, one a repair made needless fails the run."""
@@ -158,8 +186,7 @@ def test_every_test_passed_and_the_command_failed_is_a_failure(
     ("source", "why"),
     [
         (TESTS + "def test_skips(): pytest.skip('no')\n", "tests/test_a.py::test_skips is missing or skipped"),
-        # the run shares this file with another one and names its own tests: then pytest ends with 4, not with 2
-        (TESTS + "raise OSError\n", "its tests cannot be listed (exit code 4)"),
+        (TESTS + "raise OSError\n", "its tests cannot be listed (exit code 2)"),
         ("import pytest\npytestmark = pytest.mark.skip\ndef test_device(): ...\n", "no test of it ran"),
     ],
 )

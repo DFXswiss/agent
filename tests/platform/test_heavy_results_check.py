@@ -1082,11 +1082,12 @@ def test_the_commands_of_a_run_name_its_files_and_tests(
 ) -> None:
     repository.write("tests/test_a b.py", "def test_b(): ...\n")
     repository.save()
+    leave_out = "-p scripts.leave_out --leave-out=tests/test_a.py::TestGroup"  # the next run names it
     expected = {
         ONE: [
-            "pytest -n 4 'tests/test_a b.py' tests/test_a.py::test_device tests/test_a.py::test_one",
-            "pytest -m timing 'tests/test_a b.py' tests/test_a.py::test_device tests/test_a.py::test_one",
-        ],  # not TestGroup of the same file, which the next run names
+            f"pytest -n 4 {leave_out} 'tests/test_a b.py' tests/test_a.py",
+            f"pytest -m timing {leave_out} 'tests/test_a b.py' tests/test_a.py",
+        ],
         GROUP: ["pytest -n 4 tests/test_a.py::TestGroup", "pytest -m timing tests/test_a.py::TestGroup"],
         UNITS: ["cd web && npx vitest run tests/unit.test.ts"],
         PAGES: ["cd web && npx playwright test e2e/page.spec.ts"],
@@ -1597,8 +1598,9 @@ def test_a_change_of_the_hand_off_touches_the_run_that_counts_its_statements(com
     assert {committed.run_of(name) for name in counting} == {touched}
     [rest] = {committed.run_of(test.name) for test in inventory.tests if test.name not in counting}
     [command] = heavy.commands(committed, inventory, rest)
-    named = {word for word in command.split() if word.startswith(file)}
-    assert named == {test.name for test in inventory.tests} - counting
+    assert [word for word in command.split() if word.startswith(file)] == [file]
+    left_out = {word.removeprefix("--leave-out=") for word in command.split() if word.startswith("--leave-out=")}
+    assert left_out == counting
 
 
 def marked(source: str, marker: str) -> Callable[[str], bool]:
