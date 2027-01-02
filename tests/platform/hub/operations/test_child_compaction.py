@@ -32,7 +32,7 @@ def _child(ops: Ops, operation: str) -> tuple[Any, ...]:
 @pytest.mark.parametrize("handling", ["session", "orchestrator"])
 @pytest.mark.parametrize(("chosen", "order", "tokens", "stored"), ROWS)
 def test_a_subagent_follows_its_task_unless_its_order_names_its_own(
-    ops: Ops, handling: str, chosen: bool, order: str, tokens: int | None, stored: bool | None
+    ops: Ops, *, handling: str, chosen: bool, order: str, tokens: int | None, stored: bool | None
 ) -> None:
     task, parent = ops.session()
     ops.desk.execute("UPDATE hub.task SET early_compaction = %s, handling = %s WHERE id = %s", chosen, handling, task)

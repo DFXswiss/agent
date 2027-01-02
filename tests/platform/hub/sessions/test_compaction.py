@@ -1,6 +1,6 @@
 """U-HUB-sessions (ADR-5798): whether a session compacts its conversation earlier than its model's window. The one rule
 (`agent_hub.sessions.compaction`), the choice of `POST /v1/tasks`, what the task row shows, and the number the device
-state names for a first start, a resume and a replacement, for a task with each choice and for each kind of orchestrator.
+state names for a first start, a resume and a replacement, for a task with each choice and each kind of orchestrator.
 The orders of subagents are in `../operations/test_child_compaction.py`."""
 
 from __future__ import annotations

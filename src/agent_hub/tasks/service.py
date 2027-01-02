@@ -577,13 +577,27 @@ def _captured(
     return captured
 
 
-def _require_named(connection: Connection, user: UUID, wg_id: UUID, given: Given, root_key: bytes) -> None:
+def _require_named(
+    connection: Connection,
+    user: UUID,
+    wg_id: UUID,
+    given: Given,
+    root_key: bytes,
+    *,
+    handling: str,
+    modes: Sequence[str],
+) -> bool:
     """The GitHub identity the request names must be one the person may choose here (`identities.require_choice`), and
-    an analysis needs its features on the organization's devices (`analysis.request.require_features`)."""
+    an analysis needs its features on the organization's devices (`analysis.request.require_features`). Returns the
+    choice of the earlier compaction to store for a task that opens with `handling` and `modes`
+    (`compaction.check_new_task`, which refuses to switch it on for an orchestrator)."""
     if given.github_identity is not None:
         identities.require_choice(connection, given.github_identity, user, wg_id=wg_id, root_key=root_key)
     if given.analysis is not None:
         analysis_request.require_features(connection, cast(UUID, rights.wg_org(connection, wg_id)), root_key)
+    return compaction.check_new_task(
+        given.early_compaction, hosted=given.orchestrator, handling=handling, modes=tuple(modes)
+    )
 
 
 def _canary_of(
@@ -772,9 +786,6 @@ def create_task(
             special=orchestrator or analysis is not None or release_review is not None,
             switches=switches,
         )
-        early = compaction.check_new_task(
-            early_compaction, hosted=orchestrator, handling=stored_handling, modes=tuple(modes)
-        )
         pinned, model_id = _pin_for_new_task(
             context,
             connection,
@@ -792,7 +803,9 @@ def create_task(
             starts=not captured,
             now=now,
         )
-        _require_named(connection, user, wg_id, given, context.config.platform_root_key)
+        early = _require_named(
+            connection, user, wg_id, given, context.config.platform_root_key, handling=stored_handling, modes=modes
+        )
         _lock_and_check_fields(connection, org_id, fields_given)
         release = _release_of(
             connection,

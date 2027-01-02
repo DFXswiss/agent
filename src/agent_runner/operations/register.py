@@ -542,15 +542,10 @@ async def build(
     chosen = noted.get("github_identity")
     if isinstance(chosen, str) and (op.type.startswith("github.") or op.type == "subagent.request"):
         body["github_identity"] = chosen
-    child_profile = noted.get("child_profile")
-    if isinstance(child_profile, str) and op.type == "subagent.request":
-        body["child_profile"] = child_profile
-    child_model = noted.get("child_model")
-    if isinstance(child_model, str) and op.type == "subagent.request":
-        body["child_model"] = child_model
-    child_compaction = noted.get(CHILD_COMPACTION)
-    if isinstance(child_compaction, str) and op.type == "subagent.request":
-        body[CHILD_COMPACTION] = child_compaction
+    for field in ("child_profile", "child_model", CHILD_COMPACTION):
+        ordered = noted.get(field)
+        if isinstance(ordered, str) and op.type == "subagent.request":
+            body[field] = ordered
     if error_code is not None:
         body.update({"local_check": "rejected", "error_code": error_code, "dedupe": None})
     else:
@@ -1035,6 +1030,15 @@ def _child_program(data: Mapping[str, object], child: object, elsewhere: object)
     return program
 
 
+def _child_tokens(data: Mapping[str, object], child: object, elsewhere: object) -> int | None:
+    """At how many tokens the child compacts its conversation (ADR-5798), only with a child this device starts;
+    ValueError elsewhere."""
+    tokens = compact_tokens(data.get(CHILD_COMPACT_TOKENS))
+    if tokens is not None and (child is None or elsewhere is not None):
+        raise ValueError("decision")
+    return tokens
+
+
 def parse_decision(data: Mapping[str, object]) -> Decision:
     """The hub's decision (`api/device-operations.response.json`); ValueError for anything else."""
     state = data.get("state")
@@ -1070,9 +1074,6 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
         if cpus is not None and (child is None or type(cpus) is not int or cpus not in vm_size.ALL_SIZES):
             raise ValueError("decision")  # a size of some class table, only with the child
         program = _child_program(data, child, elsewhere)
-        tokens = compact_tokens(data.get(CHILD_COMPACT_TOKENS))
-        if tokens is not None and (child is None or elsewhere is not None):
-            raise ValueError("decision")
         return Decision(
             "accepted",
             child_session_id=None if child is None else _uuid(child),
@@ -1085,7 +1086,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             child_elsewhere=elsewhere is not None,
             child_vm_cpus=cpus,
             child_program=program,
-            child_compact_tokens=tokens,
+            child_compact_tokens=_child_tokens(data, child, elsewhere),
             milestone=None if milestone is None else dict(milestone),
             todo=None if todo is None else dict(todo),
             merge_request=None if merged is None else dict(merged),

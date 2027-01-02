@@ -103,8 +103,7 @@ def ordered(named: str | None) -> bool | None:
 
 
 MODE_ON = (
-    "EXISTS (SELECT 1 FROM hub.task_mode cm WHERE cm.task_id = t.id"
-    f" AND cm.mode = '{COORDINATOR}' AND cm.state = 'on')"
+    f"EXISTS (SELECT 1 FROM hub.task_mode cm WHERE cm.task_id = t.id AND cm.mode = '{COORDINATOR}' AND cm.state = 'on')"
 )
 FACTS = (
     "jsonb_build_array(s.depth = 0,"

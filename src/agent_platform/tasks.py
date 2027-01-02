@@ -381,8 +381,7 @@ def task_create(
         chosen["modes"] = mode_names(modes)
     if handling is not None:
         chosen["handling"] = handling
-    if not early_compaction:
-        chosen["early_compaction"] = False
+    chosen.update({} if early_compaction else {"early_compaction": False})
     model = model_choice(model_id)
     task = uuid7() if task is None else _id(task)  # checked like every argument before anything is written
     sealed = _sealed_files(account, (org, wg), None, blobs)
