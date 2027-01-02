@@ -276,10 +276,11 @@ def test_only_a_confirmed_step_is_sent_again(
     assert len(gate.rows) == 1
 
 
+@pytest.mark.parametrize("old", [False, True])
 def test_an_undecided_step_ends_with_the_first_refusal(
-    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, old: bool
 ) -> None:
-    gate = Confirming(hub)
+    gate = Confirming(hub, old=old)
     monkeypatch.setattr(tool_hub, "CONFIRM_WAIT_MAX_S", 2 * tool_hub.CONFIRM_POLL_S)
     waits = while_waiting(monkeypatch, lambda: None)
     answer = tool.run("credentials", "rotate", "--force")[1]
@@ -361,6 +362,39 @@ def test_the_command_may_wait_again_after_the_upkeep_failed(
     finally:
         opened.close()
     assert seen == [True, True, True, True]
+
+
+def test_an_older_hub_and_no_expiry_name_no_decision(tool: Tool, hub: HubFake, account: User) -> None:
+    """Without the time of the expiry, having left the open list proves nothing, so nothing is sent again."""
+    Confirming(hub, old=True)
+    opened = Account.open(Home.from_env(tool.env))
+    try:
+        assert opened.client.confirmation_state("x", None) == tool_hub.UNKNOWN
+    finally:
+        opened.close()
+
+
+def test_the_reads_of_the_block_are_the_reads_of_the_command(tool: Tool, hub: HubFake, account: User) -> None:
+    """Only the writes go another way: a repeated read within `cached_reads` still reaches the hub once."""
+    opened = Account.open(Home.from_env(tool.env))
+    hub.requests.clear()
+    try:
+        with opened.cached_reads(), opened.unattended():
+            assert opened.call("GET", "/v1/me") == opened.call("GET", "/v1/me")
+    finally:
+        opened.close()
+    assert [(request.method, request.path) for request in hub.requests] == [("GET", "/v1/me")]
+
+
+def test_a_blocked_rotation_asks_nobody_and_is_named(tool: Tool, hub: HubFake, account: User) -> None:
+    """A record the tool cannot open blocks the rotation before the hub sees it."""
+    owe_a_rotation(tool, hub, account)
+    gate = Confirming(hub)
+    header = {"author": account.id, "owner": "another", "kind": "github", "epoch": 1}
+    hub.credentials[(account.id, "github")] = {"record": {"header": header}, "version": 1}
+    found = step(tool.run("status")[1])
+    assert (found["step"], found["error"], found["kinds"]) == ("credentials", "credentials_blocked", ["github"])
+    assert gate.rows == []
 
 
 def test_the_work_runs_outside_the_block(tool: Tool, hub: HubFake, account: User) -> None:

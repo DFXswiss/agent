@@ -125,14 +125,14 @@ def test_a_declined_upkeep_step_is_not_asked_again(real: RealHub) -> None:
 def test_a_command_that_waits_sends_no_second_request(
     real: RealHub, monkeypatch: pytest.MonkeyPatch, decision: str
 ) -> None:
-    """`credentials rotate` waits; a decline or an expiry ends it with one confirmation and the old key."""
+    """`credentials rotate --force` waits; a decline or an expiry ends it with one confirmation and the old key."""
     monkeypatch.setattr(tool_hub, "CONFIRM_POLL_S", 0.2)
     carol, owner, _task = _owing(real)
     before = _epoch(real, carol)
     result: dict[str, Any] = {}
 
     def command() -> None:
-        result["code"], result["document"] = carol.tool.run("credentials", "rotate")
+        result["code"], result["document"] = carol.tool.run("credentials", "rotate", "--force")
 
     runner = threading.Thread(target=command, daemon=True)
     runner.start()
