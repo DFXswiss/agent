@@ -41,8 +41,9 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
   `facts_built_at` is the stored time of these facts (null: the hub never read any of this head for this base) and `facts_outdated` the stored flag; the client always shows this time.
   The background turns the flag when the facts can no longer decide, for every open pull request and not only when the job decides it again: when they reach 600 s, and when a change of the pull request or its checks, a failed build or a repository that cannot be read outdates them.
   The hub knows when the facts of each view reach 600 s: it reads these times before the first step of its process, and every later view adds its own when it is stored.
-  After each single step, a look, a decision or a statement, it compares them with the clock, and a view that reached its time meanwhile is marked before anything else begins.
-  So the mark comes at most the greater of 0.05 s plus the longest step and 0.25 s plus the wait for a worker after that time, plus the look that sets it: below one second while a step and a look take at most 0.45 s each and that wait at most 0.25 s, which nothing enforces; the hub logs each mark that came more than a second late.
+  After each single step, a look, a decision or a statement, it compares them with the clock, and when a view reached its time meanwhile, the look that marks it begins before the next step, or together with that step when a look ran right before it.
+  So the mark comes at most the greater of 0.05 s plus the longest step and 0.25 s plus the wait for a worker after that time, plus the look that sets it: below one second while a step and a look take at most 0.45 s each and that wait at most 0.25 s, which nothing enforces.
+  The hub logs a look whose marks came more than a second late, measured from the first age it knew; a view whose age it did not know is not measured.
   What an event names waits for one such look at most, however many views reach their time.
   After a change, a failed build or an unreadable repository the look begins at most 0.25 s later, or, while a pass runs, before its next decision.
   A look that fails is repeated 0.25 s after it began, then after twice as long each time, at most 5 s; the first read of the times likewise.
