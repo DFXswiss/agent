@@ -213,7 +213,7 @@ It leaves the entry out only when that passed end is the whole difference: the s
 A lost change beside a passed end is logged.
 A heartbeat that clears an offline time left on the row of its device announces the device through `device.presence` as a connect does (ADR-4581 section 1), so the tasks of that device follow by the event.
 The return of a device alone makes no task work: its parts are derived again, so an operation the runner carries out right now works again, and one that is only `accepted` or waits for its VM is a wait as before.
-An attempt whose lease ends before its start sends no signal either; the comparison brings its task along, which matters only for a runner that does not say itself that its test waits.
+An attempt whose lease ends before its start sends no signal; the comparison brings its task along, which matters only for a runner that does not say itself that its test waits.
 The job that cancels the attempts after a switch-off of the placement of test runs sends `run.placement` for each of their tasks after its commit.
 The comparison also finds a resting task by its sessions (the partial index `session_unsettled`): one whose session waits although no hub derived it yet, and one of which a meaning could not be written because another transaction held the session.
 In both cases the row of the session itself keeps the task in the comparison until the derivation is stored.

@@ -42,11 +42,12 @@ repository would be `unknown` and in no list of open ones.
 
 A state only a device reports, `clean` or `conflict`, never makes a link open: the hub does not know its pull request.
 
-A link is tied to its pull request by its newest involvement row with a task link (`merging.requests.NEWEST_ROW`), else
+A link is tied to its pull request (`pulls.held.TIE`) by the one its setting row keeps, as its `off` is
+(`merging.requests.off_at`), else by its newest involvement row with a task link (`merging.requests.NEWEST_ROW`), else
 by the pull request its conflict watch kept, where the hub's own record ties that to the link's task (as
-`watch.reader_ended`), else by its name in the clear (`hub.pr_link_pull`). A name of another pull request than the one
-the link is tied to says nothing of it. Why a state is unknown (`_reason_of`): `not_core` (the repository is no longer
-listed, or the installation does not reach it), `read_failed`, `not_read_yet`, `not_tied`.
+`watch.reader_ended`). Without a tie its name in the clear says which one it is (`hub.pr_link_pull`). A name of another
+pull request than the one the link is tied to says nothing of it. Why a state is unknown (`_reason_of`): `not_core` (the
+repository is no longer listed, or the installation does not reach it), `read_failed`, `not_read_yet`, `not_tied`.
 
 **Which pull request a group is** (`_pulls`) is decided over all its links before anything is read of any of them: the
 one its links are tied to, and only where none is tied the one their names say. What the hub holds of another pull
@@ -67,13 +68,15 @@ that has, a watched one before another, then the newest. It alone is in a list a
 class is the largest bound of `agent_hub.pulls.age.AGES` the pull request is open for longer than. `opened_known` says
 which of the two times `opened_at` is: GitHub's opening, or the time of a link.
 
-**A pass** works out, workgroup by workgroup, every link that has not ended or owes an obligation, every link stored as
-closed whose pull request the hub holds as open again while none of its links goes on (`_REOPENED`), every link it was
-asked for (`ASKED`, "What is left to the pass") and `WALK` links of a walk over all others, which brings what an ended
-link shows up to date. It reads in batches of whole pull requests, at most about `BATCH` links a statement, each batch
-from one snapshot. One process passes at a time (`LOCK_KEY`); a second one does not wait, and while a change of its own
-waits for its pass it asks again soon (`MISSED`), since the process that passes knows nothing of it. A failure of one
-workgroup is logged and leaves the others.
+**A pass** works out, workgroup by workgroup, every link that has not ended, every ended one whose obligation opened,
+moved on or was met since this process worked it out (`_OWED`), every one that owes an obligation once in `WALK_SECONDS`
+and after a change whose caller names no link (`wake`, `UNNAMED`), every link stored as closed whose pull request the
+hub holds as open again while none of its links goes on (`_REOPENED`) and every link it was asked for (`ASKED`, "What is
+left to the pass"). At most every `WALK_SECONDS` a pass also takes the next `WALK` links of a walk over all links, which
+brings what an ended link shows up to date. It reads in batches of whole pull requests, at most about `PASS_BATCH` links
+a statement, each batch from one snapshot. One process passes at a time (`LOCK_KEY`); a second one does not wait, and
+while a change of its own waits for its pass it asks again soon (`MISSED`), since the process that passes knows nothing
+of it. A failure of one workgroup is logged and leaves the others.
 
 **Whole pull requests.** The batches are planned before the snapshots of their facts are taken, and links can be marked
 the same in between. So each snapshot reads the links of its pull requests again and works out only those that have
@@ -269,7 +272,11 @@ CHUNK = 100
 BATCH = 10
 """The links of one statement: whole pull requests, so a batch ends with the last link of one. Few, because the rows of
 a link, about 20 of its involvement among them, lie anywhere in their tables and may have to come from the disk
-(docs/platform/hub-call-inventory/V36.PR4393.md)."""
+(docs/platform/hub-call-inventory/V36.PR4393.md). It is also the share of a request (module docstring, "A change of a
+request")."""
+PASS_BATCH = 40
+"""`BATCH` for the job and the first fill, which nobody waits for: a pass costs the hub about as much as it sends
+statements, and it sends the same ones for each batch."""
 SWITCHED = 500
 """The links whose auto-merge a change of the workgroup's switch stores in its own transaction (`renew_auto`)."""
 HOLD_WAIT_MS = 30
@@ -284,6 +291,9 @@ UNANNOUNCED_MAX = 1000
 per workgroup and pass: beyond it the oldest are logged at once instead of forgotten."""
 WALK = 1000
 """The links of the walk a pass looks at again, and the most opened again it takes."""
+WALK_SECONDS = 60.0
+"""The least time between two passes that go on with the walk: a wake begins a pass for what changed, and each event
+would otherwise bring `WALK` links nothing happened to."""
 Held = tuple[str, datetime | None]
 """A state of a pull request the hub read, and since when it knows it."""
 LOCK_KEY = 1516_0101
@@ -467,11 +477,15 @@ Group = list[tuple[Row, str | None]]
 """The rows worked out for all links of one pull request, each with the version of the stored row it replaces."""
 
 
+_TIE_OF_NR = TIE.format().replace("{newest}", "SELECT nr.repo_id, nr.number WHERE nr.repo_id IS NOT NULL")
+"""The tie of the link `g` (`pulls.held.TIE`) beside its newest involvement row `nr`, which is read once."""
+
+
 @functools.cache
 def _facts_sql() -> str:
-    """The facts of the links of the given keys, each by lookups of keys; `d` is the name of a link without a tie, or of
-    the pull request it is tied to. Built at the first call: the parts of the watch reach this area through their own
-    imports."""
+    """The facts of the links of the given keys, each by lookups of keys; `x` is the pull request a link is tied to, `d`
+    the name of a link without a tie, or of the pull request it is tied to. Built at the first call: the parts of the
+    watch reach this area through their own imports."""
     return (
         "SELECT l.epoch, l.tag, coalesce(l.same_epoch, l.epoch), coalesce(l.same_tag, l.tag), l.created_at, l.outcome,"
         f" coalesce(l.outcome_seen_at, l.outcome_at), l.sealed IS NOT NULL, {same.worked('l')},"
@@ -494,15 +508,13 @@ def _facts_sql() -> str:
         " r.coordinated IS TRUE AND EXISTS (SELECT 1 FROM hub.core_pull_facts h WHERE h.repo_id = r.id"
         " AND h.number = coalesce(x.number, p.number) AND h.facts ->> 'fork' = 'true'), o.state, o.at"
         f" FROM {_LINKS} l"
-        " LEFT JOIN LATERAL (SELECT w.state, w.checked_at, w.repo_id, w.number FROM hub.pr_link_watch w"
+        " LEFT JOIN LATERAL (SELECT w.state, w.checked_at FROM hub.pr_link_watch w"
         " WHERE w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag LIMIT 1) k ON true"
         " LEFT JOIN LATERAL (SELECT q.org_id, q.repo, q.number, q.state, q.read_at, q.read_error, q.github_at"
         " FROM hub.pr_link_pull q WHERE q.wg_id = l.wg_id AND q.epoch = l.epoch AND q.tag = l.tag LIMIT 1) p ON true"
         f" LEFT JOIN LATERAL ({merge_requests.NEWEST_ROW}) nr ON true"
-        # a name the conflict watch kept counts only where the hub's own record ties it to the link's task
-        " LEFT JOIN LATERAL (SELECT nr.repo_id, nr.number WHERE nr.repo_id IS NOT NULL UNION ALL"
-        " SELECT k.repo_id, k.number WHERE nr.repo_id IS NULL AND EXISTS (SELECT 1 FROM hub.core_pull_task e"
-        " WHERE e.repo_id = k.repo_id AND e.number = k.number AND e.task_id = l.task_id)) x ON true"
+        " LEFT JOIN LATERAL (SELECT tie.repo_id, tie.number FROM (SELECT l.wg_id, l.epoch, l.tag, l.task_id) g"
+        f" CROSS JOIN LATERAL ({_TIE_OF_NR}) tie(repo_id, number)) x ON true"
         " LEFT JOIN LATERAL (SELECT y.* FROM hub.core_repo y WHERE CASE WHEN x.repo_id IS NOT NULL "
         "THEN y.id = x.repo_id ELSE y.org_id = p.org_id AND y.full_name = p.repo END"
         " ORDER BY y.unlisted_at IS NULL DESC LIMIT 1) r ON true"
@@ -760,9 +772,17 @@ _WGS = (
 _GONE = "DELETE FROM hub.pr_link_figure f WHERE NOT EXISTS (SELECT 1 FROM hub.wg w WHERE w.id = f.wg_id)"
 """The figures of workgroups that are gone (module docstring)."""
 _LIVE = (
-    "SELECT epoch, tag FROM hub.pr_link_state WHERE wg_id = %(wg)s AND (state <> 'ended' OR obligated)"
-    " UNION SELECT epoch, tag FROM hub.merge_obligation_open WHERE wg_id = %(wg)s"
+    "SELECT epoch, tag, state <> 'ended' FROM hub.pr_link_state"
+    " WHERE wg_id = %(wg)s AND (state <> 'ended' OR obligated)"
 )
+"""The links that go on, and the ended ones stored with an open obligation."""
+_OWED = (
+    "SELECT q.epoch, q.tag, string_agg(q.obligation_id || ':' || coalesce((SELECT max(p.seq)"
+    " FROM hub.merge_obligation_step p WHERE p.obligation_id = q.obligation_id), 0), ',' ORDER BY q.obligation_id)"
+    " FROM hub.merge_obligation_open q WHERE q.wg_id = %(wg)s GROUP BY q.epoch, q.tag"
+)
+"""The links with an open obligation, each with its obligations and the last step of each. Steps are only added, so the
+same text says that nothing of them changed."""
 _WG = "(SELECT %(wg)s::uuid)"
 """The workgroup where its links are looked up by key. As a subquery the planner cannot compare the ID with its
 statistics: it took a workgroup newer than them for empty, read every link of it to find those of a batch and passed
@@ -839,13 +859,15 @@ _PEERS = (
     " ON n.repo = p.repo AND n.number = p.number AND n.org_id = p.org_id"
     " UNION SELECT i.wg_id, i.epoch, i.tag FROM core c JOIN hub.core_pull_task t"
     " ON t.repo_id = c.id AND t.number = c.number JOIN hub.pr_involvement i ON i.id = t.id"
-    " UNION SELECT w.wg_id, w.epoch, w.tag FROM core c JOIN hub.core_pull_task t"
-    " ON t.repo_id = c.id AND t.number = c.number JOIN hub.pr_link l ON l.task_id = t.task_id"
-    " JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
-    " AND w.repo_id = c.id AND w.number = c.number"
+    " UNION SELECT w.wg_id, w.epoch, w.tag FROM core c JOIN hub.pr_link_watch w"
+    " ON w.repo_id = c.id AND w.number = c.number"
+    " JOIN hub.pr_link l ON l.wg_id = w.wg_id AND l.epoch = w.epoch AND l.tag = w.tag"
+    " WHERE EXISTS (SELECT 1 FROM hub.core_pull_task t WHERE t.repo_id = w.repo_id AND t.number = w.number"
+    " AND t.task_id = l.task_id)"
 )
 """Every link, of every workgroup, that may be the pull request of one of the given links: named as it, with an
-involvement row of it, or of one of its tasks and watched as it - how `automerge.store.PULL_OFF` finds the links an
+involvement row of it, or watched as it and of one of its tasks (found by the watch, one range of `pr_link_watch_pull`,
+not among the links of the task, which may be many) - how `automerge.store.PULL_OFF` finds the links an
 `off` holds. The links marked same as one of these come with it, as a pass works out whole pull requests. A link too
 many is only worked out once more, so where names and ties say different pull requests, each of them counts."""
 _UNFILLED = (
@@ -993,23 +1015,23 @@ def _params(wg: UUID, keys: Sequence[Key]) -> dict[str, Any]:
     return {"wg": wg, "epochs": [key[0] for key in keys], "tags": [key[1] for key in keys]}
 
 
-def _groups(connection: Connection, wg: UUID, keys: Sequence[Key]) -> dict[Key, list[Key]]:
-    """Every link of the pull requests of `keys`, by the root of each."""
+def _groups(connection: Connection, wg: UUID, keys: Sequence[Key], most: int) -> dict[Key, list[Key]]:
+    """Every link of the pull requests of `keys`, by the root of each, `most` of `keys` a statement."""
     groups: dict[Key, list[Key]] = {}
-    for start in range(0, len(keys), BATCH):
-        for row in connection.execute(_GROUPS, _params(wg, keys[start : start + BATCH]), prepare=False).fetchall():
+    for start in range(0, len(keys), most):
+        for row in connection.execute(_GROUPS, _params(wg, keys[start : start + most]), prepare=False).fetchall():
             groups.setdefault((row[0], row[1]), []).append((row[2], row[3]))
     return groups
 
 
-def _batches(connection: Connection, wg: UUID, keys: Sequence[Key]) -> Iterator[list[list[Key]]]:
-    """The links of the pull requests of `keys`, of each pull request together, in batches of at most `BATCH` links or
+def _batches(connection: Connection, wg: UUID, keys: Sequence[Key], most: int) -> Iterator[list[list[Key]]]:
+    """The links of the pull requests of `keys`, of each pull request together, in batches of at most `most` links or
     of one pull request with more."""
     batch: list[list[Key]] = []
     size = 0
-    for found in _groups(connection, wg, keys).values():
+    for found in _groups(connection, wg, keys, most).values():
         links = list(dict.fromkeys(found))
-        if batch and size + len(links) > BATCH:
+        if batch and size + len(links) > most:
             yield batch
             batch, size = [], 0
         batch.append(links)
@@ -1021,7 +1043,7 @@ def _batches(connection: Connection, wg: UUID, keys: Sequence[Key]) -> Iterator[
 def _complete(connection: Connection, wg: UUID, batch: Sequence[list[Key]]) -> list[list[Key]]:
     """Those of the planned pull requests of `batch` that have exactly the planned links in the caller's snapshot
     (module docstring, "Whole pull requests")."""
-    found = _groups(connection, wg, [links[0] for links in batch]).values()
+    found = _groups(connection, wg, [links[0] for links in batch], PASS_BATCH).values()
     whole = {frozenset(links) for links in found}
     return [links for links in batch if frozenset(links) in whole]
 
@@ -1203,7 +1225,7 @@ def _renewed(
 ) -> Stored:
     """`renew`, with whether a list or a figure is another one now (`_keep`)."""
     connection.execute(store.NO_JIT)
-    batch = [key for links in next(_batches(connection, wg, keys[:BATCH]), []) for key in links]
+    batch = [key for links in next(_batches(connection, wg, keys[:BATCH], BATCH), []) for key in links]
     groups = _work_out(connection, wg, batch, now, online)[0] if batch else []
     marked: list[Key] = []
     _written, changed = _keep(connection, wg, groups, whole=True, tasks=tasks, marked=marked)
@@ -1411,9 +1433,13 @@ class Tell:
 
 
 TELL = Tell()
+
+
 MOVED = threading.Event()
 """A pull request opened, ended or got its task by a title since the last pass of this process began to read
 (`wake_moved`): the next pass finds its links itself, so nothing else here names them."""
+UNNAMED = threading.Event()
+"""Something changed that names no link (`wake`): the next pass works out every link that owes an obligation."""
 
 
 @dataclass(frozen=True)
@@ -1602,7 +1628,7 @@ def refresh(
     changed = 0
     with connection.transaction():
         connection.execute(store.NO_JIT)
-        batches = list(_batches(connection, wg, keys))
+        batches = list(_batches(connection, wg, keys, PASS_BATCH))
     for batch in batches:
         with connection.transaction():
             # one snapshot: what a row shows, what it is filtered by and its state are of one moment
@@ -1635,13 +1661,13 @@ def _still_ended(connection: Connection, wg: UUID, ends: Mapping[Key, str]) -> d
     every link of the pull request, its names and its watch rows, in that order and each in key order without waiting
     (`pulls.linked`, "Locks"). A pull request of which a row is held by someone else, or that has a link more since, is
     left to the next pass."""
-    members = [key for links in _groups(connection, wg, list(ends)).values() for key in links]
+    members = [key for links in _groups(connection, wg, list(ends), BATCH).values() for key in links]
     params = _params(wg, members)
     free, named, watched = (
         {(row[0], row[1]) for row in connection.execute(_LOCK.format(table=table), params, prepare=False).fetchall()}
         for table in ("pr_link", "pr_link_pull", "pr_link_watch")
     )
-    now_members = [key for links in _groups(connection, wg, list(ends)).values() for key in links]
+    now_members = [key for links in _groups(connection, wg, list(ends), BATCH).values() for key in links]
     found: dict[Key, str] = {}
     for links in _facts(connection, wg, now_members):
         if any(
@@ -1702,20 +1728,36 @@ def _leave(tell: set[tuple[UUID, UUID]], *, moved: bool) -> None:
 
 
 class LinkStates:
-    """The job `contexts.link_states` (module docstring); it remembers where its walk stopped."""
+    """The job `contexts.link_states` (module docstring); it remembers where its walk stopped, and the obligations it
+    worked out."""
 
     def __init__(self) -> None:
         self._after: tuple[UUID, int, str] | None = None
+        self._walked: datetime | None = None
+        """When a pass last went on with the walk (`WALK_SECONDS`)."""
+        self._owed: dict[UUID, dict[Key, str]] = {}
+        """The open obligations (`_OWED`) each workgroup's last pass that ended well worked out; forgotten by the
+        pass a change begins that names no link (`UNNAMED`) and at each walk, so a change that begins no pass shows
+        after about `WALK_SECONDS`."""
         self._missed = 0
         """The runs in a row another process kept the lock from, with work of this process waiting."""
 
     def _again(self) -> None:
         """The run got no lock: no other process knows what a change of this one left to it (`SETTINGS`, `ASKED`,
-        `MARKED`, `TELL`, `MOVED`), and no event comes when the lock is free, so the next run comes soon (`MISSED`). The
-        other process may have read the links before that change."""
-        if MOVED.is_set() or any(each.waiting() for each in (SETTINGS, ASKED, MARKED, TELL)):
+        `MARKED`, `TELL`, `MOVED`, `UNNAMED`), and no event comes when the lock is free, so the next run comes
+        soon (`MISSED`). The other process may have read the links before that change."""
+        if MOVED.is_set() or UNNAMED.is_set() or any(each.waiting() for each in (SETTINGS, ASKED, MARKED, TELL)):
             next_pass(JOB, MISSED[min(self._missed, len(MISSED) - 1)])
             self._missed += 1
+
+    def _begin(self) -> None:
+        """The run got the lock. When something changed that names no link (`UNNAMED`), the obligations are forgotten
+        before the reads of the pass: a pass that fails has forgotten them too, and a change after this is the next
+        pass's."""
+        self._missed = 0
+        if UNNAMED.is_set():
+            UNNAMED.clear()
+            self._owed.clear()
 
     def __call__(self, context: Any) -> int:
         """One pass; the number of changed rows."""
@@ -1727,7 +1769,7 @@ class LinkStates:
                 _log_lost({}, None)  # what an earlier pass found does not wait for the lock
                 self._again()
                 return 0
-            self._missed = 0
+            self._begin()
             UNANNOUNCED.begin(context.clock)
             # before the reads: a reason stored after them is the next pass's to tell, a move after them its to look at
             tell, moved = TELL.take(), _moved()
@@ -1735,7 +1777,7 @@ class LinkStates:
             left: set[UUID] | None = None  # a pass that fails as a whole leaves every workgroup to the next one
             try:
                 back = self._retake(connection)
-                walked = self._ended(connection)
+                walked = self._ended(connection, walk=self._walks(now))
                 connection.execute(_GONE)
                 connection.commit()
                 found = connection.execute(_WGS, (NOBODY,)).fetchall()
@@ -1871,8 +1913,13 @@ class LinkStates:
         marks: list[Key],
     ) -> int:
         """`_workgroup` for one that stands, with its `marks`; `news` as `refresh`."""
-        live = [(row[0], row[1]) for row in connection.execute(_LIVE, {"wg": wg}).fetchall()]
+        stored = connection.execute(_LIVE, {"wg": wg}).fetchall()
+        owed = {(row[0], row[1]): str(row[2]) for row in connection.execute(_OWED, {"wg": wg}).fetchall()}
         connection.commit()
+        known = self._owed.pop(wg, {})  # kept again below: a pass that fails leaves all of them to the next one
+        # an ended link whose obligation is not open any more was stored with it, so it is worked out without it
+        live = [(epoch, tag) for epoch, tag, goes_on in stored if goes_on or (epoch, tag) not in owed]
+        live += [key for key, steps in owed.items() if known.get(key) != steps]
         online = context.config.device_online_seconds
         looked = list(dict.fromkeys(live + besides))
         changed, ends = refresh(connection, wg, looked, now, online, news=news, marked=marks)
@@ -1889,11 +1936,24 @@ class LinkStates:
                 org = store.org_of(reading, wg)
                 watch.reader_frames(reading, [(org, str(wg), *key) for key in settled], now=now, effects=frames)
             frames.flush()
+        self._owed[wg] = owed
         return changed
 
-    def _ended(self, connection: Connection) -> dict[UUID, list[Key]]:
-        """The links opened again and the next ones of the walk, by workgroup."""
+    def _walks(self, now: datetime) -> bool:
+        """Whether the pass that begins at `now` goes on with the walk; it then counts as the last one that did, and it
+        works out every link that owes an obligation, whatever changed it without naming it (`_owed`)."""
+        if self._walked is not None and timedelta(0) <= now - self._walked < timedelta(seconds=WALK_SECONDS):
+            return False
+        self._walked = now
+        self._owed.clear()
+        return True
+
+    def _ended(self, connection: Connection, *, walk: bool = True) -> dict[UUID, list[Key]]:
+        """The links opened again and, with `walk`, the next ones of the walk, by workgroup."""
         opened = connection.execute(_REOPENED, {"most": WALK}, prepare=False).fetchall()
+        if not walk:
+            connection.commit()
+            return _by_workgroup(opened)
         after = self._after or (None, None, None)
         params = {"after": after[0], "epoch": after[1], "tag": after[2], "most": WALK}
         found = connection.execute(_NEXT, params, prepare=False).fetchall()
@@ -1969,7 +2029,16 @@ def fill(context: Any) -> int:
 
 
 def wake() -> None:
-    """Begin the next pass now, after the commit of a change of a link or of its pull request."""
+    """Begin the next pass now, after the commit of a change of a link or of its pull request. The caller names no link,
+    so that pass also works out every ended one that owes an obligation (`UNNAMED`)."""
+    UNNAMED.set()
+    wake_job(JOB)
+
+
+def wake_named() -> None:
+    """`wake` for a caller that named each ended link its change shows on (`ASKED`): the other ended ones stay out of
+    that pass. Only for the changes that come many times a minute - a decision of the auto-merge, a task that takes part
+    in a pull request and a device's report of its watches; every other one is a `wake`, which needs no such care."""
     wake_job(JOB)
 
 
@@ -1981,10 +2050,16 @@ def wake_moved() -> None:
     wake()
 
 
-def wake_to_tell(told: Iterable[tuple[UUID, UUID]]) -> None:
+def wake_to_tell(told: Iterable[tuple[UUID, UUID]], links: Iterable[tuple[UUID, Key]] | None = None) -> None:
     """`wake` after a change the hub made without a request: the pass sends the frame `pulls` of the organizations of
-    `told` once the rows of the workgroup named with each are stored (module docstring, "What the pages are told")."""
+    `told` once the rows of the workgroup named with each are stored (module docstring, "What the pages are told").
+    `links`: every link the change shows on, each with its workgroup, when the caller knows them (`wake_named`)."""
     pages = set(told)
     TELL.add(pages)
     UNANNOUNCED.hear(wg for _org, wg in pages)
-    wake()
+    if links is None:
+        wake()
+        return
+    for wg, key in links:
+        ASKED.leave(wg, [key])
+    wake_named()

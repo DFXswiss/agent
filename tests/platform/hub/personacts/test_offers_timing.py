@@ -1,5 +1,5 @@
 """U-HUB-personacts (timing, ADR-1191 section 6; Review 2 of #4464): the two reads of the releases whose offer the
-job `personacts.offers` works out (`offers.LIVE`, `offers.UNANSWERED`) stay below 100 ms on every call at a volume
+job `personacts.offers` works out (`offers.LIVE`, `offers.UNANSWERED`) stay below the maximum on every call at a volume
 far above production's, now that a merged release stays live while a release text of its workgroup expired within
 `RECENT` or is still valid (`offers._TEXT_RECENT`).
 
@@ -19,7 +19,7 @@ far above production's, now that a merged release stays live while a release tex
 without an answer, never `HELD`. The release requests are read per release by the index `release_request_number`
 (wg_id, number) or once as a hashed set, as the planner decides; the stored offers by their primary key; the plan is
 printed. The first call of both, before any plan or repeated call, and each of the `CALLS` calls after it stay below
-100 ms (ADR-1191 section 1); the 99th percentile and the median are printed only as an aid."""
+the maximum (ADR-1191 section 1); the 99th percentile and the median are printed only as an aid."""
 
 from __future__ import annotations
 
@@ -100,7 +100,7 @@ SELECT %(github)s * 10000 + n, split_part(%(name)s, '/', 1), %(github)s, n, 'clo
 
 
 @pytest.mark.timing
-def test_the_releases_the_offers_job_reads_stay_below_100_ms_at_volume(
+def test_the_releases_the_offers_job_reads_stay_below_the_maximum_at_volume(
     owner: psycopg.Connection[Any], writer: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     seed = {

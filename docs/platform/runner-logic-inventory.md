@@ -1189,8 +1189,8 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: fallback, policy-check
-  - Where: `src/agent_runner/sessions/service.py` `vm_unreachable`, `vm_lost`, `vms_lost`, `vms_stopped` (262-329)
-  - Decides: the fate of each session when its VM is unreachable, gone or found stopped: `suspended` (to continue from a checkpoint) or `failed` with `guest_unreachable` / `device_shutdown`, by state and depth.
+  - Where: `src/agent_runner/sessions/service.py` `vm_unreachable`, `vm_lost`, `vms_lost`, `vms_stopped` (295-378)
+  - Decides: the fate of each session when its VM is unreachable, gone or found stopped: left as it is (a session that rests), `suspended` (to continue from a checkpoint) or `failed` with `guest_unreachable` / `device_shutdown`, by state and depth; on an unreachable VM, until its handling ended, every session fails that is not suspended or being resumed.
   - Package: WP-06
 - ID: SE-35
   - Risk: high
@@ -2435,7 +2435,7 @@ covers that.
   - Verdict: moves
   - Kind: local-state, schedule
   - Where: `src/agent_runner/orchestrator/work.py` `sweep` (289), `revoked` (280); `src/agent_runner/orchestrator/store.py` `forget` (71), `session_ids` (79), `RELAYING` (15)
-  - Decides: That a session with an orchestrator row of any state is never suspended when idle and never checkpointed (a due checkpoint is cleared), and when the row and the guest's orchestrator are ended (session ended, or the hub listed `revoked`).
+  - Decides: That a session with an orchestrator row of any state is never suspended when idle, that one that is or was the orchestrator is never checkpointed (`mark` in `runner.orchestrator_session`, `contexts.store.storable`; a due checkpoint is cleared) and is held on its VM once it worked, and when the row and the guest's orchestrator are ended (session ended, or the hub listed `revoked`).
   - Package: WP-13
 - ID: MI-25
   - Risk: medium
@@ -2870,8 +2870,8 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: measure-decide, retry-policy, local-state
-  - Where: `src/agent_runner/vm/lifecycle.py` `VmManager.health_pass` (1675), `_unhealthy` (1707); `src/agent_runner/vm/tasks.py` (51)
-  - Decides: after three failed probes (5 s apart) the VM's sessions are failed `guest_unreachable` and the VM restarted once; a second time it is stopped.
+  - Where: `src/agent_runner/vm/lifecycle.py` `VmManager.health_pass` (2340), `_unhealthy` (2400), `handles_unhealthy` (2425), `_restart_unhealthy` (2431), `_left_stopped` (2452); `src/agent_runner/vm/tasks.py` (69)
+  - Decides: after three failed probes (5 s apart) the VM's sessions are handed to the session area (SE-16: a suspended or resuming session is left as it is, every other one fails `guest_unreachable`) and the VM restarted once; a second time it is stopped; the sessions of a VM that does not run afterwards are handed over once more.
   - Package: WP-01
 - ID: VM-27
   - Risk: medium
@@ -3409,6 +3409,8 @@ covers that.
   - Kind: threshold
   - Where: `src/agent_runner/login/relay.py` `LoginOptions` (61), `LoginSession._complete` (202); `src/agent_runner/login/program_login.py` `ProgramLogin.start`, `ProgramLogin.finish`, `login_body` (the second agent program's device-code login, which takes `url_wait` and `code_margin` of `LoginOptions` and maps its outcome to `timeout`, `login_cli_failed`, `token_invalid`)
   - Decides: `url_wait` 30 s, `prompt_wait` 30 s, `token_wait` 60 s, `code_margin` 5 s, `page_timeout` 30 s, `mail_poll` 5 s, `mail_wait` 600 s, `mail_turn_hold` 11 s, `mail_from`, `verify_wait` 180 s, and the mapping of the program's outcome to `timeout`, `code_invalid`, `login_cli_failed`, `token_invalid`.
+    No login container starts with less than 512 MiB free (`src/agent_runner/login/memory.py` `low`, `LAST_MIB`, a plain bound of the device's memory).
+    How many automatic logins run, and in which order, the hub decides (`agent_hub.requests.places`); the device reports them and waits for the answer (`src/agent_runner/login/slots.py` `place`).
   - Package: WP-25
 - ID: CR-22
   - Risk: low
@@ -4657,6 +4659,7 @@ covers that.
   - Where: `src/agent_runner/subagents/turns.py` `Turns._ends_with`, `JOBS_S`, asked in `rests` and again in `_release`
   - Decides: that a resting child is not ended for the move of its VM while a job runs or starts for it or for a session below it: a job of this daemon, any job in a work VM the child's end would delete, or a job below it the hub names (`jobs_below`).
     Once the end began no job starts for these sessions, and the task VM stays after it while a job runs in it.
+    After a restart the daemon asks the work VMs for the jobs of the one before (`WorkVms.older_job`), every 5 s until none runs.
     The work VMs are asked for at most 5 s, and no answer in time or an unreadable one counts as a running job, so nothing is ended on a guess.
     Whether the child is ended for the move at all is SE-58, which moves; this item only holds that end back for a fact of the device's own work VMs, as SE-33 does for a main session that leaves the device.
   - Package: -
@@ -6047,6 +6050,8 @@ covers that.
   - Items: CR-22
 - Module: `src/agent_runner/login/mailcode.py`
   - Items: CR-24
+- Module: `src/agent_runner/login/memory.py`
+  - Items: CR-21
 - Module: `src/agent_runner/login/pages.py`
   - Items: CR-25
 - Module: `src/agent_runner/login/profile.py`
@@ -6065,6 +6070,8 @@ covers that.
   - Items: none - terminal emulation only
 - Module: `src/agent_runner/login/setup_token.py`
   - Items: none - screen parsing only
+- Module: `src/agent_runner/login/slots.py`
+  - Items: CR-21
 - Module: `src/agent_runner/login/unattended.py`
   - Items: CR-23, CR-60
 - Module: `src/agent_runner/logrepeat.py`
@@ -7088,7 +7095,7 @@ covers that.
     A placed run's target applies it to the run's VM and refuses its attempt `decision_missing` (`agent_runner.runplace.target`, ADR-1776).
     Placed runs exist only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`).
 - Module: `src/agent_runner/workvm/manager.py`
-  - Items: RV-10, WV-01, WV-02, WV-03, WV-04, WV-05, WV-06, WV-07, WV-08, WV-09, WV-10, WV-11, WV-12, WV-13, WV-14, WV-15, WV-16, WV-17, WV-18, WV-19, WV-20, WV-22, WV-23, WV-24, WV-25, WV-26, WV-27, WV-28, WV-34, WV-37, WV-39, WV-42, WV-43, WV-44, WV-47
+  - Items: RV-10, SE-66, WV-01, WV-02, WV-03, WV-04, WV-05, WV-06, WV-07, WV-08, WV-09, WV-10, WV-11, WV-12, WV-13, WV-14, WV-15, WV-16, WV-17, WV-18, WV-19, WV-20, WV-22, WV-23, WV-24, WV-25, WV-26, WV-27, WV-28, WV-34, WV-37, WV-39, WV-42, WV-43, WV-44, WV-47
 - Module: `src/agent_runner/workvm/op_prechecks.py`
   - Items: WV-39
 - Module: `src/agent_runner/workvm/pieces.py`

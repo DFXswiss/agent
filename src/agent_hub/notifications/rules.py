@@ -114,8 +114,8 @@ branch. Rules:
 - `branch.red` and `branch.green` (`branch_rule`, ADR-4979): to the admins of the organization and the people
   responsible for the pull requests in question when a listed branch of a core repository turned red, and to the same
   when it is green again; `ref` = `<red phase>:<causes>:<owner>/<name>:<branch>`, no task. Each once per red phase:
-  `agent_hub.pulls.redbranch.notices` writes the rows in the transaction that opens or ends the phase, and sends them
-  after its commit.
+  `agent_hub.pulls.redbranch.notices` writes the rows in the transaction that opens or ends the phase; a later one of
+  its own notes the notice as sent, and its commit sends the frames (`tell_rows`).
 - `rotation.required` is no longer created (KOR-34, ADR-058 section 3: owed rotations run silently in the admins'
   browsers, 06-web.md section 11 job 4); the kind stays valid so that existing rows still list and render.
 
@@ -127,8 +127,8 @@ that arrives late tells nothing of a task that went on, and of two hub processes
 former. They wait for these locks for a moment only, and the subscriber repeats a refused one.
 
 Every created row goes to the recipient's browsers as the stream frame `notification` (`publish_rows`, after the
-commit), with the hub's `detail` and `target` (`agent_hub.notifications.view`) and the recipient's unread count, read
-after the commit.
+commit, or `tell_rows`, with a commit), with the hub's `detail` and `target` (`agent_hub.notifications.view`) and the
+recipient's unread count, read after the commit of the row.
 """
 
 from __future__ import annotations
@@ -165,7 +165,7 @@ from agent_hub.jobs.turns import WAITS_MS, bound
 from agent_hub.notifications import pings, view
 from agent_hub.push import sender, store
 from agent_hub.sessions.derive import stands_still, unserved_subagents_sql
-from agent_hub.stream.bus import tell
+from agent_hub.stream.bus import tell_all
 from agent_hub.stream.publish import Audience, Published, publish
 from agent_hub.tasks import requests
 from agent_hub.whiteboards.projection import NOTIFY_ACTION, ORG, BoardEvent
@@ -323,7 +323,8 @@ def branch_rule(
 
 
 def branch_rows(connection: Connection, kind: str, ref: str) -> list[Notification]:
-    """The rows of one notice of a red phase (sent after the commit)."""
+    """The rows of one notice of a red phase, for the later transaction that sends them with its commit (`tell_rows`)
+    and notes the notice as sent."""
     found = connection.execute(
         f"SELECT {COLUMNS} FROM hub.notification WHERE kind = %s AND ref = %s ORDER BY recipient_id", (kind, ref)
     ).fetchall()
@@ -958,7 +959,7 @@ def closed_rule(connection: Connection, task_id: UUID) -> list[Notification]:
 def publish_rows(rows: Iterable[Notification], pool: Any) -> bool:
     """The stream frame `notification` of every row to its recipient's browsers, after the commit of the rows.
 
-    The recipient's unread count is read here, after the commit, once per recipient (`agent_hub.push.store.counted`),
+    The recipients' unread counts are read here, after the commit, in one statement (`agent_hub.push.store.counted_of`),
     so the newest frame never carries a count from before a marking or another row that committed in the meantime; the
     frame (`Notification.frame`, the number the bell shows as it is) and the push payload carry that same number. An
     account notification (no org, KOR-24) reaches only the streams opened with `account=1` (`agent_hub.stream.sse`). The
@@ -974,7 +975,7 @@ def publish_rows(rows: Iterable[Notification], pool: Any) -> bool:
         return True
     try:
         with pool.connection() as connection:
-            counted = _counted(connection, listed)
+            counted = with_counts(connection, listed)
     except Exception:  # after the commit: a failing announcement never turns the request into an error
         LOG.error("notification frames not sent: the unread count could not be read", exc_info=True)
         return False
@@ -982,24 +983,10 @@ def publish_rows(rows: Iterable[Notification], pool: Any) -> bool:
     return True
 
 
-def publish_rows_on(rows: Iterable[Notification], connection: Connection) -> bool:
-    """`publish_rows` for a caller that holds a connection and committed the rows before its transaction on it began
-    (`agent_hub.push.store.counted`): the counts are read on that one, in a savepoint, so a count that cannot be read
-    leaves the caller's transaction whole."""
-    listed = list(rows)
-    try:
-        with connection.transaction():
-            counted = _counted(connection, listed)
-    except Exception:
-        LOG.error("notification frames not sent: the unread count could not be read", exc_info=True)
-        return False
-    _publish(counted)
-    return True
-
-
-def _counted(connection: Connection, rows: list[Notification]) -> list[Notification]:
-    """The rows with the unread count of their recipient and when it was counted, read once per recipient."""
-    counts = {recipient: store.counted(connection, recipient) for recipient in {n.recipient_id for n in rows}}
+def with_counts(connection: Connection, rows: list[Notification]) -> list[Notification]:
+    """The rows with the unread count of their recipient and when it was counted, read once for all of them. Right only
+    for rows committed before the transaction began, and before it changes any row (`agent_hub.push.store.counted`)."""
+    counts = store.counted_of(connection, (n.recipient_id for n in rows))
     counted = []
     for notification in rows:
         unread, at = counts[notification.recipient_id]
@@ -1014,17 +1001,25 @@ def _publish(counted: list[Notification]) -> None:
 
 
 def tell_rows(connection: Connection, rows: Iterable[Notification]) -> None:
-    """The frames of `publish_rows`, sent by the transaction that wrote the rows (`agent_hub.stream.bus.tell`): with its
-    commit they reach the browsers at every hub process, also when this one stops right after it, and never without the
-    rows. For a kind without a push variant: nothing goes to the push service here. The count is read in the
-    transaction, without what commits beside it, so each hub process that delivers the frame counts again after the
-    commit (`agent_hub.stream.service.StreamService._recounted`); a count that cannot be read here fails the
-    transaction, which its caller does again."""
+    """The frames of `publish_rows`, sent by the transaction that wrote the rows, or that writes them as sent
+    (`agent_hub.pulls.redbranch.notices`), with `agent_hub.stream.bus.tell`: with its commit they reach the browsers at
+    every hub process, also when this one stops right after it, and never without what it wrote. For a kind without a
+    push variant: nothing goes to the push service here.
+
+    Rows an earlier transaction committed come with their counts (`with_counts`), and every hub process delivers their
+    frames as they are. For rows of this transaction the count is read here, without what commits beside it, so each hub
+    process that delivers the frame counts again after the commit
+    (`agent_hub.stream.service.StreamService._recounted`); a count that cannot be read here fails the transaction, which
+    its caller does again."""
     listed = list(rows)
-    counts = {recipient: store.unread(connection, recipient) for recipient in {n.recipient_id for n in listed}}
+    uncounted = {notification.recipient_id for notification in listed if notification.counted_at is None}
+    counts = store.counted_of(connection, uncounted) if uncounted else {}
+    frames = []
     for notification in listed:
-        data = replace(notification, unread=counts[notification.recipient_id]).frame()
-        tell(connection, Published(Audience("user", notification.recipient_id), FRAME, data))
+        unread = notification.unread if notification.counted_at is not None else counts[notification.recipient_id][0]
+        data = replace(notification, unread=unread).frame()
+        frames.append(Published(Audience("user", notification.recipient_id), FRAME, data))
+    tell_all(connection, frames)
 
 
 async def publish_rows_async(context: Any, rows: Iterable[Notification]) -> None:

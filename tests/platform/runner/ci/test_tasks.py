@@ -244,7 +244,9 @@ def test_the_task_serves_the_area_until_the_daemon_stops(home: Path, monkeypatch
 
     async def main() -> None:
         running = asyncio.ensure_future(tasks.run_ci(context))
-        while not socket.exists():
+        # not the file: the socket is served in a thread of its own, and its file is there before it takes a connection
+        while "runner.ci listening" not in context.log.getvalue():
+            assert not running.done(), "the task ended before it served its socket"
             await asyncio.sleep(0.01)
         link = RunnerLink(socket)
         await link.call(

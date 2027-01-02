@@ -42,6 +42,7 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
   The background turns the flag when the facts can no longer decide, for every open pull request and not only when the job decides it again: when they reach 600 s, and when a change of the pull request or its checks, a failed build or a repository that cannot be read outdates them.
   The hub knows when the facts of each view reach 600 s: it reads these times before the first step of its process, and every later view adds its own when it is stored.
   After each single step, a look, a decision or a statement, it compares them with the clock, and when a view reached its time meanwhile, the look that marks it begins before the next step, or together with that step when a look ran right before it, at the earliest 0.05 s after the last look began.
+  These 0.05 s hold within a pass alone: a pass that an event begins while a view is past its time looks at once.
   So the mark comes at most the greater of 0.05 s plus the longest step and 0.25 s plus the wait for a worker after that time, plus the look that sets it: below one second while a step and a look take at most 0.45 s each and that wait at most 0.25 s, which nothing enforces.
   The hub logs a look whose marks came more than a second late, measured from the first age it knew; a view whose age it did not know is not measured.
   What an event names while a pass runs waits for the step or look that runs and one look more, and for what other events named before it, however many views reach their time.

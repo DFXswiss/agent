@@ -81,6 +81,10 @@
         "task_usage": {
           "description": "the task totals of the chat's usage strip after a `usage` outbox item (computed by the hub once per item) and in the frame of a newly created main session (whose context share is not known yet); absent in frames of other state changes",
           "$ref": "../../api/objects.json#/$defs/task_usage"
+        },
+        "vm_corrected": {
+          "description": "the frame brings another `vm_id` for the newest transition, so it is newer than any other frame with this transition; absent otherwise",
+          "const": true
         }
       },
       "required": [
@@ -206,7 +210,11 @@
           "$ref": "../../common.json#/$defs/uuid"
         },
         "seq": {
-          "$ref": "../../common.json#/$defs/positive"
+          "$ref": "../../common.json#/$defs/count"
+        },
+        "place": {
+          "$ref": "../../common.json#/$defs/count",
+          "description": "the new place of a login that waits for memory on its device, 0 once it waits no more; seq is then the newest response, 0 before the first"
         }
       },
       "required": [
@@ -728,6 +736,9 @@
           "$ref": "#/$defs/frame_platform_ops_sources"
         },
         {
+          "$ref": "#/$defs/frame_attention_orgs"
+        },
+        {
           "$ref": "#/$defs/frame_device_waiting"
         },
         {
@@ -856,6 +867,29 @@
         },
         "data": {
           "$ref": "#/$defs/data_platform_ops_sources"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "data_attention_orgs": {
+      "type": "object",
+      "description": "the numbers of the person's organizations changed (contracts/changes/LISTS-ELSEWHERE.md): read GET /v1/me/attention/organizations again; the frame names nothing",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "frame_attention_orgs": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "attention_orgs"
+        },
+        "data": {
+          "$ref": "#/$defs/data_attention_orgs"
         }
       },
       "required": [

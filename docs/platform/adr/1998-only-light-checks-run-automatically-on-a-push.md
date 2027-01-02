@@ -413,7 +413,7 @@ This corrects a fact of the amendment of 2026-12-24 on the push run of `check`; 
 - That amendment takes 12 s, 25 s and 17 s for the three short jobs of a push from the samples of `tests/platform/ci_workflows.py`.
   Those samples were measured on 2026-12-17, and the module records them no longer: their `created_at` was not recorded, and each of their files runs other jobs or steps since.
 - The longest measured run of each of these jobs stands in `docs/ci-runner-budget.md`, which is the budget evidence.
-- The runtimes of the workflow table (`docs/ci-workflows.md`) are means and no budget evidence, and they read `—` until a measurement is recorded.
+- The runtimes of the workflow table (`docs/ci-workflows.md`) are means and no budget evidence, and a cell reads `not measured` until a run was measured ([ADR-3816](3816-every-a38-repository-has-a-ci-workflow-table.md)).
 
 ## Amendment of 2027-01-02: the platform consistency tests run in two jobs of their own
 

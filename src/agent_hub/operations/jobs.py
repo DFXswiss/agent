@@ -118,7 +118,7 @@ RECEIVED_LIMIT = timedelta(minutes=10)
 ACCEPTED_LIMIT = timedelta(minutes=30)
 BATCH = 10
 """Operations (bookings) per transaction: every audited writer waits while the job expires them under the audit lock.
-Also the most tasks of a part of the comparison, whose hold `HOLD_SECONDS` bounds."""
+Also the most tasks of a part of the comparison, whose size aims at a hold of `HOLD_SECONDS`, a target and no limit."""
 HELD = 0
 """The passes of this process that ended because the audit lock stayed held (module docstring)."""
 _lock = threading.Lock()
@@ -281,6 +281,11 @@ PAGE = 100
 """The tasks one read of the comparison derives."""
 
 
+def _active(connection: Any, after: UUID | None) -> list[UUID]:
+    """The page of `ACTIVE_SQL` after the task `after`."""
+    return [row[0] for row in connection.execute(ACTIVE_SQL, {"after": after, "page": PAGE}).fetchall()]
+
+
 def _lagging(context: Any, now: datetime) -> dict[UUID, bool]:
     """The tasks whose stored state differs from the derivation (`taskstate.outdated`), read in pages without a
     lock."""
@@ -288,8 +293,7 @@ def _lagging(context: Any, now: datetime) -> dict[UUID, bool]:
     after: UUID | None = None
     while True:
         with context.pool.connection() as connection:
-            rows = connection.execute(ACTIVE_SQL, {"after": after, "page": PAGE}).fetchall()
-            tasks = [row[0] for row in rows]
+            tasks = _active(connection, after)
             if tasks:
                 found.update(outdated(connection, tasks, now))
         if len(tasks) < PAGE:
@@ -301,16 +305,18 @@ def settle_lagging(context: Any) -> int:
     """The comparison beside the event path (ADR-4581, ADR-4759): derive again the tasks whose stored state no longer
     follows their parts. A wait for GitHub or for a continued turn whose known end passed (the runner was away then)
     has no event and is settled here without a log entry. Every other change the task state depends on has its writer
-    or its signal (`agent_hub.sessions.signals`): a disconnect that ends the device's connection, a connect that finds
-    no live connection of the device, a retirement, a heartbeat that clears an offline time left on the device row
+    or its signal (`agent_hub.sessions.signals`): a disconnect that ends the device's connection, the sweep that ends a
+    connection whose heartbeat stopped (`agent_hub.stream.jobs.expire_presence`), a connect that finds no live
+    connection of the device, a retirement, a heartbeat that clears an offline time left on the device row
     (`agent_hub.stream.presence.Heartbeat.returned`) and the place of a test. A connect that takes the place of a live
     connection and the disconnect of a socket the hub refuses while it shuts down emit none: the first changes no
     presence, and what the second leaves this comparison finds in the process that follows. A task corrected
     here for anything but that passed end, also beside one, is therefore a lag and not a proven loss: the signal of
     its change may still wait in the queue of the notification worker (this pass won the audit lock before that work),
     or that path lost it - a hub process that ended before the work ran, a batch that failed, or a state stored before
-    ADR-4759. The line says both (`LAGGING_METRIC`, ADR-4581 section 1); lines that repeat for a task or come without
-    a restart are the defect of that path.
+    ADR-4759. The line says both (`LAGGING_METRIC`, ADR-4581 section 1), and a single line proves neither, with or
+    without a restart of the hub: a healthy signal that was still queued gives one too. Only lines that repeat for the
+    same task show a defect of that path.
 
     The search compares the stored task state, so it does not find a resting task without a running operation whose
     session on the device is being woken (ADR-4685): the state of such a task does not depend on the device, only its
