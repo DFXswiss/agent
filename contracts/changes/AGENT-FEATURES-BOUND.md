@@ -24,9 +24,11 @@ No new route, no new field, no new audit action, no new error code, and no featu
 - A hub of 72 keeps all 72 tokens of today, so hub and runners can be updated in any order.
 - The stored fleet answer keeps its form as before.
 
-## 88 since `log.agent_chain` and `github.person_act_agent` (2027-01-02)
+## 88 since `log.agent_access`, `log.agent_chain` and `notice.checks_unread` (2027-01-02)
 
-- A fully configured device announces 80 tokens with `log.agent_chain` (ADR-5003) and `github.person_act_agent` (ADR-4749), so the bound of 80 has no room for a further one.
+- A fully configured device announces 80 tokens with these three, so the bound of 80 has no room for a further one.
   The hub keeps up to 88 (`MAX_FEATURES`), and `devices[].features`, `extra` (88) and `missing` (176) follow; the fixtures at and over the bound too.
 - A hub of 80 keeps all 80 tokens of today, so hub and runners can be updated in any order.
 - The stored fleet answer keeps its form as before.
+- With `github.person_act_agent` (ADR-4749) a fully configured device announces 81, and 88 leaves room for seven.
+  A hub of 80 cuts `work.placed` of such a device until it is updated.

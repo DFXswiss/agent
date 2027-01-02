@@ -271,6 +271,10 @@ HOLD_FILES = "hold.files"
 """The runner has a text for the reasons of auto-merge about the changed files of a head, `rules_mixed`,
 `rules_release` and `files_unread` (ADR-4767): the hub tells them (`agent_hub.automerge.store.FILE_HOLDS`) only to such
 a device. An older runner drops a waiting reason it has no text for, so the hub keeps the notice untold for it."""
+CHECKS_UNREAD = "notice.checks_unread"
+"""The runner has a text for the reason `checks_unread` of a notice of auto-merge (ADR-695 section 10 point 7): the hub
+names it (`agent_hub.automerge.store.UNREAD`) only to such a device. An older runner drops a waiting reason it has no
+text for, so it is told `checks` or `guard` as before."""
 IDLE_LIVE = "idle.live"
 """The runner takes a new `idle.session_s` and `idle.vm_s` of `decisions` without a restart of its daemon
 (contracts/changes/IDLE-LIVE.md): the hub shortens the two while sessions wait for room (`agent_hub.device.decisions`,
@@ -624,20 +628,24 @@ Since `rerun.heavy` (contracts/changes/RERUN-HEAVY.md) every runner announces on
 announcement is 75 tokens and 80 leaves room for five. A hub of 72 or less cuts one more token for it, only of a fully
 configured central executor.
 
-Since `run.relay` (ADR-4674) and `hold.files` (ADR-4767) every runner announces one more for each, so the largest valid
-announcement is 77 tokens and 80 leaves room for three. `hold.files` sorts early and stays; a hub of 72 or less cuts one
-more token for each, only of a fully configured central executor.
+Since `hold.files` (ADR-4767) every runner announces one more, so the largest valid announcement is 76 tokens and 80
+leaves room for four. The token sorts early and stays; a hub of 72 or less cuts one more token for it, only of a fully
+configured central executor.
 
-Since `log.agent_access` (ADR-4880) and `github.person_act_agent` (ADR-4749) every runner announces one more for each,
-so the largest valid announcement is 79 tokens and 80 leaves room for one. Both sort early and stay; a hub of 72 or
-less cuts one more token for each, one of 48 `model.program_personal` as well, only of a fully configured central
-executor.
+Since `run.relay` (ADR-4674), `log.agent_access` (ADR-4880) and `log.agent_chain` (ADR-5003) every runner announces one
+more for each, so the largest valid announcement is 79 tokens and 80 leaves room for one. The two of the log sort early
+and stay; a hub of 72 or less cuts one more token for each, only of a fully configured central executor.
 
-Since `log.agent_chain` (ADR-5003) every runner announces one more, so the largest valid announcement is 80 tokens. A
-hub of 80 keeps them all and has no room for another one, so the bound rises to 88
-(contracts/changes/AGENT-FEATURES-BOUND.md): at most 2,903 bytes of header value, and `devices[].features` takes 88. The
-token sorts early and stays; a hub of 72 or less cuts one more token for it, only of a fully configured central
-executor."""
+Since `notice.checks_unread` (ADR-695 as amended on 2027-01-01) every runner announces one more, so the largest valid
+announcement is 80 tokens: the 65 of `agent_runner.sync.ws.FEATURES`, the three GitHub ways, `login.program`, the two
+of the relay, the five of `CENTRAL_FEATURES`, the two attested programs and the two of the central builds. A hub of 80
+keeps them all and has no room for another one, so the bound rises to 88 (contracts/changes/AGENT-FEATURES-BOUND.md): at
+most 2,903 bytes of header value, and `devices[].features` takes 88. A hub of 72 or less cuts one more token for it,
+only of a fully configured central executor.
+
+Since `github.person_act_agent` (ADR-4749) every runner announces one more, so the largest valid announcement is 81
+tokens and 88 leaves room for seven. The token sorts early and stays; a hub of 80 or less cuts one more token for it,
+one of 48 `model.program_personal` as well, only of a fully configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

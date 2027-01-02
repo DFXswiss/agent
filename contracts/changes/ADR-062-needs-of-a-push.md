@@ -24,11 +24,13 @@ From now on such a hub refuses the whole push, and no receipt of the item exists
 
 - `agent_runner.sync.push` names `ticks` on a push that holds a combined `runtime` item.
 - After a `400 request_invalid` to such a push it asks for the hub's position (`GET /v1/device/state`).
-  - A combined item at or below the position was stored by the hub that took it: it goes again without `needs` and is answered `replayed`.
+  - A combined item at or below the position was stored by the hub that took it: the hub only compares it.
+    The item goes without `needs`, alone with a second item under `origin_seq` 2^53 − 1, the highest of the contract, so every hub refuses the push and stores nothing of it.
+    `409 origin_seq_gap` names the hub's position in `detail.expected`: above the item it is the answer `replayed`, otherwise the hub was restored and the item goes with `needs` again.
   - A combined item above it is divided (`agent_runner.sync.outbox.divide`): its first measurement goes under its number, and the others follow as new items once the hub acknowledged the first, so no other item changes its number.
-  - When the hub holds another body under that number (`409 origin_seq_conflict`), a push still under way stored the combined item after all: the item gets its combined body back, is answered `replayed`, and nothing follows.
+  - When the hub holds another body under that number (`409 origin_seq_conflict`), a push still under way stored the combined item after all: the item gets its combined body back, and the runner asks by comparisons as above which body the hub has; nothing follows once that is the combined one.
   - A push ends at a divided item, and nothing behind it goes before its answer.
-    The hub deletes a receipt after an hour, except the one at its position, so `replayed` for the first measurement counts only together with the position.
+    The hub deletes a receipt after an hour, except the one at its position, so `replayed` for the first measurement counts only together with the position in the same answer (`acked_through`).
     At the item, the hub has the first measurement and the others follow; beyond it, the hub has the combined item and nothing follows.
 
 ## Compatibility
