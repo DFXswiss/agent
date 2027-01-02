@@ -1276,13 +1276,11 @@ async def _deliver(
         notice = prompt_id(item, base_sha, row.created_at)
     if link.guarded:  # the hub's own prompt is the one of the conflict (step 4): no notice, no relay, no seal
         found.handed, found.reason = True, REASON_HANDED
-        return
-    if session.state in ENDED:
-        if not link.local_only:  # a local link has no row at the hub, which cannot keep its notice (step 1a)
-            key, created = found.conflict_key, row.created_at
-            found.notice = _sealed(env, link, actor=acts, conflict=key, text=found.text, created=created)
-        return
-    await _hand_row(deliverer, session, item, found, notice=notice, acts=acts)
+    elif session.state not in ENDED:
+        await _hand_row(deliverer, session, item, found, notice=notice, acts=acts)
+    elif not link.local_only:  # a local link has no row at the hub, which cannot keep its notice (step 1a)
+        key, created = found.conflict_key, row.created_at
+        found.notice = _sealed(env, link, actor=acts, conflict=key, text=found.text, created=created)
 
 
 def _formerly_told(link: Link, head_sha: str, tips: tuple[str, str]) -> bool:

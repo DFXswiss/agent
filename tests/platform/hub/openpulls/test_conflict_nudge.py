@@ -16,6 +16,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.audit import chain
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.crypto.ids import uuid7
 from agent_hub.notices import pull
@@ -293,7 +294,7 @@ def test_a_conflict_told_while_the_pass_waited_for_the_lock_is_not_ordered(
     scene = _idle(ops)
     _shown(ops, scene, "conflict")
     other = _other(ops, scene, "invented-org/invented-second")
-    at, waited, orders = scene.ended + LATER, store.wait_audit_lock, [other]
+    at, waited, orders = scene.ended + LATER, chain.wait_audit_lock, [other]
 
     def waiting(connection: Any) -> None:
         while orders:
