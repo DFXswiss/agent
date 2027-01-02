@@ -1510,8 +1510,7 @@ def _takeover(
     if newest is not None and not untold and not _due(newest, now) and not _left_by_hub(connection, pull):
         return Step("told", due=newest[0] + REPEAT_AFTER)
     found = _known(pull, review2_model)
-    # the word that the hub stopped leading waits for no step either ("Left by the hub")
-    rests = None if left else _rests(connection, pull, task, now, found=found, effects=effects, beyond=untold)
+    rests = _rests(connection, pull, task, now, found=found, effects=effects, beyond=untold)
     if rests is not None:
         return rests
     session = start_main(connection, task, now, online_seconds, effects)
