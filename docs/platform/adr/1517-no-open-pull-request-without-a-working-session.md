@@ -294,6 +294,7 @@ The pass of every minute was the way by which a change reached the guard and the
 - For an own pull request of section 10 the notice to a session whose turn has ended is given like one of a refused row: whoever has the next step and beyond the limit, once, and it counts as a wake.
   It does not wait for the base merge of section 11 either, as a refused row does not.
   Nor does it wait for an outdated next step, since the switch-off itself changes that step; its notice then names none.
+  When another task becomes responsible before a device took that order, section 10 retires it; it told nobody then, so the next task the hub stopped leading it for is told at once.
 - The start of a new session, of a closed task or one whose session ended, only comes without the hour of section 6.
   A new session never believed that the hub leads, so section 10 holds for it as for every start: none while only a person has the next step, while something runs, while the stored step is outdated for a moment, or beyond the limit.
   The base merge of section 11 does not hold it back either.
