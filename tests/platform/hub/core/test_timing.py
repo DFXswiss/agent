@@ -2593,10 +2593,12 @@ def test_a_statement_waits_for_no_other_thread_and_every_one_is_counted() -> Non
     figures busy holds none of them up."""
     found, shape = timing.Timings(), timing.Shape("a" * 12, "SELECT 1")
     each = timing.FOLD_EVERY + 7
-    threads = [
-        threading.Thread(target=lambda: [found.statement("job a", shape, 0.25, 0.5) for _ in range(each)])
-        for _ in range(4)
-    ]
+
+    def run() -> None:
+        for _ in range(each):
+            found.statement("job a", shape, 0.25, 0.5)
+
+    threads = [threading.Thread(target=run) for _ in range(4)]
     with found._folding, found._lock:
         for thread in threads:
             thread.start()
@@ -2606,7 +2608,7 @@ def test_a_statement_waits_for_no_other_thread_and_every_one_is_counted() -> Non
     found.statement("job a", shape, 1.0, 0.5)
     [kept] = found.snapshot().statements
     assert (kept.owner, kept.shape, kept.count, kept.over) == ("job a", shape, 4 * each + 1, 1)
-    assert (kept.seconds, kept.largest, kept.limit) == (pytest.approx(each + 1.0), 1.0, 0.5)
+    assert (kept.seconds, kept.largest, kept.limit) == (each + 1.0, 1.0, 0.5)  # quarters add up exactly
 
 
 def test_the_waiting_statements_are_added_by_one_of_their_threads() -> None:
