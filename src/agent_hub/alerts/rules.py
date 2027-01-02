@@ -709,6 +709,7 @@ RULES = (
         "github-identity-foreign", "Agent GitHub step named another person's GitHub account", "critical", "gt", 0, 0
     ),
     _runner("outbox-rejected", "Agent runner outbox items refused by the hub", "warning", "gt", 0, 0),
+    _runner("outbox-backlog", "Agent runner outbox waits for the hub", "warning", "gt", 50, 15 * MINUTE),
     _runner("subscription-unmeasurable", "Agent subscription not measurable", "warning", "gt", 1800, 0),
     _runner("workvm-unresponsive", "Agent work VM does not answer", "critical", "gt", 0, 0),
     _runner("vm-memory", "Agent VM short of memory inside", "warning", "gt", 0, 5 * MINUTE, _short_of_memory),

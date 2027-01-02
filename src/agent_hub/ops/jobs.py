@@ -92,7 +92,7 @@ def store_sources(context: Any) -> int:
     with store.turn(context) as (connection, now):
         hub_now = context.clock()
         live = sources.live(connection, hub_now)
-        found = [sources.source_item(source) for source in live]
+        found = [sources.source_item(source, hub_now) for source in live]
         written = store.write(connection, found, now, owns=sources.KINDS)
     REPORTED.stored(live)
     store.announce(written)
