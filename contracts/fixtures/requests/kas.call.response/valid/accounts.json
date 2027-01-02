@@ -1,0 +1,8 @@
+{
+  "step": "done",
+  "delay": 0.5,
+  "accounts": [
+    {"login": "m0000001", "addresses": ["first@example.com", "one@example.com"], "autologin": "N"},
+    {"login": "m0000002", "addresses": [], "autologin": null}
+  ]
+}

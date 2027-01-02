@@ -127,15 +127,15 @@ LOCAL_OPTION_CLASSES: dict[tuple[str, ...], dict[str, str]] = {
     ("subscriptions", "add"): {"--vnc": G1},
     ("subscriptions", "login"): {"--vnc": G1},
     ("subscriptions", "check"): {"--click": G1},
-    ("subscriptions", "mailbox"): {"--from-kas": G1},
 }
 """Each option of `relay.LOCAL_OPTIONS`: `local` (this computer's `gh` login or a key file of this computer; the
 platform action itself, connecting with a token on stdin, stays with both) or an open gap. `org catch-up --trust` runs
 in a session since G1 was closed behind the switch: the hub decides the trust entry with the person's confirmation for
 both sides (`agent_hub.orgs.routes.post_log`). The subscription options stay: `--vnc` opens the viewer on the
-person's computer, the tool refuses `--click` to every agent without the user's own identity, and `--from-kas` calls
-the mail provider from the computer the tool runs on, which a session's guest does not reach (ADR-4749 D6, still
-open there; a local agent runs it like its person)."""
+person's computer and the tool refuses `--click` to every agent without the user's own identity. `subscriptions
+mailbox --from-kas` runs in a session (ADR-4749 D6, ADR-5505): a device makes the calls of the mail provider as the
+sealed device request `kas.call`, which the hub takes from the hosted orchestrator with full access like from a local
+agent and never from the agent of an ordinary session (`agent_hub.requests.store`)."""
 
 PATH_OPTION_REASON = "a path of this computer; the platform actions with a file reach both sides (ADR-1750 gap G2)"
 

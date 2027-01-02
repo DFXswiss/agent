@@ -3,9 +3,16 @@ of the mail provider (ADR-418; 11-agent-access.md section 8.4; ADR-100 section 1
 
 The person and the person's agent with its own identity run it alike (ADR-4749 D5): it replaces passwords at the
 provider with the login the caller reads from the hub, whose routes decide who reads it (`agent_hub.credentials.orgkas`:
-never the agent of an ordinary session), and every write it makes is audited with the agent and tells the person. In a
-session the option is refused (`agent_platform.relay`): the command calls the provider from the computer the tool runs
-on, and a session's guest reaches the hub alone.
+never the agent of an ordinary session), and every write it makes is audited with the agent and tells the person. The
+command calls the provider from the computer the tool runs on. In a session that is the guest, which reaches the hub
+alone, so there a device makes every call of the provider (`agent_platform.kas_device`, ADR-5505): the device that
+checks the mailboxes, chosen first also for the dry run and for the user's own login (`no_device` before anything is
+read at the provider); the hub takes such a call from the person's hosted orchestrator only while it has full access
+and never from the agent of an ordinary session. A call the device could not be asked for, or did not answer, is the
+hub's or the device's failure as it is (`hub_unreachable`, `hub_refused`, `device_request_failed`) and never a refusal
+of the provider; for a password that may have been set all the same the row is `failed` `call_failed` with
+`password_replaced` `"unknown"` (false when nothing was sent), the error's code and, where the hub or the device names
+one, `hub_error`, `failure` and `request_id`.
 
 Whose KAS login and subscriptions (ADR-418 as amended on 2026-12-23): while the hub's switches `org_kas` and
 `org_subscriptions` are both on (`orgkas.org_kas_on`; "the switch" below means both) the KAS login is the
@@ -67,8 +74,8 @@ next call to the hub failed (point 3 there). Everything else of its path with th
    a refusal or a failure (a release that fails ends at `until`). The computers compare an `until` another computer
    wrote with their own clock: the margin of `RENEW_BELOW` over the longest subscription (more than ten minutes)
    assumes clocks that differ by less (ADR-418). No database transaction is open across the provider's call: every
-   write is one request. `--dry-run` takes none, a session cannot write the record anyway, and with the switch off
-   (the user's own login) there is none, as before.
+   write is one request. `--dry-run` takes none, and with the switch off (the user's own login) there is none, as
+   before.
    Then one subscription at a time: on the organization's path it is read once more and must still be the
    organization's,
    still have no own mailbox and still name the matched address, ignoring case (else `unchanged` `candidate_changed`,
@@ -107,7 +114,7 @@ from collections import Counter
 from datetime import timedelta
 from typing import Any
 
-from agent_platform import mailboxes, orgkas, refusals, subaddresses, sublist, subscriptions
+from agent_platform import kas_device, mailboxes, orgkas, refusals, subaddresses, sublist, subscriptions
 from agent_platform.account import Account
 from agent_platform.commands import Context
 from agent_platform.credentials import read_record, valid_kas
@@ -115,8 +122,12 @@ from agent_platform.devicereq import submit, wait
 from agent_platform.errors import KAS_UNCHANGED, PlatformError, for_org
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.kas import Kas, KasError, MailAccount
+from agent_platform.kas_device import DeviceKas
 from agent_runner.crypto.encoding import format_time
 from agent_runner.crypto.ids import uuid7
+
+Provider = Kas | DeviceKas
+"""The KAS account the run works with: called from this computer, or in a session through a device (`kas_device`)."""
 
 RESERVATION = timedelta(minutes=30)
 """How long a reservation of the organization's login lasts (module docstring, point 4): longer than one subscription
@@ -430,9 +441,30 @@ def _still_candidate(account: Account, entry: dict[str, Any], org: str | None) -
     return None if still else changed
 
 
+CALL_FAILED = "call_failed"
+"""The result of a subscription whose call of the provider a device was to make and did not answer for (module
+docstring): no answer of the provider."""
+
+
+def _call_failure(error: PlatformError) -> dict[str, Any]:
+    """The row of a subscription whose `update_mailaccount` through a device ended with `error` (`kas_device`):
+    `failed` `call_failed` with the error's code and what the hub or the device names of it (codes and the request's
+    ID, never a secret); `password_replaced` is `"unknown"` when the call may have reached the provider all the same
+    (`kas_device.maybe_sent`), false when nothing was sent."""
+    found: dict[str, Any] = {"result": "failed", "reason": CALL_FAILED, "error": error.code}
+    for field, name in (("hub_error", "hub_error"), ("reason", "error_reason"), ("failure", "failure")):
+        value = error.fields.get(field)
+        if isinstance(value, str):
+            found[name] = value
+    request = error.fields.get("request_id")
+    if isinstance(request, str):
+        found["request_id"] = request
+    return {**found, "password_replaced": "unknown" if kas_device.maybe_sent(error) else False}
+
+
 def _take_over(
     account: Account,
-    kas: Kas,
+    kas: Provider,
     target: tuple[str, Any],
     entry: dict[str, Any],
     *,
@@ -459,6 +491,11 @@ def _take_over(
     except KasError as error:
         replaced: bool | str = "unknown" if error.code in UNKNOWN_OUTCOME else False
         return {"result": "failed", "reason": f"kas_{error.code}", "password_replaced": replaced}
+    except PlatformError as error:
+        if not isinstance(kas, DeviceKas):
+            raise
+        # in a session: the device could not be asked, or did not answer (`kas_device`) - no answer of the provider
+        return _call_failure(error)
     box = {
         "imap_host": imap_host(kas.login),
         "imap_port": IMAP_PORT,
@@ -530,7 +567,7 @@ Held = tuple[tuple[str, Any], Reservation]
 def _work(
     account: Account,
     args: Any,
-    kas: Kas,
+    kas: Provider,
     work: list[tuple[dict[str, Any], dict[str, Any], MailAccount]],
     org: str | None,
     *,
@@ -544,9 +581,12 @@ def _work(
     the reservation: it stops the same way, every one left is `failed` `reservation_check_failed` with the error's code
     and `password_replaced` false, and the results of the subscriptions already done stay in the report
     (`kas_incomplete`), so a password the provider replaced already is never lost from it."""
-    if held is None:
+    target: tuple[str, Any]
+    if isinstance(kas, DeviceKas):
+        target = kas.target  # in a session: the device that makes the calls checks the mailboxes too
+    elif held is None:
         device, keys, _side = subscriptions._device(account, args.device, parallel=True, org=org)
-        target: tuple[str, Any] = (device, keys)
+        target = (device, keys)
     else:
         target = held[0]
     for index, (entry, row, mail) in enumerate(work):
@@ -577,10 +617,19 @@ def _run(account: Account, args: Any, kas: Kas, org: str | None, me: dict[str, A
     (`no_device` before anything changed), then takes the reservation, and only then reads the subscriptions, the
     mailboxes in use and the mail accounts: the whole plan is made under the reservation, so a run that waited for
     another one sees the mailboxes that one stored (`in_use`). The reservation is released at the end, also after a
-    refusal or a failure."""
-    if org is None or args.dry_run:
+    refusal or a failure. In a session a device makes every call of the provider (`_through`), so the device is chosen
+    first on every path, the dry run and the user's own login included."""
+    remote = kas_device.in_session()
+    if (org is None or args.dry_run) and not remote:
         return _plan(account, args, kas, org, None, me=me)
     device, keys, _side = subscriptions._device(account, args.device, parallel=True, org=org)
+    target: tuple[str, Any] = (device, keys)
+    if org is None or args.dry_run:
+        through = _through(account, target, kas, org)
+        try:
+            return _plan(account, args, through, org, None, me=me)
+        finally:
+            through.password = ""
     reservation = Reservation(account, org)
     try:
         # the provider is called with the login of the body the reservation was written into, never with `kas`, opened
@@ -589,16 +638,23 @@ def _run(account: Account, args: Any, kas: Kas, org: str | None, me: dict[str, A
     finally:
         kas.password = ""
         kas.token = None
+    called: Provider = _through(account, target, reserved, org) if remote else reserved
     try:
-        return _plan(account, args, reserved, org, ((device, keys), reservation), me=me)
+        return _plan(account, args, called, org, (target, reservation), me=me)
     finally:
+        called.password = ""
         reserved.password = ""
         reserved.token = None
         reservation.release()
 
 
+def _through(account: Account, target: tuple[str, Any], kas: Kas, org: str | None) -> DeviceKas:
+    """The KAS account `kas` with every call made by the device `target` (`kas_device.DeviceKas`, in a session)."""
+    return DeviceKas(account, target, kas.login, kas.password, org)
+
+
 def _plan(
-    account: Account, args: Any, kas: Kas, org: str | None, held: Held | None, *, me: dict[str, Any] | None = None
+    account: Account, args: Any, kas: Provider, org: str | None, held: Held | None, *, me: dict[str, Any] | None = None
 ) -> dict[str, Any]:
     every, _candidates, chosen = _selected(account, args, org)
     try:

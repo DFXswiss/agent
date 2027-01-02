@@ -50,6 +50,7 @@
     "program.login": "credential",
     "github.release_review": "credential",
     "github.person_act": "credential",
+    "kas.call": "credential",
     "terminal.attach": "execution:session",
     "vnc.open": "execution:session"
   },

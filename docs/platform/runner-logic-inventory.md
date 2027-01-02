@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 94 | 24 | 95 | 213 |
 | total | 426 | 69 | 113 | 608 |
 
-608 items in 1094 modules; 570 modules decide nothing (their line in the module table names why).
+608 items in 1095 modules; 571 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -134,6 +134,8 @@ On 2027-01-01 #4917 added the module line of `src/agent_runner/queries/elsewhere
 On 2027-01-01 the module line of `src/agent_runner/contexts/rest.py` (ADR-4681 section 8, which #4681 added without it) was added; it names CT-01 and CT-04, whose entries now say what the module decides about a checkpoint of a session at rest.
 The item SE-65 (the suspension of a child whose refused turn waits, before its own unit's runtime ends, which #4686 added and the inventory had missed) was added with the verdict "stays", and the module lines of `subagents/turns.py` and `subagents/controller.py` name it: 607 items, 1094 module lines, of which 570 name no item.
 The item SE-66 (the hold of the end of a resting child for a move while a job runs for it in a work VM, which #4761 added and the inventory had missed) was added with the verdict "stays", and the module line of `subagents/turns.py` names it: 608 items, 1094 module lines, of which 570 name no item.
+On 2027-01-02 #5505 added the module line of `src/agent_runner/login/kas_call.py` (ADR-5505), which names no item: 608 items, 1095 module lines, of which 571 name no item.
+The device carries out the one call a sender sealed and decides nothing about it: who may send it the hub decides, and the wait and the repeat the provider's flood protection asks for are the transport of that call (`agent_platform.kas`).
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -6021,6 +6023,8 @@ covers that.
   - Items: MI-43
 - Module: `src/agent_runner/login/full_login.py`
   - Items: CR-22
+- Module: `src/agent_runner/login/kas_call.py`
+  - Items: none - carries out one call of the mail provider the sender sealed, with the client of `agent_platform.kas`
 - Module: `src/agent_runner/login/mailcode.py`
   - Items: CR-24
 - Module: `src/agent_runner/login/pages.py`

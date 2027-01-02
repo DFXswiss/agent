@@ -3217,7 +3217,7 @@ A member that is no admin sees none of it.
 A subscription logs in again by itself (`subscriptions login --automatic`) only
 with its own mailbox.
 When the subscriptions' addresses are mail accounts of one KAS account at the mail provider,
-`subscriptions mailbox --from-kas` sets them up at once (outside a session; it replaces the mail accounts' passwords
+`subscriptions mailbox --from-kas` sets them up at once (it replaces the mail accounts' passwords
 at the provider, and every write is audited with you and told to your user): your user stores the KAS login once
 with `credentials set-kas` (password on stdin, sealed like every credential; `credentials list` shows the login only).
 On a hub whose `GET /v1/config` names both `org_kas` and `org_subscriptions` on, the KAS login belongs to the
@@ -3231,8 +3231,13 @@ told), `credentials delete-kas` removes the login it read (`version_conflict` wh
 another admin stored one meanwhile: look with `show-kas`, then delete again; `kas_takeover_running` while a
 `--from-kas` run holds it).
 In a session the hub decides: your user's hosted orchestrator runs all of it like your user, and the agent of any
-other session gets nothing of the organization's KAS login (`403 forbidden`, `human_only`). Only `--from-kas` is
-refused in every session (`not_in_session`): it calls the mail provider from the computer the tool runs on.
+other session gets nothing of the organization's KAS login (`403 forbidden`, `human_only`).
+`--from-kas` runs in your user's hosted orchestrator too (ADR-5505): a session's guest reaches the hub alone, so there
+the device that checks the mailboxes makes every call of the mail provider, each a sealed device request the hub takes
+only from an agent with full access, audits with you and tells your user; no other session may send one.
+A call the device could not be asked for or did not answer is no refusal of the provider: listing the mail accounts
+fails with the hub's or the device's error as it is (`hub_unreachable`, `hub_refused`, `device_request_failed`), and a
+password is reported `failed` `call_failed` with `password_replaced` `"unknown"` when it may have been set all the same.
 Before an admin leaves the organization or loses the admin role, an admin who stays runs `agent-platform subscriptions
 org-rotate --org <org>` first (in a new organization the admin's first `set-kas` makes the key's first epoch): if the
 admin who made the current epoch goes first, `show-kas`, `reveal-kas`, `set-kas`, `move-kas`, `--from-kas` and

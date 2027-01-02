@@ -254,7 +254,7 @@ ELSEWHERE: Mapping[str, str] = {
     "C3": "an operation a device registers, no writing route of a person; the person's own act is C1 and C2",
     "C4": "an operation a device registers, no writing route of a person; the person's own act is C1 and C2",
     "D2": "a read, no writing route: tests/platform/hub/stream/test_vnc_tunnel.py",
-    "D6": "what is left is the tool alone: the option `--from-kas` in a session, whose guest reaches no mail provider",
+    "D6": "a sealed device request, `kas.call` (ADR-5505): tests/platform/hub/subscriptions/test_kas_call.py",
     "D8": "the tool alone",
     "D9": "the reach of a support person's agent, no single writing route",
     "D10": "the runner alone",

@@ -410,14 +410,12 @@ def test_pair_session_options_and_session_mode(orch: Tool, hub: HubFake, tool: T
         ["github", "connect", "--private-key", "/var/lib/agent-orch/key.pem"],
         ["github", "connect", "--private-key=/x"],
         ["github", "connect", "--priv", "/x"],
-        # the person's steps of a subscription login (screen, click, provider passwords), also abbreviated
+        # the person's steps of a subscription login (screen, click), also abbreviated
         ["subscriptions", "add", "--vnc"],
         ["subscriptions", "add", "--vn"],
         ["subscriptions", "login", "--vnc"],
         ["subscriptions", "check", "--click", "10,20"],
         ["subscriptions", "check", "--cli=10,20"],
-        ["subscriptions", "mailbox", "--from-kas"],
-        ["subscriptions", "mailbox", "--from-k"],
         ["host", "on"],
         ["host", "release", "--wg", "w"],
         ["vnc"],

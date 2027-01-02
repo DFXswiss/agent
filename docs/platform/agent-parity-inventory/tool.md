@@ -136,7 +136,8 @@ The hosted orchestrator has full access, and ADR-1750 section 4 calls each remai
 
 - `pair`, `register`, `recover`: `kept` (group A, D6); the guest pairs the session's agent, never its model.
 - `passkey add`: `kept` (group A, D16), as for a local agent.
-- `recovery new`, `vnc`, and the options `--vnc`, `--click`, `--from-kas`: `unintended` (U9), open as the rest of gap G1.
+- `recovery new`, `vnc`, and the options `--vnc`, `--click`: `unintended` (U9), open as the rest of gap G1.
+- `subscriptions mailbox --from-kas`: runs in a session; a device makes the calls of the mail provider as the device request `kas.call`, and the hub decides who sends it (ADR-5505).
 - `credentials show-kas|reveal-kas|move-kas|delete-kas`, `credentials set-kas`, `subscriptions org-rotate`: `kept` (group D, D11).
 - `host on|off|release|confirm|allow|revoke`: `kept` (group D, D15).
 - `mailbox signin`: `kept` (group D, D21); `claude login`, `program login` and `vault telegram`: `kept` (group D, D18 and D20).
@@ -201,6 +202,7 @@ These raise with what was already done: `credkey.py:595`, `vault.py:514`, `ident
   ADR-1750 section 4 lists them as open gaps.
   Repair: remove the five entries from `relay.SESSION_REFUSED` and `relay.LOCAL_OPTIONS` together with the opened step.
   These are D17 (group A) for `recovery new`, and D13, D12 and D11 (group D) for the screen, the click and the mail provider's login.
+  The entry of `--from-kas` is removed with ADR-5505, which opens its step.
 - U10, `wgsettings.py`: no longer a success, and `wg settings publish` publishes again (#4743), see [Refusals reported as success](#refusals-reported-as-success).
 
 ## Steps kept for the person today

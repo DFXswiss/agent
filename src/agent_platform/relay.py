@@ -112,14 +112,13 @@ LOCAL_OPTIONS: dict[tuple[str, ...], tuple[str, ...]] = {
     # `--from-gh` runs this computer's `gh auth token`; `--private-key` reads a key file of this computer (a key the
     # MCP server staged for the call is admitted, `unstaged`)
     ("github", "connect"): ("--from-gh", "--private-key"),
-    # the steps of a subscription login on the person's computer: the viewer of the screen (ADR-106 section 3b),
-    # a person's click into that check (E-39) and replacing the mailbox passwords at the provider: `--from-kas` calls
-    # the mail provider from the computer the tool runs on, and a session's guest reaches the hub alone (module
-    # docstring), so there it could only replace nothing
+    # the steps of a subscription login on the person's computer: the viewer of the screen (ADR-106 section 3b) and
+    # a person's click into that check (E-39). `subscriptions mailbox --from-kas` is no entry since ADR-5505: in a
+    # session a device makes its calls of the mail provider (`agent_platform.kas_device`), and the hub decides by the
+    # agent that sends them - the person's hosted orchestrator with full access, never the agent of an ordinary session
     ("subscriptions", "add"): ("--vnc",),
     ("subscriptions", "login"): ("--vnc",),
     ("subscriptions", "check"): ("--click",),
-    ("subscriptions", "mailbox"): ("--from-kas",),
     # `org catch-up --trust`, the person's confirmation of an organization (ADR-082 section 9.1), is no entry since
     # ADR-1750 gap G1: the hub decides its `trust` entry for every agent of the user alike
     # (`agent_hub.orgs.routes.post_log`)
@@ -295,7 +294,9 @@ ORG_KAS_IN_SESSION = (
     "The organization's KAS login (`credentials set-kas`, `show-kas`, `reveal-kas`, `move-kas`, `delete-kas`) and "
     "`subscriptions org-rotate` of an organization that holds it are decided by the hub: it serves the person's "
     "hosted orchestrator like the person and refuses the agent of any other session (`human_only`; a rotation must "
-    "seal the login again; ADR-418 as amended on 2026-12-23, ADR-4749 D5 and D6)."
+    "seal the login again; ADR-418 as amended on 2026-12-23, ADR-4749 D5 and D6). So is `subscriptions mailbox "
+    "--from-kas`: in a session a device makes its calls of the mail provider, for the person's hosted orchestrator "
+    "with full access and for no other session (ADR-5505)."
 )
 """How a session reaches the organization's KAS login (`agent_platform.orgkas`, `agent_platform.orgsubs.org_rotate`):
 the hub decides by the agent that asks, named in the `next` of `not_in_session`."""

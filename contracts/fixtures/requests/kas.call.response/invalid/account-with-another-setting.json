@@ -1,0 +1,5 @@
+{
+  "step": "done",
+  "delay": 0,
+  "accounts": [{"login": "m0000001", "addresses": [], "autologin": "Y", "mail_password": "x"}]
+}

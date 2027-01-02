@@ -329,6 +329,9 @@ NEXT_FOR_ORG: dict[str, str] = {
         "done. `kas_<code>` with `password_replaced` false: the provider refused the new password, the mail account is "
         'unchanged; with `password_replaced` "unknown" (`kas_unreachable`, `kas_response_invalid`, `kas_fault`) the '
         "provider may have replaced it already, run the command again for that subscription to set a known one. "
+        "`call_failed` (in a session, where a device calls the provider): the device could not be asked or did not "
+        "answer (see `error`, `hub_error`, `failure`), no answer of the provider; run the command again for that "
+        "subscription. "
         "`store_failed`: the password was replaced at the provider but not stored, run the command again for that "
         "subscription. `reread_failed`, `takeover_lost` (the run lost its reservation of the organization's login) or "
         "`reservation_check_failed` (the run could not read or renew that reservation, see `error` and `hub_error`; it "

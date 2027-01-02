@@ -772,8 +772,9 @@ def test_in_a_session_the_hub_decides_who_uses_the_kas_login(hub: Hub, monkeypat
     """ADR-4749 D6: in a session the tool refuses no command of the organization's KAS login itself - it cannot tell
     the person's hosted orchestrator from the agent of another session -, so every one of them reaches the hub, which
     serves the hosted orchestrator like its person and refuses the agent of an ordinary session (`human_only`);
-    nothing changes for that one. Only `subscriptions mailbox --from-kas` stays refused there: it calls the mail
-    provider from the computer the tool runs on, which a session's guest does not reach. With the switch off `set-kas`
+    nothing changes for that one. `subscriptions mailbox --from-kas` is none the tool refuses there either (ADR-5505):
+    a device makes its calls of the mail provider, which the hub takes from the hosted orchestrator alone
+    (`test_kas_in_session.py`). With the switch off `set-kas`
     stores the user's own login there as before, and without a KAS login the rotation runs there as before."""
     alice = person(hub, "alice")
     store(alice)
@@ -784,9 +785,9 @@ def test_in_a_session_the_hub_decides_who_uses_the_kas_login(hub: Hub, monkeypat
         ["credentials", "delete-kas", "--org", hub.org],
         ["credentials", "set-kas", "--login", KAS_LOGIN],
         ["subscriptions", "org-rotate", "--org", hub.org],
+        ["subscriptions", "mailbox", "--from-kas", "--all-missing"],
     ):
         assert not relay.refused_in_session(words), words
-    assert relay.refused_in_session(["subscriptions", "mailbox", "--from-kas", "--all-missing"])
     monkeypatch.setattr(relay, "relay_path", lambda: SOCKET)
     # the hosted orchestrator: the hub serves it, so every command runs in its session as for its person
     agent = person(hub, "alice", agent=True)

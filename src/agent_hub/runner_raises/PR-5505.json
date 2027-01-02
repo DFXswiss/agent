@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner carries out no device request kas.call and answers it as a failure, so a takeover of mailboxes from inside a session needs a runner that handles the kind"}

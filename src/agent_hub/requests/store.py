@@ -43,6 +43,11 @@ authorization code typed during `claude.login`). Rules:
   approval that orders the merge (`APPROVAL_ONLY`, `agent_hub.release.review`), never through
   `POST /v1/device-requests`, and goes only to a valid central executor (`CENTRAL_ONLY`: `403 device_not_assigned` for
   every other device, `409 conflict` `central_unavailable` without one) that announced `github.release_review`;
+- a `kas.call` (one call of the mail provider's API with a KAS login the sender opened, `KAS_CALL`, ADR-5505) is an
+  act of the person: the agent of an ordinary session never sends one (`403 forbidden`, reason `human_only`), and the
+  person's hosted orchestrator only while it is active and has full access, decided inside the transaction that stores
+  the request (`_provider_sender`); with `org_id` it is the organization's login and takes the rule of the
+  organization's subscriptions (`ORG_KINDS`);
 - a follow-up is accepted only while its root (same user - senders compared through the user they act for, ADR-082
   section 9.12 -, device and kind, itself no follow-up) is `pending` or
   `delivered` and not past its expiry; anything else is `400 params_invalid` (pointer `/envelope/header/follows`;
@@ -94,6 +99,7 @@ from agent_hub.agents import combinations, hosted
 from agent_hub.agents.store import PAIRING_SECONDS, agent_author_key
 from agent_hub.audit.chain import AuditRow, hold
 from agent_hub.audit.recorder import unchanged
+from agent_hub.auth.keys import Principal
 from agent_hub.central import store as central
 from agent_hub.config import LIMITS
 from agent_hub.credentials.eligibility import eligible_device_ids, eligible_users, holds, is_eligible, org_owners_held
@@ -176,6 +182,12 @@ device submits. Since the second program's login is
 `PROGRAM_LOGIN`, a `model.login` is the login of the held family only (`google_subscription`): it is refused at its
 creation with `409 combination_unavailable` and the reason `owner_decision_open` until the owner decides ADR-1027
 section 12 b and c (`_central_only`), whatever kind its sealed body names - nothing is stored, nothing is sent."""
+KAS_CALL = "kas.call"
+"""One call of the mail provider's API (`get_mailaccounts`, `update_mailaccount`) with a KAS login the sender opened
+and sealed into the request (ADR-5505): the device that checks the mailboxes of the same command makes the call, since
+a session's guest reaches the hub alone. The hub never opens the login; what it decides is who may send the request
+(`_provider_sender`) and which device takes it - one eligible for the sender's person, or with `org_id` one that holds
+the organization's credential key (`ORG_PROVIDER_KINDS`). The device writes no record while answering it."""
 TTL_BY_KIND = {"terminal.attach": timedelta(hours=12), TELEGRAM_LINK: timedelta(seconds=PAIRING_SECONDS)}
 """A kind that lives longer or shorter than `TTL`: the person's terminal of a window stays open for hours (KONZEPT E-56,
 ADR-544); a Telegram link lives the existing window of a one-time code a person carries to another place, the pairing
@@ -198,6 +210,7 @@ REQUEST_KINDS = frozenset(
         MODEL_CHECK,
         MODEL_LOGIN,
         PROGRAM_LOGIN,
+        KAS_CALL,
     }
 )
 KIND_FEATURES = {PROGRAM_LOGIN: MULTI_AGENT}
@@ -572,9 +585,13 @@ ORG_SCREEN_KINDS = frozenset({"vnc.open"})
 """The kinds an admin's request names an organization for besides `ORG_SUBSCRIPTION_KINDS`, under the same switch and
 the same device rule: the screen of the check for humans of the organization's login (ADR-106 for ADR-1892). The device
 writes no record while answering it."""
-ORG_KINDS = ORG_SUBSCRIPTION_KINDS | ORG_SCREEN_KINDS
-"""Every kind an admin's request may name an organization for (`ORG_SUBSCRIPTION_KINDS`, `ORG_SCREEN_KINDS`): admitted,
-listed, delivered and kept by the device rule of the organization's key (`serves`)."""
+ORG_PROVIDER_KINDS = frozenset({KAS_CALL})
+"""The kinds an admin's request names an organization for besides those, under the same switch and the same device
+rule: a call of the mail provider with the organization's KAS login (`KAS_CALL`, ADR-5505), which so stays with the
+devices that hold the organization's credential key. The device writes no record while answering it."""
+ORG_KINDS = ORG_SUBSCRIPTION_KINDS | ORG_SCREEN_KINDS | ORG_PROVIDER_KINDS
+"""Every kind an admin's request may name an organization for (`ORG_SUBSCRIPTION_KINDS`, `ORG_SCREEN_KINDS`,
+`ORG_PROVIDER_KINDS`): admitted, listed, delivered and kept by the device rule of the organization's key (`serves`)."""
 
 
 def _owner_of(connection: Connection, row: RequestRow, owner_id: UUID) -> bool:
@@ -806,6 +823,22 @@ def _require_device(
         raise HubError("peer_outdated", detail={"devices": [str(device_id)]})
 
 
+def _provider_sender(connection: Connection, caller: Principal | None, *, locked: bool) -> None:
+    """Who may send a `kas.call` (`KAS_CALL`, ADR-5505), by the rule of the organization's KAS login
+    (`agent_hub.credentials.orgkas`, ADR-4749 D6): the agent of an ordinary session never (`403 forbidden`, reason
+    `human_only`, before anything is read: `locked` false); the person's hosted orchestrator only while it is active
+    and has full access, asked once the request's rows are locked and before anything is written (`locked` true,
+    `orgkas.allow`: `401 key_revoked` after its revocation, which waits for this transaction or came first). A person
+    and the agent a person connected send one as they call the provider themselves."""
+    from agent_hub.credentials import orgkas  # noqa: PLC0415 - its imports reach modules that import this one
+
+    if not locked:
+        if orgkas.limited(caller):
+            raise HubError("forbidden", detail={"reason": "human_only"})
+        return
+    orgkas.allow(connection, caller)
+
+
 def create_request(
     connection: Connection,
     user_id: UUID,
@@ -819,6 +852,7 @@ def create_request(
     kinds: frozenset[str] = REQUEST_KINDS,
     org_subscriptions: bool = False,
     org_program_subscriptions: bool = False,
+    caller: Principal | None = None,
 ) -> Created:
     """Store a new request of the user (module docstring); an identical repeat is answered as `replayed`. `sender` is
     the user's own-identity agent that signs the envelope (default: the user); `slot` the root's subject (only kept for
@@ -827,10 +861,14 @@ def create_request(
     `org_subscriptions` the switch of ADR-1892: an admin's request of `ORG_KINDS` about an organization's subscription
     names the organization (`org_id`) and goes to a device that holds its credential key (`org_device`);
     `org_program_subscriptions` the switch of ADR-1882 under which a `program.login` may name a new subscription of the
-    organization (`_program_slot`)."""
+    organization (`_program_slot`); `caller` the principal that signed the HTTP request when it is an agent, by which
+    a `kas.call` is judged (`_provider_sender`)."""
     header = _checked_header(
         connection, user_id, envelope, org_id, sender or user_id, kinds=kinds, org_subscriptions=org_subscriptions
     )
+    provider_call = header["kind"] == KAS_CALL
+    if provider_call:
+        _provider_sender(connection, caller, locked=False)
     if header["kind"] in CENTRAL_ONLY:
         _central_only(connection, header, root_key)
     text = canonical(envelope).decode("ascii")
@@ -839,6 +877,8 @@ def create_request(
     existing = load(connection, request_id)
     if existing is not None:
         if existing.user_id == user_id and existing.envelope == text and request_org(connection, request_id) == org_id:
+            if provider_call:
+                _provider_sender(connection, caller, locked=True)  # a repeated request is judged like a new one
             unchanged()
             return Created(row=existing, replayed=True)
         raise HubError("id_conflict")
@@ -888,6 +928,10 @@ def create_request(
         ).fetchall():
             end_chain(connection, _row(record).id, FAILED, now=now, actor=Actor("user", user_id))
             replaced = True
+    if provider_call:
+        # after every row of a request this transaction locks and before the request is written: the check takes the
+        # audit lock, which a revocation takes behind the rows of the requests (`agents.revocation`)
+        _provider_sender(connection, caller, locked=True)
     row = RequestRow(request_id, user_id, device_id, str(header["kind"]), PENDING, text, now, expires_at)
     try:
         with connection.transaction():

@@ -39,6 +39,8 @@ export const REQUEST_KINDS = [
   // (`core/release/releaseReview.ts` registers its bodies)
   'github.release_review',
   'github.person_act',
+  // a call of the mail provider with a KAS login (ADR-5505): only the agent tool sends it, so no body is registered
+  'kas.call',
 ] as const;
 export type RequestKind = (typeof REQUEST_KINDS)[number];
 
@@ -305,6 +307,7 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
     case 'model.login':
     case 'github.release_review':
     case 'github.person_act':
+    case 'kas.call':
     case 'vnc.open':
       return registered.get(kind)?.request(body, followUp) ?? false;
     case 'program.login':
@@ -502,6 +505,7 @@ export function checkResponseBody(kind: RequestKind, body: unknown): ResponseBod
       case 'model.login':
       case 'github.release_review':
       case 'github.person_act':
+      case 'kas.call':
       case 'vnc.open':
         return registered.get(kind)?.response(body) ?? false;
       case 'program.login':

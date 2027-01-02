@@ -49,9 +49,8 @@ Where the person's own request is the proof today, the agent proves the act with
 
 1. `subscriptions mailbox --from-kas` runs for the person's agent with its own identity like for the person: the tool's own refusal of such an agent (`owner_only`) is removed.
    The hub's routes decide who reads the login, and every write of the run is audited with the agent and tells the person.
-2. Inside a session the option stays refused by the tool.
-   The command calls the mail provider from the computer the tool runs on, and a session's guest reaches the hub alone; no device reads the organization's login (ADR-418 as amended).
-   This part of D6 stays listed in ADR-4749 section 4.
+2. Inside a session the command runs as [ADR-5505](5505-taking-mailboxes-over-from-inside-a-session.md) decides: a session's guest reaches the hub alone, so a device makes the calls of the mail provider as the sealed device request `kas.call`.
+   The hub serves the stored login to no device (ADR-418 as amended); the sender opens it and seals it for the one call.
 
 ### 4. Showing a value of the personal vault (D7)
 

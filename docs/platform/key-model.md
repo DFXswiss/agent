@@ -655,6 +655,7 @@ test of a rule that only one component enforces, as `path::test name`.
 - Rule: KM-35
   - Statement: Credentials owned by an organization (a company identity, an organization's subscription, its KAS login) are readable by the devices that run its tasks and by its admins, never by every member ([ADR-078](adr/078-github-identities.md), [ADR-1892](adr/1892-subscriptions-owned-by-an-organization.md)).
     Amended 2026-12-23 (owner, [ADR-418](adr/418-subscription-mailboxes-from-kas.md) as amended): the organization's one `kas` record is sealed under the same scope; its readers are the active admins and their agents, and no device opens it (the hub serves it to no device).
+    Amended 2027-01-02 ([ADR-5505](adr/5505-taking-mailboxes-over-from-inside-a-session.md)): inside a session a reader seals the opened login for one call of the mail provider to a device that holds the organization's key (the device request `kas.call`); the device keeps it in memory for that call alone and stores nothing.
     The organization's `cred` scope has its assigned member devices, its active admins and their agents that are not revoked as readers.
     Amended 2026-12-21 (owner, ADR-1892 section 6 "Amended 2026-12-21"): among the devices only the central executors (named by a valid central certificate, ADR-538 section 1) are readers; no runner device - platform device or device of an organization - holds the key from the next rotation on.
     A member that is no admin and a removed or demoted admin are no readers.

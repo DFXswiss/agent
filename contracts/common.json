@@ -1552,7 +1552,8 @@
         "model.login",
         "program.login",
         "github.release_review",
-        "github.person_act"
+        "github.person_act",
+        "kas.call"
       ]
     },
     "release_review_outcome": {
@@ -1600,6 +1601,7 @@
         "program.login",
         "github.release_review",
         "github.person_act",
+        "kas.call",
         "github.pull_status"
       ]
     },

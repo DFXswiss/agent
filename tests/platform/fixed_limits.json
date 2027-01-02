@@ -2975,6 +2975,10 @@
    "MAX_SCOPES": "answer",
    "rate_limit_tier": "size"
   },
+  "src/agent_runner/login/kas_call.py": {
+   "MAX_ACCOUNTS": "answer",
+   "MAX_ADDRESSES": "answer"
+  },
   "src/agent_runner/login/pages.py": {
    "MAX_BOXES": "answer",
    "URL_LIMIT": "size"
@@ -7493,6 +7497,11 @@
   "contracts/requests/github.person_act.request.json": {
    "/properties/number/anyOf/0/maximum": "integer",
    "/properties/run_id/anyOf/0/maximum": "integer"
+  },
+  "contracts/requests/kas.call.response.json": {
+   "/$defs/delay/maximum": "time",
+   "/oneOf/0/properties/accounts/items/properties/addresses/maxItems": "answer",
+   "/oneOf/0/properties/accounts/maxItems": "answer"
   },
   "contracts/requests/objects.json": {
    "/$defs/github_body/properties/scopes/maxItems": "answer"

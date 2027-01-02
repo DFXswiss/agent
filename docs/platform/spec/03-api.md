@@ -4606,7 +4606,8 @@ and status only and not retried; the notification stays in the app.
     `slot` (KOR-73, ADR-100 §2): the root's subject (for `claude.login` and `program.login` the subscription record it fills) – an active root is replaced only by a new root of the same user, device, kind and slot (no slot is a slot of its own), so logins of different subscriptions run side by side;
     a `telegram.link` (ADR-706 §3) differs: one open request per user on any device - its slot is the user, so a new link replaces an open one also on another device,
     and it goes only to the device of the newest main session with a device of the user's hosted orchestrator (`403 device_not_assigned` otherwise) whose runner announced the feature `telegram` (`409 peer_outdated` with `detail.devices` otherwise);
-    a `github.person_act` that has its permission to write is never replaced: it stays open for its result (ADR-3726)
+    a `github.person_act` that has its permission to write is never replaced: it stays open for its result (ADR-3726);
+    a `kas.call` (ADR-5505) is an act of the person: `403 forbidden` with reason `human_only` for an agent paired to a session that is not the person's hosted orchestrator, and the hosted orchestrator sends it only while it is active and has full access, decided inside the transaction that stores the request (`401 key_revoked` for a revoked one, also for a repeated request)
 - Endpoint: `GET /v1/device-requests/{id}`
   - Right: user (owner)
   - Request → Response: → state + responses, and `picture {frame, envelope}` or null: the newest relayed picture of a check for humans of an active `claude.login` or `program.login`, from its arrival until the response after its own `verify`, the request's end or its expiry; else null (ADR-100 amendment of 2026-12-12; never a stored response)
@@ -4708,6 +4709,12 @@ It writes only when the `release` of that answer is the SHA-256 of the text in t
 The central executor answers once, `done` with the `outcome` and `final`, and posts the same outcome beside the sealed response
 (`outcome` of `POST /v1/device/requests/{id}/responses`), since the hub cannot open it.
 The hub keeps it in `hub.release_review`; `given` moves the pull request's `changed_at`, so its facts are read anew.
+
+A `kas.call {action, login, password, mail_login?, mail_password?, autologin?, owner?}` (ADR-5505) is one call of the mail provider's KAS API for a sender whose computer reaches the hub alone, the agent tool inside a session (`subscriptions mailbox --from-kas`).
+`action` is `mail_accounts` (the list of the mail accounts) or `set_password` (a new password of one mail account, with its `webmail_autologin` as it was read); the KAS login and the passwords travel only in the sealed body, and the device keeps them in memory for the one call.
+It goes to a device eligible for the sender's own credential key, or with `org_id` and `owner` to a device that holds the organization's key, by the rule of the organization's subscriptions above.
+The device answers once: `done {delay, accounts?}` (each account `{login, addresses, autologin}`), `fault {code, delay}` with the provider's code - `unreachable`, `response_invalid` or `fault` when the provider could not be reached or answered in no form the client reads, never a refusal of the platform -, or `failed {code}`; `delay` is the time the provider asks to wait before the next call of the login.
+Directly before the call the device asks the hub once more whether it still serves the request (`GET /v1/device/requests/{id}`), so a request of an agent revoked meanwhile changes nothing at the provider.
 
 A `github.person_act {act, repo, number, base, head_sha, method, run_id, workflow, branch, failed_only?, node_id, approval}` (ADR-3726, ADR-3819) is one act of a person on GitHub through that person's own connected account: `merge`, `ready`, `approve`, `close`, `reopen`, `rerun` or `dispatch`.
 Every field that is not of the act is null; `failed_only` is there only as `true` and only for `rerun`.

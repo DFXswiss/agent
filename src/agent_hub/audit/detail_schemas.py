@@ -831,6 +831,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "program.login",
                         "github.release_review",
                         "github.person_act",
+                        "kas.call",
                         "github.pull_status",
                     ],
                 }
@@ -859,6 +860,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "program.login",
                         "github.release_review",
                         "github.person_act",
+                        "kas.call",
                         "github.pull_status",
                     ],
                 }
@@ -887,6 +889,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "program.login",
                         "github.release_review",
                         "github.person_act",
+                        "kas.call",
                         "github.pull_status",
                     ],
                 }
@@ -915,6 +918,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "program.login",
                         "github.release_review",
                         "github.person_act",
+                        "kas.call",
                         "github.pull_status",
                     ],
                 }
@@ -943,6 +947,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "program.login",
                         "github.release_review",
                         "github.person_act",
+                        "kas.call",
                         "github.pull_status",
                     ],
                 }

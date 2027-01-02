@@ -205,12 +205,13 @@ class RequestClosed(Exception):
         self.expected_seq = expected_seq
 
 
-ORG_KINDS = frozenset({"claude.login", "mailbox.check", "program.login", "vnc.open"})
+ORG_KINDS = frozenset({"claude.login", "mailbox.check", "program.login", "vnc.open", "kas.call"})
 """The kinds whose sealed body may name an organization as `owner` (ADR-1892): the login and the mailbox check of the
 organization's subscription, and the screen of the check for humans of its login, by an active admin, and the login
 of the organization's subscription of the second agent program (ADR-1882 as amended on 2026-12-21), which every device
 that reads the organization's credential key serves, as `claude.login` (amendment of 2026-12-23), and which the handler
-stores as the organization's `openai_subscription` record under that key (`Flow.user` is the organization)."""
+stores as the organization's `openai_subscription` record under that key (`Flow.user` is the organization); and a call
+of the mail provider with the organization's KAS login (`kas.call`, ADR-5505), by the same rule."""
 CENTRAL_ORG_KINDS: frozenset[str] = frozenset()
 """The kinds of `ORG_KINDS` whose request naming an organization only a central executor serves: none since the
 ADR-1882 amendment of 2026-12-23 - the login of the organization's subscription of the second program takes the rule of

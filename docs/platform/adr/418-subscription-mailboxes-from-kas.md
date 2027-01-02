@@ -7,7 +7,9 @@ Amended 2026-12-27 by [ADR-1882](1882-review-2-prefers-the-accepted-second-progr
 Amended a second time on 2026-12-27 by ADR-1882 (section "Amendment of 2026-12-27: one login for both programs"): `subscriptions mailbox --from-kas` takes the subscriptions of both providers.
 Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): the sections "The password and the reveal" and "Never to a session" are superseded where they bar the agent with full access of an admin, the hosted orchestrator included; a session without full access stays barred.
 [ADR-5437](5437-the-mail-provider-login-for-the-agent-with-full-access.md) opens both: the agent with full access shows the password on the proof of its own key, and the hosted orchestrator uses the login like the agent a person connected.
-Where this record says that only the person's own identity shows the password or runs `--from-kas`, or that the login never reaches a session, it holds for the agent of an ordinary session alone; what is still open is the option `--from-kas` inside a session (ADR-4749 section 4, D6).
+Where this record says that only the person's own identity shows the password or runs `--from-kas`, or that the login never reaches a session, it holds for the agent of an ordinary session alone.
+Amended on 2027-01-02 by [ADR-5505](5505-taking-mailboxes-over-from-inside-a-session.md): inside a session `subscriptions mailbox --from-kas` has a device make the calls of the mail provider as the sealed device request `kas.call`, for the hosted orchestrator with full access and never for the agent of an ordinary session.
+Where this record says that no device request uses the login or that no device reads it, it holds for the stored record, which the hub serves to no device; the sender of a `kas.call` opens the record and seals the login for the one call to a device that holds the owner's credential key, which keeps it in memory for that call alone.
 
 - [KONZEPT](../KONZEPT.md): [E-04](../KONZEPT.md#e-04), [E-31](../KONZEPT.md#e-31), [E-33](../KONZEPT.md#e-33)
 - Deviates from DESIGN.md: no
