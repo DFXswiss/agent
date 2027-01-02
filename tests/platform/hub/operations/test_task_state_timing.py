@@ -15,7 +15,8 @@ The rows of the response times alone judge the figures (ADR-3753). The volume: `
 of a resting session on one device, `LAGGING` of them stored `idle` against the derivation; `RESTING` further resting
 tasks without one, `GONE` of them with a session on one of `RETIRED` retired devices, the sessions of `WOKEN` of them on
 the device and being woken for the end of a step; `HISTORY` ended sessions that were once placed
-on the same device; `ROWS` ended operations; `PINGS` pings that are over; for the last figure `OPEN` open waits of one task (`_with_open_waits`).
+on the same device; `ROWS` ended operations; `PINGS` pings that are over; for the last figure
+`OPEN` open waits of one task (`_with_open_waits`).
 
 The statements read the running operations by the partial index `operation_task_running`, the read of a device
 also the open wakes (the partial index `session_ping_due`): the search never walks the resting tasks of the hub,

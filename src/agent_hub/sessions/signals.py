@@ -67,10 +67,10 @@ DEVICE_TASKS = (
 for the end of a step (ADR-4685), a session that is not at rest (`session_device_open`), a test placed on it
 (`run_placement_target`), and once the device is retired every open session of it that is not stored as ended
 (`agent_hub.sessions.work.RETIRED_SQL`). The literal states are those of the partial indexes. The running operations are
-read once by `operation_task_running`, the open wakes once by `session_ping_due`, and both reach each of their sessions by its
-primary key: the materialized part keeps the planner from starting at every session that was ever placed on the device
-(`session_device`), which grows with the device's history, and the lookup of its own for each (`OFFSET 0`) keeps it from
-joining them with a scan of every session of the hub, which it took for a few hundred of them
+read once by `operation_task_running`, the open wakes once by `session_ping_due`, and both reach each of their sessions
+by its primary key: the materialized part keeps the planner from starting at every session that was ever placed on the
+device (`session_device`), which grows with the device's history, and the lookup of its own for each (`OFFSET 0`) keeps
+it from joining them with a scan of every session of the hub, which it took for a few hundred of them
 (`tests/platform/hub/operations/test_task_state_timing.py` holds the plan and measures it)."""
 _lock = threading.Lock()
 _pending: set[UUID] = set()
