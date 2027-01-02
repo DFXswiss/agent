@@ -19,11 +19,12 @@ from agent_hub.attention import organizations
 from agent_hub.crypto.encoding import format_time
 from agent_hub.http import limits, maximum, timing
 from tests.platform.hub.attention.support import Situation
-from tests.platform.hub.attention.test_organizations import PATH
 from tests.platform.hub.autofix.test_autofix_timing import Timer
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.quiet import quiet
 
+PATH = "/v1/me/attention/organizations"
+"""Written here, where `scripts/measure_response_time.py` finds the test that measures the route."""
 ORGS, MEMBERS, WORKGROUPS, TASKS, LARGE = 200, 20, 5, 40_000, 40_000
 CALLS = 60
 BOUND_MS = maximum.DEFAULT_MS

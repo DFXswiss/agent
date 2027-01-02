@@ -40,8 +40,12 @@ export const BY_PERSON: ElsewhereOf = { by: 'person' };
 
 /** A row of the hub's list `of` with the way to the same view of its organization. */
 export function elsewhereItem({ org, tasks }: OrgTasks, of: ElsewhereOf): Elsewhere {
-  const there = `/o/${encodeURIComponent(org)}`;
-  return { org, count: tasks, to: 'by' in of ? `${there}/people` : `${there}/situation?show=${of.show}` };
+  return {
+    org,
+    count: tasks,
+    to:
+      'by' in of ? `/o/${encodeURIComponent(org)}/people` : `/o/${encodeURIComponent(org)}/situation?show=${of.show}`,
+  };
 }
 
 export const elsewhereKey = (item: Elsewhere): string => item.org;
