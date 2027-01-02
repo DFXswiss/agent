@@ -962,14 +962,14 @@ def test_a_release_of_a_stopped_vm_ends_its_placement(world: World) -> None:
 
 
 def test_the_vm_of_a_test_run_ends_with_its_stop(world: World) -> None:
-    """As on this device; one in use stays for an idle stop."""
+    """As on this device; one in use stays for an idle end."""
 
     async def body(vms: WorkVms) -> Keeping:
         hub = Keeping()
         wire(world, vms, hub)
         vm = await recorded(vms, scope="run", session_id=SESSION)
         vms.calls[ID] = 1
-        assert not await vms.stop(vm, reason="idle")
+        assert not await vms.retire(vm, reason="idle")
         vms.calls[ID] = 0
         assert await vms.stop(vm, reason="credit_exhausted")
         assert not await vms.stop(vm, reason="credit_exhausted")
@@ -979,22 +979,23 @@ def test_the_vm_of_a_test_run_ends_with_its_stop(world: World) -> None:
     assert (hub.told, hub.cancelled) == ([], [(PLACEMENT, "stopped")])
 
 
-def test_a_call_that_begins_during_an_idle_stop_keeps_the_vm(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_call_that_begins_during_an_idle_end_keeps_the_vm(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     async def body(vms: WorkVms) -> None:
         hub = Keeping()
-        wire(world, vms, hub)
+        placed = wire(world, vms, hub)
         vm = await recorded(vms)
         update = records.update
 
         async def raced(db: Any, workvm_id: str, **changes: Any) -> Any:
-            if changes.get("state") == "stopping":
+            if changes.get("state") == "deleting":
                 vms.calls[workvm_id] = 1
             return await update(db, workvm_id, **changes)
 
         monkeypatch.setattr(records, "update", raced)
         world.now += timedelta(seconds=world.settings.idle_seconds + 1)
-        assert not await vms.stop(vm, reason="idle")
-        assert hub.told == []
+        assert not await placed._idle(vms, vm)
+        assert vms.calls[ID] == 1  # the race was met
+        assert (hub.told, hub.cancelled) == ([], [])
         assert rows(world) == [("running", None, PLACEMENT, True)]
 
     world.run(body)

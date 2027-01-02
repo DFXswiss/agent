@@ -907,13 +907,13 @@ def test_a_runner_without_placements_keeps_the_record_of_a_placed_vm(world: Worl
     assert rows(world) == [("deleting", "released", PLACEMENT, True)]
 
 
-def test_a_stop_ends_only_a_running_vm_nobody_uses(world: World) -> None:
+def test_an_idle_end_leaves_a_vm_in_use_and_a_stop_ends_only_a_running_one(world: World) -> None:
     async def body(vms: WorkVms) -> HubSide:
         hub = HubSide()
         wire(world, vms, hub)
         vm = await recorded(vms)
         vms.calls[vm.id] = 1
-        assert not await vms.stop(vm, reason="idle")
+        assert not await vms.retire(vm, reason="idle")
         vms.calls[vm.id] = 0
         assert (await vms.ensure_running(vm)).state == "running"
         assert hub.cancelled == []
