@@ -339,12 +339,12 @@ def test_the_organisation_quota_counts_every_object_of_the_org(checkpoints: Chec
     assert checkpoints.put(sealed.object_id, 0, other_session, sealed.chunks[0]).status_code == 200
 
 
-def test_the_sum_of_the_organisation_reads_no_log(checkpoints: Checkpoints, hub_db: HubDatabase) -> None:
+def test_the_sum_of_the_organisation_reads_no_log(checkpoints: Checkpoints, migrated_db: HubDatabase) -> None:
     """`store.USED_SQL` reads the contexts of the organization from `context_object_counted`, also in a plan kept for
     every value: none of the 2,000 logs beside them, and the sum is that of the contexts."""
     task, session = checkpoints.outbox.session()
     saved = checkpoints.saved(task, session)
-    with hub_db.admin(autocommit=False) as admin:  # rolled back
+    with migrated_db.admin(autocommit=False) as admin:  # rolled back
         admin.execute("SET LOCAL session_replication_role = replica")
         [(org,)] = admin.execute("SELECT org_id FROM hub.context_object").fetchall()
         admin.execute(
