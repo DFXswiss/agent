@@ -12,10 +12,10 @@ module names the sessions of each occasion:
 - `task_sessions(...)` - the task's consent to DFX access was given, or the task's model changed: the task's live
   sessions;
 - `credential_sessions(...)` - a record of an owner's model access was stored (a new record or a new version) or
-  removed: the
-  owner's live sessions (an own record serves nobody else) - for a further subscription without the subagents that rest
-  on another access (`_RESTS`): every renewal of a login stores the record, and the review moves them in its time -,
-  and for a further subscription the sessions on that record and - because a record that works again or a new one may serve them - the sessions that wait or have no
+  removed: the owner's live sessions (an own record serves nobody else) - for a further subscription without the
+  subagents that rest on another access (`_RESTS`): every renewal of a login stores the record, and the review looks
+  at them in its time -, and for a further subscription the sessions on that
+  record and - because a record that works again or a new one may serve them - the sessions that wait or have no
   access in an organization the one rule releases it for (`released_in`; a session that waits elsewhere is left to
   `review`) - with the switch `admin_private_accesses` also in an admin's private organization served for such an
   organization (ADR-1907, `shared.admin_orgs_of` and `shared.admin_private_of`; the same for `unserved`).

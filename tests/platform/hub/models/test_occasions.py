@@ -1020,7 +1020,7 @@ def test_a_stored_further_subscription_asks_no_subagent_that_rests_on_another_on
     # one that works again is asked, and an own record asks every session of its owner
     keys.execute("UPDATE hub.session SET state = 'working' WHERE id = %s", resting[0])
     assert asked(SUBSCRIPTION, stored) == set(sessions) - set(resting[1:])
-    assert asked(API_KEY, None) == set(sessions)
+    assert asked(occasions.API_KEY, None) == set(sessions)
 
 
 def test_the_looks_of_a_pass_read_an_organizations_subscriptions_once(
