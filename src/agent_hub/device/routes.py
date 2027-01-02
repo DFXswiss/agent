@@ -464,15 +464,15 @@ async def get_workgroup_tasks(
 
 
 @router.get("/v1/device/tasks/{task}", auth="device", right="device:wg", read_resource="device.task")
-async def get_task(context: Context, principal: ActiveDevice, task: str) -> dict[str, Any]:
+async def get_task(context: Context, principal: ActiveDevice, task: str) -> Response:
     task_id = _path_id(task)
     device = device_id(principal)
     root = context.config.platform_root_key
 
-    def work(connection: Any) -> dict[str, Any]:
+    def work(connection: Any) -> bytes:
         return tasks.get_task(connection, device_view(connection, device, root), task_id)
 
-    return await _read(context, work)
+    return Response(content=await _read(context, work), media_type="application/json")
 
 
 @router.get("/v1/device/tasks/{task}/ci", auth="device", right="device:wg", read_resource="device.task.ci")
