@@ -111,6 +111,9 @@ export const STATES_PAGES_MAX = 100;
  *  known to be none of the hub's (`readOthers`). */
 export const STATES_REPOS_MAX = 500;
 
+/** What a row of the states says as its base and head branch until GitHub answered for the pull request. */
+const UNREAD = 'unknown';
+
 interface StatesPage {
   readonly pulls: readonly unknown[];
   readonly repos: readonly unknown[];
@@ -149,8 +152,12 @@ function unlisted(repo: Record<string, unknown> | null): string {
 }
 
 /** A row of the states in the view's form; one of a pull request the platform only shows names no head repository
- *  (module comment). The states hold no time of the last change: `updated_at` is when the hub read the row. */
+ *  (module comment). The states hold no time of the last change: `updated_at` is when the hub read the row. A row the
+ *  hub made for a pull request the platform created, before GitHub answered anything for it, says `open` without
+ *  knowing it: it has no state yet. */
 function fromStates(ref: PullRef, row: Record<string, unknown>, reader: HubReader | null): PullState | string {
+  const unanswered = row.read_at === null && row.base === UNREAD && row.head === UNREAD;
+  if (row.display_only === true && unanswered) return withReader(NO_ROW, reader);
   const known = { ...row, author: row.author ?? '', updated_at: row.read_at ?? 'never' };
   if (!isHubPull(known) || typeof row.display_only !== 'boolean') return RESPONSE_INVALID;
   const state = fromHub(ref, known);

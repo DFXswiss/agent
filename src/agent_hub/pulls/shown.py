@@ -50,10 +50,12 @@ for one (`agent_hub.coordinator.nextstore`), and everything above holds for both
 repositories and one set of figures, so a total is the number of the rows of both tables. A repository counts once:
 one that becomes a core repository leaves the covered ones, and its old rows count no longer.
 
-A pull request the platform created counts by itself, whatever the hub can read of its repository (ADR-4675,
-`agent_hub.pulls.covered.created`). So `core_pull_counted` names each repository with an open one: a repository without
-an owner webhook (`only_created`) counts those alone and always has a count, and in any other one without a current
-count they count while the rest does not. That a repository is there for them alone makes no total incomplete.
+A pull request the platform created counts by itself while the hub knows that it is open: GitHub answered for it, and
+the hub reads its repository (ADR-4675, `agent_hub.pulls.covered.created`). One in a repository the hub cannot read, or
+one GitHub never answered for, is unknown and in no figure. So `core_pull_counted` names each repository with a known
+open one: a repository without an owner webhook (`only_created`) counts those alone and always has a count, and in any
+other one without a current count they count while the rest does not. That a repository is there for them alone makes no
+total incomplete.
 """
 
 from __future__ import annotations
@@ -87,8 +89,13 @@ class Source:
 
 CORE = Source("hub.core_pull", "hub.core_pull_shown")
 COVERED = Source("hub.covered_pull", "hub.covered_pull_shown")
-CREATED = Source("(SELECT * FROM hub.covered_pull WHERE platform)", "hub.covered_pull_shown")
-"""`COVERED` without the pull requests the platform did not create, for a read of `pull` alone (ADR-4675)."""
+CREATED = Source(
+    "(SELECT p.* FROM hub.covered_pull p JOIN hub.covered_repo c ON c.id = p.repo_id WHERE p.platform"
+    " AND (p.state <> 'open' OR c.state = 'covered'))",
+    "hub.covered_pull_shown",
+)
+"""`COVERED` without the pull requests the platform did not create and without the stored `open` of a repository the hub
+cannot read (`covered.created.READABLE_REPO`), for a read of `pull` alone (ADR-4675)."""
 SOURCES = (CORE, COVERED)
 """The core repositories, and the other ones of the owners with a webhook (module docstring)."""
 
@@ -453,14 +460,14 @@ def store(
 
     orgs = sorted({item.org for item in found.values()})
     whole = {(org, repo): every for org, repo, every in connection.execute(CURRENT_REPOS, (orgs,)).fetchall()}
-    own = created.among(connection, list(found)) if source is COVERED else set()
+    own = created.answered(connection, list(found)) if source is COVERED else dict.fromkeys(found, False)
     rows = [
         {
             "pull_id": str(ident),
             "org_id": str(item.org),
             "repo_id": str(item.repo),
             "number": item.number,
-            "counted": whole.get((item.org, item.repo), False) or (ident in own and (item.org, item.repo) in whole),
+            "counted": ident in own and (own[ident] or whole.get(place, False)) and place in whole,
             "state": item.state,
             "rank": STATES.index(item.state) + 1,
             "blockers": list(item.blockers),
@@ -478,6 +485,7 @@ def store(
             "merge_hold": item.hold,
         }
         for ident, item in found.items()
+        for place in ((item.org, item.repo),)
     ]
     changed: dict[UUID, UUID] = dict(connection.execute(_keep(source), {"rows": Jsonb(rows), "now": now}).fetchall())
     if source is COVERED:
@@ -629,13 +637,20 @@ repository without a current count it would make each total incomplete meanwhile
 
 
 def _own(source: Source) -> LiteralString:
-    """That the pull request `p` counts by itself: the platform created it, in one of the repositories `created`."""
+    """That the pull request `p` counts by itself: the platform created it, in one of the repositories `created`, which
+    the hub reads (`covered.created.repositories`)."""
     return "(p.platform AND p.repo_id = ANY(%(created)s::uuid[]))" if source is COVERED else "false"
 
 
+def _known(source: Source) -> LiteralString:
+    """That GitHub answered for the pull request `p`, so its `open` is a fact (`covered.created.ANSWERED_PULL`)."""
+    return "p.updated_at > 'epoch'::timestamptz" if source is COVERED else "true"
+
+
 def _out(source: Source) -> LiteralString:
-    """The rows that count no longer: ended, or of none of the repositories with a current count and not counted by
-    themselves (`_own`). `stored_at` stays, here and in `_in`: nothing of the row was worked out."""
+    """The rows that count no longer: ended, not known to be open (`_known`), or of none of the repositories with a
+    current count and not counted by themselves (`_own`). `stored_at` stays, here and in `_in`: nothing of the row was
+    worked out."""
     return (
         "UPDATE "
         + source.shown
@@ -644,7 +659,9 @@ def _out(source: Source) -> LiteralString:
         + " s JOIN "
         + source.pull
         + " p ON p.id = s.pull_id WHERE s.org_id = %(org)s AND s.counted AND s.pull_id > %(after)s"
-        " AND (p.state <> 'open' OR (p.repo_id <> ALL(%(repos)s::uuid[]) AND NOT "
+        " AND (p.state <> 'open' OR NOT "
+        + _known(source)
+        + " OR (p.repo_id <> ALL(%(repos)s::uuid[]) AND NOT "
         + _own(source)
         + ")) ORDER BY s.pull_id LIMIT %(limit)s) f"
         " WHERE u.pull_id = f.pull_id RETURNING u.pull_id"
@@ -664,7 +681,9 @@ def _in(source: Source) -> LiteralString:
         + " s JOIN "
         + source.pull
         + " p ON p.id = s.pull_id WHERE s.org_id = %(org)s AND NOT s.counted AND s.pull_id > %(after)s"
-        " AND p.state = 'open' AND (p.repo_id = ANY(%(repos)s::uuid[]) OR ("
+        " AND p.state = 'open' AND "
+        + _known(source)
+        + " AND (p.repo_id = ANY(%(repos)s::uuid[]) OR ("
         + _own(source)
         + " AND s.changed_at = p.changed_at)) ORDER BY s.pull_id LIMIT %(limit)s) f"
         " WHERE u.pull_id = f.pull_id RETURNING u.pull_id"
@@ -847,8 +866,8 @@ def setting(connection: Connection, org_id: UUID, now: datetime) -> list[Listed]
 
 
 def _with_created(present: Sequence[Listed], repositories: Iterable[tuple[str, UUID, bool]]) -> list[Listed]:
-    """The repositories of `setting` (`present`, each at its place) and after them every other one with an open pull
-    request the platform created, without a current count."""
+    """The repositories of `setting` (`present`, each at its place) and after them every other one with a known open
+    pull request the platform created, without a current count."""
     found = {one.name.lower(): one for one in present}
     for name, repo, _only in repositories:
         kept = found.get(name)

@@ -24,6 +24,7 @@ from agent_hub.contexts.linkstates import Fact, LinkStates, age_class, rows_of
 from agent_hub.crypto.encoding import format_time
 from agent_hub.http import timing
 from agent_hub.pulls import linked as linked_pulls
+from agent_hub.pulls.covered import created
 from agent_hub.pulls.linked import from_delivery
 from agent_hub.stream import publish
 from tests.platform.hub.commit_waits import watched_pool
@@ -603,11 +604,23 @@ def test_an_open_tasks_link_outside_the_core_repositories_is_in_its_list(checkpo
         now,
     )
     seed = CoveredSeed(checkpoints.outbox.hub.pool, str(scene.org), now)
-    kept = seed.covered("third-org/free", only_created=True, state="not_installed", read_at=None, reconciled_at=None)
-    seed.covered_pull(kept, 165, platform=True, read_at=None)
+    kept = seed.covered("third-org/free", only_created=True)
+    seed.covered_pull(kept, 165, platform=True)
     link_pass(checkpoints)
     assert state_of(checkpoints, link) == ("open", None)
     assert tags(page(checkpoints, state="open", task=task)) == [link]
+    # #5838: an `open` GitHub never said, or of a repository the hub cannot read, is no fact: the link is unknown
+    unread = "UPDATE hub.covered_pull SET updated_at = %s, read_at = NULL"
+    for change, values in (
+        (unread, (created.EPOCH,)),
+        ("UPDATE hub.covered_repo SET state = 'not_installed'", ()),
+        ("UPDATE hub.covered_pull SET updated_at = %s", (now,)),
+    ):
+        desk.execute(change, *values)
+        link_pass(checkpoints)
+        assert state_of(checkpoints, link) == ("unknown", "not_read_yet"), change
+        assert tags(page(checkpoints, state="open", task=task)) == [], change
+        assert tags(page(checkpoints, state="unknown", task=task)) == [link], change
     # its merge ends the link, also once nothing else keeps the repository
     desk.execute("UPDATE hub.covered_pull SET state = 'merged', merged_at = %s, changed_at = %s", now, now)
     desk.execute("UPDATE hub.covered_repo SET state = 'retired'")

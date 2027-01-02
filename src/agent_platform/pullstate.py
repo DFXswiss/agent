@@ -24,7 +24,10 @@ for the core repositories of its organization and keeps every pull request of th
   (`READ_ERROR_WORDS`). That route holds open pull requests alone, so an ended one of a covered repository is
   `no_row` unless its link has an `outcome`.
   An open pull request the platform created is among those rows in every repository, whether or not its owner has a
-  webhook and the hub can read it (ADR-4675): then with the state the hub last knew and the repository's reason.
+  webhook and the hub can read it (ADR-4675). The route says `open` of each of them, but where GitHub never answered for
+  it or the hub cannot read its repository nobody knows whether it still is (`state_known`): then its state and its
+  `merge_state` are `unknown`, `status_error` and `state_line` name the reason, and it is in none of these two lists but
+  in `ShownStates.state_unknown`.
   `not_kept` is left for any other pull request of a repository that is neither; the hub names a covered one it cannot
   read, or not yet, to an admin of the organization only, so for anybody else it is `not_kept` too, and
   `ShownStates.totals` says how many there are.
@@ -68,15 +71,18 @@ READERS = ("ok", "throttled", "not_configured")
 FAILING = "failing"
 """The reader's state of a covered repository whose newest read failed for another reason than GitHub's rate limit."""
 READ_ERRORS = ("alias_unmapped", "not_installed", "forbidden")
-READ_FAILING = "read_failing"
+READ_FAILING, NOT_READ_YET = "read_failing", "not_read_yet"
 OUTSIDE = {
     "unreadable": ("archived", "not_installed", "forbidden"),
-    "pending": ("not_read_yet", READ_FAILING, "budget_pause"),
+    "pending": (NOT_READ_YET, READ_FAILING, "budget_pause"),
 }
 """The lists of the states route with the covered repositories outside its rows, each with its reasons."""
 STATES = ("open", "merged", "closed")
 MERGEABLE = (None, "clean", "conflict")
-MERGE_STATES = ("merged", "closed", "checking", "conflict", "clean")
+UNKNOWN = "unknown"
+"""The state of a pull request the hub does not know (`state_known`), and what its row says as its branches until GitHub
+answered for it."""
+MERGE_STATES = ("merged", "closed", "checking", "conflict", "clean", UNKNOWN)
 NOT_KEPT, NO_ROW = "not_kept", "no_row"
 STATUS_ERRORS = (
     NOT_KEPT,
@@ -206,6 +212,21 @@ def merge_state(pull: dict[str, Any]) -> str:
     return str(pull["mergeable"])
 
 
+def unanswered(pull: dict[str, Any]) -> bool:
+    """Whether the row is the one the hub made for a pull request the platform created before GitHub said anything of
+    it (`agent_hub.pulls.covered.created.KEEP_PULL`)."""
+    return pull.get("read_at") is None and pull["head"] == pull.get("base") == UNKNOWN
+
+
+def state_known(repo: Repo | None, pull: dict[str, Any]) -> bool:
+    """Whether the `open` of a row of the states route is a fact: always of a core repository's, and of any other one
+    where GitHub answered for it and the hub can read its repository (`repo`, None where the hub names none)."""
+    if pull.get("display_only") is not True or pull["state"] != "open":
+        return True
+    refused = repo is not None and (repo["read_error"] is not None or repo["reader"] == "not_configured")
+    return not refused and not unanswered(pull)
+
+
 def fixable(pull: dict[str, Any] | None) -> bool:
     """A conflict "Fix conflicts" may address: an open pull request whose current merge state the hub holds as
     `conflict`, in a core repository (a covered one's row is `display_only`: `pr fix-conflicts` does not read it)."""
@@ -237,7 +258,15 @@ def state_line(name: str, number: int, repo: Repo | None, pull: dict[str, Any] |
         words += f", {kind}: {repo['read_error']} ({READ_ERROR_WORDS[repo['read_error']]})"
     if pull is None:
         return f"{words}, the hub holds no row of {name}#{number} (no such pull request, or not read yet)"
+    if pull["state"] == UNKNOWN:
+        return f"{words}, {_unknown_words(pull)}"
     return f"{words}, read at {pull.get('read_at')}" + ("" if code is None else " (the hub's last read)")
+
+
+def _unknown_words(pull: dict[str, Any]) -> str:
+    """Why nobody knows whether the pull request is open (`state_known`)."""
+    read = "never read" if unanswered(pull) else f"last read at {pull.get('read_at')}"
+    return f"{read}: whether the pull request is still open is unknown"
 
 
 def _status_error(repo: Repo | None, pull: dict[str, Any] | None) -> str | None:
@@ -247,7 +276,9 @@ def _status_error(repo: Repo | None, pull: dict[str, Any] | None) -> str | None:
         return str(repo["read_error"])
     if pull is None:
         return NO_ROW
-    return None if repo["reader"] == "ok" else str(repo["reader"])
+    if repo["reader"] != "ok":
+        return str(repo["reader"])
+    return NOT_READ_YET if pull["state"] == UNKNOWN else None
 
 
 def answer(name: str, number: int, repo: Repo | None, pull: dict[str, Any] | None) -> dict[str, Any]:
@@ -257,7 +288,9 @@ def answer(name: str, number: int, repo: Repo | None, pull: dict[str, Any] | Non
         "pull": pull,
         "merge_state": None if pull is None else merge_state(pull),
         "state_source": "hub",
-        "state_current": pull is not None and (pull["state"] != "open" or pull["mergeable_current"]),
+        "state_current": pull is not None
+        and pull["state"] != UNKNOWN
+        and (pull["state"] != "open" or pull["mergeable_current"]),
         "status_error": code,
         "hub": repo,
         "state_line": state_line(name, number, repo, pull, code),
@@ -383,7 +416,9 @@ class ShownStates:
                     for part in OUTSIDE:
                         found.totals[f"{part}_total"] = _outside_total(page, part)
                         for name, repo in _outside_repos(page, part).items():
-                            found.repos.setdefault(name, repo)  # `repos` says more of one it names
+                            kept = found.repos.setdefault(name, repo)  # `repos` says more of one it names
+                            if part == "unreadable" and kept["read_error"] is None:
+                                kept["read_error"] = repo["read_error"]  # but not that it is archived
                 found.pulls.update({(str(pull["repo"]).lower(), int(pull["number"])): pull for pull in pulls})
                 if page.get("more") is not True:
                     break
@@ -421,8 +456,8 @@ class ShownStates:
         state. One whose task the caller may not read (`task_hidden`) has a task and is left out."""
         return [
             {"repo": pull["repo"], "number": number, **self._shown(org, pull["repo"], number)}
-            for (_repo_name, number), pull in self.states(org).pulls.items()
-            if pull["state"] == "open" and pull.get("task") is None and pull.get("task_hidden") is not True
+            for number, pull in self._listed(org, known=True)
+            if pull.get("task") is None and pull.get("task_hidden") is not True
         ]
 
     def with_task(self, org: str) -> list[dict[str, Any]]:
@@ -431,8 +466,26 @@ class ShownStates:
         alone, without a link: the caller compares them with the links it lists (`pulls._without_task`)."""
         return [
             {"repo": pull["repo"], "number": number, "task": pull["task"], **self._shown(org, pull["repo"], number)}
-            for (_repo_name, number), pull in self.states(org).pulls.items()
-            if pull["state"] == "open" and isinstance(pull.get("task"), dict)
+            for number, pull in self._listed(org, known=True)
+            if isinstance(pull.get("task"), dict)
+        ]
+
+    def state_unknown(self, org: str) -> list[dict[str, Any]]:
+        """The pull requests the platform created of which the hub does not know whether they are still open
+        (`state_known`), each with its `task` (null without one the caller reads) and its state fields, which name the
+        reason. None of them is in `without_task` or `with_task`."""
+        return [
+            {"repo": pull["repo"], "number": number, "task": pull.get("task"), **self._shown(org, pull["repo"], number)}
+            for number, pull in self._listed(org, known=False)
+        ]
+
+    def _listed(self, org: str, *, known: bool) -> list[tuple[int, dict[str, Any]]]:
+        """The rows of the states route with their number: those the hub knows to be open, or those it does not."""
+        found = self.states(org)
+        return [
+            (number, pull)
+            for (name, number), pull in found.pulls.items()
+            if pull["state"] == "open" and state_known(found.repos.get(name), pull) is known
         ]
 
     def unread(self, org: str) -> list[dict[str, Any]]:
@@ -469,12 +522,16 @@ class ShownStates:
         hides an unreadable one from whoever is no admin) is shown without the reader."""
         found = self.states(org)
         kept, pull = found.repos.get(repo.lower()), found.pulls.get((repo.lower(), number))
+        if pull is not None and not state_known(kept, pull):
+            pull = {**pull, "state": UNKNOWN}
         if kept is not None:
             return answer(repo, number, kept, pull)
         if pull is None:
             return outside(repo, number)
-        line = f"state_source: hub, read at {pull.get('read_at')}"
-        return {**answer(repo, number, None, pull), "status_error": None, "state_line": line}
+        unknown = pull["state"] == UNKNOWN
+        line = f"state_source: hub, {_unknown_words(pull) if unknown else f'read at {pull.get("read_at")}'}"
+        code = NOT_READ_YET if unknown else None
+        return {**answer(repo, number, None, pull), "status_error": code, "state_line": line}
 
 
 def outside(name: str, number: int) -> dict[str, Any]:

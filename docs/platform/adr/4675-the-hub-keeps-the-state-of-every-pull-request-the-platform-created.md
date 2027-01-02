@@ -7,7 +7,7 @@ It extends which pull requests [ADR-4518](4518-the-pull-requests-page-covers-eve
 - [KONZEPT](../KONZEPT.md): [E-93](../KONZEPT.md#e-93), [E-101](../KONZEPT.md#e-101), [E-105](../KONZEPT.md#e-105), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67)
 - Deviates from DESIGN.md: no
 - Summary: Every pull request the platform created has a kept state, whether or not its repository is a core one or its owner has a webhook.
-  Where the hub cannot read it, it is shown with the last stored state and the reason, and never as ready.
+  Where the hub cannot read it, its state is unknown: it is shown as unknown with the reason, never as ready, and counts in no number of open ones.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -120,10 +120,25 @@ A failed ask moves only `asked_at`, which is written before GitHub is asked; eve
 
 - It is never ready then: the stored merge state counts as not current, also once an answer is older than 600 seconds or twice the lane.
 - A hold or a failure of one pull request leaves the count of its repository as it is.
-- Where the hub cannot read the repository, the end a device reported of the link ends the pull request, once no link of the pull request goes on.
+- Where the hub cannot read the repository, the end of the link ends the pull request, once no link of the pull request goes on.
+  The end is the outcome a device reported, else what the hub read of the link itself, else the end a device's watch reported.
+  Outside the organization of the hub's installation no name of a link is stored in the clear, so the link is found by the tag of the operation that registered the pull request.
+- A device reports the end of each pull request it opened, also after its task ended.
+  It reads one of an ended task at GitHub only where the hub's list of repositories does not name the repository, because the hub reads the others itself.
 - Every member sees the repository's name with the reason, because the pull request itself is shown to every member.
   Any other unreadable repository stays named to admins only ([ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md)).
-- Such a pull request counts by itself, and its repository makes no total incomplete.
+
+**Open only where it is known** (amendment of 2027-01-02, #5838).
+A new row says `open` before anybody asked GitHub, and in a repository the hub cannot read nobody ever does.
+Such a stored `open` is no fact, so a pull request that ended long ago counted as open for ever.
+
+- A pull request the platform created counts by itself while the hub knows that it is open: GitHub answered for it once, and its repository is `covered`.
+  Its repository makes no total incomplete.
+- Every other one is unknown and in no number, list or course of the open pull requests, whatever its row says.
+  It counts again from the next answer of GitHub on.
+- A short failure of the reader or the budget changes nothing: the repository stays `covered`, and the last answer holds.
+- `GET /v1/orgs/{org}/pulls/states` still answers its row with the reason of its repository; the clients show it as unknown, apart from the open ones (`state_known` in `src/agent_platform/pullstate.py`).
+- The rule is applied when the counts are worked out, so the first pass after a release corrects what was stored before, and no migration is needed.
 
 **Another organization.**
 One hub process reads GitHub for one organization, the one of `AGENT_HUB_CORE_REPOS_ORG`.
@@ -144,6 +159,7 @@ That changes who may use which installation, so it is a decision of its own and 
 
 The row of `hub.covered_pull` is a further source of a link's state (`src/agent_hub/contexts/linkstates.py`).
 So an open task's link outside the core repositories is `open` or `ended` and stands in the list of the task.
+An `open` the hub does not know (section 4) makes no link open: the link is `unknown` with its reason, and in no count of open links.
 In a repository without an owner webhook only the row of a pull request the platform created counts, because nobody reads any other row there.
 
 ### 6. Display only
@@ -157,7 +173,7 @@ The registration of a release pull request writes these rows alone, so those par
 - In a repository without a webhook a pull request opened again more than 7 days after its close is not noticed.
   Neither is one whose repository was renamed after its close, nor one that had ended already when it was registered.
 - A release pull request has no link, so no device reports its end.
-  In a repository the hub cannot read it stays shown as open with the step `read_failed`.
+  In a repository the hub cannot read its state stays unknown, and it counts as open nowhere.
 - The hub is released before the runners: an older hub refuses the field `release`, and the controller then asks again at most an hour later.
 - The hub reads no repository with the installation of another organization (section 4).
 - The chart counts such a pull request only while its repository has a current count.

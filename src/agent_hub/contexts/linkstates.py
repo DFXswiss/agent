@@ -38,7 +38,10 @@ request.
 
 Outside the core repositories the row the hub keeps of the pull request (`hub.covered_pull`, ADR-4518 and ADR-4675) is a
 further source: the own read is made only for the links of closed tasks, so without it an open task's link of such a
-repository would be `unknown` and in no list of open ones.
+repository would be `unknown` and in no list of open ones. Such a row makes a link open only where GitHub answered for
+the pull request and the hub reads its repository: it is written as `open` before anybody asked GitHub, and where the
+hub cannot read, the link is `unknown` with the reason until a device reports the end. An end in the row is true in
+either case.
 
 A state only a device reports, `clean` or `conflict`, never makes a link open: the hub does not know its pull request.
 
@@ -520,12 +523,14 @@ def _facts_sql() -> str:
         " LEFT JOIN LATERAL (SELECT z.id, z.state, z.read_at, z.created_at, z.updated_at FROM hub.core_pull z"
         " WHERE z.repo_id = r.id AND z.number = coalesce(x.number, p.number) LIMIT 1) c ON true"
         # outside the core repositories: an end counts from its write, an open state only from a read of GitHub; without
-        # a webhook nobody reads a pull request the platform did not create, so its row says nothing
+        # a webhook nobody reads a pull request the platform did not create, so its row says nothing. Nor does an `open`
+        # GitHub never said, or one of a repository the hub cannot read (`pulls.covered.created`, "Open only where")
         " LEFT JOIN LATERAL (SELECT z.state, CASE WHEN z.state = 'open' THEN z.read_at"
         " ELSE greatest(z.read_at, z.changed_at) END AS at FROM hub.covered_repo y JOIN hub.covered_pull z"
         " ON z.repo_id = y.id AND z.number = p.number WHERE d.repo IS NOT NULL"
         " AND (r.id IS NULL OR r.unlisted_at IS NOT NULL) AND y.org_id = p.org_id AND y.full_name = p.repo"
-        " AND (y.state <> 'retired' OR z.state <> 'open') AND (z.platform OR NOT y.only_created) LIMIT 1) o ON true"
+        " AND (z.state <> 'open' OR (y.state = 'covered' AND z.updated_at > 'epoch'::timestamptz))"
+        " AND (z.platform OR NOT y.only_created) LIMIT 1) o ON true"
     ).format(link="l", alias="n", wg="l.wg_id", epoch="l.epoch", tag="l.tag")
 
 

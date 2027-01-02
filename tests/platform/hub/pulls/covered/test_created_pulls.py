@@ -184,6 +184,52 @@ def test_one_in_a_repository_no_installation_reaches_is_shown_until_a_device_say
     assert world.states()[NONE] == "retired"
 
 
+@pytest.mark.parametrize(
+    ("by", "named"),
+    [("outcome", True), ("outcome", False), ("watch", True), ("read", True)],
+    ids=["the outcome", "the outcome of a link the registration alone names", "the watch", "the hub's own read"],
+)
+def test_the_end_of_one_the_hub_cannot_read_is_taken_from_whoever_knows_it(
+    scene: Scene, *, by: str, named: bool
+) -> None:
+    """#5838: merged, closed and still open in a repository no installation reaches. What a device reported as the
+    link's outcome or its watch kept, and what the hub read of the link itself, ends its pull request; before, only an
+    outcome of a link with a name in the clear did, so the others stayed open for ever. None of the three counts."""
+    world, at = scene.world, scene.world.clock() - timedelta(days=7)
+    for number, tag in ((31, "b"), (32, "c"), (33, "d")):
+        row = made(world, NONE, number, tag, named=named)
+        if not named:
+            task = world.one("SELECT task_id FROM hub.pr_involvement WHERE id = %s", row)[0]
+            record = world.recorded_pull(NONE, number, task)
+            world.writer.execute("UPDATE hub.pull_record_pull SET noted_by = %s WHERE id = %s", (row, record))
+            world.writer.execute(
+                "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+                " VALUES (%s, 1, %s, %s, %s, %s)",
+                (ORG, tag * 42 + "A", task, uuid4(), world.clock()),
+            )
+    assert take(world) == 3
+    assert created.repositories(world.writer, UUID(ORG)) == []  # of none it is known that it is open
+    for tag, said in (("b", "merged"), ("c", "closed")):
+        if by == "outcome":
+            change = "UPDATE hub.pr_link SET outcome = %s, outcome_at = %s, outcome_seen_at = now() WHERE tag = %s"
+        elif by == "read":
+            change = "UPDATE hub.pr_link_pull SET state = %s, github_at = %s, read_at = now() WHERE tag = %s"
+        else:
+            change = (
+                "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at)"
+                " SELECT l.wg_id, l.epoch, l.tag, %s, %s, now() FROM hub.pr_link l WHERE l.tag = %s"
+            )
+        world.writer.execute(change, (said, at, tag * 42 + "A"))
+    take(world)
+    assert [world.pull(number, "state, closed_at, merged_at") for number in (31, 32, 33)] == [
+        ("merged", at, at),
+        ("closed", at, None),
+        ("open", None, None),
+    ]
+    assert created.repositories(world.writer, UUID(ORG)) == []
+    assert reason(world, 33) == "read_failed"
+
+
 def test_one_github_refuses_keeps_its_last_state_and_is_never_ready(scene: Scene) -> None:
     world = scene.world
     made(world, FREE, 21, "b")

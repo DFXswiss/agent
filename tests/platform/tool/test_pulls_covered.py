@@ -162,8 +162,10 @@ def test_a_repository_the_hub_cannot_read_names_its_reason(tool: Tool, hub: HubF
     found = {link["number"]: link for link in listed["links"]}
     assert {number: (link["merge_state"], link["status_error"]) for number, link in found.items()} == {
         1: (None, "forbidden"),
-        2: ("conflict", "not_installed"),  # as the hub last read it
+        2: ("unknown", "not_installed"),  # nobody tells the hub of its end: neither open nor in conflict
     }
+    assert found[2]["pull"]["state"] == "unknown"
+    assert f"last read at {READ_AT}: whether the pull request is still open is unknown" in found[2]["state_line"]
     assert "GitHub error: forbidden (GitHub refuses the hub's GitHub App)" in found[1]["state_line"]
     assert listed["unread"] == [
         {"org_id": org, "repo": "else/refused", "read_error": "forbidden", "read_at": READ_AT},
@@ -178,6 +180,53 @@ def test_a_repository_the_hub_cannot_read_names_its_reason(tool: Tool, hub: HubF
     refused = tool.run("pr", "show", "Else/Refused#1")[1]
     assert refused["status_error"] == "not_kept"
     assert "named to an admin only" in refused["state_line"]
+
+
+def test_one_of_an_unknown_state_is_named_apart_from_the_open_ones(tool: Tool, hub: HubFake, account: User) -> None:
+    """#5838: GitHub never answered for it, or the hub cannot read its repository. `pr show` said `open` of it and the
+    list named it among the open ones, also years after its merge; it says `unknown` with the reason."""
+    org, _wg, task = place(tool, hub, account)
+    never = {"base": "unknown", "head": "unknown", "read_at": None, "mergeable": None, "mergeable_current": False}
+    titled = {"id": uuid7(), "number": 4}
+    keep_covered(hub, org, "Else/Absent", read_error="not_installed")
+    keep_covered(hub, org, "Else/Other", reader="not_configured")
+    keep_covered(hub, org, "Else/Old", reader="failing")
+    index(hub).outside[org] = {
+        **{"unreadable_total": 1, "unreadable": [{"name": "Else/Old", "reason": "archived"}]},
+        **{"pending_total": 0, "pending": []},
+    }
+    covered_pull(hub, org, "Else/Absent", 1, **never)
+    covered_pull(hub, org, "Else/Absent", 2, task=titled)
+    covered_pull(hub, org, "Else/Other", 3)
+    covered_pull(hub, org, "Else/Old", 4)
+    covered_pull(hub, org, "Else/Where", 5, **never)
+    covered_pull(hub, org, "Else/Where", 6)
+    covered_pull(hub, org, "Else/Where", 7, **never)
+    device_link(hub, account, task, "Else/Where", 7)
+    listed = tool.run("pr", "list", "--org", org)[1]
+    assert [item["number"] for item in listed["without_task"]] == [6]
+    assert listed["without_link"] == []
+    found = {item["number"]: item for item in listed["state_unknown"]}
+    assert {number: (item["merge_state"], item["status_error"], item["task"]) for number, item in found.items()} == {
+        1: ("unknown", "not_installed", None),
+        2: ("unknown", "not_installed", titled),
+        3: ("unknown", "not_configured", None),
+        4: ("unknown", "archived", None),
+        5: ("unknown", "not_read_yet", None),
+    }
+    assert all((item["pull"]["state"], item["state_current"]) == ("unknown", False) for item in found.values())
+    [link] = listed["links"]
+    assert (link["number"], link["merge_state"], link["status_error"]) == (7, "unknown", "not_read_yet")
+    shown = tool.run("pr", "show", "Else/Absent#1", "--fresh")[1]
+    assert (shown["pull"]["state"], shown["merge_state"], shown["status_error"]) == (
+        *("unknown", "unknown"),
+        "not_installed",
+    )
+    assert "never read: whether the pull request is still open is unknown" in shown["state_line"]
+    # the hub names the repository to an admin only: the row alone says that it was never read
+    index(hub).covered[org] = [one for one in index(hub).covered[org] if one["repo"] != "else/absent"]
+    hidden = tool.run("pr", "show", "Else/Absent#1")[1]
+    assert (hidden["merge_state"], hidden["status_error"], hidden["hub"]) == ("unknown", "not_read_yet", None)
 
 
 def test_what_the_hub_cannot_read_or_has_not_read_yet_is_said_to_everybody(

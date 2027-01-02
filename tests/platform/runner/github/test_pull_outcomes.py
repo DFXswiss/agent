@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from agent_runner.contexts import obligations, outcomes
+from agent_runner.contexts import involvement, obligations, outcomes
 from agent_runner.contexts.cache import Cache
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.crypto import context as crypto
@@ -56,8 +56,14 @@ class Hub:
     sent: list[dict[str, Any]] = field(default_factory=list)
     queued: list[Any] = field(default_factory=list)
     state: str = "completed"
+    listed: dict[str, Any] | None = None
+    """The answer of `GET /v1/device/core-repos`; None: the hub does not answer it."""
 
     async def request(self, method: str, target: str, body: Any = None) -> dict[str, object]:
+        if (method, target) == ("GET", involvement.CORE_TARGET):
+            if self.listed is None:
+                raise HubTransportError("hub_unreachable")
+            return self.listed
         assert (method, target) == ("POST", outcomes.TARGET)
         contract_check("api/device-pr-outcomes-post.request.json", body)
         self.sent.append(body)
@@ -176,6 +182,94 @@ def test_a_merged_pull_request_is_reported_once_and_never_read_again(
         before = reads(github)
         assert await outcomes.round(env) == 0  # the task is completed: nothing to read or report
         assert (reads(github), len(hub.sent)) == (before, 1)
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def listing(*repositories: str) -> dict[str, Any]:
+    return {"org_id": ORG, "repositories": list(repositories), "all_repositories": True, "reached": []}
+
+
+async def ended_task(r: R10, op_id: str, outcome: str | None, *, tag: str | None = None) -> None:
+    """What the store holds of a pull request whose task the hub answered `closed` before its own end was reported."""
+    at = None if outcome in (None, "open") else datetime.fromtimestamp(MERGED_AT, UTC)
+    async with r.ok.env.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.pr_outcome (operation_id, outcome, outcome_at, epoch, tag, task_state, checked_at)"
+            " VALUES (%s, %s, %s, %s, %s, 'closed', now() - interval '1 day')",
+            (op_id, outcome, at, None if tag is None else 1, tag),
+        )
+
+
+@pytest.mark.parametrize("merged", [True, False])
+def test_one_that_ends_after_its_task_is_read_and_reported(
+    store_dsn: str, start_github: Any, tmp_path: Path, *, merged: bool
+) -> None:
+    """#5838: a person closed the task while its pull request was open in a repository the hub cannot read. Red before:
+    the task's answer `closed` stood on the open pull request too and ended its reads, so nobody ever learned of its
+    merge or close and the hub kept it open."""
+    github = start_github(world=world())
+    hub = Hub(state="closed", listed=listing("octo-org/other"))
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        op_id = await opened(r, sid)
+        await ended_task(r, op_id, "open")
+        env = contexts(r, hub, tmp_path)
+        assert await outcomes.round(env) == 0  # still open at GitHub: read again after `RECHECK` alone
+        assert await outcomes.round(env) == 0
+        assert reads(github) == 1
+        merge(github, merged=merged)
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.pr_outcome SET checked_at = checked_at - interval '16 minutes'")
+        assert await outcomes.round(env) == 1
+        said = "merged" if merged else "closed"
+        assert [item["outcome"] for sent in hub.sent for item in sent["items"]] == [said]
+        assert await rows(r) == [(said, 1, TAG, "closed", None, True)]
+        before = reads(github)
+        assert await outcomes.round(env) == 0  # its own end is known to the hub: nothing is left
+        assert (reads(github), len(hub.sent)) == (before, 1)
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_an_end_the_hub_never_got_is_reported_after_its_task_ended(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """#5838: the store knows the end, and the hub answered the task `closed` without having got it: its tag is null. It
+    is reported without a read of GitHub, and so once."""
+    github = start_github(world=world())
+    hub = Hub(state="closed")
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        await ended_task(r, await opened(r, sid), "closed")
+        env = contexts(r, hub, tmp_path)
+        assert await outcomes.round(env) == 1
+        assert await outcomes.round(env) == 0
+        assert ([item["outcome"] for sent in hub.sent for item in sent["items"]], reads(github)) == (["closed"], 0)
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+@pytest.mark.parametrize("listed", [None, listing(REPO.lower())], ids=["no list", "the hub reads it"])
+def test_one_of_an_ended_task_the_hub_reads_itself_costs_no_request(
+    store_dsn: str, start_github: Any, tmp_path: Path, *, listed: dict[str, Any] | None
+) -> None:
+    """The hub reads the links of ended tasks itself where its installation reaches the repository; while it does not
+    name these repositories none is read."""
+    github = start_github(world=world())
+    merge(github)
+    hub = Hub(listed=listed)
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        await ended_task(r, await opened(r, sid), "open")
+        assert await outcomes.round(contexts(r, hub, tmp_path)) == 0
+        assert (reads(github), hub.sent) == (0, [])
 
     run10(store_dsn, github, tmp_path, body)
 
@@ -682,6 +776,8 @@ def test_due_takes_the_oldest_checks_first_and_bounds_a_round() -> None:
         pull(6, busy=True),
     ]
     assert [item.number for item in outcomes.due(items, now)] == [2, 3, 1]
+    after = replace(pull(7), task_ended=True)  # one of an ended task waits behind every other
+    assert [item.number for item in outcomes.due([after, *items], now)] == [2, 3, 1, 7]
     many = [pull(n) for n in range(100)]
     assert len(outcomes.due(many, now)) == outcomes.READS_PER_ROUND
 

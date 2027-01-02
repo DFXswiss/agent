@@ -251,6 +251,26 @@ describe('readStatuses of a repository outside the core ones', () => {
     expect(w.client.of(path(w))).toHaveLength(1);
   });
 
+  it('shows no open state of a pull request GitHub never answered for', async () => {
+    const { w } = await world();
+    const unread = { title: 'Title not read from GitHub yet', base: 'unknown', head: 'unknown', read_at: null };
+    w.client.on(path(w), () =>
+      page(
+        [shown('x/y', 1, unread), shown('x/z', 1, unread), shown('x/y', 2, { read_at: null })],
+        [named('x/y'), named('x/z', { reader: 'not_configured' })],
+      ),
+    );
+    const refs = [
+      { repo: 'x/y', number: 1 },
+      { repo: 'x/z', number: 1 },
+      { repo: 'x/y', number: 2 },
+    ];
+    const states = await readStatuses(w.context, target(w), refs);
+    expect(states.get('x/y#1')).toBe('no_row');
+    expect(states.get('x/z#1')).toBe('no_row_not_configured');
+    expect(states.get('x/y#2')).toMatchObject({ found: true });
+  });
+
   it('does not read the route for core repositories alone', async () => {
     const { w } = await world();
     w.client.on(path(w), () => page([], []));

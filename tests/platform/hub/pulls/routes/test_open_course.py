@@ -25,6 +25,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from agent_hub.coordinator import nextstore
 from agent_hub.http import limits, timing
 from agent_hub.pulls import course, frames, history, lives, persons, shown, signals
+from agent_hub.pulls.covered import created
 from agent_hub.pulls.covered import store as covered_store
 from agent_hub.pulls.covered.reader import Budget
 from agent_hub.pulls.jobs import JOBS
@@ -633,11 +634,17 @@ def test_a_repository_that_stops_counting_leaves_the_past_and_is_read_again_when
 
 def test_what_the_platform_created_elsewhere_counts_in_the_whole_past(story: Story) -> None:
     """In a repository the hub does not list (ADR-4675): its own pull requests alone, in the past and in the total, with
-    no request to GitHub and no line that waits for one; also once the last of them ended."""
+    no request to GitHub and no line that waits for one; also once the last of them ended. One whose state the hub does
+    not know is in no point, and one it kept as open leaves every point once its repository can no longer be read
+    (#5838)."""
     story.complete()
-    story.repos[FREE] = story.seed.covered(
-        FREE, only_created=True, state="not_installed", read_at=None, reconciled_at=None
+    story.repos[FREE] = story.seed.covered(FREE, only_created=True, read_at=None, reconciled_at=None)
+    gone = story.seed.covered(
+        "fourth-org/none", only_created=True, state="not_installed", read_at=None, reconciled_at=None
     )
+    for number, updated in ((97, created.EPOCH), (98, story.start)):
+        values = {"created_at": story.start - timedelta(hours=400), "updated_at": updated}
+        story.seed.covered_pull(gone, number, platform=True, **values)
     story.github.repos[FREE] = FakeRepo()
     whose = (str(story.desk.scene.wg), str(story.desk.scene.writer.id))
     past = story.add(FREE, (200,), whose=whose)
@@ -655,6 +662,16 @@ def test_what_the_platform_created_elsewhere_counts_in_the_whole_past(story: Sto
     story.later(shown.AGE_SECONDS + 1)
     story.count()
     check_all(story, story.desk.scene.writer)
+    # refused: nobody knows whether it is still open, so it leaves the total and every point of the past
+    story.seed.run("UPDATE hub.covered_repo SET state = 'forbidden' WHERE full_name = %(name)s", {"name": FREE})
+    kept = [one for one in story.pasts if one.repo != FREE or not one.is_open]
+    assert len(kept) == len(story.pasts) - 1
+    story.pasts = kept
+    story.later(shown.AGE_SECONDS + 1)
+    story.count()
+    line = points(read(story))
+    assert line != []
+    assert line == [(at, story.expected(at, None, None, ())) for at, _value in line]
     assert story.read() == 0
     assert story.github.queries == []
 
@@ -666,7 +683,7 @@ def test_a_core_repository_s_pull_request_counts_once_beside_a_row_of_the_platfo
     """Its core rows hold it, also where the hub reads the repository only for the page (ADR-1516 section 2)."""
     change = "UPDATE hub.core_repo SET coordinated = %(coordinated)s WHERE full_name = %(name)s"
     story.seed.run(change, {"coordinated": coordinated, "name": CORE})
-    twice = story.seed.covered(CORE, only_created=True, state="not_installed", read_at=None, reconciled_at=None)
+    twice = story.seed.covered(CORE, only_created=True, read_at=None, reconciled_at=None)
     story.seed.covered_pull(twice, 99, platform=True, created_at=story.start - timedelta(hours=400))
     story.complete()
     check_all(story, story.desk.scene.writer)
