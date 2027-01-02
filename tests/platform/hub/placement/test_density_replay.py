@@ -1,13 +1,11 @@
-"""A replay of synthetic session arrivals and departures on 4-core session VMs of 8 GiB: placed once as on develop (the
-first running VM by ID that passes the runner's room check) and once by the hub's order (`agent_hub.placement.density`,
-ADR-1872, ADR-3028) taken as the runner takes it - the VMs of `order`, then a new VM -, both with the runner's own
-room check (`agent_runner.vm.room.judge`) on a modelled guest.
+"""A replay of synthetic session arrivals and departures on 4-core session VMs of 8 GiB: placed once without an order
+(the first running VM by ID that has room) and once by the hub's order (`agent_hub.placement.density`, ADR-1872,
+ADR-3028) - the VMs of `order`, then a new VM -, both with the hub's one room formula
+(`agent_hub.scheduler.sessionroom`, rule E-110) on a modelled guest.
 
-What it shows is the effect of the hub's decision on the number of VM starts and on how full and how heavy the VMs
-get. It does not show the runner's safety: it re-implements only the order of the runner's step 2 to 4 and places only
-on a VM whose room check passes, so it cannot place unsafely or refuse a session a VM has room for by construction.
-The runner's own path - the room check of every VM, a start that cannot proceed, a failed clone, a VM of an older
-golden, the eviction - is tested with the real `VmManager` (`tests/platform/runner/vm/test_density_placement.py`).
+What it shows is the effect of the order on the number of VM starts and on how full and how heavy the VMs get. It does
+not show that a placement is safe: it places only on a VM whose formula passes, so it cannot place unsafely or refuse a
+session a VM has room for by construction.
 
 The model follows the evidence of ADR-1872: a guest uses about 1.3 GiB without sessions; a light session 219-280 MiB,
 a heavy one 430 MiB; a working session adds 0.25 to the load, an idle one 0.02. The hub reads each VM as its samples
@@ -23,11 +21,8 @@ from dataclasses import dataclass, field
 import pytest
 
 from agent_hub.placement import density
-from agent_runner.metrics.memory import VmMemory
-from agent_runner.metrics.parsers import GuestMetrics, GuestSession
-from agent_runner.vm import room
+from agent_hub.scheduler import sessionroom
 
-MIB = 1024 * 1024
 TOTAL_MIB = 8192
 BASE_MIB = 1300
 SAMPLE_RESERVE_MIB = 793
@@ -50,31 +45,17 @@ class Vm:
     def load1(self) -> float:
         return sum(0.25 if state == "working" else 0.02 for _, state in self.sessions.values())
 
-    def metrics(self) -> GuestMetrics:
-        """What the guest reports to the runner's room check (every session a task of its own)."""
-        listed = tuple(
-            GuestSession(sid, state, {"mem_current_bytes": memory * MIB})
-            for sid, (memory, state) in sorted(self.sessions.items())
-        )
-        values = {
-            "mem_total_bytes": TOTAL_MIB * MIB,
-            "mem_used_bytes": self.used_mib * MIB,
-            "disk_total_bytes": 60 << 30,
-            "disk_used_bytes": 10 << 30,
-        }
-        memory = VmMemory(
-            total_bytes=TOTAL_MIB * MIB,
-            available_bytes=(TOTAL_MIB - self.used_mib) * MIB,
-            psi_some_avg10=0.0,
-            psi_some_avg60=0.0,
-            psi_full_avg10=0.0,
-            psi_full_avg60=0.0,
-            swap_used_bytes=0,
-        )
-        return GuestMetrics(values, self.load1, listed, memory)
-
     def fits(self) -> bool:
-        return room.judge(self.metrics(), 4, 0.85).fits
+        """The hub's formula on what the guest reports (every session a task of its own)."""
+        return sessionroom.takes(
+            sessionroom.Figures(
+                cpus=4,
+                memory_mib=TOTAL_MIB,
+                available_mib=TOTAL_MIB - self.used_mib,
+                load1=self.load1,
+                tasks={sid: (memory, 1) for sid, (memory, _state) in self.sessions.items()},
+            )
+        )
 
     def facts(self) -> density.VmFacts:
         """What the hub reads of the VM from its samples."""

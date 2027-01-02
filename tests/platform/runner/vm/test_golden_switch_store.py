@@ -20,7 +20,7 @@ from agent_runner.vm.extensions import Retire, RetireHook
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.records import VmRow
 
-from .guests import NOW, ORG, WG_A, Harness
+from .guests import NOW, WG_A, Harness
 from .test_golden_switch import outdated_stopped, upgrades
 
 
@@ -107,19 +107,6 @@ def test_a_stopped_vm_whose_paused_session_never_worked_moves_in_the_next_pass(h
     assert hook.flushed == [new["id"]]  # nothing to save: the old VM never started for it; the new one was stopped
     switched = upgrades(harness, old.id)[-1]
     assert (switched["state"], switched["holds"], switched["sessions"]) == ("switching", [], sorted([never, unknown]))
-
-
-def test_a_start_replaces_a_stopped_vm_whose_due_session_never_worked(harness: Harness) -> None:
-    old = outdated_stopped(harness)
-    never = harness.session(old.id, WG_A, "suspended")
-    context_row(harness, never, due_at=NOW)
-
-    async def start(manager: VmManager) -> VmRow:
-        StoreHook().install(manager)
-        return await manager.ensure_vm(ORG, WG_A)
-
-    assert harness.run(start).golden_version == "g2"
-    assert [item["golden_version"] for item in harness.live()] == ["g2"]
 
 
 def test_a_vm_with_a_never_savable_session_stays_across_restarts_until_a_member_asks(harness: Harness) -> None:

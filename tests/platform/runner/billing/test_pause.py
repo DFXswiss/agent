@@ -319,9 +319,9 @@ def test_waiting_resumes_a_vm_that_stopped_and_a_session_that_changed(rig: Rig, 
     run(rig, body)
 
 
-def test_a_continuation_after_a_credit_waits_for_room(rig: Rig) -> None:
-    """The VM of the paused session finds no room (`capacity_exhausted`): the session stays `suspended` and the pause
-    open, and a later run continues it. Red before: the session failed, and its interrupted turn was lost."""
+def test_a_continuation_after_a_credit_without_room_is_reported_and_not_held(rig: Rig) -> None:
+    """The device has no room for the named VM (`capacity_exhausted`): the session fails with that fact and no later run
+    tries it again here (rule E-110); where it goes on is the hub's decision."""
 
     async def body(env: Any) -> None:
         pk = await setup(env)
@@ -329,12 +329,12 @@ def test_a_continuation_after_a_credit_waits_for_room(rig: Rig) -> None:
         await pause.enforce(pk.deliverer, desired(True))
         pk.kit.vms.error = RunnerError("capacity_exhausted", "memory")
         await pause.enforce(pk.deliverer, desired(False))
-        assert (await pk.session(sid)).state == "suspended"
-        assert await env.rows("SELECT resumed_at IS NULL FROM runner.credit_pause") == [(True,)]
-        assert pk.guest.texts() == []
+        assert (await pk.session(sid)).state == "failed"
+        assert (await pk.kit.transitions(sid))[-1] == ("failed", "capacity_exhausted")
+        calls = len(pk.kit.vms.calls)
         pk.kit.vms.error = None  # room again
         await pause.enforce(pk.deliverer, desired(False))
-        assert pk.guest.texts() == [pause.CONTINUATION]
+        assert (pk.guest.texts(), len(pk.kit.vms.calls)) == ([], calls)
 
     run(rig, body)
 

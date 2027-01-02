@@ -1022,6 +1022,18 @@ def _child_program(data: Mapping[str, object], child: object, elsewhere: object)
     return program
 
 
+def _child_vm(data: Mapping[str, object], child: object, elsewhere: object) -> named_vm.NamedVm | None:
+    """The VM the hub named for the child this device starts (`child_vm`, rule E-110); None: no decision came. The size
+    beside it (`child_vm_cpus`, what an older runner takes) is only checked."""
+    cpus = data.get("child_vm_cpus")
+    if cpus is not None and (child is None or type(cpus) is not int or cpus not in vm_size.ALL_SIZES):
+        raise ValueError("decision")  # a size of some class table, only with the child
+    vm = named_vm.parse(data.get("child_vm"))
+    if vm is not None and (child is None or elsewhere is not None):
+        raise ValueError("decision")
+    return vm
+
+
 def parse_decision(data: Mapping[str, object]) -> Decision:
     """The hub's decision (`api/device-operations.response.json`); ValueError for anything else."""
     state = data.get("state")
@@ -1053,12 +1065,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
         booked = parse_booking(data.get(MAC_BOOKING))
         recorded, unrecorded = review_record.parse(data.get(review_record.DATA))
         ci_stored, ci_unstored = local_ci_record.parse(data.get(local_ci_record.DATA))
-        cpus = data.get("child_vm_cpus")
-        if cpus is not None and (child is None or type(cpus) is not int or cpus not in vm_size.ALL_SIZES):
-            raise ValueError("decision")  # a size of some class table, only with the child; what an older runner takes
-        vm = named_vm.parse(data.get("child_vm"))
-        if vm is not None and (child is None or elsewhere is not None):
-            raise ValueError("decision")  # the VM of a child this device starts
+        vm = _child_vm(data, child, elsewhere)
         program = _child_program(data, child, elsewhere)
         return Decision(
             "accepted",

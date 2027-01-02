@@ -138,7 +138,7 @@ def test_a_journal_page_whose_handler_waits_holds_nobody_up(rig: Rig) -> None:
 
     async def body(env: Env) -> None:
         found = await kit(env)
-        vm = await found.vms.ensure_vm(ORG, WG)
+        vm = await found.vms.live(ORG, WG)
         sid = await add_session(env, vm.id)
         entered, release = asyncio.Event(), asyncio.Event()
 
@@ -172,7 +172,7 @@ def test_a_journal_page_whose_handler_waits_holds_nobody_up(rig: Rig) -> None:
 def test_the_items_of_a_refused_record_are_not_written(rig: Rig) -> None:
     async def body(env: Env) -> None:
         found = await kit(env)
-        vm = await found.vms.ensure_vm(ORG, WG)
+        vm = await found.vms.live(ORG, WG)
         sid = await add_session(env, vm.id)
 
         async def refused(journal: Any, conn: AsyncConnection[Any], record: JournalRecord) -> None:

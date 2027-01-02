@@ -169,5 +169,5 @@ def test_the_guest_version_comes_from_the_golden_of_the_vm(store_dsn: str) -> No
 
 def test_no_refusal_for_the_room_of_the_vm() -> None:
     """HOT-32: a child is never refused because a VM is full - a new one takes another VM of the workgroup (ADR-075
-    addendum 9), a reserve is kept when new tasks are placed (`vm.room`); the limits have no room check any more."""
+    addendum 9), the hub keeps a reserve when it places new tasks; the limits have no room check any more."""
     assert not hasattr(limits, "vm_room_refusal")

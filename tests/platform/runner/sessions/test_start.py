@@ -8,7 +8,6 @@ the rig's hub.
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -28,15 +27,16 @@ from agent_runner.model import access, ordered
 from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import store_scope_key
 from agent_runner.queries import refetch
+from agent_runner.sessions import desired as desired_module
 from agent_runner.sessions import failure, harness, records
 from agent_runner.sessions import start as start_module
 from agent_runner.sessions.extensions import InitialPrompt
 from agent_runner.sessions.start import Starter, StartTimer
-from agent_runner.vm.lifecycle import Bond
+from agent_runner.vm.named import NamedVm
 
 from ..credentials.kit import ck, github_body, make_record
 from ..reconcile.rig import Rig, World, seal, standard_world
-from .kit import CLAUDE, KEY, ORG, OWNER, TASK, WG, Kit, deciding, desired, kit, session_id
+from .kit import CLAUDE, KEY, ORG, OTHER_VM, OWNER, TASK, VM_MISSING, WG, Kit, deciding, desired, kit, session_id, wire
 
 CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
 SCHEMAS = SchemaSet(CONTRACTS)
@@ -151,39 +151,90 @@ def test_start_runs_steps_one_to_five_with_transitions_and_contract_requests(rig
     run(rig, body, profile_world())
 
 
-def test_the_vm_preferences_of_a_start(rig: Rig) -> None:
-    """ADR-075 section 4: the hub's `vm_id_pref` first, then the VM of the parent (subagent) or of the `resume_from`
-    session; the session is booked on the chosen VM."""
+def test_a_start_takes_the_vm_the_hub_named_and_no_other(rig: Rig) -> None:
+    """Rule E-110: the VM of the order, whatever VM the parent, the previous session or the workgroup already has."""
 
     async def body(env: Any) -> None:
         found = await kit(env)
         starter = Starter(found.session_env)
         assert (await starter.start(desired())).started
-        first = await found.stored(session_id())
-        assert found.vms.calls[-1] == {"session_id": session_id(), "prefer": []}
-        assert found.vms.tasks[-1] == desired().task_id  # the task makes a refusal go back to the hub (WORK-START)
-        pinned = desired(2, vm_id_pref="vm-0000abcd", resume_from=session_id())
-        assert (await starter.start(pinned)).started
-        assert found.vms.calls[-1] == {"session_id": session_id(2), "prefer": ["vm-0000abcd", first.vm_id]}
-        child = desired(3, depth=1, parent_session_id=session_id(2))
+        first = (await found.stored(session_id())).vm_id
+        assert found.vms.calls == [{"session_id": session_id(), "vm": first}]
+        assert found.vms.tasks == [desired().task_id]
+        # a VM runs and the previous session was on it: the order names another one
+        assert (await starter.start(desired(2, vm=OTHER_VM, resume_from=session_id()))).started
+        assert found.vms.calls[-1] == {"session_id": session_id(2), "vm": OTHER_VM.id}
+        assert (await found.stored(session_id(2))).vm_id == OTHER_VM.id
+        # a child whose parent is there: the order names the first one again, which exists by now
+        assert first is not None
+        child = desired(3, depth=1, parent_session_id=session_id(2), vm=NamedVm(first))
         assert (await starter.start(child)).started
-        assert found.vms.calls[-1]["prefer"] == [first.vm_id]
-        # HOT-48: the bond of a new session names no VM of its own - a new subagent prefers its parent's VM but leaves
-        # it without room (ADR-364 addendum 1); only a resume is tied. The bond no longer carries the hub's
-        # `resume_from`: the runner ties no refusal to the hub's next attempt (ADR-819 section 8)
-        bonds = [Bond(session_id(2), pinned.task_id), Bond(session_id(3), child.task_id, 1)]
-        assert "resume_from" not in {item.name for item in dataclasses.fields(Bond)}
-        assert found.vms.bonds[-2:] == bonds
-        assert found.vms.bonds[-1] is not None
-        assert found.vms.bonds[-1].new_child
-        unknown = desired(4, resume_from=session_id(99))
-        assert (await starter.start(unknown)).started
-        assert found.vms.calls[-1]["prefer"] == []
-        assert (await found.stored(session_id(4))).vm_id == first.vm_id
-        # ADR-112: a session of a test workgroup asks for a VM of its task's own
+        assert (await found.stored(session_id(3))).vm_id == first
+        # ADR-112: a new VM of a test workgroup's session is its task's alone
         tested = replace(desired(5), vm_dedicated=True)
         assert (await starter.start(tested)).started
         assert found.vms.calls[-1]["dedicated"] == tested.task_id
+
+    run(rig, body)
+
+
+def test_a_start_without_a_named_vm_is_refused_once_and_the_hub_learns_why(rig: Rig) -> None:
+    """ADR-820 section 4, and the mix of this runner with a hub that names no VM yet: the entry of such a hub has the
+    fields for older runners only. The running VM of the workgroup is not taken, nothing is tried again on the device,
+    and the failure tells the hub the decision it left out; the hub's next attempt is a session of its own."""
+
+    async def body(env: Any) -> None:
+        found = await kit(env)
+        starter = Starter(found.session_env)
+        assert (await starter.start(desired())).started
+        older = {key: value for key, value in wire(desired(2)).items() if key != "vm"}
+        older.update(vm_id_pref="vm-00000001", vm_cpus=4)
+        listed = desired_module.parse({**older, "session_vm_order": ["vm-00000001"]})
+        found.vms.calls.clear()
+        report = await starter.start(listed)
+        assert (report.started, report.reason) == (False, "vm_start_failed")
+        assert found.vms.calls == [{"session_id": session_id(2), "vm": None}]
+        assert found.guest.names().count("create_session") == 1  # the first session's
+        assert (await found.stored(session_id(2))).vm_id is None
+        assert await found.transitions(session_id(2)) == [("vm_assigning", None), ("failed", "vm_start_failed")]
+        statuses = [item for header, item in await found.pushed_events() if header["kind"] == "session.status"]
+        [failed] = [item for item in statuses if item["state"] == "failed"]
+        assert failed["details"] == VM_MISSING
+        # listed again, the ended session is not started a second time
+        again = await starter.start(listed)
+        assert (again.started, again.reason) == (False, "known")
+        assert len(found.vms.calls) == 1
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize(
+    ("error", "reason", "details"),
+    [
+        (RunnerError("capacity_exhausted", "memory"), "capacity_exhausted", {"capacity": "memory"}),
+        (RunnerError("vm_start_failed", "instance_missing"), "vm_start_failed", {"vm_fault": "instance_missing"}),
+        (RunnerError("vm_set_aside", "named"), "vm_set_aside", {"vm_fault": "named"}),
+    ],
+)
+def test_a_start_whose_named_vm_cannot_be_used_is_neither_held_nor_tried_again(
+    rig: Rig, error: RunnerError, reason: str, details: dict[str, str]
+) -> None:
+    async def body(env: Any) -> None:
+        found = await kit(env)
+        found.vms.error = error
+        report = await Starter(found.session_env).start(desired())
+        assert (report.started, report.reason) == (False, reason)
+        assert len(found.vms.calls) == 1
+        assert found.guest.names() == []
+        assert (await found.stored(session_id())).state == "failed"
+        [failed] = [
+            item
+            for header, item in await found.pushed_events()
+            if header["kind"] == "session.status" and item["state"] == "failed"
+        ]
+        assert details.items() <= failed["details"].items()
+        log = "\n".join(found.lines)
+        assert "deferred" not in log
 
     run(rig, body)
 

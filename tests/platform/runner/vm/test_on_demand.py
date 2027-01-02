@@ -20,7 +20,7 @@ from agent_runner.vm.golden import BUILD_LOCK
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.on_demand import OnDemand
 
-from .guests import NOW, ORG, PREFIX, WG_A, Harness
+from .guests import NOW, ORG, PREFIX, WG_A, Harness, hub_start
 
 
 class Build:
@@ -60,9 +60,9 @@ def test_an_own_device_reports_room_until_a_vm_session_asks_and_then_builds(harn
         quiet = await manager.report()  # no golden, no demand: the hub may place a VM session here
         assert await manager.refill() == 0
         with pytest.raises(RunnerError) as waiting:
-            await manager.ensure_vm(ORG, WG_A)
+            await hub_start(manager, WG_A)
         with pytest.raises(RunnerError):
-            await manager.ensure_vm(ORG, WG_A)  # the build runs: not started twice
+            await hub_start(manager, WG_A)  # the build runs: not started twice
         building = await manager.report()  # the demand waits for the build: no room, as every device without one
         build.done = True
         await on_demand.want()  # a later demand after a finished build starts it again
@@ -82,7 +82,7 @@ def test_a_platform_device_waits_for_its_golden_as_before(harness: Harness) -> N
     async def body(manager: VmManager) -> dict[str, object]:
         assert await manager.refill() == 0
         with pytest.raises(RunnerError):
-            await manager.ensure_vm(ORG, WG_A)
+            await hub_start(manager, WG_A)
         return await manager.report()
 
     report = harness.run(body)

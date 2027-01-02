@@ -1,5 +1,5 @@
 {
-  "ceiling": 18,
+  "ceiling": 16,
   "names": {
     "agent_runner.admission": {
       "Admission.estimate_s": "SE-05",
@@ -16,10 +16,6 @@
       "CPU_RESERVE_FLOOR": "VM-03",
       "VM_STAT_HOLD_S": "VM-02",
       "VM_STAT_TIMEOUT_S": "VM-02"
-    },
-    "agent_runner.vm.lifecycle": {
-      "SLOT_WAIT_S": "VM-07",
-      "SLOT_WAIT_STEP_S": "VM-07"
     }
   },
   "settings": {

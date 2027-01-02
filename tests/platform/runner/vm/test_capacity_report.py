@@ -1,57 +1,25 @@
-"""U-RUN-vm choice (KOR-41, ADR-075 section 4; 05-runner.md sections 3.3-3.4): several VMs per workgroup, the
-deterministic order of `ensure_vm` (preference, room, stopped VM, new VM), the booking of the session under the
-workgroup lock, the deletion of every VM of a workgroup and the capacity report.
+"""U-RUN-vm the capacity report of the heartbeat (KOR-41, ADR-075 section 4; 05-runner.md section 3.4): what the device
+measures and reports, in no form a number of VM places.
 
 Lima is the fake of `guests.py` with real guest control processes, the store a real PostgreSQL database. Tests that
-only choose among running VMs insert the rows directly and skip the startup reconciliation.
+only read rows insert them directly and skip the startup reconciliation.
 """
 
 from __future__ import annotations
 
-import asyncio
-import uuid
 from typing import Any, cast
 
-import pytest
-
 from agent_runner.admission import CpuSample
-from agent_runner.errors import RunnerError
 from agent_runner.vm import records
 from agent_runner.vm.capacity import Usage
 from agent_runner.vm.hostload import CpuTicks, HostLoad
 from agent_runner.vm.lifecycle import VmManager
-from agent_runner.vm.pool import VmSettings
-from agent_runner.vm.room import Room
 
-from .guests import GOLDEN, NOW, ORG, SETTINGS, WG_A, WG_B, Harness
-
-
-def settings(**changes: Any) -> VmSettings:
-    return VmSettings(**{**SETTINGS.__dict__, **changes})
-
-
-def new_session(harness: Harness, wg: str = WG_A) -> str:
-    """A session in `vm_assigning` without a VM yet (the start's row before step 1)."""
-    session_id = str(uuid.uuid4())
-    harness.sql(
-        "INSERT INTO runner.session (id, task_id, org_id, wg_id, state, created_at)"
-        " VALUES (%s, %s, %s, %s, 'vm_assigning', %s)",
-        (session_id, str(uuid.uuid4()), ORG, wg, NOW),
-    )
-    return session_id
-
-
-def vm_of(harness: Harness, session_id: str) -> str | None:
-    found = harness.sql("SELECT vm_id FROM runner.session WHERE id = %s", (session_id,))[0]["vm_id"]
-    return None if found is None else str(found)
-
-
-def end(harness: Harness, session_id: str) -> None:
-    harness.sql("UPDATE runner.session SET state = 'stopped' WHERE id = %s", (session_id,))
+from .guests import GOLDEN, NOW, ORG, WG_A, Harness
 
 
 async def add_row(manager: VmManager, vm_id: str, *, state: str = "running", wg: str = WG_A) -> None:
-    """A VM row without an instance (only for choices among rows that need no Lima call)."""
+    """A VM row without an instance (for tests that need no Lima call)."""
     await records.insert(
         manager.env.db,
         vm_id=vm_id,
@@ -75,161 +43,6 @@ def rows_only(body: Any) -> Any:
         return await body(manager)
 
     return run
-
-
-def judged(fits: bool) -> Room:
-    """A measured room: 1 GiB free of what one more session needs, at a load of 50 % or 95 % per vCPU."""
-    return Room(fits, 4096, 512, 0.5 if fits else 0.95)
-
-
-def measured(manager: VmManager, full: set[str], unmeasured: frozenset[str] = frozenset()) -> None:
-    """The VMs' measured room (`vm.room`, ADR-075 addendum 2): no room on the VMs of `full`, no measurement on those
-    of `unmeasured`."""
-
-    async def session_room(row: Any) -> Room:
-        return Room(False) if row.id in unmeasured else judged(row.id not in full)
-
-    manager.env.session_room = session_room
-
-
-def holds_one(harness: Harness, manager: VmManager) -> None:
-    """The measured room of a VM that takes exactly one session (a session booked on it uses it up)."""
-
-    async def session_room(row: Any) -> Room:
-        booked = harness.sql("SELECT count(*) AS n FROM runner.session WHERE vm_id = %s", (row.id,))
-        return judged(int(booked[0]["n"]) == 0)
-
-    manager.env.session_room = session_room
-
-
-def test_a_full_vm_gets_a_second_vm_and_the_choice_is_deterministic(harness: Harness) -> None:
-    harness.add_golden()
-    harness.settings = settings(pool_size=0)
-    sessions = [new_session(harness) for _ in range(5)]
-    full: set[str] = set()
-
-    async def body(manager: VmManager) -> Any:
-        measured(manager, full)
-        first = await manager.ensure_vm(ORG, WG_A, session_id=sessions[0])
-        second = await manager.ensure_vm(ORG, WG_A, session_id=sessions[1])
-        full.add(first.id)  # its measured resources take no further session
-        third = await manager.ensure_vm(ORG, WG_A, session_id=sessions[2])
-        return first, second, third
-
-    first, second, third = harness.run(body)
-    assert first.id == second.id != third.id
-    assert [vm_of(harness, sid) for sid in sessions[:3]] == [first.id, first.id, third.id]
-    assert [argv[0] for argv, _ in harness.fake.calls].count("clone") == 2
-    # room on both VMs: the smallest VM ID
-    full.clear()
-
-    async def again(manager: VmManager, session: str) -> Any:
-        measured(manager, full)
-        return await manager.ensure_vm(ORG, WG_A, session_id=session)
-
-    fourth = harness.run(lambda manager: again(manager, sessions[3]))
-    assert fourth.id == min(first.id, third.id)
-    full.add(min(first.id, third.id))
-    fifth = harness.run(lambda manager: again(manager, sessions[4]))
-    assert fifth.id == max(first.id, third.id)
-    deleted = harness.run(lambda manager: manager.delete_workgroup(WG_A))
-    assert sorted(row.id for row in deleted) == sorted([first.id, third.id])
-    assert harness.live() == []
-
-
-def test_two_concurrent_starts_never_share_the_last_place(harness: Harness) -> None:
-    harness.add_golden()
-    harness.settings = settings(pool_size=0)
-    one, two = new_session(harness), new_session(harness)
-
-    async def body(manager: VmManager) -> Any:
-        holds_one(harness, manager)
-        return await asyncio.gather(
-            manager.ensure_vm(ORG, WG_A, session_id=one), manager.ensure_vm(ORG, WG_A, session_id=two)
-        )
-
-    first, second = harness.run(body)
-    assert first.id != second.id
-    assert {vm_of(harness, one), vm_of(harness, two)} == {first.id, second.id}
-
-
-def test_the_smallest_id_with_measured_room_first_and_no_number_of_sessions(harness: Harness) -> None:
-    full: set[str] = set()
-
-    async def body(manager: VmManager) -> Any:
-        measured(manager, full)
-        await add_row(manager, "vm-00000002")
-        await add_row(manager, "vm-00000001")
-        for _ in range(11):  # e.g. eleven tasks on one VM: no number refuses the twelfth
-            harness.session("vm-00000001", WG_A, "working")
-        first = await manager.ensure_vm(ORG, WG_A)
-        full.add("vm-00000001")
-        second = await manager.ensure_vm(ORG, WG_A)
-        return first.id, second.id
-
-    assert harness.run(rows_only(body), reconcile=False) == ("vm-00000001", "vm-00000002")
-
-
-def test_without_room_the_existing_order_goes_on(harness: Harness) -> None:
-    """No fixed number of sessions per VM: a running VM whose measured resources take no more session is passed over;
-    then the existing order of 05 section 3.3 applies (here: no stopped VM and no ready golden for a new VM)."""
-    full = {"vm-00000001", "vm-00000002"}
-
-    async def body(manager: VmManager) -> Any:
-        measured(manager, full)
-        await add_row(manager, "vm-00000001")
-        await add_row(manager, "vm-00000002")
-        with pytest.raises(RunnerError) as caught:
-            await manager.ensure_vm(ORG, WG_A)
-        return caught.value.code, caught.value.name
-
-    assert harness.run(rows_only(body), reconcile=False) == ("capacity_exhausted", "golden")
-
-
-def test_preferences_come_first_and_only_vms_of_the_workgroup_count(harness: Harness) -> None:
-    full = {"vm-00000001"}
-
-    async def body(manager: VmManager) -> Any:
-        measured(manager, full)
-        await add_row(manager, "vm-00000001")
-        await add_row(manager, "vm-00000002")
-        await add_row(manager, "vm-00000003", wg=WG_B)
-        await add_row(manager, "vm-00000004", state="assigning")
-        harness.session("vm-00000001", WG_A, "working")
-        booked = new_session(harness)
-        # a caller that names no bond is a new session: it leaves a full preferred VM like one (ADR-364 addendum 1),
-        # even with a session working there, and is booked on the VM with room
-        chosen = await manager.ensure_vm(ORG, WG_A, session_id=booked, prefer=["vm-00000001"])
-        # a VM of another workgroup, an unknown VM and one that is not running or stopped are skipped
-        skipped = await manager.ensure_vm(ORG, WG_A, prefer=["vm-00000003", "vm-0000dead", "vm-00000004"])
-        return chosen.id, vm_of(harness, booked), skipped.id
-
-    assert harness.run(rows_only(body), reconcile=False) == ("vm-00000002", "vm-00000002", "vm-00000002")
-    skips = [fields["vm_id"] for name, fields in harness.logs if name == "vm.preference_skipped"]
-    assert skips == ["vm-00000003", "vm-0000dead", "vm-00000004"]
-    first = next(fields for name, fields in harness.logs if name == "vm.placement")
-    assert (first["reason"], first["from"], first["via"], first.get("stay")) == ("moved", "vm-00000001", "room", None)
-
-
-def test_a_preferred_stopped_vm_is_restarted_even_with_an_older_golden(harness: Harness) -> None:
-    harness.add_golden()
-    harness.settings = settings(pool_size=0)
-
-    async def stopped(manager: VmManager) -> Any:
-        row = await manager.ensure_vm(ORG, WG_A)
-        return await manager.stop_vm(row.id)
-
-    old = harness.run(stopped)
-    newer = "g2"
-    harness.add_golden(newer, minute=5)
-    kept = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, prefer=[old.id]))
-    assert (kept.id, kept.state, kept.golden_version) == (old.id, "running", GOLDEN)
-    harness.run(lambda manager: manager.stop_vm(old.id))
-    # without the preference the older golden is replaced
-    replaced = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
-    assert replaced.id != old.id
-    assert replaced.golden_version == newer
-    assert [row["id"] for row in harness.live()] == [replaced.id]
 
 
 def test_the_capacity_report(harness: Harness) -> None:

@@ -7,6 +7,7 @@ runs another program."""
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -19,14 +20,14 @@ from agent_runner.reconcile import wire as reconcile_wire
 from agent_runner.sessions import desired as desired_module
 from agent_runner.sessions import failure
 from agent_runner.sessions.desired import Program, program_fields
-from agent_runner.sessions.start import Starter, refusal_reason
+from agent_runner.sessions.start import Starter, StartFailed, refusal_reason
 from agent_runner.subscription_kinds import BY_KIND
 from tests.platform.kind_cases import each_kind
 
 from ..prompts.kit import run as run_prompts
 from ..prompts.kit import setup
 from ..reconcile.rig import Rig, standard_world
-from .kit import CLAUDE, desired, kit, session_id, wire
+from .kit import CLAUDE, OTHER_VM, desired, kit, session_id, wire
 
 CODEX = "codex-app-server"
 CHANGE = "SECOND-PROGRAM-TERMINAL"
@@ -92,9 +93,9 @@ async def _golden(env: Any, *changes: str) -> None:
 def test_a_session_starts_only_in_a_vm_whose_guest_holds_the_change_the_hub_named(
     rig: Rig, own_access: None, program: str
 ) -> None:
-    """The hub names the guest change of a window of the second program (`guest_change`): the workgroup's VMs without it
-    are left out, and a VM made from a golden without it fails the start visibly, before its guest is asked for the
-    session. An entry that names none - every session of the first program - takes any VM."""
+    """The hub names the guest change of a window of the second program (`guest_change`): a named VM whose guest lacks
+    it fails the start visibly, before its guest is asked for the session, and no other VM is tried. An entry that names
+    none - every session of the first program - starts on any named VM."""
     entry = desired if program == "first" else program_desired
     named = {} if program == "first" else {"guest_change": CHANGE}
 
@@ -103,12 +104,11 @@ def test_a_session_starts_only_in_a_vm_whose_guest_holds_the_change_the_hub_name
         starter = Starter(found.session_env)
         assert (await starter.start(entry(1))).started  # an ordinary session: no change is asked for
         first = (await found.stored(session_id(1))).vm_id
-        assert "avoid" not in found.vms.calls[-1]
         report = await starter.start(entry(2, **named))
         if program == "first":
             assert (report.started, (await found.stored(session_id(2))).vm_id) == (True, first)
             return
-        assert found.vms.calls[-1]["avoid"] == [first]
+        assert [call["vm"] for call in found.vms.calls] == [first, first]
         assert (report.started, report.reason) == (False, "combination_unavailable")
         assert found.guest.names().count("create_session") == 1  # the first session's alone
         assert (await found.transitions(session_id(2)))[-1] == ("failed", "combination_unavailable")
@@ -117,7 +117,6 @@ def test_a_session_starts_only_in_a_vm_whose_guest_holds_the_change_the_hub_name
         assert failed["details"] == failure.change_details(CHANGE)
         await _golden(env, CHANGE)
         assert (await starter.start(entry(3, **named))).started
-        assert "avoid" not in found.vms.calls[-1]
 
     run(rig, body)
 
@@ -130,13 +129,14 @@ def test_a_window_is_set_up_again_only_in_a_vm_that_holds_its_change(rig: Rig, o
         window = program_desired(1, guest_change=CHANGE)
         assert (await starter.start(window)).started
         old = (await found.stored(session_id(1))).vm_id
-        assert await starter.restart(await found.stored(session_id(1)), window)
+        assert await starter.restart(await found.stored(session_id(1)), replace(window, vm=OTHER_VM))
         moved = (await found.stored(session_id(1))).vm_id
-        assert moved != old
-        # the device's golden lost the change (a rollback): neither the other VM nor a new one can run it
+        assert (moved, moved != old) == (OTHER_VM.id, True)
+        # the device's golden lost the change (a rollback): the named VM cannot run it, and no other one is tried
         await _golden(env)
-        assert not await starter.restart(await found.stored(session_id(1)), window)
-        assert found.vms.calls[-1]["avoid"] == [moved, old]
+        with pytest.raises(StartFailed):
+            await starter.restart(await found.stored(session_id(1)), window)
+        assert found.vms.calls[-1]["vm"] == old
         assert f"start_restart_failed session_id={session_id(1)} code=combination_unavailable" in "\n".join(found.lines)
 
     run(rig, body)
@@ -224,13 +224,13 @@ def test_a_resume_names_the_pinned_program_and_ends_on_its_refusal(rig: Rig, own
 
 
 def test_a_window_resumes_only_in_a_vm_whose_guest_holds_its_change(rig: Rig, own_access: None) -> None:
-    """A resume that moves places the session anew: it leaves out the VMs without the window's guest change and never
-    wakes it in a new one without its terminal, as a start does."""
+    """A resume on a named VM whose guest lacks the window's guest change never wakes it without its terminal, as a
+    start does."""
 
     async def body(env: Any) -> None:
         pk = await setup(env)
         senv = pk.kit.session_env
-        there = (await pk.vm()).id  # the workgroup's other VM, whose guest lacks the change
+        there = (await pk.vm()).id  # the VM the hub names, whose guest lacks the change
 
         async def window(n: int, vm_id: str | None) -> str:
             sid = await pk.add_session(n, state="suspended", vm_id=vm_id)
@@ -242,14 +242,13 @@ def test_a_window_resumes_only_in_a_vm_whose_guest_holds_its_change(rig: Rig, ow
 
         moved = await window(1, "vm-0000ffff")  # its own VM is gone
         assert await Resumer(senv).resume(await pk.session(moved)) == "combination_unavailable"
-        assert pk.kit.vms.calls[-1]["avoid"] == [there]
+        assert pk.kit.vms.calls[-1]["vm"] == there
         assert "create_session" not in pk.guest.names()
         assert (await pk.session(moved)).state == "failed"
         assert (await pk.kit.transitions(moved))[-1] == ("failed", "combination_unavailable")
         await _golden(env, CHANGE)
         kept = await window(2, None)
         await Resumer(senv).resume(await pk.session(kept))
-        assert "avoid" not in pk.kit.vms.calls[-1]
         assert pk.guest.names().count("create_session") == 1
 
     run_prompts(rig, body)

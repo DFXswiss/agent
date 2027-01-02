@@ -105,10 +105,8 @@ def snapshot(**overrides: Any) -> Snapshot:
                      for reason in SELF_CHECK_REASONS},
                   **{f'agent_runner_device_self_restarts_total{{reason="{reason}"}}': 0
                      for reason in COUNTED_REASONS},
-                  **{f'agent_runner_vm_placements_total{{reason="{reason}"}}': {"room": 7, "new_vm": 2}.get(reason, 0)
-                     for reason in counters.PLACEMENT_REASONS},
-                  **{f'agent_runner_vm_room_checks_total{{result="{result}"}}': {"room": 7, "full": 1}.get(result, 0)
-                     for result in counters.ROOM_RESULTS}},
+                  **{f'agent_runner_vm_placements_total{{reason="{reason}"}}':
+                     {"running": 7, "new_vm": 2}.get(reason, 0) for reason in counters.PLACEMENT_REASONS}},
     )  # fmt: skip
     running = VmEntry(
         vm_id="vm-0a1b2c3d",
@@ -206,7 +204,7 @@ def test_every_metric_has_help_and_type_and_labels_are_ids() -> None:
         "agent_runner_device_capacity_low", "agent_runner_device_vms_broken",
         "agent_runner_device_verify_failures_total",
         "agent_runner_device_metrics_dropped_total", "agent_runner_device_outbox_rejected_total",
-        "agent_runner_vm_start_failures_total", "agent_runner_vm_placements_total", "agent_runner_vm_room_checks_total",
+        "agent_runner_vm_start_failures_total", "agent_runner_vm_placements_total",
         "agent_runner_operator_github_connects_total", "agent_runner_operator_github_connect_failures_total",
         "agent_runner_device_reads_slow_total",
         "agent_runner_github_identity_foreign_total",
@@ -647,27 +645,25 @@ def self_check_values(found: dict[str, int], restarts: dict[str, int] | None) ->
     }
 
 
-def placement_values(placed: dict[str, int], checks: dict[str, int]) -> dict[str, int]:
-    """The labelled placement counters of HOT-32 (every reason and result, 0 when not counted)."""
+def placement_values(placed: dict[str, int]) -> dict[str, int]:
+    """The labelled placement counters of HOT-32 (every reason, 0 when not counted)."""
     return {
         **{f'agent_runner_vm_placements_total{{reason="{key}"}}': placed.get(key, 0) for key in PLACEMENTS},
-        **{f'agent_runner_vm_room_checks_total{{result="{key}"}}': checks.get(key, 0) for key in ROOM_RESULTS},
     }
 
 
-PLACEMENTS = ("preferred", "room", "restart", "replaced", "new_vm", "refused")
-ROOM_RESULTS = ("room", "full", "disk", "unmeasured", "size", "golden", "cordoned", "withheld", "program")
+PLACEMENTS = ("running", "restart", "new_vm", "refused")
 
 
 def test_device_counters_read_their_sources() -> None:
-    assert (counters.PLACEMENT_REASONS, counters.ROOM_RESULTS) == (PLACEMENTS, ROOM_RESULTS)
+    assert counters.PLACEMENT_REASONS == PLACEMENTS
     context = SimpleNamespace()
     assert counters.device_values(context, 4) == {
         "agent_runner_device_verify_failures_total": 0,
         "agent_runner_device_metrics_dropped_total": 4,
         "agent_runner_device_outbox_rejected_total": 0,
         "agent_runner_vm_start_failures_total": 0,
-        **placement_values({}, {}),
+        **placement_values({}),
         "agent_runner_operator_github_connects_total": 0,
         "agent_runner_operator_github_connect_failures_total": 0,
         "agent_runner_device_reads_slow_total": 0,
@@ -678,7 +674,7 @@ def test_device_counters_read_their_sources() -> None:
         **self_check_values({}, None),
     }
     audit.counters(context)[audit.VERIFY_FAILURES] += 3
-    env = SimpleNamespace(start_failures=2, placements={"room": 4, "new_vm": 1}, room_checks={"full": 1, "room": 4})
+    env = SimpleNamespace(start_failures=2, placements={"running": 4, "new_vm": 1})
     vars(context)[vm_tasks.MANAGER_KEY] = SimpleNamespace(env=env)
     operator_github.state_for(context).connects += 5
     operator_github.state_for(context).failures += 1
@@ -711,7 +707,7 @@ def test_device_counters_read_their_sources() -> None:
         "agent_runner_device_metrics_dropped_total": 0,
         "agent_runner_device_outbox_rejected_total": 17,
         "agent_runner_vm_start_failures_total": 2,
-        **placement_values({"room": 4, "new_vm": 1}, {"full": 1, "room": 4}),
+        **placement_values({"running": 4, "new_vm": 1}),
         "agent_runner_operator_github_connects_total": 5,
         "agent_runner_operator_github_connect_failures_total": 1,
         "agent_runner_device_reads_slow_total": 2,

@@ -73,9 +73,8 @@ async def wake_vm(deliverer: Any, session_id: str) -> Any:
         found = await records.get(conn, session_id)
     if found is None or found.state in records.FINAL:
         return None
-    if found.state == "suspended":
-        if await deliverer.resumer.wake(found, reason=records.PLATFORM_WAKE) != RESUMED:
-            return None
+    if found.state == "suspended" and await deliverer.resumer.wake(found, reason=records.PLATFORM_WAKE) != RESUMED:
+        return None
     async with env.transaction() as conn:
         current = await records.get(conn, session_id)
     return None if current is None else await vm_running(env, current)

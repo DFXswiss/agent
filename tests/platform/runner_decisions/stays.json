@@ -276,7 +276,6 @@
     },
     "agent_runner.vm.lifecycle": {
       "AGENT_PROBE_TIMEOUT_S": "VM-35",
-      "JOIN_WAIT_S": "VM-60",
       "LOCK_WAIT_S": "VM-60",
       "RECONCILE_WAIT_S": "VM-28"
     },

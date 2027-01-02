@@ -67,7 +67,7 @@ def test_defaults(base: dict[str, str], runner_home: Path, root_key: str) -> Non
     assert config_module.VM_DISK_FREE_MIN_MIB_DEFAULT == 5120
     assert (cfg.ignored, cfg.moved) == ((), ())
     assert cfg.memory_reserve_mib is None  # the host's base need on every device (plus a share per VM)
-    # no fixed number of sessions or VMs: the free resources decide (`vm.room`, ADR-075 addendum 2)
+    # no fixed number of sessions or VMs: the free resources decide (at the hub, rule E-110)
     assert (cfg.vm_load_max_percent, cfg.retired) == (85, ())
     # the former settings are the hub's decisions (ADR-820): the test device holds the hub's seeded ones
     # (`tests/platform/runner/decided.py`), and the configuration holds none of its own

@@ -9,7 +9,7 @@ from typing import Any
 from agent_runner.vm import lifecycle, lima
 from agent_runner.vm.lifecycle import VmManager
 
-from .guests import ORG, WG_A, Harness
+from .guests import WG_A, Harness, hub_start
 
 FIRST = "0193002d-0000-7000-8000-000000000001"
 SECOND = "0193002d-0000-7000-8000-000000000002"
@@ -32,7 +32,7 @@ def test_the_active_agents_of_a_vm(harness: Harness) -> None:
 
     async def body(manager: VmManager) -> Any:
         await manager.refill()
-        row = await manager.ensure_vm(ORG, WG_A)
+        row = await hub_start(manager, WG_A)
         return [await manager.active_agents(row) for _ in range(4)]
 
     found = harness.run(body)
@@ -48,7 +48,7 @@ def test_a_lima_failure_concludes_nothing(harness: Harness) -> None:
 
     async def body(manager: VmManager) -> Any:
         await manager.refill()
-        row = await manager.ensure_vm(ORG, WG_A)
+        row = await hub_start(manager, WG_A)
         harness.fake.shell_answers["other"] = (lima.EXIT_TIMEOUT, "", lima._TIMED_OUT)
         return await manager.active_agents(row)
 

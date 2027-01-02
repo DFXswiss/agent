@@ -33,16 +33,21 @@ from agent_runner.subagents.executors import EXECUTORS
 from agent_runner.subagents.extensions import FinishedPing, QueryTool
 from agent_runner.subagents.op_prechecks import PRECHECKS
 from agent_runner.subagents.query_tools import TOOLS
+from agent_runner.vm.named import NamedVm
 
+from ..named_vms import vm_wire
 from ..operations.kit import OKit, OpGuest
 from ..operations.kit import setup as ops_setup
 from ..reconcile.rig import Env, standard_world
-from ..sessions.kit import NOW, ORG, OWNER, PLATFORM, TASK, WG, order_wire, session_id
+from ..sessions.kit import NOW, ORG, OWNER, PLATFORM, TASK, WG, named_for, order_wire, session_id
 from ..settle import settle
 
 Json = dict[str, Any]
 PURPOSE = "Review the pull request"
 PROMPT = "Please review the change in repos/example."
+
+WORKGROUP_VM = named_for(WG)
+"""The VM the kit's hub names for a child, unless a test names another one."""
 
 
 @dataclass
@@ -84,16 +89,19 @@ class SKit:
         decision: Json | None = None,
         child: str | None = None,
         access: Order | None = PLATFORM,
+        vm: NamedVm | None = WORKGROUP_VM,
         **params: Any,
     ) -> op_records.Operation:
         """Journal a `subagent.request` of `sid`, let the pipeline process it; returns the final operation row. The
         hub's default answer names the child's access order (`child_access`, ADR-818 section 5): `access`, DFX
-        platform access unless the test names another one; None is a hub that decided none for the child."""
+        platform access unless the test names another one; None is a hub that decided none for the child. So it
+        names the child's VM (`child_vm`, rule E-110): `vm`, the workgroup's unless the test names another one."""
         child = child or uuid7()
         if decision is None:
             decision = {"state": "accepted", "child_session_id": child}
             if access is not None:
                 decision["child_access"] = order_wire(access)
+            decision["child_vm"] = vm_wire(vm)
         self.ops.hub.decisions.append(decision)
         op = await self.ops.run(sid, "subagent.request", {"purpose": purpose, "prompt": prompt, **params})
         await self.service.idle()

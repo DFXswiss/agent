@@ -21,7 +21,7 @@ from agent_runner.vm.guest_stand import Stand, below
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.records import VmRow
 
-from .guests import NOW, ORG, PREFIX, WG_A, Harness
+from .guests import NOW, ORG, PREFIX, WG_A, Harness, hub_start
 from .test_lifecycle import settings, stop_vm_of
 
 RELAY = ("ADR-538-P3-relay",)
@@ -34,21 +34,30 @@ def old_and_new(harness: Harness, *, old: str = "0.2.0", new: str = "0.12.0") ->
     harness.settings = settings(pool_size=0)
 
 
-def test_a_running_vm_below_the_minimum_is_passed_over_for_a_current_one(harness: Harness) -> None:
+def refused(harness: Harness, vm_id: str) -> tuple[str, str | None]:
+    """The refusal of the hub's order to start a session on the VM."""
+
+    async def body(manager: VmManager) -> tuple[str, str | None]:
+        with pytest.raises(RunnerError) as raised:
+            await hub_start(manager, WG_A, vm=vm_id)
+        return raised.value.code, raised.value.name
+
+    found: tuple[str, str | None] = harness.run(body)
+    return found
+
+
+def test_a_running_vm_below_the_minimum_takes_no_session(harness: Harness) -> None:
+    """A session would hang there: the order is refused with the fact, and the hub names another VM."""
     old_and_new(harness)
-    first: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
+    first: VmRow = harness.run(lambda manager: hub_start(manager, WG_A))
     harness.add_golden("g2", minute=5, guest="0.12.0", changes=RELAY)
 
-    async def body(manager: VmManager) -> VmRow:
-        return await manager.ensure_vm(ORG, WG_A, prefer=[first.id])
-
-    chosen = harness.run(body)
-    assert chosen.id != first.id
-    assert chosen.golden_version == "g2"
+    assert refused(harness, first.id) == ("vm_start_failed", "guest_unsupported")
     assert ("vm.guest_unsupported", {"vm_id": first.id, "guest_version": "0.2.0", "min_guest": "0.3.0"}) in (
         harness.logs
     )
-    assert ("vm.preference_skipped", {"vm_id": first.id, "wg_id": WG_A}) in harness.logs
+    chosen = harness.run(lambda manager: hub_start(manager, WG_A, new=True))
+    assert chosen.golden_version == "g2"
     # the old VM is not touched: its sessions keep it until the switch replaces it
     assert {(item["id"], item["state"]) for item in harness.live()} == {(first.id, "running"), (chosen.id, "running")}
 
@@ -58,34 +67,16 @@ def test_a_stopped_vm_below_the_minimum_is_not_restarted_for_a_session(harness: 
     stopped: VmRow = stop_vm_of(harness, WG_A)
     harness.session(stopped.id, WG_A, "suspended")
     harness.add_golden("g2", minute=5, guest="0.12.0", changes=RELAY)
-    chosen = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
-    assert chosen.golden_version == "g2"
-    assert {(item["id"], item["state"]) for item in harness.live()} == {
-        (stopped.id, "stopped"),
-        (chosen.id, "running"),
-    }
-
-
-def test_without_room_for_a_new_vm_a_session_waits_instead_of_hanging_on_an_old_guest(harness: Harness) -> None:
-    old_and_new(harness)
-    harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
-    harness.add_golden("g2", minute=5, guest="0.12.0", changes=RELAY)
-
-    async def body(manager: VmManager) -> VmRow:
-        manager.env.disk_free_mib = lambda: 1024  # the device's admission refuses a new VM
-        return await manager.ensure_vm(ORG, WG_A)
-
-    with pytest.raises(RunnerError) as raised:
-        harness.run(body)
-    assert raised.value.code == "capacity_exhausted"
+    assert refused(harness, stopped.id) == ("vm_start_failed", "guest_unsupported")
+    assert {(item["id"], item["state"]) for item in harness.live()} == {(stopped.id, "stopped")}
 
 
 def test_while_no_supported_golden_is_ready_nothing_changes(harness: Harness) -> None:
     old_and_new(harness)
-    first: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
+    first: VmRow = harness.run(lambda manager: hub_start(manager, WG_A))
     harness.add_golden("g2", minute=5, guest="0.2.1")  # rebuilt, but still below the minimum
-    # the VM below the minimum is not left out: a session that prefers it (a resume) still goes there
-    assert harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, prefer=[first.id])).id == first.id
+    # the VM below the minimum is not refused: a session the hub names it for still goes there
+    assert harness.run(lambda manager: hub_start(manager, WG_A, vm=first.id)).id == first.id
     assert not [line for line in harness.logs if line[0] == "vm.guest_unsupported"]
 
 
@@ -107,13 +98,11 @@ def test_the_stand_rules() -> None:
     assert Stand({"a": "0.12.0", "b": "0.12.0"}, "b").enforced is False
 
 
-def test_a_vm_without_the_relay_change_is_passed_over_once_a_golden_has_it(harness: Harness) -> None:
+def test_a_vm_without_the_relay_change_takes_no_session_once_a_golden_has_it(harness: Harness) -> None:
     old_and_new(harness, old="0.12.0")
-    first: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
+    first: VmRow = harness.run(lambda manager: hub_start(manager, WG_A))
     harness.add_golden("g2", minute=5, guest="0.12.0", changes=RELAY)
-    chosen = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, prefer=[first.id]))
-    assert chosen.id != first.id
-    assert chosen.golden_version == "g2"
+    assert refused(harness, first.id) == ("vm_start_failed", "guest_unsupported")
 
 
 def test_allocated_bytes(tmp_path: Path) -> None:

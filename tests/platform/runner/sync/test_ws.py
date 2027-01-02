@@ -222,7 +222,7 @@ def test_session_order_heartbeat_and_hint_dispatch(
                 "notice.checks_unread,"
                 "ci.central_build,ci.placed_check,ci.measuring,ci.hub_check,"
                 "central.requests,central.measurement,central.program_renewal,central.renewal_freshness,"
-                "central.revocation"
+                "central.revocation,vm.named"
             ]
             assert "runner.sync hint_invalid\n" in log
             assert "runner.sync hint_unknown type=bogus\n" in log

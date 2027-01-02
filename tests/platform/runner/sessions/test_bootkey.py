@@ -22,7 +22,7 @@ from agent_runner.sessions import bootkey, failure
 from agent_runner.sessions.start import Starter, StartFailed, boot_key
 
 from ..reconcile.rig import Rig, standard_world
-from .kit import Kit, deciding, desired, kit, session_id, wire
+from .kit import OTHER_VM, Kit, deciding, desired, kit, session_id, wire
 
 CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
 ANSWER = "guest/sessions-create.response.json"
@@ -142,7 +142,7 @@ def test_a_start_set_up_again_keeps_the_key_of_the_new_guest(rig: Rig) -> None:
         session = await found.stored(sid)
         assert session.boot_key == KEY
         found.guest.create_answer = {"state": "sandbox_ready", "boot_key": OTHER}
-        assert await Starter(found.session_env).restart(session, desired())
+        assert await Starter(found.session_env).restart(session, desired(vm=OTHER_VM))
         assert (await found.stored(sid)).boot_key == OTHER
         # and a new guest without a key leaves none behind
         found.guest.create_answer = {"state": "sandbox_ready"}
@@ -157,7 +157,7 @@ def test_a_start_set_up_again_with_an_unreadable_key_fails_that_attempt(rig: Rig
         found = await starting(env, {"state": "sandbox_ready"})
         sid = session_id()
         found.guest.create_answer = {"state": "sandbox_ready", "boot_key": 1}
-        assert not await Starter(found.session_env).restart(await found.stored(sid), desired())
+        assert not await Starter(found.session_env).restart(await found.stored(sid), desired(vm=OTHER_VM))
         assert f"runner.session start_restart_failed session_id={sid} code=sandbox_failed" in found.lines
         assert "put_credential" not in found.guest.names()
 
@@ -172,7 +172,7 @@ def test_a_start_set_up_again_drops_the_former_key_before_its_request(rig: Rig) 
         found = await starting(env, {"state": "sandbox_ready", "boot_key": KEY})
         sid = session_id()
         found.guest.fail["create_session"] = GuestUnreachable("sessions")
-        assert not await Starter(found.session_env).restart(await found.stored(sid), desired())
+        assert not await Starter(found.session_env).restart(await found.stored(sid), desired(vm=OTHER_VM))
         assert "create_session" in found.guest.names()
         assert (await found.stored(sid)).boot_key is None
 
@@ -184,7 +184,7 @@ def test_a_start_set_up_again_on_a_guest_that_is_not_healthy_knows_no_key(rig: R
         found = await starting(env, {"state": "sandbox_ready", "boot_key": KEY})
         sid = session_id()
         found.guest.fail["health"] = GuestUnreachable("health")
-        assert not await Starter(found.session_env).restart(await found.stored(sid), desired())
+        assert not await Starter(found.session_env).restart(await found.stored(sid), desired(vm=OTHER_VM))
         assert "create_session" not in found.guest.names()
         assert (await found.stored(sid)).boot_key is None
 
@@ -192,12 +192,12 @@ def test_a_start_set_up_again_on_a_guest_that_is_not_healthy_knows_no_key(rig: R
 
 
 def test_a_start_that_cannot_be_set_up_again_keeps_its_key(rig: Rig) -> None:
-    """A session that stays on its VM (no other VM for it) keeps the key of that VM's guest."""
+    """A session that stays on its VM (the hub names no other one) keeps the key of that VM's guest."""
 
     async def body(env: Any) -> None:
         found = await starting(env, {"state": "sandbox_ready", "boot_key": KEY})
         sid = session_id()
-        assert not await Starter(found.session_env).restart(await found.stored(sid), desired(vm_dedicated=True))
+        assert not await Starter(found.session_env).restart(await found.stored(sid), desired())
         assert (await found.stored(sid)).boot_key == KEY
 
     run(rig, body)

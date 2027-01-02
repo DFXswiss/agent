@@ -36,8 +36,9 @@ from agent_runner.sessions.consume import VmJournal
 from agent_runner.sync.http import HubTransportError
 from agent_runner.vm.records import VmRow
 
+from ..named_vms import vm_wire, without_named
 from ..reconcile.rig import Env, device_keys, scope_key, seal, standard_world
-from ..sessions.kit import ORG, OWNER, TASK, WG, FakeGuest, Kit, kit, session_id
+from ..sessions.kit import ORG, OWNER, TASK, WG, FakeGuest, Kit, kit, named_for, session_id
 
 MODEL = "deepseek/deepseek-v4.1-flash-1017"
 REQUESTED_AT = "2026-11-21T12:00:01.000Z"
@@ -152,7 +153,10 @@ class OpsHub:
             return 200, self.raw.pop(0)
         decided = None if self.decisions or self.decider is None else self.decider(body)
         answer = self.decisions.pop(0) if self.decisions else (decided or self.accepted(body))
-        hub.check("api/device-operations.response.json", answer)
+        if "child_session_id" in answer and not answer.get("child_elsewhere"):
+            # the hub names the VM of a child this device starts (rule E-110), unless the test does (None: it does not)
+            answer = {"child_vm": vm_wire(named_for(WG)), **answer}
+        hub.check("api/device-operations.response.json", without_named(answer))
         return 200, answer
 
     def accepted(self, body: Json) -> Json:
@@ -198,7 +202,7 @@ class OKit:
         return self.kit.lines
 
     async def vm(self) -> VmRow:
-        return await self.kit.vms.ensure_vm(ORG, WG)
+        return await self.kit.vms.live(ORG, WG)
 
     async def session(
         self, n: int = 1, *, depth: int = 0, model_access: str | None = "platform", actor: str | None = OWNER

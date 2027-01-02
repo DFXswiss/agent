@@ -5,8 +5,9 @@ own (rule E-110); `tests/platform/hub/scheduler/test_sessionroom.py` holds the b
 largest task on the VM still leaves the reserve, its load stays below the bound, and the VM reports no memory pressure.
 A session placed there that no sample holds yet keeps room of its own. No number of sessions decides.
 
-Two figures of the runner's check are not in the hub's samples: the swap a VM uses and the free space of its own disk.
-The runner judges them when the session arrives; its refusal comes back to the hub (`agent_hub.scheduler.sessionvms`).
+Two figures are not in the hub's samples: the swap a VM uses and the free space of its own disk. Only a runner without
+`vm.named` still judges them when the session arrives; its refusal comes back to the hub
+(`agent_hub.scheduler.sessionvms`).
 
 This module imports nothing of the hub, so the reservations of a device (`agent_hub.scheduler.diskroom`) and the
 placement both use it.
@@ -20,18 +21,17 @@ from functools import lru_cache
 
 RESERVE_FRACTION = 0.25
 RESERVE_MIB = 2048
-"""What stays available in a VM after a placement: the larger of a quarter of its RAM and 2 GiB (the runner's
-`RESERVE_FRACTION` and `RESERVE_MIB`)."""
+"""What stays available in a VM after a placement: the larger of a quarter of its RAM and 2 GiB."""
 PRESSURE_SOME = 0.1
-"""`some avg60` of the VM's memory pressure in percent above which it takes no session (`PRESSURE_SOME_THRESHOLD`)."""
+"""`some avg60` of the VM's memory pressure in percent above which it takes no session."""
 PENDING_MIB = 512
 PENDING_LOAD = 0.5
-"""The RAM and the load a session keeps at least that no sample holds yet (the runner's constants)."""
+"""The RAM and the load a session keeps at least that no sample holds yet."""
 OPEN_TARGETS: Mapping[tuple[int, int], int] = {(4, 8192): 12}
 """Open sessions per running session VM by its package (cores, MiB of RAM), the soft target of ADR-1872: only a measured
 package has one. It orders the VMs that have room and never says whether one has."""
 LOAD_MAX = 0.85
-"""The load per vCPU after one more task (the default of the runner's `VM_LOAD_MAX_PERCENT`)."""
+"""The load per vCPU after one more task."""
 
 
 @dataclass(frozen=True)

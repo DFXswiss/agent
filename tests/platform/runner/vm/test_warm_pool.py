@@ -31,7 +31,7 @@ from agent_runner.vm.pool import (
 )
 from agent_runner.vm.records import TokenStore
 
-from .guests import GOLDEN, ORG, SETTINGS, WG_A, WG_B, Harness
+from .guests import GOLDEN, SETTINGS, WG_A, WG_B, Harness, hub_start
 
 
 def states(harness: Harness) -> dict[str, str]:
@@ -168,7 +168,7 @@ def test_switching_off_gives_back_the_ready_vm_and_keeps_the_assigned_ones(harne
     harness.add_golden()
 
     async def setup(manager: VmManager) -> tuple[str, str, str]:
-        running = await manager.ensure_vm(ORG, WG_A)  # takes the warm VM, the refill makes the next one
+        running = await hub_start(manager, WG_A)  # beside the pool
         await manager.refill()
         taken = (await records.live(manager.env.db, "pool"))[0]
         await records.transition(manager.env.db, taken.id, ("pool",), state="assigning")  # a session takes it now
@@ -202,7 +202,7 @@ def test_off_a_session_gets_a_cold_clone_and_never_a_leftover_warm_vm(harness: H
     harness.warm = False
 
     async def demand(manager: VmManager) -> tuple[str, str]:
-        row = await manager.ensure_vm(ORG, WG_A)
+        row = await hub_start(manager, WG_A)
         state = {r.id: r.state for r in await records.live(manager.env.db)}
         await manager.refill()
         return row.id, state[leftover]
@@ -220,7 +220,7 @@ def test_off_concurrent_cold_demands_each_get_their_vm(harness: Harness) -> None
     harness.add_golden()
 
     async def body(manager: VmManager) -> list[Any]:
-        return list(await asyncio.gather(manager.ensure_vm(ORG, WG_A), manager.ensure_vm(ORG, WG_B)))
+        return list(await asyncio.gather(hub_start(manager, WG_A), hub_start(manager, WG_B)))
 
     first, second = harness.run(body)
     assert {first.wg_id, second.wg_id} == {WG_A, WG_B}
@@ -279,8 +279,8 @@ def test_off_the_first_session_starts_normally(harness: Harness) -> None:
     harness.add_golden()
 
     async def body(manager: VmManager) -> tuple[Any, Any]:
-        first = await manager.ensure_vm(ORG, WG_A)
-        again = await manager.ensure_vm(ORG, WG_A)
+        first = await hub_start(manager, WG_A)
+        again = await hub_start(manager, WG_A)
         return first, again
 
     first, again = harness.run(body)

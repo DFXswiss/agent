@@ -20,6 +20,7 @@ import re
 import shutil
 import threading
 import uuid
+import zlib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -32,10 +33,11 @@ from psycopg.rows import dict_row
 from agent_guest.config import load_config
 from agent_guest.control import ControlService
 from agent_runner.store.pool import open_pool
-from agent_runner.vm import lima
+from agent_runner.vm import lima, records
 from agent_runner.vm.capacity import NO_USAGE, Usage
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.lima import Lima
+from agent_runner.vm.named import NamedVm, NewVm
 from agent_runner.vm.pool import SELFTEST_RESULT, VmEnv, VmSettings
 from agent_runner.vm.records import TokenStore, VmRow
 from tests.platform.guest import cryptolib
@@ -353,3 +355,38 @@ class Harness:
             (session_id, str(uuid.uuid4()), ORG, wg_id, vm_id, state, at),
         )
         return session_id
+
+
+async def hub_names(manager: VmManager, wg_id: str, *, new: bool, cpus: int | None, task_id: str | None) -> NamedVm:
+    """The VM a hub would name for a session of the workgroup: its live VM (a running one first; the task's own of a
+    test task, ADR-112), else a new one of `cpus` cores (None: the pool's size) under an ID of its own. Starts that come
+    together are named the same new VM."""
+    db = manager.env.db
+    known = [] if new else await records.of_workgroup(db, wg_id)
+    live = [row for row in known if row.dedicated_task_id == task_id]
+    for row in sorted(live, key=lambda row: row.state != "running"):
+        return NamedVm(row.id)
+    async with db.connection() as conn:
+        cursor = await conn.execute("SELECT count(*) AS n FROM runner.vm WHERE wg_id = %s", (wg_id,))
+        found = await cursor.fetchone()
+    made = found["n"] if isinstance(found, dict) else found[0]
+    cores = manager.env.settings.cpus if cpus is None else cpus
+    size = NewVm(cores, manager.env.settings.memory_of(cores), manager.env.settings.disk_of(cores))
+    return NamedVm(f"vm-{zlib.crc32(f'{wg_id} {task_id} {made}'.encode()):08x}", size)
+
+
+async def hub_start(
+    manager: VmManager,
+    wg_id: str = WG_A,
+    *,
+    vm: str | None = None,
+    new: bool = False,
+    cpus: int | None = None,
+    session_id: str | None = None,
+    task_id: str | None = None,
+    dedicated: str | None = None,
+) -> VmRow:
+    """`ensure_vm` as the hub orders it: the existing VM `vm`, else the one `hub_names` names."""
+    named = await hub_names(manager, wg_id, new=new, cpus=cpus, task_id=dedicated) if vm is None else NamedVm(vm)
+    session = str(uuid.uuid4()) if session_id is None else session_id
+    return await manager.ensure_vm(ORG, wg_id, vm=named, session_id=session, task_id=task_id, dedicated=dedicated)

@@ -24,7 +24,19 @@ from agent_runner.vm import records as vm_records
 from tests.platform.runner import decided
 
 from ..reconcile.rig import Rig, standard_world
-from .kit import OWN_ORDERS, PLATFORM, Kit, deciding, desired, guest_unreachable, kit, session_id, wire
+from .kit import (
+    OTHER_VM,
+    OWN_ORDERS,
+    PLATFORM,
+    VM_MISSING,
+    Kit,
+    deciding,
+    desired,
+    guest_unreachable,
+    kit,
+    session_id,
+    wire,
+)
 
 MODEL_RULE = start.MODEL_GUEST_CHANGES
 """The hub's decision of the models' guest changes, which an older hub does not send."""
@@ -43,8 +55,10 @@ async def started(env: Any) -> tuple[Kit, SessionService, list[float]]:
     now = [1000.0]
     found.session_env.clock = lambda: now[0]
     assert (await Starter(found.session_env).start(desired())).started
-    # the hub lists the starting session with its access order: a start set up again provisions that order
-    found.session_env.desired = deciding({"sessions": [wire(desired(state="agent_starting"))]})
+    # the hub lists the starting session with its access order, and names another VM for it by now: a start set up
+    # again provisions that order there
+    entry = wire(desired(state="agent_starting", vm=OTHER_VM))
+    found.session_env.desired = deciding({"sessions": [entry]})
     found.guest.calls.clear()
     service = SessionService(found.session_env)
     setattr(env.context, ATTRIBUTE, service)
@@ -60,11 +74,12 @@ async def step(env: Any, *, wait: bool = True) -> None:
     await asyncio.gather(*getattr(env.context, reconcile.STOPS, set()))
 
 
-def test_the_runner_sets_a_start_without_progress_up_again_on_another_vm(rig: Rig) -> None:
+def test_the_runner_sets_a_start_without_progress_up_again_on_the_vm_the_hub_names(rig: Rig) -> None:
     """HOT-42: a start whose agent makes no progress (here its guest does not even answer its metrics) is set up again
-    by the runner itself on another VM - the session stays `agent_starting`, its old guest session is stopped -, and
-    is watched there from the start. When it makes no progress there either, the session ends `capacity_exhausted`, so
-    the hub creates the next attempt of the task at once (`agent_hub.sessions.retry`): the task never fails."""
+    by the runner itself on the VM the hub names by then - the session stays `agent_starting`, its old guest session
+    is stopped -, and is watched there from the start. When it makes no progress there either, the session ends
+    `capacity_exhausted`, so the hub creates the next attempt of the task at once (`agent_hub.sessions.retry`): the
+    task never fails."""
 
     async def body(env: Any) -> None:
         found, _service, now = await started(env)
@@ -78,7 +93,7 @@ def test_the_runner_sets_a_start_without_progress_up_again_on_another_vm(rig: Ri
         await step(env)
         moved = await found.stored(sid)
         assert (moved.state, moved.vm_id != old) == ("agent_starting", True)
-        assert found.vms.calls[-1] == {"session_id": sid, "prefer": [], "avoid": [old]}
+        assert found.vms.calls[-1] == {"session_id": sid, "vm": OTHER_VM.id}
         assert ("control", (sid, "stop")) in found.guest.calls
         assert [name for name, _ in found.guest.calls].count("create_session") == 1
         assert f"runner.session agent_start_timeout session_id={sid} waited_s=120 next=restart" in found.lines
@@ -185,6 +200,7 @@ def test_a_stalled_subagent_is_set_up_again_on_another_vm_then_fails(rig: Rig) -
         setattr(env.context, reconcile.CONTROLLER, SimpleNamespace(specs={child: object()}))  # its request is kept
         # and so is the order its registration answer named: the hub does not list the child yet (ADR-818 section 5)
         orders.remember(found.session_env.context, child, PLATFORM)
+        orders.remember_vm(found.session_env.context, child, OTHER_VM)  # as its VM (`child_vm`)
         old = (await found.stored(child)).vm_id
         reconcile._restarted(env.context).add(session_id())  # the main session is not the subject here
         await step(env)
@@ -202,9 +218,10 @@ def test_a_stalled_subagent_is_set_up_again_on_another_vm_then_fails(rig: Rig) -
     run(rig, body)
 
 
-def test_a_child_whose_restart_cannot_be_set_up_fails_agent_start_failed(rig: Rig) -> None:
-    """No VM can be had: `agent_start_failed`. A child whose request the subagent area no longer keeps (after a daemon
-    restart) is not set up again at all - no VM is booked or cloned for a start that cannot be completed."""
+def test_a_child_whose_restart_cannot_be_set_up_ends_with_the_reason(rig: Rig) -> None:
+    """The named VM cannot be had: the child ends with that fact, which the hub decides on. A child whose request the
+    subagent area no longer keeps (after a daemon restart) is not set up again at all - no VM is booked or cloned for
+    a start that cannot be completed."""
 
     async def body(env: Any) -> None:
         found, service, _now = await started(env)
@@ -221,23 +238,61 @@ def test_a_child_whose_restart_cannot_be_set_up_fails_agent_start_failed(rig: Ri
         setattr(env.context, reconcile.CONTROLLER, SimpleNamespace(specs={second: object()}))
         found.vms.error = RunnerError("capacity_exhausted", "golden")
         await reconcile._start_again(env.context, service, await found.stored(second))
-        assert (await found.transitions(second))[-1] == ("failed", "agent_start_failed")
+        assert (await found.transitions(second))[-1] == ("failed", "capacity_exhausted")
+
+    run(rig, body)
+
+
+def test_a_start_set_up_again_without_a_named_vm_is_refused(rig: Rig) -> None:
+    """Rule E-110: no VM of the device stands in for the decision the hub left out; one attempt, one failure."""
+
+    async def body(env: Any) -> None:
+        found, service, _now = await started(env)
+        sid = session_id()
+        entry = {**wire(desired(state="agent_starting")), "vm": None}
+        found.session_env.desired = deciding({"sessions": [entry]})
+        found.vms.calls.clear()
+        await reconcile._start_again(env.context, service, await found.stored(sid))
+        await asyncio.gather(*getattr(env.context, reconcile.STOPS, set()))
+        assert found.vms.calls == [{"session_id": sid, "vm": None}]
+        assert "create_session" not in found.guest.names()
+        assert (await found.transitions())[-1] == ("failed", "vm_start_failed")
+        statuses = [item for header, item in await found.pushed_events() if header["kind"] == "session.status"]
+        assert statuses[-1]["details"] == VM_MISSING
+
+    run(rig, body)
+
+
+def test_a_start_whose_hub_names_the_same_vm_again_is_not_moved_elsewhere(rig: Rig) -> None:
+    """The start hung on exactly this VM: the device takes no other one, and the hub makes the next attempt."""
+
+    async def body(env: Any) -> None:
+        found, service, _now = await started(env)
+        sid = session_id()
+        found.session_env.desired = deciding({"sessions": [wire(desired(state="agent_starting"))]})
+        found.vms.calls.clear()
+        await reconcile._start_again(env.context, service, await found.stored(sid))
+        await asyncio.gather(*getattr(env.context, reconcile.STOPS, set()))
+        assert found.vms.calls == []
+        assert f"runner.session start_restart_failed session_id={sid} code=vm_unchanged" in found.lines
+        assert (await found.transitions())[-1] == ("failed", "capacity_exhausted")
 
     run(rig, body)
 
 
 def test_a_start_that_cannot_be_set_up_elsewhere_gets_the_hubs_next_attempt(rig: Rig) -> None:
-    """No other VM can be had: the start ends `capacity_exhausted` (the hub's next attempt), never `failed` for good."""
+    """The named VM cannot be had: the start ends `capacity_exhausted`, so the hub makes the next attempt."""
 
     async def body(env: Any) -> None:
         found, _service, now = await started(env)
         sid = session_id()
         await step(env)
-        found.vms.error = RunnerError("capacity_exhausted", "slot")
+        found.vms.error = RunnerError("capacity_exhausted", "memory")
+        calls = len(found.vms.calls)
         now[0] += AGENT_START_TIMEOUT_S
         await step(env)
         assert (await found.transitions())[-1] == ("failed", "capacity_exhausted")
-        assert f"runner.session start_restart_failed session_id={sid} code=capacity_exhausted" in found.lines
+        assert len(found.vms.calls) == calls + 1
         assert f"runner.session agent_start_timeout session_id={sid} reason=capacity_exhausted" in found.lines
 
     run(rig, body)
@@ -275,7 +330,7 @@ def test_the_amenders_of_a_start_set_up_again_see_the_new_vm(rig: Rig) -> None:
             seen.append(amended.vm_id)
 
         found.session_env.amenders.append(RequestAmender("test.vm", amend))
-        assert await Starter(found.session_env).restart(session, desired())
+        assert await Starter(found.session_env).restart(session, desired(vm=OTHER_VM))
         assert len(seen) == 1
         assert seen[0] != session.vm_id
         assert f"runner.session start_restarted session_id={sid} from_vm={session.vm_id} vm_id={seen[0]}" in found.lines
@@ -351,6 +406,7 @@ def test_a_child_set_up_again_without_the_hubs_rule_of_the_models_ends_with_it(
         assert (await Starter(found.session_env).start(wanted)).started, found.lines
         setattr(env.context, reconcile.CONTROLLER, SimpleNamespace(specs={child: object()}))  # its request is kept
         orders.remember(found.session_env.context, child, OWN_ORDERS["api_key"])  # the order its registration named
+        orders.remember_vm(found.session_env.context, child, OTHER_VM)
         decided.install(base={name: value for name, value in decided.PLATFORM.items() if name != MODEL_RULE})
         await reconcile._start_again(env.context, service, await found.stored(child))
         await asyncio.gather(*getattr(env.context, reconcile.STOPS, set()))
@@ -392,7 +448,7 @@ def test_a_start_set_up_again_stores_the_access_it_resolved_before_its_guest_ses
             return await original(request)
 
         found.guest.create_session = create  # type: ignore[method-assign]
-        assert await Starter(found.session_env).restart(await found.stored(sid), desired())
+        assert await Starter(found.session_env).restart(await found.stored(sid), desired(vm=OTHER_VM))
         assert seen == ["other/model-2"]
 
         async def unanswered(self: Starter, wanted: Any) -> Any:
@@ -408,28 +464,18 @@ def test_a_start_set_up_again_stores_the_access_it_resolved_before_its_guest_ses
 
 
 def test_what_the_runner_cannot_set_up_again(rig: Rig) -> None:
-    """A session of a test workgroup (its task's own VM), one without a VM, a VM that cannot be had, a guest that is not
-    ready and a request amender that refuses (a child the subagent area no longer knows): `Starter.restart` answers
-    False and says why."""
+    """The VM its start hung on, a guest that is not ready and a request amender that refuses (a child the subagent area
+    no longer knows): `Starter.restart` answers False and says why."""
 
     async def body(env: Any) -> None:
         found, _service, _now = await started(env)
         sid = session_id()
         session = await found.stored(sid)
         starter = Starter(found.session_env)
-        assert not await starter.restart(session, desired(vm_dedicated=True))
-        assert not await starter.restart(replace(session, vm_id=None), desired())
-        # a VM made for a test workgroup's task, also for a child the hub does not list yet (no `vm_dedicated`)
-        async with env.pool.connection() as conn:
-            await conn.execute(
-                "UPDATE runner.vm SET dedicated_task_id = %s WHERE id = %s", (session.task_id, session.vm_id)
-            )
         assert not await starter.restart(session, desired())
-        async with env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.vm SET dedicated_task_id = NULL WHERE id = %s", (session.vm_id,))
-        assert found.lines.count(f"runner.session start_restart_failed session_id={sid} code=not_movable") == 3
+        assert f"runner.session start_restart_failed session_id={sid} code=vm_unchanged" in found.lines
         found.guest.fail["health"] = guest_unreachable()
-        assert not await starter.restart(session, desired())
+        assert not await starter.restart(session, desired(vm=OTHER_VM))
         assert f"runner.session start_restart_failed session_id={sid} code=guest_unreachable" in found.lines
         del found.guest.fail["health"]
 

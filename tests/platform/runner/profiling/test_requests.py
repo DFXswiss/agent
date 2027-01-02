@@ -340,7 +340,7 @@ def test_a_second_capture_of_the_same_target_is_busy(rig: Rig) -> None:
 
 async def running_vm(found: Kit) -> VmRow:
     """A running VM of the workgroup in the store (`runner.vm`)."""
-    return await found.vms.ensure_vm(ORG, WG)
+    return await found.vms.live(ORG, WG)
 
 
 @pytest.mark.parametrize("by", ["lima_name", "id"])

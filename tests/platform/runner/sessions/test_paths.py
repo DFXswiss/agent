@@ -23,7 +23,7 @@ from agent_runner.vm.lifecycle import UNHEALTHY_LIMIT, VmManager
 from agent_runner.vm.records import VmRow
 
 from ..reconcile.rig import Rig, standard_world
-from .kit import FakeGuest, deciding, desired, kit, wire
+from .kit import OTHER_VM, FakeGuest, deciding, desired, kit, wire
 
 
 class Composite:
@@ -53,8 +53,11 @@ class PathVms:
         self.manager = manager
         self.fake = fake
 
-    async def ensure_vm(self, org_id: str, wg_id: str, **choice: Any) -> VmRow:
-        return await self.manager.ensure_vm(org_id, wg_id, **choice)
+    async def ensure_vm(self, org_id: str, wg_id: str, **order: Any) -> VmRow:
+        return await self.manager.ensure_vm(org_id, wg_id, **order)
+
+    def arrived(self, session_id: str) -> None:
+        self.manager.arrived(session_id)
 
     async def client(self, row: VmRow) -> Any:
         return Composite(await self.manager.client(row), self.fake)
@@ -82,12 +85,14 @@ def run(rig: Rig, harness: Any, body: Any) -> None:
     asyncio.run(main())
 
 
-def test_pool_path_then_running_path(rig: Rig, harness: Any) -> None:
+def test_a_new_vm_beside_the_pool_then_the_running_path(rig: Rig, harness: Any) -> None:
+    """A warm VM has an ID of the device's own, so no order names it: the session's VM is made under its ordered ID."""
+
     async def body(env: Any, found: Any, manager: VmManager, starter: Starter) -> None:
         await manager.refill()
         first = await starter.start(desired(1))
         # once red in a loaded series, not reproduced since (FIX-01): the VM log and the runner log name the cause
-        assert (first.started, first.path) == (True, "pool"), (harness.logs, found.env.log())
+        assert (first.started, first.path) == (True, "clone"), (harness.logs, found.env.log())
         second = await starter.start(desired(2))
         assert (second.started, second.path) == (True, "running")
         local = await found.stored(desired(1).session_id)
@@ -107,7 +112,7 @@ def test_clone_path_with_an_empty_pool(rig: Rig, harness: Any) -> None:
     run(rig, harness, body)
 
 
-def test_restart_path_for_a_stopped_vm_and_golden_replacement(rig: Rig, harness: Any) -> None:
+def test_restart_path_for_a_stopped_vm_also_on_an_older_golden(rig: Rig, harness: Any) -> None:
     async def body(env: Any, found: Any, manager: VmManager, starter: Starter) -> None:
         first = await starter.start(desired(1))
         assert first.path == "clone"
@@ -117,15 +122,14 @@ def test_restart_path_for_a_stopped_vm_and_golden_replacement(rig: Rig, harness:
         again = await starter.start(desired(2))
         assert (again.started, again.path) == (True, "restart")
         assert (await found.stored(desired(2).session_id)).vm_id == vm_id
-        # a newer golden: the stopped VM is replaced by a fresh clone of it once no session on it goes on (ADR-093:
-        # a session that is not paused with a complete checkpoint holds the VM)
+        # a newer golden: the named VM is started as it is; the golden switch replaces it in its own pass
         await manager.stop_vm(vm_id)
         async with env.pool.connection() as conn:
             await conn.execute("UPDATE runner.session SET state = 'stopped' WHERE vm_id = %s", (vm_id,))
         harness.add_golden("g2", minute=5)
-        replaced = await starter.start(desired(3))
-        assert (replaced.started, replaced.path) == (True, "clone")
-        assert (await found.stored(desired(3).session_id)).vm_id != vm_id
+        older = await starter.start(desired(3))
+        assert (older.started, older.path) == (True, "restart")
+        assert (await found.stored(desired(3).session_id)).vm_id == vm_id
 
     run(rig, harness, body)
 
@@ -398,10 +402,10 @@ def test_nobody_suspends_a_session_that_runs_while_its_unhealthy_vm_is_handled(
     run(rig, harness, body)
 
 
-def test_a_resume_whose_stopped_vm_lost_its_instance_continues_on_a_fresh_vm(rig: Rig, harness: Any) -> None:
-    """HOT-38 (review): `_restart` finds the instance of the session's stopped VM gone; the choice goes on to a fresh
-    VM and the real `Resumer` continues the session there (from its checkpoint; this one has none: the reported
-    emergency path) instead of failing it `vm_start_failed`."""
+def test_a_resume_whose_stopped_vm_lost_its_instance_tells_the_hub(rig: Rig, harness: Any) -> None:
+    """HOT-38, rule E-110: `_restart` finds the instance of the named VM gone. The row is deleted and the resume fails
+    with that fact; no other VM is made for it here. A new VM the hub names then is made, and the session continues
+    there (from its checkpoint; this one has none: the reported emergency path)."""
 
     async def body(env: Any, found: Any, manager: VmManager, starter: Starter) -> None:
         wired(found, manager, env)
@@ -417,12 +421,17 @@ def test_a_resume_whose_stopped_vm_lost_its_instance_continues_on_a_fresh_vm(rig
         harness.fake.instances.pop(row.lima_name)  # moved aside while the VM was stopped
         # the hub lists the suspended session with its access order: the resume provisions that order
         found.session_env.desired = deciding({"sessions": [wire(desired(1, state="suspended"))]})
-        outcome = await Resumer(found.session_env).resume(await found.stored(sid))
-        assert outcome == "resumed"
-        moved = await found.stored(sid)
-        assert moved.vm_id not in (None, old)
-        assert moved.state == "resuming"
+        clones = [argv[0] for argv, _ in harness.fake.calls].count("clone")
+        assert await Resumer(found.session_env).resume(await found.stored(sid)) == "vm_start_failed"
+        assert [argv[0] for argv, _ in harness.fake.calls].count("clone") == clones
         assert ((await vm_records.get(env.pool, old)) or row).state == "deleted"
+        # the hub's next decision for a session still suspended: a new VM
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET state = 'suspended', ended_at = NULL WHERE id = %s", (sid,))
+        found.session_env.desired = deciding({"sessions": [wire(desired(1, state="suspended", vm=OTHER_VM))]})
+        assert await Resumer(found.session_env).resume(await found.stored(sid)) == "resumed"
+        moved = await found.stored(sid)
+        assert (moved.vm_id, moved.state) == (OTHER_VM.id, "resuming")
         assert ("vm.instance_missing", {"vm_id": old, "lima_name": row.lima_name}) in harness.logs
 
     run(rig, harness, body)

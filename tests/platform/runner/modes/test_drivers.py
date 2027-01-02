@@ -396,10 +396,7 @@ class Deliverer:
     def lock(self, _session_id: str) -> Any:
         return asyncio.Lock()
 
-    async def resume(
-        self, session: Any, amend: Any = None, reason: str | None = None, *, waits_for_room: bool = False
-    ) -> str:
-        assert not waits_for_room  # without room the session fails, and the hub goes on elsewhere
+    async def resume(self, session: Any, amend: Any = None, reason: str | None = None) -> str:
         self.resumed.append(session.id)
         self.reasons.append(reason)
         return self.outcome

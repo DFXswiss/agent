@@ -13,7 +13,9 @@ from agent_runner.model import orders
 from agent_runner.subagents import instructions
 from agent_runner.subagents.controller import child_desired, listed_model
 
+from ..named_vms import vm_wire
 from ..reconcile.rig import Rig
+from ..sessions.kit import named_for
 from .kit import run, setup
 
 DECIDES = {"subscriptions": {"api": 6, "shared": [], "duplicates": []}}
@@ -37,6 +39,7 @@ def entry_of(parent: Any, child: str, **more: Any) -> dict[str, Any]:
         "model_access_pref": "auto",
         "model_id_pref": PRO,
         "vm_cpus": 4,
+        "vm": vm_wire(named_for(parent.wg_id)),
         "model_required": True,
         "access": PLATFORM,
         **more,

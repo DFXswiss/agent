@@ -13,7 +13,7 @@ from agent_runner.vm import records
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.records import VmRow
 
-from .guests import ORG, WG_A, WG_B, Harness
+from .guests import WG_A, WG_B, Harness, hub_start
 from .test_golden_switch import Checkpoints, outdated_running, upgrades
 from .test_lifecycle import settings, stop_vm_of
 
@@ -52,7 +52,7 @@ def test_outdated_vms_without_sessions_are_retired_without_a_running_successor(h
     harness.add_golden()
     harness.settings = settings(pool_size=0)
     stopped: VmRow = stop_vm_of(harness, WG_A)
-    running: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_B))
+    running: VmRow = harness.run(lambda manager: hub_start(manager, WG_B))
     harness.session(running.id, WG_B, "stopped")  # an ended session holds nothing
     harness.add_golden("g2", minute=5)
     hook = Checkpoints(harness)
@@ -73,7 +73,7 @@ def test_outdated_vms_without_sessions_are_retired_without_a_running_successor(h
     assert harness.sql("SELECT * FROM runner.golden_switch_attempt") == []
 
     # the workgroup's next session start makes a VM of the newest golden as for a new workgroup
-    fresh: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
+    fresh: VmRow = harness.run(lambda manager: hub_start(manager, WG_A))
     assert (fresh.golden_version, fresh.state, fresh.wg_id) == ("g2", "running", WG_A)
 
 
@@ -121,14 +121,14 @@ def test_a_vm_with_paused_sessions_leaves_a_stopped_successor_that_their_resume_
     states = harness.sql("SELECT vm_id, state FROM runner.session")
     assert states == [{"vm_id": row.id, "state": "suspended"}] * 2  # untouched: their next prompt resumes them
 
-    # a resume names its old VM first (`prompts.resume`): the stopped successor is restarted for it
-    chosen: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, prefer=[row.id]))
+    # the hub names the successor for the next prompt (`replaced_by` of the deletion): it is restarted for it
+    chosen: VmRow = harness.run(lambda manager: hub_start(manager, WG_A, vm=successor["id"]))
     assert (chosen.id, chosen.state) == (successor["id"], "running")
 
 
-def test_a_recorded_successor_is_reused_stopped_by_the_switch_and_restarted_by_a_start(harness: Harness) -> None:
-    """A switch whose delete failed recorded its successor and left it stopped; a session start's replacement
-    (`running` True) restarts it instead of making another VM."""
+def test_a_recorded_successor_is_reused_and_left_stopped_until_a_start_names_it(harness: Harness) -> None:
+    """A switch whose delete failed recorded its successor and left it stopped; the next attempt takes it instead of
+    making another VM, and the hub's next start on it restarts it."""
     row = outdated_running(harness)
     harness.session(row.id, WG_A, "suspended")
     hook = Checkpoints(harness)
@@ -143,15 +143,17 @@ def test_a_recorded_successor_is_reused_stopped_by_the_switch_and_restarted_by_a
         old = await records.get(manager.env.db, row.id)
         assert golden is not None
         assert old is not None
-        return await manager.replacement(golden, old, replaced_by=False)
+        again = await manager.replacement(golden, old, replaced_by=False)
+        assert (again.id, again.state) == (successor_id, "stopped")
+        return await hub_start(manager, WG_A, vm=successor_id)
 
     new: VmRow = harness.run(start)
     assert (new.id, new.state) == (successor_id, "running")
     assert [item["id"] for item in harness.live()] == [successor_id]
 
 
-def test_a_recorded_running_successor_with_a_held_resume_stays_running(harness: Harness) -> None:
-    """A resume placed on the recorded successor keeps its row on the old VM until its guest took it (`VmEnv.held`):
+def test_a_recorded_running_successor_with_an_arriving_resume_stays_running(harness: Harness) -> None:
+    """A resume placed on the recorded successor keeps its row on the old VM until its guest took it (`VmEnv.arriving`):
     the next attempt of the switch reuses the successor and does not stop it under that resume (Review 2)."""
     row = outdated_running(harness)
     session = harness.session(row.id, WG_A, "suspended")
@@ -167,9 +169,9 @@ def test_a_recorded_running_successor_with_a_held_resume_stays_running(harness: 
         successor = await records.get(manager.env.db, recorded)
         assert successor is not None
         assert successor.state == "stopped"
-        # the session's resume restarted the successor and is held there until its guest takes it
+        # the session's resume restarted the successor and is on its way there until its guest takes it
         await manager._restart(successor)
-        manager.env.held.setdefault(successor.id, {})[session] = manager.env.clock()
+        manager.env.arriving.setdefault(successor.id, set()).add(session)
         await switch.request([row.id])  # skips the backoff of the failed attempt
         return first, await switch.run_pass(), successor.id
 
@@ -178,7 +180,7 @@ def test_a_recorded_running_successor_with_a_held_resume_stays_running(harness: 
     assert [(item["id"], item["state"]) for item in harness.live()] == [(successor, "running")]
 
 
-def test_an_outdated_vm_with_a_held_resume_is_neither_stopped_nor_retired(harness: Harness) -> None:
+def test_an_outdated_vm_with_an_arriving_resume_is_neither_stopped_nor_retired(harness: Harness) -> None:
     """A resume placed on an outdated VM whose guest has not taken it yet names no session of the VM in the store; it
     holds the VM as `session_active` (`judge`), so the pass neither stops nor retires it (Review 2)."""
     row = outdated_running(harness)
@@ -188,7 +190,7 @@ def test_an_outdated_vm_with_a_held_resume_is_neither_stopped_nor_retired(harnes
     async def body(manager: VmManager) -> list[str]:
         manager.retire = hook.retire()
         manager.golden_switch.hub_reads_status = True
-        manager.env.held.setdefault(row.id, {})[elsewhere] = manager.env.clock()
+        manager.env.arriving.setdefault(row.id, set()).add(elsewhere)
         return await manager.golden_switch.run_pass()
 
     assert harness.run(body) == []
