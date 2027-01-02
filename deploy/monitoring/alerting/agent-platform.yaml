@@ -352,9 +352,10 @@
 # runner log lines runner.sync item_rejected and runner.alert
 # session_transition_rejected name kind, code and for sessions both states.
 #
-# agent-runner-outbox-backlog (warning, 15m). More than 50 items of the device
-# have waited in its outbox for 15 minutes (agent_runner_device_outbox_backlog):
-# its reports and its usage reach the hub late or not at all. A connected runner
+# agent-runner-outbox-backlog (warning, 15m). The outbox of the device has held
+# more than 50 items throughout 15 minutes (agent_runner_device_outbox_backlog);
+# it need not be the same items, so the rule says nothing of the age of one. Its
+# reports and its usage reach the hub late or not at all. A connected runner
 # sends items at once, so the hub stores them too slowly, or the runner asks the
 # hub about an item in conflict and its answers come too slowly to prove whose
 # item it has (runner log lines runner.sync runtime_asked and position_late;
@@ -2443,11 +2444,12 @@ groups:
           severity: warning
           component: agent-platform
         annotations:
-          summary: Reports of a runner device have waited in its outbox for 15 minutes
+          summary: A runner device's outbox has held more than 50 items for 15 minutes
           description: >-
-            agent_runner_device_outbox_backlog is above 50: the hub has not
-            acknowledged these items, so session states, events and usage of
-            this device reach it late. Without agent-runner-hub-disconnected
+            agent_runner_device_outbox_backlog has stayed above 50, not
+            necessarily with the same items: the hub acknowledges them too
+            slowly to empty the outbox or not at all, so session states, events
+            and usage of this device reach it late. Without agent-runner-hub-disconnected
             the hub stores the items too slowly, or the runner asks it about an
             item in conflict and the answers come too slowly to prove whose item
             it has: then the runner log repeats runner.sync runtime_asked or

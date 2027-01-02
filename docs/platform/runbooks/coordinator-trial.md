@@ -44,7 +44,7 @@ Precondition 8 is made once, before the first stage and before the small task of
    A release whose migration is expected to keep the hub stopped for longer than section 6.1 allows is made before `<start>` or after `<end>`.
 8. The usual change from one week to the next is known.
    The three newest whole weeks that hold no hour of a trial (section 7) and fulfil section 6.1 form two pairs: the newest with the second, the second with the third.
-   Where a week does not fulfil section 6.1, the next earlier one that does takes its place; where there are not three such weeks, no stage starts.
+   Where a week does not fulfil section 6.1, the next earlier one that does takes its place, as the beginning of section 6.1 limits it; where there are not three such weeks, no stage starts.
    The comparisons of section 7 are made for both pairs, with a `<range>` of `7d`.
    Where a value of sections 7.1 to 7.3, or the one of all requests together in section 7.4, differs by more than 10 per cent within a pair, no stage starts.
    The values of the single routes are written down for section 7.4.
@@ -284,6 +284,11 @@ The gaps of section 6.1 are judged with the stage's own `<range>`, without that 
 Everything below holds for the period of a stage and in the same way for each earlier period of section 7.4 and of precondition 8, at its own end.
 Where one point does not hold for the period of a stage, the values of this section and of sections 6.3 and 7.4 are not measured, and their criteria are not met.
 Where one point does not hold for an earlier week, that week is not used: the next earlier one that fulfils this section and holds no hour of a trial takes its place.
+For precondition 8 and section 7.4 alike this replacement has one limit: a week is replaced only where it fails this section both by the rules below and by the earlier ones.
+
+- The earlier rules are those below with three differences: the 120 seconds never end at `Finished server process`; the first pass and the first `failed` line count from the start line alone; and two start lines without a pass line between them have no limit of their own.
+- Where the two disagree, or where section 7.4 calls a week not measured that this rule does not replace, the week is not replaced and not measured.
+  As a comparison its criterion is then not met, and in precondition 8 no stage starts until the three newest weeks are measured.
 
 **The log lines.**
 The log of the hub is the source for its starts and for the time of its passes:
@@ -326,9 +331,11 @@ Five more only add reasons to fail or to be not measured:
   - In the same time the first pass line of a process, less its own `seconds`, comes at most 120 seconds after the start line, or after the first task got the mode where that was later.
     Without any pass line from that moment on, the next start line comes at most 120 seconds after it.
   - In the same time the next start line, or `<end>`, comes at most 120 seconds after the last pass line of a process, unless `Finished server process` stands at most 60 seconds after that pass line: then the next pass had not begun.
-    Where it stands later and no line `did not stop in time` does, the 120 seconds end at `Finished server process`: a stop waits for a running pass, which then writes its line, and names one it leaves behind.
+    Where it stands later than that, but at most 70 seconds after the pass line, and no line `did not stop in time` does, the 120 seconds end at `Finished server process`.
+    The next pass begins 60 seconds after the last one at the earliest and a stop waits 10 seconds for it, so one left behind shows a later `Finished server process`; then the next start line counts.
   - A line `job coordinator.sweep failed` names no duration, so the whole time since the line before it counts as its longest possible one: at most 60 seconds since a start line or since the first task got the mode, whichever was later, at most 120 since a pass line or another `failed` line, 60 of them the pause.
     Within these limits it counts as a line of a pass; beyond them the log is not complete.
+    An accepted limit: the first pass can begin up to 60 seconds after the first task got the mode, so a healthy stage whose first pass fails can stop here; it never passes wrongly and is started again (section 10).
   - Every recorded start, as below, has a line `Started server process` of its own, before it and after the recorded start before it.
 - A log that is incomplete or that nobody can read fails this section, and it stops a running stage (section 9.1).
 - A line `hub.timing failed` fails this section as well.
@@ -426,6 +433,8 @@ max(agent_hub_timing_failures_total)
 - Each of the first three is compared with its lines since the start of the same process, also those before `<start>`, read at least five minutes later.
   For the long passes a line `seconds=60.000` is not counted here: the counter holds only what was strictly over 60 seconds, and such a line can be a pass just below, which would hide a lost one.
   A number above that of the lines means that the line of an overrun was lost: the criterion of section 6.2 or 6.3 is not met.
+  For the long passes it is no proof where the same process has lines `seconds=60.000` and the excess is not above their number: such a line can also be a pass just over 60 seconds.
+  The criterion is not met then either, but the result is written down as inconclusive, not as a lost line.
 - The fourth one is 0 in every process, else this section fails.
 - A process that wrote no file, because its start shares a gap with the next one, answers with the counts of the one before; they count for that one alone.
 
@@ -488,7 +497,7 @@ Each value of the stage is compared with the same hours of an earlier week, `<sh
 - `<shift>` is a number of whole weeks, for example `7d` or `14d`: the smallest one for which the period from `<start - shift>` to `<end - shift>` holds no hour of a trial and ends before `<start>`.
   A stage longer than 7 days therefore has a `<shift>` of at least 14 days and never overlaps itself.
 - Hours of a trial are those from `<start>` of a stage, passed or not, or from the start of the small task of precondition 5, until the last step of section 9 for it.
-- For section 7.4 the earlier period has to fulfil section 6.1 as well, with its own starts and gaps; where the week of `<shift>` does not, the next earlier one that fulfils both conditions is taken for that section.
+- For section 7.4 the earlier period has to fulfil section 6.1 as well, with its own starts and gaps; where the week of `<shift>` does not, the next earlier one that fulfils both conditions is taken for that section, as the beginning of section 6.1 limits it.
 - `<shift>` is written down before the first value is compared and not changed afterwards.
 - A value fails when it is more than 1.10 times the older one, or when one of the two could not be measured.
 
@@ -565,6 +574,30 @@ sort_desc(
 - A route above 1.10 fails.
   The only excuse is that its value was at least as high in both pairs of weeks of precondition 8, with at least 100 requests in each week of both pairs, each of which fulfils section 6.1: then this change is usual for it.
 
+The same means are formed a second time for each process of the hub, without `increase`, because it can miss a start in the sum of the durations alone and so hide a slowdown:
+
+```text
+max by (method, route) (agent_hub_request_duration_seconds_sum{kind="plain"})
+max by (method, route) (agent_hub_request_duration_seconds_count{kind="plain"})
+max(agent_hub_textfile_timestamp_seconds)
+```
+
+- All three run together as instant queries at these times: `<start>`; each line `Started server process` after it, where they give the last file of the process before; and the last read.
+  The last read is at the first moment from `<end>` on at which the third value is not below `<end>`, so its file holds the last requests of the stage.
+- For each route the values of every read after `<start>` are added up, those of the first one less the values at `<start>`; a route without a value counts as 0.
+  The durations divided by the number are its mean; for all requests together the routes are added up first.
+- A read whose third value is the same as in the one before adds nothing, because no file was written between them.
+- The earlier period and the weeks of precondition 8 are read in the same way, each at its own beginning, starts and end.
+- A mean above 1.10 times the older one fails here too, for all requests together and for each route compared; neither of the two ways clears the other.
+  Which routes are compared in both ways is decided by the larger of the two counts in each of the two periods, the one by `increase` or the one formed here, because `increase` can miss a start.
+- Only a route has the excuse above, and only when it holds in both ways at once, each with its own values: in every week of both pairs both counts reach 100, so there the smaller one decides.
+  A week that is not measured excuses nothing, and no other week takes its place for that (beginning of section 6.1).
+- In precondition 8 the value of all requests together has to hold in both ways too.
+- Apart from the gaps of section 6.1 these values hold exactly the requests from the third value at `<start>` to the one of the last read.
+  Where the time by which that is longer than `<range>` is above 1 per cent of the seconds in `<range>`, the edges could hide a slowdown, and the period is not measured.
+- A period is not measured either when the hub started between `<end>` and the last read, or when one of these reads gives no answer.
+  The same holds when the third value at the beginning of a period is older than the last line `Started server process` before it: the values read there still belong to the process before.
+
 One check beside these values compares the number of these requests in the metrics and in the log, for the period of the stage and for the earlier one:
 
 ```text
@@ -587,7 +620,7 @@ sum(count_over_time({<hub stream>} |= "hub.request " |= "kind=plain" [1h]))
 - The lost line of an overrun is not noticed when no file was collected between the overrun and the end of its process, which is about the last minute before a start.
   Lost lines of requests within their maximum are noticed only for plain requests and where the sums of section 7.4 differ by more than 1 per cent; such a line hides no overrun.
 - A process that ended before it recorded its start, and whose line `Started server process` was lost as well, is not seen as a start of its own.
-- This repository does not say how long the monitoring keeps its values, so the values of sections 6 and 7.4 are written down at `<end>`, those of the earlier week included.
+- This repository does not say how long the monitoring keeps its values, so the values of sections 6 and 7.4 are written down at `<end>` or at their last read, those of the earlier week included.
 - `increase()` misses the first value of a new counter: the first request of a route the monitoring did not know before shows only in the query of the longest request.
   What it misses at a start of the hub stands in section 6.1.
 - The result of a stage holds for the commits that ran in it, which the list of the starts names.
@@ -650,7 +683,7 @@ In stage 3 an entry `skipped` or `doubled` with `at` before the enrolment of its
 - A task of stage 3 that the setting does not enrol within 10 minutes after its first push (section 5.2).
 - Two long passes of the sweep at most 10 minutes apart, also across a start of the hub.
   The second query of section 6.1 is read from `<start>` to the present, and the time of each line is compared with the time of the next one.
-  A count of long passes above the number of their lines stops the stage too, because a lost line has no time to compare.
+  A count of long passes above the number of their lines stops the stage too, because a lost line has no time to compare; section 6.1 says when that is inconclusive and no proof of a lost line.
 - A log of the hub that is incomplete or that nobody can read (section 6.1), because it could hide such a pair.
 
 ## 10. Repeat a stage

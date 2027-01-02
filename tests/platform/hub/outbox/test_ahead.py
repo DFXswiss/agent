@@ -179,7 +179,9 @@ def test_a_later_copy_corrects_the_vm_of_a_start_that_was_set_up_again(
     copies = start.items(first=5)
     answers = [(seq, "replayed", None) for seq in range(5, 4 + len(copies))]
     assert start.queue(*taken, *copies) == [(3, "ok", None), (4, "ok", None), *answers, (4 + len(copies), "ok", None)]
-    assert [frame["session"]["vm_id"] for frame in frames(published, "session")] == [OLD, NEW]
+    told = frames(published, "session")
+    assert [(frame["session"]["vm_id"], frame.get("vm_corrected")) for frame in told] == [(OLD, None), (NEW, True)]
+    assert {frame["transition"]["state"] for frame in told} == {stands}  # the mark alone tells which one is newer
     assert outbox.desk.session(start.session)["vm_id"] == NEW
     assert [result["status"] for result in start.ahead()["results"]] == ["replayed"] * (len(copies) - 1) + ["ok"]
     assert outbox.desk.session(start.session)["vm_id"] == NEW
@@ -193,6 +195,25 @@ def test_a_repeat_ahead_corrects_no_vm(outbox: Outbox, start: Start) -> None:
     outbox.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", NEW, start.session)
     assert start.ahead()["results"][-1]["status"] == "ok"
     assert outbox.desk.session(start.session)["vm_id"] == NEW
+
+
+def test_a_marked_frame_names_the_vm_a_step_brings(outbox: Outbox, start: Start, published: MemoryPublisher) -> None:
+    """Review 2 of #5765: the frame of the step is read before its VM is stored, so the page showed the former one until
+    the next event. A frame of its own follows, also for a report of the same state; one without news has none."""
+    start.ahead()
+    outbox.hub.clock.advance(1)
+    assert start.queue(*start.items(first=1)) == [(1, "replayed", None), (2, "ok", None)]
+    published.clear()
+    moved = outbox.transition(3, start.session, "sandbox_ready", vm_id=NEW)
+    assert start.queue(moved) == [(3, "ok", None)]
+    outbox.hub.clock.advance(1)
+    again = outbox.transition(4, start.session, "sandbox_ready", vm_id=OLD)
+    assert start.queue(again) == [(4, "ok", None)]
+    outbox.hub.clock.advance(1)
+    same = outbox.transition(5, start.session, "agent_starting", vm_id=OLD)
+    assert start.queue(same) == [(5, "ok", None)]
+    told = [(frame["session"]["vm_id"], frame.get("vm_corrected")) for frame in frames(published, "session")]
+    assert told == [(OLD, None), (NEW, True), (OLD, True), (OLD, None)]
 
 
 @pytest.mark.parametrize("whose", ["device", "workgroup"])
