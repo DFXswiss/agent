@@ -14,9 +14,10 @@ Every process of the hub runs that job. The test measures one pass alone, and th
 - another writer of the hub that asks for the audit lock again and again.
 
 One pass corrects all it found unless its time to try runs out. It only tries the audit lock, again and again, and
-leaves the rest to the next pass, `jobs.INTERVAL_SECONDS` later, when a try finds the lock held and
-`jobs.RETRY_SECONDS` since the search or the last part have run out (`jobs.settle_lagging`). The test waits `PAUSE_S`
-instead of that interval, so it prints how many passes a process needed, from which the real duration follows.
+leaves the rest to the next pass, `jobs.INTERVAL_SECONDS` later, when a try finds the lock held and less than one
+`jobs.RETRY_PAUSE_SECONDS` is left of the `jobs.RETRY_SECONDS` since the search, the last part or the last look that
+found nothing left to correct (`jobs.settle_lagging`). The test waits `PAUSE_S` instead of that interval, so it prints
+how many passes a process needed, from which the real duration follows.
 
 The row `WORK taskstate.first_pass` takes the slowest of the pushes at the hub, of the statements of the pushes and of
 the passes, and of the waits of the pushes and of the other writer for the audit lock. The duration of a

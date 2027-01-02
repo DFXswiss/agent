@@ -209,7 +209,7 @@ The 50 ms are a target and no limit: a part whose tasks are slower than those of
 Between two parts the lock is free for 10 ms, so another writer waits for one part and not for the whole repair.
 The pass goes on until no difference it found is left or its time to try for the audit lock runs out (`RETRY_SECONDS`, one second).
 That time counts from the end of the search and begins anew after each part, and after each look at the next ten tasks that finds none left to correct.
-While the lock is held, the pass tries again every 10 ms; once the time is over, the next try that finds the lock held ends the pass and leaves the rest to the next one.
+While the lock is held, the pass tries again after a pause of 10 ms (`RETRY_PAUSE_SECONDS`); a try that finds the lock held when less than one such pause of that time is left, so possibly after about 990 ms, ends the pass and leaves the rest to the next one.
 It does not matter whether one writer held the lock all that time or several took it in turn and it was free between two tries.
 Only the known end of a wait for GitHub, for a continued turn or for a confirmation nobody gave passes without an event, so the same job ends that wait without the log entry.
 It leaves the entry out only when that passed end is the whole difference: the same rows, derived just before it, give exactly what is stored.
