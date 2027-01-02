@@ -14,7 +14,12 @@
   (`READY`, ADR-1298).
 - `RateGuard`: GitHub counts REST (`core`) and GraphQL (`graphql`) apart, and `core` itself as two separate budgets
   split by endpoint family, so the guard keeps every live window of both resources, and the tightest one decides. Below
-  `SLOW_BELOW` (1,000) remaining points the reconciliation stretches to 300 seconds, below `PAUSE_BELOW` (200) no query
+  `SLOW_BELOW` (1,000) remaining points of a live window the guard is `slow` (`RateGuard.state`), and whoever spends
+  that window spends less: the reconciliation stretches to 300 seconds while it is a window of `graphql`, the quota
+  its pages spend, and only then (`RateGuard.reconcile_seconds`: a low window of `core` alone leaves its period, since
+  the mirror proves a pull request only beside a reconciliation at most 120 seconds old and a build without that
+  proof asks `core` for everything, ADR-2939); while it is a window of `core` the reconciliation makes its few REST
+  requests once per 300 seconds (`RateGuard.slow_on`, `agent_hub.pulls.reader`). Below `PAUSE_BELOW` (200) no query
   is sent until `resetAt`; a primary limit spent or a secondary rate limit (`retry-after`, `x-ratelimit-remaining: 0`,
   429, a GraphQL `RATE_LIMITED` error) holds every query until the time GitHub names (60 seconds when it names none, one
   day when it names a later time). While paused or held every query and every token exchange is refused `throttled`
@@ -85,7 +90,13 @@ MIN_KEY_BITS = 2048
 SLOW_BELOW = 1000
 PAUSE_BELOW = 200
 RECONCILE_SECONDS = 60
+"""The period of the reconciliation of a repository while the quota its pages spend has room
+(`RateGuard.reconcile_seconds`): half the age up to which a reconciliation proves the mirror's rows
+(`agent_hub.automerge.heldchecks.RECONCILED_S`, 120 seconds)."""
 SLOW_RECONCILE_SECONDS = 300
+"""The period while a live window of the GraphQL quota is below `SLOW_BELOW`. It is longer than the mirror's proof
+lasts, so the builds of that time ask GitHub themselves; it is also how often the reconciliation makes its REST
+requests while a window of `core` is that low (`agent_hub.pulls.reader.Reader._rest_most`)."""
 HOLD_SECONDS = 60
 """How long every query waits after a rate limit answer that names no time (GitHub: at least one minute)."""
 ETAGS_MAX = 4096
@@ -416,7 +427,8 @@ class RateGuard:
         return max((value for value in found if value is not None), default=None)
 
     def state(self, now: float) -> ReaderState:
-        """`throttled` while paused, `slow` while any live window is below `SLOW_BELOW`, else `ok`."""
+        """`throttled` while paused, `slow` while any live window is below `SLOW_BELOW`, else `ok`. Which quota is low
+        is not said here: the reconciliation asks for its own (`reconcile_seconds`, `slow_on`)."""
         if self.paused_until(now) is not None:
             return "throttled"
         return "slow" if self._below(SLOW_BELOW, now) else "ok"
@@ -431,10 +443,25 @@ class RateGuard:
             for reading in self._installation()
         )
 
+    def slow_on(self, resource: str, now: float) -> bool:
+        """Whether a live window of `resource` has fewer than `SLOW_BELOW` points left: what spends that quota spends
+        less then, and what spends another one goes on (`reconcile_seconds`). `state` is `slow` for a low window of any
+        resource, the App's own bucket included."""
+        return any(reading.below(SLOW_BELOW, now) for reading in self.windows[resource])
+
     def reconcile_seconds(self, now: float) -> int | None:
-        """The period of the reconciliation: 60 seconds, 300 while a quota is below 1,000 remaining points, None while
-        paused."""
-        return {"ok": RECONCILE_SECONDS, "slow": SLOW_RECONCILE_SECONDS, "throttled": None}[self.state(now)]
+        """The period of the reconciliation: 60 seconds, 300 while a live window of the GraphQL quota is below 1,000
+        remaining points, None while paused. The reconciliation reads its pages over GraphQL, so that quota alone
+        stretches it. A low window of `core` does not: the period would pass the 120 seconds a reconciliation proves
+        the mirror's rows for (`agent_hub.automerge.heldchecks.RECONCILED_S`), and every build of the facts of a merge
+        would then ask `core` for what the mirror holds, which lowers that window further (measured on 2027-01-02:
+        5,108 such builds in 24 hours at 10.4 counted REST requests each, against 4.8 to 8.2 beside a proven mirror).
+        The REST requests of the reconciliation itself are held to the slow period instead
+        (`agent_hub.pulls.reader.Reader._rest_most`), and below `PAUSE_BELOW` of any window nothing is sent (`admits`).
+        The guard's state stays `slow` for either quota (`state`)."""
+        if self.paused_until(now) is not None:
+            return None
+        return SLOW_RECONCILE_SECONDS if self.slow_on(hub_meter.GRAPHQL, now) else RECONCILE_SECONDS
 
     def admits(self, now: float) -> bool:
         """No query is sent while held or while a quota is below 200 remaining points, whatever it is for (ADR-1137

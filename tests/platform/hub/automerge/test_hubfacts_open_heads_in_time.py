@@ -23,6 +23,7 @@ import math
 import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
 
@@ -32,6 +33,7 @@ from agent_hub.automerge import hubfacts, selfmerge
 from agent_hub.automerge.rules import checks
 from agent_hub.crypto.ids import uuid7
 from agent_hub.pulls import metrics
+from agent_hub.pulls.github_app import RateGuard
 from tests.platform.hub.automerge import support
 from tests.platform.hub.automerge.test_hubfacts_lifecycle import HEAD, Scene, scene
 from tests.platform.hub.automerge.test_merge_inputs_lifecycle import FINISHED, MANY, _kept, _many, _row
@@ -389,8 +391,8 @@ def test_while_the_guard_is_slow_one_build_a_minute_renews_facts(replay: Replay)
     )
     hubfacts._RENEW_TURN["next"] = True
     guard = cast(Any, replay.scene.reader.app).guard
-    usual = guard.reconcile_seconds
-    setattr(guard, "reconcile_seconds", lambda _at: 300)  # noqa: B010 - the stand-in's guard
+    usual = guard.state
+    setattr(guard, "state", lambda _at: "slow")  # noqa: B010 - the stand-in's guard
     changed = set(replay.changes)
     replay.run()
     assert changed < set(replay.started["urgent"])
@@ -398,7 +400,7 @@ def test_while_the_guard_is_slow_one_build_a_minute_renews_facts(replay: Replay)
     hubfacts._SLOW_RENEWED["at"] = replay.scene.desk.hub.clock()  # the minute is not over
     replay.run()
     assert replay.started == {"urgent": [], "after": []}
-    setattr(guard, "reconcile_seconds", usual)  # noqa: B010 - the stand-in's guard
+    setattr(guard, "state", usual)  # noqa: B010 - the stand-in's guard
     replay.run()
     renewed = replay.started["urgent"] + replay.started["after"]
     assert renewed
@@ -646,12 +648,33 @@ def test_a_head_with_old_facts_waits_only_since_it_became_due_again(scene: Scene
     assert look(361) == (1, 121.0, True)
 
 
+def test_the_builds_are_held_back_while_a_window_of_any_quota_is_low() -> None:
+    """`hubfacts.slow` asks the guard's state, not the period of the reconciliation: a low window of `core`, which the
+    builds spend, holds them back although the reconciliation keeps its 60 seconds (`RateGuard.reconcile_seconds`). A
+    paused guard is not slow (the pass builds nothing then), and neither is an App without a guard."""
+    now = FIXED_NOW
+    at = now.timestamp()
+    guard = RateGuard()
+    app = SimpleNamespace(guard=guard)
+    assert not hubfacts.slow(app, now)
+    assert not hubfacts.slow(SimpleNamespace(), now)
+    guard.observe(999, at + 600, "core", now=at)
+    assert guard.reconcile_seconds(at) == 60
+    assert hubfacts.slow(app, now)
+    assert not hubfacts.slow(app, now + timedelta(seconds=600))  # the window is over
+    low = RateGuard()
+    low.observe(999, at + 600, "graphql", now=at)
+    assert (low.reconcile_seconds(at), hubfacts.slow(SimpleNamespace(guard=low), now)) == (300, True)
+    guard.observe(199, at + 900, "core", now=at)
+    assert (guard.state(at), hubfacts.slow(app, now)) == ("throttled", False)
+
+
 def test_while_the_guard_is_slow_one_build_reads_at_a_time_and_the_changes_come_first(replay: Replay) -> None:
-    """Fewer than `SLOW_BELOW` points remain (the guard's reconciliation stretches to 300 seconds): the builds of a pass
+    """Fewer than `SLOW_BELOW` points of a live window remain (the guard's state is `slow`): the builds of a pass
     are the changes, one after another; the rebuilds of facts that are neither about to expire nor overdue wait for the
     budget."""
     guard = cast(Any, replay.scene.reader.app).guard
-    setattr(guard, "reconcile_seconds", lambda _at: 300)  # noqa: B010 - the stand-in's guard
+    setattr(guard, "state", lambda _at: "slow")  # noqa: B010 - the stand-in's guard
     changed = set(replay.changes)
     replay.run()
     assert set(replay.started["urgent"]) == changed

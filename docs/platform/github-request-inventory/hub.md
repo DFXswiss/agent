@@ -508,8 +508,8 @@ Notes:
 | Name | File | Value | What it paces |
 |---|---|---|---|
 | `PASS_SECONDS` | `pulls/reader.py` | 1.0 s | Job `pulls.read`: reconcile, queue reads, facts builds, carry, scope |
-| `RECONCILE_SECONDS`, `SLOW_RECONCILE_SECONDS` | `pulls/github_app.py` | 60 s, 300 s | Reconciliation period per repository, spread evenly |
-| `SLOW_BELOW`, `PAUSE_BELOW` | `pulls/github_app.py` | 1000, 200 points | Guard: stretch the reconciliation, or stop every query until the reset |
+| `RECONCILE_SECONDS`, `SLOW_RECONCILE_SECONDS` | `pulls/github_app.py` | 60 s, 300 s | Reconciliation period per repository, spread evenly; 300 s while a GraphQL window is low |
+| `SLOW_BELOW`, `PAUSE_BELOW` | `pulls/github_app.py` | 1000, 200 points | Guard: spend less of the low window (`slow`), or stop every query until the reset |
 | `HOLD_SECONDS`, `MAX_WAIT_SECONDS` | `pulls/github_app.py` | 60 s, 24 h | Hold after a rate-limit answer without a time; cap of a named time |
 | `GUARD_SECONDS` | `pulls/reader.py` | 600 s | The `guardFile` part of H-10 |
 | `LISTS_SECONDS` | `pulls/reader.py` | 300 s | H-100 per repository (#2784) |
@@ -658,7 +658,7 @@ Nor does it hold for the comparisons of H-54: every build of a conflicting coord
 | H-06 | 0 while the switch `head_read_installation` is off |
 | H-07 | About 1.1 per hour × (operation, repository) pairs in use, plus 1 per request with `merge.workflows` (note 10) |
 | H-08, H-09 | 12 per hour × scopes (2 in the mode of the shared provider) × (1 exchange + pages) |
-| H-10 | 60 per hour × R × P (12 per hour × R × P when slow), plus the reconciliations of note 15 |
+| H-10 | 60 per hour × R × P (12 per hour × R × P while GraphQL is low), plus the reconciliations of note 15 |
 | H-11 | (Pull deliveries after coalescing + reconcile differences + `mergeable` retries) × pages |
 | H-12 | 24 passes per hour × ≤ 5 pulls × ≤ 5 queries = ≤ 600 per hour |
 | H-13 | 60 per hour × rules in force (mostly 304) |
@@ -686,7 +686,7 @@ Nor does it hold for the comparisons of H-54: every build of a conflicting coord
 | H-116 | 30 per hour × repositories × pages, at most 1,500 repository reads per hour; unchanged pages answer `304` |
 | H-117 | One per named read, ≤ 1 per person and pull request in 10 s, ≤ 10 per pass (note 25) |
 | H-118 | 2 × dispatched runs on such heads, 1 × check runs no row names, within the 380 per hour of the shared budget (note 11) |
-| H-119 | ≤ 4 per reconciliation, only for the kept tip and bases its first page left unanswered (none while GitHub answers them) |
+| H-119 | ≤ 4 per reconciliation, only for what its first page left unanswered; while `core` is low in one read per 300 s |
 | H-124 | 2 × builds of B of `light.PLATFORM`; one counted per base move and client, else `304` |
 | H-125 | 4 × (checks + 1) per head, one per further change of words, within the 380 per hour of the shared budget (note 11) |
 | H-126 | 2 per commit of a base or default branch, 1 per head and commit, 1 per run left out, ≤ 4 ref reads per build (note 27) |

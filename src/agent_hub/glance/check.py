@@ -399,7 +399,7 @@ async def _check(app: App, context: Any, pull: Due, now: datetime) -> bool:
 
 def _spare(app: App, now: datetime) -> bool:
     """Whether the App's budget has room for the job: only while the guard is `ok`. Below 1,000 remaining points
-    (`slow`, where the pull reader stretches its reconciliation) and while `throttled` the job sends nothing and leaves
+    of a live window (`slow`, whichever quota it is) and while `throttled` the job sends nothing and leaves
     the rest to the reader (ADR-1137 section 3); the guard's state is read again before every pull request."""
     return app.guard.state(now.timestamp()) == "ok"
 

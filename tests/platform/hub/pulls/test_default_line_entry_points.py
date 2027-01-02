@@ -402,6 +402,38 @@ def test_point_3_github_takes_no_commit_as_head_ref_the_reader_asks_rest(
     assert sum("asked over REST" in record.getMessage() for record in caplog.records) == 1
 
 
+def test_a_low_core_window_holds_the_rest_compares_to_one_read_per_slow_period(
+    writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any
+) -> None:
+    """The period of the reconciliation does not follow `core` (`RateGuard.reconcile_seconds`), so the REST compares of
+    a read do: while a window of `core` has fewer than 1,000 points left, one read per `SLOW_RECONCILE_SECONDS` makes
+    them, at most `heads.REST_MAX`, and the reads between make none - what the period of 300 seconds spent of that
+    window. Such a read is a whole reconciliation all the same, marked as one. Once the window is over every read
+    compares again."""
+    scene = Scene(writer, pool, key, github(B, A))
+    scene.github.repos[NAME].commit_heads = False
+    known(scene)  # both reads compared over REST; the second one is where the slow period counts from
+    assert scene.reader.compare_rest
+    app = scene.reader.app
+    assert app is not None
+    mark = "SELECT reconciled_at FROM hub.core_repo WHERE full_name = %s"
+    ASKED[:] = [format(0xF00 + number, "040x") for number in range(10)]
+    app.guard.observe(999, scene.now() + 400, "core", now=scene.now())
+    assert app.guard.reconcile_seconds(scene.now()) == 60
+    scene.github.rest.clear()
+    for _ in range(4):  # 60 to 240 seconds after the last compares
+        before = scene.one(mark, NAME)[0]
+        scene.run(60)
+        assert scene.github.rest == [], "a read spent the low window of core on compares"
+        assert scene.one(mark, NAME)[0] > before, "a read without compares was not marked as a reconciliation"
+    scene.run(60)  # 300 seconds: the read of the slow period
+    assert len(scene.github.rest) == heads.REST_MAX
+    scene.run(60)  # the window is still low, 40 seconds before its end
+    assert len(scene.github.rest) == heads.REST_MAX
+    scene.run(60)  # it is over
+    assert len(scene.github.rest) == 2 * heads.REST_MAX
+
+
 def test_point_3_github_takes_a_commit_as_head_ref_no_rest(
     writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any
 ) -> None:

@@ -183,6 +183,16 @@ The guard of the reader and of `pulls.ready` is fed by the answers of the hub's 
 Where one figure is shown (the record of a failed read), it is the live window with the fewest points left.
 
 - Below 1,000 remaining points the reconciliation runs every 300 seconds instead of 60 (`ok` with `reconcile_seconds` 300), which saves 1,440 points an hour.
+  Amended on 2027-01-02 (#5916): only a live window of the GraphQL quota below 1,000 points stretches the reconciliation, because its pages are GraphQL queries and the saving above is one of GraphQL points.
+  A low window of `core` leaves the period at 60 seconds.
+  The reason is the proof of [ADR-2939](2939-the-facts-of-a-merge-are-built-by-the-event.md): the mirror answers a build only beside a reconciliation at most 120 seconds old, so a period of 300 seconds left it unproven for most of the time.
+  A build without that proof asks `core` for everything, so the stretch spent more of the low window than it saved.
+  Measured in production on 2027-01-02 over 24 hours: 5,108 builds found the repository not reconciled and sent 10.4 counted REST requests each, against 4.8 to 8.2 of a build beside a proven mirror, and `core` (7,950 points an hour) fell below 1,000 in nearly every hour.
+  The REST requests of the reconciliation itself, at most four comparisons of the default branch per read, are made in one read per 300 seconds and repository while a window of `core` is below 1,000 points, which is what the stretched period sent.
+  A read without them leaves those comparisons unanswered and asks them again; the pages of the pull requests, which the mark of a completed reconciliation stands for, are read whole.
+  The state `slow` and everything else that follows it are unchanged: the builds read one at a time and build only changes, and the jobs that run only while the guard is `ok` send nothing, whichever quota is low.
+  The bound of 120 seconds is not raised, and the period of 60 seconds is not shortened: by the figures above a third of the bound (40 seconds) costs 2,700 GraphQL points an hour instead of 1,800, which the budget of a busy hour does not hold.
+  So one reconciliation that fails or completes late still lets the mirror go unproven until the next one completes.
 - Below 200 remaining points, or when GitHub answers that the bucket is spent, the reader is `throttled` with `reset_at`:
   - payload-only writes go on (`pull_request` fields, `check_run`, `check_suite` and `status` into `hub.core_check` and the recomputed rollup), because they need no call to GitHub;
   - every read is queued, once per pull request, and no query is sent until `reset_at`;

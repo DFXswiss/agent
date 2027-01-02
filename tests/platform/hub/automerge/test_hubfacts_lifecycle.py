@@ -62,7 +62,10 @@ class Scene:
         self.triaged: list[bool] = []
         self.verified: list[bool] = []
         guard = SimpleNamespace(
-            paused_until=lambda _at: None, reconcile_seconds=lambda _at: 60, left_below=lambda _share, _at: False
+            paused_until=lambda _at: None,
+            reconcile_seconds=lambda _at: 60,
+            left_below=lambda _share, _at: False,
+            state=lambda _at: "ok",  # what says whether the builds are held back (`hubfacts.slow`)
         )
         # one installation, so every repository reads with the same guard (`GitHubApp.guard_on`, #2938)
         app = SimpleNamespace(guard=guard, guard_on=lambda _repo: guard)

@@ -6,7 +6,8 @@ pass at a time. A pass:
 
 1. writes the reader's state on every listed repository (`not_configured` without the App variables; `throttled`
    with `reader_reset_at` while the guard holds the reader or the repository's own installation (`GitHubApp.guard_on`,
-   ADR-2842); `ok` with `reconcile_seconds`, 60 or 300), and builds the
+   ADR-2842); `ok` with `reconcile_seconds`, 60, or 300 while the GraphQL quota is low,
+   `RateGuard.reconcile_seconds`), and builds the
    facts of auto-merge of the pull requests that changed since their build, at most `hubfacts.URGENT_PER_PASS`, a live
    merge request's and one that may be finished first (`hubfacts.build_due` with `urgent`; incident of 2026-12-22:
    behind the reconciliation and the queued reads of a pass, the builds came about twice a minute for 360 open pull
@@ -18,7 +19,8 @@ pass at a time. A pass:
    reads every page of the repository's open pull requests and, on its first page, the repository's facts, its
    listed branches, the default branch's tip compared with the tip the hub kept and the heads the merge owner's proofs
    rest on (ADR-695, addendum of 2026-12-30: `heads.wanted` before it asks, `heads.answered` with the answer; what the
-   page leaves unanswered, the kept tip first, GitHub's REST compare in the same read, at most `heads.REST_MAX`; every
+   page leaves unanswered, the kept tip first, GitHub's REST compare in the same read, at most `heads.REST_MAX`, and
+   while a window of `core` is low only in one read per `SLOW_RECONCILE_SECONDS` (`Reader._rest_most`); every
    pass first sets the sign of `heads.expire` on a repository whose newest kept read is too old) and (every 10
    minutes) `.github/pr-guard.json` of its default branch, whose `one_review_authors` it writes to
    `hub.core_repo.one_review_authors` (an empty list for a missing file or key; kept as a fact of the repository, no
@@ -122,6 +124,7 @@ from agent_hub.automerge import asked
 from agent_hub.db import advisory
 from agent_hub.db.pool import transaction
 from agent_hub.features import FINDING_CLASSES, RECORDS_DECIDE
+from agent_hub.github_budgets import hub_meter
 from agent_hub.pulls import (
     awaiting,
     core_repos,
@@ -136,7 +139,7 @@ from agent_hub.pulls import (
     told,
     underway,
 )
-from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, RateGuard, named
+from agent_hub.pulls.github_app import SLOW_RECONCILE_SECONDS, GitHubApp, GitHubAppError, RateGuard, named
 from agent_hub.pulls.graphql import (
     GUARD_FILE,
     PULL_QUERY,
@@ -526,6 +529,8 @@ class Reader:
     compare_rest: bool = False
     """Whether GitHub showed that it does not take a commit as `headRef` of `Ref.compare` (`_ancestry`): from then on,
     for the life of the process, the first page asks no comparison and the REST compare answers them alone."""
+    compared_at: dict[UUID, float] = field(default_factory=dict)
+    """When a read of each repository last made REST compares (`_rest_most`)."""
     reconciles: bool = True
     """Whether the pass reconciles the due repositories; false while the job `pulls.reconcile` does (`set_apart`)."""
     beside: bool = False
@@ -1277,24 +1282,44 @@ class Reader:
         """GitHub's answers of the default branch's ancestry of the first page and its REST compares (`_ancestry`); a
         hold or another error of the REST compares keeps what the page proved first (`_chain`) and is raised then, so no
         successful read is recorded (follow-up of #4526, point R3)."""
-        answers, failed = await self._ancestry(repo, ask, page, compared=compared)
+        answers, failed = await self._ancestry(repo, ask, page, compared=compared, at=context.clock().timestamp())
         if failed is not None:
             self._chain(context, repo, now, ask=ask, page=page, answers=answers)
             raise failed
         return answers
 
+    def _rest_most(self, repo: store.Repo, at: float) -> int:
+        """How many REST compares a read of `repo` makes at `at` (`_ancestry`): `heads.REST_MAX`; none while a live
+        window of `core` of the installation that reads the repository has fewer than `SLOW_BELOW` points left
+        (`RateGuard.slow_on`) and this reader made such compares less than `SLOW_RECONCILE_SECONDS` ago. The period of
+        the reconciliation does not follow `core` (`RateGuard.reconcile_seconds`), so this keeps what it spends of a
+        low window at what the stretched period spent: `heads.REST_MAX` requests per repository in 300 seconds. A read
+        without them is one whose comparisons GitHub left unanswered: it confirms the chain while the tip stands and
+        tells nothing of a moved one (`heads.answered`), the commits stay asked, and a read that confirms comes once
+        per slow period, which is what the age `heads.MAX_AGE_S` counts on. What the mark of a completed
+        reconciliation proves is the pages of the pull requests, which no compare is part of. A reader that starts
+        knows of no compare before and makes them in its first read."""
+        from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
+
+        last = self.compared_at.get(repo.id)
+        if last is not None and at - last < SLOW_RECONCILE_SECONDS and self._guard_on(repo).slow_on(hub_meter.CORE, at):
+            return 0
+        self.compared_at[repo.id] = at
+        return heads.REST_MAX
+
     async def _ancestry(
-        self, repo: store.Repo, ask: Any, page: Page, *, compared: bool
+        self, repo: store.Repo, ask: Any, page: Page, *, compared: bool, at: float
     ) -> tuple[dict[str, bool | None], Exception | None]:
         """GitHub's answers of the default branch's ancestry for `ask` (`heads.Ask`, ADR-695 addendum of 2026-12-30):
         the comparisons of the first page (`compared`: it asked them), and in the same read GitHub's REST compare
         `/repos/{repo}/compare/{tip}...{commit}` for what they left unanswered, the kept tip first when the tip moved,
-        then the bases, at most `heads.REST_MAX` requests; a failed one leaves its commit unanswered and the next is
-        asked all the same. A hold of GitHub or the guard, or any other error, ends the requests and comes back beside
-        the answers so far: the caller keeps what the page proved (the kept tip outside, another GitHub ID or default
-        branch) before it raises it. When the page shows that GitHub takes no commit as `headRef` (the kept tip's
-        comparison is null while it is the tip, or while the REST compare answers it), the first page asks no comparison
-        any more for the life of the process, logged once. The executor never asks."""
+        then the bases, at most `heads.REST_MAX` requests and none in a read `_rest_most` spares at `at`; a failed one
+        leaves its commit unanswered and the next is asked all the same. A hold of GitHub or the guard, or any other
+        error, ends the requests and comes back beside the answers so far: the caller keeps what the page proved (the
+        kept tip outside, another GitHub ID or default branch) before it raises it. When the page shows that GitHub
+        takes no commit as `headRef` (the kept tip's comparison is null while it is the tip, or while the REST compare
+        answers it), the first page asks no comparison any more for the life of the process, logged once. The executor
+        never asks."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
 
         assert self.app is not None
@@ -1305,7 +1330,8 @@ class Reader:
         moved = ask.tip is not None and ask.tip != tip
         wanted = [ask.tip] if moved and found.get(ask.tip) is None else []
         wanted += [base for base in ask.bases if base != tip and found.get(base) is None]
-        for commit in wanted[: heads.REST_MAX]:
+        most = self._rest_most(repo, at) if wanted else 0
+        for commit in wanted[:most]:
             try:
                 answer = await self.app.rest(
                     f"/repos/{repo.full_name}/compare/{tip}...{commit}", {"per_page": 1}, keep=False

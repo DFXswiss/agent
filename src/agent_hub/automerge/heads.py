@@ -207,7 +207,9 @@ FOUND_MAX = PULLS_PER_READ * (DEPTH + 1)
 """The most bases one walk names (`wanted`): every row of the slice, so the walk leaves none out."""
 REST_MAX = 4
 """The most REST comparisons a read makes (`agent_hub.pulls.reader`): of what the first page left unanswered, the kept
-tip when the tip moved first, then the bases."""
+tip when the tip moved first, then the bases. While a window of GitHub's `core` quota is low, one read of a repository
+per slow period of the reconciliation makes them and the reads between make none (`Reader._rest_most`), so the bounds
+this module counts in reads of that period hold."""
 BACKOFF_MAX_S = 3600
 """The longest wait before a base without an answer or with one outside is asked again: each such answer doubles the
 wait since it was asked before, from `STALE_S` seconds on (`_ANSWER`)."""

@@ -976,13 +976,52 @@ def test_the_guard_without_a_reading_lets_everything_read() -> None:
 
 def test_below_one_thousand_points_the_reconciliation_slows() -> None:
     guard = RateGuard()
-    guard.observe(1000, NOW + 600, now=NOW)
-    assert guard.state(NOW) == "ok"
-    guard.observe(999, NOW + 600, now=NOW)
-    assert (guard.state(NOW), guard.reconcile_seconds(NOW)) == ("slow", 300)
+    guard.observe(1000, NOW + 600, "graphql", now=NOW)
+    assert (guard.state(NOW), guard.slow_on("graphql", NOW), guard.reconcile_seconds(NOW)) == ("ok", False, 60)
+    guard.observe(999, NOW + 600, "graphql", now=NOW)
+    assert (guard.state(NOW), guard.slow_on("graphql", NOW), guard.reconcile_seconds(NOW)) == ("slow", True, 300)
+    assert not guard.slow_on("core", NOW)
     assert guard.admits(NOW)
     # once GitHub's window has reset, the old reading no longer counts
-    assert guard.state(NOW + 600) == "ok"
+    assert (guard.state(NOW + 600), guard.slow_on("graphql", NOW + 600), guard.reconcile_seconds(NOW + 600)) == (
+        "ok",
+        False,
+        60,
+    )
+
+
+def test_a_low_core_window_alone_leaves_the_period_of_the_reconciliation() -> None:
+    """The defect measured on 2027-01-02: `core` fell below 1,000 points in nearly every hour, the reconciliation
+    stretched to 300 seconds, past the 120 seconds it proves the mirror for, and every build then asked `core` for
+    everything. The pages of the reconciliation spend GraphQL, so only that quota stretches it; the state stays `slow`
+    for either, and a pause of either stops it."""
+    guard = RateGuard()
+    guard.observe(7000, NOW + 3000, "graphql", now=NOW, limit=7950)
+    guard.observe(1000, NOW + 600, now=NOW, limit=7950)
+    assert (guard.state(NOW), guard.slow_on("core", NOW), guard.reconcile_seconds(NOW)) == ("ok", False, 60)
+    guard.observe(999, NOW + 600, now=NOW, limit=7950)
+    assert (guard.state(NOW), guard.slow_on("core", NOW), guard.reconcile_seconds(NOW)) == ("slow", True, 60)
+    assert not guard.slow_on("graphql", NOW)
+    assert guard.admits(NOW)
+    # the second budget of `core` (ADR-1914) counts like the first: any live window of the resource
+    both = RateGuard()
+    both.observe(7800, NOW + 1900, now=NOW, limit=7950)
+    assert not both.slow_on("core", NOW)
+    both.observe(999, NOW + 600, now=NOW, limit=7950)
+    assert (both.slow_on("core", NOW), both.slow_on("core", NOW + 600)) == (True, False)
+    assert both.reconcile_seconds(NOW) == 60
+    # the App's own bucket, which the token exchange spends, is neither quota: slow, and no longer period
+    guard = RateGuard()
+    guard.observe(999, NOW + 600, "app", now=NOW)
+    assert (guard.state(NOW), guard.slow_on("app", NOW), guard.reconcile_seconds(NOW)) == ("slow", True, 60)
+    assert not guard.slow_on("core", NOW) and not guard.slow_on("graphql", NOW)
+    # both low: the GraphQL window stretches it, also after the one of `core` is over
+    guard.observe(999, NOW + 600, now=NOW)
+    guard.observe(999, NOW + 1200, "graphql", now=NOW)
+    assert [guard.reconcile_seconds(at) for at in (NOW, NOW + 600, NOW + 1200)] == [300, 300, 60]
+    # below the pause of `core` nothing is sent, so there is no period
+    guard.observe(199, NOW + 900, now=NOW)
+    assert (guard.state(NOW + 700), guard.reconcile_seconds(NOW + 700)) == ("throttled", None)
 
 
 def test_readings_within_one_window_keep_the_lowest_remaining() -> None:
@@ -997,6 +1036,9 @@ def test_readings_within_one_window_keep_the_lowest_remaining() -> None:
     slow = RateGuard()
     slow.observe(999, NOW + 600, now=NOW)
     slow.observe(1200, NOW + 600, now=NOW)
+    assert (slow.state(NOW), slow.slow_on("core", NOW), slow.reconcile_seconds(NOW)) == ("slow", True, 60)
+    slow.observe(999, NOW + 600, "graphql", now=NOW)
+    slow.observe(1200, NOW + 600, "graphql", now=NOW)
     assert (slow.state(NOW), slow.reconcile_seconds(NOW)) == ("slow", 300)
 
 
@@ -1101,7 +1143,7 @@ def test_a_graphql_reading_with_a_later_reset_hides_no_threshold_of_core() -> No
     """The defect of 2026-12-27: `core` fell to 1,541 of 7,850 while the one reading was that of `graphql`, whose window
     ended later. Each quota keeps its own reading, in either order of the answers."""
     for first, second in (("core", "graphql"), ("graphql", "core")):
-        for left, state, period in ((3000, "ok", 60), (999, "slow", 300), (199, "throttled", None)):
+        for left, state, period in ((3000, "ok", 60), (999, "slow", 60), (199, "throttled", None)):
             guard = RateGuard()
             readings = {"core": (left, NOW + 600, 7850), "graphql": (7800, NOW + 3000, 7850)}
             for resource in (first, second):

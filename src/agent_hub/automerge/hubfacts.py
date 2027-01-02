@@ -303,7 +303,7 @@ from agent_hub.openpulls import noted as guard_noted
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
 from agent_hub.pulls import core_repos, derive, leftovers, result_rows
 from agent_hub.pulls import metrics as pull_metrics
-from agent_hub.pulls.github_app import RECONCILE_SECONDS, GitHubApp, GitHubAppError, KeptAnswers, RestAnswer
+from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, KeptAnswers, RestAnswer
 from agent_hub.pulls.sync import TICK, end_apart, ended_runs, lock_head, new_id
 from agent_hub.pulls.told import TOLD, again
 from agent_hub.records import store as record_store
@@ -4382,12 +4382,12 @@ def keep(
 
 
 def slow(app: Any, now: datetime) -> bool:
-    """Whether the reader's guard is slow: fewer than `SLOW_BELOW` points of a live window remain, so the
-    reconciliation stretches (`RateGuard.reconcile_seconds`); then one build reads at a time and, but for one renewal
-    every `SLOW_RENEW_S`, only changes are built (`build_due`)."""
+    """Whether the reader's guard is slow: fewer than `SLOW_BELOW` points of a live window of any quota remain
+    (`RateGuard.state`); then one build reads at a time and, but for one renewal every `SLOW_RENEW_S`, only changes are
+    built (`build_due`). The period of the reconciliation does not say it: that one follows the GraphQL quota alone
+    (`RateGuard.reconcile_seconds`), and the builds spend `core`."""
     guard = getattr(app, "guard", None)  # a test's stand-in of the App without a guard reads as not slow
-    period = None if guard is None else guard.reconcile_seconds(now.timestamp())
-    return period is not None and period > RECONCILE_SECONDS
+    return guard is not None and guard.state(now.timestamp()) == "slow"
 
 
 _LOOKED: dict[str, datetime] = {}
