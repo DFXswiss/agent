@@ -16,6 +16,7 @@ import os
 import shutil
 import stat
 import tarfile
+import tempfile
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -2299,6 +2300,58 @@ def test_replace_bytes_across_reads(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert path.read_bytes() == b"xx/new/yy/new/z-KEY-"
     contexts.replace_bytes(str(path), [(b"a", b"a")])
     assert path.read_bytes() == b"xx/new/yy/new/z-KEY-"
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert os.listdir(tmp_path) == ["f"]
+
+
+def test_replace_bytes_writes_no_file_without_a_match(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(files, "CHUNK", 3)
+    path = tmp_path / "f"
+    path.write_bytes(b"xx/old-yy/ol")
+    before = path.stat()
+
+    def forbidden(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("a file without a match is written")
+
+    monkeypatch.setattr(tempfile, "mkstemp", forbidden)
+    contexts.replace_bytes(str(path), [(b"/old/", b"/new/"), (b"-key-", b"-KEY-")])
+    after = path.stat()
+    assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
+    assert path.read_bytes() == b"xx/old-yy/ol"
+
+
+@pytest.mark.parametrize("failing", ["replace", "read"])
+def test_a_failed_replacement_leaves_the_files_as_they_were(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    path = tmp_path / "f"
+    path.write_bytes(b"xx/old/yy")
+    (tmp_path / "f.restore").write_bytes(b"a file of the conversation")
+    made: list[str] = []
+    real = tempfile.mkstemp
+
+    def mkstemp(*args: Any, **kwargs: Any) -> tuple[int, str]:
+        descriptor, name = real(*args, **kwargs)
+        made.append(name)
+        if failing == "read":
+            path.rename(tmp_path / "gone")  # the second read of the file finds none
+        return descriptor, name
+
+    def refuse(_source: str, _target: str) -> None:
+        raise OSError(errno.EIO, "refused")
+
+    monkeypatch.setattr(tempfile, "mkstemp", mkstemp)
+    if failing == "replace":
+        monkeypatch.setattr(os, "replace", refuse)
+    with pytest.raises(OSError, match="refused" if failing == "replace" else "No such file"):
+        contexts.replace_bytes(str(path), [(b"/old/", b"/new/")])
+    assert [os.path.dirname(name) for name in made] == [str(tmp_path)]
+    assert not os.path.lexists(made[0])
+    kept = "gone" if failing == "read" else "f"
+    assert {entry.name: entry.read_bytes() for entry in tmp_path.iterdir()} == {
+        kept: b"xx/old/yy",
+        "f.restore": b"a file of the conversation",
+    }
 
 
 # -- transcript baseline and task lookup -----------------------------------------------------------------------------
