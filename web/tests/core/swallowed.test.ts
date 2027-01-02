@@ -107,6 +107,24 @@ describe('swallowed', () => {
       `async function run(c) { try { await c.request('POST', '/x'); } catch (e) { return { ok: true, count: -1 } as const; } }`,
       'request',
     ],
+    [
+      'a catch with a comment alone',
+      `async function run(c) { try { await c.request('POST', '/x'); } catch (e) { /* nothing */ } }`,
+      'request',
+    ],
+    [
+      'a catch that answers nothing beside one that shows it',
+      `async function show() { try { load(); } catch (e) { setCode(e); } }
+       async function run(c) { try { await c.request('POST', '/x'); } catch (e) {\n  // nobody waits\n  return; } }`,
+      'request',
+    ],
+    ['a handler on a line of its own', `const run = (c) => c.request('PUT', '/x')\n  .catch(() => null);`, 'request'],
+    [
+      'functions that call each other',
+      `import { save } from './save'; const one = (c, n) => (n ? two(c, n - 1) : null);
+       const two = async (c, n) => { await one(c, n); await save(c); }; const run = (c) => one(c, 3).catch(() => null);`,
+      'one',
+    ],
     ['a handler that answers a word', `const run = (c) => c.request('PUT', '/x').catch(() => 'saved');`, 'request'],
     ['an import', `import { save } from './save'; const run = (c) => save(c).catch(() => undefined);`, 'save'],
     [
@@ -238,6 +256,11 @@ describe('swallowed', () => {
       'a write in a function that is only made there',
       `import { save } from './save'; const make = (c) => { const later = () => save(c); return later; };
        const run = (c) => make(c).catch(() => null);`,
+    ],
+    [
+      'functions that call each other and write nothing',
+      `const one = (c) => two(c); const two = (c) => one(c); const run = (c) => one(c).catch(() => null);
+       const again = (c) => two(c).catch(() => null);`,
     ],
   ])('leaves out %s', (_, text) => {
     expect(of(text)).toEqual([]);

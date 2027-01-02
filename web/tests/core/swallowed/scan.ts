@@ -57,6 +57,18 @@ function ownerOf(node: ts.Node): { readonly name: string; readonly root: ts.Node
   return null;
 }
 
+/** A call and the function with a name it stands in. */
+interface Owned {
+  readonly call: ts.CallExpression;
+  readonly root: ts.Node;
+}
+
+function push<T>(into: Map<string, T[]>, key: string, value: T): void {
+  const known = into.get(key);
+  if (known === undefined) into.set(key, [value]);
+  else known.push(value);
+}
+
 /** The text of `import('…')`, also awaited; null for anything else. */
 function dynamic(node: ts.Node | undefined): string | null {
   const call = node !== undefined && ts.isAwaitExpression(node) ? node.expression : node;
@@ -81,12 +93,19 @@ const READ: ReadonlySet<ts.SyntaxKind> = new Set([
   ts.SyntaxKind.VariableDeclaration,
 ]);
 
+/** What the text of every file holds in which a refusal can be dropped: a `.catch`, a `.then`, or a `catch` whose block
+ *  does not begin with a statement that does something (`isIdle`). It matches whatever it cannot tell, such as a block
+ *  that begins with a comment: a file it does not match is never looked at for a place. */
+const HANDLES = /\.\s*(?:catch|then)\b|\bcatch\b(?!\s*(?:\([^)]*\)\s*)?\{\s*(?![\s};/]|return\b|break\b|continue\b))/;
+
 /** One file with what its names stand for: `<path>#<name>` for a function, the path for a whole file. It is walked once,
- *  here, and keeps the nodes the scan asks for: a walk of every file is most of the time the scan takes. */
+ *  here, and keeps the nodes the scan asks for. */
 class File {
   readonly path: string;
-  readonly functions: (readonly [name: string, node: Fn])[] = [];
+  /** The functions by their name; several may have one. */
+  readonly functions = new Map<string, Fn[]>();
   readonly calls: ts.CallExpression[] = [];
+  private owned: ReadonlyMap<string, readonly Owned[]> | null = null;
   readonly tries: ts.TryStatement[] = [];
   private readonly names = new Map<string, string>();
   private readonly wholes = new Map<string, string>();
@@ -110,8 +129,21 @@ class File {
     else if (ts.isTryStatement(node)) this.tries.push(node);
     else if (isFn(node)) {
       const name = nameOf(node);
-      if (name !== null) this.functions.push([name, node]);
+      if (name !== null) push(this.functions, name, node);
     }
+  }
+
+  /** The calls that stand in the functions of a name, each with the function it stands in. */
+  callsIn(name: string): readonly Owned[] {
+    if (this.owned === null) {
+      const owned = new Map<string, Owned[]>();
+      for (const call of this.calls) {
+        const owner = ownerOf(call);
+        if (owner !== null) push(owned, owner.name, { call, root: owner.root });
+      }
+      this.owned = owned;
+    }
+    return this.owned.get(name) ?? [];
   }
 
   private find(from: string): string | null {
@@ -254,66 +286,99 @@ function ends(node: ts.Node, root: ts.Node, body: (handler: ts.Expression) => ts
   return false;
 }
 
-/** The places that turn a refused write into nothing: `<path> <function>: <what is written>`, sorted, one for each. */
+/** The places that turn a refused write into nothing: `<path> <function>: <what is written>`, sorted, one for each.
+ *
+ *  Parsing is nearly all of the time the scan takes, so it parses a file only when it needs it: one in which a refusal
+ *  can be dropped (`HANDLES`), and from there the files its handlers and its calls lead to. */
 export function swallowed(sources: readonly Source[]): string[] {
-  const paths = new Set(sources.map(({ path }) => path));
-  const files = new Map(sources.map((source) => [source.path, new File(source, paths)]));
-  const functions = new Map<string, Fn[]>();
-  for (const file of files.values()) {
-    for (const [name, node] of file.functions) {
-      const known = functions.get(`${file.path}#${name}`);
-      if (known === undefined) functions.set(`${file.path}#${name}`, [node]);
-      else known.push(node);
-    }
-  }
+  const texts = new Map(sources.map((source) => [source.path, source]));
+  const paths = new Set(texts.keys());
+  const files = new Map<string, File>();
+  const fileOf = (path: string): File => {
+    const known = files.get(path);
+    if (known !== undefined) return known;
+    const file = new File(texts.get(path)!, paths);
+    files.set(path, file);
+    return file;
+  };
+  /** The file and the name a key stands for; the name of a private method holds a `#` itself (`this.#save`). */
+  const partsOf = (key: string): readonly [file: File, name: string] => {
+    const at = key.indexOf('#');
+    return [fileOf(key.slice(0, at)), key.slice(at + 1)];
+  };
+  const functionsOf = (key: string): readonly Fn[] => {
+    const [file, name] = partsOf(key);
+    return file.functions.get(name) ?? [];
+  };
   /** The function a name stands for, through the files that only export it again. */
   const resolve = (key: string, seen: ReadonlySet<string> = new Set()): string => {
-    if (functions.has(key) || seen.has(key)) return key;
-    const [path, name] = key.split('#') as [string, string];
-    const file = files.get(path)!;
+    if (functionsOf(key).length > 0 || seen.has(key)) return key;
+    const [file, name] = partsOf(key);
+    if (name.startsWith('this.')) return key; // no file exports a method
     const next = [file.again.get(key), ...file.all.map((from) => `${from}#${name}`)].filter((one) => one !== undefined);
-    return next.map((one) => resolve(one, new Set([...seen, key]))).find((one) => functions.has(one)) ?? key;
+    const further = new Set([...seen, key]);
+    for (const one of next) {
+      const found = resolve(one, further);
+      if (functionsOf(found).length > 0) return found;
+    }
+    return key;
   };
   /** The function a handler names (one that drops, where several have the name), else the handler itself. */
   const bodyIn =
     (file: File) =>
     (handler: ts.Expression): ts.Node => {
       const key = file.named(handler);
-      const nodes = key === null ? [] : (functions.get(resolve(key)) ?? []);
+      const nodes = key === null ? [] : functionsOf(resolve(key));
       return nodes.find(drops) ?? nodes[0] ?? handler;
     };
-  /** The functions that let the refusal of a write out. */
-  const writers = new Set<string>();
-  /** The functions a refusal goes on to, by the function that lets it out. */
-  const callers = new Map<string, string[]>();
-  for (const file of files.values()) {
-    for (const call of file.calls) {
-      const owner = ownerOf(call);
-      if (owner === null) continue;
-      const named = isWrite(call) ? null : file.named(call.expression);
-      const called = named === null ? null : resolve(named);
-      if (!isWrite(call) && (called === null || !functions.has(called))) continue;
-      if (ends(call, owner.root, bodyIn(file))) continue;
-      const key = `${file.path}#${owner.name}`;
-      if (called === null) writers.add(key);
-      else callers.set(called, [...(callers.get(called) ?? []), key]);
+  /** What a function lets the refusals out of: whether of a write of its own, and of which functions it calls. */
+  const outs = new Map<string, { readonly write: boolean; readonly calls: readonly string[] }>();
+  const outOf = (key: string): { readonly write: boolean; readonly calls: readonly string[] } => {
+    const known = outs.get(key);
+    if (known !== undefined) return known;
+    const [file, name] = partsOf(key);
+    const open = file.callsIn(name).filter(({ call, root }) => !ends(call, root, bodyIn(file)));
+    const write = open.some(({ call }) => isWrite(call));
+    // a write of its own says enough: where its other calls lead to is not asked
+    const named = write ? [] : open.map(({ call }) => file.named(call.expression)).filter((one) => one !== null);
+    const out = { write, calls: [...new Set(named)] };
+    outs.set(key, out);
+    return out;
+  };
+  /** Whether a function lets the refusal of a write out, itself or through the functions it calls. */
+  const writers = new Map<string, boolean>();
+  const isWriter = (key: string): boolean => {
+    const known = writers.get(key);
+    if (known !== undefined) return known;
+    const reached = new Set([key]);
+    // the loop also reaches every function that is added while it runs
+    for (const one of reached) {
+      if (writers.get(one) === false) continue;
+      const { write, calls } = outOf(one);
+      if (write || writers.get(one) === true) {
+        writers.set(key, true);
+        return true;
+      }
+      for (const called of calls) reached.add(resolve(called));
     }
-  }
-  // the loop also reaches every function that is added while it runs
-  for (const key of writers) for (const caller of callers.get(key) ?? []) writers.add(caller);
+    for (const one of reached) writers.set(one, false);
+    return false;
+  };
   /** The writes whose refusal leaves `root`. */
   const open = (root: ts.Node, file: File): ts.CallExpression[] => {
     const found: ts.CallExpression[] = [];
     walk(root, (node) => {
       if (!ts.isCallExpression(node)) return;
+      if (ends(node, root, bodyIn(file))) return;
       const key = isWrite(node) ? null : file.named(node.expression);
-      const writes = isWrite(node) || (key !== null && writers.has(resolve(key)));
-      if (writes && !ends(node, root, bodyIn(file))) found.push(node);
+      if (isWrite(node) || (key !== null && isWriter(resolve(key)))) found.push(node);
     });
     return found;
   };
   const places: string[] = [];
-  for (const file of files.values()) {
+  for (const { path, text } of sources) {
+    if (!HANDLES.test(text)) continue;
+    const file = fileOf(path);
     const add = (root: ts.Node) => {
       const names = open(root, file).map(({ expression }) =>
         ts.isPropertyAccessExpression(expression) ? expression.name.getText() : expression.getText(),
