@@ -5,7 +5,6 @@ It amends [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (a f
 It amends [ADR-902](902-no-ci-before-review-1.md) (the addendum of #1489: the static checks of the web client and the TypeScript checks of the E2E harness no longer run for every pull request).
 It amends [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) decision 3 (the dispatch runs the web checks only for a pull request that changes what they read).
 Its amendment of 2026-12-24 (below) applies the same comparison to the launcher check and the release build checks.
-Its amendment of 2027-01-02 (below) has ESLint and Prettier read only the changed files of the web client.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -49,9 +48,7 @@ Its amendment of 2027-01-02 (below) has ESLint and Prettier read only the change
 - A pull request that changes none of the paths no longer installs the web client's packages for the web part and runs no ESLint, Prettier, tsc or Vitest.
 - At every path the branch did not change, the merge result has develop's bytes, which were checked with the pull request that brought them.
 - Two pull requests that each pass and break the web checks together show at the next pull request that changes a listed path or before the release, as already today without a merge queue.
-  Changed by the amendment of 2027-01-02 (below) for ESLint and Prettier.
 - A pull request that changes a listed path runs as much as before; on the slowest runner seen it is estimated at about 380 s of the 420 s.
-  Changed by the amendment of 2027-01-02 (below): ESLint and Prettier read only the changed files.
 - The time of a shortened run on GitHub's runner is not measured yet; the estimate is 290 to 340 s on a runner as slow as that of run 51560514332.
 - `tests/platform/test_ci_start_rule.py` runs the part in a real shallow clone for each path, each failure and each misleading name of a branch or tag.
 - `tests/platform/test_light_consistency.py`, a light test every pull request runs, derives the paths from the files of `web/` and `e2e/platform`, so a new read outside the list fails `check` of the pull request that adds it.
@@ -105,36 +102,3 @@ Its amendment of 2027-01-02 (below) has ESLint and Prettier read only the change
   It needs the gate without its comment trigger first, and no way back to comments in this repository.
 - A comparison with the tip for the launcher check and the release build alone: it checks a stale branch for a change that is not its own.
 - A fetch per part: on a network that hangs, three limits of 60 s would take 180 of the 420 s.
-
-## Amendment of 2027-01-02: ESLint and Prettier read the changed files of the web client
-
-### Context
-
-- A run of `platform-pr-check` must end within 3 minutes, and the part `web` is one of its longest jobs.
-- In test run tr-d630f5bca3ca on four cores ESLint took 60 s and Prettier 29 s, both over every file of `web/`.
-- Both judge each file by its own text, the configuration and their version: no rule in `web/eslint.config.js` reads types or another file.
-- So a file the branch did not change gives the result it gave at the merge base.
-
-### Decision
-
-1. In the part `web`, ESLint and Prettier read only the files of `web/` that the branch changed since its merge base (`scripts/web_lint.py`).
-   tsc, the web tests and the release build stay as they are, because there one file can break another.
-2. They read every file when there is no merge base, when the comparison fails, and when the branch changed something that decides for other files.
-   That is a configuration or an ignore file of the two programs, the packages of the web client, the own rules in `web/eslint/`, the script, the `Makefile` or the workflow.
-3. A dispatch on `develop` and a call by hand without `WEB_BASE` read every file.
-4. The script joins the paths of decision 1 of this ADR.
-5. A light test fails when the configuration of ESLint gets a plugin it does not know or a rule that reads types.
-
-### Consequences
-
-- No check is dropped: each file is read in the pull request that changes it, and the heavy run `web/build lint and types` reads all of them before a release into `main`.
-- Two pull requests can each pass and break the lint of one file together, for example when each removes one of the last two uses of an import.
-  The next pull request that changes another web file no longer shows it.
-  A pull request that changes this file or a setting does, and so does the heavy run before `main`.
-- A branch that stands on another one is compared with `develop`, so the files of both are read.
-- A pull request that changes a setting takes as long as before.
-
-### Alternatives
-
-- The caches of the two programs: a push runs no web checks, so `develop` has none to give, and a cache of the branch misses its first run.
-- Two jobs for the web part: another setup and another `npm ci`, for which the budget of 10 runner-minutes has no room.

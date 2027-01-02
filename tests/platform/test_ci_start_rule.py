@@ -7521,9 +7521,8 @@ def test_without_the_web_check_step_the_pin_fails() -> None:
 WEB_STATIC_STEP_RUN = "make -j4 --output-sync=target PYTHON=python3 platform-static-web"
 """Four workers for independent checks: one after the other they took 120 s on GitHub and pushed `check` to 326 s."""
 WEB_STATIC_RECIPES = {
-    # the files of both: every one, or those the branch changed since `WEB_BASE` (tests/platform/test_web_lint.py)
-    "platform-static-web-lint": ("\t$(PYTHON) scripts/web_lint.py eslint",),
-    "platform-static-web-format": ("\t$(PYTHON) scripts/web_lint.py prettier",),
+    "platform-static-web-lint": ("\tcd web && ./node_modules/.bin/eslint . --max-warnings 0",),
+    "platform-static-web-format": ("\tcd web && ./node_modules/.bin/prettier --check .",),
     "platform-static-web-types": ("\tcd web && npm run typecheck",),
     "platform-static-e2e-js": (
         "\tln -sfn ../../web/node_modules $(E2E)/node_modules",
@@ -7547,7 +7546,6 @@ WEB_STATIC_PATHS = (
     "docs/platform/calm-pages-work-packages.md",
     "tests/platform/light-consistency.json",
     "scripts/light_consistency.py",
-    "scripts/web_lint.py",
     "Makefile",
     ".github/workflows/platform-pr-check.yml",
     ".editorconfig",
@@ -7561,7 +7559,6 @@ since its merge base with develop runs only the Python checks of the E2E harness
 - `contracts`: the fixtures and vectors the tests import or read;
 - `src/agent_platform/guide.md` and `docs/platform/calm-pages-work-packages.md`: what two listed tests read;
 - `tests/platform/light-consistency.json` and `scripts/light_consistency.py`: which tests run, and how;
-- `scripts/web_lint.py`: which files ESLint and Prettier read;
 - `Makefile`: the targets of the static checks;
 - the workflow: the part itself;
 - `.editorconfig` and `e2e/.editorconfig`: Prettier reads this file from every parent directory; none exists today.
@@ -7576,8 +7573,8 @@ WEB_STATIC_EQUAL = "the branch changes nothing the web checks read: only the Pyt
 WEB_STATIC_SKIP = (
     "web_paths=(web e2e/platform contracts src/agent_platform/guide.md\n"
     "  docs/platform/calm-pages-work-packages.md tests/platform/light-consistency.json\n"
-    "  scripts/light_consistency.py scripts/web_lint.py Makefile\n"
-    "  .github/workflows/platform-pr-check.yml .editorconfig e2e/.editorconfig)\n"
+    "  scripts/light_consistency.py Makefile .github/workflows/platform-pr-check.yml\n"
+    "  .editorconfig e2e/.editorconfig)\n"
     'if unchanged "${web_paths[@]}"; then\n'
     f'  echo "{WEB_STATIC_EQUAL.rstrip()}"\n'
     f"  {WEB_STATIC_E2E_PY}\n"
@@ -7616,7 +7613,7 @@ def test_the_required_light_check_runs_the_static_checks_of_the_web_client() -> 
         "npm ci --prefix web \\\n"
         "  && python3 -I scripts/light_consistency.py web \\\n"
         "  && python3 -I scripts/light_consistency.py ui \\\n"
-        f'  && WEB_BASE="$base" {WEB_STATIC_STEP_RUN}\n'
+        f"  && {WEB_STATIC_STEP_RUN}\n"
     )
     assert step["run"].partition(PARTS_END)[2] == BUILD_RUNNER
     assert step["env"] == {"EVENT": "${{ github.event_name }}", "REF": "${{ github.ref }}"}
@@ -7933,7 +7930,6 @@ WEB_STATIC_FILES = (
     "docs/platform/calm-pages-work-packages.md",
     "tests/platform/light-consistency.json",
     "scripts/light_consistency.py",
-    "scripts/web_lint.py",
     "Makefile",
     ".github/workflows/platform-pr-check.yml",
     ".editorconfig",
