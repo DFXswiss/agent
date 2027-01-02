@@ -5,6 +5,7 @@ gets."""
 from __future__ import annotations
 
 import logging
+import threading
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -16,8 +17,10 @@ from agent_hub import redrepair
 from agent_hub.agents import pinning
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.crypto.ids import uuid7
+from agent_hub.errors import HubError
+from agent_hub.handling import task as handling
 from agent_hub.pulls.redbranch import rules
-from agent_hub.redrepair import jobs, store
+from agent_hub.redrepair import jobs, orders, store
 from agent_hub.sessions.prompts import REPAIR_REASON
 from agent_hub.workflowruns import jobs as sending
 from agent_hub.workflowruns import store as runs
@@ -190,21 +193,60 @@ def test_a_new_task_is_chosen_and_written_under_the_audit_lock(
     red.own()
     red.broken(12)
     chosen, seen = pinning.for_new_task, list[tuple[int, int, bool]]()
-    held = (
-        "SELECT count(*) FROM pg_catalog.pg_locks WHERE locktype = 'advisory' AND granted AND classid = 0"
-        " AND objid = %s AND objsubid = 1 AND pid = pg_backend_pid()"
-    )
 
     def noted(connection: psycopg.Connection[Any], *args: Any, creator: pinning.Creator, **named: Any) -> Any:
-        [(locks,)] = connection.execute(held, (AUDIT_LOCK,)).fetchall()
-        [(tasks,)] = connection.execute("SELECT count(*) FROM hub.task").fetchall()
-        seen.append((locks, tasks, creator.starts))
+        seen.append((*_before_the_row(connection), creator.starts))
         return chosen(connection, *args, creator=creator, **named)
 
     monkeypatch.setattr(pinning, "for_new_task", noted)
     assert red.pass_() == {"ordered": 1}
     assert seen == [(1, 1, False)]  # the audit lock, before the new task's row, and never the lock of the creations
     assert len(red.tasks()) == 2
+
+
+def _before_the_row(connection: psycopg.Connection[Any]) -> tuple[int, int]:
+    """Whether the transaction holds the audit lock, and the number of the tasks it sees."""
+    held = (
+        "SELECT count(*) FROM pg_catalog.pg_locks WHERE locktype = 'advisory' AND granted AND classid = 0"
+        " AND objid = %s AND objsubid = 1 AND pid = pg_backend_pid()"
+    )
+    [(locks,)] = connection.execute(held, (AUDIT_LOCK,)).fetchall()
+    [(tasks,)] = connection.execute("SELECT count(*) FROM hub.task").fetchall()
+    return locks, tasks
+
+
+def test_a_new_task_is_written_under_the_audit_lock_also_where_nothing_chooses_its_program(
+    red: Red, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    red.task(12, state="closed")
+    red.broken(12)
+    monkeypatch.setattr(orders, "MULTI_AGENT", "multi_agent_switched_off")
+    model, seen = handling.start_model, list[tuple[int, int]]()
+
+    def noted(connection: psycopg.Connection[Any], *args: Any, **named: Any) -> Any:
+        seen.append(_before_the_row(connection))
+        return model(connection, *args, **named)
+
+    monkeypatch.setattr(handling, "start_model", noted)
+    assert red.pass_() == {"ordered": 1}
+    assert seen[0] == (1, 1)
+
+
+def test_a_program_nobody_may_start_leaves_no_task_and_is_asked_again(
+    red: Red, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    closed, _ = red.task(12, state="closed")
+    red.broken(12)
+
+    def refused(*_args: Any, **_named: Any) -> Any:
+        raise HubError("combination_unavailable")
+
+    with monkeypatch.context() as now:
+        now.setattr(pinning, "for_new_task", refused)
+        assert red.pass_() == {"waiting": 1}
+        assert (red.repair(), red.orders(), red.tasks()) == (("waiting", "not_startable", 0), [], [closed])
+    assert red.pass_(MINUTE) == {"ordered": 1}
+    assert red.repair() == FAILED_CHECK
 
 
 # --- one repair per cause ---
@@ -525,6 +567,45 @@ def test_a_branch_that_left_the_list_gets_no_order(red: Red) -> None:
     assert (red.pass_(), red.orders()) == ({}, [])
 
 
+@pytest.mark.parametrize("left", ["list", "coordination"])
+def test_a_branch_that_leaves_while_a_pass_runs_gets_no_order(red: Red, left: str) -> None:
+    """The pass has read what is due, and the decision comes after the change."""
+    red.task(12)
+    red.broken(12)
+    with red.ops.hub.pool.connection() as connection, connection.transaction():
+        [(cause, repo, _new)] = store.due(connection)
+        if left == "list":
+            red.unlisted(judged=False)
+        else:
+            red.coordinated(on=False)
+        assert store.step(connection, cause, repo, red.clock(), red.hub()).kind == store.LEFT
+    assert red.orders() == []
+
+
+def test_every_open_cause_is_decided_on_however_many_stay_open(red: Red) -> None:
+    """Red before: only the first 500 of all organizations got a decision."""
+    red.broken()
+    desk = red.ops.desk
+    desk.execute(
+        "INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at) SELECT md5('b' || n)::uuid, b.org_id,"
+        " b.repo_id, 'release/' || n, b.listed_at FROM hub.core_branch b, generate_series(1, 501) n WHERE b.id = %s",
+        red.id(),
+    )
+    desk.execute(
+        "INSERT INTO hub.core_branch_red (id, org_id, branch_id, since, head_sha, checks) SELECT md5('r' || n)::uuid,"
+        " e.org_id, md5('b' || n)::uuid, e.since, e.head_sha, e.checks FROM hub.core_branch_red e,"
+        " generate_series(1, 501) n"
+    )
+    desk.execute(
+        "INSERT INTO hub.core_branch_red_cause (id, org_id, red_id, kind, reason, since, entries, entries_total,"
+        " unjudged, pulls_unnamed) SELECT md5('c' || n)::uuid, c.org_id, md5('r' || n)::uuid, c.kind, c.reason,"
+        " c.since, c.entries, c.entries_total, c.unjudged, c.pulls_unnamed FROM hub.core_branch_red_cause c,"
+        " generate_series(1, 501) n"
+    )
+    with red.ops.hub.pool.connection() as connection:
+        assert len({cause for cause, _repo, _new in store.due(connection)}) == 502
+
+
 def test_the_open_repair_of_a_branch_that_left_the_list_ends(red: Red) -> None:
     red.task(12, state="closed")
     red.broken(12)
@@ -578,7 +659,66 @@ def test_a_release_branch_shares_the_repair_of_develop_and_then_waits_for_the_re
     assert [row[0] for row in red.orders()] == ["order"]
 
 
+def test_a_release_that_did_not_help_is_no_wait_for_a_release(red: Red) -> None:
+    """The shared repair ends, and before the next pass the release branch moves and stays red: its new head gets an
+    order of its own (ADR-4983, point 9)."""
+    red.own()
+    red.task(12)
+    red.broken(12)
+    red.pass_()
+    _released(red, "staging", "d", "e", types="failure")
+    assert red.pass_() == {"shared": 1}
+    red.branch = "develop"
+    red.repaired("c", "b")
+    red.branch = "staging"
+    red.push("f", "e")
+    red.check("f", types="failure")
+    red.step(MINUTE)
+    assert red.pass_() == {"ended": 1, "ordered": 1}
+    assert red.repair(branch="staging") == FAILED_CHECK
+
+
 # --- attempts ---
+
+
+def test_a_report_that_comes_while_the_attempt_fails_comes_after_it(red: Red, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Red before: the order was delivered and had failed at once, so a second task worked on the same repair."""
+    task, _ = red.task(12, state="idle")
+    red.broken(12)
+    red.pass_()
+    session = red.started(task, "idle")
+    [notice] = red.notices()
+    failure, answers = orders.failure, list[tuple[int, Any]]()
+    device = threading.Thread(target=lambda: answers.append(red.report(notice, session)))
+
+    def beside(*args: Any) -> str | None:
+        found = failure(*args)
+        device.start()
+        device.join(0.5)
+        return found
+
+    monkeypatch.setattr(orders, "failure", beside)
+    assert red.pass_(OVER_HOUR) == {"paused": 1}
+    device.join(10)
+    assert answers[0][0] == 200
+    assert red.orders() == [("order", 1, task, False, "not_picked_up")]
+
+
+def test_an_attempt_waits_for_a_report_that_came_first(red: Red) -> None:
+    """The decision is left to a later pass, which then finds the order delivered."""
+    task, _ = red.task(12, state="idle")
+    red.broken(12)
+    red.pass_()
+    session = red.started(task, "idle")
+    with red.ops.hub.pool.connection() as device, device.transaction():
+        device.execute(
+            "UPDATE hub.core_branch_repair_order SET delivered_at = %s, delivered_by = %s, session_id = %s",
+            (red.clock(), red.ops.device.id, session),
+        )
+        red.move(session, "working")
+        assert red.pass_(OVER_HOUR) == {}
+    assert red.pass_() == {}
+    assert (red.repair(), red.orders()) == (FAILED_CHECK, [("order", 1, task, True, None)])
 
 
 def test_a_repair_that_fails_is_tried_three_times_and_then_needs_a_person(red: Red) -> None:
