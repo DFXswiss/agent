@@ -1,19 +1,26 @@
 """U-RUN-contexts: a session of the main orchestrator never becomes due for a context checkpoint (05-runner.md section
 17.6, ADR-082 section 6.6): neither from its states, nor periodically, nor when its VM goes away, and a checkpoint that
-was due before it became the orchestrator is not taken."""
+was due before it became the orchestrator is not taken. A terminal on it holds its task like one on every main session
+(ADR-4681 section 8), and nothing of it leads to a checkpoint."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from agent_runner.contexts import store, vm_retire
+import pytest
+
+from agent_runner.contexts import rest, store, vm_retire
 from agent_runner.contexts.checkpoint import Checkpointer
+from agent_runner.crypto.ids import uuid7
 from agent_runner.orchestrator import store as orchestrator_store
+from agent_runner.terminal import requests as terminal
 
 from ..prompts.kit import run
 from ..reconcile.rig import Rig
 from ..sessions.kit import TASK, WG, session_id
+from ..terminal.test_requests import BODY, Flow, Wire, joined, options
 from .test_checkpoint import AT, due_rows, objects, objects_due, observe, prepared
+from .test_rest import api, attaches, reports, says, stored
 
 
 async def make_orchestrator(env: Any, sid: str, at: Any) -> None:
@@ -47,5 +54,143 @@ def test_an_orchestrator_session_is_never_checkpointed(rig: Rig) -> None:
         assert await objects(ck) == []
         assert await env.rows("SELECT 1 FROM runner.context_session") == []
         assert all(name != "export_context" for name, _value in ck.guest.calls)
+
+    run(rig, body)
+
+
+def test_a_terminal_on_an_orchestrator_ends_the_clean_answer_of_before(rig: Rig) -> None:
+    """Red before: the terminal was not counted, so the clean report of the time before the session became the
+    orchestrator let the hub close the task while the person typed. Nothing can check the files the person leaves."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        api(ck, rest.BOUND_API)
+        await observe(ck, sid, state="idle", at=AT)
+        await says(ck, sid, "git")
+        assert await rest.round(ck.contexts) == 1
+        await make_orchestrator(env, sid, ck.contexts.now())
+        assert await terminal.hold(env.context, sid) == 1
+        assert await rest.round(ck.contexts) == 1
+        assert await rest.round(ck.contexts) == 0
+        assert await reports(ck) == [("git", False), ("unknown", False)]
+        assert await attaches(ck) == [0, 1]
+        async with env.pool.connection() as conn:
+            await orchestrator_store.forget(conn, sid)
+        assert await rest.round(ck.contexts) == 0
+        assert await due_rows(ck) == []
+        assert all(name != "export_context" for name, _value in ck.guest.calls)
+
+    run(rig, body)
+
+
+def test_a_checkpoint_under_way_answers_for_no_terminal_on_an_orchestrator(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        await observe(ck, sid, state="idle", at=AT)
+        [due] = await due_rows(ck)  # its export began before the session became the orchestrator
+        await make_orchestrator(env, sid, ck.contexts.now())
+        assert await terminal.hold(env.context, sid) == 1
+        async with env.pool.connection() as conn:
+            await store.taken(conn, sid, due_seq=due.due_seq, sha256="0" * 64, workspace="git", at=ck.contexts.now())
+        assert await stored(ck, sid) == ("git", None)
+
+    run(rig, body)
+
+
+def test_a_terminal_on_an_orchestrator_that_was_never_due_is_reported(rig: Rig) -> None:
+    """It has no row in the store before its first terminal, and no end of a turn was noted for it."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        api(ck, rest.BOUND_API)
+        await make_orchestrator(env, sid, ck.contexts.now())
+        await observe(ck, sid, state="idle", at=AT)
+        assert await env.rows("SELECT 1 FROM runner.context_session") == []
+        assert [await terminal.hold(env.context, sid) for _ in range(2)] == [1, 2]
+        assert await rest.round(ck.contexts) == 1
+        assert await reports(ck) == [("unknown", False)]
+        assert await attaches(ck) == [2]
+        assert await due_rows(ck) == []
+
+    run(rig, body)
+
+
+def test_a_terminal_on_an_orchestrator_needs_the_hold_of_the_hub(rig: Rig) -> None:
+    """Red before: without a number the device asked no hub for the hold, also one of an older release."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, state="idle")
+        await make_orchestrator(env, sid, ck.contexts.now())
+        flow = Flow({**BODY, "session": sid})
+
+        async def locate(_context: Any, _session: str) -> tuple[str, str | None] | None:
+            return "idle", "agent-vm-1"
+
+        async def hold(_context: Any, session: str) -> int | None:
+            return await terminal.hold(env.context, session)
+
+        flow.context.terminal_options = options(Wire(), locate=locate, hold=hold, connect=joined(None))
+        await terminal.terminal_attach(flow)  # type: ignore[arg-type]
+        assert flow.responses == [({"step": "failed", "code": "flow_unavailable"}, True)]
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_a_terminal_from_before_the_pairing_leads_to_no_checkpoint(rig: Rig, *, moved: bool) -> None:
+    """Red before: once the orchestrator's row was deleted, the end of a terminal from before the pairing (or a request
+    still due when the pairing moved on) asked for a checkpoint of the orchestrator's conversation."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        api(ck, rest.BOUND_API)
+        await observe(ck, sid, state="idle", at=AT)
+        assert await terminal.hold(env.context, sid) == 1
+        await make_orchestrator(env, sid, ck.contexts.now())
+        other = await ck.pk.add_session(2, task=uuid7())
+        async with env.pool.connection() as conn:
+            if moved:
+                parked = await orchestrator_store.get(conn, sid)
+                assert parked is not None
+                await orchestrator_store.move(conn, parked, other, ck.contexts.now())
+            else:
+                await orchestrator_store.forget(conn, sid)
+        assert await rest.round(ck.contexts) == 1
+        assert await reports(ck) == [("unknown", False)]
+        assert await due_rows(ck) == []
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("seen_gone", [False, True])
+def test_a_checkpoint_from_before_the_terminal_answers_nothing_after_the_pairing(rig: Rig, *, seen_gone: bool) -> None:
+    """Red before: a checkpoint read the files, a person changed them in a terminal, and the session became the
+    orchestrator. The checkpoint's late `git` counted, so the hub could close the task and lose those changes. It ends
+    after the row was deleted, or (`seen_gone`) after the runner saw the terminal gone and before that."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        api(ck, rest.BOUND_API)
+        await observe(ck, sid, state="idle", at=AT)
+        [due] = await due_rows(ck)  # its export reads the files now
+        assert await terminal.hold(env.context, sid) == 1
+        await make_orchestrator(env, sid, ck.contexts.now())
+
+        async def forget() -> None:
+            async with env.pool.connection() as conn:
+                await orchestrator_store.forget(conn, sid)
+
+        if seen_gone:
+            assert await rest.round(ck.contexts) == 0
+        else:
+            await forget()
+        async with env.pool.connection() as conn:
+            await store.taken(conn, sid, due_seq=due.due_seq, sha256="0" * 64, workspace="git", at=ck.contexts.now())
+        assert await stored(ck, sid) == ("git", None)
+        if seen_gone:
+            await forget()
+        assert await rest.round(ck.contexts) == 1
+        assert await reports(ck) == [("unknown", False)]
+        assert await due_rows(ck) == []
 
     run(rig, body)

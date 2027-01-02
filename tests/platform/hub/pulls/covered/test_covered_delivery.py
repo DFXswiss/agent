@@ -712,9 +712,11 @@ def test_a_pass_that_read_the_row_before_a_delivery_leaves_the_delivery_s_word(
     condition of `repos.KEEP`: `covered` again, written from the rows of before the delivery."""
     reached = repos._reached_ids
     done: list[Any] = []
+    decisions: list[Any] = []
 
     def meanwhile(rows: Any, cover: Any) -> Any:
-        if not done:
+        decisions.append(cover)
+        if len(decisions) == 2:  # the decision of the transaction that writes, after the one for new names
             done.append(told(covered, "archived"))
         return reached(rows, cover)
 

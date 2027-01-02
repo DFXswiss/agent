@@ -196,7 +196,7 @@ def test_only_the_steps_of_one_start_may_come_ahead(outbox: Outbox, start: Start
         "sessions": [first, {**second, "body": {**second["body"], "session_id": outbox.session()[1]}}],
         "order": [{**second, "origin_seq": BEHIND + 1}, {**first, "origin_seq": BEHIND + 2}],
         "twice": [first, {**first, "origin_seq": BEHIND + 2}],
-        "state": [outbox.transition(BEHIND + 1, start.session, "sandbox_ready")],
+        "state": [outbox.transition(BEHIND + 1, start.session, "idle")],
         "resync": [outbox.transition(BEHIND + 1, start.session, "vm_ready", resync=True)],
         "numbers": [{**first, "origin_seq": BEHIND + 2}, {**second, "origin_seq": BEHIND + 1}],
     }[case]

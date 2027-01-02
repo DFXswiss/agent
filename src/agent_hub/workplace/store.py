@@ -979,6 +979,37 @@ def held(db: Connection, device: UUID, *, placements: Sequence[UUID], now: datet
     return [(str(row[0]), UUID(str(row[1]))) for row in ended]
 
 
+STANDING_SQL = (
+    "SELECT p.id, p.state, p.reason, p.expires_at FROM hub.work_placement p"
+    " JOIN hub.session s ON s.id = p.session_id JOIN hub.task t ON t.id = s.task_id"
+    " WHERE p.id = ANY(%s::uuid[]) AND p.source = %s AND p.started_at IS NOT NULL AND p.state <> ALL(%s)"
+    " AND s.state <> ALL(%s) AND t.state <> 'closed'"
+)
+"""The placements of a source whose word needs no judgement (`standing`): their VM ran once, none starts or resumes now,
+and neither the session nor its task is over."""
+
+
+def standing(db: Connection, device: UUID, *, placements: Sequence[UUID], now: datetime) -> list[dict[str, Any]]:
+    """How the named placements of the source `device` stand, each as the poll of its closed ticket answers it
+    (`closed_poll`), in one statement for all of them (ADR-1191: the source asked for each one by itself every
+    minute). Left out is every placement whose poll judges something or answers no placement, so the source polls that
+    one: a VM that starts or resumes (`STARTING`), a running one whose target fell silent past its lease (`settle` ends
+    it), one of a session or task that is over, and one the source does not have."""
+    if not placements:
+        return []
+    values = (list(placements), device, list(STARTING), list(runplace.SESSION_ENDED))
+    rows = db.execute(STANDING_SQL, values).fetchall()
+    return [
+        {
+            "placement_id": str(row[0]),
+            "placement_state": str(row[1]),
+            "reason": None if row[1] == "running" else row[2],
+        }
+        for row in rows
+        if row[1] != "running" or not lapsed(row[3], now)
+    ]
+
+
 # -- the source's ticket (`agent_hub.capacity.starts.dispatch`) --------------------------------------------------------
 
 

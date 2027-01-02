@@ -471,6 +471,42 @@ def test_the_guest_s_answer_tells_which_jobs_its_prompt_holds(
     _run(store_dsn, body)
 
 
+@pytest.mark.parametrize(
+    ("first", "second", "kept"),
+    [
+        ("lost", None, [KEY, LATE]),  # `id_conflict`: the guest still holds the first text
+        ("lost", UNSENT, [KEY]),  # nothing tells which text it holds: only what both name
+        ("lost", INACTIVE, [KEY]),
+        (UNSENT, None, [KEY, THIRD]),  # `2xx`: the first text never reached it
+        (UNKNOWN, "lost", [KEY, THIRD]),  # the guest refused the first text, so it holds nothing of it
+    ],
+    ids=["id_conflict", "both unknown", "state_conflict", "second taken", "first refused"],
+)
+def test_a_notice_of_an_open_pull_request_reports_only_the_marks_its_session_surely_got(  # noqa: PLR0917 - the cases
+    store_dsn: str, rig: Any, hub: Any, first: Any, second: Any, kept: list[str]
+) -> None:
+    """The order is listed again before its session took it, and its text names another refused row by now. The report
+    from the runner's store names the rows by what the guest answered, also after a restart of the daemon."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        found = hub([[]], [TAKEN])
+        await _idle(pool)
+        for fate, mark in ((first, LATE), (second, THIRD)):
+            env.answers, env.failure = fate != "lost", fate if isinstance(fate, Exception) else None
+            notice = delivery.notice_of({**_order(mark)[0], "text": f"{TEXT} {mark}"})
+            assert notice is not None
+            await delivery.hand(_context(), notice)
+        await _accepted(pool, PROMPT)
+        assert await _open(pool) == KEY
+        assert await delivery.run_once(_context()) == 0
+        assert _reported(found) == [("delivered", kept)]
+        assert (found.reports[0]["kind"], await _open(pool)) == ("pull", None)
+
+    _run(store_dsn, body)
+
+
 @pytest.mark.parametrize("answer", [None, INACTIVE, UNSENT], ids=["id_conflict", "state_conflict", "lost"])
 def test_a_job_added_after_an_update_is_not_reported_with_the_prompt_of_the_older_runner(
     store_dsn: str, rig: Any, hub: Any, answer: Exception | None
@@ -1045,6 +1081,114 @@ def _named(monkeypatch: pytest.MonkeyPatch, named: bool) -> None:
     monkeypatch.setattr(delivery, "current_guest", current)
 
 
+async def _acceptance(pool: AsyncConnectionPool[Any], ctx: Any, attempt: str | None) -> None:
+    """The journal reads that the session took `PROMPT`, in a record that names the registration it took, or none."""
+    record = {"state": "prompt_accepted", "prompt_id": PROMPT}
+    if attempt is not None:
+        record["attempt"] = attempt
+    async with pool.connection() as conn, conn.transaction():
+        found = await records.get(conn, MAIN)
+        assert found is not None
+        await credentials_state.observe(None, conn, found, record)
+        page = await _observe(conn, ctx, record)
+    page.committed()
+
+
+@pytest.mark.parametrize(
+    ("rows", "arrives", "accepts", "got"),
+    [
+        (((), (LATE,)), 1, 1, [KEY, LATE]),  # red before: the further row was not reported, so it woke a second time
+        (((LATE,), ()), 0, 0, [KEY, LATE]),
+        (((LATE,), ()), 1, 1, [KEY]),
+        (((), (LATE,)), 1, None, [KEY]),  # the record names no registration: only what both named
+        (((), (LATE,)), 1, 2, [KEY]),  # one this runner did not send
+    ],
+    ids=["a row more", "a row less, never sent", "a row less", "older guest", "unknown registration"],
+)
+def test_the_acceptance_tells_which_registration_s_rows_are_reported(
+    store_dsn: str,
+    rig: Any,
+    hub: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    rows: tuple[tuple[str, ...], tuple[str, ...]],
+    arrives: int,
+    accepts: int | None,
+    got: list[str],
+) -> None:
+    """Two registrations of one order, whose refused rows changed between them. One never reaches the guest, the guest
+    takes the other one, and its answer is lost. The daemon restarts, and the hub lists the order no more: what the
+    session got is reported, no row less and none too many."""
+    _named(monkeypatch, True)
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool, answers=False)
+        rig(Locking(env))
+        found = hub([*(_order(*marks) for marks in rows), []], [{"state": "open"}, TAKEN])
+        await _idle(pool)
+        ctx = _context()
+        for index in range(2):
+            env.failure = None if index == arrives else UNSENT
+            assert await delivery.run_once(ctx) == 1
+        attempts = [*env.attempts, delivery._attempt()]
+        await _acceptance(pool, ctx, None if accepts is None else attempts[accepts])
+        assert await delivery.run_once(_context()) == 0
+        assert _reported(found)[-1] == ("delivered", got)
+        assert await _open(pool) is None
+
+    _run(store_dsn, body)
+
+
+def test_an_acceptance_read_while_the_retry_is_answered_keeps_what_the_session_got(
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The session takes the first registration, whose answer was lost, just before the guest answers the second one,
+    which names a row less, `state_conflict`: that answer knows less than the acceptance and changes nothing."""
+    _named(monkeypatch, True)
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool, answers=False)
+        rig(Locking(env))
+        found = hub([_order(LATE), _order()], [{"state": "open"}, TAKEN])
+        await _idle(pool)
+        ctx = _context()
+        assert await delivery.run_once(ctx) == 1
+        register = env.client
+
+        async def client(row: Any) -> Any:
+            guest = await register(row)
+            take = guest.register_prompt
+
+            async def register_prompt(*args: Any, **values: Any) -> None:
+                await _acceptance(pool, ctx, env.attempts[0])
+                await take(*args, **values)
+
+            guest.register_prompt = register_prompt
+            return guest
+
+        monkeypatch.setattr(env, "client", client)
+        assert await delivery.run_once(ctx) == 1
+        assert env.refused == 1
+        assert _reported(found)[-1] == ("delivered", [KEY, LATE])
+
+    _run(store_dsn, body)
+
+
+def test_what_the_registrations_named_is_kept_in_their_order_and_bounded() -> None:
+    first, second, third = (delivery._attempt() for _ in range(3))
+    sent = acting.sent_with(None, first, [KEY])
+    sent = acting.sent_with(sent, second, [KEY])
+    assert sent == [{"first": first, "last": second, "covers": [KEY]}]  # one entry for the same rows
+    assert acting.sent_with(sent, None, [LATE]) == sent
+    sent = acting.sent_with(sent, third, [LATE])
+    assert [acting.named_by(sent, one) for one in (first, second, third.upper())] == [[KEY], [KEY], [LATE]]
+    assert acting.named_by(None, first) is None
+    for index in range(acting.SENT_ITEMS):
+        sent = acting.sent_with(sent, delivery._attempt(), [(KEY, LATE)[index % 2]])
+    assert len(sent) == acting.SENT_ITEMS
+    assert acting.named_by(sent, first) is None  # pushed out: the list of what all named stays
+
+
 def test_a_new_job_beside_a_refused_list_is_not_handed_twice(
     store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1133,11 +1277,10 @@ def test_a_new_job_beside_a_list_an_older_guest_refused_is_handed_again(
     _run(store_dsn, body)
 
 
-@pytest.mark.parametrize("answer", [UNKNOWN, INACTIVE], ids=["not_found", "state_conflict"])
-def test_a_job_of_a_refused_list_waits_for_nothing_when_the_guest_refuses_the_next_registration(
-    store_dsn: str, rig: Any, hub: Any, answer: Exception
+def test_a_job_of_a_refused_list_waits_for_nothing_when_the_guest_does_not_know_the_session(
+    store_dsn: str, rig: Any, hub: Any
 ) -> None:
-    """The runner read the refusal of the first registration, and the guest refuses the second one itself: it holds
+    """The runner read the refusal of the first registration, and the guest answers the second one `not_found`: it holds
     neither, so the job the hub lists under another ID by now is handed at once."""
 
     async def body(pool: AsyncConnectionPool[Any]) -> None:
@@ -1150,7 +1293,7 @@ def test_a_job_of_a_refused_list_waits_for_nothing_when_the_guest_refuses_the_ne
         ctx = _context()
         await _refusal(pool, ctx, None)
         env.held.clear()
-        env.failure = answer
+        env.failure = UNKNOWN
         assert await delivery.run_once(ctx) == 1
         env.failure = None
         assert await delivery.run_once(ctx) == 1
@@ -1160,15 +1303,15 @@ def test_a_job_of_a_refused_list_waits_for_nothing_when_the_guest_refuses_the_ne
     _run(store_dsn, body)
 
 
-@pytest.mark.parametrize("named", [True, False], ids=["names the attempt", "older guest"])
 @pytest.mark.parametrize("storing", [False, True], ids=["stored", "being stored"])
 def test_a_refusal_read_while_the_retry_is_answered_releases_the_jobs(
-    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch, *, named: bool, storing: bool
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch, storing: bool
 ) -> None:
-    """The guest answers the second registration `id_conflict` and refuses the first one right after; the runner reads
-    that refusal before it stored the answer, or is storing it just then. The prompt is refused, and its second job,
-    listed under an ID of its own by now, is handed at once."""
-    _named(monkeypatch, named)
+    """The guest answers the second registration `id_conflict` and refuses the first one right after, by its attempt;
+    the runner reads that refusal before it stored the answer, or is storing it just then. The prompt is refused, and
+    its second job, listed under an ID of its own by now, is handed at once. A refusal that names no attempt may be an
+    old one and releases nothing (`test_a_refusal_without_an_attempt_releases_no_job_the_guest_may_hold`)."""
+    _named(monkeypatch, True)
 
     async def body(pool: AsyncConnectionPool[Any]) -> None:
         env = Once(pool, answers=False)
@@ -1260,36 +1403,76 @@ def test_a_refusal_read_before_the_retry_stays_when_the_guest_does_not_take_it(
 
 
 @pytest.mark.parametrize("named", [True, False], ids=["names the attempt", "older guest"])
-@pytest.mark.parametrize("accepted", [True, False], ids=["accepted", "refused"])
-def test_a_refusal_without_an_attempt_releases_no_job_of_a_text_the_guest_still_holds(
-    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch, *, named: bool, accepted: bool
+@pytest.mark.parametrize("accepted", [True, False], ids=["accepted", "rested"])
+@pytest.mark.parametrize("taken", [False, True], ids=["id_conflict", "state_conflict"])
+@pytest.mark.parametrize("read", [("before",), ("under way",), ("before", "under way"), ("after",)], ids=" and ".join)
+def test_a_refusal_without_an_attempt_releases_no_job_the_guest_may_hold(
+    store_dsn: str,
+    rig: Any,
+    hub: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    read: tuple[str, ...],
+    taken: bool,
+    named: bool,
+    accepted: bool,
 ) -> None:
-    """A runner from before the attempts registered the prompt several times: the guest refused one of them, which the
-    runner read, and still holds another with both jobs. It answers the next registration, with one job less,
-    `id_conflict`. Red before: the old refusal counted again, and the second job, listed under an ID of its own by now,
-    was handed while the guest holds it. It waits until the guest accepts or refuses the text it holds."""
+    """A runner from before the attempts registered the prompt several times: the guest refused some of them, and holds
+    another with both jobs, or accepted it and the runner has not read that. The old refusals are read before the next
+    registration, while it is under way or after its answer, which is `id_conflict` for one job less and
+    `state_conflict` for the same text. Red before: the refusal counted, and the second job, listed under an ID of its
+    own by now, was handed while the guest has it. It waits for the acceptance, at most `PENDING_S` of rest."""
     _named(monkeypatch, False)
 
     async def body(pool: AsyncConnectionPool[Any]) -> None:
         env = Once(pool, answers=False)
         rig(Locking(env))
+        clock = [1000.0]
+        monkeypatch.setattr(delivery, "_now", lambda: clock[0])
         late = _jobs(LATE, prompt=LATE)
-        found = hub([_jobs(KEY, LATE), _jobs(KEY), late, late], [{"state": "open"}, TAKEN])
+        again = _jobs(KEY, LATE) if taken else _jobs(KEY)
+        found = hub([_jobs(KEY, LATE), again, late, late], [{"state": "open"}, TAKEN])
         await _idle(pool)
         ctx = _context()
         assert await delivery.run_once(ctx) == 1
-        await _refusal(pool, ctx, None)
+        if "before" in read:
+            await _refusal(pool, ctx, None)
         assert PROMPT in env.held  # of the other registration
         _named(monkeypatch, named)
+        register = env.client
+        answered: list[str] = []
+
+        async def client(row: Any) -> Any:
+            guest = await register(row)
+            take = guest.register_prompt
+
+            async def register_prompt(*args: Any, **values: Any) -> None:
+                if "under way" in read:
+                    await _refusal(pool, ctx, None)
+                try:
+                    if taken:
+                        raise INACTIVE  # as for a text it accepted
+                    await take(*args, **values)
+                except GuestRefused as refused:
+                    answered.append(refused.error)
+                    raise
+
+            guest.register_prompt = register_prompt
+            return guest
+
+        monkeypatch.setattr(env, "client", client)
         assert await delivery.run_once(ctx) == 1
-        assert env.refused == 1  # `id_conflict`
+        assert (answered, acting.RETRIES) == (["state_conflict" if taken else "id_conflict"], {})
+        monkeypatch.setattr(env, "client", register)
+        if "after" in read:
+            await _refusal(pool, ctx, None)
         env.answers = True
         assert await delivery.run_once(ctx) == 1
         assert [prompt for _session, prompt, _text in env.prompts] == [PROMPT]
         if accepted:
             await _ended(pool)
         else:
-            await _refusal(pool, ctx, None)
+            clock[0] += delivery.PENDING_S
         assert await delivery.run_once(ctx) == 1
         assert _reported(found)[1:] == [("delivered", [LATE])]
         assert [prompt for _session, prompt, _text in env.prompts] == [PROMPT, *([] if accepted else [LATE])]
@@ -1499,23 +1682,15 @@ def test_a_refusal_read_while_the_answer_is_not_stored_yet_releases_the_jobs(
     _run(store_dsn, body)
 
 
-@pytest.mark.parametrize("named", [True, False], ids=["names the attempt", "older guest"])
 @pytest.mark.parametrize("again", [False, True], ids=["rolled back", "read again"])
 @pytest.mark.parametrize("savepoint", [True, False], ids=["savepoint", "transaction"])
 def test_a_refusal_whose_storing_was_rolled_back_counts_only_once_it_is_read_again(
-    store_dsn: str,
-    rig: Any,
-    hub: Any,
-    monkeypatch: pytest.MonkeyPatch,
-    *,
-    named: bool,
-    again: bool,
-    savepoint: bool,
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch, *, again: bool, savepoint: bool
 ) -> None:
     """The answer of the second registration waits to be stored while the journal reads the refusal of the first one,
     and the record's savepoint or the whole transaction is rolled back. Red before: the refusal counted all the same,
     and the second job was handed although the store knows of none. Read again and committed, it releases the job."""
-    _named(monkeypatch, named)
+    _named(monkeypatch, True)
 
     async def body(pool: AsyncConnectionPool[Any]) -> None:
         env = Shut(pool, answers=False)
