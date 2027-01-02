@@ -36,7 +36,8 @@ def upkeep(rounds: int) -> Any:
     """The daemon's task `vm-upkeep` from its start, for `rounds` rounds."""
 
     async def body(manager: VmManager) -> str:
-        context = SimpleNamespace(stopping=asyncio.Event(), log=io.StringIO(), **{tasks.MANAGER_KEY: manager})
+        log = io.StringIO()
+        context = SimpleNamespace(stopping=asyncio.Event(), log=log, **{tasks.MANAGER_KEY: manager})
         waits: list[float] = []
 
         async def wait(timeout: float) -> None:
@@ -46,7 +47,7 @@ def upkeep(rounds: int) -> Any:
 
         manager.wait_upkeep = wait  # type: ignore[method-assign]
         await tasks.run_upkeep(context)
-        return context.log.getvalue()
+        return log.getvalue()
 
     return body
 

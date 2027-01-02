@@ -490,7 +490,7 @@ class Pooled:
     state: str
     created_at: datetime
     disk_gib: int | None = None
-    """The disk its clone got; None when that was not recorded."""""
+    """The disk its clone got; None when that was not recorded."""
 
 
 POOL_COLUMNS = "lima_name, slot, image, memory_mib, state, created_at, disk_gib"

@@ -85,9 +85,7 @@ def test_scrub_param(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(("golden_gib", "booked"), [(15, 60), (60, 60), (100, 100)])
-def test_a_vm_books_the_disk_of_its_golden_when_that_is_larger(
-    harness: Harness, golden_gib: int, booked: int
-) -> None:
+def test_a_vm_books_the_disk_of_its_golden_when_that_is_larger(harness: Harness, golden_gib: int, booked: int) -> None:
     """A VM of 4 cores: 60 GiB from a 15 GiB golden, and the golden's own disk from a larger one of an older
     build - in the clone and in the row; while it is cloned it is charged what a start takes, 16 GiB, whatever its disk
     could grow to (`Slots.disk_in_flight`, ADR-2928)."""

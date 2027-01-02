@@ -577,7 +577,7 @@ def test_a_work_vm_sees_the_growth_a_restart_holds(harness: Harness, monkeypatch
         start = manager._start_assigned
 
         async def room() -> int:
-            found = await measured(0)
+            found = await measured()
             assert found is not None
             return found.room_mib() // 1024
 

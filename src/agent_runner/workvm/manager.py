@@ -1748,7 +1748,6 @@ async def _no_refresh_disk() -> int:
     return 0
 
 
-
 class WorkVms:
     outdated: str | None = None
     """The `ready` work image when it is outdated and its alarm was logged (HOT-60, `image_check`), else None."""

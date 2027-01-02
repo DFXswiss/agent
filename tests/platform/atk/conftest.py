@@ -176,7 +176,7 @@ async def provision(lima: Lima, golden: str, home: Path, index: int) -> LimaVm:
     env = VmEnv(lima=lima, db=None, settings=settings, tokens=TokenStore(home), physical_mib=lambda: 0)
     token = secrets.token_urlsafe(32)
     vm_id = f"vm-{secrets.token_hex(4)}"
-    name = await Provisioner(env).create(GoldenRef("atk", golden), vm_id=vm_id, token=token, pool=True)
+    name = await Provisioner(env).create(GoldenRef("atk", golden), vm_id=vm_id, token=token)
     directory = await env.instance_dir(name)
     return LimaVm(lima, name, vm_id, token, os.path.join(directory, "sock", "agent-guest.sock"), directory)
 
