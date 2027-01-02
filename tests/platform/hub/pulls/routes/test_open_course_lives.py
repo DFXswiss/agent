@@ -5,6 +5,7 @@ the core reader keeps, and each case of `merged` and of GitHub's events."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
@@ -245,6 +246,60 @@ def test_a_failure_or_a_hold_after_a_failure_that_asked_later_changes_nothing(
     story.later(lives.RETRY.total_seconds())
     assert story.read() == 0
     assert (state(story, CORE)[2], len(told)) == ("not_installed", 2)
+
+
+@pytest.mark.parametrize(
+    ("ends", "code"),
+    [(None, None), (covered_reader.Refused("forbidden"), "forbidden"), (GitHubAppError("throttled"), "not_installed")],
+    ids=["answer", "failure", "hold"],
+)
+def test_a_read_that_asked_later_counts_also_after_the_failure_of_the_one_before(
+    story: Story, monkeypatch: pytest.MonkeyPatch, ends: Exception | None, code: str | None
+) -> None:
+    """The two hubs end in the order they asked: the later answer ends the failure, the later failure replaces it, and
+    the later hold is said beside it."""
+    later = {"at": story.desk.hub.clock() + lives.AGAIN, "repo": story.repos[COVERED]}
+    story.seed.run("UPDATE hub.pull_life_repo SET due_at = %(at)s WHERE repo_id = %(repo)s", later)
+    other, ask = lives.Reader(story.app, story.scope), story.reader._page
+    told: list[Any] = []
+    monkeypatch.setattr(frames, "send", told.append)
+
+    async def both() -> list[int]:
+        begun, overtaking, ended = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        async def first(*_asked: Any) -> Any:
+            begun.set()
+            await overtaking.wait()
+            raise covered_reader.Refused("not_installed")
+
+        async def second(*asked: Any) -> Any:
+            overtaking.set()
+            await ended.wait()
+            if ends is not None:
+                raise ends
+            return await ask(*asked)
+
+        async def before() -> int:
+            done = await other.run(story.context)
+            ended.set()
+            return done
+
+        async def after() -> int:
+            await begun.wait()
+            story.desk.hub.clock.advance(5)
+            return await story.reader.run(story.context)
+
+        monkeypatch.setattr(other, "_page", first)
+        monkeypatch.setattr(story.reader, "_page", second)
+        return await asyncio.gather(before(), after())
+
+    assert asyncio.run(both()) == [0, int(ends is None)]
+    retry = lives.RETRY.total_seconds()
+    due = {None: lives.AGAIN.total_seconds(), "forbidden": retry, "not_installed": retry - 5}[code]
+    assert state(story, CORE) == (ends is None, due, code)
+    held = "SELECT failed_at IS NOT NULL, held_since IS NOT NULL FROM hub.pull_life_repo WHERE repo_id = %s"
+    assert story.desk.fleet.rows(held, story.repos[CORE]) == [(code is not None, code == "not_installed")]
+    assert len(told) == 2
 
 
 @pytest.mark.parametrize("failed", [True, False], ids=["a later failure", "no failure"])
