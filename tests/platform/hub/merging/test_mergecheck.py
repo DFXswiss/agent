@@ -2,8 +2,8 @@
 checks were green on the content the base will have, several of them with one run, and the one that turns them red ends.
 
 `Checked` plays GitHub, its runners and the mirror around the executor and the job `merging.check`: the base with the
-pull requests it holds, the branch of a group, and the light runs of each commit, which are red where `broken` says so of
-the pull requests in it. At every merge of the hub it checks what the rule promises: the base does not turn red."""
+pull requests it holds, the branch of a group, and the light runs of each commit, which are red where `broken` says so
+of the pull requests in it. At every merge of the hub it checks what the rule promises: the base does not turn red."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ import pytest
 from agent_hub.merging import basetake, mergecheck, requests
 from agent_hub.merging.mergecheck import Built, Member, Order, Seen, State, Verdict
 from agent_hub.merging.policy import Pinned, Written
+from agent_hub.pulls import owner
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.merging.support import Writer, ask, grant, repo_id, set_pull
 from tests.platform.hub.merging.test_basetake import STEP, World, _audits, _ended, sha
@@ -152,12 +153,59 @@ def world(checkpoints: Checkpoints) -> Checked:
     return Checked(checkpoints)
 
 
-def test_a_head_that_contains_the_newest_base_merges_at_once(world: Checked) -> None:
+def test_a_head_that_contains_the_newest_base_is_checked_as_well(world: Checked) -> None:
+    """Its own light checks judged neither the whole lists of the release gate nor the time of the merge."""
     world.open(1, "a.py")
     ident = world.request(1)
     world.turn()
-    assert _ended(world, ident) == ("merged", None)
-    assert world.groups == []
+    assert _ended(world, ident) == ("queued", requests.CHECK_WAIT)
+    assert world.finished({1: ident}) == {1: "merged"}
+    assert world.groups == [(1,)]
+
+
+@pytest.mark.parametrize(
+    ("left", "ignored", "held"),
+    [
+        (timedelta(minutes=-1), None, True),
+        (timedelta(minutes=30), None, True),
+        (timedelta(hours=20), None, False),
+        (timedelta(minutes=-1), timedelta(days=2), False),
+        (timedelta(minutes=-1), timedelta(minutes=30), True),
+        (timedelta(minutes=-1), timedelta(days=40), True),
+    ],
+)
+def test_a_row_that_gets_too_old_blames_nobody_and_its_renewal_merges(
+    checkpoints: Checkpoints, *, left: timedelta, ignored: timedelta | None, held: bool
+) -> None:
+    """Number 3 renews the row; the last run of the base was green. Without such a row 1 and 2 are red by themselves."""
+    world = Checked(checkpoints, broken=lambda content: 3 not in content and bool(content))
+    world.strict = False
+    now = world.hub.clock()
+    keys = (world.desk.org, repo_id(checkpoints))
+    world.desk.execute(
+        "INSERT INTO hub.core_list (org_id, repo_id, branch, list, path, seen_sha, seen_at)"
+        " VALUES (%s, %s, 'develop', 'response-times', 'x.csv', repeat('a', 40), %s)",
+        *(*keys, now),
+    )
+    world.desk.execute(
+        "INSERT INTO hub.core_list_row (org_id, repo_id, branch, list, entry, state, at, ignored_until)"
+        " VALUES (%s, %s, 'develop', 'response-times', 'GET /a', 'run', %s, %s)",
+        *(*keys, now - owner.MAX_AGE + left, None if ignored is None else now + ignored),
+    )
+    asked = world.behind(1, 2)
+    world.run(world.tip, "success")
+    if not held:
+        assert world.finished(asked) == {1: "refused", 2: "refused"}
+        return
+    for _ in range(60):
+        if world.kept.commit is not None:
+            world.run(world.kept.commit)
+        world.turn()
+    assert world.kept.blamed == ()
+    assert {_ended(world, ident) for ident in asked.values()} == {("queued", requests.CHECK_WAIT)}
+    assert len(world.groups) <= 3  # all of them, then each alone, and nothing more until somebody else comes
+    world.open(3, "own3.py")
+    assert world.finished({3: world.request(3)}) == {3: "merged"}
 
 
 def test_several_wait_for_one_run_and_then_merge_without_a_base_merge(world: Checked) -> None:

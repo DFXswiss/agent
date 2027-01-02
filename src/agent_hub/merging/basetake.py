@@ -633,8 +633,9 @@ _TAKEN_IN = (
 
 def leads(connection: Connection, *, org: UUID, repo: str, number: int, pull: UUID, now: datetime) -> bool:
     """Whether the hub itself brings the pull request forward now: a base merge of it holds the place, or its request
-    waits for one, for a session, for a read or for the check of its merge result (`mergecheck`). The guard of open pull requests then wakes no session
-    (`agent_hub.openpulls.store`). Not with `UNCONFIRMED`, where the hub does nothing more until something moves."""
+    waits for one, for a session, for a read or for the check of its merge result (`mergecheck`). The guard of open
+    pull requests then wakes no session (`agent_hub.openpulls.store`). Not with `UNCONFIRMED`, where the hub
+    does nothing more until something moves."""
     keys = {"pull": pull, "org": org, "repo": repo.lower(), "number": number, "now": now}
     keys["waits"] = sorted((WAITS - {UNCONFIRMED}) | {requests.CHECK_WAIT})
     return bool(cast(tuple[bool], connection.execute(_TAKEN_IN, keys).fetchone())[0])

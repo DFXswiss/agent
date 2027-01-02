@@ -693,7 +693,7 @@ Nor does it hold for the comparisons of H-54: every build of a conflicting coord
 | H-127 | ≤ 3 × the builds of B of pulls of the hub's own accounts, 1 more per 20 directories only from 300 files on |
 | H-128 | One per base merge, each with one exchange of H-07 (`workflows` is never kept); for a merge owner H-105 to H-108 too |
 | H-129 | One per head of `light.PLATFORM` the hub checks and per new start; one more per 30 s while GitHub names none |
-| H-130 | Per group 2 and one per member, each with one exchange of H-07 (`workflows` is never kept); ≤ 10 fresh groups an hour and base, and the search after a red one |
+| H-130 | Per group 2 and one per member, each with one exchange of H-07; ≤ 10 fresh groups an hour, more after a red one |
 | H-131 | One per light workflow and group |
 
 Notes to the formulas:

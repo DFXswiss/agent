@@ -1,6 +1,6 @@
 """The two list checks of the release gate, early: on a pull request into develop and on develop itself.
 
-    python3 -I scripts/list_checks.py --hold all|own [--base <commit>] [--rows] [--json <file>]
+    python3 -I scripts/list_checks.py --hold all|own [--ahead <minutes>] [--base <commit>] [--rows] [--json <file>]
 
 The release `staging` -> `main` needs a fresh row of every heavy test run and of every endpoint (ADR-2559). This script
 judges the files of its own checkout by the same code (`scripts/heavy_results_check.py`,
@@ -19,6 +19,10 @@ It starts no test and measures nothing. The part `platform tests` of `platform-p
   - a row that is too old, when the base has no row of that name or one that still passes now: time alone would have
     made the row of the base old as well.
   Every other reason is named and holds nothing: the row was old or red without the change.
+
+`--ahead` (with `all`) judges a list that holds nothing now once more at that many minutes from now. The check of a
+merge result asks so (ADR-1660 section 4): develop judges the same content some time later, and a row that gets too old
+in between has to show before the merge.
 
 `scripts/response_times_touched.py` judges beside it that the change renewed the endpoints it touches.
 
@@ -255,6 +259,16 @@ def result(
     return entry(judged.context, "success", judged.message, "notice", soon), report, left
 
 
+def later(read: Read, before: Before, root: Path, now: datetime, minutes: int) -> tuple[dict[str, str], str] | None:
+    """The entry and the report of a list that holds the release `minutes` after `now` (`--ahead`), None when it holds
+    nothing then either."""
+    found, report, _left = result(read(root, now + timedelta(minutes=minutes)), root, None, before)
+    if found["state"] == "success":
+        return None
+    words = f"Within {minutes} minutes"
+    return {**found, "description": f"{words}: {found['description']}"[:MESSAGE]}, f"{words}:\n\n{report}"
+
+
 def of_rows(root: Path, base: str, now: datetime, brought: Sequence[tuple[str, str]]) -> tuple[dict[str, str], str]:
     """The entry and the report of the check `ROWS`; `brought`: the runs whose missing or red row the change itself
     brings, each with its reason as the list of the heavy runs says it. While one run has no row yet the state is
@@ -310,10 +324,13 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
     parser.add_argument("--hold", choices=("all", "own"), required=True, help="which reasons fail the call")
     parser.add_argument("--base", help=f"what `own` compares with, else {due.BASE}, or {due.BUNDLE_BASE} without it")
     parser.add_argument("--rows", action="store_true", help=f"with `own`: judge the heavy rows apart, as `{ROWS}`")
+    parser.add_argument("--ahead", type=int, default=0, metavar="MINUTES", help="with `all`: judge that much later too")
     parser.add_argument("--json", type=Path, help="write the commit statuses to this file")
     args = parser.parse_args(argv)
     if args.rows and args.hold != "own":
         parser.error("--rows needs --hold own")
+    if args.ahead and (args.hold != "all" or args.ahead < 0):
+        parser.error("--ahead needs --hold all and a number of minutes above 0")
     now = now or datetime.now(UTC).replace(microsecond=0)
     compared = due.base_of(root, args.base)
     base = compared if args.hold == "own" else None
@@ -324,6 +341,8 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
         try:
             found, report, left = result(read(root, now), root, base, before, apart)
             brought += left
+            if args.ahead and found["state"] == "success":
+                found, report = later(read, before, root, now, args.ahead) or (found, report)
         except UNJUDGED as error:
             found, report = unjudged(context, error)
         entries.append(found)

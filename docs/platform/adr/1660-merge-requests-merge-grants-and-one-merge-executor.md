@@ -557,11 +557,15 @@ Two pull requests can each be green and turn the base red together: their light 
 So the hub's own automatic requests merge only where the light checks were green on the content the base will have.
 This holds in DFXswiss/agent first (`mergecheck.REPOSITORIES`); there it takes the place of the base merge above, so nothing is merged into the head and no new head has to be checked.
 
-- **When a request merges**: its head contains the newest base, so its own light checks saw exactly the result; or it is in a group whose merge result was green.
+- **When a request merges**: it is in a group whose merge result was green, also when its head contains the newest base.
+  The light checks of a head judge only what the head itself brings to the two lists of the release gate, and may be hours old; #5541 merged so and develop was red.
   Every other request waits `queued` with `merge_check`, and the guard of open pull requests wakes no session for it.
 - **One run for several**: the job `merging.check` merges up to 30 waiting requests, the oldest first, into the branch `merge-check/<base>` at the newest base it knows, and starts the light workflows there once.
   A fresh group begins every six minutes at most, so the wait is bounded and the number of runs does not follow the number of pull requests.
   The branch is deleted and created, never moved by force, and its merges carry GitHub's mark that starts no workflow.
+- **Judged as the base judges**: on the branch of a group every reason of the two lists of the release gate fails the run, as on the base, at the time of the run and 45 minutes later (`scripts/list_checks.py --ahead`, `mergecheck.AHEAD_MINUTES`).
+  So a row that gets too old before the base's own run ends shows before the merge.
+  Until such a row is renewed the hub merges nothing but its renewal; nobody is blamed for it, because the hub counts a base with such a row as red itself (`mergecheck.AGED`).
 - **The result ends when the base moves**: the hub follows the heads of the base back to the commit the group began at (`hub.core_branch_head`).
   Only merges of the group's own members may lie between; any other head, a head it cannot follow back, or a member that ended without its merge voids the result, and the rest is checked again.
 - **Red**: the next group is the first half of the red one, and a green half merges.

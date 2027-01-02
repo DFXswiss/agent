@@ -55,8 +55,8 @@ def test_every_operation_that_writes_has_its_write_paths_or_mutations_and_no_oth
 
 def test_no_write_path_or_mutation_moves_a_ref_outside_the_authorized_merge() -> None:
     for name, paths in WRITES.items():
-        if name in ("measuring.results", "merge.check"):  # its own branch alone (`test_results.py`, `test_merge_check.py`)
-            continue
+        if name in ("measuring.results", "merge.check"):
+            continue  # each writes its own branch alone (`test_results.py`, `test_merge_check.py`)
         for _method, pattern in paths:
             for ref_update in ("git/refs", "git/refs/heads/develop", "merges", "contents/README.md"):
                 assert pattern.fullmatch(ref_update) is None, name

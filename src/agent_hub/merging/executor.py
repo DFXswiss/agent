@@ -115,8 +115,8 @@
   takes no pass from the others of its base (`_goes_on`), and its wait ends after `basetake.HELD_SECONDS` also during a
   freeze or without a writer (`_settle_overdue`).
 - **The merge result is checked** (`_based`, `agent_hub.merging.mergecheck`, ADR-1660 section 4): in the repositories it
-  names this takes the place of the rule before. A request merges only where the light checks were green on what the base
-  will have; else it waits `queued` without an attempt for the job `merging.check`, which checks several together.
+  names this takes the place of the rule before. A request merges only where the light checks were green on what the
+  base will have; else it waits `queued` without an attempt for the job `merging.check`, which checks several together.
 - **In the merge queue** (ADR-1471): a base that requires GitHub's merge queue refuses the direct write; the writer
   enqueues the pinned head, and the request waits `queued` with the reason `enqueued` and `enqueued_at`, without an
   attempt (also an enqueue whose answer was lost: GitHub may hold it). It is looked at again at most every
@@ -1810,9 +1810,7 @@ def _based(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], asse
         if fresh[CANCEL]:  # the row lock is taken, the audit lock comes last in `_settle` (note 13)
             ended = _settle(connection, fresh, "cancelled", now)
         else:
-            checked, found = mergecheck.judge(connection, fresh) if mergecheck.covers(fresh) else (False, None)
-            if not checked:
-                found = basetake.judge(connection, fresh, now)
+            found = mergecheck.holds(connection, fresh, now)
             if found is None:
                 return None
             ended = found.reason
@@ -1823,10 +1821,7 @@ def _based(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], asse
                 ended = _conclude(connection, fresh, "refused", ended, now, told=told)
     if found is None:
         return _proven(pool, clock, row, ended)  # `merged` where the hub's facts prove it (`PROVEN`)
-    if found.reason == mergecheck.WAIT:
-        wake(mergecheck.CHECK_JOB)
-    if found.reason in basetake.WAITS or found.reason == policy.FACTS_PENDING:
-        basewait.waits()
+    _told_wait(found.reason)
     if found.again is not None:
         _reread(pool, found.again, now)
     if found.call is not None:
@@ -1834,6 +1829,14 @@ def _based(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], asse
     if found.reason in basetake.ENDS:
         basewait.moved()  # it gave its place free (`basetake._end`)
     return _proven(pool, clock, row, ended)
+
+
+def _told_wait(reason: str) -> None:
+    """Tell what brings a request forward that waits for its base with `reason`."""
+    if reason == mergecheck.WAIT:
+        wake(mergecheck.CHECK_JOB)
+    if reason in basetake.WAITS or reason == policy.FACTS_PENDING:
+        basewait.waits()
 
 
 def _reread(pool: Pool, pull: UUID, now: datetime) -> None:

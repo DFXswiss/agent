@@ -1,10 +1,11 @@
-"""U-HUB-merging (timing, ADR-1191 section 6): every statement of the check of the merge result (ADR-1660 section 4) stays
-below the maximum on the volume of the executor's job (`test_merging_timing.VOLUME`, `JOB_VOLUME`), with 200 requests
-that wait for the check, the 20,000 heads of a base and 60,000 workflow runs of its repository."""
+"""U-HUB-merging (timing, ADR-1191 section 6): every statement of the check of the merge result (ADR-1660 section 4)
+stays below the maximum on the volume of the executor's job (`test_merging_timing.VOLUME`, `JOB_VOLUME`), with
+200 requests that wait for the check, the 20,000 heads of a base and 60,000 workflow runs of its repository."""
 
 from __future__ import annotations
 
 import time
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -13,6 +14,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.merging import mergecheck
+from agent_hub.pulls import owner as pull_owner
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, figures
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
@@ -21,6 +23,8 @@ from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 from tests.platform.hub.quiet import quiet
 
 HEADS, CALLS = 20000, 50
+ROWS = 2000
+"""The rows of the lists of the base, none of them too old, so every one is read."""
 FILES = [".github/workflows/platform-pr-check.yml", ".github/workflows/platform-static.yml"]
 OWN = f"""
 INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin, policy_version,
@@ -31,8 +35,14 @@ INSERT INTO hub.core_branch_head (branch_id, org_id, head_sha, before_sha, seen_
 SELECT b.id, b.org_id, lpad(to_hex(n), 40, '0'), lpad(to_hex(n - 1), 40, '0'), %(now)s
   FROM hub.core_branch b, generate_series(1, {HEADS}) n WHERE b.org_id = %(org)s AND b.name = 'develop'
   AND b.repo_id = (SELECT id FROM hub.core_repo WHERE org_id = %(org)s AND full_name = 'dfxswiss/agent');
-INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id, status, conclusion,
-  linked_numbers, created_at, fact_digest, seq, as_of, written_at, source, owner)
+INSERT INTO hub.core_list (org_id, repo_id, branch, list, path, seen_sha, seen_at)
+SELECT org_id, id, 'develop', 'response-times', 'x.csv', repeat('a', 40), %(now)s FROM hub.core_repo
+  WHERE org_id = %(org)s AND full_name = 'dfxswiss/agent' ON CONFLICT DO NOTHING;
+INSERT INTO hub.core_list_row (org_id, repo_id, branch, list, entry, state, at)
+SELECT r.org_id, r.id, 'develop', 'response-times', 'GET /measured/' || n, 'run', %(now)s
+  FROM hub.core_repo r, generate_series(1, {ROWS}) n WHERE r.org_id = %(org)s AND r.full_name = 'dfxswiss/agent';
+INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id, status,
+  conclusion, linked_numbers, created_at, fact_digest, seq, as_of, written_at, source, owner)
 SELECT 7000000 + n, 4242, lpad(to_hex(n / 3), 40, '0'), 1, CASE n %% 3 WHEN 0 THEN '{FILES[0]}' WHEN 1 THEN '{FILES[1]}'
   ELSE '.github/workflows/other.yml' END, 7000000 + n, 'completed', 'success', '{{}}', %(now)s, sha256('x'), 1, %(now)s,
   %(now)s, 'delivery', 'dfxswiss' FROM generate_series(3, {HEADS * 3}) n
@@ -62,7 +72,8 @@ def test_every_statement_of_the_merge_check_stays_below_the_maximum(
     }
     for statement in [*volume.JOB_VOLUME.split(";"), *OWN.split(";")]:
         owner.execute(statement, values if "%(" in statement else None)
-    quiet(migrated_db, *volume.SEEDED, "hub.core_branch", "hub.core_branch_head", "hub.gh_workflow_run")
+    seeded = ("hub.core_branch", "hub.core_branch_head", "hub.core_list_row", "hub.gh_workflow_run")
+    quiet(migrated_db, *volume.SEEDED, *seeded)
     repos = {"repos": list(mergecheck.REPOSITORIES)}
     names = {"org": org, "repo": "dfxswiss/agent", "base": "develop"}
     with hub.pool.connection() as connection:
@@ -90,6 +101,13 @@ def test_every_statement_of_the_merge_check_stays_below_the_maximum(
             "WAY": (mergecheck.WAY, way),
             "LAST": (mergecheck.LAST, {**names, "branch": base[0]}),
             "RUNS": (mergecheck.RUNS, (4242, [_sha(2), _sha(9000)], "dfxswiss", FILES, mergecheck.RUNS_READ)),
+            "AGED": (
+                mergecheck.AGED,
+                {
+                    **{"repo_id": base[6], "base": "develop", "now": now, "ahead": timedelta(minutes=45)},
+                    **{"age": pull_owner.MAX_AGE, "ignore": pull_owner.IGNORE_AHEAD},
+                },
+            ),
             "KEEP": (mergecheck.KEEP, (Jsonb(mergecheck.dump(state)), base[0], None)),
             "DUE": (mergecheck.DUE, (idents,)),
             "REREAD": (f"{mergecheck.REREAD} RETURNING id", (now, base[6], 601)),
@@ -114,6 +132,7 @@ def test_every_statement_of_the_merge_check_stays_below_the_maximum(
         "WAY": mergecheck.MOST + 1,
         "LAST": 1,
         "RUNS": 4,
+        "AGED": 1,
         "KEEP": 1,
         "DUE": mergecheck.WAITING_READ,
         "REREAD": 1,

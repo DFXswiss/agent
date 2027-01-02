@@ -63,8 +63,9 @@ the merge writer, the coordination writes and the approval check - takes its tok
   `/git/refs` only by `measuring.results`, to its one branch and with the bodies of `results.Seen`; it finishes what an
   earlier client began only as the hub's own record names it, asked again before each of its two writes and for the
   repository of its token's key, `ScopedClient.recover`, `recovery_refused`; and by `merge.check`, which creates and
-  deletes the hub's branch `merge-check/<base>` alone, `merge_check.allowed`), refuses a commit status named like the approval check outside the role `approval` (`approval_forgery`) or like the result of a
-  review of a release outside the operation `status.release` (`release_forgery`), which in turn writes only
+  deletes the hub's branch `merge-check/<base>` alone, `merge_check.allowed`), refuses a commit status named like the
+  approval check outside the role `approval` (`approval_forgery`) or like the result of a review of a release
+  outside the operation `status.release` (`release_forgery`), which in turn writes only
   those (`RELEASE_CONTEXTS`, `body_refused` otherwise), sends with `run.display` only check runs that show something
   and carry no verdict's name (`agent_hub.dfx_app.display.refusal`, ADR-3794), sends with `ci.checks` only the check
   runs the hub's CI controller reports, `agent/ci` and `agent/<check>`, and no other verdict

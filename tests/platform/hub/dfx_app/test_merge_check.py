@@ -1,4 +1,4 @@
-"""The operation `merge.check` (ADR-1759 section 4): it writes the hub's branch `merge-check/<base>` and nothing else."""
+"""The operation `merge.check` (ADR-1759 section 4): it writes the hub's branch `merge-check/<base>` alone."""
 
 from __future__ import annotations
 

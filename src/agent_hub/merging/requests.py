@@ -214,12 +214,12 @@ REASON_TEXTS: dict[str, str] = {
         " the base into the pull request."
     ),
     "merge_check": (
-        "The light checks run on this pull request together with the newest base before the hub merges it, in one run for"
-        " several pull requests; the merge follows by itself once they are green."
+        "The light checks run on this pull request together with the newest base before the hub merges it, in one run"
+        " for several pull requests; the merge follows by itself once they are green."
     ),
     "merge_check_red": (
-        "The light checks are red on this pull request together with the newest base, in two runs, and green on the base"
-        " without it; merge the base into the pull request and repair what fails."
+        "The light checks are red on this pull request together with the newest base, in two runs, and green on the"
+        " base without it; merge the base into the pull request and repair what fails."
     ),
     "read_failed": (
         "One or more earlier reads from GitHub whether the pull request merged failed; the last one may have found no"

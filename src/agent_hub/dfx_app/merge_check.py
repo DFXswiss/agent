@@ -14,7 +14,9 @@ PREFIX = "merge-check/"
 """The branches of the operation; the name of the base follows."""
 SKIP = "[skip ci]"
 """GitHub starts no workflow for a push whose commit says so: only the hub's own dispatch runs on the branch."""
-_BRANCH = re.compile(rf"{re.escape(PREFIX)}[A-Za-z0-9][A-Za-z0-9._-]{{0,99}}(?:/[A-Za-z0-9][A-Za-z0-9._-]{{0,99}}){{0,3}}")
+_BRANCH = re.compile(
+    rf"{re.escape(PREFIX)}[A-Za-z0-9][A-Za-z0-9._-]{{0,99}}(?:/[A-Za-z0-9][A-Za-z0-9._-]{{0,99}}){{0,3}}"
+)
 _SHA = re.compile(r"[0-9a-f]{40}")
 _MESSAGE = re.compile(rf"Merge result of #[0-9]{{1,10}} {re.escape(SKIP)}")
 _REFS = "refs/heads/"

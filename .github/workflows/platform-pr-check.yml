@@ -462,6 +462,9 @@ jobs:
               exit 0
               ;;
             refs/heads/develop) hold=(all) ;;
+            # the merge result the hub checks before it merges (ADR-1660 section 4): as develop judges it, at the time
+            # of the merge and of develop's own run after it (`mergecheck.AHEAD_MINUTES`)
+            refs/heads/merge-check/develop) hold=(all --ahead 45) ;;
             # the queue judges one squashed commit, on which the rows the branch entered do not show
             refs/heads/gh-readonly-queue/*) hold=(own) ;;
             # `heavy test rows` (ADR-3478): no light check, so neither open runs nor a red verdict fail a step. The hub
@@ -1301,7 +1304,7 @@ jobs:
           contexts=("heavy results check" "response times check")
           case "$REF" in
             refs/heads/staging | refs/heads/main) exit 0 ;;
-            refs/heads/develop | refs/heads/gh-readonly-queue/*) ;;
+            refs/heads/develop | refs/heads/merge-check/develop | refs/heads/gh-readonly-queue/*) ;;
             # the branch of a pull request owes the verdict on its rows as well (ADR-3478)
             *) contexts+=("heavy test rows") ;;
           esac

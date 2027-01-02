@@ -1,10 +1,14 @@
 """The light checks run on the merge result before the hub merges (ADR-1660 section 4, "The merge result is checked").
 
 **The rule** (`judge`, asked by the executor right before its merge write). The light checks of a head saw the base as
-the head contains it. So a request of the hub's own paths merges only where they were green on the content the base will
-have: its head contains the newest base (`_contains`), or it is a member of a group whose merge result was green while
-nothing but this group was merged since (`stands`). Every other one waits with `WAIT`, and here a base merge into the
-head (`basetake`) is never needed.
+the head contains it, judged only what the head itself brings and may be hours old. So a request of the hub's own paths
+merges only as a member of a group whose merge result was green while nothing but this group was merged since
+(`stands`), also where its head contains the newest base. Every other one waits with `WAIT`, and here a base merge into
+the head (`basetake`) is never needed.
+
+**As the base judges** (`AHEAD_MINUTES`). On the branch of a group the workflow judges the two lists of the release gate
+in the mode of the base, where every reason counts, at the time of the run and that much later. So a row that gets too
+old before the base's own run ends shows before the merge.
 
 **A group** (`choose`) is up to `MOST` waiting requests, the oldest first. The hub merges them one after the other into
 a branch of its own that begins at the newest base it knows (`check_writer`), starts the light workflows there once and
@@ -18,7 +22,9 @@ follow back, or a member that ended without its merge voids the result: what was
 **Red** (`_red`). The next group is the first half of the red one; a green half merges. The cause is a head that was red
 in a group and then alone on a base whose own checks are green: its request ends `refused` with `RED`, and the audit row
 names the run. So a test that is red only sometimes holds nobody back for its first red run. Where the base itself is
-red, no head is blamed: after one group of all, each waiting head is tried alone, the newest first, so its repair merges.
+red, no head is blamed: after one group of all, each waiting head is tried alone, the newest first, so the repair
+merges.
+A base with a row that is too old counts as red although its last run was green (`AGED`): time alone did that.
 
 **Kept** in `hub.core_branch.merge_check`, one value per base, changed only from the value it was read as (`_keep`), so
 two processes never build the same group. A build that never ended, a run without a result and a green group that does
@@ -42,11 +48,11 @@ import psycopg
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from agent_hub.automerge import basestate
 from agent_hub.coordinator import light
 from agent_hub.crypto.ids import uuid7
 from agent_hub.jobs import wake
 from agent_hub.merging import basetake, basewait, requests
+from agent_hub.pulls import owner
 
 Connection = psycopg.Connection[Any]
 Pool = ConnectionPool[Connection]
@@ -68,6 +74,9 @@ RESULT_SECONDS = 900
 BASE_SECONDS = 1800
 """How long a head that was red twice waits for the result of the base itself."""
 GREEN_SECONDS = 900
+AHEAD_MINUTES = 45
+"""How far ahead the merge result is judged (`scripts/list_checks.py --ahead`, platform-pr-check.yml): the rest of its
+run, `GREEN_SECONDS`, and the wait for a runner and the run of the base after the merge."""
 SEEN_SECONDS = 120
 """How long a new group waits for the push event of the hub's own last merge."""
 KEPT_BLAMED = 20
@@ -220,6 +229,11 @@ def settle(state: State, seen: Seen) -> State:
         return _idle(state)
     if state.phase == GREEN:
         return state if seen.open and age < GREEN_SECONDS else _idle(state)
+    return _ran(state, seen, age)
+
+
+def _ran(state: State, seen: Seen, age: float) -> State:
+    """What the light checks of the group say."""
     if seen.group.word == PASSED:
         proven = frozenset(_heads(state.members))
         left = tuple(each for each in state.suspects if each not in proven)
@@ -303,9 +317,9 @@ _COVERED: LiteralString = " r.full_name = ANY(%(repos)s) AND r.unlisted_at IS NU
 ONE = _BASE + " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND b.name = %(base)s AND" + _COVERED
 """The base of one request, by the unique names of the repository and the branch."""
 BASES = (
-    "SELECT f.* FROM (" + _BASE + " WHERE" + _COVERED + ") f WHERE COALESCE(f.merge_check ->> 'phase', '" + IDLE + "')"
-    " <> '" + IDLE + "' OR EXISTS (SELECT 1 FROM hub.merge_request q WHERE q.org_id = f.org_id"
-    " AND q.repo = f.full_name AND q.base = f.name AND q.state = 'queued' AND q.reason = '" + WAIT + "')"
+    _BASE + " WHERE" + _COVERED + " AND (COALESCE(b.merge_check ->> 'phase', '" + IDLE + "') <> '" + IDLE + "'"
+    " OR EXISTS (SELECT 1 FROM hub.merge_request q WHERE q.org_id = r.org_id AND q.repo = r.full_name"
+    " AND q.base = b.name AND q.state = 'queued' AND q.reason = '" + WAIT + "'))"
 )
 """The bases with a group or a waiting request: the one statement of a pass without work."""
 WAITING: LiteralString = (
@@ -340,6 +354,13 @@ RUNS = (
 )
 """The runs of the light workflows, named by their whole path as GitHub does, on the group and on the base, the newest
 first (`gh_workflow_run_head`)."""
+AGED: LiteralString = (
+    "SELECT EXISTS (SELECT 1 FROM hub.core_list_row l WHERE l.repo_id = %(repo_id)s AND l.branch = %(base)s"
+    " AND l.gone_at IS NULL AND l.state = 'run' AND greatest(l.at + %(age)s, CASE WHEN NOT l.ignored_unreadable"
+    " AND l.ignored_until <= %(now)s + %(ignore)s THEN l.ignored_until END) <= %(now)s + %(ahead)s)"
+)
+"""Whether a row of the base's two lists is too old, or will be while a merge result counts (`AHEAD_MINUTES`); an ignore
+that is valid keeps it until it ends, as `measuring.renewal` counts."""
 KEEP = (
     "UPDATE hub.core_branch SET merge_check = %s WHERE id = %s AND merge_check IS NOT DISTINCT FROM %s::jsonb"
     " RETURNING id"
@@ -367,7 +388,9 @@ def covers(row: tuple[Any, ...]) -> bool:
     return BUILDER[0] is not None and str(row[3]).lower() in REPOSITORIES
 
 
-def _stands(connection: Connection, branch: UUID, tip: str | None, state: State, found: Sequence[Sequence[Any]]) -> bool:
+def _stands(
+    connection: Connection, branch: UUID, tip: str | None, state: State, found: Sequence[Sequence[Any]]
+) -> bool:
     """Nothing but members of the group was merged since it began, and none of them ended without its merge (`found`,
     the rows of `MEMBERS`)."""
     if tip is None or state.tip is None or len(found) != len(state.members):
@@ -385,16 +408,6 @@ def _members(connection: Connection, state: State) -> list[tuple[Any, ...]]:
     return connection.execute(MEMBERS, ([each.request for each in state.members],)).fetchall() if state.members else []
 
 
-def _contains(connection: Connection, row: tuple[Any, ...], tip: str | None) -> bool:
-    """The head of the request contains the newest base, by the kept facts of the head (`basestate`): its own light
-    checks saw exactly what the base will have."""
-    found = basetake.state_of(connection, row)
-    state = None if found is None else basestate.known(found[4])
-    if found is None or state is None or tip is None:
-        return False
-    return state.merge_base == tip == state.tip and not basetake.stale(state, tip, found[3], found[5], found[7])
-
-
 def judge(connection: Connection, row: tuple[Any, ...]) -> tuple[bool, basetake.Found | None]:
     """Whether the rule holds for the claimed request (the hub lists its base), and what holds it back before its merge
     write; None when the merge follows."""
@@ -406,12 +419,17 @@ def judge(connection: Connection, row: tuple[Any, ...]) -> tuple[bool, basetake.
     run = dict(state.blamed).get(head)
     if run is not None:
         return True, basetake.Found(RED, run=run)
-    if state.phase == IDLE and _contains(connection, row, tip):
-        return True, None
     mine = any(each.request == row[0] and each.head == head for each in state.members)
     if state.phase == GREEN and mine and _stands(connection, branch, tip, state, _members(connection, state)):
         return True, None
     return True, basetake.Found(WAIT)
+
+
+def holds(connection: Connection, row: tuple[Any, ...], now: datetime) -> basetake.Found | None:
+    """What the base holds back of a claimed request before its merge write: this rule where the merge result is
+    checked, else the merge of the base into the head (`basetake.judge`)."""
+    checked, found = judge(connection, row) if covers(row) else (False, None)
+    return found if checked else basetake.judge(connection, row, now)
 
 
 def verdict(rows: Sequence[Sequence[Any]], head: str | None, files: Sequence[str]) -> Verdict:
@@ -439,6 +457,14 @@ def _tip(connection: Connection, base: Sequence[Any], now: datetime) -> str | No
     return cast(str | None, base[4])
 
 
+def _aged(connection: Connection, base: Sequence[Any], now: datetime) -> bool:
+    """Whether time alone turns the base red (`AGED`)."""
+    ahead = timedelta(minutes=AHEAD_MINUTES)
+    keys = {"repo_id": base[6], "base": base[3], "now": now, "ahead": ahead}
+    keys |= {"age": owner.MAX_AGE, "ignore": owner.IGNORE_AHEAD}
+    return cast(tuple[bool], connection.execute(AGED, keys).fetchone())[0]
+
+
 def look(connection: Connection, base: Sequence[Any], state: State, now: datetime) -> tuple[Seen, tuple[UUID, ...]]:
     """What the database says about a base now, and the waiting requests whose pull request moved on."""
     rows = []
@@ -447,9 +473,13 @@ def look(connection: Connection, base: Sequence[Any], state: State, now: datetim
         rows = connection.execute(WAITING, keys).fetchall()
     found = _members(connection, state)
     files = tuple(f".github/workflows/{name}" for name in light.workflows_of(str(base[2])))
-    owner = str(base[2]).partition("/")[0]
+    account = str(base[2]).partition("/")[0]
     asked = [each for each in (state.commit, base[4]) if each is not None]
-    runs = connection.execute(RUNS, (base[5], asked, owner, list(files), RUNS_READ)).fetchall() if asked else []
+    runs = connection.execute(RUNS, (base[5], asked, account, list(files), RUNS_READ)).fetchall() if asked else []
+    group, of_base = verdict(runs, state.commit, files), verdict(runs, base[4], files)
+    red = group.word == FAILED or (state.broken is not None and state.broken == base[4])
+    if red and of_base.word != FAILED and _aged(connection, base, now):  # only a red group asks who is the cause
+        of_base = Verdict(FAILED)
     seen = Seen(
         now,
         tip=_tip(connection, base, now),
@@ -457,8 +487,8 @@ def look(connection: Connection, base: Sequence[Any], state: State, now: datetim
         busy=any(each[1] == "running" for each in found),
         open=frozenset(each[0] for each in found if each[1] in ("queued", "running")),
         waiting=tuple(Member(row[0], int(row[1]), str(row[2])) for row in rows if row[3]),
-        group=verdict(runs, state.commit, files),
-        base=verdict(runs, base[4], files),
+        group=group,
+        base=of_base,
     )
     return seen, tuple(row[0] for row in rows if not row[3])
 

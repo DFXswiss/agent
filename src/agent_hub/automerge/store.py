@@ -1708,7 +1708,8 @@ HEAD_REFUSALS = (
 hub itself moved the head (`_BASE_TAKEN`), GitHub's refusal of a
 workflow change for the missing permission `workflows` too, as `github_refused` before it (ADR-1759) -, the ends of a
 base merge the hub could not finish (`merging.requests.BASE_ENDS`, ADR-1660 section 4), a merge result whose light
-checks are red because of the head (`merging.requests.CHECK_RED`) and the workgroup's own criteria that refuse it on facts the hub read (`merging_policy.HEAD_CRITERIA`: `branch_protected`, `checks_not_green`,
+checks are red because of the head (`merging.requests.CHECK_RED`) and the workgroup's own criteria that refuse it on
+facts the hub read (`merging_policy.HEAD_CRITERIA`: `branch_protected`, `checks_not_green`,
 `approvals_missing`, ADR-1316 D-7): the facts stay and the hub orders again on new ones (an approval, a green check);
 every other end of the hub's side (a new policy version, an assessment without fresh facts,
 `assessment_failed` with `facts_unread` or `merge_criteria`, a lagging reader) is unclear: counted against the head and
