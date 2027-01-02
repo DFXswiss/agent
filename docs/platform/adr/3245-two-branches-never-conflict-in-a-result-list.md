@@ -5,6 +5,7 @@ It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)
 [ADR-3037](3037-the-platform-merges-the-generated-lists-by-their-rows.md) stays for the lists of other repositories and for branches from before this decision.
 Amended by [ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md) (2026-12-27): the first field of a line may name a task or an overrun beside the mark, an entry with tasks whose times have all come is tidied although its lines are long, and a time given for an overrun counts for its run alone (points 4 and 5).
 Amended on 2026-12-30 ([#4536](https://github.com/DFXswiss/agent/pull/4536)): a row that came back holds the run of the CSV file again when that is its value of production (points 3 and 6).
+Amended on 2027-01-02 ([#5718](https://github.com/DFXswiss/agent/pull/5718)): the first line of a new entry has random characters behind its mark, because git took a removed entry and a new one for one renamed file by the chance of its hash alone, and two branches then did conflict (points 4 and 5).
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
@@ -47,13 +48,18 @@ Amended on 2026-12-30 ([#4536](https://github.com/DFXswiss/agent/pull/4536)): a 
    The nightly measuring run writes such a value into the CSV file with its old time ([ADR-2852](2852-the-hub-measures-develop-every-night.md) point 18), and without this the row would hold no run for good, although its value is known.
    The value is the same when the duration is and both times name one moment; an ignored time in the line does not matter.
 4. **The mark of the file stands first in a line and the name last.**
-   git takes a removed and an added file for one renamed file when half of it is the same, compared in pieces of 64 bytes, and two branches that rename one file differently do conflict.
+   git takes a removed and an added file for one renamed file when half of the larger one is in the other, compared in pieces: a line, or 64 bytes of a longer one.
+   A branch that removed a file conflicts with one where git took that file for a renamed one, and so do two branches that rename one file differently.
    With the mark in front no two entries start a line alike, also when the same values come again, such as an ignored time taken back and set once more.
-   Such a half then needs lines of at least 128 bytes in the removed file.
-   Every line of the two lists is shorter, except one of a very long endpoint while it is ignored; a test holds that.
-   git compares by a hash of each piece, so two pieces that differ can still count as equal by chance, about once in 100,000 pairs.
+   git compares by a hash of each piece with 107,927 values, so two pieces that differ still count as equal about once in 108,000 pairs.
+   An entry of one short line is one piece, so that chance alone was enough (amendment of 2027-01-02, [#5718](https://github.com/DFXswiss/agent/pull/5718)).
+   A light check met it on that day, three pairs among the 974 entries of the two folders had it, and in real repositories every merge of two branches that had removed the same entry stopped when one of them held such a pair, 24 of 24.
+   So the first line of a new entry has random characters behind its mark, in pieces of 64, as many as it takes until the entry is apart from every other file: what another entry can repeat, which is every piece without the mark, and its two largest pieces with the mark are less than half of it.
+   git then takes it for another file only when three of its pieces meet that file's hashes at once, about once in 10^15 pairs, and never for an entry of one line from before this, which is less than half as large.
+   An entry of many lines is apart by them and gets no such characters, and a reader passes over them as over the mark.
 5. **Every call tidies a little.**
-   It removes at most ten of the oldest entries no row needs any more, and none that has a line of that length.
+   It removes at most ten of the oldest entries no row needs any more, and none that has a line of at least 128 bytes without its random characters: before them a new line could repeat more than half of such a line, and it stays as before.
+   An entry from before the random characters still meets the chance of point 4 against a new entry of a branch that writes without them, until no such branch is left.
    Two branches may remove the same file, and no order of merges loses the newest run.
    A good run that a newer bad one replaced is removed too, when the list holds no ignored time it takes back.
    If a branch that ignored the row before that good run is merged only then, its time holds the newer bad run, until it ends or is taken back by hand.
@@ -89,7 +95,7 @@ Amended on 2026-12-30 ([#4536](https://github.com/DFXswiss/agent/pull/4536)): a 
 
 ## Consequences
 
-- A pull request shows its renewed rows as one new file of a few lines.
+- A pull request shows its renewed rows as one new file of a few lines, the first one with some hundred random characters in front when the lines are few.
 - `python3 scripts/last_test_results.py --show` and `python3 scripts/response_times.py --show` print the whole list; the CSV file alone is no longer the newest state.
 - The folder holds about as many files as there are rows renewed since the last measuring run, and the hub refuses more than 3,000.
 - A script that writes a CSV file without a row writes it as a whole, so the workflow `heavy-results` writes its CSV file as before.
