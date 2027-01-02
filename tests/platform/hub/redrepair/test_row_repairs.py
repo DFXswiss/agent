@@ -18,6 +18,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.attention import store as attention
 from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.handling import task as handling
+from agent_hub.jobs.turns import bound
 from agent_hub.notices import row_repair
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.openpulls.store import prompt_lock
@@ -637,6 +638,7 @@ def test_the_order_reads_as_much_of_two_thousand_assignments_as_of_a_few(
     rows = [f"more{number}" for number in range(1999, 1999 - row_repair.LIST_MAX, -1)]
     assert _facts(notice["text"]) == (rows, {}, ["rows_more", "rows_not_judged"])
 
+
 def _full(red: Red) -> None:
     """Every place is taken by a task whose session starts."""
     for number in range(repair_starts.AT_ONCE):
@@ -1004,7 +1006,6 @@ def test_the_end_of_a_wait_of_a_hub_before_the_column_stays_its_end(red: Red) ->
 
 def _meanwhile(monkeypatch: pytest.MonkeyPatch, work: Callable[[], None]) -> None:
     """`work` runs once, when the next pass has looked at the waits and before it takes the lock to write."""
-    bound = repair_starts.bound
 
     def first(connection: Any, wait_ms: int) -> None:
         monkeypatch.setattr(repair_starts, "bound", bound)
