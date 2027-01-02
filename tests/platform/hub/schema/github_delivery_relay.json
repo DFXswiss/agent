@@ -2,7 +2,8 @@
   "columns": [
     ["id", "smallint"],
     ["seq", "bigint"],
-    ["relayed_at", "timestamp with time zone"]
+    ["relayed_at", "timestamp with time zone"],
+    ["installation_seq", "bigint"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"]
 }

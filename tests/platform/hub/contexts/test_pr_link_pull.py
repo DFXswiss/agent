@@ -2852,9 +2852,8 @@ def test_an_ended_installation_only_the_timed_ask_found_is_logged_once(
 def test_a_return_told_of_while_github_fails_is_not_called_untold(
     ops: Ops, core_org: CoreOrg, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Review 1 of #5708: GitHub tells that the suspended installation is back, and fails when the hub asks. The word
-    that it ended is one from before, so what was told waits for the next answer. Red before: it was dropped, and the
-    return GitHub had told of was logged as one it had not."""
+    """Review 1 of #5708: GitHub tells that the suspended installation is back, and fails when the hub asks. What was
+    told waits for the next answer, so the return is not logged as one GitHub had not told of."""
     core_org(ops.scene.org)
     account = NAME.partition("/")[0]
     facts = {NAME: RepositoryFacts(1, False, False, "main", writes=True)}
@@ -2865,7 +2864,7 @@ def test_a_return_told_of_while_github_fails_is_not_called_untold(
         clock=lambda: clock[0],
         wall=wall_of(ops),
         renew=lambda: renewed[0],
-        ended=lambda: account if ended[0] else None,
+        ended=lambda: account if ended[0] and renewed[0] else None,  # the provider's word of this ask alone
     )
 
     def asked() -> tuple[Any, ...]:

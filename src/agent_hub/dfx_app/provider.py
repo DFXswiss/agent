@@ -623,6 +623,9 @@ class DfxAppProvider:
         self._refusals = 0
         """How often the provider's own binding was refused (`_refuse`): a check of another installation that saw it
         change is dropped (`verify_head_read`, `verify_further`)."""
+        self._refusals_before = 0
+        """`_refusals` when the last verification of the own installation began: while it is the same, the refusal that
+        stands is one from before, and that verification had no definite answer (`renew`, `ended`)."""
         self._account: Account | None = None
         self._clock = clock
         self._http = github_calls.counted(  # every request counted (ADR-2032 S0); the client is as before
@@ -940,6 +943,7 @@ class DfxAppProvider:
         mismatch every kept token is dropped and every operation refused until a verification passes again."""
         identity = self.identity
         with self._lock:
+            self._refusals_before = self._refusals
             try:
                 bound = self._binding(self.tenant, identity.app_id)
             except Exception:  # a failed read of the binding is no binding; nothing of it is named
@@ -990,23 +994,22 @@ class DfxAppProvider:
         Whether GitHub or the binding gave a definite result for the own one now, a refusal included, never one that
         stands from before; a further one that fails is asked again as always (`further_pending`). Used by the hub's
         jobs only, never in a request."""
-        with self._lock:
-            refusals = self._refusals
         try:
             self.verify()
         except DfxAppError:
             with self._lock:
-                return self._refusals != refusals
+                return self._refusals != self._refusals_before
         with contextlib.suppress(DfxAppError):
             self.verify_further()
         return True
 
     def ended(self) -> str | None:
         """The account, in lower case, whose installation GitHub said is removed or suspended (`ENDED`), from memory;
-        empty where no verification named the account before, None while there is no such word: a failure of GitHub,
-        or a binding the hub refuses, says nothing of the installation's rights."""
+        empty where no verification named the account before, None while the last verification had no such word: a
+        failure of GitHub, also after a refusal, or a binding the hub refuses, says nothing of the installation's
+        rights now."""
         with self._lock:
-            if self._refusal not in ENDED:
+            if self._refusal not in ENDED or self._refusals == self._refusals_before:
                 return None
             return "" if self._account is None else self._account.login.lower()
 

@@ -1529,6 +1529,7 @@ def test_a_renewal_takes_a_new_grant_at_once_and_says_whether_github_answered(
     assert made.ended() == "dfxswiss"
     world.own.installation_status = 500
     assert not made.renew()  # the refusal from before is no answer of now
+    assert made.ended() is None
     world.own.installation_status = 200
     fresh = _provider(world, key)
     assert fresh.renew()

@@ -444,8 +444,7 @@ class Scope:
             asked = self._number()
             found = self._ask()
             if found is None:
-                # unverified, the word would be one from before the change GitHub told of
-                ended = self._ended() if verified and self._ended is not None else None
+                ended = None if self._ended is None else self._ended()
                 self._publish(asked, now, None, ended=ended)
                 return verified and (not anew or ended is not None)
             self._publish(asked, now, (found[0], found[1]), facts=found[2])

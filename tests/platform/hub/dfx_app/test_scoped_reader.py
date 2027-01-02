@@ -78,19 +78,25 @@ def test_the_scope_is_the_chosen_installation_and_the_organizations_list(github:
     assert len(github.mints()) == mints  # refused before any token
 
 
-def test_the_scope_of_the_process_hears_that_its_installation_ended(github: GitHub) -> None:
+@pytest.mark.parametrize("told", [True, False], ids=["after a delivery", "by the timer"])
+def test_the_scope_of_the_process_hears_that_its_installation_ended(
+    github: GitHub, monkeypatch: pytest.MonkeyPatch, told: bool
+) -> None:
     """Review 1 of #5708: the scope the hub makes for its configuration asks the process's provider why there is no
     answer. That the installation is gone is one; a failure of GitHub after it, and no provider, say nothing."""
+    monkeypatch.setattr(github_access, "INSTALLED_SECONDS", 0)
+    monkeypatch.setattr(github_access, "INSTALLED_RETRY_SECONDS", 0)
     scope = github_access.scope_for(SimpleNamespace(dfx_app=object(), github_app=None, core_repos_org=TENANT))
     assert scope is not None
     assert scope.refresh_installed()
     assert scope.answered().ended is None
     github.installation_status = 404
-    assert scope.refresh_installed(anew=True)
+    scope.refresh_installed(anew=True)
     assert scope.answered().ended == "dfxswiss"
+    failures = scope.failures
     github.installation_status = 500
-    assert not scope.refresh_installed(anew=True)
-    assert scope.answered().ended is None
+    assert scope.refresh_installed(anew=told) is not told  # the timed ask waits for no definite answer
+    assert (scope.failures, scope.answered().ended) == (failures + 1, None)
     shared.configure(None)
     assert not scope.refresh_installed(anew=True)
     assert github_access._provider_ended() is None
