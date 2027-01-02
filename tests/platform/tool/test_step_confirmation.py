@@ -262,6 +262,11 @@ def test_the_steps_the_hub_decides_run_in_a_session(argv: list[str]) -> None:
     assert relay.refused_in_session(argv) is False
 
 
-@pytest.mark.parametrize("argv", [["recovery", "new"], ["passkey", "add"], ["vnc", "--task", IDENT]])
+@pytest.mark.parametrize("argv", [["recovery", "new"], ["passkey", "add"], ["vnc", "--task", IDENT, "--trace", "t"]])
 def test_the_rest_of_g1_stays_refused_in_a_session(argv: list[str]) -> None:
     assert relay.refused_in_session(argv) is True
+
+
+def test_the_screen_of_a_task_opens_in_a_session() -> None:
+    """ADR-5546: the hub decides the `vnc.open` of the hosted orchestrator, and the tool is the viewer."""
+    assert relay.refused_in_session(["vnc", "--task", IDENT, "--key", "Return"]) is False

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/guest/relay-stream-up.request.json",
+  "title": "guest POST /v1/relay/{id}/stream/up request",
+  "description": "Asks for the next messages of the orchestrator's tool on a relayed WebSocket, waiting up to wait seconds for the first one (05-runner.md section 17.2a).",
+  "type": "object",
+  "properties": {
+    "wait": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 25
+    }
+  },
+  "required": [
+    "wait"
+  ],
+  "additionalProperties": false
+}

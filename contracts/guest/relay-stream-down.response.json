@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/guest/relay-stream-down.response.json",
+  "title": "guest POST /v1/relay/{id}/stream/down response",
+  "description": "Response of POST /v1/relay/{id}/stream/down (05-runner.md section 17.2a).",
+  "$ref": "../common.json#/$defs/empty"
+}

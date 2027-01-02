@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/guest/relay-stream-down.request.json",
+  "title": "guest POST /v1/relay/{id}/stream/down request",
+  "description": "The hub's next messages of a relayed WebSocket for the orchestrator's tool, and the runner's end of the stream: closed (the hub closed the socket) or unreachable (the runner lost the hub) (05-runner.md section 17.2a).",
+  "type": "object",
+  "properties": {
+    "messages": {
+      "$ref": "objects.json#/$defs/relay_stream_messages"
+    },
+    "end": {
+      "type": "string",
+      "enum": [
+        "closed",
+        "unreachable"
+      ]
+    }
+  },
+  "required": [
+    "messages"
+  ],
+  "additionalProperties": false
+}

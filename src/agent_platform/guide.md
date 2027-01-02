@@ -2904,6 +2904,8 @@ agent-platform vnc --session <session_id>   # the same for the open platform bro
 agent-platform vnc --session <session_id> --trace vnc-trace.jsonl   # only when the viewer loses the screen: type, size and time of every message, never its content
 agent-platform vnc --join <request_id>   # the screen your user opened (its vnc.open request): joined as your user's agent with full access, in the native viewer on this computer; your user is told
 agent-platform vnc --pass <request_id>   # the one-time pass to the screen your user opened, as the result (60 s, one use); your user is told
+agent-platform vnc --login <request_id> --output screen.png   # no viewer: you look at the screen yourself, its picture is written as a PNG file; also --session, --task, --mac, --join
+agent-platform vnc --session <session_id> --click 640,400 --type "text" --key Return --output screen.png   # act on the screen, then look: events in the order given (--key, --type, --click X,Y[,BUTTON], --move, --scroll X,Y,up|down, --pause), points in pixels
 printf '%s' "$PASSWORD" | agent-platform subscriptions mailbox --id <subscription_id> --mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin
 agent-platform subscriptions mailbox --id <subscription_id> --check   # or --clear: the single mailbox is used again
 printf '%s' "$KAS_PASSWORD" | agent-platform credentials set-kas --login w0000000   # once: the KAS login of the mail provider

@@ -2,13 +2,14 @@
 will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss dann gibst du mir kurz vnc").
 
 `agent-platform vnc (--login REQUEST | --session ID | --task ID | --mac SESSION | --join REQUEST | --pass REQUEST)
-[--wait S] [--trace FILE]`:
+[--wait S] [--trace FILE] [--output FILE] [--key K] [--type TEXT] [--click X,Y] [--move X,Y] [--scroll X,Y,DIR]
+[--pause S]`:
 
 1. The agent of a person opens the screen for its user (ADR-106 section 3b, the owner's decision of 2026-12-27): after
    the command the screen stands in front of the person, connected. The person does nothing before that. The tool signs
    as itself; the device and the hub admit the request of an active agent of the user for that user's own targets only,
-   and the tunnel only to the agent that sent the request. An agent paired to a platform session opens none yet: for
-   the hosted orchestrator that is open work (ADR-4749 section 4, D3).
+   and the tunnel only to the agent that sent the request. Of the agents paired to a platform session only the hosted
+   orchestrator opens one, with full access (point 9).
 2. The target: `--login` the `claude.login` request whose check for humans waits (its device), `--session` the
    session whose platform browser is open (the session's device), `--task` the newest open platform browser of the
    task's sessions, `--mac` the dedicated Mac a session works on (the session's device, ADR-325 section 4).
@@ -46,12 +47,23 @@ will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss 
    hub decides both for an agent with full access only, writes the audit row `agent.proof` and tells the person. The
    pass is a result of the command the agent asked for; it is in no log and in no argument.
 
+8. Without a viewer (ADR-5546): with `--output FILE` or an event (`--key`, `--type`, `--click`, `--move`, `--scroll`,
+   `--pause`) the tool starts no viewer and listens nowhere. It is the viewer itself (`viewed`,
+   `agent_platform.vncview`): it joins the tunnel, authenticates with the one-time password, sends the events in the
+   order of the command line and writes the screen as a PNG file, then closes. So an agent sees a screen and works on
+   it where no display is. Points 4 to 6 do not apply, and `--trace` is not taken with it.
+9. In a session (the hosted orchestrator, ADR-5546) the screen opens only as in point 8, and the tunnel's WebSocket
+   goes through the session's relay (`tunnel_connect`, `agent_platform.relaystream`). The hub decides the request
+   and the client end for the hosted orchestrator with full access only, writes the audit row `agent.proof` and tells
+   the person; the agent of every other session gets no screen.
+
 `take_over` is the same for a login the tool follows itself (`subscriptions add|login --vnc`): when the device answers
 `needs_human` with `vnc_available`, the tool opens the connection on its own and then follows the login again.
 """
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import contextlib
 import hmac
@@ -70,7 +82,7 @@ from typing import Any
 from cryptography.hazmat.decrepit.ciphers.algorithms import TripleDES
 from cryptography.hazmat.primitives.ciphers import Cipher, modes
 
-from agent_platform import browser
+from agent_platform import browser, relay, relaystream, vncview
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.devicereq import (
@@ -88,6 +100,8 @@ from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
 from agent_platform.sessions import session_row
 from agent_platform.vnctrace import Trace, create
+from agent_platform.vncview import View
+from agent_platform.wsclient import HandshakeFailed
 from agent_platform.wsclient import connect as websocket_connect
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.vnc.tunnel import (
@@ -471,6 +485,19 @@ class DeviceStream:
     async def send(self, data: bytes) -> None:
         await self.socket.send(self.tunnel.seal(data))
 
+    async def ready(self, seconds: float) -> bool:
+        """Whether bytes of the stream are there to `read`, waiting up to `seconds` for the socket's next message
+        (`Refused` when the stream ended)."""
+        if self.buffer:
+            return True
+        if seconds <= 0:
+            return False
+        await asyncio.wait((self._receiving(),), timeout=seconds)
+        if not self._receiving().done():
+            return False
+        await self._next()
+        return True
+
 
 async def authenticate(device: DeviceStream, password: str) -> None:
     """The tool's handshake as the client of the device's VNC server with the one-time password (`greet`,
@@ -761,10 +788,69 @@ def connect_offered(
 ) -> tuple[str, Failed | None]:
     """Bridge the offered connection (step `vnc`) and return why it ended locally (`bridge`); `opener` is `open_viewer`
     or its double and gets the one-time password."""
-    url, headers = account.upgrade(f"/v1/vnc/{segment(prepared['id'])}")
+    url, headers = account.upgrade(f"/v1/vnc/{segment(prepared['id'])}", relayed=True)
     key, password = b64u_decode(offered["key"], 32), offered["password"]
     start = partial(opener, password=password)
     return asyncio.run(bridge(url, headers, key, prepared["id"], password, opener=start, connect=connect, trace=trace))
+
+
+def tunnel_connect() -> Connect:
+    """What opens the tunnel's WebSocket for this command: the session's relay in session mode
+    (`agent_platform.relaystream`, ADR-5546), else the tool's own connection to the hub."""
+    return relaystream.connect if relay.relay_path() is not None else websocket_connect
+
+
+def _unviewed(socket: object, failure: str) -> PlatformError:
+    """Why a screen the tool looks at itself ended before its end: the relay of a session says when the hub was not
+    reached (`hub_unreachable`, nobody refused); every other end is the device's (`device_request_failed`)."""
+    if getattr(socket, "reason", None) in ("unreachable", "lost"):
+        return PlatformError("hub_unreachable", reason="vnc_tunnel")
+    return PlatformError("device_request_failed", failure=failure)
+
+
+async def viewed(
+    url: str,
+    headers: Mapping[str, str],
+    key: bytes,
+    request_id: str,
+    password: str,
+    view: View,
+    *,
+    connect: Connect,
+    pair_seconds: float = PAIR_SECONDS,
+) -> tuple[dict[str, Any], bytes | None]:
+    """The tool as the viewer of an offered screen (module docstring point 8; `agent_platform.vncview`): join the
+    hub's tunnel, authenticate to the device's VNC server, do what `view` names and close. A hub that refused the
+    tunnel's end is `hub_refused` with its `status`; a hub or a relay that was not reached is `hub_unreachable`; a
+    device that did not join (`unpaired`) or whose screen ended (`screen_ended`) is `device_request_failed`."""
+    try:
+        async with connect(url, dict(headers)) as socket:
+            if not await _paired(socket, pair_seconds):
+                raise _unviewed(socket, "unpaired")
+            device = DeviceStream(socket, Tunnel(key, request_id, CLIENT))
+            try:
+                async with _within(pair_seconds):
+                    await authenticate(device, password)
+                return await vncview.look(device, view)
+            except (Refused, SocketClosed, TunnelBroken, Late, vncview.Ended, TimeoutError):
+                raise _unviewed(socket, "screen_ended") from None
+            finally:
+                device.stop()
+    except HandshakeFailed as refused:
+        raise PlatformError("hub_refused", reason="vnc_tunnel", status=refused.status) from None
+    except (OSError, TimeoutError):
+        raise PlatformError("hub_unreachable", reason="vnc_tunnel") from None
+
+
+def view_offered(
+    account: Account, prepared: dict[str, Any], offered: dict[str, Any], view: View, connect: Connect
+) -> dict[str, Any]:
+    """Look at the offered connection (step `vnc`) without a viewer (`viewed`) and write its picture to the view's
+    file."""
+    url, headers = account.upgrade(f"/v1/vnc/{segment(prepared['id'])}", relayed=True)
+    key, password = b64u_decode(offered["key"], 32), offered["password"]
+    found, data = asyncio.run(viewed(url, headers, key, prepared["id"], password, view, connect=connect))
+    return vncview.written(found, data, view)
 
 
 def take_over(
@@ -779,9 +865,11 @@ def take_over(
     connect: Connect | None = None,
     org: str | None = None,
     trace: Trace | None = None,
+    view: View | None = None,
 ) -> dict[str, Any]:
     """Ask the device for the screen, bridge it until it ends and read the device's reason (module docstring); `org`:
-    the login of that organization's subscription (`request`); `trace`: as in `bridge`. A device answers
+    the login of that organization's subscription (`request`); `trace`: as in `bridge`; `view`: the tool looks at
+    the screen itself instead (`viewed`). A device answers
     `forbidden` only while its runner is older than ADR-106 section 3b and gives no agent a screen: `no_device`
     `device_outdated`."""
     prepared = request(account, device, keys, kind, target, org=org)
@@ -790,14 +878,18 @@ def take_over(
         raise PlatformError("no_device", reason="device_outdated", request_id=prepared["id"])
     if found["step"] != "vnc":
         return finish(prepared, found)
-    joined = connect or websocket_connect
-    local, failure = connect_offered(
-        account, prepared, found, opener=opener or open_viewer, connect=joined, trace=trace
-    )
+    joined = connect or tunnel_connect()
+    if view is not None:
+        seen = {"local": "viewed", "screen": view_offered(account, prepared, found, view, joined)}
+    else:
+        local, failure = connect_offered(
+            account, prepared, found, opener=opener or open_viewer, connect=joined, trace=trace
+        )
+        seen = local_end(local, failure)
     after = wait(account, prepared, seconds, FINAL)
     # without a final response in time the newest one is still the offer, whose key and password are no result
     ended = finish(prepared, after if after["step"] in FINAL else {"step": "waiting"})
-    return {**ended, "kind": kind, "id": target, **local_end(local, failure)}
+    return {**ended, "kind": kind, "id": target, **seen}
 
 
 def join_opened(
@@ -808,19 +900,25 @@ def join_opened(
     opener: Callable[..., str | None] | None = None,
     connect: Connect | None = None,
     trace: Trace | None = None,
+    view: View | None = None,
 ) -> dict[str, Any]:
     """`vnc --join REQUEST` (module docstring point 7): ask the device of the screen the person opened for its key with
-    the follow-up `{join: true}` and bridge it like a screen the tool asked for itself. The device's final response
-    goes to the person who opened the screen, so the result names the local end only."""
+    the follow-up `{join: true}` and bridge it like a screen the tool asked for itself, or look at it (`view`). The
+    device's final response goes to the person who opened the screen, so the result names the local end only."""
     root = resume(account, request, (KIND,))
     asked = submit(account, (str(root["device"]), root["keys"]), KIND, {"join": True}, follows=str(root["id"]))
     found = wait(account, asked, seconds, STEPS)
     if found["step"] != "vnc":
         return finish(asked, found)
-    local, failure = connect_offered(
-        account, root, found, opener=opener or open_viewer, connect=connect or websocket_connect, trace=trace
-    )
-    return {"request_id": root["id"], "device_id": root["device"], "step": "joined", **local_end(local, failure)}
+    joined = connect or tunnel_connect()
+    if view is not None:
+        seen = {"local": "viewed", "screen": view_offered(account, root, found, view, joined)}
+    else:
+        local, failure = connect_offered(
+            account, root, found, opener=opener or open_viewer, connect=joined, trace=trace
+        )
+        seen = local_end(local, failure)
+    return {"request_id": root["id"], "device_id": root["device"], "step": "joined", **seen}
 
 
 def screen_pass(account: Account, request: str) -> dict[str, Any]:
@@ -879,18 +977,23 @@ def command(account: Account, args: Any, context: Context) -> dict[str, Any]:
         raise PlatformError("invalid_argument")
     path = getattr(args, "trace", None)
     chosen = one_target(args)
+    view = view_of(args)
     if chosen == "screen_pass":
-        if path is not None:
+        if path is not None or view is not None:
             raise PlatformError("invalid_argument", reason="vnc_target")
         return screen_pass(account, args.screen_pass)
+    if view is not None and path is not None:
+        raise PlatformError("invalid_argument", reason="vnc_view")  # the trace is of a person's viewer
+    if view is None and relay.relay_path() is not None:
+        raise PlatformError("invalid_argument", reason="vnc_view")  # a session has no viewer of a person to start
     if chosen == "join":
-        run: Callable[[Trace | None], dict[str, Any]] = partial(_joined, account, args.join, args.wait)
+        run: Callable[[Trace | None], dict[str, Any]] = partial(_joined, account, args.join, args.wait, view)
     else:
         kind, target, device, org = target_of(account, args)
         keys = device_keys(account, device) if org is None else org_device_keys(account, org, device)
         if keys is None:
             raise PlatformError("no_device", reason="device_not_assigned")
-        run = partial(_taken, account, (kind, target, device, org), keys, args.wait)
+        run = partial(_taken, account, (kind, target, device, org), keys, args.wait, view)
     if path is None:
         return run(None)
     descriptor = create(path)
@@ -901,15 +1004,42 @@ def command(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return {**traced, "trace": path}
 
 
-def _joined(account: Account, request: str, seconds: int, trace: Trace | None) -> dict[str, Any]:
-    return join_opened(account, request, seconds=seconds, trace=trace)
+def view_of(args: Any) -> View | None:
+    """What the command does on the screen itself (`--output` and the events, module docstring point 8); None for a
+    command that opens the viewer of a person. Checked before any screen is asked for."""
+    events = tuple(getattr(args, "events", None) or ())
+    output = getattr(args, "output", None)
+    if not events and output is None:
+        return None
+    return View(vncview.checked(events), output)
+
+
+class _Event(argparse.Action):
+    """An option that is one event on the screen: kept with the others in the order of the command line. The kind is
+    the option's own name (`option_strings`), however the command line abbreviated it."""
+
+    def __call__(
+        self, parser: argparse.ArgumentParser, namespace: argparse.Namespace, values: Any, option: str | None = None
+    ) -> None:
+        events = list(getattr(namespace, "events", None) or [])
+        events.append(vncview.Event(self.option_strings[0].lstrip("-"), str(values)))
+        namespace.events = events
+
+
+def _joined(account: Account, request: str, seconds: int, view: View | None, trace: Trace | None) -> dict[str, Any]:
+    return join_opened(account, request, seconds=seconds, trace=trace, view=view)
 
 
 def _taken(
-    account: Account, found: tuple[str, str, str, str | None], keys: Keys, seconds: int, trace: Trace | None
+    account: Account,
+    found: tuple[str, str, str, str | None],
+    keys: Keys,
+    seconds: int,
+    view: View | None,
+    trace: Trace | None,
 ) -> dict[str, Any]:
     kind, target, device, org = found
-    return take_over(account, kind, target, device, keys, seconds=seconds, org=org, trace=trace)
+    return take_over(account, kind, target, device, keys, seconds=seconds, org=org, trace=trace, view=view)
 
 
 def register(tree: Tree) -> None:
@@ -946,3 +1076,24 @@ def register(tree: Tree) -> None:
         metavar="FILE",
         help="for a diagnosis: write type, size and time of every message of the connection to FILE, never its content",
     )
+    sub.add_argument(
+        "--output",
+        metavar="FILE",
+        help="open no viewer: look at the screen yourself and write its picture to this PNG file (after the events)",
+    )
+    events = (
+        ("--key", "KEY", "press a key: Return, Tab, Escape, F5, one character, or several held together (ctrl+a)"),
+        ("--type", "TEXT", "type a text, character by character"),
+        ("--click", "X,Y[,BUTTON]", "click at a point in pixels (left, middle or right button)"),
+        ("--move", "X,Y", "move the pointer to a point in pixels"),
+        ("--scroll", "X,Y,DIRECTION", "turn the wheel up or down at a point in pixels"),
+        ("--pause", "SECONDS", "wait before the next event (at most 30)"),
+    )
+    for option, metavar, text in events:
+        sub.add_argument(
+            option,
+            action=_Event,
+            metavar=metavar,
+            dest="events",
+            help=f"{text}; events act in the order given, without a viewer",
+        )

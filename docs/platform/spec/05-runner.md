@@ -7325,6 +7325,26 @@ with its pinned hub key as every agent does; the runner never signs, opens or ch
 A relay record
 of any other session is answered `refused` and logged (`relay_refused`).
 
+### 17.2a A WebSocket through the relay (ADR-5546)
+
+The tunnel of a screen is a WebSocket at the hub (`GET /v1/vnc/{request}`, `03-api.md` §6), and the tool has no network.
+So the relay also carries a WebSocket of the claimed orchestrator's tool.
+
+1. The tool signs the upgrade request like every request and hands `{target, headers}` to the guest control process with the op `stream.open` of `orch.sock`.
+2. The control process journals it as a `hub.relay` record with `upgrade: "websocket"`, the method `GET` and an empty `body`, only while the orchestrator holds the claim, and waits for the answer like for every relay.
+3. The runner admits the record by the rules of §17.2 and opens the WebSocket at **its own hub origin** with exactly the record's headers (`orchestrator/stream.py`).
+   It opens one only for a target `/v1/vnc/<uuid>`, and at most 2 at a time for a session; every other record with `upgrade` is answered `refused`.
+4. It answers `{status: 101, headers: {}, body: ""}` once the socket is open.
+   A hub that refuses the upgrade is answered with its status, and a hub that was not reached, or any unexpected failure, with `{error: "hub_unreachable"}`.
+5. The runner then hands the hub's messages to the guest with `POST /v1/relay/{id}/stream/down` and takes the tool's with `POST /v1/relay/{id}/stream/up`, a long poll (`03-api.md` §7).
+   The tool sends and receives them with the ops `stream.send {stream, messages, end?}` and `stream.recv {stream, wait}` of `orch.sock`; the stream's name is the id of its record.
+6. A message is `{b}` (binary, b64u) or `{t}` (text) and passes unchanged and in order; the runner and the guest read, keep and log none.
+   The records of a screen are sealed between the device and the tool (`agent_runner.vnc.tunnel`).
+7. A stream ends with a reason both sides learn: `closed` (the hub or the tool closed it), `unreachable` (the runner lost the hub or stopped asking), `abandoned` (the tool stopped asking for 60 s), `overflow` (a side did not keep up with 512 queued messages) or `ended` (the orchestrator ended).
+   The runner closes the hub's socket with every end, and a stream that ended is `not_found` afterwards.
+8. The hub decides who holds a tunnel (`03-api.md` §6); the runner and the guest carry the socket and add no right.
+   A runner without the raise `ADR-5546` opens no stream: the tool's `stream.open` then ends with `timeout`, which the tool reports as `hub_unreachable`.
+
 ### 17.3 Guest control routes (runner → guest, `03-api.md` §7)
 
 - Endpoint: `POST /v1/sessions/{id}/orchestrator/keys`

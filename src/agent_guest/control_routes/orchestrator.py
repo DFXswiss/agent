@@ -35,7 +35,13 @@
 * op ``orchestrator.tools_listed {session_id, token_sha256} -> {}`` on ``api.sock`` - the session's agent listed the
   orchestrator's tools with that token (``Orchestrator.tools_listed``)
 * ``orch.sock`` (``root:<ORCH_GROUP> 0660``, bound at the start of the control process): JSON lines like ``api.sock``
-  with the single op ``relay {method, target, headers, body} -> {status, headers, body}``
+  with the op ``relay {method, target, headers, body} -> {status, headers, body}`` and the ops of a WebSocket the tool
+  opens at the hub through the relay (05-runner.md section 17.2a, ADR-5546): ``stream.open {target, headers} ->
+  {status, stream?}``, ``stream.send {stream, messages, end?} -> {}`` and ``stream.recv {stream, wait} -> {messages,
+  end}``
+* ``POST /v1/relay/{id}/stream/down`` - ``{}``; the hub's messages of the stream the pending call ``id`` opened, and
+  the runner's end of it; ``POST /v1/relay/{id}/stream/up`` - ``{messages, end}``, the tool's messages (a long poll of
+  at most 25 s); both ``not_found`` for a stream that is unknown or ended
 * ``SESSION_EVENTS["agent_ended"]``: the orchestrator ends with its session's agent run when the session is stopped or
   failed (``Orchestrator.ended``)
 """
@@ -47,7 +53,7 @@ import os
 import threading
 from typing import Any
 
-from agent_guest import orchestrator
+from agent_guest import orchestrator, relaystream
 from agent_guest.apisock import ApiSockServer
 from agent_guest.control import POLL_SECONDS, ControlContext, bind_unix
 from agent_guest.orchestrator import OrchestratorError
@@ -56,6 +62,9 @@ from agent_guest.state import StateError
 
 UUID = {"id": "common.json#/$defs/uuid"}
 RELAY_ANSWER_MAX_BODY = 12 * 1024 * 1024
+RELAY_STREAM_MAX_BODY = 6 * 1024 * 1024
+"""A batch of a relayed WebSocket: ``relaystream.MAX_BATCH`` messages of ``relaystream.MAX_MESSAGE_CHARS`` with their
+frame (5.4 MiB)."""
 IMPORT_MAX_BODY = 2 * 1024 * 1024
 """An imported state of at most 1 MiB as b64u with its frame (``orchestrator.STATE_MAX_BYTES``)."""
 VOICE_MAX_BODY = 28 * 1024 * 1024
@@ -173,6 +182,23 @@ def relay_answer(context: ControlContext, request: Request) -> Response:
     return json_response({})
 
 
+def relay_stream_down(context: ControlContext, request: Request) -> Response:
+    streams = orchestrator.orchestrator(context).streams
+    try:
+        streams.down(request.params["id"], request.data["messages"], request.data.get("end"))
+    except relaystream.StreamError as error:
+        raise HttpError(error.code) from None
+    return json_response({})
+
+
+def relay_stream_up(context: ControlContext, request: Request) -> Response:
+    streams = orchestrator.orchestrator(context).streams
+    try:
+        return json_response(streams.up(request.params["id"], float(request.data["wait"])))
+    except relaystream.StreamError as error:
+        raise HttpError(error.code) from None
+
+
 def mcp(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
     session_id = args.get("session_id")
     if set(args) != {"session_id"} or not isinstance(session_id, str):
@@ -193,6 +219,18 @@ def tools_listed(context: ControlContext, args: dict[str, Any]) -> dict[str, Any
 
 def relay(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
     return orchestrator.orchestrator(context).relay(args)
+
+
+def stream_open(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
+    return orchestrator.orchestrator(context).stream_open(args)
+
+
+def stream_send(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
+    return orchestrator.orchestrator(context).stream_send(args)
+
+
+def stream_recv(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
+    return orchestrator.orchestrator(context).stream_recv(args)
 
 
 def ended(context: ControlContext, session_id: str) -> None:
@@ -220,7 +258,7 @@ def startup(context: ControlContext) -> None:
     found.check()
 
 
-OPS = {"relay": relay}
+OPS = {"relay": relay, "stream.open": stream_open, "stream.send": stream_send, "stream.recv": stream_recv}
 ROUTES = [
     Route(
         "POST",
@@ -288,6 +326,21 @@ ROUTES = [
         request_schema="guest/relay-answer.request.json",
         path_params=UUID,
         max_body=RELAY_ANSWER_MAX_BODY,
+    ),
+    Route(
+        "POST",
+        "/v1/relay/{id}/stream/down",
+        relay_stream_down,
+        request_schema="guest/relay-stream-down.request.json",
+        path_params=UUID,
+        max_body=RELAY_STREAM_MAX_BODY,
+    ),
+    Route(
+        "POST",
+        "/v1/relay/{id}/stream/up",
+        relay_stream_up,
+        request_schema="guest/relay-stream-up.request.json",
+        path_params=UUID,
     ),
 ]
 API_OPS = {"orchestrator.mcp": mcp, "orchestrator.tools_listed": tools_listed}

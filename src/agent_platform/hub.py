@@ -246,10 +246,12 @@ class AgentClient:
         self._loop.run_until_complete(self._loop.shutdown_asyncgens())
         self._loop.close()
 
-    def upgrade(self, path: str) -> tuple[str, dict[str, str]]:
-        """The WebSocket URL of `path` and the signed headers of its upgrade request (a VNC tunnel, ADR-106);
-        `not_in_session` in session mode, whose relay carries no WebSocket."""
-        if relay.relay_path() is not None:
+    def upgrade(self, path: str, *, relayed: bool = False) -> tuple[str, dict[str, str]]:
+        """The WebSocket URL of `path` and the signed headers of its upgrade request (a VNC tunnel, ADR-106). In
+        session mode only with `relayed`: the caller opens the socket through the session's relay
+        (`agent_platform.relaystream.connect`, which carries the tunnel of a screen, ADR-5546), and `not_in_session`
+        for every other socket, which the relay does not carry."""
+        if relay.relay_path() is not None and not relayed:
             raise PlatformError("not_in_session")
         signed = self._client.signer.sign("GET", path, b"")
         return self._client.origin.ws_base_url + path, dict(signed.headers)

@@ -370,7 +370,7 @@ def _args(**given: Any) -> SimpleNamespace:
 
 PAIRED_AGENT = SimpleNamespace(
     identity=None,
-    upgrade=lambda path: ("ws://hub.test" + path, {"Agent-Key": "agent.test"}),
+    upgrade=lambda path, relayed=False: ("ws://hub.test" + path, {"Agent-Key": "agent.test"}),
 )
 """The tool of a person's paired agent: since ADR-082 it has an identity of its own and holds none of the user."""
 

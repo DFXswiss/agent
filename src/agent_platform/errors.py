@@ -957,6 +957,17 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "`--session <session_id>` or `--task <task_id>` (an open platform browser), or `--mac <session_id>` (the "
         "dedicated Mac of a session)."
     ),
+    ("invalid_argument", "vnc_view"): (
+        "Name what to do on the screen and where its picture goes: `--output <file>` writes the screen as a PNG file, "
+        "and before it `--key <key>` (a name such as `Return`, `Tab`, `Escape`, `F5`, one character, or `ctrl+a`), "
+        "`--type <text>`, `--click <x>,<y>[,left|middle|right]`, `--move <x>,<y>`, `--scroll <x>,<y>,up|down` and "
+        "`--pause <seconds>` (at most 30) act in the order given, with points in pixels inside the screen. In a "
+        "session the screen opens only this way: the tool itself is the viewer there, and `--trace` is not taken."
+    ),
+    ("hub_unreachable", "vnc_tunnel"): (
+        "The tunnel of the screen could not be opened or broke: the hub, or in a session the session's relay to it, "
+        "was not reached. Nobody refused it. Run the command again; the screen is asked for anew."
+    ),
     ("no_device", "device_offline"): (
         "A device can serve this, but none of them is online now; wait until one is back (`agent-platform device "
         "list`) and run the command again."

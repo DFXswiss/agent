@@ -429,6 +429,7 @@ An act on GitHub (D13) needs the confirmation in every case.
 - Decision: ADR-106 section 3b; ADR-1750 section 5 names `vnc` as still open of gap G1.
 - Protects: the step meant for the person, because the viewer opens on the computer the tool runs on and a session has none of the person's.
 - Without it: a screen would open where no person sees it.
+- Note: open since [ADR-5546](../adr/5546-the-hosted-orchestrators-agent-opens-and-uses-a-screen.md): `vnc/routes.py` `screen_asked` stores the request of the hosted orchestrator's agent with full access, and the tool is the viewer.
 
 ### D20: a screen somebody else asked for
 

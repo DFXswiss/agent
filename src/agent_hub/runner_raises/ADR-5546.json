@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner does not open the WebSocket of a hub.relay record that names an upgrade, so the screen the hosted orchestrator's tool asks for never opens"}

@@ -225,13 +225,11 @@ The working rules on who merges into `main` without an order stay as they are (s
 
 #### Group D: screens, bridges, secrets and the remaining differences
 
-- **D3, opening a screen from the hosted orchestrator.**
-  Place: `vnc/routes.py` (`holder`, `require_computer`), `requests/routes.py` (`post_request`).
-  Blocks: the device request `vnc.open` of the hosted orchestrator, so it asks for no screen and for no key of one, and in its session the command `vnc` and the option `--vnc` (`src/agent_platform/relay.py`): the relay of a session carries single requests and no WebSocket.
-  Set by: [ADR-106](106-vnc-when-a-human-is-needed.md) section 3b; ADR-1750 names it as open.
-  The pass to a screen and joining a screen the person opened (formerly D1 and D2) are open since [ADR-5429](5429-screens-and-the-laptop-bridge-for-an-agent-with-full-access.md).
-  The agent on a computer of the person opens a screen there as the person does (`agent-platform vnc`, ADR-106 section 3b).
-  Open work, not yet opened: the way of the hosted orchestrator, a tunnel through the relay of its session and a viewer without a display, which a pull request after ADR-5429 builds.
+The steps of a screen (formerly D1, D2 and D3) are open.
+The pass to a screen and joining a screen the person opened are open since [ADR-5429](5429-screens-and-the-laptop-bridge-for-an-agent-with-full-access.md).
+The hosted orchestrator's agent with full access opens and uses a screen since [ADR-5546](5546-the-hosted-orchestrators-agent-opens-and-uses-a-screen.md): the tunnel runs through the relay of its session, and the tool is the viewer without a display.
+The agent on a computer of the person opens a screen there as the person does (`agent-platform vnc`, ADR-106 section 3b).
+
 - **D4, serving the laptop bridge and setting its gate from the hosted orchestrator.**
   Place: `hostbridge/service.py` (`require_personal`): `POST /v1/me/host/poll` and `POST /v1/me/host/answer`; in its session the commands `host confirm`, `host allow` and `host revoke` (`src/agent_platform/relay.py`).
   Blocks: the hosted orchestrator takes and answers no request of a bridge and sets no gate.

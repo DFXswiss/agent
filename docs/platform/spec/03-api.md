@@ -4638,7 +4638,9 @@ and status only and not retried; the notification stays in the app.
   - Right: user (owner) of an active `vnc.open` root, connecting with a key that acts as the one who signed that root: the user, or the user's agent for a root it sent itself (ADR-106 §3b).
     The user's agent with full access also holds the client's end of a root the user signed (ADR-5429 section 3): it asks the device for the key with the follow-up `vnc.open {join: true}`, and the hub records both as `agent.proof` (`screen_key`, `screen_join`) and tells the person.
     Every other key of the user needs the pass below, and an agent paired to a platform session without full access is refused.
-    The `POST /v1/device-requests` of the kind `vnc.open` of an agent paired to a platform session is `403 forbidden` with `detail.reason` `human_only`, for the hosted orchestrator a defect to be opened (ADR-4749 section 4, D3)
+    The `POST /v1/device-requests` of the kind `vnc.open` of an agent paired to a platform session is stored only for the hosted orchestrator of a person who gave it full access, decided in the transaction that stores it (ADR-5546): audit `agent.proof` with the act `screen_open`, and the person is told.
+    Every other agent paired to a platform session gets `403 forbidden`, a revoked one `401 key_revoked`.
+    The hosted orchestrator holds the client's end of the root it sent through the relay of its session (`05-runner.md` §17.2a)
   - Request → Response: the client's end of a VNC tunnel (ADR-106 §3): `{"type":"paired"}` once the device joined, then binary records relayed unchanged (end to end encrypted, at most 16 400 bytes each); refused before anything is relayed otherwise.
     The hub closes it with 1008 once the connecting key is revoked or its session ended (audit reason `key_ended`)
 - Endpoint: `POST /v1/vnc/{request}/passes`
@@ -8720,6 +8722,15 @@ JSON bodies except tar streams.
     The file and the caption are never logged or journaled
 - Endpoint: `POST /v1/relay/{id}/answer`
   - Request → Response: `{status,headers,body}` or `{error:"refused"|"hub_unreachable"|"too_large"}` → `{}` (answers a `hub.relay` record, `05-runner.md` §17.2)
+- Endpoint: `POST /v1/relay/{id}/stream/down` **(ADR-5546)**
+  - Request → Response: `{messages,end?}` → `{}`: the hub's next messages of the WebSocket the `hub.relay` record `id` opened with `upgrade` (`05-runner.md` §17.2a), in order, at most 64 per call; a message is `{b}` (binary, b64u) or `{t}` (text), at most 64 KiB.
+    `end` is the runner's end of the stream: `closed` (the hub closed the socket) or `unreachable` (the runner lost the hub).
+    A stream that is unknown or ended → `404 not_found`; the runner then closes the socket.
+    No message is journaled or logged
+- Endpoint: `POST /v1/relay/{id}/stream/up` **(ADR-5546)**
+  - Request → Response: `{wait}` → `{messages,end}`: the next messages of the orchestrator's tool for the hub, waiting up to `wait` seconds (at most 25) for the first one.
+    `end` is null while the stream is open and names, after the last message, why it ended: `closed` (the tool closed it), `abandoned` (the tool stopped asking), `overflow` (a side did not keep up), `ended` (the orchestrator ended) or `unreachable` (the runner stopped asking).
+    A stream that is unknown or ended → `404 not_found`
 - Endpoint: `GET /v1/metrics`
   - Request → Response:
     →
@@ -8763,7 +8774,8 @@ JSON bodies except tar streams.
 - Kind: `platform.query`
   - Body: `{pending_id,tool,arguments}`
 - Kind: `hub.relay`
-  - Body: `{pending_id,method,target,headers,body}`: a signed hub request of the orchestrator's agent tool (`body` b64u), forwarded unchanged by the runner to its hub (`05-runner.md` §17.2)
+  - Body: `{pending_id,method,target,headers,body,upgrade?}`: a signed hub request of the orchestrator's agent tool (`body` b64u), forwarded unchanged by the runner to its hub (`05-runner.md` §17.2).
+    With `upgrade: "websocket"` (method `GET`, empty `body`; ADR-5546) it is the signed upgrade request of a WebSocket the runner opens at its hub, answered `{status: 101}` once it is open (`05-runner.md` §17.2a)
 - Kind: `ping.delivered`
   - Body: `{ping_id,via:"hook"|"tool"}`
 - Kind: `platform.read`

@@ -33,6 +33,8 @@ Transport: the Unix socket `<lima instance dir>/sock/agent-guest.sock` that Lima
 | `orchestrator_telegram_voice(session_id, audio, prompt_id)` | `POST /v1/sessions/{id}/orchestrator/telegram/voice` |
 | `orchestrator_telegram_file(session_id, data, ...)` | `POST /v1/sessions/{id}/orchestrator/telegram/file` |
 | `answer_relay(pending_id, answer)` | `POST /v1/relay/{id}/answer` (the hub's answer to a `hub.relay` record) |
+| `relay_stream_down(pending_id, messages, end=)` | `POST /v1/relay/{id}/stream/down` (a relayed WebSocket) |
+| `relay_stream_up(pending_id, wait)` | `POST /v1/relay/{id}/stream/up` (long poll) |
 | `metrics()` | `GET /v1/metrics` |
 | `profile(request)` | `POST /v1/profile` (a py-spy profile of the control or API process, 05-runner.md section 5.6) |
 
@@ -651,6 +653,29 @@ class GuestClient:
     async def answer_relay(self, pending_id: str, answer: Mapping[str, Any]) -> None:
         path = f"/v1/relay/{_segment(pending_id, 'relay')}/answer"
         await self._json("relay", "POST", path, json=dict(answer), timeout=ORCHESTRATOR_TIMEOUT_S)
+
+    async def relay_stream_down(
+        self, pending_id: str, messages: Sequence[Mapping[str, str]], end: str | None = None
+    ) -> None:
+        """The hub's next messages of the WebSocket the relay `pending_id` opened, for the orchestrator's tool, and
+        the runner's end of it (`closed`, `unreachable`); `GuestRefused` with `not_found` once the stream is gone
+        (05-runner.md section 17.2a)."""
+        path = f"/v1/relay/{_segment(pending_id, 'relay')}/stream/down"
+        body: dict[str, Any] = {"messages": [dict(message) for message in messages]}
+        if end is not None:
+            body["end"] = end
+        await self._json("relay", "POST", path, json=body, timeout=ORCHESTRATOR_TIMEOUT_S)
+
+    async def relay_stream_up(self, pending_id: str, wait: int) -> dict[str, Any]:
+        """`{messages, end}`: the tool's next messages of that WebSocket, waiting up to `wait` seconds for the first,
+        and why the stream ended once the last one was taken (None while it is open)."""
+        path = f"/v1/relay/{_segment(pending_id, 'relay')}/stream/up"
+        wait = max(0, min(wait, JOURNAL_WAIT_MAX_S))
+        answer = await self._json("relay", "POST", path, json={"wait": wait}, timeout=wait + JOURNAL_MARGIN_S)
+        messages, end = answer.get("messages"), answer.get("end")
+        if not isinstance(messages, list) or not (end is None or isinstance(end, str)):
+            raise GuestProtocolError("relay")
+        return {"messages": messages, "end": end}
 
 
 def voice_body(audio: bytes, prompt_id: str) -> bytes:

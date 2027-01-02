@@ -422,9 +422,9 @@ class Account:
         finally:
             self.client.wait_rate = before
 
-    def upgrade(self, path: str) -> tuple[str, dict[str, str]]:
+    def upgrade(self, path: str, *, relayed: bool = False) -> tuple[str, dict[str, str]]:
         """The WebSocket URL and signed upgrade headers of `path` (`AgentClient.upgrade`)."""
-        return self.client.upgrade(path)
+        return self.client.upgrade(path, relayed=relayed)
 
     def close(self) -> None:
         self.client.close()

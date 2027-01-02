@@ -136,7 +136,8 @@ The hosted orchestrator has full access, and ADR-1750 section 4 calls each remai
 
 - `pair`, `register`, `recover`: `kept` (group A, D6); the guest pairs the session's agent, never its model.
 - `passkey add`: `kept` (group A, D16), as for a local agent.
-- `recovery new`, `vnc`, and the options `--vnc`, `--click`, `--from-kas`: `unintended` (U9), open as the rest of gap G1.
+- `recovery new`, and the options `--vnc`, `--click`, `--from-kas`: `unintended` (U9), open as the rest of gap G1.
+- `vnc`: runs in the session since [ADR-5546](../adr/5546-the-hosted-orchestrators-agent-opens-and-uses-a-screen.md), with the tool as the viewer; only its option `--trace` stays with the person's computer.
 - `credentials show-kas|reveal-kas|move-kas|delete-kas`, `credentials set-kas`, `subscriptions org-rotate`: `kept` (group D, D11).
 - `host on|off|release|confirm|allow|revoke`: `kept` (group D, D15).
 - `mailbox signin`: `kept` (group D, D21); `claude login`, `program login` and `vault telegram`: `kept` (group D, D18 and D20).
