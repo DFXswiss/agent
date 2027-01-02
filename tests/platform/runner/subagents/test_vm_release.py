@@ -647,12 +647,13 @@ def test_an_end_the_hub_orders_with_its_jobs_kept_waits_for_a_running_job(
         assert turns_of.end_waits == set()
         assert any(f"end_ordered child_session_id={child} stopped=1" in line for line in found.lines)
         # a child that ended, and one the store does not know, are left alone
-        turns_of.end_waits = {child, "gone"}
+        unknown = uuid7()
+        turns_of.end_waits = {child, unknown}
         await turns_of.end_ordered(child)
-        await turns_of.end_ordered("gone")
+        await turns_of.end_ordered(unknown)
         assert turns_of.end_waits == set()
         assert controls(found)[calls:] == [(child, "stop")]
-        turns_of.end_waits = {child, "gone"}
+        turns_of.end_waits = {child, unknown}
         turns_of.prune({child})
         assert turns_of.end_waits == {child}
 

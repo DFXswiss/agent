@@ -552,11 +552,12 @@ def heartbeat_names(desk: Desk, session: str, state: str) -> None:
     """The newest heartbeat of the session's device names it in `state`; it does not pass the device's outbox."""
     desk.execute(
         "UPDATE hub.device_presence SET reported_states ="
-        " jsonb_build_object(%s::text, jsonb_build_array(%s::text, %s::float8)) WHERE device_id = %s",
+        " jsonb_build_object(%s::text, jsonb_build_array(%s::text, %s::float8))"
+        " WHERE device_id = (SELECT s.device_id FROM hub.session s WHERE s.id = %s)",
         session,
         state,
         desk.hub.clock().timestamp(),
-        desk.session(session)["device_id"],
+        session,
     )
 
 
@@ -1052,7 +1053,7 @@ def test_an_end_its_device_keeps_for_a_running_job_is_not_stalled(desk: Desk, na
         assert not ends(desk, task, child)
         desk.hub.clock.advance(3600)
         keep_online(desk)
-    assert desk.session(child)["state"] == "stopping"
+    assert desk.rows("SELECT state FROM hub.session WHERE id = %s", child) == [("stopping",)]
     heartbeat_names(desk, child, "stopping")
     assert ends(desk, task, child)
     assert run(desk) == 1
@@ -1061,40 +1062,39 @@ def test_an_end_its_device_keeps_for_a_running_job_is_not_stalled(desk: Desk, na
 
 def test_a_kept_end_is_judged_once_a_complete_heartbeat_leaves_the_subagent_out(desk: Desk) -> None:
     """A device that connected again and sent no complete heartbeat yet did not say that it has the subagent no more."""
-    task, _main, child = ending_child(desk)
+    task, main, child = ending_child(desk)
     desk.execute("UPDATE hub.device_presence SET reported_states = NULL, worked_at = NULL")
-    reconnects(desk, child)
+    reconnects(desk, main)  # the device of both
     assert run(desk) == 0
     assert not ends(desk, task, child)
     for ended in (0, 1):  # the second heartbeat proves the first one complete
         desk.hub.clock.advance(15)
         keep_online(desk)
-        beats(desk, child, {})
+        beats(desk, main, {})
         assert run(desk) == ended
     assert (desk.session(child)["state"], desk.session(child)["state_reason"]) == ("stopped", "stalled")
 
 
 @pytest.mark.parametrize(
-    "change",
+    ("change", "of"),
     [
-        "UPDATE hub.session SET state_reason = NULL WHERE id = %(child)s",
-        "UPDATE hub.session SET state_reason = 'device_short' WHERE id = %(child)s",
-        "UPDATE hub.session SET depth = 0, parent_session_id = NULL WHERE id = %(child)s",
-        "UPDATE hub.task SET state = 'closed' WHERE id = %(task)s",
-        "UPDATE hub.session SET state = 'stopping' WHERE id = %(main)s",
-        "UPDATE hub.session SET state = 'stopped' WHERE id = %(main)s",
-        "UPDATE hub.session SET state = 'failed' WHERE id = %(main)s",
+        ("UPDATE hub.session SET state_reason = NULL WHERE id = %s", "child"),
+        ("UPDATE hub.session SET state_reason = 'device_short' WHERE id = %s", "child"),
+        ("UPDATE hub.session SET depth = 0, parent_session_id = NULL WHERE id = %s", "child"),
+        ("UPDATE hub.task SET state = 'closed', closed_at = now(), status = 'completed' WHERE id = %s", "task"),
+        ("UPDATE hub.session SET state = 'stopping' WHERE id = %s", "main"),
+        ("UPDATE hub.session SET state = 'stopped' WHERE id = %s", "main"),
+        ("UPDATE hub.session SET state = 'failed' WHERE id = %s", "main"),
     ],
     ids=["a_stop", "a_move", "a_main_session", "task_closed", "parent_stopping", "parent_stopped", "parent_failed"],
 )
-def test_every_other_stop_keeps_its_limit_whatever_the_heartbeat_names(desk: Desk, change: str) -> None:
+def test_every_other_stop_keeps_its_limit_whatever_the_heartbeat_names(desk: Desk, change: str, of: str) -> None:
     """Only the end the device state lists with `end_keeps_jobs` waits for a job. A person's or the parent's stop (which
     takes the reason away), a move, a main session, and the end of a closed task or of an ending parent do not."""
     task, main, child = ending_child(desk)
     heartbeat_names(desk, child, "idle")
     assert not ends(desk, task, child)
-    with desk.hub.pool.connection() as connection:
-        connection.execute(change, {"task": task, "main": main, "child": child})
+    desk.execute(change, {"task": task, "main": main, "child": child}[of])
     assert ends(desk, task, child)
     run(desk)
     assert (desk.session(child)["state"], desk.session(child)["state_reason"]) == ("stopped", "stalled")
