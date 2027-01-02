@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 95 | 24 | 95 | 214 |
 | total | 427 | 69 | 113 | 609 |
 
-609 items in 1094 modules; 569 modules decide nothing (their line in the module table names why).
+609 items in 1101 modules; 574 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -135,7 +135,13 @@ On 2027-01-01 the module line of `src/agent_runner/contexts/rest.py` (ADR-4681 s
 The item SE-65 (the suspension of a child whose refused turn waits, before its own unit's runtime ends, which #4686 added and the inventory had missed) was added with the verdict "stays", and the module lines of `subagents/turns.py` and `subagents/controller.py` name it: 607 items, 1094 module lines, of which 570 name no item.
 The item SE-66 (the hold of the end of a resting child for a move while a job runs for it in a work VM, which #4761 added and the inventory had missed) was added with the verdict "stays", and the module line of `subagents/turns.py` names it: 608 items, 1094 module lines, of which 570 name no item.
 The item SE-67 (until when the answer about a local child whose refused turn waits names the time of its next try, a copy of a bound of the hub in `src/agent_runner/subagents/retries.py`, which #5063 added and the inventory had missed) was added with the verdict "moves" to WP-22.
-Its line numbers refer to 5f99e350, the decision exists on `develop` since 9bf092c5, and the module line names it: 609 items, 1094 module lines, of which 569 name no item.
+Its line numbers refer to 5f99e350, the decision exists on `develop` since 9bf092c5, and the module line names it: 609 items, 1096 module lines, of which 570 name no item.
+On 2027-01-02 two names the guard's lists had held as deciding nothing got the stricter verdict of the item that judges what they decide (ADR-820 section 6), both in code that exists on `develop` at b725ce36.
+`_scheduled` of `src/agent_runner/model/retry.py` takes the device's own waits and counts when the hub sends no schedule: MQ-37, verdict "moves", WP-22.
+`RECEIPT_S` of `src/agent_runner/sync/push.py` is the age of an item up to which a conflict whose receipt the hub deleted is repaired instead of stopping the push: CT-26, verdict "moves", WP-17.
+No item and no module line was added, and the figures were counted again from the summary and the module table, which held two module lines more than the counts above said, one of them without an item: 609 items, 1096 module lines, of which 570 name no item.
+On 2027-01-02 the module lines of `src/agent_runner/jsontext.py` and `src/agent_runner/workvm/browser_rules.py`, which #5582 had added to the detail files alone, were added; neither names an item.
+The figures were counted again, with module lines no count above included: 609 items, 1101 module lines, of which 574 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -274,7 +280,7 @@ are their own tasks already and only referenced here.
   - State: planned
 - Package: [WP-22](runner-logic-inventory/work-packages.md)
   - Title: Pausing, continuing and retrying a session for model reasons is ordered by the hub
-  - Items: 4
+  - Items: 5
   - Depends on: WP-00, WP-SUB, ADR-538 P3 (MQ-36), ADR-538 P7 (MQ-35)
   - State: planned
 - Package: [WP-23](runner-logic-inventory/work-packages.md)
@@ -1784,8 +1790,9 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: fallback, threshold, local-state
-  - Where: `src/agent_runner/sync/push.py` `Pusher._gap` (347), `_realign` (366), `_conflict` (391), `_conflict_reason` (421); `src/agent_runner/sync/outbox.py` `realign` (482), `adopt_after_loss` (525), `rewind` (472)
+  - Where: `src/agent_runner/sync/push.py` `Pusher._gap` (347), `_realign` (366), `_conflict` (391), `_conflict_reason` (421), `RECEIPT_S` (195), `_answered_asked` (611-612), `_unproven` (631-636), `_young` (638-641; these four at b725ce36); `src/agent_runner/sync/outbox.py` `realign` (482), `adopt_after_loss` (525), `rewind` (472)
   - Decides: after `origin_seq_gap` or `origin_seq_conflict` whether the device renumbers its items and gives pruned ones up as lost, whether a conflict is a "lost tail" after a power cut (only before the first answered push of the process, at most 500 items ahead) or real.
+    Also that a conflict of a combined `runtime` item whose receipt the hub deleted is repaired only when the item was written less than 1800 s ago (`RECEIPT_S`) and stops the push for good otherwise, and that only an item that young is asked for with its first measurement.
   - Package: WP-17
 - ID: CT-34
   - Risk: medium
@@ -2043,7 +2050,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: choose, fallback, retry-policy, threshold
-  - Where: `src/agent_runner/github/fork.py` `route` (269), `pull_route` (296), `find` (210), `ensure` (332), `_ready` (319), `sync` (359), `may_push` (145), `READY_DELAYS` (57); `src/agent_runner/github/branch_home.py` `writes_here` (96), `changes_here` (126), `_place` (153), `_decided` (172)
+  - Where: `src/agent_runner/github/fork.py` `route` (277), `pull_route` (304), `find` (218), `ensure` (343), `_ready` (330), `sync` (370), `may_push` (153), `READY_DELAYS` (59); `src/agent_runner/github/branch_home.py` `writes_here` (104), `changes_here` (134), `_place` (161), `_decided` (180)
   - Decides: that a write goes through a fork once the hub named no account that writes the repository.
     `branch_home.writes_here` asks `GET /v1/device/core-writer/{owner}/{name}` and carries the answer out.
     Without a decision of the hub it refuses the operation; it reads nothing at GitHub.
@@ -2428,7 +2435,7 @@ covers that.
   - Verdict: moves
   - Kind: local-state, schedule
   - Where: `src/agent_runner/orchestrator/work.py` `sweep` (289), `revoked` (280); `src/agent_runner/orchestrator/store.py` `forget` (71), `session_ids` (79), `RELAYING` (15)
-  - Decides: That a session with an orchestrator row of any state is never suspended when idle and never checkpointed (a due checkpoint is cleared), and when the row and the guest's orchestrator are ended (session ended, or the hub listed `revoked`).
+  - Decides: That a session with an orchestrator row of any state is never suspended when idle, that one that is or was the orchestrator is never checkpointed (`mark` in `runner.orchestrator_session`, `contexts.store.storable`; a due checkpoint is cleared) and is held on its VM once it worked, and when the row and the guest's orchestrator are ended (session ended, or the hub listed `revoked`).
   - Package: WP-13
 - ID: MI-25
   - Risk: medium
@@ -2535,11 +2542,12 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: retry-policy, schedule, local-state
-  - Where: `src/agent_runner/model/retry.py` `observe` (82), `run_once` (123), `_continue` (139)
+  - Where: `src/agent_runner/model/retry.py` `observe` (82), `run_once` (123), `_continue` (139), `_scheduled` (243-258 at b725ce36)
   - Decides: an idle main session with `rate_limit`, `overloaded` or `server_error` is continued after 10 (60 until 2026-12-11), 180 and 600 s, never before the provider's `Retry-After` of the turn's last refusal (a later answered request of the session - status below 400, no `Retry-After` - forgets the noted wait, `retry.answered`; otherwise it is kept until the turn ends), at most three times;
     dropped when a person's prompt waits.
     After a refused login only a subagent is continued, by the hub's schedule (`model_fallback.child_login`), never without it.
     Since 2026-12-11 the device reports the time it continues (`session_wait` cause `model_retry`): a report, no new decision.
+    When the hub sends no schedule (`model_fallback.retry`), the device takes its own waits and counts instead of leaving the turn open (`_scheduled`).
   - Package: WP-22
 - ID: MQ-43
   - Risk: medium
@@ -2987,6 +2995,7 @@ covers that.
   - Kind: policy-check, choose
   - Where: `src/agent_runner/workvm/manager.py` `WorkVms.session_ended` (2967), `WorkVms.pause` (2429), `WorkVms._release_unneeded` (2843), `WorkVms._needed` (2887), `WorkVms.slot_pass` (2780); `session_state.py` `observe` (34)
   - Decides: on a final or suspended state the guest journals, deletes the session VM, deletes the task VM "when no other session of the task is active on this device", stops VMs of a paused session unless a job runs, cancels its test runs and closes its browser; the slot pass deletes VMs whose local sessions all ended.
+    After an end for a move of the workgroup VM the task VM stays while a job runs in it (SE-66).
   - Package: WP-03
 - ID: WV-26
   - Risk: medium
@@ -3890,7 +3899,7 @@ covers that.
   - Verdict: moves
   - Kind: schedule, threshold, choose
   - Where: `src/agent_runner/terminal/requests.py` `ready`, `wake`, `_attach` (145-187, 410); `src/agent_runner/prompts/deliver.py` `wake_session` (972)
-  - Decides: that a suspended session is resumed (with the VM choice of SE-35) when a person's window asks for it, how long its pane is awaited (180 s), and that it goes back to `suspended` when the wake could not be sent.
+  - Decides: that a suspended session is resumed (with the VM choice of SE-35) when a person's window asks for it, how long its pane is awaited (180 s from the start of the request, the resume included), and that it goes back to `suspended` when the wake could not be sent.
     Whether the terminal is granted is the hub's answer: the device grants it only after the header `Agent-Terminal-Held` and refuses it at a hub of an older release (ADR-4681 section 8).
     The release brings the hub before the runners, so that refusal is short-lived.
   - Package: WP-07
@@ -4645,8 +4654,9 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: local-state, threshold
-  - Where: `src/agent_runner/subagents/turns.py` `Turns._jobs`, `JOBS_S`, asked in `rests` and again in `_release`
-  - Decides: that a resting child is not ended for the move of its VM while a job runs for it on this device: a job of this daemon the child started, or any job in a work VM the child's end would delete.
+  - Where: `src/agent_runner/subagents/turns.py` `Turns._ends_with`, `JOBS_S`, asked in `rests` and again in `_release`
+  - Decides: that a resting child is not ended for the move of its VM while a job runs or starts for it or for a session below it: a job of this daemon, any job in a work VM the child's end would delete, or a job below it the hub names (`jobs_below`).
+    Once the end began no job starts for these sessions, and the task VM stays after it while a job runs in it.
     The work VMs are asked for at most 5 s, and no answer in time or an unreadable one counts as a running job, so nothing is ended on a guess.
     Whether the child is ended for the move at all is SE-58, which moves; this item only holds that end back for a fact of the device's own work VMs, as SE-33 does for a main session that leaves the device.
   - Package: -
@@ -5073,6 +5083,7 @@ covers that.
   - Items: GU-01, GU-02
 - Module: `src/agent_guest/early_stop.py`
   - Items: none - applies the hub's early-stop rule - its patterns and its numbers `closing_sentences` and `question_sentences` - to the last instruction of a person and a turn's final text without the lines `Other work worth doing: ...` that park nothing on a person and names only the rule's version and the kind (#2194).
+    It keeps one word per session, what that instruction asked for (`work` or `only`), in the journal database (`contracts/changes/EARLY-STOP-KEPT-SCOPE.md`).
     It holds no policy value of its own: only the physical bounds of what it reads (`PROMPT_MAX`, `SENTENCES_MAX`, and `moved_target.TEXT_MAX` and `SENTENCE_MAX`).
 - Module: `src/agent_guest/fault.py`
   - Items: GU-29
@@ -6020,6 +6031,8 @@ covers that.
   - Items: none - starts the task of `release_order.py`
 - Module: `src/agent_runner/install/update.py`
   - Items: MI-35
+- Module: `src/agent_runner/jsontext.py`
+  - Items: none - formal check of a JSON value
 - Module: `src/agent_runner/lifecycle.py`
   - Items: none - own process lifecycle
 - Module: `src/agent_runner/login/__init__.py`
@@ -6863,6 +6876,8 @@ covers that.
   - Items: CT-10
 - Module: `src/agent_runner/sync/shutdown.py`
   - Items: none - flush on stop
+- Module: `src/agent_runner/sync/starts.py`
+  - Items: none - sends the steps of a start before the older items, the hub decides what they change (ADR-048)
 - Module: `src/agent_runner/sync/tasks.py`
   - Items: CT-28
 - Module: `src/agent_runner/sync/ws.py`
@@ -7014,6 +7029,8 @@ covers that.
   - Items: none - the copy of the package catalogue and its device classes (rule E-84)
 - Module: `src/agent_runner/vnc/__init__.py`
   - Items: none - docstring only
+- Module: `src/agent_runner/vnc/messages.py`
+  - Items: none - message framing inside the tunnel
 - Module: `src/agent_runner/vnc/requests.py`
   - Items: VM-54, VM-56
 - Module: `src/agent_runner/vnc/screen.py`
@@ -7038,6 +7055,8 @@ covers that.
   - Items: RV-12, WV-32, WV-35
 - Module: `src/agent_runner/workvm/browser_records.py`
   - Items: none - store rows only
+- Module: `src/agent_runner/workvm/browser_rules.py`
+  - Items: none - formal argument rules of the browser tools
 - Module: `src/agent_runner/workvm/calls.py`
   - Items: none - carries the calls of a work VM the hub placed on another device (ML-18) over the phase `calls` of the device sockets and hands the call key from the source to the target sealed and signed; it decides nothing: the placement and the admission of each end are the hub's (transport, format)
   - `KEY_SECONDS` (transport): how long the target waits for the key record after its end paired before it leaves the stream
@@ -7098,6 +7117,8 @@ covers that.
   - `END_SECONDS` (transport): how long a process that was killed waits for its end over the stream before it counts as ended
   - `WINDOW_BYTES`, `PIECE_BYTES` (format): the bytes of one direction of a long-lived process that may be on their way, so a slow reader holds no other call and no memory beyond it
   - `OPEN_PROCESSES` (physics): the processes one placement runs at once on the target, a bound of the device's own processes (ADR-820 section 3); beyond it the start is refused visibly (`process_limit`)
+- Module: `src/agent_runner/workvm/requests.py`
+  - Items: VM-54
 - Module: `src/agent_runner/workvm/resources.py`
   - Items: WV-03
 - Module: `src/agent_runner/workvm/resultfiles.py`

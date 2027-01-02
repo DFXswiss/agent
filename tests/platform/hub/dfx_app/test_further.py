@@ -212,6 +212,9 @@ def test_the_permissions_are_those_of_the_installation_of_the_repository(world: 
     with pytest.raises(DfxAppError, match="permission_missing"):
         made.writer_token("merge", GIFT, tenant=TENANT)
     made.writer_token("merge", "DFXswiss/agent", tenant=TENANT)
+    answer = made.reach_answer()
+    assert answer is not None
+    assert {name for name, fact in answer.facts.items() if fact.writes is False} == {GIFT, "gift-org/shop-api"}
 
 
 def _merge_keys(made: DfxAppProvider) -> set[int]:
@@ -1485,3 +1488,34 @@ def test_the_job_verifies_them_after_the_own_installation_and_names_each_result(
         "dfx_app.further refused installation_id=8484 code=further_installation_missing",
         "dfx_app.further refused code=further_ambiguous",
     ]
+
+
+def test_a_renewal_takes_a_new_grant_at_once_and_says_whether_github_answered(
+    world: World, key: rsa.RSAPrivateKey
+) -> None:
+    """Review 2 of #5300: GitHub told of a change of an installation. The verification in force is still young, and the
+    rights of both installations are read again all the same; a failure of GitHub is no answer, a refusal is one, and a
+    further installation that fails is left to its own next check."""
+    world.own.installation["permissions"]["contents"] = "read"
+    world.gifts.installation["permissions"]["contents"] = "read"
+    made = _verified(world, key)
+    scope = Scope(TENANT, reach=made.reach_answer, renew=made.renew, clock=lambda: 0.0)
+
+    def writes() -> list[bool | None]:
+        return [scope.facts()[name].writes for name in ("dfxswiss/agent", GIFT.lower())]
+
+    assert scope.refresh_installed()
+    assert writes() == [False, False]
+    world.own.installation["permissions"]["contents"] = "write"
+    world.gifts.installation["permissions"]["contents"] = "write"
+    world.own.installation_status = 500
+    assert not scope.refresh_installed(anew=True)
+    assert scope.facts()["dfxswiss/agent"].writes is False
+    world.own.installation_status = 200
+    assert scope.refresh_installed(anew=True)
+    assert writes() == [True, True]
+    assert scope.answered().facts_on == scope.answered_on
+    world.failing.append("gifts")
+    assert made.renew()
+    world.own.installation_status = 404
+    assert made.renew()

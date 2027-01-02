@@ -706,6 +706,18 @@ def _model(
     }
 
 
+def default_of(connection: Connection, user: UUID) -> dict[str, Any]:
+    """`default` of the list as the person's settings hold it, for an answer without a stored list
+    (`agent_hub.models.lists.served`): the stored access preference (`auto` without one) and the stored model."""
+    settings = connection.execute(
+        "SELECT COALESCE(model_access, 'auto'), model_id FROM hub.user_settings WHERE user_id = %s", (user,)
+    ).fetchone()
+    return {
+        "model_access": "auto" if settings is None else settings[0],
+        "model_id": None if settings is None else settings[1],
+    }
+
+
 def org_models(
     connection: Connection,
     org: UUID,
@@ -719,9 +731,10 @@ def org_models(
     root_key: bytes = b"",
     admin_on: bool = False,
 ) -> dict[str, Any]:
-    """The answer of `GET /v1/orgs/{org}/models` (module docstring); the caller checks `org:member`. With `families`
-    (the feature `multi_agent` on) every model names its `provider_family` and the relayed families' models follow the
-    catalog's (`_family_models`, their records checked under `root_key`). `admin_on`: the switch
+    """The list `GET /v1/orgs/{org}/models` answers (module docstring), computed by the jobs of the stored lists for
+    each member of the organization and stored (`agent_hub.models.lists`, ADR-5092); no request calls it.
+    With `families` (the feature `multi_agent` on) every model names its `provider_family` and the relayed families'
+    models follow the catalog's (`_family_models`, their records checked under `root_key`). `admin_on`: the switch
     `admin_private_accesses` (ADR-1907) - the pool of an admin's private organization is the one its sessions are
     placed on."""
     settings = connection.execute(

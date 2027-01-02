@@ -37,6 +37,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub import features, github_access
 from agent_hub.audit.chain import AUDIT_LOCK, wait_audit_lock
+from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.operations import limits
 from agent_hub.prflow import live
@@ -697,6 +698,7 @@ MERGE_COMMIT = "e" * 40
 def test_the_read_names_the_merge_commit_of_a_merged_pull_request_alone(
     state: str, commit: object, kept_commit: str | None
 ) -> None:
+    assert "mergeCommit { oid }" in outside_read.QUERY  # the read asks GitHub for what `facts_of` reads here
     pull = {**ANSWER["repository"]["pullRequest"], "state": state, "mergeCommit": commit}
     _state, facts = outside_read.facts_of({"repository": {"guard": None, "pullRequest": pull}}, REPO, NUMBER)
     assert facts is not None
@@ -721,6 +723,44 @@ def test_a_read_that_shows_the_merge_tells_the_merge_executor_after_its_commit(
     reader = Reader({"repository": {"guard": None, "pullRequest": pull}})
     assert asyncio.run(outside_read.read_due(context(ops, on), reader, scope)) == 1
     assert told_rows == [("merged", HEAD, MERGE_COMMIT)]
+
+
+WAITS_FOR_THE_COMMIT = (
+    "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
+    " policy_version, idempotency_key, state, reason, attempts, created_at, updated_at)"
+    " SELECT %s, org_id, wg_id, repo, number, 'develop', head_sha, 'hub', 'records_outside', 'v1', 'waits-for-it',"
+    " 'queued', 'merge_unconfirmed', 1, %s, %s FROM hub.pull_record_pull"
+)
+"""A live merge request of the hub for the kept pull request, which waits for the hub's facts of its merge."""
+
+
+def test_a_merge_without_its_commit_is_read_again_while_a_merge_request_waits_for_it(ops: Ops) -> None:
+    """Follow-up of #5291: GitHub shows the merge before it names the merge commit. While a live merge request waits
+    for that commit, the row is read again every `READ_SECONDS` until a read names it, and never after that; without
+    such a request, and once the row has not changed for `RECENT_SECONDS`, it is not read again. Red before: a merged
+    row was never read again, so the request ended without the commit."""
+    kept(ops)
+    on, scope = features.Switches("local", frozenset(features.FEATURES)), Installation(ops.desk.org)
+
+    def reads(commit: object) -> int:
+        ops.hub.clock.advance(outside_read.READ_SECONDS + 1)
+        pull = {**ANSWER["repository"]["pullRequest"], "state": "MERGED", "mergeCommit": commit}
+        reader = Reader({"repository": {"guard": None, "pullRequest": pull}})
+        return asyncio.run(outside_read.read_due(context(ops, on), reader, scope, outside_read.Budget()))
+
+    found = "SELECT state, facts ->> 'merge_commit' FROM hub.pull_record_pull"
+    assert reads(None) == 1
+    assert ops.desk.rows(found) == [("merged", None)]
+    assert reads(None) == 0  # nobody waits for it
+    now = ops.hub.clock()
+    ops.desk.execute(WAITS_FOR_THE_COMMIT, uuid7(), now, now)
+    assert reads(None) == 1
+    ops.hub.clock.advance(outside_read.RECENT_SECONDS)
+    assert reads(None) == 0  # not for ever
+    ops.desk.execute("UPDATE hub.pull_record_pull SET updated_at = %s, read_at = %s", ops.hub.clock(), ops.hub.clock())
+    assert reads({"oid": MERGE_COMMIT}) == 1
+    assert ops.desk.rows(found) == [("merged", MERGE_COMMIT)]
+    assert reads({"oid": MERGE_COMMIT}) == 0
 
 
 @pytest.mark.parametrize(("reached", "listed"), [(False, False), (True, True)], ids=["not-reached", "listed"])

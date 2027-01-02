@@ -51,6 +51,7 @@ from fastapi import Query, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from agent_hub import features, github_access
+from agent_hub.audit import turns
 from agent_hub.audit.chain import StoredAudit
 from agent_hub.audit.readwait import Waiting
 from agent_hub.audit.recorder import unchanged
@@ -334,9 +335,19 @@ def _limits(context: HubContext) -> store.Limits:
 
 
 async def _device_work[T](
-    context: HubContext, principal: Any, work: Callable[[Any, DeviceView, UUID], T], *, read: bool = False
+    context: HubContext,
+    principal: Any,
+    work: Callable[[Any, DeviceView, UUID], T],
+    *,
+    read: bool = False,
+    audits: bool = False,
+    then: Callable[[T], None] | None = None,
 ) -> T:
-    """`work(connection, view, device)` in one transaction of a worker thread (repeatable read for reads)."""
+    """`work(connection, view, device)` in one transaction of a worker thread (repeatable read for reads). Work that
+    takes the audit lock (`audits`) waits for its turn first, without a thread and a connection
+    (`agent_hub.audit.turns.WRITERS`). `then(answer)` is what follows its commit, such as its frames and wakes: that
+    work runs to its end also when its request is cancelled, even while it still waits for its turn, and so does
+    `then` with it (`agent_hub.audit.turns.kept`)."""
     device = device_id(principal)
     root = context.config.platform_root_key
 
@@ -346,7 +357,16 @@ async def _device_work[T](
                 connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             return work(connection, device_view(connection, device, root), device)
 
-    return await asyncio.to_thread(run)
+    if not audits and then is None:
+        return await asyncio.to_thread(run)
+
+    async def whole() -> T:
+        answer = await (turns.WRITERS.run(run) if audits else asyncio.to_thread(run))
+        if then is not None:
+            then(answer)
+        return answer
+
+    return await turns.kept(whole())
 
 
 async def _device_read[T](
@@ -434,6 +454,7 @@ async def post_commit(context: Context, principal: ActiveDevice, object: str, bo
             now=now,
             keep=keep,
         ),
+        audits=True,
     )
 
 
@@ -468,6 +489,13 @@ async def get_chunk(context: Context, principal: ActiveDevice, object: str, inde
 async def post_pr_link(context: Context, principal: ActiveDevice, body: PrLinkRequest) -> dict[str, Any]:
     now, aliases = context.clock(), _tags(body.aliases, "/aliases", epoch=body.epoch)
     effects = Effects()
+
+    def announce(replayed: bool) -> None:
+        effects.flush()
+        if not replayed:
+            linkstates.wake()  # the new link's state and the total of its task's list
+            outside_hold.wake()  # its aliases may have marked links same
+
     replayed = await _device_work(
         context,
         principal,
@@ -483,11 +511,9 @@ async def post_pr_link(context: Context, principal: ActiveDevice, body: PrLinkRe
             effects=effects,
             aliases=aliases,
         ),
+        audits=True,
+        then=announce,
     )
-    effects.flush()
-    if not replayed:
-        linkstates.wake()  # the new link's state and the total of its task's list
-        outside_hold.wake()  # its aliases may have marked links same
     return {"replayed": replayed}
 
 
@@ -582,19 +608,24 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
         )
         return found, writelog.append_first(connection, context.read_log, row)
 
-    answer, first = await _device_work(context, principal, work)
-    if first is not None:
-        context.read_log.opened(first)  # after the commit: a report that is rolled back opens no window
-    if renamed:
-        linkstates.wake_to_tell(renamed)  # as below, and the lists' pages learn of the new reason, event or not
-    elif counted or moved or any(frame == watch.FRAME for _to, frame, _data, _wg in effects.frames):
-        linkstates.wake()  # what the report changed of a link is in the lists after the next pass: begin it now
-    effects.flush()
-    for result in counted:
-        metrics.count(result)  # after the commit (agent_hub.automerge.metrics)
-    hubdecide.wake_writers(counted)
-    for pull, events in acted:
-        hubdecide.note_end(pull, events)
+    def announce(done: tuple[dict[str, Any], StoredAudit | Waiting | None]) -> None:
+        _answer, first = done
+        if first is not None:
+            context.read_log.opened(first)  # after the commit: a report that is rolled back opens no window
+        if renamed:
+            linkstates.wake_to_tell(renamed)  # as below, and the lists' pages learn of the new reason, event or not
+        elif counted or moved or any(frame == watch.FRAME for _to, frame, _data, _wg in effects.frames):
+            linkstates.wake()  # what the report changed of a link is in the lists after the next pass: begin it now
+        if moved:
+            outside_hold.wake()  # an `off` of a link without a name holds only the pull request its watch row says now
+        effects.flush()
+        for result in counted:
+            metrics.count(result)  # after the commit (agent_hub.automerge.metrics)
+        hubdecide.wake_writers(counted)
+        for pull, events in acted:
+            hubdecide.note_end(pull, events)
+
+    answer, _first = await _device_work(context, principal, work, audits=True, then=announce)
     return answer
 
 
@@ -1067,7 +1098,7 @@ async def _release(context: HubContext, principal: Any, body: InvolvementRequest
     if body.pull is None or head is None or body.role != "created" or not outside.on(context.config.features):
         raise HubError("request_invalid", detail={"pointers": ["/release"]})
     pull, scope = (body.pull.repo, body.pull.number), github_access.process_scope()
-    replayed = await _device_work(
+    return await _device_work(
         context,
         principal,
         lambda connection, view, device: involvement.register_release(
@@ -1083,10 +1114,9 @@ async def _release(context: HubContext, principal: Any, body: InvolvementRequest
             now=now,
             home=None if scope is None else scope.org_id,
         ),
+        audits=True,
+        then=lambda replayed: None if replayed else created_pulls.wake_kept(),
     )
-    if not replayed:
-        created_pulls.wake_kept()
-    return replayed
 
 
 @router.post("/v1/device/pr-involvement", auth="device", right="device:session")
@@ -1105,6 +1135,17 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
     if head is not None and not outside.on(context.config.features):
         pull = head = pull_id = None  # switched off since the device read `all_repositories`: the row stays opaque
     counted = contained.on(context.config.features)
+
+    def announce(replayed: bool) -> None:
+        effects.flush()  # the frames of a link the row made (`store.new_link`)
+        if not replayed:
+            linkstates.wake()  # the row may have made a link or named its pull request
+            outside_hold.wake()  # and its task worked on it
+            if pull is not None:
+                merge_asked.linked(*pull)  # the task's release and its person count for the pull request from now on
+            if body.role in created_pulls.ROLES:
+                created_pulls.wake()  # the hub keeps the state of a pull request the platform created, everywhere
+
     replayed = await _device_work(
         context,
         principal,
@@ -1127,15 +1168,9 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
             count_contained=counted,
             pull_id=pull_id,
         ),
+        audits=True,
+        then=announce,
     )
-    effects.flush()  # the frames of a link the row made (`store.new_link`)
-    if not replayed:
-        linkstates.wake()  # the row may have made a link or named its pull request
-        outside_hold.wake()  # and its task worked on it
-        if pull is not None:
-            merge_asked.linked(*pull)  # the task's release and its person count for the pull request from now on
-        if body.role in created_pulls.ROLES:
-            created_pulls.wake()  # the hub keeps the state of a pull request the platform created, in every repository
     return {"replayed": replayed}
 
 

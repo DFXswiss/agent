@@ -33,13 +33,12 @@ in the session's chat and its log viewer; the work VM panel's own list of runs i
 
 from __future__ import annotations
 
-import os
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any, cast
 
-from agent_platform import workvm
+from agent_platform import outfile, workvm
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -382,25 +381,17 @@ def run_log(
 
 
 def _write(account: Account, log: Log, output: str) -> dict[str, Any]:
-    """The whole kept log into `output` (created or replaced, mode 0600), chunk by chunk; checked against the
-    manifest's size and digest, the file removed when anything fails."""
-    try:
-        descriptor = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-    except OSError:
-        raise PlatformError("invalid_argument", reason="output_unwritable") from None
+    """The whole kept log as the new file `output` (`outfile`), chunk by chunk; checked against the manifest's size
+    and digest before it takes its place."""
     hashes: list[bytes] = []
     size = written = 0
-    try:
-        with os.fdopen(descriptor, "wb") as handle:
-            for _index, sealed, piece in _chunks(account, log, 0, log.chunks):
-                hashes.append(runlog.chunk_hash(sealed))
-                size += len(sealed)
-                written += handle.write(piece)
+    with outfile.created(output) as handle:
+        for _index, sealed, piece in _chunks(account, log, 0, log.chunks):
+            hashes.append(runlog.chunk_hash(sealed))
+            size += len(sealed)
+            written += handle.write(piece)
         if size != log.size or runlog.digest_of_hashes(hashes) != log.digest:
             raise unverified("header_invalid")
-    except BaseException:
-        os.unlink(output)
-        raise
     return {"output": output, "written_bytes": written}
 
 

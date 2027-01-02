@@ -647,7 +647,12 @@ def test_what_the_platform_created_elsewhere_counts_in_the_whole_past(story: Sto
     assert story.count() == 1
     check_all(story, story.desk.scene.writer)
     story.later(7200)
-    story.change(past, opened=False)
+    past = story.change(past, opened=False)
+    story.count()
+    check_all(story, story.desk.scene.writer)
+    # reopened in the second it ended in, after a count between the two: open again like its row
+    story.change(past, opened=True)
+    story.later(shown.AGE_SECONDS + 1)
     story.count()
     check_all(story, story.desk.scene.writer)
     assert story.read() == 0
