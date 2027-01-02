@@ -426,7 +426,13 @@ def test_a_job_that_could_be_a_check_by_its_name_counts_as_one() -> None:
         return any(re.fullmatch(pattern, f"ship / {name}") for pattern in patterns)
 
     assert not deployed("Run tests", "Run ${{ matrix.target }}", "Run tests")
-    assert not deployed("Run tests", "Run ${{ matrix.target }}", "Run tests (arm)")
+    assert not deployed("Run tests", "Run ${{ matrix.target }}", "Run tests (arm)", {"os": ["arm", "x64"]})
+    # only the values of a matrix stand behind the name of a check, and only where it has one
+    assert deployed("Package", "Package (prod)", "Package (prod)")
+    assert deployed("Package", "Package (prod)", "Package (prod)", {"os": ["arm", "x64"], "exclude": [{"os": "arm"}]})
+    assert not deployed("Package", "Package (arm, 22)", "Package (arm, 22)", {"os": ["arm"], "node": [20, 22]})
+    for unknown in ("${{ fromJSON(inputs.matrix) }}", {"include": [{"os": "prod"}]}, {"os": [{"name": "prod"}]}):
+        assert not deployed("Package", "Package (prod)", "Package (prod)", unknown)
     assert deployed("Run tests", "Run ${{ matrix.target }}", "Run web")
     # the check may have any name, so a name that is not fixed proves nothing
     assert not deployed("${{ matrix.name }}", "Run ${{ matrix.target }}", "Run web")

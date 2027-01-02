@@ -917,23 +917,36 @@ def matrix_values(expression: str, job: Json) -> str | None:
         return None
     values = [*own, *(entry[key[1]] for entry in more if isinstance(entry, dict) and key[1] in entry)]
     texts = [str(value).lower() if isinstance(value, bool) else str(value) for value in values]
-    if not texts or any("${{" in text for text in texts):
+    if not texts or any("${{" in text for text in texts) or any(isinstance(value, dict | list) for value in values):
         return None
     return f"(?:{'|'.join(map(re.escape, texts))})"
 
 
-def listed(steps: list[tuple[str, Json]], *, any_name: bool = False) -> str | None:
+def matrix_suffix(job: Json, any_text: str) -> str:
+    """The pattern of the ` (<value>, <value>)` GitHub adds to the name of a job with a matrix; nothing without one."""
+    matrix = (job.get("strategy") or {}).get("matrix")
+    if not matrix:
+        return ""
+    values: list[str | None] = [None]
+    if isinstance(matrix, dict) and "include" not in matrix:
+        values = [matrix_values(f"${{{{ matrix.{key} }}}}", job) for key in matrix if key != "exclude"]
+    known = [value for value in values if value is not None]
+    return rf"(?: \({', '.join(known) if len(known) == len(values) else any_text}\))?"
+
+
+def listed(steps: list[tuple[str, Json]], *, check: bool = False) -> str | None:
     """The pattern of the names GitHub lists a job with, given with its name after the jobs that call it: `<name> /
     <job>` for a job of a called workflow, `<name> (<value>)` for one of a matrix, and for an expression its values or
-    any text. None for a name of which nothing is known, unless `any_name` lets it stand for every name there."""
+    any text. None for a name of which nothing is known. That of a `check` rules names out, so it stands for every name
+    there is then, and has the values of a matrix only where the job has one."""
     any_text = r"(?:(?! / ).)*"
     patterns = []
     for name, job in steps:
         texts = [text for text in re.split(r"(\$\{\{.*?\}\})", name) if text]
         parts = [(matrix_values(text, job) or any_text) if text[:3] == "${{" else re.escape(text) for text in texts]
-        if not any_name and all(part == any_text or not part.strip("\\ ") for part in parts):
+        if not check and all(part == any_text or not part.strip("\\ ") for part in parts):
             return None
-        patterns.append("".join(parts) + rf"(?: \({any_text}\))?")
+        patterns.append("".join(parts) + (matrix_suffix(job, any_text) if check else rf"(?: \({any_text}\))?"))
     return " / ".join(patterns) + (r"(?: / .*)?" if steps and "uses" in steps[-1][1] else "")
 
 
@@ -947,7 +960,7 @@ def job_patterns(row: Json, files: dict[str, Json]) -> list[str]:
         return [(str(beside[name].get("name", name)), beside[name]) for name, beside in found]
 
     checks = [
-        listed(steps(path), any_name=True)
+        listed(steps(path), check=True)
         for path in check_paths(jobs, files, deploy)
         if not any(one.startswith(f"{path}/") for one in deploy)  # a caller whose other jobs cannot be read
     ]
