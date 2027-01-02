@@ -192,7 +192,12 @@ the interpreter and the largest single row); more is not needed when an org grow
 Write the file to a volume of the
 backup host, not into the container's own file system.
 
+A chunk of a context object whose bytes lie in the hub's store outside the database ([ADR-5846](../adr/5846-the-bytes-of-context-objects-lie-outside-the-database.md)) is exported with its bytes, so the export process needs `AGENT_HUB_BLOB_STORE_DIR` and the directory.
+`failed store` means that the bytes of a row are missing or differ, or that the setting is missing; no file is written then.
+
 ## 3. Restore
+
+A restore needs no store: a restored chunk keeps its bytes in the database and is read from there.
 
 Only into an **empty, migrated** database:
 

@@ -31,6 +31,7 @@ the names in code; renaming requires an ADR.
    With the owner's decisions there are three such exceptions for `hub.event` (terminal, browser pictures, event contents), each only through its own owner's function and each accounted for in `event_pruned`.
    A fourth is a retention ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md), migration `20261226200100_bounded_retention`): `session.hook` and `platform.read` go 14 days after the hub stored them through `hub.prune_expired_events`, once the audit counted them, accounted for in `event_pruned` as well.
    The archive `context_chunk_removed` has one too: a chunk goes 72 hours after its removal through `hub.prune_context_archive`.
+   A file of the hub's store outside the database goes only after no live and no archived row names it, 24 hours after the job `storage.blob_sweep` set it aside ([ADR-5846](../adr/5846-the-bytes-of-context-objects-lie-outside-the-database.md) section 4): the rules above remove the rows, and nothing else removes bytes.
    The row trigger of `audit` runs its own guard `hub.refuse_audit_change()` (ADR-063 §6, migration `20261215135608_audit_anchor`): the legacy read rows of §2.9 may go until the audit has its anchor.
    Every other UPDATE, DELETE or TRUNCATE of an [AO] row is
    refused.
@@ -1122,8 +1123,12 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     Since the owner's decision of 2026-12-15 the operator may also remove by hand (`agent-hub storage-cleanup`) the complete checkpoints above 32 MiB sealed before 2026-12-11 and the logs taken before 2026-12-13 of tasks no session works on, and then their archived chunks (ADR-111, second addendum 2026-12-15).
     Quota sums count every object of the org in the live table (except a released `workspace` object)
 - Table: `context_chunk`
-  - Columns: (`object_id` → `context_object` on delete cascade, `chunk_index`) PK, `ct` bytea (sealed chunk, `04-crypto.md` §4.11), `sha256` bytea
-  - Notes: ciphertext only; inside the transactional backup
+  - Columns: (`object_id` → `context_object` on delete cascade, `chunk_index`) PK, `ct` bytea NULL (the sealed chunk of a row stored before [ADR-5846](../adr/5846-the-bytes-of-context-objects-lie-outside-the-database.md), `04-crypto.md` §4.11), `sha256` bytea, `size` integer NULL (the sealed bytes; set for the place `store`), `place` text default `column` CHECK in (`column`,`store`)
+  - Notes: since [ADR-5846](../adr/5846-the-bytes-of-context-objects-lie-outside-the-database.md) (migration `20270102141400_context_bytes_outside`) the sealed bytes of a chunk lie in the hub's store outside the database (`AGENT_HUB_BLOB_STORE_DIR`, `agent_hub.storage.blobs`), under the kind `context`, the object's ID and the index; the row is their reference, hash and size, and `ct` is NULL (check `context_chunk_place`).
+    The bytes are written before the row and returned only when they have the row's SHA-256 and size.
+    A row of the place `column` was stored before and keeps its bytes in `ct`.
+    Ciphertext only, in either place.
+    The export writes every chunk with its bytes (§3); a backup of the volumes needs the database snapshot first and the store directory within 24 hours (ADR-5846 section 6)
 - Table: `context_start_failure` (migration `0073_context_start_failures`)
   - Columns: `session_id` uuid PK, `task_id` uuid, `object_id` uuid (index on both), `failed_at` timestamptz
   - Notes: a main session whose start failed (`sandbox_failed`, `agent_start_failed`) before the agent it restored from checkpoint `object_id` ran, as its runner reported it (`restored_object`); the device state then does not offer that checkpoint to the task's next main session, and never after two rows (`agent_hub.contexts.start_failures`); no foreign key, rows go with their task;
@@ -4582,6 +4587,7 @@ has the column `received_through` too, and `outbox_receipt` and `request_nonce` 
 2026-12-15; on production on 2026-12-15, before this narrowing); the rows archived since stay until a cleanup class
 removes them.
 Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) the rows of `context_chunk_removed` go after 72 hours (job `storage.context_archive`, `hub.prune_context_archive`, the only way through its append-only guard).
+Since [ADR-5846](../adr/5846-the-bytes-of-context-objects-lie-outside-the-database.md) the archive carries `size` and `place` of a chunk too: a chunk of the place `store` moves as a row without bytes, and its file stays in the store while that row does.
 The index
 `<table>_removed_export` is the export key (`org_id` of the objects, `object_id` of the chunks, `device_id` of
 receipts, samples and rollups).

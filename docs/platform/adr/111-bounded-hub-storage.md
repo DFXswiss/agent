@@ -1095,3 +1095,13 @@ The class uses one bound of 8192 bytes of sealed content for all four kinds, the
 The owner confirmed it on 2026-12-15 („Keep 8192 bytes (A)“) and again on 2026-12-16 („Die Grössengrenze bleibt A (8192 Byte)“).
 It removes `session.tool` and `workvm.run` events that were within today's (or, for runs, the former) character cap but above 8192 sealed bytes, and it keeps smaller events that still carried content.
 The alternatives were not chosen: a bound per kind (for example the sealed upper bound of the character cap for `session.tool`, about 148 KB, and a small one for `workvm.run`), or every event of the four kinds of before 2026-12-14 whatever its size.
+
+## Addendum 2027-01-02: the bytes of context objects leave the database
+
+[ADR-5846](5846-the-bytes-of-context-objects-lie-outside-the-database.md) moves the sealed bytes of the pieces of context objects into the hub's store outside the database; a row of `context_chunk` and of `context_chunk_removed` then keeps the reference, the hash and the size, about 140 bytes for up to 2 MiB.
+
+- Every bound of this record stays and still counts rows: the newest checkpoint per task, 30 days after the close, six hours for an upload, 72 hours in the archive, 32 MiB per object and the quota of the organization, which sums `context_object.size`.
+- The same rules bound the store, one step later: a file goes 24 hours after no row names it any more (the job `storage.blob_sweep`), and nothing else removes one.
+- The figures of the store stand beside those of the database in `agent_hub.prom` (`agent_hub_blob_store_*`, per kind, from the rows), with the size and free bytes of its file system.
+- Pieces stored before stay in `ct` until they leave by these rules or a later move takes them; the space they held returns to the file system only by `agent-hub storage-reclaim` of the two tables, which after the move copies megabytes (section 7 of ADR-5846).
+- The measurement of 2027-01-02 on production, before this change: `context_chunk` 20 GB, `context_chunk_removed` 3.1 GB of a database of 141 GB.
