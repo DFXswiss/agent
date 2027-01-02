@@ -354,11 +354,12 @@ def _write_checks(
     is a display of the hub - the hub posted it, or its end proves it - gets none and does not count: the answer names
     the App's ID alone, so `parse_checks` cannot tell.
 
-    The CI is that of `checks` (`_ci`), and beside them count the rows of four kinds of runs the answer leaves out
+    The CI is that of `checks` (`_ci`), and beside them count the rows of five kinds of runs the answer leaves out
     (`rollup`): one that stands apart; such a newer run, which supersedes older ones of the answer (`_outrun`); one
-    whose end this read took from the mirror and that is a proven check; and one whose place in GitHub's list - it holds
-    one run of a name and workflow - a newer run has taken that takes no run's row: such a display, one that stands
-    apart, or one that has another name since. The last two supersede none that GitHub names. What decides stands in the
+    whose end this read took from the mirror and that is a proven check; one a read that asked then or later counted;
+    and one whose place in GitHub's list - it holds one run of a name and workflow - a newer run has taken that takes no
+    run's row: such a display, one that stands apart, or one that has another name since. The last three supersede none
+    that GitHub names. What decides stands in the
     rows, so another read of the same moment decides alike, and an earlier one that is written last follows what the
     later one counted (`counted_at`, `_beside`), with two limits until the next read: of two runs of a name without a
     workflow only the newer has a row, so the earlier read shows its result alone; and a run without a workflow that no
@@ -428,8 +429,6 @@ def _write_checks(
             if check.github_id not in aside
         )
     ]
-    # such a run without a row gets none beside the later one, which nothing would end once that loses its proof
-    outrun = _outrun([row for row, _ in unnamed if row[10] > now], held, keys, now)
     # the runs apart that the answer leaves out: `parse_checks` skips one that names the hub's App by its ID alone. What
     # a delivery wrote after GitHub was asked may have another name than the run had in GitHub's list
     skipped = [(row[6], row[3], row[10] > now) for row in ran if row[6] in apart and row[6] not in keys]
@@ -438,18 +437,23 @@ def _write_checks(
         for row, places in unnamed
         if ended.get(row[6])
         or row[10] >= now
+        or (row[11] is not None and row[11] >= now)
         or any(run > row[6] and (renamed or name == row[3]) for run, name, renamed in skipped)
         or any(
             check.github_id > row[6] and (check.github_id in aside or names[check.github_id] != check.name)
             for check in places
         )
     }
+    # such a run without a row gets none beside the later one, which nothing would end once that loses its proof
+    outrun = _outrun([row for row, _ in unnamed if row[6] in displaced], held, keys, now)
     _take_out(connection, gone)
     # no older run of the answer takes the row of a later one or of a displaced one that did not pass
     changed, beside, paired, taken = (
         bool(ended or gone),
         apart - keys.keys(),
-        _paired([check for check in answered if check.github_id not in displays]),
+        _paired(
+            [check for check in answered if check.github_id not in displays and names[check.github_id] == check.name]
+        ),
         {
             (row[2], row[3])
             for row, _ in unnamed
@@ -600,9 +604,9 @@ def _marks(
 def _paired(answered: Sequence[Check]) -> set[int]:
     """The runs that one answer named beside another one of their name. Each of them had a place of its own in GitHub's
     list, also one that stands apart (`paired_at`): once its end proves it, neither supersedes the other in a read that
-    asked earlier. Of one that the answer names alone nothing says so. A run that stands apart is neither counted nor
-    known by it (`counted_at`, `known_at`), since that would say the same of a run the answer leaves out, which may only
-    have counted because the run apart has its place."""
+    asked earlier. Of one that the answer names alone, or that a delivery renamed since, nothing says so. A run that
+    stands apart is neither counted nor known by it (`counted_at`, `known_at`), since that would say the same of a run
+    the answer leaves out, which may only have counted because the run apart has its place."""
     times = Counter(check.name for check in answered)
     return {check.github_id for check in answered if times[check.name] > 1}
 
@@ -621,21 +625,22 @@ def _beside(older: Any | None, newer: Any | None, since: datetime) -> bool:
 
 
 def _outrun(
-    written: Sequence[Any], held: Mapping[int, Any], keys: dict[int, tuple[str, str]], now: datetime
+    left_out: Sequence[Any], held: Mapping[int, Any], keys: dict[int, tuple[str, str]], now: datetime
 ) -> set[int]:
     """Which checks of the answer - `keys`: the workflow and the present name of each run - a newer run of the name
-    supersedes whose row was `written` after GitHub was asked at `now` (`_replaces`, by the stored rows `held`). Each
+    supersedes whose row was written after GitHub was asked at `now` (`_replaces`, by the stored rows `held`). Each
     pair of the two is decided for itself. A newer run that did not pass and has no known workflow, and that a still
     newer one of a known workflow supersedes, hides none: it does not count itself, so a failure would show nowhere,
-    although one of the two belongs to another workflow than the newest."""
+    although one of the two belongs to another workflow than the newest. That still newer one is any of the counted
+    runs `left_out` of the answer, also one whose end this read took from the mirror."""
     hidden = {
         row[6]
-        for row in written
+        for row in left_out
         if not row[2]
         and row[5] not in derive.SUCCESS
-        and any(other[6] > row[6] and other[2] and other[3] == row[3] for other in written)
+        and any(other[6] > row[6] and other[2] and other[3] == row[3] for other in left_out)
     }
-    written = [row for row in written if row[6] not in hidden]
+    written = [row for row in left_out if row[10] > now and row[6] not in hidden]
     return {
         run
         for run, (workflow, name) in keys.items()

@@ -2005,6 +2005,55 @@ def test_a_run_the_mirror_proves_takes_no_mark_of_the_run_it_replaces(writer: Co
     assert (marks(writer, 39), marks(writer, 41)) == ([], [(None, None)])
 
 
+@pytest.mark.parametrize(("first", "last"), [("pull", "branch"), ("branch", "pull"), ("branch", "branch")])
+def test_an_earlier_read_written_last_keeps_a_failure_a_later_one_counted(
+    writer: Connection, first: str, last: str
+) -> None:
+    """Review 2 of #5233: the read that asked at 5 counted the failed 39 of `CI`, whose place 42 left as `lint` at 7.
+    The one that asked at 3 finds nothing in the place of 39 and dropped it, since its row was older than that read."""
+    repo = branch_too(writer)
+    stored_check(writer, repo, ("CI", "build", "failure", 39))
+    passed = nightly("completed", "success", 41)
+    renamed = graphql.Check("check_run", "build", "CI", "completed", "success", 42, None, at(1300))
+    deliver(writer, 2, 42, "success", VENDOR, at=1300, later=7, name="lint")
+    read_head(writer, repo, first, named=(passed, renamed), now=FIXED_NOW + timedelta(seconds=5))
+    assert stored_ci(writer, first) == ("failure", {"failure": 1, "success": 2})
+    lint = replace(renamed, name="lint")
+    read_head(writer, repo, last, named=(passed, lint), now=FIXED_NOW + timedelta(seconds=3))
+    assert stored_ci(writer, last) == ("failure", {"failure": 1, "success": 2}) == sync.head_ci(writer, repo, HEAD)
+    # a read that asks later and names none in that place drops it, as GitHub has it no more
+    read_head(writer, repo, last, named=(passed, lint), now=FIXED_NOW + timedelta(seconds=9))
+    assert stored_ci(writer, last) == ("success", {"success": 2})
+
+
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_failure_stays_that_only_a_superseded_failure_hides(writer: Connection, kind: str) -> None:
+    """Review 1 of #5233: 41 of `CI`, whose pass this read takes from the mirror, supersedes the failed 40 without a
+    workflow, which superseded the failed 39 of `Nightly` GitHub names: no failure was left, and the CI was green."""
+    repo = branch_too(writer)
+    stored_check(writer, repo, ("CI", "Vendor", "success", 500), kind="check_suite")
+    deliver(writer, 2, 41, None, TORN, at=1100, later=1)
+    mirrored_end(writer, "success", VENDOR)
+    writer.execute("UPDATE hub.gh_check_run SET suite_id = 500")
+    deliver(writer, 3, 40, "failure", VENDOR, at=1050, later=3)
+    failed = nightly("completed", "failure", 39)
+    read_head(writer, repo, kind, named=(failed,), now=FIXED_NOW + timedelta(seconds=2))
+    assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1})
+
+
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_run_renamed_after_github_was_asked_is_no_pair_under_its_new_name(writer: Connection, kind: str) -> None:
+    """Review 1 of #5233: the answer names 39 and 41 as `build`; a delivery called 41, which stands apart, `lint`."""
+    repo = branch_too(writer)
+    deliver(writer, 2, 41, None, TORN, at=1100, later=1)
+    deliver(writer, 3, 41, "success", TORN, at=1200, later=6, name="lint")
+    running = graphql.Check("check_run", "build", "CI", "in_progress", None, 41, at(1100), None)
+    named = (nightly("completed", "failure", 39), running)
+    read_head(writer, repo, kind, named=named, now=FIXED_NOW + timedelta(seconds=5))
+    assert [item[3] for item in checks(writer) if item[6] == 41] == ["lint"]
+    assert (marks(writer, 41), paired(writer, 41)) == ([(None, None)], [(None,)])
+
+
 @pytest.mark.parametrize("app", [VENDOR, TORN], ids=["proven", "apart"])
 @pytest.mark.parametrize("by", ["pull", "branch", "mirror"])
 def test_a_run_with_another_name_loses_its_marks(writer: Connection, by: str, app: dict[str, Any]) -> None:

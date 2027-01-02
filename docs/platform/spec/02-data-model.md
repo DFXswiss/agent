@@ -3014,6 +3014,7 @@ The backup exports none of them: a restored hub projects its audit again.
     The CI of the head counts every check of the answer, but one such a newer run supersedes.
     Of the runs the answer leaves out it counts such a newer one, one whose end the read took from the mirror and that is proven by it, one that stands apart, and one whose place a newer run took that takes no run's row, since GitHub's list holds one run of a name and workflow alone.
     Such a newer run stands apart, is a display of the hub's App, or has another name since the reader asked.
+    It also counts one that a read which asked at the same time or later counted (`counted_at`): an earlier read that is written last takes no result of that one back.
     Of these only the newer one a delivery wrote after the reader asked supersedes a check of the answer: each older one of its name and workflow, or of its name alone where its own workflow is not known.
     Where its workflow is not known, it supersedes none that a read which asked later still counted beside it, and none at all where a read that asked earlier knew it already (`known_at`): GitHub still named the older one after that, so both have a place.
     Nor does it where it did not pass and a still newer one of a known workflow supersedes it, since then no failure would be left to count.
