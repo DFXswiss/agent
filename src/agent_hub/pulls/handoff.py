@@ -27,10 +27,11 @@ bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.fac
   prove it takes them from the row, and only the queued read gives a kept row other ones (`_same_pull`). A new head or
   base, or a reopen, makes the merge state not current, and the CI of the new head is computed from
   `hub.core_check`; a new pull request is inserted with the fields the payload lacks at their defaults
-  (the reader fills them). A payload without one of these fields writes nothing. A new pull request or a changed
-  title also writes the title's task link (`agent_hub.pulls.tasks.link_title`, ADR-1137 section 6), under the
-  repository's claim lock taken before the row's (`tasks.lock_claims`). A payload that takes the pull request out of
-  draft and changes nothing else is noted with the row's `changed_at` before and after it (`Read.readied`, ADR-3487).
+  (the reader fills them). A payload without one of these fields writes none of them; it takes the IDs from a kept row
+  all the same unless it proves the same pull request (`take_ids`). A new pull request or a changed title also writes
+  the title's task link (`agent_hub.pulls.tasks.link_title`, ADR-1137 section 6), under the repository's claim lock
+  taken before the row's (`tasks.lock_claims`). A payload that takes the pull request out of draft and changes nothing
+  else is noted with the row's `changed_at` before and after it (`Read.readied`, ADR-3487).
 - `check_run`, `check_suite`, `status`: one row of `hub.core_check` per run, suite or status context of a head that is
   the head of a pull request or a listed branch, or that the payload names a pull request for; the newer `updated_at`
   wins (a run's completion, else its start). A run or suite the hub already holds is matched by GitHub's ID, so a
@@ -243,6 +244,15 @@ CLASS_CHANGES = (
     " FROM unnest(%s::uuid[], %s::integer[], %s::text[], %s::text[]) AS n (id, number, old, new)"
 )
 """The class changes of the pull requests into a moved base (`_change` for one row)."""
+TAKEN = (
+    "UPDATE hub.core_pull SET node_id = NULL, github_id = NULL, written_by = 'delivery', delivery_seq = %s,"
+    " identity_seq = identity_seq + 1, unidentified_since = COALESCE(unidentified_since, clock_timestamp()),"
+    " changed_at = CASE WHEN node_id IS NULL AND github_id IS NULL THEN changed_at"
+    " ELSE GREATEST(changed_at, read_at, %s) END WHERE repo_id = %s AND number = %s"
+)
+"""Take the IDs from a kept row and write nothing else of the pull request (`take_ids`). The row counts as written by a
+delivery, so no read from before answers the one this delivery queued (`store.read_at`); `read_at` stays, since none of
+its fields was read."""
 NEW_PULL = {
     "mergeable": None,
     "mergeable_current": False,
@@ -354,6 +364,13 @@ def pull_number(payload: Mapping[str, Any]) -> int | None:
     return _int(_obj(payload.get("pull_request")).get("number"), NUMBER_MAX)
 
 
+def pull_ids(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """GitHub's two IDs (`IDENTITY`) a `pull_request` payload names, each None when it is missing or invalid: the same
+    the reader takes from GitHub's answer."""
+    pull = _obj(payload.get("pull_request"))
+    return {"node_id": node_id_in(pull, "node_id"), "github_id": _int(pull.get("id"), GITHUB_ID_MAX)}
+
+
 def pull_fields(payload: Mapping[str, Any]) -> dict[str, Any] | None:
     """The columns of `hub.core_pull` a `pull_request` payload carries; None when one of them is missing or invalid."""
     pull = _obj(payload.get("pull_request"))
@@ -382,9 +399,7 @@ def pull_fields(payload: Mapping[str, Any]) -> dict[str, Any] | None:
     found["merged_by"] = _login(pull.get("merged_by"))
     found["merged_at"] = merged_at
     found["closed_at"] = _time(pull.get("closed_at"))
-    found["node_id"] = node_id_in(pull, "node_id")  # the same `IDENTITY` the reader takes from GitHub's answer
-    found["github_id"] = _int(pull.get("id"), GITHUB_ID_MAX)
-    return found
+    return found | pull_ids(payload)
 
 
 def _status_check(payload: Mapping[str, Any]) -> Check | None:
@@ -572,6 +587,16 @@ def _same_pull(old: Mapping[str, Any], fields: Mapping[str, Any]) -> bool | None
     release refuses (`automerge.mergerules`), until the read queued with it wrote those GitHub names now."""
     both = [(old[name], fields[name]) for name in IDENTITY if old[name] is not None and fields[name] is not None]
     return all(held == named for held, named in both) if both else None
+
+
+def take_ids(connection: Any, repo: Repo, number: int, *, ids: Mapping[str, Any], seq: int, now: datetime) -> None:
+    """A payload of which another field is missing or invalid (`pull_fields`) leaves the kept row without IDs as every
+    other one does (`write_pull`), unless the `ids` it names (`pull_ids`) prove the same pull request: no release holds
+    until the queued read, and a read that began before it writes nothing. The lock of the row alone: no check of a head
+    and no link of a title is written."""
+    found = _pulls(connection, repo, "number = %s", (number,))
+    if found and not _same_pull(found[0], ids):
+        connection.execute(TAKEN, (seq, now, repo.id, number))
 
 
 def _only_readied(old: Mapping[str, Any] | None, fields: Mapping[str, Any]) -> bool:
@@ -954,7 +979,9 @@ def _pull_request(hand: Hand) -> list[Read]:
         return []
     fields = pull_fields(hand.payload)
     readied: list[tuple[datetime, datetime]] = []
-    if fields is not None:
+    if fields is None:
+        take_ids(hand.connection, hand.repo, number, ids=pull_ids(hand.payload), seq=hand.seq, now=hand.now)
+    else:
         write_pull(
             hand.connection,
             hand.repo,

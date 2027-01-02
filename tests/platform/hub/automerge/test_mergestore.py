@@ -198,8 +198,9 @@ def test_the_release_of_a_pull_request_is_shown_with_its_own_save(checkpoints: C
 # --------------------------------------------------------------------------------------------- the pull request
 
 
-def deliver(checkpoints: Checkpoints, action: str, at: int, **pull: Any) -> None:
-    """GitHub's `pull_request` delivery of `GITHUB`, handed to the reader and enqueued as the relay does it."""
+def deliver(checkpoints: Checkpoints, action: str, at: int, *, lacks: str = "", **pull: Any) -> None:
+    """GitHub's `pull_request` delivery of `GITHUB`, without its field `lacks`, handed to the reader and enqueued as the
+    relay does it."""
     repo = Repo("DFXswiss", "API", 7, 70, "Organization", False, "main", None, 0)
     repo.refs["refs/heads/feature"], repo.refs["refs/heads/develop"] = "a" * 40, "d" * 40
     values: dict[str, Any] = {
@@ -216,6 +217,7 @@ def deliver(checkpoints: Checkpoints, action: str, at: int, **pull: Any) -> None
         "labels": [],
     }
     payload = gh.pull_request(repo, Pull(**{**values, **pull}), action, int(time.time()) + 3600 + at)
+    payload["pull_request"].pop(lacks, None)
     desk = checkpoints.outbox.desk
     with storing(desk.hub.pool) as connection:
         reads = handoff.hand_off_safely(connection, "pull_request", payload, 900 + at, desk.hub.clock())
@@ -283,15 +285,17 @@ def test_a_late_delivery_of_the_replaced_pull_request_brings_no_release_back(
     assert holds(checkpoints) == (False, False)
 
 
+@pytest.mark.parametrize("lacks", ["", "user"], ids=["a whole one", "one without an author"])
 @pytest.mark.parametrize("level", ["pull", "task"])
 def test_the_first_delivery_of_a_replacement_ends_every_release_at_once(
-    checkpoints: Checkpoints, page: Page, level: str
+    checkpoints: Checkpoints, page: Page, level: str, lacks: str
 ) -> None:
-    """The stored level and the page follow the delivery, and the read that brings the new IDs gives no release back."""
+    """The stored level and the page follow the delivery, also one of which nothing but the IDs can be read, and the
+    read that brings the new IDs gives no release back."""
     given(checkpoints, level)
     page.settle()
     assert (holds(checkpoints), page.shown()) == ((True, True), (level, True))
-    deliver(checkpoints, "opened", 0, id=222)
+    deliver(checkpoints, "opened", 0, lacks=lacks, id=222)
     assert (holds(checkpoints), held_ids(checkpoints)) == ((False, False), (None, None))
     page.run()
     assert page.told == [(None, True)]
@@ -646,6 +650,78 @@ def test_an_overrun_of_single_pull_requests_alone_stores_the_answers_of_closed_o
     assert page.run() == 2
     assert [page.shown(number) for number in (released, ruled)] == [("org", True), (None, False)]
     assert set(decide._ASKED) == {(repo, released), (repo, ruled)}
+
+
+def ended_ones(checkpoints: Checkpoints, page: Page, monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Three pull requests that ended, whose stored answers a rule changed past every event, in pages of one; how many
+    pages of them were read, as the only element."""
+    waiting_for_review_2(checkpoints)
+    desk, repo = checkpoints.outbox.desk, pull_of(checkpoints)[0]
+    seed = Seed(desk.hub.pool, desk.org, desk.hub.clock())
+    for number in range(NUMBER + 1, NUMBER + 4):
+        seed.pull(str(repo), number, state="merged")
+    asked.ask([(asked.ENDED,)])
+    page.settle()
+    merge_rule(desk, OTHER)
+    monkeypatch.setattr(mergestore, "PAGE", 1)
+    count, kept = [0], mergestore._page
+
+    def counted(context: Any, statement: Any, values: Any, **how: Any) -> Any:
+        count[0] += statement == mergestore._ENDED
+        return kept(context, statement, values, **how)
+
+    monkeypatch.setattr(mergestore, "_page", counted)
+    return count
+
+
+def test_an_ask_during_the_walk_over_the_ended_ones_waits_for_one_page(
+    checkpoints: Checkpoints, page: Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KONZEPT E-105. Red before: the walk went through its last page before any frame and before the next ask."""
+    count = ended_ones(checkpoints, page, monkeypatch)
+    told: list[tuple[int, Shown]] = []  # the pages of the ended ones read by then, and what the open one shows
+
+    def send(orgs: Collection[Any]) -> list[UUID]:
+        if found := page.send(orgs):
+            told.append((count[0], page.told[-1]))
+            if len(told) == 1:  # during the walk: after its first page
+                asked.org(checkpoints.outbox.desk.org)
+            return found
+        return []
+
+    monkeypatch.setattr(frames, "send", send)
+    asked.ask([(asked.ENDED,)])
+    assert page.run() == 2  # a walk of several turns is one ask
+    assert told == [(1, (None, True)), *((read, ("org", True)) for read in (1, 2, 3))]
+    assert [page.shown(number) for number in range(NUMBER, NUMBER + 4)] == [("org", True)] * 4
+    assert count == [4]  # the last one finds no more
+
+
+def test_the_walk_over_the_ended_ones_goes_on_with_the_page_that_failed(
+    checkpoints: Checkpoints, page: Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    count, store = ended_ones(checkpoints, page, monkeypatch), mergereleases.store
+
+    def broken(connection: Any, pulls: Any, now: Any) -> Any:
+        if count[0] == 2:
+            raise psycopg.OperationalError("the database does not answer")
+        return store(connection, pulls, now)
+
+    monkeypatch.setattr(mergereleases, "store", broken)
+    asked.ask([(asked.ENDED,)])
+    with pytest.raises(psycopg.OperationalError):
+        page.run()
+    assert len(page.told) == 1
+    assert (page.run(), count, len(page.told)) == (1, [5], 3)
+
+
+def test_the_rest_of_the_ended_ones_is_no_ask_beside_all_of_them() -> None:
+    found, org, after = asked.Asked(), uuid4(), uuid4()
+    found.ask((asked.ENDED, after))
+    assert found.take() == ((asked.ENDED, after), frozenset())
+    found.ask((asked.ENDED,))  # the queue ran over during a page
+    found.ask((asked.ENDED, after), (org,))
+    assert [found.take(), found.take()] == [((asked.ENDED,), frozenset({org})), None]
 
 
 def test_no_decision_of_a_release_is_lost_where_both_queues_run_over(

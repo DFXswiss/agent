@@ -56,7 +56,8 @@ Key = tuple[str | int | UUID, ...]
 the hub, of an organization and of a repository (`hub.core_repo.id`); `TASK` those a task wrote to; `PULL`, `LINKED` and
 `MIRRORED` one pull request, by the repository's ID, its name or its ID at GitHub, and the number. `RELEASES` are those
 of every release the hub keeps, of one pull request or of a task, standing or taken back, open or not; `ENDED` are all
-that are not open. Only an overrun asks for these two."""
+that are not open, or those after the ID it names: the pass takes one page of them at a time and asks for the rest again
+(`mergestore`). Only an overrun asks for these two."""
 RELEASED = frozenset({LINKED, TASK, RELEASES})
 """The asks of a changed release or of a new link to a task that may be released: each pull request of them is decided
 again whether its answer changed or not. The save of a pull request's own release stored its answer already, and the
@@ -73,7 +74,11 @@ class Asked:
         """Whether a pass took an ask and has not come back for the next one."""
 
     def ask(self, key: Key, tell: Collection[UUID] = ()) -> None:
+        """Keep `key` at the end, or where it waits already. The rest of the ended ones is part of all of them, so where
+        an overrun asked for these meanwhile, it is no key of its own."""
         with self._lock:
+            if key[0] == ENDED and (ENDED,) in self._keys:
+                key = (ENDED,)
             self._keys[key] = self._keys.get(key, frozenset()) | frozenset(tell)
             if len(self._keys) > KEYS_MAX:
                 orgs = frozenset[UUID]().union(*self._keys.values())

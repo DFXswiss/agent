@@ -329,7 +329,7 @@ The setting of 2026-12-26 speaks for a repository and base as a whole; an admin 
     A pull request the hub kept before that migration gets its ID with its next delivery or read; until then its task's release waits, and an admin can release the pull request itself.
   - Only a read of GitHub gives a kept pull request other IDs, never a webhook delivery (amended 2027-01-02, `pulls.handoff._same_pull`).
     A delivery of the replaced pull request can arrive after the new one was read, and neither GitHub's times nor the order of arrival tell the two apart, since a repository moved to the name can be the older one.
-    So a delivery that names another ID, or that no ID proves to be of the same pull request, leaves the row without IDs.
+    So a delivery that names another ID, or that no ID proves to be of the same pull request, leaves the row without IDs, also where another field of it cannot be read and nothing else of it is written (`pulls.handoff.take_ids`).
     Every release stops holding at once, the stored level is asked for again after the commit, and the read queued with the delivery brings the IDs of the present pull request.
   - The database orders a read and a delivery, no clock of a process (migration `20270102060500_core_pull_identity_seq`).
     `hub.core_pull.identity_seq` grows under the lock of the row with every `pull_request` delivery that writes it, also one that leaves it without IDs again, and with every read that gives it other IDs.
@@ -345,6 +345,8 @@ The setting of 2026-12-26 speaks for a repository and base as a whole; an admin 
     | the row has no IDs; the relay takes its time, read begins, delivery of B with that earlier time, answer A | the same | `with_the_relay_s_earlier_time` |
     | read begins, delivery of A, answer A | the same | `of_the_same_pull_request` |
     | no row; read begins, delivery of B makes the row, answer A | the same | `that_makes_the_row` |
+    | read begins, delivery of B or one without IDs, with another field that cannot be read, answer A | no IDs, the other fields as before, read queued again, which writes the IDs of B | `test_a_delivery_with_a_field_that_cannot_be_read_takes_the_ids_all_the_same`, `another`, `no_ids` |
+    | the same, but the delivery is one of A | IDs of A stay, the answer is written | the same, `the_same` |
     | delivery of B with a later time than the read, read begins, answer B | IDs of B written | `test_a_read_that_began_after_a_delivery_writes_whatever_the_clocks_say` |
     | first read begins, delivery of B, second read begins and writes B, first read ends with A | IDs of B stay, first read queued again | `test_an_earlier_read_writes_nothing_after_a_delivery_and_a_later_read` |
     | delivery of B, its read waits, the reconciliation reads first | IDs of B, nothing logged, the queued read asks GitHub no more | `test_a_healthy_queued_read_the_reconciliation_beats_logs_nothing` |
@@ -389,6 +391,8 @@ The setting of 2026-12-26 speaks for a repository and base as a whole; an admin 
   Every other event that may change it - a task's release, the setting, a person of the merge owners, a new, reopened or retargeted pull request, a task's new link, a change of the core repositories or of whose work the head is - wakes the job `automerge.merge_after` after its commit (`automerge.asked` names each one).
   The job stores the pull requests concerned at once, in bounded pages outside the request, and only then sends the frame `pulls`, so a page that reads on the frame finds the new level ([KONZEPT E-105](../KONZEPT.md#e-105)).
   When more is asked for than its queue keeps, the job goes through every pull request in bounded pages: where a release was asked for, first those of every release (`asked.RELEASES`), then every open one, and last every one that ended (`asked.ENDED`), since a single ask can concern a closed one whose level nothing else would store again.
+  The ended ones are by far the most, so each page of them (`mergestore.PAGE`, 50 pull requests) is an ask of its own: its frames go out after its commit, and the rest goes to the end of the queue.
+  So what is asked for during that walk waits for one page of it at most, and for what was asked for before it.
   It asks the job `evaluation.decide` for a new decision of each, and that job's queue drops no name either: when more is asked for than it keeps, its next pass, begun at once, decides every open pull request and every ended one whose decision is still shown again (`decide.again`).
   A failure in that job loses nothing either: what the committed decisions owe the pages and the job `evaluation.hold` is sent all the same, and a named pull request it could not decide, or whose decision it could not end, is decided again a few seconds later (`decide.RETRY_SECONDS`).
   A look at the ageing views that failed is repeated within the same time, and what it had found before is decided all the same.

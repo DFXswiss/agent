@@ -460,11 +460,24 @@ def test_a_long_title_is_cut_and_a_release_pull_request_is_no_count(writer: Conn
     ],
 )
 def test_a_payload_without_a_field_it_needs_writes_nothing_but_is_read(writer: Connection, spoil: Any) -> None:
+    """From a kept row it takes the IDs alone, where it names others (ADR-1153)."""
     repo = listed(writer)
     payload = gh.pull_request(double(), pull(), "opened", 1000)
     spoil(payload["pull_request"])
     assert hand(writer, "pull_request", payload) == [Read(Key.pull(repo, 12), "pull_request")]
     assert writer.execute("SELECT count(*) FROM hub.core_pull").fetchone() == (0,)
+    opened(writer)
+    before = row(writer)
+    hand(writer, "pull_request", payload, 2, at=5)
+    assert row(writer) == before  # it names the IDs of the kept one
+    payload["pull_request"]["id"] = 99
+    assert hand(writer, "pull_request", payload, 3, at=5) == [Read(Key.pull(repo, 12), "pull_request")]
+    after = row(writer)
+    marks = {"changed_at", "delivery_seq", "identity_seq", "unidentified_since", "decision_hold"}
+    assert {name for name, value in after.items() if before[name] != value} == {"node_id", "github_id", *marks}
+    assert after["changed_at"] == FIXED_NOW + timedelta(seconds=5)
+    hand(writer, "pull_request", payload, 4, at=9)  # one more takes nothing, and a read under way is refused again
+    assert row(writer) == {**after, "delivery_seq": 4, "identity_seq": 3}
 
 
 def test_labels_without_a_name_are_left_out(writer: Connection) -> None:

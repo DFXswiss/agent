@@ -19,8 +19,12 @@ task, so there are as many as admins ever clicked; it runs after an overrun of t
 the ended ones last; and each of its statements reads at most `PAGE` releases or pull requests, or the links of one
 task.
 
+The ended ones are by far the most, so each page of them is an ask of its own: its frames go out after its commit, and
+the rest goes to the end of the queue. So whatever is asked for during that walk waits for one page of them at most, of
+`PAGE` pull requests, and for what was asked for before it.
+
 An ask that failed is kept at the end of the queue, and the pass ends; the next one begins with the next event or after
-`INTERVAL_SECONDS`. Without an ask a pass runs no statement.
+`INTERVAL_SECONDS`, the walk over the ended ones with the page that failed. Without an ask a pass runs no statement.
 """
 
 from __future__ import annotations
@@ -139,11 +143,18 @@ def _releases(context: Any, changed: set[UUID]) -> None:
         after = tasks[-1][0]
 
 
-def _keep(context: Any, key: asked.Key, changed: set[UUID]) -> None:
-    """Store the answers of the pull requests of `key`; the organizations of the changed ones go to `changed`. What the
-    mirror stored may be the merge commit a merge request waits for, so the merge executor looks first
-    (`agent_hub.merging.basewait`; memory only), also where too many asks became those for every release, which come
-    before the one for every pull request."""
+def _ended(context: Any, after: object, changed: set[UUID]) -> asked.Key | None:
+    """One page of the pull requests that ended, and the ask for the rest; None after the last one."""
+    rows, orgs = _page(context, _ENDED, {"after": after, "page": PAGE})
+    changed |= orgs
+    return None if len(rows) < PAGE else (asked.ENDED, rows[-1][1])
+
+
+def _keep(context: Any, key: asked.Key, changed: set[UUID]) -> asked.Key | None:
+    """Store the answers of the pull requests of `key`; the organizations of the changed ones go to `changed`. Answers
+    the ask for what it leaves to a later turn (`_ended`), else None. What the mirror stored may be the merge commit a
+    merge request waits for, so the merge executor looks first (`agent_hub.merging.basewait`; memory only), also where
+    too many asks became those for every release, which come before the one for every pull request."""
     kind, *of = key
     if kind in (asked.MIRRORED, asked.RELEASES, asked.EVERY):
         basewait.moved()
@@ -154,7 +165,7 @@ def _keep(context: Any, key: asked.Key, changed: set[UUID]) -> None:
     elif kind == asked.RELEASES:
         _releases(context, changed)
     elif kind == asked.ENDED:
-        _pages(context, _ENDED, None, (NOWHERE,), changed)
+        return _ended(context, of[0] if of else NOWHERE, changed)
     elif kind == asked.REPO:
         _pages(context, _OPEN, of[0], (0,), changed)
     else:
@@ -162,21 +173,25 @@ def _keep(context: Any, key: asked.Key, changed: set[UUID]) -> None:
             repos = [row[0] for row in connection.execute(_REPOS[kind], of).fetchall()]
         for repo in repos:
             _pages(context, _OPEN, repo, (0,), changed)
+    return None
 
 
 def run_job(context: Any) -> int:
-    """One pass (module docstring): how many asks it settled."""
+    """One pass (module docstring): how many asks it settled, one of several turns with its last."""
     settled = 0
     while (found := asked.ASKED.take()) is not None:
         key, tell = found
         changed: set[UUID] = set()
         try:
-            _keep(context, key, changed)
+            rest = _keep(context, key, changed)
             changed |= tell
         except Exception:
             asked.ASKED.ask(key, tell)
             raise
         finally:
             frames.send(changed)  # after the commits, also those before a page that failed
-        settled += 1
+        if rest is None:
+            settled += 1
+        else:
+            asked.ASKED.ask(rest)  # after everything asked for meanwhile
     return settled

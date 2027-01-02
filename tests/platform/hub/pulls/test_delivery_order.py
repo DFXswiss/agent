@@ -53,7 +53,7 @@ class Orders:
         return found[0], found[1]
 
     def deliver(
-        self, of: tuple[str, int], *, at: datetime | None = None, queued: bool = False, updated: str = ""
+        self, of: tuple[str | None, int | None], *, at: datetime | None = None, queued: bool = False, updated: str = ""
     ) -> None:
         """The relay hands on a delivery of the pull request `of` with the time `at` it took (default now); `queued`:
         the read it asks for reaches the queue of the hub's reader."""
@@ -130,6 +130,28 @@ def test_a_read_writes_nothing_after_a_delivery(orders: Orders, case: str) -> No
     scene.clock.advance(3)  # past the queue's least interval between two reads of a key
     again = [item.reasons for item in scene.queue.take() if item.key == Key.pull(orders.repo.id, orders.number)]
     assert again == [{"pull_request"}], "the refused read was not queued again"
+
+
+@pytest.mark.parametrize("of", [B, NONE, A], ids=["another", "no_ids", "the_same"])
+def test_a_delivery_with_a_field_that_cannot_be_read_takes_the_ids_all_the_same(
+    orders: Orders, of: tuple[str | None, int | None]
+) -> None:
+    """Its time cannot be read, so none of its fields is written; the IDs it names say whose delivery it is. Red before:
+    the row kept the IDs it had until the queued read, and a read under way wrote them again."""
+    scene, marks = orders.scene, "title, updated_at, read_at, identity_seq"
+    before = scene.pull(11, marks)
+    orders.during.append(lambda: orders.deliver(of, updated="yesterday", queued=True))
+    if of == A:  # it says nothing against the row, so the read under way writes as ever
+        orders.pull.comments.append(comment(104, "Written all the same."))
+        assert orders.read(scene.reader) is True
+        assert (orders.ids(), scene.pull(11, "identity_seq")) == (A, before[3:])
+        return
+    assert orders.read(scene.reader) is False
+    assert (orders.ids(), scene.pull(11, marks)) == (NONE, (*before[:3], before[3] + 1))
+    assert scene.pull(11, "written_by, delivery_seq, unidentified_since IS NULL") == ("delivery", orders.seq, False)
+    orders.present = B
+    scene.run(5)
+    assert (orders.ids(), scene.pull(11, "unidentified_since")) == (B, (None,))
 
 
 def test_a_read_that_began_after_a_delivery_writes_whatever_the_clocks_say(orders: Orders) -> None:
