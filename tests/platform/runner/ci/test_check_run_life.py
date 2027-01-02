@@ -1530,6 +1530,30 @@ def test_a_full_book_reads_a_commit_on_after_its_last_place_is_gone(tmp_path: Pa
     assert (set(scene.app.runs.standing), scene.app.runs.unread) == ({(REPO, SHA)}, set())
 
 
+def test_a_file_from_before_the_list_reads_its_commits_on(tmp_path: Path) -> None:
+    """A runner without the list `unread` stopped while the run it took up was the commit's only place. Red on the old
+    state: the next one noted nothing, and the other run stayed unfinished for good."""
+    scene = Scene(tmp_path)
+    for name in (UNIT, LINT):
+        _reports(scene, "pending", "queued", name=name)
+    scene.book.unlink()
+    scene.start()
+    scene.app.runs.kept = 1
+    _reports(scene, "success", "2 of 2 passed", name=ALL)
+    scene.time += SETTLED_S
+    _tidied(scene)
+    data = json.loads(scene.book.read_text(encoding="utf-8"))
+    assert (len(data["places"]), data["standing"], data.pop("unread")) == (1, [], [[REPO, SHA]])
+    scene.book.write_text(json.dumps(data), encoding="utf-8")
+    scene.start()
+    scene.app.runs.kept = 1
+    scene.time += SETTLED_S
+    for _ in range(4):
+        _tidied(scene)
+    assert scene.unfinished() == []
+    assert (set(scene.app.runs.standing), scene.app.runs.unread) == ({(REPO, SHA)}, set())
+
+
 def test_a_commit_is_read_although_its_place_was_gone_before_the_first_poll(tmp_path: Path) -> None:
     """A report on another head took the only room at once. Red on the old state: no poll ever read the first commit."""
     scene = Scene(tmp_path)
@@ -2027,6 +2051,17 @@ def test_an_entry_that_does_not_fit_is_left_out(tmp_path: Path, change: dict[str
     assert list(book.places) == [(REPO, SHA, UNIT)]
     assert book.standing[(REPO, NEW)] == {}
     assert book.unread == {(REPO, NEW)}
+
+
+@pytest.mark.parametrize("read", [False, True])
+def test_a_file_without_the_list_names_the_commits_that_were_not_read(tmp_path: Path, *, read: bool) -> None:
+    _book(tmp_path, print)
+    data = json.loads((tmp_path / FILE).read_text(encoding="utf-8"))
+    del data["unread"]
+    if not read:
+        data["standing"] = []
+    (tmp_path / FILE).write_text(json.dumps(data), encoding="utf-8")
+    assert Book.at(tmp_path / FILE, print).unread == (set() if read else {(REPO, SHA)})
 
 
 def test_a_book_that_cannot_be_written_says_so(tmp_path: Path) -> None:

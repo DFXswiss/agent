@@ -24,15 +24,28 @@ MEMBERS: LiteralString = (
 )
 """The links `g` of the pull request with the root `{root}` (`agent_hub.contexts.same.members`): one probe of the index
 `pr_link_root`, which `OFFSET 0` keeps apart from what is joined to it."""
-TIE: LiteralString = (
-    "({{newest}}) UNION ALL (SELECT tw.repo_id, tw.number FROM hub.pr_link_watch tw WHERE tw.wg_id = g.wg_id"
-    " AND tw.epoch = g.epoch AND tw.tag = g.tag AND EXISTS (SELECT 1 FROM hub.core_pull_task e"
-    " WHERE e.repo_id = tw.repo_id AND e.number = tw.number AND e.task_id = g.task_id) AND NOT EXISTS ({{newest}}))"
+_KEPT: LiteralString = (
+    "SELECT ty.repo_id, ty.number FROM hub.pr_link_auto_merge ty WHERE ty.wg_id = g.wg_id AND ty.epoch = g.epoch"
+    " AND ty.tag = g.tag AND ty.repo_id IS NOT NULL"
 )
-"""The pull request `(repo_id, number)` the hub's own records tie the link `g` to, no row without a tie: its newest
+"""The pull request the setting row of the link `g` keeps, by the primary key."""
+TIE: LiteralString = (
+    "("
+    + _KEPT
+    + ") UNION ALL (SELECT tz.repo_id, tz.number FROM ({{newest}}) tz WHERE NOT EXISTS ("
+    + _KEPT
+    + ")) UNION ALL (SELECT tw.repo_id, tw.number FROM hub.pr_link_watch tw WHERE tw.wg_id = g.wg_id"
+    " AND tw.epoch = g.epoch AND tw.tag = g.tag AND EXISTS (SELECT 1 FROM hub.core_pull_task e"
+    " WHERE e.repo_id = tw.repo_id AND e.number = tw.number AND e.task_id = g.task_id) AND NOT EXISTS ("
+    + _KEPT
+    + ") AND NOT EXISTS ({{newest}}))"
+)
+"""The pull request `(repo_id, number)` the hub's own records tie the link `g` to, no row without a tie: the one its
+setting row keeps (`hub.pr_link_auto_merge.repo_id`, which follows every new task link of the link), else its newest
 involvement row with a task link (`{newest}`: `agent_hub.merging.requests.NEWEST_ROW` of `g`, filled in by the user),
-else the one its watch row names where `hub.core_pull_task` ties that to the link's task - the tie of
-`agent_hub.contexts.linkstates`."""
+else the one its watch row names where `hub.core_pull_task` ties that to the link's task. `{newest}` looks at the newest
+rows only, so without the kept one a link with many newer rows would lose its tie while its `off` still holds the pull
+request (`merging.requests.off_at`), and a name could make it another one (Review 2 of #5367)."""
 _TIES: LiteralString = (
     " FROM "
     + MEMBERS

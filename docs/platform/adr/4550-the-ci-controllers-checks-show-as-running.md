@@ -1,6 +1,6 @@
 # ADR-4550: The checks of the CI controller show as running on the pull request
 
-Status: Accepted (2026-12-30), amended twice on 2026-12-31, twice on 2027-01-01 and twice on 2027-01-02 (the last six sections; each replaces what the text above it says otherwise).
+Status: Accepted (2026-12-30), amended twice on 2026-12-31, twice on 2027-01-01 and three times on 2027-01-02 (the last seven sections; each replaces what the text above it says otherwise).
 It carries out for the repositories of the CI controller what [ADR-3794](3794-a-run-that-is-running-shows-as-running.md) decided for the runs of GitHub Actions.
 It amends [ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md) section 10: a check that starts is a new check run, no update of the queued one.
 It amends [ADR-1759](1759-one-github-app-for-dfx-agent.md) section 3 and ADR-3794 point 5: the role `coordinator` gets the operation `ci.checks`, which writes the check runs of the hub's own CI controller and nothing else.
@@ -365,7 +365,19 @@ Three ways were left in which a check run was written without the hub's word, or
    Where the newest one does not fit, none is taken, and the creation is sent again once it is proven missing.
    Its run is then the newest of the name.
 
-## Amendment 6 (2027-01-02, #5566)
+## Amendment 6 (2027-01-02, #5625)
+
+**A commit whose record was not read whole yet is kept apart from the names** (`check-runs.json`, `unread`; it adds to point 1 of amendment 5).
+
+- After a lost file the controller takes up the unfinished check runs the hub names, and only a name of the commit with a report of its own asked for them.
+- With a full file the first run it took up could push that name out, also one that had ended.
+  Once the run was ended nobody asked any more, and the next unfinished run stayed for good.
+- Now each followed commit with a report of this start is noted until its record was read whole, also over a later restart, and every poll asks for it, whatever became of its names.
+- The note goes with the commit, so there are never more of them than followed commits.
+  The hub's answer serves both for ten seconds, so a commit with a name in the file usually costs no further question.
+  It costs one more when its names are only taken up or `neutral`, or when the first loop of the poll takes more than ten seconds.
+
+## Amendment 7 (2027-01-02, #5566)
 
 GitHub shows the newest check run of a name, so that one has to say the last report.
 
@@ -382,15 +394,13 @@ GitHub shows the newest check run of a name, so that one has to say the last rep
 4. **The name of the file is synced before a creation goes out.**
    Its content was synced, its place in the directory was not, so a power cut could bring back the file of before, which knows of no creation.
    The controller's ledger is kept in the same way.
-5. **A commit whose record was not read whole yet is kept apart from the names** (`check-runs.json`, `unread`; it adds to point 1 of amendment 5).
-   After a lost file the controller takes up the unfinished check runs the hub names, and only a name of the commit with a report of its own asked for them.
-   With a full file the first run it took up could push that name out; once the run was ended nobody asked any more, and the next unfinished run stayed for good.
-   Now each followed commit is noted until its record was read whole, and every poll asks for it, whatever became of its names.
-   The note goes with the commit, so there are never more of them than followed commits, and a commit costs the hub one question per poll as before.
+5. **A file without the list `unread` names the commits of its names whose record was not read** (it adds to amendment 6).
+   A runner from before the list could stop while the run it had taken up was the only name of its commit.
+   The next one noted nothing then, and the other unfinished runs of the commit stayed for good.
 6. **When the newest unknown run ended does not matter for point 3 of amendment 5** (`cicontrol/checkruns.py`, `_FIND`).
    The lookup still left out the runs from more than a minute before the request and then took the newest of the rest.
    So an older red run that ended just now was taken for the lost red one under a newer green one that had ended before.
    Now it takes the newest one first and then compares its time, its phase and its conclusion.
 
 The order of release stays the one of point 2 of amendment 3: where the App lacks the right "Checks" the hub is released before the runner.
-Neither amendment 5 nor this one adds an order of its own, and neither takes that one away.
+None of the amendments 5, 6 and 7 adds an order of its own, and none takes that one away.

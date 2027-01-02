@@ -261,6 +261,8 @@ class Book:
             words = entry[2] if isinstance(entry[2], dict) else {}
             read = {str(name): _word_of(word) for name, word in words.items()}
             book.standing[(entry[0], entry[1])] = {name: word for name, word in read.items() if word is not None}
+        if "unread" not in data:  # from before the list: the last place of such a commit may go with the next poll
+            book.unread = {key[:2] for key in book.places if key[:2] not in book.standing}
         return book
 
     def place(self, key: Key) -> Place | None:

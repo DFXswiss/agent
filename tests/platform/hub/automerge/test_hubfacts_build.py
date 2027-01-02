@@ -979,6 +979,31 @@ def test_the_details_name_what_still_runs_and_whether_a_lost_workflow_was_starte
     assert (details.get("running"), details.get("first_loss")) == (expected, first)
 
 
+@pytest.mark.parametrize(
+    ("known", "first"), [([], None), ([21], True)], ids=["only the one without a suite", "beside one with a suite"]
+)
+def test_a_stopped_check_without_a_suite_stops_no_running_workflow_without_one(
+    rules: Rules, known: list[int], first: bool | None
+) -> None:
+    """Red before: both missing IDs counted as the same suite, so the workflow that still ran was no longer named and a
+    start repeated it. Only a known suite ties a stopped check to its workflow."""
+    read = world()
+    running = {**_ended("b.yml", None, 2, status="in_progress"), "check_suite_id": None}
+    read.answers[f"/repos/{REPO}/actions/runs"] = {"workflow_runs": [_ended("a.yml", "cancelled", 1), running]}
+    read.answers[f"/repos/{REPO}/commits/{HEAD}/check-runs"] = {
+        "check_runs": [
+            run_("extra", "cancelled", suite=None, ident=22),
+            *(run_("unit", "cancelled", suite=1, ident=ident) for ident in known),
+        ]
+    }
+    message = "The runner has received a shutdown signal."
+    for ident in (*known, 22):
+        read.answers[f"/repos/{REPO}/check-runs/{ident}/annotations"] = [{"title": "", "message": message}]
+    details = build(read).facts["check_details"]
+    assert sorted(details["runner"]) == [*known, 22]
+    assert (details.get("running"), details.get("first_loss")) == ([".github/workflows/b.yml"], first)
+
+
 def test_the_details_of_the_checks_are_no_part_of_what_auto_merge_decides(rules: Rules) -> None:
     facts = build(world()).facts
     kept = hubfacts.Kept(UUID(int=1), NUMBER, HEAD, facts, True)

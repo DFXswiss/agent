@@ -1610,6 +1610,8 @@ class Pipeline:
             await self.env.outbox.enqueue(conn, "event", draft)
             await self.env.outbox.enqueue(conn, "operation_transition", transition)
             await records.update(conn, op.id, key, result_event_id=event_id, answer=answer, **fields)
+            if op.type == "github.create_pull_request" and fields["state"] == "succeeded":
+                await creations.keep_one(conn, op.id)  # the last lock of this transaction
 
         await self._store(write)
         self.line(f"final operation_id={op.id} state={fields['state']} error_code={fields.get('error_code')}")
