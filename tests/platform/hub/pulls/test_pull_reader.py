@@ -410,7 +410,7 @@ def test_a_reconciliation_announces_a_repository_whose_branches_changed(
 ) -> None:
     """ADR-4679: the judge of the red branches learns what only the reader found, and nothing of an unchanged read."""
     told: list[UUID] = []
-    monkeypatch.setattr("agent_hub.pulls.redbranch.told.announce", told.extend)
+    monkeypatch.setattr("agent_hub.pulls.redbranch.told.announce", lambda repos, **_lists: told.extend(repos))
     scene.run()
     assert scene.repo().id in told
     told.clear()

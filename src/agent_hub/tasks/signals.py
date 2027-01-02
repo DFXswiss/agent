@@ -11,7 +11,7 @@ looks`) and nobody waits for its hourly look.
 
 Two more wake the job that starts the tasks which repair an entry of a repository's lists
 (`agent_hub.tasks.repair_starts`, ADR-5456) and read nothing: `task.repair_captured`, such a task was captured, and
-`session.rested`, a turn ended while one waits for that.
+`pulls.lists`, a list of `develop` was stored anew or its repository listed (`agent_hub.pulls.redbranch.told`).
 
 One statement per event kind reads the tasks by an index of the event's own key, on the notification worker
 (`agent_hub.notifications.signals`), so no request waits for it. Only a key that is not pending queues a piece of work,
@@ -31,7 +31,6 @@ from uuid import UUID
 from agent_hub import signals
 from agent_hub.db.pool import transaction
 from agent_hub.notifications import signals as worker
-from agent_hub.sessions.transitions import RESTED_SIGNAL
 from agent_hub.tasks import looks, repair_starts, repairs
 from agent_hub.tasks.pending import REST
 
@@ -111,12 +110,8 @@ def on_mode(_name: str, ids: Mapping[str, Any]) -> None:
     looks.TODOS.add([task])
 
 
-def on_captured(_name: str, _ids: Mapping[str, Any]) -> None:
-    repair_starts.captured()
-
-
-def on_rested(_name: str, _ids: Mapping[str, Any]) -> None:
-    repair_starts.rested()
+def on_repairs(_name: str, _ids: Mapping[str, Any]) -> None:
+    repair_starts.look()
 
 
 SUBSCRIBERS: Mapping[str, Sequence[signals.Subscriber]] = {
@@ -124,6 +119,6 @@ SUBSCRIBERS: Mapping[str, Sequence[signals.Subscriber]] = {
     "pulls.changed": [on_pull],
     "pr_link.ended": [on_link],
     "task.mode": [on_mode],
-    repairs.CAPTURED_SIGNAL: [on_captured],
-    RESTED_SIGNAL: [on_rested],
+    repairs.CAPTURED_SIGNAL: [on_repairs],
+    "pulls.lists": [on_repairs],
 }

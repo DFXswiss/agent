@@ -4,17 +4,20 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
 import pytest
 
-from agent_hub.crypto.ids import uuid7
+from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.notices import row_repair
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.openpulls.store import prompt_lock
-from agent_hub.sessions.prompts import ROW_REPAIR_REASON
+from agent_hub.pulls.redbranch import told as red_told
+from agent_hub.sessions.prompts import RECOVERY_REASON, RETRY_REASON, ROW_REPAIR_REASON
+from agent_hub.sessions.recovery import MAX_ATTEMPTS
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.tasks import repair_starts
 from agent_runner.notices.delivery import TEXT_MAX
@@ -28,7 +31,8 @@ RUN = "storage"
 def woken(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """The wakes of the job."""
     repair_starts.LEFT.clear()
-    repair_starts._HELD.clear()
+    monkeypatch.setattr(repair_starts.SEEN, "tasks", None)
+    monkeypatch.setattr(red_told, "TOLD", red_told.Told())
     found: list[str] = []
     monkeypatch.setattr(repair_starts, "wake", lambda job, **_after: found.append(job))
     return found
@@ -70,9 +74,14 @@ def _run(red: Red, seconds: float = 0) -> dict[str, int]:
 def _sessions(red: Red, task: str) -> list[tuple[Any, ...]]:
     return red.rows(
         "SELECT s.depth, x.reason FROM hub.session s LEFT JOIN hub.session_transition x ON x.session_id = s.id"
-        " AND x.seq = 1 WHERE s.task_id = %s",
+        " AND x.seq = 1 WHERE s.task_id = %s ORDER BY s.created_at, s.id",
         task,
     )
+
+
+def _fails(red: Red, session: str, reason: str) -> None:
+    """The device reports the end of the session, as the outbox applies it."""
+    red.ops.desk.transition(session, "failed", reason, device=red.ops.device)
 
 
 def test_a_captured_task_is_started_at_once_and_once(red: Red, woken: list[str]) -> None:
@@ -141,30 +150,138 @@ def test_an_owner_who_may_no_longer_write_gets_no_session(red: Red) -> None:
     assert _sessions(red, task) == []
 
 
-def test_a_few_work_at_once_and_the_end_of_a_turn_starts_the_next(red: Red, woken: list[str]) -> None:
-    """The longest assigned come first. Without a task that waits, the end of a turn wakes nothing."""
+def test_a_list_that_ignores_the_row_later_starts_its_task_at_once(red: Red, woken: list[str]) -> None:
+    """The row of `develop` names the task only hours after the assignment: the stored list wakes the job."""
+    task = _named(red)
+    assert _run(red, 3 * OVER_HOUR) == {}
+    _ignored(red)
+    red_told.announce([red.repo])
+    assert woken == []
+    red_told.announce([red.repo], lists=True)
+    assert woken == [repair_starts.JOB]
+    assert _run(red) == {"started": 1}
+    assert _sessions(red, task) == [(0, ROW_REPAIR_REASON)]
+    red_told.again()  # a message of the mirror process may have been lost
+    assert len(woken) == 2
+
+
+def _missed(caplog: pytest.LogCaptureFixture) -> int:
+    return sum("found by the timed look" in record.getMessage() for record in caplog.records)
+
+
+def test_what_only_the_timed_look_finds_is_logged_as_missed(red: Red, caplog: pytest.LogCaptureFixture) -> None:
+    """A list stored or a task captured half a minute before. The first pass after a start logs nothing."""
+    _named(red)
+    assert _run(red, 3 * OVER_HOUR) == {}
+    _ignored(red)
+    assert _run(red, 31) == {"started": 1}
+    assert _missed(caplog) == 1
+    _capture(red, "other")
+    assert _run(red, 31) == {"started": 1}
+    assert _missed(caplog) == 2
+    _capture(red, "third")
+    repair_starts.SEEN.tasks = None
+    assert _run(red, 31) == {"started": 1}
+    assert _missed(caplog) == 2
+
+
+def test_what_time_or_an_event_just_now_made_due_is_not_missed(red: Red, caplog: pytest.LogCaptureFixture) -> None:
+    _named(red)
+    _ignored(red)
+    assert _run(red) == {}
+    assert _run(red, 2 * OVER_HOUR) == {"started": 1}
+    _capture(red, "other")
+    assert _run(red, 5) == {"started": 1}
+    assert _missed(caplog) == 0
+
+
+def test_a_captured_task_stays_due_for_a_day_then_by_its_row(red: Red) -> None:
+    """One that waited for a place is not forgotten after an hour, though its row is not on `develop` yet."""
+    early = _capture(red, "early")
+    assert _run(red, 23 * OVER_HOUR) == {"started": 1}
+    assert len(_sessions(red, early)) == 1
+    late = _capture(red, "late")
+    assert _run(red, 25 * OVER_HOUR) == {}
+    _ignored(red, "late")
+    assert _run(red) == {"started": 1}
+    assert len(_sessions(red, late)) == 1
+
+
+def _five(red: Red) -> list[str]:
+    """Five captured tasks, the first one assigned first."""
     tasks = []
     for number in range(5):
         tasks.append(_capture(red, f"run{number}"))
         red.clock.advance(1)
-    repair_starts.rested()
-    assert len(woken) == 5
+    return tasks
+
+
+def test_a_few_work_at_once_and_the_end_of_a_turn_starts_the_next(red: Red, woken: list[str]) -> None:
+    """The longest assigned come first. The place of a task is free once it rests, not while it gets its order."""
+    tasks = _five(red)
     assert _run(red) == {"started": 3, "full": 1}
     assert [len(_sessions(red, task)) for task in tasks] == [1, 1, 1, 0, 0]
     assert _run(red) == {"full": 1}
-    session = red.started(tasks[0], "working")
+    session = red.started(tasks[0], "agent_starting")
+    red.reports(session, "prompt_delivering")
+    red.tell()
+    red.reports(session, "working")
+    assert len(woken) == 5
     red.reports(session, "idle")
+    red.tell()
     assert len(woken) == 6
     assert _run(red) == {"started": 1, "full": 1}
     assert [len(_sessions(red, task)) for task in tasks] == [1, 1, 1, 1, 0]
 
 
+def test_the_end_of_a_turn_of_another_task_wakes_nothing(red: Red, woken: list[str]) -> None:
+    task, _session = red.task()
+    red.reports(red.started(task, "working"), "idle")
+    red.tell()
+    assert woken == []
+
+
+def test_the_next_attempt_of_the_platform_keeps_the_place(red: Red) -> None:
+    """Red before: only sessions this job created itself were counted, so a fourth task started."""
+    tasks = _five(red)
+    assert _run(red) == {"started": 3, "full": 1}
+    _fails(red, red.started(tasks[0], "agent_starting"), "agent_start_failed")
+    assert _sessions(red, tasks[0]) == [(0, ROW_REPAIR_REASON), (0, RECOVERY_REASON)]
+    assert _run(red) == {"full": 1}
+
+
+def test_a_session_that_does_not_take_its_order_gives_its_place_back(red: Red) -> None:
+    """After an hour in which it could; one that still waits for a device or works keeps its place."""
+    tasks = _five(red)
+    assert _run(red) == {"started": 3, "full": 1}
+    red.started(tasks[0])
+    red.started(tasks[1], "working")
+    assert _run(red, 59 * MINUTE) == {"full": 1}
+    assert _run(red, 2 * MINUTE) == {"started": 1, "full": 1}
+
+
+def test_two_hubs_at_once_start_each_task_once_and_no_fourth(red: Red) -> None:
+    tasks = _five(red)
+    with ThreadPoolExecutor(2) as hubs:
+        for _pass in range(3):
+            for done in [hubs.submit(repair_starts.run, red.context()) for _hub in range(2)]:
+                done.result()
+    _run(red)
+    assert sorted(len(_sessions(red, task)) for task in tasks) == [0, 0, 1, 1, 1]
+
+
 def test_a_task_another_writer_holds_is_tried_again(red: Red, woken: list[str]) -> None:
+    """Its prompt lock, and the audit lock, which comes before the row of the task."""
     task = _capture(red)
     with red.ops.hub.pool.connection() as other, other.transaction():
         assert prompt_lock(other, UUID(task))
         assert _run(red) == {"busy": 1}
-    assert woken == [repair_starts.JOB] * 2
+    with red.ops.hub.pool.connection() as other, other.transaction():
+        wait_audit_lock(other)
+        assert _run(red) == {"busy": 1}
+        # the pass waits for nothing and left no lock on the row
+        other.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE NOWAIT", (task,))
+    assert woken == [repair_starts.JOB] * 3
     assert _run(red) == {"started": 1}
 
 
@@ -197,7 +314,7 @@ def test_the_order_reaches_the_session_and_ends_with_its_turn(red: Red, publishe
         red.move(session, state)
         assert red.notices() == []
     with ops.hub.pool.connection() as connection:
-        assert repair_starts.takers(connection, [UUID(task)]) == []
+        assert repair_starts.answer(connection, [UUID(task)]) == (set(), False)
 
 
 def test_a_prompt_of_a_person_ends_the_order(red: Red) -> None:
@@ -208,18 +325,46 @@ def test_a_prompt_of_a_person_ends_the_order(red: Red) -> None:
     assert red.notices() == []
 
 
-def test_a_later_attempt_of_the_platform_gets_the_order(red: Red) -> None:
-    """The first session failed before it took the order: the next main session of the task gets it."""
+@pytest.mark.parametrize(
+    ("state", "reason", "attempt"),
+    [
+        ("agent_starting", "agent_start_failed", RECOVERY_REASON),
+        ("prompt_delivering", "agent_exited", RECOVERY_REASON),
+        ("working", "agent_exited", RECOVERY_REASON),
+        ("vm_assigning", "capacity_exhausted", RETRY_REASON),
+    ],
+)
+def test_a_start_that_fails_is_tried_again_with_the_order(red: Red, state: str, reason: str, attempt: str) -> None:
+    """Red before: the platform's attempts asked for a prompt, and this task has none, so it stayed failed for good."""
     task = _started(red)
-    red.move(red.started(task), "failed")
-    now, later = red.clock(), uuid7()
-    red.ops.desk.execute(
-        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
-        " SELECT %s, task_id, org_id, wg_id, owner_id, %s, 0, 'requested', %s FROM hub.session WHERE task_id = %s",
-        *(later, red.ops.device.id, now + timedelta(seconds=1), task),
-    )
-    red.move(str(later), "prompt_delivering")
-    assert [notice["session_id"] for notice in red.notices()] == [str(later)]
+    first = red.started(task, state)
+    _fails(red, first, reason)
+    assert _sessions(red, task) == [(0, ROW_REPAIR_REASON), (0, attempt)]
+    later = red.started(task)
+    assert later != first
+    assert [notice["session_id"] for notice in red.notices()] == [later]
+
+
+def test_the_attempts_after_a_start_that_fails_end(red: Red) -> None:
+    task = _started(red)
+    for _attempt in range(MAX_ATTEMPTS + 1):
+        red.clock.advance(1)
+        _fails(red, red.started(task), "agent_exited")
+    assert len(_sessions(red, task)) == 1 + MAX_ATTEMPTS
+    assert red.rows("SELECT state FROM hub.task WHERE id = %s", task) == [("failed",)]
+
+
+@pytest.mark.parametrize("case", ["rested", "another"])
+def test_a_session_without_an_open_order_gets_no_attempt(red: Red, case: str) -> None:
+    """Its turn ended, or the hub started the task for something else and nobody wrote in it."""
+    if case == "rested":
+        session = red.started(_started(red), "working")
+        red.move(session, "idle")
+    else:
+        task, session = red.task()
+        red.started(task, "prompt_delivering")
+    _fails(red, session, "agent_exited")
+    assert red.rows("SELECT count(*) FROM hub.session WHERE recovery_of = %s", session) == [(0,)]
 
 
 def test_another_session_or_device_gets_and_reports_nothing(red: Red) -> None:

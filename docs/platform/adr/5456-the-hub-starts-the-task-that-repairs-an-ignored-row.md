@@ -22,13 +22,20 @@ It amends points 2, 4 and 12 of [ADR-2778](2778-a-session-assigns-who-repairs-an
 1. **The job `tasks.repair_starts` starts such a task** (`agent_hub.tasks.repair_starts`), when the task is open, never had a main session or a prompt, and its repository is listed and coordinated:
    - at once, when the operation that assigned the entry also captured the task; the registration wakes the job after its commit;
    - one hour after the assignment otherwise, while the row is ignored on `develop` in the hub's stored lists ([ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md)) and its last run did not pass.
+
+   A captured task that has to wait, for a place or a lock, stays due for one day without a look at its row, which may not be on `develop` yet; after that the second rule holds for it too.
+   Each list of `develop` the hub stores wakes the job after its commit, also when the mirror process stored it, so a row that is ignored later starts its task at once.
+   Only the hour passes without an event, and the look every five minutes is there for it.
+   What that look finds although an event named it more than half a minute before is logged as a defect of the event's path.
 2. **The session is the one a first prompt creates**, for the owner of the task, who must still have the right to write in the workgroup.
    Program, model and device follow the same rules, and the task is in progress from then on.
    Its first transition has the reason `platform_row_repair`, which the audit row `session.requested` of the hub repeats.
 3. **Once, and a few at a time.**
    A main session of any kind ends the rule for that task for ever, so no task is started twice and none that a person started is touched.
-   A start that fails is left to the platform's own attempts, as for every session.
-   Three of these sessions work in an organization at the same time; the end of a turn starts the next one.
+   A session that fails before its order is done is tried again by the platform's own attempts, within their limits, as one with a prompt is.
+   These attempts asked for a prompt, and the order is none, so they count it now (`agent_hub.sessions.prompts.order_unanswered`).
+   Three of these tasks are at work in an organization at the same time, whichever of their main sessions it is, also one of those attempts; once one rests, the next one starts.
+   A session that could take its order for an hour and did not holds no place any more, so it cannot keep the others waiting for ever; if it takes the order later, one more than three work for that time.
 4. **The order is a notice of the kind `note`** (`agent_hub.notices.row_repair`), as in [ADR-4983](4983-the-hub-orders-the-repair-of-a-red-branch.md) point 6, because the hub has no key and writes no prompt.
    It names the repository, the list and the row, and says that the cause is repaired and never the test loosened.
    It is listed while the newest main session of the task waits for its first input, and the turn that session starts with it ends it.
@@ -41,7 +48,7 @@ It amends points 2, 4 and 12 of [ADR-2778](2778-a-session-assigns-who-repairs-an
 ## Consequences
 
 - Each such task costs the turns of a model of its owner, at once instead of when somebody finds it.
-- The pass is one statement every five minutes and after each captured task.
+- The pass is one statement every five minutes, after each captured task, after each stored list of `develop`, and after each rest of a task it started.
 - The hub reaches a task through `hub.entry_repair` only.
   One that stands in the line of an ignore without an assignment of `task.capture` is in none of its tables, so it is not started; the texts ask for the assignment first.
 - A session reads the title of its captured task, not its text, so the order tells it to look at the row itself.

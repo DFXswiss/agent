@@ -75,7 +75,7 @@ def cut(name: str, most: int) -> str:
     return name
 
 
-def text(notes:list[tuple[str, int, str, str]]) -> str:
+def text(notes: list[tuple[str, int, str, str]]) -> str:
     """The prompt of a notice (module docstring): each note's repository, number, class and head."""
     lines = "".join(f"- {repo}#{number}: {cls}, head {head[:12]}\n" for repo, number, cls, head in notes)
     return (

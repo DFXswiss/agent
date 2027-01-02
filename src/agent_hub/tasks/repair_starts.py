@@ -4,17 +4,26 @@
 task is only a note, and the entry stays red until its ignore ends. The job starts a task of a listed and coordinated
 repository that is open and never had a main session or a prompt:
 
-- a task captured by the very operation that assigned the entry, at once: the registration wakes the job (`SIGNAL`);
+- a task captured by the very operation that assigned the entry, at once, and for `CAPTURED` if it has to wait;
 - any other one `UNSTARTED` after the assignment, while the row is ignored on `develop` and its last run did not pass
-  (`hub.core_list_row`, ADR-2784). This look also finds what the first rule missed.
+  (`hub.core_list_row`, ADR-2784); so is a captured one after `CAPTURED`.
 
-At most `AT_ONCE` of these sessions work in an organization at the same time; the end of a turn wakes the job when a
-task waits for that. A task is started once and never again by this job: a main session of any kind ends the rule, and
-a start that fails is the matter of the platform's own attempts (`agent_hub.sessions.recovery`).
+Each of these has its event, after which the job looks at once (`look`): the registration of the operation, and the
+store of a list of `develop`, also by the mirror process (`agent_hub.pulls.redbranch.told`). Only the hour passes
+without an event, so the job also looks every `INTERVAL_SECONDS`. What that look finds although an event named it
+(`_report`) is a defect of the event's path (E-105), and it is logged.
+
+At most `AT_ONCE` of these tasks are at work in an organization at the same time, counted by every main session of such
+a task, also one the platform started after a failure. The end of a turn or a session gives the place back and wakes
+the job (`answer`). A session that could take its order and did not within `UNTAKEN` holds no place.
+
+A task is started once and never again by this job: a main session of any kind ends the rule. A session that fails
+before its order is done is started again by the platform's own attempts, which count the order like a prompt
+(`agent_hub.sessions.prompts.order_unanswered`), within their limits.
 
 The session is the one a person's first prompt creates (`handling.task.on_first_start`, `openpulls.store.start_main`),
 for the owner of the task, who must still write in the workgroup. The hub has no key, so it writes no prompt: the order
-is a notice (`agent_hub.notices.row_repair`), and `takers` names the devices to tell. Nothing is stored for any of it:
+is a notice (`agent_hub.notices.row_repair`), and `answer` names the devices to tell. Nothing is stored for any of it:
 the session's first transition holds the reason `ROW_REPAIR_REASON`, and its first turn ends the order.
 
 Each start runs in a transaction of its own that waits for a lock only for a moment (`agent_hub.jobs.turns`).
@@ -23,8 +32,8 @@ Each start runs in a transaction of its own that waits for a lock only for a mom
 from __future__ import annotations
 
 import logging
-import threading
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -40,7 +49,7 @@ from agent_hub.jobs.turns import REFUSED, Turns, bound
 from agent_hub.openpulls.store import prompt_lock, start_main
 from agent_hub.orgs import rights
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.prompts import ROW_REPAIR_REASON
+from agent_hub.sessions.prompts import NO_TURN_SQL, ROW_ORDER_SQL, ROW_REPAIR_REASON, ROW_REPAIR_SQL
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task
 from agent_hub.tasks import fields
 
@@ -48,88 +57,122 @@ LOG = logging.getLogger("agent_hub.tasks.repair_starts")
 Connection = psycopg.Connection[Any]
 JOB = "tasks.repair_starts"
 INTERVAL_SECONDS = 300.0
-"""The look for what time alone makes due, and the net behind a lost signal (E-105)."""
+"""The look for what time alone makes due, and the net behind a lost event (E-105)."""
 UNSTARTED = timedelta(hours=1)
 """How long a named task may go without a session before the hub starts it."""
+CAPTURED = timedelta(days=1)
+"""How long a captured task is due without a look at its row, which may not be on `develop` yet."""
 AT_ONCE = 3
-"""The sessions of this job that work in an organization at the same time."""
+"""The tasks of this job that are at work in an organization at the same time."""
+UNTAKEN = timedelta(hours=1)
+"""How long a session that waits for its order and does not take it holds its place."""
+QUEUED = timedelta(seconds=30)
+"""How long an event may be past before a task only the timed look found counts as missed."""
 BUSY_AGAIN_S = 5.0
 """The pause before the job tries a task again that another writer held."""
 STARTED, BUSY, FULL, GONE, NO_RIGHT = "started", "busy", "full", "gone", "no_right"
 _DUE = (
-    "SELECT t.id, t.org_id FROM (SELECT r.task_id, min(r.assigned_at) AS since FROM hub.entry_repair r"
+    "SELECT t.id, t.org_id, d.named_at FROM (SELECT r.task_id, min(r.assigned_at) AS since,"
+    " min(CASE WHEN q.captured THEN r.assigned_at WHEN f.written_at > r.assigned_at + %(unstarted)s::interval"
+    " THEN f.written_at END) AS named_at FROM hub.entry_repair r"
     " JOIN hub.core_repo c ON c.id = r.repo_id AND c.unlisted_at IS NULL AND c.coordinated"
     " JOIN hub.task k ON k.id = r.task_id AND k.state <> 'closed'"
+    " LEFT JOIN hub.core_list f ON f.repo_id = r.repo_id AND f.branch = 'develop' AND f.list = r.list"
     " LEFT JOIN hub.core_list_row l ON l.repo_id = r.repo_id AND l.branch = 'develop' AND l.list = r.list"
     " AND l.entry = r.entry AND l.gone_at IS NULL AND l.ignored_until > %(now)s AND l.result IS DISTINCT FROM 'pass'"
-    " WHERE (%(task)s::uuid IS NULL OR r.task_id = %(task)s)"
-    " AND CASE WHEN r.assigned_at > %(before)s THEN k.request_operation_id = r.operation_id"
-    " ELSE l.entry IS NOT NULL END GROUP BY r.task_id) d JOIN hub.task t ON t.id = d.task_id"
+    " CROSS JOIN LATERAL (SELECT k.request_operation_id = r.operation_id"
+    " AND r.assigned_at > %(now)s - %(captured)s::interval AS captured) q"
+    " WHERE (%(task)s::uuid IS NULL OR r.task_id = %(task)s) AND (q.captured"
+    " OR (r.assigned_at <= %(now)s - %(unstarted)s::interval AND l.entry IS NOT NULL))"
+    " GROUP BY r.task_id) d JOIN hub.task t ON t.id = d.task_id"
     " WHERE t.handling = ANY(%(handlings)s)"
     " AND NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id AND s.depth = 0)"
     " AND NOT EXISTS (SELECT 1 FROM hub.event e WHERE e.task_id = t.id AND e.kind = 'prompt')"
     " ORDER BY d.since, t.id"
 )
-"""The tasks to start with their organizations, the longest assigned first; of `task` alone for the check under its
-lock."""
+"""The tasks to start, the longest assigned first, each with its organization and when an event made it due, NULL where
+only the hour did; of `task` alone for the check under its lock."""
+_RESTS = "s.state IN ('idle', 'suspended', 'stopping', 'stopped', 'failed')"
 _AT_WORK = (
-    "SELECT count(*) FROM hub.session s WHERE s.org_id = %s AND s.depth = 0 AND s.state NOT IN ('stopped', 'failed')"
-    " AND s.state NOT IN ('idle', 'suspended', 'stopping') AND EXISTS (SELECT 1 FROM hub.session_transition x"
-    " WHERE x.session_id = s.id AND x.seq = 1 AND x.reason = %s)"
+    "SELECT count(DISTINCT s.task_id) FROM hub.session s WHERE s.org_id = %(org)s AND s.depth = 0"
+    f" AND s.state NOT IN ('stopped', 'failed') AND NOT {_RESTS} AND {ROW_REPAIR_SQL}"
+    f" AND NOT (s.state = 'prompt_delivering' AND {NO_TURN_SQL} AND (SELECT max(w.received_at)"
+    " FROM hub.session_transition w WHERE w.session_id = s.id) <= %(untaken)s)"
 )
-"""The sessions of this job that start or work; by the index `session_live`."""
-WAITING = (
-    "s.depth = 0 AND s.state = 'prompt_delivering' AND s.id = (SELECT n.id FROM hub.session n"
+"""The tasks of this job with a main session that starts or works, without those whose session does not take its order;
+by the index `session_live`."""
+_NEWEST = (
+    "s.depth = 0 AND s.id = (SELECT n.id FROM hub.session n"
     " WHERE n.task_id = s.task_id AND n.depth = 0 ORDER BY n.created_at DESC, n.id DESC LIMIT 1)"
-    " AND EXISTS (SELECT 1 FROM hub.session f JOIN hub.session_transition x ON x.session_id = f.id AND x.seq = 1"
-    f" AND x.reason = '{ROW_REPAIR_REASON}' WHERE f.task_id = s.task_id AND f.depth = 0)"
-    " AND NOT EXISTS (SELECT 1 FROM hub.session_transition w WHERE w.session_id = s.id AND w.state = 'working')"
-    " AND NOT EXISTS (SELECT 1 FROM hub.event e WHERE e.task_id = s.task_id AND e.kind = 'prompt')"
+)
+WAITING = (
+    f"{_NEWEST} AND s.state = 'prompt_delivering' AND {NO_TURN_SQL} AND {ROW_ORDER_SQL}"
     " AND EXISTS (SELECT 1 FROM hub.task t WHERE t.id = s.task_id AND t.state <> 'closed')"
 )
 """SQL over `hub.session s`: the newest main session of an open task this job started waits for the order and never had
 a turn."""
-_TAKERS = (
-    "SELECT DISTINCT s.device_id FROM hub.session s"
-    f" WHERE s.task_id = ANY(%s) AND s.device_id IS NOT NULL AND {WAITING}"
+_ANSWER = (
+    f"SELECT s.device_id, {WAITING}, {_RESTS} FROM hub.session s"
+    f" WHERE s.task_id = ANY(%s) AND {_NEWEST} AND {ROW_REPAIR_SQL}"
 )
 LEFT: Turns[UUID] = Turns(JOB)
 """The tasks another transaction's lock left over."""
-_HELD = threading.Event()
-"""The last pass left a task that waits for the end of a turn (`AT_ONCE`)."""
 
 
-def captured() -> None:
-    """An entry was assigned to a task its own registration captured, and that is committed."""
+@dataclass(frozen=True)
+class Due:
+    """A task to start: its organization, and when an event made it due (`_DUE`)."""
+
+    org: UUID
+    named_at: datetime | None
+
+
+class Seen:
+    """The due tasks the pass before found in this process; None before the first one and after one that failed."""
+
+    tasks: set[UUID] | None = None
+
+
+SEEN = Seen()
+
+
+def look() -> None:
+    """Something that may have made a task due or given a place back is committed: the job looks now."""
     wake(JOB)
 
 
-def rested() -> None:
-    """A turn of a session ended: a task that waits for it is started now."""
-    if _HELD.is_set():
-        wake(JOB)
+def answer(connection: Connection, task_ids: Sequence[UUID]) -> tuple[set[UUID], bool]:
+    """What the job's tasks among `task_ids`, a session of which became ready or rested, ask for: the devices to tell
+    that a session waits for its order, and whether one of the tasks rests, so that its place is free (`look`)."""
+    rows = connection.execute(_ANSWER, (list(task_ids),)).fetchall()
+    return {device for device, waits, _rests in rows if waits and device is not None}, any(row[2] for row in rows)
 
 
-def takers(connection: Connection, task_ids: Sequence[UUID]) -> list[UUID]:
-    """The devices to tell that a session this job started for one of these tasks waits for its order."""
-    return [row[0] for row in connection.execute(_TAKERS, (list(task_ids),)).fetchall()]
+def _due(connection: Connection, now: datetime, task: UUID | None = None) -> dict[UUID, Due]:
+    """`_DUE`, in the order of the starts."""
+    spans = {"unstarted": UNSTARTED, "captured": CAPTURED}
+    named = {"now": now, **spans, "task": task, "handlings": [TODO, SESSION]}
+    return {row[0]: Due(row[1], row[2]) for row in connection.execute(_DUE, named).fetchall()}
 
 
-def _due(connection: Connection, now: datetime, task: UUID | None = None) -> dict[UUID, UUID]:
-    """`_DUE`: the organization of each task, in the order of the starts."""
-    named = {"now": now, "before": now - UNSTARTED, "task": task, "handlings": [TODO, SESSION]}
-    return dict(connection.execute(_DUE, named).fetchall())
+def _report(due: dict[UUID, Due], seen: set[UUID] | None, now: datetime) -> None:
+    """Log each task that is new to this process's passes although its event is long past (module docstring)."""
+    for task, found in due.items():
+        if seen is None or task in seen or found.named_at is None or now - found.named_at <= QUEUED:
+            continue
+        LOG.warning("%s task=%s found by the timed look, no event announced it", JOB, task)
 
 
 def _step(connection: Connection, context: Any, task_id: UUID, now: datetime, effects: Effects) -> str:
     """Start the task, or why not. The locks come first, so what is read after them holds until the commit, and two
-    hubs count the sessions at work one after the other."""
+    hubs count the tasks at work one after the other."""
     if not prompt_lock(connection, task_id) or not watch._task_free(connection, task_id, write=True):
         return BUSY
     task = cast(TaskRow, lock_task(connection, task_id))
     if not _due(connection, now, task_id):
         return GONE
-    if cast(tuple[int], connection.execute(_AT_WORK, (task.org_id, ROW_REPAIR_REASON)).fetchone())[0] >= AT_ONCE:
+    asked = {"org": task.org_id, "untaken": now - UNTAKEN}
+    if cast(tuple[int], connection.execute(_AT_WORK, asked).fetchone())[0] >= AT_ONCE:
         return FULL
     if not rights.can(connection, task.owner_id, rights.WG_WRITE, wg_id=task.wg_id):
         return NO_RIGHT
@@ -163,23 +206,24 @@ def _start(context: Any, task_id: UUID, now: datetime, wait_ms: int) -> str | No
 def run(context: Any) -> dict[str, int]:
     """One pass (module docstring); the number of tasks by what became of them."""
     now = context.clock()
-    _HELD.clear()
+    seen, SEEN.tasks = SEEN.tasks, None
     with transaction(context.pool) as connection:
         due = _due(connection, now)
+    _report(due, seen, now)
+    SEEN.tasks = set(due)
     counted: dict[str, int] = {}
     full: set[UUID] = set()
     with LEFT.round() as pass_:
         for task_id in pass_.turns(due):
-            if due[task_id] in full:
+            org = due[task_id].org
+            if org in full:
                 continue
             with pass_.step(task_id) as wait_ms:
                 kind = _start(context, task_id, now, wait_ms)
                 if kind is not None:
                     counted[kind] = counted.get(kind, 0) + 1
                 if kind == FULL:
-                    full.add(due[task_id])
-    if full:
-        _HELD.set()
+                    full.add(org)
     if BUSY in counted:
         wake(JOB, after=BUSY_AGAIN_S)
     if counted:

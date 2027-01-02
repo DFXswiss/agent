@@ -8,7 +8,8 @@ the session starts with it ends the order, so each session gets it once; a promp
 good. An outcome changes nothing.
 
 The names of the entries stand in one JSON block that the text calls data, at most `LIST_MAX` and `ESCAPED_MAX`
-characters each, without a character that could close the block. The title and text of the task are sealed and never in this text.
+characters each, without a character that could close the block. The title and text of the task are sealed and never in
+this text.
 """
 
 from __future__ import annotations
