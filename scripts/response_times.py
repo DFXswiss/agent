@@ -530,10 +530,10 @@ def judged(line: str, limits: Mapping[str, Row]) -> Row | None:
     row, found = measurement(line), LINE.match(line) or WORK_LINE.match(line)
     if row is None or found is None or row.endpoint not in limits:
         return row
-    row = limited(row, limits[row.endpoint])
-    if OVER.search(line) is None or not within(row) or row.maximum > float(found.group("ms")) + WRITTEN:
-        return row
-    return row._replace(duration_ms=above(row.maximum))
+    held: Row = limited(row, limits[row.endpoint])
+    if OVER.search(line) is None or not within(held) or held.maximum > float(found.group("ms")) + WRITTEN:
+        return held
+    return held._replace(duration_ms=above(held.maximum))
 
 
 def newest(lines: Iterable[str]) -> tuple[dict[str, Row], int]:
