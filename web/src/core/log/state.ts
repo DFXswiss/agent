@@ -32,6 +32,7 @@
 // `Roster` (`PlatformState.supportRoster`, keys of their root certification). A person of the roster reads a released
 // workgroup (`supportReads`, every epoch) and writes it with a `write` release while it is writable (`supportWrites`);
 // never the org scope, never a credential scope.
+import type { AgentAccess } from '../crypto/agent';
 
 export const USER = 'user';
 export const DEVICE = 'device';
@@ -271,6 +272,9 @@ export interface Principal {
   /** Agents: added next to the user's other agents (ADR-432); false: its addition replaced every earlier agent of
    *  the user (ADR-082 section 1), in this log and - through a higher generation - in every other log. */
   readonly alongside: boolean;
+  /** Agents: the kind of access its user signed (ADR-4880): in the certificate the agent was added with, or in a later
+   *  `agent_access`. null or absent: the log proves no kind (an agent added before ADR-4880); never read as `full`. */
+  readonly access?: AgentAccess | null;
   /** Platform devices: joined the org by their own `device_assign_org` (ADR-471); excluded while the verifier's
    *  platform log gives the org no platform access (`PlatformState.excluded`). */
   readonly selfJoined?: boolean;
@@ -632,6 +636,7 @@ export class OrgState implements OrgStateFields {
               removed_with_user: p.removedWithUser,
               removed_by_owner: p.removedByOwner,
               ...(p.alongside ? { alongside: true } : {}),
+              ...((p.access ?? null) === null ? {} : { access: p.access }),
             }),
         ...(this.orgAssignments.has(p.id) ? { org_assigned_seq: this.orgAssignments.get(p.id) } : {}),
       })),

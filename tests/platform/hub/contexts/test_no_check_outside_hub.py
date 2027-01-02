@@ -116,7 +116,7 @@ def drafts(ops: Ops, ci: str = "off", **pull: Any) -> None:
 
 
 def later(ops: Ops) -> outside_merge.Finished:
-    return outside_merge.finished_later(context(ops, ON), UUID(str(ops.desk.org)))
+    return outside_merge.finished_later(context(ops, ON), UUID(str(ops.desk.org)), outside_merge._Finds(timed=False))
 
 
 @pytest.mark.parametrize("ci", STANDS)
@@ -286,7 +286,7 @@ def test_a_merge_blocker_of_either_review_holds_it(ops: Ops, run: int) -> None:
 def test_the_review_that_finishes_a_draft_lifts_it_with_that_event(ops: Ops) -> None:
     _task, session = kept(ops, review2=False)
     drafts(ops)
-    assert later(ops) == outside_merge.Finished([], frozenset(), frozenset())
+    assert later(ops) == outside_merge.Finished(frozenset(), frozenset())
     assert marked(ops) == NOT_MARKED
     recorded = ops.register(verdict(ops, session, repo=REPO, number=NUMBER, run=2, findings=[])).json()
     assert told(recorded) == ACCEPTED
@@ -384,9 +384,9 @@ def test_a_draft_another_transaction_holds_right_after_its_hold_ended_is_no_lost
     monkeypatch.setattr(outside_merge, "next_pass", lambda _name, seconds: asked_for.append(seconds))
     with ops.hub.pool.connection() as holder, holder.transaction():
 
-        def settled(pool: Any, org: UUID) -> outside_follow.Settled:
+        def settled(pool: Any, org: UUID, change: outside_follow.Change) -> outside_follow.Settled:
             by_admin(ops, task)  # the person is an admin after the first look of the pass
-            done = settle(pool, org)
+            done = settle(pool, org, change)
             holder.execute("SELECT id FROM hub.pull_record_pull FOR NO KEY UPDATE")
             return done
 
