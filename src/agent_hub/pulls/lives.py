@@ -42,9 +42,10 @@ result: an older failure replaces it.
 
 Where the repository became due again after a read asked (`NOTE`, `TAKEN`, `SOON`, the next try of a failure), a
 failure or a hold of that read changes nothing either. Its answer is kept, and the repository is read at once all the
-same. Only another repository under the name (`TAKEN`) moves the next try of a failure, which stays said then. A
-reopening does not make one due again that is due already: where the read under way fails then, the next try finds the
-reopening.
+same. Only another repository under the name of one whose past is known (`TAKEN`) moves the next try of a failure, which
+stays said then. Where that try itself is under way when the repository counts again, it is the newest one: where it
+fails too, the next comes `RETRY` later. A reopening does not make one due again that is due already: where the read
+under way fails then, the next try finds the reopening.
 
 A hold is stored only where a read waits, which is where the repository is due: neither after the answer nor during the
 pause after the failure (`RETRY`) of a read that asked before it. The next read that is due says whether it is held.
@@ -190,13 +191,14 @@ SOON: LiteralString = (
 )
 """A repository whose newest read failed waits for its next try (`RETRY`), whatever asks for it meanwhile."""
 READ: LiteralString = (
-    "UPDATE hub.pull_life_repo SET read_at = %(asked)s, github_id = %(github_id)s, held_since = NULL,"
+    "UPDATE hub.pull_life_repo SET read_at = %(asked)s, github_id = %(github_id)s,"
+    " held_since = CASE WHEN %(again)s AND held_since >= due_at THEN held_since END,"
     " due_at = CASE WHEN %(failing)s OR %(again)s THEN due_at ELSE %(due)s END,"
     " failure = CASE WHEN %(failing)s THEN failure END, failed_at = CASE WHEN %(failing)s THEN failed_at END"
     " WHERE repo_id = %(repo)s"
 )
 """The repository was read. `failing`: a try that asked later failed meanwhile, which stays said and due. `again`: the
-repository became due again after the read asked, and stays due."""
+repository became due again after the read asked, and stays due; a hold of that next read stays said."""
 FAILED: LiteralString = (
     "UPDATE hub.pull_life_repo SET due_at = %(due)s, failure = %(code)s, failed_at = coalesce(failed_at, %(now)s),"
     " held_since = NULL WHERE repo_id = %(repo)s AND (read_at IS NULL OR read_at <= %(asked)s)"

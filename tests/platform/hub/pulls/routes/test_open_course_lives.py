@@ -362,8 +362,80 @@ def test_a_repository_due_again_while_a_read_waits_for_the_organization_is_read_
     assert state(story, CORE) == (True, DAY, None)
 
 
+def counts_again(story: Story) -> None:
+    """The core repository counts after it did not for `lives.AWAY`, so its past is not known."""
+    now, repo = story.desk.hub.clock(), story.repos[CORE]
+    before = {"at": now - lives.AWAY - timedelta(seconds=1), "repo": repo}
+    story.seed.run("UPDATE hub.pull_life_repo SET counted_at = %(at)s WHERE repo_id = %(repo)s", before)
+    with transaction(story.context.pool) as connection:
+        assert lives.note(connection, UUID(str(story.seed.org)), [UUID(repo)], now) == {}
+
+
+def test_an_answer_keeps_the_hold_of_the_next_read(story: Story, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The repository counts again during a read, the budget holds the next one, and then the first is answered."""
+    assert story.read() == 2
+    story.due(CORE)
+    held: list[datetime] = []
+    since = "SELECT held_since FROM hub.pull_life_repo WHERE repo_id = %s"
+
+    async def meanwhile(other: lives.Reader) -> None:
+        counts_again(story)
+        story.desk.hub.clock.advance(1)
+        with monkeypatch.context() as patch:
+            patch.setattr(covered_reader.Budget, "admits", lambda *_asked: False)
+            assert await other.run(story.context) == 0
+        held.append(story.desk.hub.clock())
+
+    overtaken(story, monkeypatch, meanwhile, None)
+    assert story.read() == 1
+    assert state(story, CORE) == (True, -1, None)
+    assert story.desk.fleet.rows(since, story.repos[CORE]) == [(held[0],)]
+    assert story.read() == 1
+    assert state(story, CORE) == (True, DAY, None)
+    assert story.desk.fleet.rows(since, story.repos[CORE]) == [(None,)]
+
+
+def test_the_try_after_a_failure_stays_the_newest_where_the_repository_counts_again(
+    story: Story, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It is under way then and fails too: the next one comes after the same pause."""
+    story.github.errors[CORE] = "FORBIDDEN"
+    assert story.read() == 1
+    story.github.errors.clear()
+    story.later(RETRY)
+
+    async def meanwhile(_other: lives.Reader) -> None:
+        counts_again(story)
+
+    overtaken(story, monkeypatch, meanwhile, covered_reader.Refused("not_installed"))
+    assert story.read() == 0
+    assert state(story, CORE) == (False, RETRY - 5, "not_installed")
+
+
+def test_an_answer_ends_an_older_failure_whose_next_try_came_due_meanwhile(
+    story: Story, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The read of the other hub asked a second earlier and failed, and this one took longer than the pause."""
+    asked = story.desk.hub.clock()
+    failure = {"at": asked, "due": asked + lives.RETRY - timedelta(seconds=1), "repo": story.repos[CORE]}
+
+    async def meanwhile(_other: lives.Reader) -> None:
+        story.seed.run(
+            "UPDATE hub.pull_life_repo SET failure = 'forbidden', failed_at = %(at)s, due_at = %(due)s"
+            " WHERE repo_id = %(repo)s",
+            failure,
+        )
+        story.desk.hub.clock.advance(RETRY)
+
+    overtaken(story, monkeypatch, meanwhile, None)
+    assert story.read() == 1
+    assert state(story, CORE) == (True, -6, None)
+    assert story.read() == 1
+    assert state(story, CORE) == (True, DAY, None)
+
+
 @pytest.mark.parametrize("failed", [True, False], ids=["a later failure", "no failure"])
-@pytest.mark.parametrize("taken", [True, False], ids=["another repository took the name", "counts again"])
+@pytest.mark.parametrize("taken",[True, False], ids=["another repository took the name", "counts again"])
 def test_an_answer_from_before_the_repository_became_due_again_delays_no_read(
     story: Story, monkeypatch: pytest.MonkeyPatch, taken: bool, failed: bool
 ) -> None:
@@ -381,14 +453,12 @@ def test_an_answer_from_before_the_repository_became_due_again_delays_no_read(
             assert await other.run(story.context) == 0
             story.github.errors.clear()
         story.desk.hub.clock.advance(1)
-        now = story.desk.hub.clock()
-        if taken:
-            story.seed.run("UPDATE hub.core_repo SET github_id = 9999 WHERE id = %(repo)s", {"repo": repo})
-        else:
-            before = {"at": now - lives.AWAY - timedelta(seconds=1), "repo": repo}
-            story.seed.run("UPDATE hub.pull_life_repo SET counted_at = %(at)s WHERE repo_id = %(repo)s", before)
+        if not taken:
+            counts_again(story)
+            return
+        story.seed.run("UPDATE hub.core_repo SET github_id = 9999 WHERE id = %(repo)s", {"repo": repo})
         with transaction(story.context.pool) as connection:
-            assert lives.note(connection, UUID(str(story.seed.org)), [UUID(repo)], now) == {}
+            assert lives.note(connection, UUID(str(story.seed.org)), [UUID(repo)], story.desk.hub.clock()) == {}
 
     overtaken(story, monkeypatch, meanwhile, None)
     assert story.read() == 1
