@@ -457,12 +457,15 @@ class Model:
     def read(self) -> None:
         """A full read of the pull request; every run of the answer counts in the CI, also one without a row."""
         self.answered = [*self.listed, *self.beyond]
+        self.before = [row_of(check) for check in self.rows.values()]
         self.write(self.answered)
         self.ci = self.given()
 
     def remember(self, found: reader.Reader) -> None:
-        """The last full read was one of the reader `found`."""
-        found._answer(KEY, answer_of(*self.answered), self.ci, AT)
+        """The last full read was one of the reader `found`, which took the stored rows before it asked."""
+        answer = answer_of(*self.answered)
+        found._learn(KEY, answer, SHA, self.before)
+        found._answer(KEY, answer, self.ci, AT)
 
     def miscounted(self) -> bool:
         """Whether develop's rule orders a read (`Stored.miscounted`): no row stands behind the stored CI, as the
@@ -1025,14 +1028,24 @@ def test_no_answers_in_turn_order_reads_without_end(length: int) -> None:
     assert played == 16**length
 
 
-def test_a_settled_run_a_stored_row_brings_back_is_a_try() -> None:
+@pytest.mark.parametrize(
+    "answers",
+    [
+        [
+            [(run_of(25, "", None), True), (run_of(27, "", "success", ended=3), False)],
+            [(run_of(25, "CI", "failure", ended=2), False)],
+        ],
+        [
+            [(run_of(21, "", "failure", ended=3), True)],
+            [(run_of(21, "", None), True), (run_of(20, "CI", "failure", ended=2), True)],
+        ],
+    ],
+    ids=["a_newer_run_left_out", "beside_an_older_run"],
+)
+def test_a_settled_run_a_stored_row_brings_back_is_a_try(answers: list[list[Listed]]) -> None:
     """Two answers in turn: each settles what was awaited, and the rows of the next listing bring the run back, so every
     second reconciliation read for ever although no answer left a run out."""
     found = reader.Reader(None)
-    answers: list[list[Listed]] = [
-        [(run_of(25, "", None), True), (run_of(27, "", "success", ended=3), False)],
-        [(run_of(25, "CI", "failure", ended=2), False)],
-    ]
     try:
         model = Model(answers[0])
         model.remember(found)
@@ -1066,6 +1079,186 @@ def test_a_known_result_lasts_across_an_answer_without_it(between: str) -> None:
         model.answer([(last, False), (other, False)])
         reads, _extra = model.reads(found)
         assert (model.ci, reads) == ("failure", 1)
+    finally:
+        found.loop.close()
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["first_page", "second_page"])
+@pytest.mark.parametrize("outdated", ["instead", "unfinished"])
+def test_a_settled_pass_an_outdated_answer_does_not_name_is_awaited(outdated: str, first: bool) -> None:
+    """Review 2 of #5296: re-run 22 passed and was settled. The next answer listed the failed run 21 in its place, or 22
+    as unfinished: nothing was awaited, and the CI stayed red or pending for good."""
+    found = reader.Reader(None)
+    failed, passed = run_of(21, "CI", "failure", ended=1), run_of(22, "CI", "success", ended=2)
+    try:
+        model = Model([(failed, first)])
+        model.remember(found)
+        model.write([run_of(22, "", "success", ended=2)])
+        model.answer([(passed, first)])
+        assert model.reconcile(found)
+        assert not found.answers[KEY].awaited
+        model.answer([(failed if outdated == "instead" else run_of(22, "CI", None), first)])
+        model.read()
+        model.remember(found)
+        assert model.ci == ("failure" if outdated == "instead" else "pending")
+        assert found.answers[KEY].awaited == {row_of(passed)}
+        model.answer([(passed, first)])
+        reads, _extra = model.reads(found)
+        assert (model.ci, reads) == ("success", 1)
+        assert not found.answers[KEY].awaited
+    finally:
+        found.loop.close()
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["first_page", "second_page"])
+def test_a_failure_is_awaited_where_an_outdated_answer_lists_no_check(first: bool) -> None:
+    """Review 2 of #5614: A failed and B passed, one answer named B as unfinished, and the next one listed nothing but
+    the heavy check's status. The CI was `none`, which no rule judged, and no read followed."""
+    found = reader.Reader(None)
+    failed, passed = run_of(22, "CI", "failure", ended=2), run_of(24, "CI", "success", "lint", ended=2)
+    try:
+        model = Model([(failed, first), (passed, first)])
+        model.remember(found)
+        for answer in ([(failed, first), (run_of(24, "CI", None, "lint"), first)], []):
+            model.answer(answer)
+            model.read()
+            model.remember(found)
+        model.rows = {}  # as a head whose rows are gone
+        assert model.ci == "none"
+        model.answer([(failed, first), (passed, first)])
+        reads, _extra = model.reads(found)
+        assert (model.ci, reads) == ("failure", 1)
+        assert not found.answers[KEY].awaited
+    finally:
+        found.loop.close()
+
+
+def test_a_newer_run_settles_one_whose_workflow_nobody_named() -> None:
+    """Review 1 of #5614: 22 failed by a delivery that names no workflow, and an outdated answer listed the run before
+    it. The right answer lists 23 of the workflow `CI` alone: the head was read every ten minutes all the same."""
+    found = reader.Reader(None)
+    passed = run_of(23, "CI", "success", ended=3)
+    try:
+        model = Model([(run_of(21, "CI", "success", ended=1), False)])
+        model.remember(found)
+        model.write([run_of(22, "", "failure", ended=2)])
+        model.read()
+        model.remember(found)
+        assert {run.github_id for run in found.answers[KEY].awaited} == {22}
+        model.answer([(passed, False)])
+        model.read()
+        model.remember(found)
+        assert not found.answers[KEY].awaited
+        assert not model.reconcile(found, reader.AGAIN_SECONDS)
+    finally:
+        found.loop.close()
+    awaited = frozenset({row_of(run_of(22, "", "success"))})
+    older = run_of(21, "CI", "failure")
+    assert reader._left(awaited, [older, run_of(23, "Nightly", "success")]) == awaited, "it may have replaced 21"
+
+
+def test_a_listed_run_whose_workflow_nobody_named_is_settled_by_no_other_workflow() -> None:
+    """Review 2 of #5614: 22 passed by a delivery that names no workflow. An outdated answer listed it under `CI` as
+    unfinished, beside the newer 23 of `Nightly` with the same name: 23 settled 22, and the CI stayed `pending`."""
+    found = reader.Reader(None)
+    nightly = (run_of(23, "Nightly", "success", ended=3), False)
+    try:
+        model = Model([(run_of(21, "CI", "success", ended=1), False)])
+        model.remember(found)
+        model.write([run_of(22, "", "success", ended=2)])
+        model.answer([(run_of(22, "CI", None), False), nightly])
+        model.read()
+        model.remember(found)
+        assert model.ci == "pending"
+        assert {(run.github_id, run.workflow) for run in found.answers[KEY].awaited} == {(22, "CI")}
+        model.answer([(run_of(22, "CI", "success", ended=2), False), nightly])
+        reads, _extra = model.reads(found)
+        assert (model.ci, reads) == ("success", 1)
+        assert not found.answers[KEY].awaited
+    finally:
+        found.loop.close()
+    awaited = frozenset({row_of(run_of(22, "", "success"))})
+    unfinished = run_of(22, "CI", None)
+    assert not reader._left(awaited, [unfinished, run_of(23, "CI", "success")]), "a newer one of its own workflow"
+    unnamed = run_of(22, "", None)
+    assert reader._left(awaited, [unnamed, run_of(23, "Nightly", "success")]) == awaited, "listed without a workflow"
+
+
+@pytest.mark.parametrize("named", [False, True], ids=["nobody_named_23", "an_answer_named_23"])
+@pytest.mark.parametrize("outdated", ["its_earlier_pass", "the_run_before", "none"])
+def test_a_failed_run_of_no_workflow_is_awaited_beside_a_newer_one_nobody_named(outdated: str, named: bool) -> None:
+    """Review 1 of #5614: a delivery told that 23 passed, which is of `CI`, without naming the workflow. An answer
+    listed the failed 22, which belongs to none, and an outdated one its earlier pass, both without 23: only 23 was
+    awaited as the newest of the name, and the CI stayed green."""
+    found = reader.Reader(None)
+    failed, passed = (run_of(22, "", "failure", ended=2), False), (run_of(23, "CI", "success", ended=3), False)
+    answer = {
+        "its_earlier_pass": [(run_of(22, "", "success", ended=1), False)],
+        "the_run_before": [(run_of(21, "", "success", ended=1), False)],
+        "none": [],
+    }[outdated]
+    try:
+        model = Model([(run_of(21, "", "success", ended=1), False)])
+        model.remember(found)
+        model.write([run_of(23, "", "success", ended=3)])
+        model.answer([failed])
+        model.read()
+        model.remember(found)
+        assert {run.github_id for run in found.answers[KEY].awaited} == {23}
+        if named:
+            model.answer([failed, passed])
+            model.read()
+            model.remember(found)
+            assert not found.answers[KEY].awaited
+        model.answer(answer)
+        model.read()
+        model.remember(found)
+        assert model.ci != "failure"
+        assert 22 in {run.github_id for run in found.answers[KEY].awaited}
+        model.answer([failed, passed])
+        reads, _extra = model.reads(found)
+        assert (model.ci, reads) == ("failure", 1)
+        assert not found.answers[KEY].awaited
+    finally:
+        found.loop.close()
+    awaited = frozenset({row_of(failed[0])})
+    assert reader._left(awaited, [passed[0]], frozenset({22})) == awaited, "a run of a workflow does not replace it"
+
+
+@pytest.mark.parametrize("last", ["failure", "success"])
+def test_a_result_another_reader_read_is_known_from_the_rows(last: str) -> None:
+    """Review 2 of #5296: each of the hub's two readers remembers its own answers. This one never read the last result
+    of 22; the row of the other one's read says it, so the outdated answer that this one gets settles nothing."""
+    found = reader.Reader(None)
+    earlier = "success" if last == "failure" else "failure"
+    newest = run_of(22, "CI", last, ended=2)
+    try:
+        model = Model([(newest, False)])
+        assert not found.answers
+        model.answer([(run_of(22, "CI", earlier, ended=1), False)])
+        model.read()
+        model.remember(found)
+        assert model.ci == earlier
+        assert found.answers[KEY].awaited == {row_of(newest)}
+        model.answer([(newest, False)])
+        reads, _extra = model.reads(found)
+        assert (model.ci, reads) == (last, 1)
+    finally:
+        found.loop.close()
+
+
+def test_a_run_a_row_brings_back_before_the_first_answer_is_no_try() -> None:
+    """Review 1 of #5370: the tries end in a read by the age of the last answer, and without one there is none."""
+    found = reader.Reader(None)
+    run = row_of(run_of(22, "", "success"))
+    row = stored(ci="failure", superseded_by=frozenset({22}), judged=frozenset({run}))
+    try:
+        for _ in range(reader.TRIES + 1):
+            found.answers[KEY] = reader.Answer(SHA, expected=reader._expected([run]))
+            pull = found._judged(KEY, row, AT)
+            assert pull is not None
+            assert pull.miscounted
+            assert found.answers[KEY].missed == 0
     finally:
         found.loop.close()
 
@@ -1169,13 +1362,25 @@ def test_an_outdated_pass_leaves_no_failed_run_green(first: bool, missing: int, 
 def test_a_green_ci_is_read_again_only_for_a_failed_run_an_outdated_answer_took_back() -> None:
     passed, last = run_of(22, "CI", "success", ended=1), run_of(22, "CI", "failure", ended=2)
     known = frozenset({row_of(last)})
-    assert reader._taken_back(known, [passed]) == [row_of(last)]
-    assert not reader._taken_back(known, [last])
-    assert not reader._taken_back(known, [run_of(22, "CI", "success", ended=3)]), "a later end"
-    assert not reader._taken_back(known, [run_of(22, "CI", None)]), "opened again"
+
+    def taken_back(*answer: Check, known: frozenset[derive.CheckRow] = known) -> list[derive.CheckRow]:
+        return reader._taken_back(known, [row_of(check) for check in answer])
+
+    assert taken_back(passed) == [row_of(last)]
+    assert not taken_back(last)
+    assert not taken_back(run_of(22, "CI", "success", ended=3)), "a later end"
+    assert taken_back(run_of(22, "CI", None)), "opened again, or not yet ended in an outdated answer"
     for ended in (2, None):
-        assert reader._taken_back(known, [run_of(22, "CI", "success", ended=ended)]), "ends without an order"
-    assert not reader._taken_back(known, [run_of(23, "CI", "success", ended=1)]), "another run"
+        assert taken_back(run_of(22, "CI", "success", ended=ended)), "ends without an order"
+    assert not taken_back(run_of(23, "CI", "success", ended=1)), "the newer run replaced it"
+    assert taken_back(run_of(21, "CI", "success", ended=1)), "the run it replaced"
+    assert taken_back(run_of(21, "CI", "success", "lint", ended=1)), "a failure left out"
+    assert not taken_back(run_of(21, "CI", "failure", ended=1)), "the CI is red by the older one as well"
+    again = frozenset({row_of(passed)})
+    assert taken_back(run_of(21, "CI", "failure", ended=1), known=again) == [row_of(passed)]
+    assert not taken_back(run_of(21, "CI", "failure", "lint", ended=1), known=again), "a pass left out changes no CI"
+    both = known | {row_of(run_of(23, "CI", "success", ended=3))}
+    assert not taken_back(known=both), "the known newer run replaced it"
     found = reader.Reader(None)
     green = stored(ci="success")
     try:

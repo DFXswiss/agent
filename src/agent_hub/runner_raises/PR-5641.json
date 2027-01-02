@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner may store a checkpoint of a session that became the main orchestrator during the export or whose orchestrator ended, and may report its files as saved from before its last turn or not at all"}

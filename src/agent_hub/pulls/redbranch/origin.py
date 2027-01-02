@@ -23,7 +23,7 @@ stops a runner, so a cause of the infrastructure names none.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from itertools import takewhile
 from typing import Any, LiteralString
@@ -58,13 +58,13 @@ CHAIN: LiteralString = (
 )
 """The head and those before it, up to the first one without the cause `kind`, by the key of the table."""
 WAY: LiteralString = (
-    "WITH RECURSIVE way AS (SELECT h.head_sha, h.before_sha, 0 AS step FROM hub.core_branch_head h"
+    "WITH RECURSIVE way AS (SELECT h.head_sha, h.before_sha, h.seen_at, 0 AS step FROM hub.core_branch_head h"
     " WHERE h.branch_id = %(branch)s AND h.head_sha = %(head)s"
-    " UNION ALL SELECT h.head_sha, h.before_sha, w.step + 1 FROM way w"
+    " UNION ALL SELECT h.head_sha, h.before_sha, h.seen_at, w.step + 1 FROM way w"
     " JOIN hub.core_branch_head h ON h.branch_id = %(branch)s AND h.head_sha = w.before_sha"
-    " WHERE w.step < %(steps)s) SELECT head_sha FROM way"
+    " WHERE w.step < %(steps)s) SELECT head_sha, seen_at FROM way"
 )
-"""The head and every one known before it, by the key of the table."""
+"""The head and up to `steps` known before it, each with when the hub saw it, by the key of the table."""
 CHECKS: LiteralString = (
     "SELECT c.head_sha, c.kind, c.workflow, c.name, c.github_id, c.conclusion,"
     " COALESCE(c.completed_at, c.updated_at), c.started_at FROM hub.core_branch b"
@@ -135,6 +135,26 @@ def way(connection: Any, branch: UUID, head: str) -> set[str] | None:
     return None if len(rows) > STEPS else {str(row[0]) for row in rows}
 
 
+def _merged(connection: Any, branch: UUID, heads: Sequence[Sequence[Any]]) -> tuple[tuple[int, ...], int]:
+    """The pull requests whose merge gave one of `heads` (each its commit and when the hub saw it), and the number of
+    heads without one."""
+    params = {"branch": branch, "heads": [str(row[0]) for row in heads], "since": min(row[1] for row in heads)}
+    named = {str(sha): int(number) for number, sha in connection.execute(MERGED, params).fetchall()}
+    return tuple(sorted(set(named.values()))), len(heads) - len(named)
+
+
+def named(connection: Any, branch: UUID, came: Origin) -> Origin | None:
+    """`came`, a stored origin with a first red commit, with the pull requests the hub knows by now: a merge may be
+    delivered late. It judges nothing anew, so the two commits stay as they are stored; None where the hub no longer
+    knows every commit between them."""
+    asked = {"branch": branch, "head": came.first_red_sha, "steps": came.unjudged}
+    heads = connection.execute(WAY, asked).fetchall()
+    if len(heads) <= came.unjudged:
+        return None
+    pulls, unnamed = _merged(connection, branch, heads)
+    return replace(came, pulls=pulls, unnamed=unnamed)
+
+
 def _said(connection: Any, branch: UUID, heads: Sequence[Sequence[Any]], sought: Sought) -> list[bool | None]:
     """What each of the earlier `heads` (rows of `CHAIN`) says about the cause by its own checks (`rules.has`, for rows
     `rules.has_rows`)."""
@@ -184,7 +204,4 @@ def find(connection: Any, branch: UUID, head: str, sought: Sought) -> Origin:
     if last is None or (rows is not None and not rows.known and not rows.expired):
         # without the rows nobody can tell an expired one from one a commit brought
         return Origin(first, last, unjudged)
-    heads = [str(row[0]) for row in asked]
-    params = {"branch": branch, "heads": heads, "since": min(row[1] for row in asked)}
-    named = {str(sha): int(number) for number, sha in connection.execute(MERGED, params).fetchall()}
-    return Origin(first, last, unjudged, tuple(sorted(set(named.values()))), len(heads) - len(named))
+    return Origin(first, last, unjudged, *_merged(connection, branch, asked))

@@ -17,7 +17,8 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.agents import proofend
+from agent_hub.audit.chain import AuditRow, append_audit, wait_audit_lock
 from agent_hub.auth.ceremonies import purge_ceremonies
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
@@ -29,9 +30,10 @@ ORPHAN_SECONDS = 24 * 3600
 ORPHAN_INTERVAL_SECONDS = 300.0
 PURGE_INTERVAL_SECONDS = 3600.0
 
+AGENT_ROWS = "DELETE FROM hub.agent WHERE user_id = %(user)s RETURNING id"
+"""The user's agents: behind the audit lock, and what they left open ends with them (`_release`)."""
 # Rows of an orphaned user, deleted child tables first (`principal` last: identity and settings reference it).
 USER_ROWS = (
-    "DELETE FROM hub.agent WHERE user_id = %(user)s",
     "DELETE FROM hub.browser_session WHERE user_id = %(user)s",
     "DELETE FROM hub.identity_bundle WHERE user_id = %(user)s",
     "DELETE FROM hub.passkey WHERE user_id = %(user)s",
@@ -116,6 +118,7 @@ USER_ROWS = (
     "DELETE FROM hub.push_subscription WHERE user_id = %(user)s",
     "DELETE FROM hub.user_settings WHERE user_id = %(user)s",
     "DELETE FROM hub.user_identity WHERE user_id = %(user)s",
+    AGENT_ROWS,  # late, so that the audit lock before it is held only for the last statements
     "DELETE FROM hub.principal WHERE id = %(user)s AND kind = 'user'",
 )
 
@@ -150,9 +153,15 @@ def _release(connection: Any, invite_id: str, user_id: Any, kind: str, audit: Au
     plaintext mirror of a `telegram_bot` record is not deleted: its row is marked removed and unclaimed, as when the
     record is deleted (`telegram.store.remove_owner`, E-66). The caller holds the locks of the records whose packed
     course rows the deletion changes (`steps.lock_owner`, Review 2 of #3046 at b1b14b44), so the deletion never holds a
-    course row while it waits for one a request holds."""
+    course row while it waits for one a request holds. The audit lock comes before the rows of the user's agents
+    (`agents.fullaccess`, Locks), and their open proofs are void as in a revocation (ADR-4880)."""
     telegram_store.remove_owner(connection, user_id, audit.at)
     for statement in USER_ROWS:
+        if statement is AGENT_ROWS:
+            wait_audit_lock(connection)
+            agents = [agent for (agent,) in connection.execute(statement, {"user": user_id}).fetchall()]
+            proofend.void(connection, agents, audit.at)
+            continue
         connection.execute(statement, {"user": user_id})
     connection.execute("UPDATE hub.invite SET registered_user = NULL, registered_at = NULL WHERE id = %s", (invite_id,))
     append_audit(connection, audit)
@@ -188,9 +197,9 @@ def release_orphan_registrations(context: Any) -> int:
     """Delete registrations older than 24 h whose invitation is still unused; the number released.
 
     Every orphan is released in its own transaction (re-checked under the locks of the invitation and the
-    principal), with the audit row last, so the audit lock is never held while rows of other users are deleted. A
-    registration whose record a request or a step of a job holds (`steps.lock_owner`, tried without waiting) is left to
-    the next pass."""
+    principal), with the audit lock only for the last statements, so it is never held while rows of other users are
+    deleted. A registration whose record a request or a step of a job holds (`steps.lock_owner`, tried without waiting)
+    is left to the next pass."""
     now = context.clock()
     cutoff = now - timedelta(seconds=ORPHAN_SECONDS)
     with context.pool.connection() as connection:

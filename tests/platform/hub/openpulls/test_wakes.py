@@ -1100,6 +1100,10 @@ def test_the_record_ends_only_with_a_step_no_agent_has() -> None:
     assert not attention_jobs._differs("pulls_unfinished", None)
     assert attention_jobs._differs("idle", "pull_review_missing")
     assert not attention_jobs._differs("idle", None)
+    # the record of a failed task that does not say it: it begins with a step an agent has
+    assert not any(attention_jobs._differs(attention_jobs._UNSAID, lack) for lack in NO_AGENT_STEP)
+    assert attention_jobs._differs(attention_jobs._UNSAID, "pull_review_missing")
+    assert attention_jobs._differs(attention_jobs._UNSAID, None)
 
 
 @pytest.mark.parametrize("stored", ["none", "outdated"])
@@ -1262,7 +1266,7 @@ def test_a_refused_row_is_told_beyond_the_limit(ops: Ops) -> None:
     assert "notice" not in _sweep(ops, at + timedelta(minutes=1))
 
 
-def _left_by_the_hub(ops: Ops, scene: Scene, at: datetime) -> None:
+def _left_by_the_hub(ops: Ops, scene: Scene, at: datetime, repo: str = REPO) -> None:
     """The mode `coordinator` of the task went off at `at`, after the hub had driven the pull request for it."""
     writer = ops.scene.writer.id
     ops.desk.execute(
@@ -1272,7 +1276,7 @@ def _left_by_the_hub(ops: Ops, scene: Scene, at: datetime) -> None:
         writer,
         at,
         writer,
-        json.dumps({"repo": REPO, "number": NUMBER}),
+        json.dumps({"repo": repo, "number": NUMBER}),
     )
 
 
@@ -1334,6 +1338,25 @@ def test_the_device_is_told_again_of_the_word_also_while_something_runs(ops: Ops
     assert _sweep(ops, at + timedelta(minutes=1)) == {"told": 1}
     assert [item.audience.id for item in published.items() if item.frame == NOTICE_HINT] == [UUID(ops.device.id)]
     assert len(_notices(ops)) == 1
+
+
+def test_a_device_that_could_not_take_the_word_is_not_silent(ops: Ops) -> None:
+    """An operation of the task hides the word that the hub stopped leading until a second before the hour, while a
+    person has the next step: the device had no time to take it. Red while the word alone counted from its order on."""
+    scene = _idle(ops)
+    _shown(ops, scene, "release", actor="person", kind="owner")
+    at = scene.ended + LATER
+    _left_by_the_hub(ops, scene, at)
+    assert _sweep(ops, at) == {"notice": 1}
+    running = _running(ops, scene, at)
+    assert _notices(ops) == []
+    assert _sweep(ops, at + timedelta(minutes=1)) == {"left": 1}
+    ended = at + store.REPEAT_AFTER - timedelta(seconds=1)
+    ops.desk.execute("UPDATE hub.operation SET state = 'succeeded', finished_at = %s WHERE id = %s", ended, running)
+    assert _sweep(ops, at + store.REPEAT_AFTER) == {"left": 1}
+    assert _record(ops, scene) != UNHEARD
+    assert _kinds(ops, scene) == [("notice", "release")]
+    assert pull.LEFT_BY_HUB in _delivered(ops, scene.session, at)["text"]
 
 
 @pytest.mark.parametrize("waits", ["person", "runs"])
@@ -1565,12 +1588,8 @@ def test_a_late_report_of_an_order_that_was_taken_back_still_counts(ops: Ops) ->
     assert _sweep(ops, at + AGAIN) == {"limit": 1}  # the second wake for Review 1 was the last one
 
 
-def test_an_order_is_taken_back_while_a_step_of_the_task_runs(ops: Ops) -> None:
-    """Red before: a session that rests while its operation runs was handed the order of a step it is at."""
-    scene = _idle(ops)
-    _shown(ops, scene, "draft")
-    at = scene.ended + LATER
-    assert _sweep(ops, at) == {"notice": 1}
+def _running(ops: Ops, scene: Scene, at: datetime) -> str:
+    """An operation of the resting session that runs since `at`."""
     running = str(uuid7())
     ops.desk.execute(
         "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
@@ -1584,6 +1603,16 @@ def test_an_order_is_taken_back_while_a_step_of_the_task_runs(ops: Ops) -> None:
         ops.scene.writer.id,
         at,
     )
+    return running
+
+
+def test_an_order_is_taken_back_while_a_step_of_the_task_runs(ops: Ops) -> None:
+    """Red before: a session that rests while its operation runs was handed the order of a step it is at."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    at = scene.ended + LATER
+    assert _sweep(ops, at) == {"notice": 1}
+    running = _running(ops, scene, at)
     assert _notices(ops) == []
     assert _sweep(ops, at) == {"left": 1}
     assert _steps(ops, scene.task) == ["notice", "retired"]

@@ -4001,6 +4001,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.mailbox": {"properties": {}, "required": []},
     "read.me.agents": {"properties": {}, "required": []},
     "read.me.approval_passkeys": {"properties": {}, "required": []},
+    "read.me.attention.organizations": {"properties": {}, "required": []},
     "read.me.attention.summary": {"properties": {}, "required": []},
     "read.me.audit": {"properties": {}, "required": []},
     "read.me.bundles.recovery": {"properties": {}, "required": []},

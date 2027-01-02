@@ -86,10 +86,11 @@ function Every({ org, repo }: { readonly org: string; readonly repo: string }) {
   const row = ready ? status.summary.repos[0] : undefined;
   const lights = row?.lights ?? [];
   const items = evidenceOf(lights).map((item) => ({ ...item, repo }));
-  const capped = lights.some((light) => light.causes.some((cause) => cause.entriesTotal > cause.entries.length));
   const { values } = useUrlFilters(RED_KEYS);
   const red = row === undefined ? { judged: [], unjudged: [] } : redOf(row, values);
   const isRed = red.judged.length + red.unjudged.length > 0;
+  // only what the filters leave: what the hub leaves out of another branch or cause makes this list no less complete
+  const capped = red.judged.some((light) => light.causes.some((cause) => cause.entriesTotal > cause.entries.length));
   // nothing is behind the red branches the filters leave, whatever is behind another one: the page says so in the words
   // for it and not that no entry matches (`FullListPage` says that of a list that holds items)
   const bare =
@@ -140,14 +141,14 @@ function Every({ org, repo }: { readonly org: string; readonly repo: string }) {
       sorts={sorts}
       filters={filters}
       matches={matches}
-      incomplete={capped && !bare}
+      incomplete={capped}
       ready={ready}
-      {...((isRed || capped) && {
+      {...(isRed && {
         intro: (
           <>
             <Verdicts red={red} />
             <Repairs org={org} repo={repo} lights={red.judged} />
-            <Capped lights={bare ? [] : lights} />
+            <Capped lights={red.judged} />
           </>
         ),
       })}

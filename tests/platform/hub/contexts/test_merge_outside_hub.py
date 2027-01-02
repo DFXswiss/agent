@@ -1167,7 +1167,7 @@ def test_holds_beyond_the_limit_of_one_statement_end_at_once(ops: Ops, frames_se
     set_to(ops, key, "inherit")
     frames_sent.clear()
     done = outside_follow.settle(ops.hub.pool, UUID(str(ops.desk.org)))
-    assert (len(set(done.ended)), done.left) == (more + 1, False)
+    assert (len(set(done.ended)), done.left) == (more + 1, frozenset())
     assert set(marks(ops)) == {(None, None)}
     assert frames_sent == [str(ops.desk.org)] * 2
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
 import json
 import os
 import stat
@@ -29,10 +30,12 @@ from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.model import gateways
 from agent_runner.prompts import deliver
 from agent_runner.prompts.verify import UNREADABLE, PromptRefused
-from agent_runner.requests.service import FollowUp, Incoming, RequestClosed
+from agent_runner.requests.service import Flow as RequestFlow
+from agent_runner.requests.service import FollowUp, Incoming, RequestClosed, RequestService
 from agent_runner.sessions import records
 from agent_runner.subagents import controller as subagent_controller
 from agent_runner.subagents import guest_features
+from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.ws import OPEN_TIMEOUT_S
 from agent_runner.terminal import attached
 from agent_runner.terminal import requests as terminal
@@ -684,6 +687,140 @@ def test_a_wake_that_fails_is_the_requests_error() -> None:
     flow.context.terminal_options = options(Wire(), locate=locate, wake=wake)
     with pytest.raises(OSError, match="went away"):  # the request service answers it
         asyncio.run(terminal.terminal_attach(flow))  # type: ignore[arg-type]
+    assert "wake_failed" not in flow.log()  # told once, by the request
+
+
+LOOKUPS = ("right", "first pane", "last pane")
+
+
+def _looking(flow: Flow, slow: str, lookup: Callable[[], Awaitable[None]], wake_wait: float) -> None:
+    """Options of `flow` whose lookup `slow` (`LOOKUPS`) awaits `lookup` first. Every lookup finds what grants a
+    terminal; for the last one the session is paused before, and woken at once."""
+    asked: list[str] = []
+
+    async def right(_context: Any, _session: str, _user: str) -> bool:
+        if slow == "right":
+            await lookup()
+        return True
+
+    async def locate(_context: Any, _session: str) -> tuple[str, str | None]:
+        asked.append("pane")
+        if slow == "last pane" and len(asked) == 1:
+            return "suspended", None
+        if slow != "right":
+            await lookup()
+        return "idle", "agent-vm-1"
+
+    async def wake(_context: Any, _session: str) -> object:
+        return "resumed"
+
+    flow.context.terminal_options = options(Wire(), readable=right, locate=locate, wake=wake, wake_wait=wake_wait)
+
+
+@pytest.mark.parametrize("slow", LOOKUPS)
+def test_a_lookup_that_stalls_is_answered_in_time(slow: str) -> None:
+    """Red before: no lookup of the right or of the pane had an end, so the window gave up first."""
+    cut: list[str] = []
+
+    async def main() -> Flow:
+        flow = Flow(dict(BODY))
+
+        async def stall() -> None:
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cut.append(slow)
+                raise
+
+        # the last lookup begins after one poll; 0.25 s are left for the one that stalls
+        wake_wait = 0.25 + (terminal.POLL_SECONDS if slow == "last pane" else 0.0)
+        _looking(flow, slow, stall, wake_wait)
+        await asyncio.wait_for(terminal.terminal_attach(flow), 10)  # type: ignore[arg-type]
+        await asyncio.sleep(0.05)
+        return flow
+
+    flow = asyncio.run(main())
+    assert flow.responses == [({"step": "failed", "code": "no_terminal"}, True)]
+    assert cut == [slow]  # the stalled lookup does not stay behind
+    assert terminal._lookups == set()
+
+
+@pytest.mark.parametrize("slow", LOOKUPS)
+def test_a_pane_found_after_the_time_is_not_granted(slow: str) -> None:
+    """Red before: a lookup that answered late still granted a terminal, to a window that had given up."""
+    flow = Flow(dict(BODY))
+
+    async def late() -> None:
+        flow.seconds -= terminal.WAKE_SECONDS
+
+    _looking(flow, slow, late, terminal.WAKE_SECONDS)
+    asyncio.run(terminal.terminal_attach(flow))  # type: ignore[arg-type]
+    assert flow.responses == [({"step": "failed", "code": "no_terminal"}, True)]
+
+
+def test_a_lookup_that_fails_while_it_is_cut_off_is_logged_by_its_type() -> None:
+    async def main() -> Flow:
+        flow = Flow(dict(BODY))
+
+        async def broken() -> None:
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                raise OSError("the connection broke: secret detail") from None
+
+        _looking(flow, "first pane", broken, 0.1)
+        await asyncio.wait_for(terminal.terminal_attach(flow), 10)  # type: ignore[arg-type]
+        await asyncio.sleep(0.05)
+        return flow
+
+    flow = asyncio.run(main())
+    assert flow.responses == [({"step": "failed", "code": "no_terminal"}, True)]
+    assert "runner.terminal lookup_failed error=OSError" in flow.log()
+    assert "secret detail" not in flow.log()
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_a_wake_that_fails_after_its_request_is_logged(cancelled: bool) -> None:
+    """Red before: nobody read the error of a resume whose request was answered at its time limit, or replaced by a
+    newer one of the same window; the event loop reported it, with its text, once the task was collected."""
+    unread: list[str] = []
+
+    async def main() -> Flow:
+        asyncio.get_running_loop().set_exception_handler(lambda _loop, told: unread.append(str(told["message"])))
+        goes_on = asyncio.Event()
+        flow = Flow(dict(BODY))
+
+        async def locate(_context: Any, _session: str) -> tuple[str, str | None]:
+            return "suspended", None
+
+        async def wake(_context: Any, _session: str) -> object:
+            await goes_on.wait()
+            raise OSError("the database went away: secret detail")
+
+        wake_wait = 30.0 if cancelled else 0.25
+        flow.context.terminal_options = options(Wire(), locate=locate, wake=wake, wake_wait=wake_wait)
+        handler = asyncio.ensure_future(terminal.terminal_attach(flow))  # type: ignore[arg-type]
+        if cancelled:
+            while not terminal._wakes:
+                await asyncio.sleep(0.01)
+            handler.cancel()
+        await asyncio.wait([handler], timeout=10)
+        assert handler.cancelled() == cancelled
+        assert "wake_failed" not in flow.log()
+        goes_on.set()
+        for _ in range(100):
+            if not terminal._wakes:
+                break
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)
+        gc.collect()  # a task whose error nobody read tells the loop when it is collected
+        return flow
+
+    flow = asyncio.run(main())
+    assert flow.responses == ([] if cancelled else [({"step": "failed", "code": "no_terminal"}, True)])
+    assert flow.log().count("runner.terminal wake_failed error=OSError") == 1
+    assert "secret detail" not in flow.log()
+    assert unread == []
 
 
 def test_locate_reads_the_session_and_its_vm(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -893,6 +1030,25 @@ def test_a_helper_that_does_not_answer_in_time_is_ended(tmp_path: Path) -> None:
     assert asyncio.run(terminal.vm_shell(context, "agent-vm-1", ["hostkey"], 0.2)) == (124, b"")
 
 
+def test_the_output_and_the_end_of_a_helper_share_one_time_limit(tmp_path: Path) -> None:
+    """The helper closes its output after more than half of the limit and then does not end: with a limit for each of
+    the two waits the answer would come only after 3.2 s."""
+    context = _limactl(tmp_path, "/bin/sleep 1.2; exec >&-; exec /bin/sleep 30")
+
+    async def main() -> tuple[tuple[int, bytes], float]:
+        loop = asyncio.get_running_loop()
+        began = loop.time()
+        answer = await terminal.vm_shell(context, "agent-vm-1", ["hostkey"], 2.0)
+        took = loop.time() - began
+        while spawner._ends:
+            await asyncio.sleep(0.02)
+        return answer, took
+
+    answer, took = asyncio.run(main())
+    assert answer == (124, b"")
+    assert 1.9 < took < 2.8
+
+
 def test_the_sshd_runs_with_both_pipes(tmp_path: Path) -> None:
     context = _limactl(tmp_path, 'read line; echo "got $line $7 $8"')
 
@@ -984,6 +1140,49 @@ def test_a_request_the_hub_no_longer_serves_places_nothing() -> None:
     assert _answers(flow, "write", placed, FILES)[0][1] == {"step": "failed", "code": "forbidden"}
     assert placed.asked == []
     assert "runner.terminal files_refused code=not_found" in flow.log()
+
+
+@pytest.mark.parametrize("lost", [1, 2], ids=["root", "follow_up"])
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (HubTransportError("hub_unreachable"), "upstream_unreachable"),
+        (HubRefusal(429, "rate_limited", retry_after=1), "upstream_unreachable"),
+        (HubRefusal(503, "unavailable"), "upstream_unreachable"),
+        (HubRefusal(404, "not_found"), "forbidden"),  # the hub serves the request no more: a real refusal
+    ],
+    ids=["no_answer", "429", "503", "404"],
+)
+def test_only_a_refusal_of_the_hub_is_forbidden_and_the_next_files_are_placed(
+    error: Exception, code: str, lost: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-4880: the hub is asked about the root and about the follow-up, and the GET number `lost` ends with `error`.
+    Nothing is placed then, no answer is final, and the next attempt succeeds. Red before: a hub without an answer, and
+    later a `429` and a `503`, read `forbidden`, as if the connection could only read, although nobody had refused."""
+    asked: list[str] = []
+
+    async def request(method: str, path: str) -> dict[str, Any]:
+        asked.append(f"{method} {path}")
+        if len(asked) == lost:
+            raise error
+        return {}
+
+    flow = Flow(dict(BODY))
+    context: Any = SimpleNamespace(host=SimpleNamespace(clock=None, sleep=None), log=flow.context.log)
+    sync: Any = SimpleNamespace(client=SimpleNamespace(request=request))
+    root = Incoming(flow.id, "alice", "terminal.attach", "", 0.0, dict(BODY), b"", "alice")
+    # the real question of the request service, over a hub connection on which one GET ends with `error`
+    monkeypatch.setattr(flow, "confirm", RequestFlow(RequestService(context, sync, {}), root, 0.0).confirm)
+    placed = Placed()
+    answers = _answers(flow, "write", placed, FILES, FILES)
+    first, second = (f"0193a000-0000-7000-8000-00000000f00{number}" for number in (1, 2))
+    assert answers[0] == (first, {"step": "failed", "code": code}, False)
+    assert (answers[1][0], answers[1][1]["step"], answers[1][2]) == (second, "files", False)
+    assert placed.asked == [(SESSION, f"attachments/window-{second}", [REF])]  # nothing for the first
+    served = [f"GET /v1/device/requests/{request_id}" for request_id in (flow.id, first, flow.id, second)]
+    assert asked == (served if lost == 2 else [served[0], *served[2:]])
+    said = "not_found" if code == "forbidden" else "hub_unreachable"
+    assert f"runner.terminal files_refused code={said}" in flow.log()
 
 
 def test_a_follow_up_outside_the_contract_places_nothing() -> None:

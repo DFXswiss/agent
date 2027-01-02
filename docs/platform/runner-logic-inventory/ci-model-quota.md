@@ -101,9 +101,9 @@
 - where: `src/agent_runner/ci/area.py` `Area.pull` (318); `src/agent_runner/ci/links.py` `HubPulls.find` (123), `HubPulls._owner` (99)
 - names: `agent_runner.ci.area:Area.pull`, `agent_runner.ci.links:HubPulls.find`, `agent_runner.ci.links:HubPulls._owner`, `agent_runner.ci.links:HubPulls._keys`
 - kind: choose, rank, fallback
-- decides: the task, workgroup and session that bear the checks' runtime: the newest local `github.create_pull_request` row, else the first link in the order of the device's assignments and key epochs whose session is not marked adopted.
-- inputs: `runner.operation`, the device's workgroup assignments and scope keys, the hub's link rows.
-- hub knows today: it stores the link rows (`src/agent_hub/contexts/routes.py`) but cannot compute a tag or open a body.
+- decides: the task, workgroup and session that bear the checks' runtime: the newest local `github.create_pull_request` row, else the first link in the order of the device's assignments and key epochs whose session the hub names as the creator, or of whom neither the hub's rows nor a mark say that it adopted the pull request or only worked on it.
+- inputs: `runner.operation`, the device's workgroup assignments and scope keys, the hub's link rows with `opened_as`.
+- hub knows today: it stores the link rows (`src/agent_hub/contexts/routes.py`) and how each link's session came to the pull request, but cannot compute a tag or open a body.
 - two devices differ: a device with a local row prefers it over the hub link; devices assigned to different workgroups or holding different epochs find different owners or none, so runtime is billed to different tasks.
 - verdict: moves
 - why: the central executor, which holds the workgroup keys and runs `github.create_pull_request` from P4, should name the owner once.
