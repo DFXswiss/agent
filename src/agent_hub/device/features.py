@@ -470,7 +470,7 @@ contracts/changes/ADR-1027-child-program.md) and starts the child on that agent 
 to such a device, whose parser takes it, and leaves a child of another program than the first one on its parent's device
 only when that device announced it (`agent_hub.operations.placement.parent_starts`): an older runner would start the
 first program on the other one's access."""
-MAX_FEATURES = 80
+MAX_FEATURES = 88
 """Room for every token a runner announces (its history: 44 with `central.revocation`, ADR-538 step P4,
 `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`), `subagent.retry`, the owner's order of 2026-12-15,
 `review.once`, ADR-1145, `capacity.move`, ADR-1284, `login.program`, `vm.cpus`, ADR-1085, `mac.booking`, ADR-1106,
@@ -632,8 +632,11 @@ more for each, so the largest valid announcement is 79 tokens and 80 leaves room
 and stay; a hub of 72 or less cuts one more token for each, only of a fully configured central executor.
 
 Since `notice.checks_unread` (ADR-695 as amended on 2027-01-01) every runner announces one more, so the largest valid
-announcement is 80 tokens and 80 leaves room for none. A hub of 72 or less cuts one more token for it, only of a fully
-configured central executor."""
+announcement is 80 tokens: the 65 of `agent_runner.sync.ws.FEATURES`, the three GitHub ways, `login.program`, the two
+of the relay, the five of `CENTRAL_FEATURES`, the two attested programs and the two of the central builds. A hub of 80
+keeps them all and has no room for another one, so the bound rises to 88 (contracts/changes/AGENT-FEATURES-BOUND.md): at
+most 2,903 bytes of header value, and `devices[].features` takes 88. A hub of 72 or less cuts one more token for it,
+only of a fully configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 
