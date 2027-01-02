@@ -372,9 +372,8 @@ def runs_check(words: list[str]) -> bool:
     for at, (word, name) in enumerate(zip(words, names, strict=True)):
         if word in INSTALLING and words[at - 1] not in VALUED and INSTALLERS & set(names[:at]):
             return False
-        if TOOL.fullmatch(name) and words[at + 1 : at + 2] != ["install"]:
-            return True
-        if name in TOOL_WITH and TOOL_WITH[name] & set(words[at + 1 :]):
+        tool = TOOL.fullmatch(name) and words[at + 1 : at + 2] != ["install"]
+        if tool or (name in TOOL_WITH and TOOL_WITH[name] & set(words[at + 1 :])):
             return True
         if name in RUNNERS and names_target(name, words[at + 1 :]):
             return True
