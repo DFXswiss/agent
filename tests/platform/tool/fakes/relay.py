@@ -222,7 +222,7 @@ def install(hub: HubFake) -> None:
             return 403, {"error": "forbidden"}
         if header["kind"] not in KINDS:
             return 400, {"error": "header_invalid"}
-        refused = found.refusals.get(cast(str, header["kind"]))
+        refused = found.refusals.get(header["kind"])
         if refused:
             return refused.pop(0)
         known = found.requests.get(cast(str, header["id"]))

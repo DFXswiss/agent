@@ -5,7 +5,7 @@ request `kas.call`).
 The hub double relays the sealed requests as the hub does; the device of these tests is the runner's own handler code
 (`agent_runner.login.kas_call.call`) behind a mocked KAS API, so the tool, the sealed request, the device's call and the
 provider's answer are the real ones end to end. Who may send a `kas.call` the hub decides
-(`tests/platform/hub/requests/test_kas_call.py`); here its refusal is what the hub double answers. No test reaches the
+(`tests/platform/hub/subscriptions/test_kas_call.py`); here its refusal is what the hub double answers. No test reaches the
 provider."""
 
 from __future__ import annotations
@@ -209,7 +209,7 @@ def _unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(kas, "client", lambda: httpx.Client(transport=httpx.MockTransport(down)))
 
 
-def test_a_provider_the_device_cannot_reach_is_reported_as_such_and_never_as_a_refusal(
+def test_a_provider_the_device_cannot_reach_is_reported_as_such_and_never_as_a_refusal(  # noqa: PLR0917 - fixtures
     tool: Tool,
     hub: HubFake,
     account: User,
@@ -263,7 +263,7 @@ def _after(working: Callable[[], httpx.Client], posts: int) -> Callable[[], http
     ],
     ids=["hub-unavailable", "hub-rate-limit", "device-outdated"],
 )
-def test_a_failure_of_the_hub_is_no_refusal_of_the_provider(  # noqa: PLR0913 - the fixtures of one case
+def test_a_failure_of_the_hub_is_no_refusal_of_the_provider(  # noqa: PLR0917 - the fixtures of one case
     tool: Tool,
     hub: HubFake,
     account: User,
@@ -289,7 +289,7 @@ def test_a_failure_of_the_hub_is_no_refusal_of_the_provider(  # noqa: PLR0913 - 
     assert kas_api.calls == []
     # the list is read, then the hub fails for the password
     relayed(hub).refusals[kas_call.KIND] = []
-    original = kas_device.submit
+    original = devicereq.submit
     sent: list[str] = []
 
     def submit(*args: Any, **named: Any) -> dict[str, Any]:
@@ -358,7 +358,7 @@ def test_a_device_that_does_not_finish_the_request_fails_the_call_with_its_code(
     assert kas_api.calls == []
 
 
-def test_an_answer_that_breaks_the_contract_is_never_taken_as_the_providers(
+def test_an_answer_that_breaks_the_contract_is_never_taken_as_the_providers(  # noqa: PLR0917 - fixtures
     tool: Tool,
     hub: HubFake,
     account: User,

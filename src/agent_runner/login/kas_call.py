@@ -71,6 +71,11 @@ def _pause(account: kas.Kas) -> float:
     return round(min(max(account.next_at - kas.monotonic(), 0.0), kas.MAX_DELAY_S), 3)
 
 
+def _listed(item: kas.MailAccount) -> dict[str, object]:
+    """A mail account as the answer names it: its login, its addresses and its `webmail_autologin`."""
+    return {"login": item.login, "addresses": list(item.addresses), "autologin": item.autologin}
+
+
 def call(body: dict[str, Any]) -> dict[str, object]:
     """The one call of `body` at the provider and its answer (module docstring); it blocks, so the handler runs it in
     a thread. `body` is emptied when the call ended."""
@@ -81,11 +86,7 @@ def call(body: dict[str, Any]) -> dict[str, object]:
             listed = account.mail_accounts()
             if len(listed) > MAX_ACCOUNTS or any(len(item.addresses) > MAX_ADDRESSES for item in listed):
                 raise kas.KasError("response_invalid")
-            found = [
-                {"login": item.login, "addresses": list(item.addresses), "autologin": item.autologin}
-                for item in listed
-            ]
-            answer = {"step": "done", "accounts": found}
+            answer = {"step": "done", "accounts": [_listed(item) for item in listed]}
         else:
             mail = kas.MailAccount(body["mail_login"], (), body["autologin"])
             account.set_password(mail, body["mail_password"])

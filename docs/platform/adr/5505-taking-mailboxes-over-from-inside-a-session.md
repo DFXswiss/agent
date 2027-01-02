@@ -1,6 +1,6 @@
 # ADR-5505: Taking mailboxes over from the mail provider from inside a session
 
-Status: Accepted (implements [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4, step D6, on the base of [ADR-4880](4880-a-full-access-agent-proves-an-act-with-its-own-key.md) and [ADR-5437](5437-the-mail-provider-login-for-the-agent-with-full-access.md)); amends [ADR-418](418-subscription-mailboxes-from-kas.md), section "Never to a session", and ADR-5437, section 3.
+Status: Accepted (implements [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4, step D6, on the base of [ADR-4880](4880-a-full-access-agent-proves-an-act-with-its-own-key.md) and ADR-5437); amends [ADR-418](418-subscription-mailboxes-from-kas.md), section "Never to a session", and [ADR-5437](5437-the-mail-provider-login-for-the-agent-with-full-access.md), section 3.
 
 - [KONZEPT](../KONZEPT.md): [E-107](../KONZEPT.md#e-107), [E-72](../KONZEPT.md#e-72), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no

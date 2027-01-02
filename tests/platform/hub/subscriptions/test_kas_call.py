@@ -203,7 +203,11 @@ def test_a_revoked_agent_sends_none_and_its_stored_request_ends(desk: Any) -> No
     # the revocation ends the request the agent sent: the device is served nothing of it any more
     assert [(row[0], row[3]) for row in _requests(studio)] == [(request_id, "failed")]
     assert desk.client(device).get(f"/v1/device/requests/{request_id}").status_code != 200
-    attempts = [(envelope, True), (_sealed(studio, hosted, org=True), True), (_sealed(studio, hosted, org=False), False)]
+    attempts = [
+        (envelope, True),
+        (_sealed(studio, hosted, org=True), True),
+        (_sealed(studio, hosted, org=False), False),
+    ]
     for again, org in attempts:
         refused = _post(studio, hosted, again, org=org)
         assert (refused.status_code, refused.json()["error"]) == (401, "key_revoked")

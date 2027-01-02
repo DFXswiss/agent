@@ -823,13 +823,16 @@ def _require_device(
         raise HubError("peer_outdated", detail={"devices": [str(device_id)]})
 
 
-def _provider_sender(connection: Connection, caller: Principal | None, *, locked: bool) -> None:
+def _provider_sender(connection: Connection, kind: object, caller: Principal | None, *, locked: bool) -> None:
     """Who may send a `kas.call` (`KAS_CALL`, ADR-5505), by the rule of the organization's KAS login
     (`agent_hub.credentials.orgkas`, ADR-4749 D6): the agent of an ordinary session never (`403 forbidden`, reason
     `human_only`, before anything is read: `locked` false); the person's hosted orchestrator only while it is active
     and has full access, asked once the request's rows are locked and before anything is written (`locked` true,
     `orgkas.allow`: `401 key_revoked` after its revocation, which waits for this transaction or came first). A person
-    and the agent a person connected send one as they call the provider themselves."""
+    and the agent a person connected send one as they call the provider themselves. A request of another `kind` is
+    not judged here."""
+    if kind != KAS_CALL:
+        return
     from agent_hub.credentials import orgkas  # noqa: PLC0415 - its imports reach modules that import this one
 
     if not locked:
@@ -866,9 +869,7 @@ def create_request(
     header = _checked_header(
         connection, user_id, envelope, org_id, sender or user_id, kinds=kinds, org_subscriptions=org_subscriptions
     )
-    provider_call = header["kind"] == KAS_CALL
-    if provider_call:
-        _provider_sender(connection, caller, locked=False)
+    _provider_sender(connection, header["kind"], caller, locked=False)
     if header["kind"] in CENTRAL_ONLY:
         _central_only(connection, header, root_key)
     text = canonical(envelope).decode("ascii")
@@ -877,8 +878,8 @@ def create_request(
     existing = load(connection, request_id)
     if existing is not None:
         if existing.user_id == user_id and existing.envelope == text and request_org(connection, request_id) == org_id:
-            if provider_call:
-                _provider_sender(connection, caller, locked=True)  # a repeated request is judged like a new one
+            # a repeated `kas.call` is judged like a new one
+            _provider_sender(connection, header["kind"], caller, locked=True)
             unchanged()
             return Created(row=existing, replayed=True)
         raise HubError("id_conflict")
@@ -928,10 +929,9 @@ def create_request(
         ).fetchall():
             end_chain(connection, _row(record).id, FAILED, now=now, actor=Actor("user", user_id))
             replaced = True
-    if provider_call:
-        # after every row of a request this transaction locks and before the request is written: the check takes the
-        # audit lock, which a revocation takes behind the rows of the requests (`agents.revocation`)
-        _provider_sender(connection, caller, locked=True)
+    # a `kas.call`: after every row of a request this transaction locks and before the request is written: the check
+    # takes the audit lock, which a revocation takes behind the rows of the requests (`agents.revocation`)
+    _provider_sender(connection, header["kind"], caller, locked=True)
     row = RequestRow(request_id, user_id, device_id, str(header["kind"]), PENDING, text, now, expires_at)
     try:
         with connection.transaction():
