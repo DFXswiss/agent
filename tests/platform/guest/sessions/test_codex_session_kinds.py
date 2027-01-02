@@ -1930,6 +1930,16 @@ def test_after_a_boot_of_the_vm_the_session_ends_as_the_first_programs(
     assert len(launcher.processes) == 1
 
 
+def test_a_reload_keeps_the_tokens_of_an_earlier_compaction(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    """ADR-5798: the configuration names them, and the recorded start keeps them for a start the guest makes itself."""
+    plain = codex_request()["model"]
+    started(manager, context, model={**plain, "compact_tokens": 150_000})
+    assert config_of(manager)["model_auto_compact_token_limit"] == 150_000
+    assert manager._meta(SESSION)["run"]["start"]["compact_tokens"] == 150_000
+
+
 def test_the_recorded_start_holds_no_token_and_no_prompt(
     manager: sessions.SessionManager, context: ControlContext
 ) -> None:

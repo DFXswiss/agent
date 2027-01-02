@@ -635,6 +635,7 @@ def cmd_task_create(account: Account, args: argparse.Namespace, context: Context
             model_id=args.model,
             blobs=tasks.attached(account, args.attach) if args.attach else None,
             handling=chosen,
+            early_compaction=not args.no_early_compaction,
             # the coordinator default never fails a creation that succeeds without it (`coordinatordefault`)
             optional_mode=coordinatordefault.optional(given, named.modes),
             todos=listed,
@@ -680,7 +681,15 @@ def cmd_task_capture(account: Account, args: argparse.Namespace, context: Contex
     listed = ordertodos.chosen(account, args.todo)
     chosen = handling.chosen(account, args.handling, handling.CAPTURED)
     try:
-        return tickets.task_capture(account, args.wg, _ticket(args, context), args.id, chosen, todos=listed)
+        return tickets.task_capture(
+            account,
+            args.wg,
+            _ticket(args, context),
+            args.id,
+            chosen,
+            todos=listed,
+            early_compaction=not args.no_early_compaction,
+        )
     except PlatformError as error:
         return _created_before(account, args, handling.refusal(error))
 
@@ -1153,13 +1162,20 @@ def _task_ci_command(tree: Tree) -> None:
 
 
 def _creation_arguments(sub: Parser) -> None:
-    """`--id` and `--todo` of `task create` and `task capture`: the ID a repetition takes, and the first to-dos of the
-    new task (`agent_platform.ordertodos`)."""
+    """`--id`, `--todo` and `--no-early-compaction` of `task create` and `task capture`: the ID a repetition takes, the
+    first to-dos of the new task (`agent_platform.ordertodos`), and the choice of its earlier compaction (ADR-5798)."""
     sub.add_argument(
         "--id",
         help="the task ID to use (a UUIDv7): the `task_id` a failed attempt names; again with it, no second task",
     )
     sub.add_argument("--todo", action="append", metavar="TEXT", help=ordertodos.TODO_HELP)
+    sub.add_argument(
+        "--no-early-compaction",
+        action="store_true",
+        help="the task's sessions compact their conversation only when the window of their model is full, not earlier;"
+        " chosen here only, kept for the whole task, and followed by its subagents (the main session of an"
+        " orchestrator never compacts earlier)",
+    )
 
 
 def _filter_arguments(sub: Parser) -> None:

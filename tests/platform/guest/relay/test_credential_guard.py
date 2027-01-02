@@ -192,12 +192,13 @@ def test_the_programs_own_configuration_names_no_credential_and_no_provider() ->
 
     from agent_guest import codex_runtime  # noqa: PLC0415
 
-    # its inputs are the catalog, the model and the hub's decided profile - never a credential
+    # its inputs are the catalog, the model, the hub's decided profile and its compaction - never a credential
     assert list(inspect.signature(codex_runtime.config_text).parameters) == [
         "catalog",
         "model_id",
         "profile",
         "orchestrator",
+        "compact_tokens",
     ]
     text = codex_runtime.config_text(None, "gpt-6-codex")
     assert 'base_url = "http://127.0.0.1:7700/model/openai/v1"' in text

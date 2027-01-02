@@ -46,5 +46,18 @@
   "settings.save": "Save",
   "settings.reset": "Back to the defaults",
   "settings.saved": "Saved. New tasks use the setting; existing tasks and running sessions keep theirs.",
-  "settings.failed": "Saving failed: {reason}"
+  "settings.failed": "Saving failed: {reason}",
+  "compaction.label": "Compact the conversation earlier",
+  "compaction.label.subagents": "Subagents compact their conversation earlier",
+  "compaction.hint": "On: a session shortens its conversation earlier and works on with the summary. Off: only when the window of its model is full. The choice is made here and holds for the whole task and its subagents.",
+  "compaction.orchestrator": "Always off for the orchestrator itself: it compacts only when the window of its model is full. This choice holds for its subagents.",
+  "compaction.task.heading": "Compaction of the conversation",
+  "compaction.task.early": "Earlier, at {tokens} tokens",
+  "compaction.task.full": "Only when the window of the model is full",
+  "compaction.task.choice": "Only when the window of the model is full: switched off when the task was opened",
+  "compaction.task.window": "Only when the window of the model is full: that window is not larger than the earlier limit",
+  "compaction.task.orchestrator": "Only when the window of the model is full: always so for an orchestrator",
+  "compaction.task.subagents.early": "Its subagents: earlier",
+  "compaction.task.subagents.full": "Its subagents: only when the window is full, switched off when the task was opened",
+  "compaction.task.next": "The choice is made when the task is opened. When the task becomes an orchestrator or stops being one, this applies from the next start of its session; a running session keeps what it started with."
 }

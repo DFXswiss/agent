@@ -38,6 +38,16 @@ def test_fixed_configuration_has_no_credential_or_mutable_provider() -> None:
     assert "test-" not in text
 
 
+def test_the_tokens_of_an_earlier_compaction_are_a_number_of_the_configuration() -> None:
+    """ADR-5798: the pinned program refuses a configuration whose value is a text; without them the key is absent, so
+    the program compacts as before."""
+    assert "model_auto_compact_token_limit" not in codex_runtime.config_text()
+    config = tomllib.loads(codex_runtime.config_text(compact_tokens=150_000))
+    assert config["model_auto_compact_token_limit"] == 150_000
+    config.pop("model_auto_compact_token_limit")
+    assert config == tomllib.loads(codex_runtime.config_text())
+
+
 def test_the_program_gets_the_platform_tools_as_claude_code_and_nothing_else() -> None:
     config = tomllib.loads(codex_runtime.config_text())
     # the same server as Claude Code's (images/mcp.json): streamable HTTP on the guest, the session token as bearer

@@ -25,6 +25,7 @@ import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
 import { isTaskRow, putTasks, type TaskRow } from '../store/slices/tasks';
 import { COMBINATION_UNAVAILABLE } from './combination';
+import { compactionField } from './compaction';
 import { codePoints, stripped } from './fields';
 import type { TasksContext } from './pull';
 import { type PreparedTask, sealWg, SendError } from './send';
@@ -248,6 +249,8 @@ export async function prepareStarted(
     readonly urgency?: Urgency;
     readonly assigneeId?: string | null;
     readonly topicId?: string | null;
+    /** Whether the task's sessions compact earlier (ADR-5798); on when left out. */
+    readonly earlyCompaction?: boolean;
   },
 ): Promise<PreparedTask> {
   writerState(context, input.org, input.wg);
@@ -268,6 +271,7 @@ export async function prepareStarted(
       wg_id: input.wg,
       events: [sealedMeta, prompt],
       handling: input.handling,
+      ...compactionField(input.earlyCompaction ?? true),
       ...(input.urgency !== undefined && { urgency: input.urgency }),
       ...(input.assigneeId != null && { assignee_id: input.assigneeId }),
       ...(input.topicId != null && { topic_id: input.topicId }),

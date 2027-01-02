@@ -1,6 +1,6 @@
 // The card "Agent" of the tab "Details" (the DFX Work design, the prototype's `pages/task.js`): the task's main agent with
-// its state line (`TaskAgentLines`), the task's model (`TaskModel`), how the task is handled (`TaskHandling`), its main
-// session as a link to the session page with its short ID and its state (the ring and word of the task tab "Sessions",
+// its state line (`TaskAgentLines`), the task's model (`TaskModel`), how the task is handled (`TaskHandling`), when its main
+// session compacts its conversation (`TaskCompaction`), that session as a link to the session page with its short ID and its state (the ring and word of the task tab "Sessions",
 // `SessionState`) and, with the task at a glance, its subagents at work (`GlanceSubagents`), its monitor
 // (`TaskMonitor`) and what the agent is set to (`TaskAgentSettings`: GitHub identity, rights profile, working modes),
 // each a part of the one card. The parts keep their own reads, rights and requests; the card only
@@ -51,6 +51,7 @@ export function AgentCard({
   agent,
   model,
   handling,
+  compaction,
   monitor,
   settings,
 }: {
@@ -58,6 +59,7 @@ export function AgentCard({
   readonly agent: ReactNode;
   readonly model: ReactNode;
   readonly handling: ReactNode;
+  readonly compaction: ReactNode;
   readonly monitor: ReactNode;
   readonly settings: ReactNode;
 }) {
@@ -69,6 +71,7 @@ export function AgentCard({
         <div className={PART}>{agent}</div>
         {model}
         {handling}
+        {compaction}
         <MainSession row={row} />
         {monitor}
         {settings}

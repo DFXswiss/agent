@@ -18,8 +18,8 @@ bound session is read with the model of its binding as its required model (`mode
 whatever the entry's own fields say:
 the runner executes the binding and decides nothing about it. `agent_program` (ADR-1027, optional) is the program the
 session's task is pinned to; every start and resume names it to the guest (`program_fields`), an unknown name fails
-the list. `compact_tokens` (ADR-5798, optional) is at how many tokens of context the session compacts: the hub's decision, handed
-to the guest of every start and resume. `program` (rule E-76, optional) is the hub's decision for a session of a further program - its model, the
+the list. `compact_tokens` (ADR-5798, optional) is at how many tokens of context the session compacts: the hub's
+decision, handed to the guest of every start and resume. `program` (rule E-76, optional) is the hub's decision for a session of a further program - its model, the
 family's allow-list and the tool lists (`Program`); the runner carries it over and chooses nothing.
 """
 

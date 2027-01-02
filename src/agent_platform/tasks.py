@@ -339,6 +339,7 @@ def task_create(
     optional_mode: str | None = None,
     todos: list[str] | None = None,
     release_review: dict[str, object] | None = None,
+    early_compaction: bool = True,
 ) -> dict[str, Any]:
     """A new task with its first prompt in workgroup `wg` (with the files in memory `blobs` attached to that prompt -
     `attached`, ADR-908: the files the user sent the hosted orchestrator; sealed first, uploaded and committed before
@@ -363,7 +364,9 @@ def task_create(
     texts `ordertodos.chosen` checked, with the hub's switch `task_todos`) are sealed once as the task's first to-dos
     and sent as `todos` with the task, so every send of the body names the same events (`agent_platform.ordertodos`);
     the answer names each to-do with its text's event. `release_review` makes the task a review of a release: the
-    values the hub answered for it, sent as they are (`agent_platform.release_reviews`)."""
+    values the hub answered for it, sent as they are (`agent_platform.release_reviews`). `early_compaction` False
+    switches the earlier compaction off for the task's sessions (ADR-5798), sent and named in the answer; True, the
+    default of the hub, is not sent."""
     org = find_org(account, _id(wg))
     prompt = None if text is None else checked_prompt(text)
     if prompt is not None:
@@ -378,6 +381,8 @@ def task_create(
         chosen["modes"] = mode_names(modes)
     if handling is not None:
         chosen["handling"] = handling
+    if not early_compaction:
+        chosen["early_compaction"] = False
     model = model_choice(model_id)
     task = uuid7() if task is None else _id(task)  # checked like every argument before anything is written
     sealed = _sealed_files(account, (org, wg), None, blobs)
@@ -999,6 +1004,14 @@ def combination_of(row: dict[str, Any]) -> dict[str, Any]:
     return {"combination": found} if isinstance(found, dict) else {}
 
 
+def compaction_of(row: dict[str, Any]) -> dict[str, Any]:
+    """`compaction` of `task show` (ADR-5798): the choice stored with the task (`chosen`) and whether its main session
+    compacts earlier than its model's window (`early`, at how many `tokens`, or the `reason` why not), as the hub
+    answers it; nothing for an older hub."""
+    found = row.get("compaction")
+    return {"compaction": found} if isinstance(found, dict) else {}
+
+
 GLANCE_KEYS = (
     "state",
     "state_since",
@@ -1074,6 +1087,7 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
             "model_id": model_of(row.get("model_id")),
             **Shown(account).of(row),
             **combination_of(row),
+            **compaction_of(row),
             **agent_fields(agents, row),
             **Keys(account).of(org, row),
             **ticket,

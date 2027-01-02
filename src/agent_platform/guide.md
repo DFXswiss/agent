@@ -641,6 +641,20 @@ admin changes it (`not_admin`).
 While the hub has task handling switched off, every one of these options and commands
 ends with `task_handling_off` and nothing is changed; run the command without `--handling` then.
 
+**Compacting the conversation earlier**: a session shortens its conversation earlier than when the window of its model
+is full, by default.
+Switch that off only when your user asks for it, and only while you create the task; the choice stays with the task:
+
+```sh
+agent-platform task create --wg <wg_id> --text - --no-early-compaction  < prompt.txt
+agent-platform task capture --wg <wg_id> --title "…" --no-early-compaction   # for the sessions it gets later
+```
+
+`task show` prints `compaction`: `chosen` is the stored choice, `early` whether the main session compacts earlier, at
+how many `tokens`, and `reason` why it does not (`choice`, `window`, or `hosted`, `handling`, `mode` for an
+orchestrator, whose main session never does).
+The task's subagents follow `chosen`; the order for one may name its own.
+
 **Capturing a task like a ticket** (no agent starts yet): when your user says "note that topic xy must be looked
 at", capture it and start it later:
 
