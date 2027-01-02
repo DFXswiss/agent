@@ -286,9 +286,7 @@ def test_a_step_behind_a_held_session_that_works_skips_no_state(
     assert derived == [[task], [task]]
 
 
-def test_the_steps_behind_the_beginning_of_a_turn_derive_its_task_once_more(
-    ops: Ops, derived: list[list[str]]
-) -> None:
+def test_the_steps_behind_the_beginning_of_a_turn_derive_its_task_once_more(ops: Ops, derived: list[list[str]]) -> None:
     """The part derives the task of a session that works again before the first step of an operation of it, and once
     more for all of its steps; the task's states stay those of before."""
     task, session = ops.session()
