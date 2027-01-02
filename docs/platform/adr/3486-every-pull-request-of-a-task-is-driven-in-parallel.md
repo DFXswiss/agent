@@ -159,6 +159,7 @@ How these waits stand to the bounds of the turns and of the rounds is decided in
   Once the refusal of a bound attempt was read, the guest holds nothing of the prompt, so all jobs of its next registration are kept until the answer, also a new one, and none waits when the guest refuses that one itself.
   A refusal read while no attempt was bound does not prove that: a runner from before the attempts may have registered the prompt several times, and the guest may hold a later registration than the one it refused.
   Only the jobs both lists name are then kept until the answer, so a job the guest never got is not reported as delivered.
+  When that answer is `id_conflict`, the guest does hold another registration: the refusal read before counts no more, and the jobs of the earlier list wait for the acceptance, a further refusal or the 15 minutes of rest (added on 2027-01-02).
   Limit: when that answer is lost, a new job of the next registration is handed again under its own ID, so the session can do it twice; with a guest that names no attempt this can happen after every refusal of a first registration.
   While a repeated registration waits for its answer, the refusal of the one before it is kept; when the guest does not take the repeated one, that refusal counts again and the jobs are handed at once.
   It counts only when the journal's transaction that read it was committed: the refusal writes the prompt's row without changing a value, and the runner compares the version of the row (`xmin`) under its lock.

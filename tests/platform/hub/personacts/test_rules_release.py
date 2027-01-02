@@ -7,6 +7,8 @@
   queue.
 - A release counts for no other repository, pull request, head or base, ends with every push, and counts only while the
   right `admin` is kept and young.
+- An active admin of the organization the repository belongs to releases without a GitHub account, as long as they have
+  that role; an admin of an organization that only lists the repository does not.
 
 Red on the old state: there was no such condition; every order, grant and owner merged a change of the rules."""
 
@@ -40,7 +42,8 @@ from tests.platform.hub.merging.support import (
 from tests.platform.hub.merging.test_assessed_facts import Sending
 from tests.platform.hub.merging.test_executor import automatic, queued, row_of, run, state
 from tests.platform.hub.merging.test_executor_workflows import kept
-from tests.platform.hub.personacts.support import ACCOUNT, KEPT, Acts, named, reason, right
+from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.personacts.support import ACCOUNT, KEPT, Acts, named, reached, reason, right
 from tests.platform.hub.tasks.support import audit_rows
 
 NAME = "dfxswiss/agent"
@@ -96,6 +99,7 @@ def test_an_admin_of_the_repository_releases_in_the_browser(checkpoints: Checkpo
     assert acts.desk.rows(ROWS) == [(NUMBER, HEAD, acts.writer.id, ACCOUNT, None, None)]
     [row] = audit_rows(acts.desk, "pr.rules_release")
     assert (row[3]["pull"], row[3]["head"], row[3]["role"], row[3]["agent_id"]) == (NUMBER, HEAD, "admin", None)
+    assert (row[3]["basis"], row[3]["role_read_at"] is None) == ("repo_admin", False)
     # the same release again answers the kept one and writes nothing
     acts.hub.clock.advance(5)
     assert release(acts) == (200, body)
@@ -131,7 +135,7 @@ def test_nobody_without_the_right_admin_releases(
     for role in ("none", "read", "triage", "write", "maintain"):
         right(checkpoints, role, name=NAME)
         assert reason(release(acts)) == (409, "conflict", rights.MISSING), role
-    # an admin of the organization on the platform without a GitHub account is no admin of the repository
+    # an admin of an organization that only lists the repository, without a GitHub account, is no admin of it
     admin = checkpoints.scene.admin
     assert reason(release(acts, client=admin.browser)) == (409, "conflict", rights.UNNAMED)
     # an account the client only named proves nothing
@@ -368,6 +372,146 @@ def test_a_release_ends_with_the_right_it_rests_on(checkpoints: Checkpoints, act
     assert held(checkpoints) == "rules_release"
     acts.desk.execute("UPDATE hub.github_right SET expired_at = now()")
     assert core(checkpoints) is False
+
+
+# ------------------------------------------------------------------ an admin of the organization on the platform
+
+
+LOST = {
+    "no admin any more": "UPDATE hub.org_member SET role = 'member' WHERE org_id = %s AND principal_id = %s",
+    "no member any more": "UPDATE hub.org_member SET removed_seq = 1000000 WHERE org_id = %s AND principal_id = %s",
+}
+"""How the person loses the role in the organization."""
+
+
+def lose(checkpoints: Checkpoints, how: str) -> None:
+    checkpoints.outbox.desk.execute(LOST[how], checkpoints.outbox.desk.org, checkpoints.scene.admin.id)
+
+
+def test_an_admin_of_the_organization_releases_without_a_github_account(checkpoints: Checkpoints) -> None:
+    """ADR-4767, addendum: in the browser, and once more through their agent, which answers the kept release."""
+    acts, admin = Acts(checkpoints), checkpoints.scene.admin
+    changing(checkpoints, ONLY)
+    reached(checkpoints, NAME)
+    status, body = release(acts, client=admin.browser)
+    assert status == 200, body
+    assert acts.desk.rows(ROWS) == [(NUMBER, HEAD, admin.id, None, None, None)]
+    [row] = audit_rows(acts.desk, "pr.rules_release")
+    assert (row[3]["basis"], row[3]["role"], row[3]["role_read_at"]) == ("org_admin", "admin", None)
+    assert (held(checkpoints), core(checkpoints)) == (None, True)
+    acts.hub.clock.advance(5)
+    for client in (admin.browser, local_client(checkpoints, admin.id), hosted_client(checkpoints, admin.id)):
+        assert release(acts, client=client) == (200, body)
+    assert len(acts.desk.rows(ROWS)) == len(audit_rows(acts.desk, "pr.rules_release")) == 1
+
+
+def test_a_session_of_an_admin_of_the_organization_releases_nothing(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints)
+    changing(checkpoints, ONLY)
+    reached(checkpoints, NAME)
+    status, body = release(acts, client=session_client(checkpoints, checkpoints.scene.admin.id))
+    assert (status, body["error"]) == (403, "mode_needs_instruction")
+    assert acts.desk.rows(ROWS) == []
+
+
+def test_a_member_of_the_organization_releases_only_with_the_right_at_github(checkpoints: Checkpoints) -> None:
+    acts = Acts(checkpoints, role=None)
+    changing(checkpoints, ONLY)
+    reached(checkpoints, NAME)
+    assert reason(release(acts)) == (409, "conflict", rights.UNNAMED)
+    named(checkpoints, acts.writer.id, confirmed=True)
+    right(checkpoints, "write", name=NAME)
+    assert reason(release(acts)) == (409, "conflict", rights.MISSING)
+    assert acts.desk.rows(ROWS) == []
+    right(checkpoints, "admin", name=NAME)
+    assert release(acts)[0] == 200
+    assert [row[3] for row in acts.desk.rows(ROWS)] == [ACCOUNT]
+
+
+def test_an_admin_of_an_organization_that_only_lists_the_repository_releases_nothing(checkpoints: Checkpoints) -> None:
+    """The scene's installation reaches the repository. Another organization lists it too, and its admin, who is no
+    member of the scene's, names their own organization."""
+    acts, other, admin = Acts(checkpoints), new_id(), checkpoints.scene.stranger
+    changing(checkpoints, ONLY)
+    reached(checkpoints, NAME)
+    acts.desk.execute(
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, 'user', 'admin', 1)",
+        other,
+        admin.id,
+    )
+    pull(checkpoints, NUMBER, org=other)
+    acts.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT %s, number, %s, head_sha, base_ref, facts, true, built_at, source_read_at"
+        " FROM hub.core_pull_facts WHERE number = %s",
+        repo_id(checkpoints, other),
+        other,
+        NUMBER,
+    )
+    foreign = f"/v1/orgs/{other}/pulls/DFXswiss/agent/{NUMBER}/rules-release"
+    assert reason(error(admin.browser.post(foreign, json={"head_sha": HEAD}))) == (409, "conflict", rights.UNNAMED)
+    # a reach of other repositories proves nothing about this one
+    reached(checkpoints, "dfxswiss/services", org=other)
+    assert reason(error(admin.browser.post(foreign, json={"head_sha": HEAD}))) == (409, "conflict", rights.UNNAMED)
+    # and the scene's organization is not theirs
+    assert release(acts, client=admin.browser)[0] in (403, 404)
+    assert acts.desk.rows(ROWS) == []
+
+
+def test_the_reach_of_the_installation_decides_whose_repository_it_is(checkpoints: Checkpoints) -> None:
+    acts, admin = Acts(checkpoints), checkpoints.scene.admin
+    changing(checkpoints, ONLY)
+    assert reason(release(acts, client=admin.browser)) == (409, "conflict", rights.UNNAMED)
+    reached(checkpoints, "dfxswiss/services")
+    assert reason(release(acts, client=admin.browser)) == (409, "conflict", rights.UNNAMED)
+    reached(checkpoints, NAME)
+    assert release(acts, client=admin.browser)[0] == 200
+    reached(checkpoints)
+    assert (held(checkpoints), core(checkpoints)) == ("rules_release", False)
+
+
+@pytest.mark.parametrize("how", LOST)
+def test_a_release_ends_with_the_role_in_the_organization(checkpoints: Checkpoints, how: str) -> None:
+    acts, admin = Acts(checkpoints), checkpoints.scene.admin
+    changing(checkpoints, ONLY)
+    reached(checkpoints, NAME)
+    assert release(acts, client=admin.browser)[0] == 200
+    lose(checkpoints, how)
+    assert (held(checkpoints), core(checkpoints)) == ("rules_release", False)
+
+
+def test_a_release_of_the_organization_counts_for_its_head_alone(checkpoints: Checkpoints) -> None:
+    acts, admin = Acts(checkpoints), checkpoints.scene.admin
+    changing(checkpoints, ONLY)
+    reached(checkpoints, NAME)
+    assert release(acts, client=admin.browser)[0] == 200
+    set_pull(checkpoints, NUMBER, head_sha=NEW_HEAD)
+    acts.desk.execute("UPDATE hub.core_pull_facts SET head_sha = %s WHERE number = %s", NEW_HEAD, NUMBER)
+    assert (held(checkpoints, NEW_HEAD), core(checkpoints)) == ("rules_release", False)
+    acts.desk.execute("UPDATE hub.core_pull_facts SET facts = facts || jsonb_build_object('rules_files', 'mixed')")
+    assert reason(release(acts, head=NEW_HEAD, client=admin.browser)) == (409, "conflict", "rules_mixed")
+
+
+def test_the_release_of_an_admin_of_the_organization_leads_to_the_merge(checkpoints: Checkpoints) -> None:
+    acts, admin = Acts(checkpoints), checkpoints.scene.admin
+    reached(checkpoints, NAME)
+    engine, ident = ordered(checkpoints, ONLY)
+    assert release(acts, client=admin.browser)[0] == 200
+    writer = Sending()
+    run(checkpoints, engine, writer)
+    assert (state(checkpoints, ident)[:2], writer.sent) == (("merged", None), [ident])
+
+
+@pytest.mark.parametrize("how", LOST)
+def test_the_role_lost_while_the_writer_fetches_its_token_sends_nothing(checkpoints: Checkpoints, how: str) -> None:
+    acts, admin = Acts(checkpoints), checkpoints.scene.admin
+    reached(checkpoints, NAME)
+    engine, ident = ordered(checkpoints, ONLY)
+    assert release(acts, client=admin.browser)[0] == 200
+    writer = Sending(during=lambda: lose(checkpoints, how))
+    run(checkpoints, engine, writer)
+    assert (len(writer.calls), writer.sent) == (1, [])
+    assert refused(checkpoints, ident) == ("refused", "assessment_failed", ["rules_release"])
 
 
 def test_a_release_gone_while_the_writer_fetches_its_token_sends_nothing(checkpoints: Checkpoints, acts: Acts) -> None:

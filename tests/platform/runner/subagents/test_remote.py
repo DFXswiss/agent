@@ -3071,6 +3071,48 @@ def test_the_device_of_a_placed_child_reports_whether_a_job_runs_for_it(rig: Rig
     run(rig, body)
 
 
+def test_the_device_of_a_placed_child_reports_the_jobs_of_the_sessions_below_it(rig: Rig) -> None:
+    """ADR-093 addendum PR-5503: a child of the placed child runs beside it, so the hub gets no report of its own; its
+    job is reported with the placed child. A job of a session that is not below it is not."""
+
+    async def body(env: Any) -> None:
+        from agent_runner.workvm import service as workvm_service  # noqa: PLC0415
+        from agent_runner.workvm.manager import WorkVms  # noqa: PLC0415
+
+        found = await setup(env)
+        _events, child, _request = await placed_here(found)
+        grand, great, apart = uuid7(), uuid7(), uuid7()
+        for sid, parent, depth in ((grand, child, 2), (great, grand, 3), (apart, uuid7(), 2)):
+            await sql(
+                env,
+                "INSERT INTO runner.session (id, task_id, org_id, wg_id, vm_id, parent_id, depth, state, created_at)"
+                " SELECT %s, task_id, org_id, wg_id, vm_id, %s, %s, 'suspended', now() FROM runner.session"
+                " WHERE id = %s",
+                sid,
+                parent,
+                depth,
+                child,
+            )
+        vms = object.__new__(WorkVms)
+        workvm_service.install(env.context, vms)
+
+        async def reported(job_of: str | None, *, listed: bool) -> list[bool]:
+            """What the device reports in all, after `job_of` runs a job and the hub lists the child."""
+            identity = SimpleNamespace(session_id=job_of)
+            vms.runs = {} if job_of is None else {"job-1": SimpleNamespace(identity=identity)}  # type: ignore[dict-item]
+            entry = {"session_id": child, "parent_elsewhere": True, **({"jobs": True} if listed else {})}
+            state(found, sessions=[entry])
+            await found.controller.remote.report_jobs()
+            return [bool(b["jobs"]) for kind, b in await found.ops.outbox() if "jobs" in b]
+
+        assert await reported(apart, listed=False) == []
+        assert await reported(great, listed=False) == [True]
+        assert await reported(grand, listed=True) == [True]
+        assert await reported(None, listed=True) == [True, False]
+
+    run(rig, body)
+
+
 def test_a_jobs_report_never_restates_a_state_older_than_a_transition_before_it(rig: Rig) -> None:
     """Review of #675: the state is read and the report enqueued under the child's row lock, the lock of every
     transition of the session service: a transition under way is waited for and comes first."""

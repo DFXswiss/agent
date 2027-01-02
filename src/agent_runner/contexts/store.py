@@ -814,7 +814,9 @@ async def settle_own_adoptions(conn: AsyncConnection[Any]) -> int:
 ADOPTED_WAIT_S = LINK_WAIT_S
 """How long after its operation an adopted pull request is registered at the earliest: the creating session of the
 same task, maybe on another device, registers its link first (a few seconds after its operation, later after a hub
-outage), so the hub keeps the creation's row and the adoption only finds it there (`prlinks._stored_adopted`). The
+outage), so the hub keeps the creation's row and the adoption only finds it there (`prlinks._stored_adopted`). The task
+waits for nothing: the hub links an adoption with its involvement row, sent at once, until the creator's row comes
+(`agent_hub.contexts.involvement`); this registration confirms the link and its epoch and tag on the device. The
 bound of a late link (`ci.bounds.LINK_WAIT_S`, spec 16 section 18.6), which the controller waits as well."""
 
 
@@ -857,6 +859,16 @@ async def pr_link_state(
         " tag = COALESCE(EXCLUDED.tag, runner.context_pr_link.tag)",
         (operation_id, state, 1 if state == "pending" else 0, next_at, epoch, tag),
     )
+
+
+async def link_again(conn: AsyncConnection[Any], operation_id: str) -> bool:
+    """Make a refused registration due once more (`involvement._registered`); whether there was one."""
+    cursor = await conn.execute(
+        "UPDATE runner.context_pr_link SET state = 'pending', next_at = NULL, updated_at = now()"
+        " WHERE operation_id = %s AND state = 'refused'",
+        (operation_id,),
+    )
+    return cursor.rowcount > 0
 
 
 # -- who took part in a pull request (ADR-650) ---------------------------------------------------------------------

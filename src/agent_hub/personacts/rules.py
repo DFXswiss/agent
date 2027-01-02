@@ -9,10 +9,12 @@ It is refused with `409 conflict` and a reason, in this order:
 
 - `pull_unknown`, `not_open`: the hub keeps no open pull request of that number in a listed core repository.
 - `stale_head`: its head is another one than the one released.
-- `account_unknown`, `account_unconfirmed`: the person connected no GitHub account, or GitHub has not named it for their
-  own record yet (`rights`).
-- `right_unread`, `right_missing`: the hub has no read of their right in the repository within `rights.MAX_AGE`, or
-  GitHub gives them less than `admin`. The role in the organization of the platform plays no part.
+- An active admin of the organization the repository belongs to needs nothing more (`rulesrelease.by_org_admin`): the
+  row names no account, and no GitHub account is asked for. Everybody else is judged by their right at GitHub:
+  - `account_unknown`, `account_unconfirmed`: the person connected no GitHub account, or GitHub has not named it for
+    their own record yet (`rights`).
+  - `right_unread`, `right_missing`: the hub has no read of their right in the repository within `rights.MAX_AGE`, or
+    GitHub gives them less than `admin`.
 - `facts_missing`: the hub does not know the changed files of exactly this head: it has not read them yet, or could not
   read all of them, as with the 3,000 or more files of which GitHub lists no more.
 - `rules_mixed`: the head changes other files too; no release helps.
@@ -37,7 +39,7 @@ import psycopg
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.automerge.rules.paths import RULES_MIXED, RULES_NONE, RULES_ONLY
-from agent_hub.automerge.rulesrelease import HEAD_MOVES, MIXED
+from agent_hub.automerge.rulesrelease import HEAD_MOVES, MIXED, by_org_admin
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
@@ -47,24 +49,29 @@ from agent_hub.requests import store as device_requests
 Connection = psycopg.Connection[Any]
 AUDIT = "pr.rules_release"
 NEEDS = "admin"
-"""GitHub's role in the repository a release needs."""
+"""The role a release needs: in the organization of the repository, or GitHub's in the repository."""
+BY_ORG, BY_REPO = "org_admin", "repo_admin"
+"""`basis` of the audit row: which of the two roles the release rests on."""
 _PULL: LiteralString = (
     "SELECT r.id, p.state, p.head_sha, CASE WHEN f.head_sha = p.head_sha AND f.base_ref = p.base"
-    " THEN f.facts ->> 'rules_files' END, p.base, " + HEAD_MOVES + " FROM hub.core_repo r"
-    " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
+    " THEN f.facts ->> 'rules_files' END, p.base, " + HEAD_MOVES + ", "
+    + by_org_admin("%(person)s", "r.id")
+    + " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
 )
-"""The pull request, what its kept changed files are, its base and how often its head moved: each row by its key, and
-all of one moment, so a push that commits later always ends the release."""
+"""The pull request, what its kept changed files are, its base, how often its head moved and whether the person is an
+admin of the organization the repository belongs to: each row by its key, and all of one moment, so a push that commits
+later always ends the release."""
 _KEEP = (
     "INSERT INTO hub.rules_release (id, org_id, repo_id, number, head_sha, person_id, account_id, role_read_at,"
     " agent_id, session_id, released_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
-    " ON CONFLICT (repo_id, number, head_sha, account_id, person_id) DO NOTHING RETURNING id"
+    " ON CONFLICT DO NOTHING RETURNING id"
 )
+"""One row per person and account for a head, and one per person without an account (`rules_release_org_admin`)."""
 _KEPT = (
     "SELECT id FROM hub.rules_release WHERE repo_id = %s AND number = %s AND head_sha = %s"
-    " AND account_id = %s AND person_id = %s"
+    " AND account_id IS NOT DISTINCT FROM %s AND person_id = %s"
 )
 _KEEP_SCOPE = (
     "INSERT INTO hub.rules_release_scope (release_id, base, head_moves, org_id, released_at)"
@@ -86,6 +93,22 @@ def _files(kind: str | None) -> None:
     raise _refused({RULES_MIXED: MIXED, RULES_NONE: "rules_unchanged"}.get(str(kind), "facts_missing"))
 
 
+def _role(
+    connection: Connection, person: UUID, org: UUID, repo: str, now: datetime, *, org_admin: bool
+) -> tuple[int | None, datetime | None]:
+    """The GitHub account the release rests on and when the hub read its right, both None for an admin of the
+    organization (`org_admin`); refused for everybody else (module docstring)."""
+    if org_admin:
+        return None, None
+    right = rights.of(connection, person, org, repo, now)
+    if right.account is None or not right.confirmed:
+        raise _refused(rights.UNNAMED if right.account is None else rights.UNCONFIRMED)
+    refusal = right.refusal(NEEDS)
+    if refusal is not None or right.read_at is None:
+        raise _refused(refusal or rights.UNREAD)
+    return right.account, right.read_at
+
+
 def release(
     connection: Connection,
     *,
@@ -103,24 +126,19 @@ def release(
     stay as they are until the commit (`rights`, "Held")."""
     device_requests.lock_user(connection, person)
     rights.hold(connection, person)
-    found = connection.execute(_PULL, {"org": org, "repo": repo, "number": number}).fetchone()
+    found = connection.execute(_PULL, {"org": org, "repo": repo, "number": number, "person": person}).fetchone()
     if found is None:
         raise _refused("pull_unknown")
-    repo_id, state, present, kind, base, moves = found
+    repo_id, state, present, kind, base, moves, org_admin = found
     if state != "open":
         raise _refused("not_open")
     if present != head:
         raise _refused("stale_head")
-    right = rights.of(connection, person, org, repo, now)
-    if right.account is None or not right.confirmed:
-        raise _refused(rights.UNNAMED if right.account is None else rights.UNCONFIRMED)
-    refusal = right.refusal(NEEDS)
-    if refusal is not None or right.read_at is None:
-        raise _refused(refusal or rights.UNREAD)
+    account, read_at = _role(connection, person, org, repo, now, org_admin=org_admin is True)
     _files(kind)
-    key = (repo_id, number, head, right.account, person)
+    key = (repo_id, number, head, account, person)
     ident = uuid7(int(now.timestamp() * 1000))
-    values = (ident, org, repo_id, number, head, person, right.account, right.read_at, agent, session, now)
+    values = (ident, org, repo_id, number, head, person, account, read_at, agent, session, now)
     kept: Any = connection.execute(_KEEP, values).fetchone() or connection.execute(_KEPT, key).fetchone()
     if connection.execute(_KEEP_SCOPE, (kept[0], base, moves, org, now)).fetchone() is None:
         unchanged()
@@ -140,8 +158,9 @@ def release(
             detail={
                 "pull": number,
                 "head": head,
-                "role": right.role,
-                "role_read_at": format_time(right.read_at),
+                "basis": BY_ORG if account is None else BY_REPO,
+                "role": NEEDS,
+                "role_read_at": None if read_at is None else format_time(read_at),
                 "agent_id": None if agent is None else str(agent),
                 "session_id": None if session is None else str(session),
             },

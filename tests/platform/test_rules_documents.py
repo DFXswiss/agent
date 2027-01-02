@@ -107,14 +107,17 @@ def test_every_rules_pull_request_needs_the_release_of_an_admin_of_the_repositor
     assert "A head that comes back after another one needs a new release too." in release
     assert "The admin may give the release through an AI agent" in release
     assert "`agent-platform pr release-rules --repo <owner>/<name> --pr <n> --head <sha>`" in release
-    assert "The hub accepts it only from a person whose own GitHub account is an admin of that repository." in release
+    assert "The hub accepts it only from a person with one of the two roles." in release
+    assert "an active admin, on agent.dfx.swiss, of the organization the repository belongs to" in release
+    assert "an organization that only lists it has no say" in release
+    assert "a person whose own GitHub account is an admin of that repository" in release
     assert "`github.release_rules`" in release
 
 
 def test_the_limits_of_the_enforcement_are_named() -> None:
     release = part("One release per rules pull request")
     assert "A release counts only while the person who gave it is an admin of the repository." in release
-    assert "loses that right before the merge, the release stops counting." in release
+    assert "loses the role the release rests on before the merge, the release stops counting." in release
     enforced = part("What enforces it")
     assert "does not take up by itself a pull request that no open task links and that is no merge owner's" in enforced
     assert "There a person asks for the merge after the release, or an admin merges it themselves." in enforced

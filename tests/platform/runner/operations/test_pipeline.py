@@ -394,6 +394,31 @@ def test_the_end_of_an_operation_decides_who_opened_what_another_session_found(r
     run(rig, body)
 
 
+def test_a_second_creation_of_one_pull_request_is_kept_as_a_find_of_it(rig: Rig) -> None:
+    """Two operations of a session both claim pull request 5, as two finds decided apart do: the second one's result
+    is stored as a find of the first in the same transaction, and its answer is the one it gave."""
+
+    async def body(env: Any) -> None:
+        pr = {"number": 5, "url": f"https://github.com/{REPO}/pull/5", "id": 99, "draft": True}
+
+        async def claimed(_ctx: OperationContext) -> dict[str, Any]:
+            return dict(pr)
+
+        kit_, _ = await comment_kit(env, executors={"github.create_pull_request": claimed})
+        sid = await kit_.session()
+        params = {"repo": REPO, "head": "feature/x", "base": "main", "title": "Fix"}
+        kept = []
+        for head in ("feature/x", "feature/y"):
+            op = await kit_.run(sid, "github.create_pull_request", {**params, "head": head})
+            assert op.answer == {"operation_id": op.id, "status": "succeeded", "result": pr}
+            async with env.pool.connection() as conn:
+                cur = await conn.execute("SELECT result ? 'existing' FROM runner.operation WHERE id = %s", (op.id,))
+                kept.append(await cur.fetchone())
+        assert kept == [(False,), (True,)]
+
+    run(rig, body)
+
+
 PAGE_PREFIX = f"https://agent.example.org/github/{REPO}/pull/"
 
 

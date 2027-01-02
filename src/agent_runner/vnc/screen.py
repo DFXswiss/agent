@@ -5,7 +5,8 @@ window on the VM's own X display, `workvm-browser`). The helper `workvm-vnc` of 
 over RFB on the VM's loopback only:
 
 - `start` reads a one-time password (`PASSWORD_LENGTH` letters and digits; classic VNC authentication uses at most
-  eight characters) on stdin and starts the VNC server for exactly that password; it answers `{"ok":true}`;
+  eight characters) on stdin and starts the VNC server for exactly that password; it answers `{"ok":true}`, or
+  `{"ok":false,"reason"}` naming why it failed (`start_reason`);
 - `connect` joins its stdin and stdout with the server's port (one long-lived process per viewer);
 - `stop` ends the server and removes the password file.
 
@@ -26,7 +27,9 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from agent_runner.vm.lima import EXIT_TIMEOUT
 from agent_runner.workvm.jobs import ShellResult
+from agent_runner.workvm.shell import EXIT_REFUSED
 
 HELPER = "/usr/local/bin/workvm-vnc"
 PASSWORD_LENGTH = 8
@@ -35,10 +38,13 @@ START_TIMEOUT = 20.0
 STOP_TIMEOUT = 10.0
 ANSWER_LIMIT = 4096
 END_WAIT = 5.0
+GONE, UNREACHABLE, NOT_STARTED = "screen_gone", "screen_unreachable", "screen_not_started"
+"""Why a screen does not start (`start_reason`), each a failure code of `vnc.open`."""
 
 
 class ScreenError(Exception):
-    """The VNC server of a screen could not be started (`reason`, a short word for the log)."""
+    """The VNC server of a screen could not be started (`reason`: `GONE`, `UNREACHABLE` or `NOT_STARTED`, the failure
+    code the requester gets)."""
 
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
@@ -103,8 +109,9 @@ class VmScreen:
         result = await self.shell(
             self.argv("start"), stdin=(password + "\n").encode(), timeout=START_TIMEOUT, limit=ANSWER_LIMIT
         )
-        if result.returncode != 0 or result.truncated or _answer(result.stdout) != {"ok": True}:
-            raise ScreenError("vnc_start_failed")
+        answer = _answer(result.stdout)
+        if result.returncode != 0 or result.truncated or answer != {"ok": True}:
+            raise ScreenError(start_reason(result.returncode, answer))
 
     async def connect(self) -> Local:
         process = await self.spawn(self.argv("connect"))
@@ -112,6 +119,17 @@ class VmScreen:
 
     async def stop(self) -> None:
         await self.shell(self.argv("stop"), stdin=None, timeout=STOP_TIMEOUT, limit=ANSWER_LIMIT)
+
+
+def start_reason(returncode: int, answer: object) -> str:
+    """Why `start` failed: the sandbox did not answer in time or its shell was refused (`UNREACHABLE`), its display is
+    gone (the helper's `reason` `display`, `GONE`), or the VNC server did not start (`NOT_STARTED`, also a helper of
+    before the reason and any answer outside the form)."""
+    if returncode in (EXIT_TIMEOUT, EXIT_REFUSED):
+        return UNREACHABLE
+    if isinstance(answer, dict) and answer.get("reason") == "display":
+        return GONE
+    return NOT_STARTED
 
 
 def _answer(stdout: bytes) -> object:

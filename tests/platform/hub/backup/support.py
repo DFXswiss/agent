@@ -824,6 +824,12 @@ class Estate:
                 (core_repo, org, "b" * 40, now),
             ),
             (
+                # the newest move of a branch of that repository (ADR-3826)
+                "INSERT INTO hub.core_base_move (repo_id, name, org_id, moved, moved_at)"
+                " VALUES (%s, 'develop', %s, 3, %s)",
+                (core_repo, org, now),
+            ),
+            (
                 "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)"
                 " VALUES (%s, %s, %s, 7, %s, 'opened', 'open', 'reconcile')",
                 (new_id(), org, core_repo, now),

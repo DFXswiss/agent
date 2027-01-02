@@ -406,8 +406,10 @@ WORKERS = 3
 """The worker threads of a pool, psycopg_pool's own number."""
 
 
-DEVICE_POOL_MAX = 10
-"""The connections of the served hub's device pool (`open_served_pool`, `open_pool`'s default `max_size`)."""
+DEVICE_POOL_MAX = 18
+"""The connections of the served hub's device pool (`open_served_pool`). Ten were too few: the writers behind the audit
+lock hold theirs while they wait, and every read of a device waited for the rest (ADR-048, "Amendment: more connections
+for the device calls"). With the general pool it stays far below the 97 connections the database admits."""
 
 
 def open_served_pool(
