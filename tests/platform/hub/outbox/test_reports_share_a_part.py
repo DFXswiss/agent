@@ -231,7 +231,7 @@ def test_a_step_that_puts_a_rested_task_to_work_again_skips_no_state(
     (task, session), (other, beside) = ops.session(), ops.session()
     operation = ops.decide(session, "workvm.release")[0]
     before = states(ops, task)
-    assert before[-1] == "working"
+    assert ops.desk.rows("SELECT state FROM hub.task WHERE id = %s", task) == [("working",)]
     derived.clear()
     signalled.clear()
     steps = [

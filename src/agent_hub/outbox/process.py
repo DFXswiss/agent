@@ -120,8 +120,9 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    **No state a transition brought is skipped** (`_settles_first`): before a transition that takes a session of such a
    task to another state than the transitions that left it, before a step of an operation of such a task unless they
    left it at work, and before an item whose handler may read the derived task, the tasks left so far are settled. So a
-   task whose turn ended is at rest, or waits, before its accepted operation puts it to work again; a turn that began and ended within one part still ends for the people who wait
-   for it, and a task its agent reported done is booked before its next turn.
+   task whose turn ended is at rest, or waits, before its accepted operation puts it to work again; a turn that began
+   and ended within one part still ends for the people who wait for it, and a task its agent reported done is booked
+   before its next turn.
 3c. **Audit rows together.** In a part without savepoints that holds the audit lock, the rows of its `audit` items are
    kept (`agent_hub.audit.chain.held`, `agent_hub.outbox.handlers_audit`) and appended in one append after its last
    item, before the tasks are settled: one lock statement, one read of the chain's head and one insert for all of them
