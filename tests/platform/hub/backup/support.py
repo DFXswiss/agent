@@ -2687,8 +2687,8 @@ class Estate:
                 (wg, "T" * 42 + "Q", self.task, self.session, now),
             ),
             (
-                "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
-                " VALUES (%s, 1, %s, 'off', '{}', %s, %s)",
+                "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at, set_via)"
+                " VALUES (%s, 1, %s, 'off', '{}', %s, %s, 'session')",
                 (wg, "T" * 42 + "Q", self.session, now),
             ),
             (

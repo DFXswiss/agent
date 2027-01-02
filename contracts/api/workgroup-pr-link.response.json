@@ -72,6 +72,9 @@
         },
         "fork": {
           "$ref": "objects.json#/$defs/pr_link_fork"
+        },
+        "auto_merge_held": {
+          "$ref": "objects.json#/$defs/pr_link_auto_merge_held"
         }
       },
       "required": [
@@ -153,6 +156,9 @@
         },
         "fork": {
           "$ref": "objects.json#/$defs/pr_link_fork"
+        },
+        "auto_merge_held": {
+          "$ref": "objects.json#/$defs/pr_link_auto_merge_held"
         }
       },
       "required": [
@@ -227,6 +233,9 @@
         },
         "fork": {
           "$ref": "objects.json#/$defs/pr_link_fork"
+        },
+        "auto_merge_held": {
+          "$ref": "objects.json#/$defs/pr_link_auto_merge_held"
         }
       },
       "required": [

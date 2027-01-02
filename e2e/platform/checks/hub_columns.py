@@ -1102,7 +1102,7 @@ pr_fix: conflictfix | id:uuid pull_id:uuid org_id:uuid task_id:uuid head_sha:cod
 pr_fix_setting: conflictfix | pull_id:uuid org_id:uuid setting:code set_by:uuid set_at:time
 pr_fix_state: conflictfix | pull_id:uuid org_id:uuid version:number decided_at:time
 pr_link_auto_merge: corepulls | wg_id:uuid epoch:number tag:code setting:code conditions:json set_by:uuid set_at:time
-  repo_id:uuid number:number
+  repo_id:uuid number:number set_via:code
 pr_link_outcome_booking: contexts | wg_id:uuid epoch:number tag:code outcome:code outcome_at:time booked_at:time
 pr_link_outcome_compare: contexts | wg_id:uuid epoch:number tag:code task_id:uuid kind:code covered:flag
   left_reason:code hub_outcome:code hub_at:time booked_outcome:code booked_at:time booked_seen_at:time

@@ -5835,6 +5835,9 @@
             "fork": {
               "$ref": "#/$defs/pr_link_fork"
             },
+            "auto_merge_held": {
+              "$ref": "#/$defs/pr_link_auto_merge_held"
+            },
             "person_id": {
               "$ref": "../common.json#/$defs/uuid",
               "description": "contracts/changes/PR-STALE-BY-PERSON.md: only in the list and in the link of the answer of POST /v1/workgroups/{wg}/pr-links, and only while the feature pulls_stale_by_person is on - the responsible person of the link by the hub's rule (assignee_id, else the task's assignee_id, else its owner_id, an agent read as its user), the person stale_people counts the link for"
@@ -5943,6 +5946,9 @@
             "fork": {
               "$ref": "#/$defs/pr_link_fork"
             },
+            "auto_merge_held": {
+              "$ref": "#/$defs/pr_link_auto_merge_held"
+            },
             "person_id": {
               "$ref": "../common.json#/$defs/uuid",
               "description": "contracts/changes/PR-STALE-BY-PERSON.md: only in the list and in the link of the answer of POST /v1/workgroups/{wg}/pr-links, and only while the feature pulls_stale_by_person is on - the responsible person of the link by the hub's rule (assignee_id, else the task's assignee_id, else its owner_id, an agent read as its user), the person stale_people counts the link for"
@@ -6043,6 +6049,9 @@
             },
             "fork": {
               "$ref": "#/$defs/pr_link_fork"
+            },
+            "auto_merge_held": {
+              "$ref": "#/$defs/pr_link_auto_merge_held"
             },
             "person_id": {
               "$ref": "../common.json#/$defs/uuid",
@@ -9161,6 +9170,92 @@
       ],
       "additionalProperties": false
     },
+    "pr_link_auto_merge_held": {
+      "description": "contracts/changes/PR-LINK-HELD.md: what holds auto-merge of the link where auto_merge cannot say it; absent for a link nothing holds so, for one that ended and from an older hub",
+      "oneOf": [
+        {
+          "type": "object",
+          "description": "a link of the pull request is set off (ADR-695 section 1): this one (own), another one of the same workgroup (other) or one of another workgroup (other_workgroup); who set it and when, and whether that person did it or a session acting for them (null: set before the hub kept it)",
+          "properties": {
+            "kind": {
+              "const": "off"
+            },
+            "link": {
+              "type": "string",
+              "enum": ["own", "other", "other_workgroup"]
+            },
+            "by": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "via": {
+              "enum": ["person", "session", null]
+            },
+            "task_id": {
+              "description": "the task of the link that is set off; null for one of another workgroup",
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "reason": {
+              "$ref": "#/$defs/pr_link_auto_merge_last"
+            }
+          },
+          "required": ["kind", "link", "by", "at", "via", "task_id", "reason"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "the task of the link is closed, since at",
+          "properties": {
+            "kind": {
+              "const": "task_closed"
+            },
+            "at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "reason": {
+              "$ref": "#/$defs/pr_link_auto_merge_last"
+            }
+          },
+          "required": ["kind", "at", "reason"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "beside auto_merge with the reason rules_release (ADR-4767): the head an admin of the repository releases; a client shows it only while that is the reason",
+          "properties": {
+            "kind": {
+              "const": "rules_release"
+            },
+            "head_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            }
+          },
+          "required": ["kind", "head_sha"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "pr_link_auto_merge_last": {
+      "description": "contracts/changes/PR-LINK-HELD.md: the last reason the hub stored while it still decided the link; null without one, or where it spoke of an older head",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/auto_merge_reason"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "merge_order": {
       "type": "object",
       "description": "ADR-1433: a merge order of a workgroup - merge every pull request of the tasks of person_id in repo into base (never staging or main), opened before until (null: no end); set and ended by an admin of the organization, never by a session; an ended order stays (ended_by, ended_at)",
@@ -9939,6 +10034,9 @@
                 "auto_merge": {
                   "$ref": "objects.json#/$defs/pr_link_auto_merge"
                 },
+                "auto_merge_held": {
+                  "$ref": "objects.json#/$defs/pr_link_auto_merge_held"
+                },
                 "obligation": {
                   "$ref": "objects.json#/$defs/pr_link_obligation"
                 }
@@ -9996,6 +10094,9 @@
                 "auto_merge": {
                   "$ref": "objects.json#/$defs/pr_link_auto_merge"
                 },
+                "auto_merge_held": {
+                  "$ref": "objects.json#/$defs/pr_link_auto_merge_held"
+                },
                 "obligation": {
                   "$ref": "objects.json#/$defs/pr_link_obligation"
                 }
@@ -10045,6 +10146,9 @@
                 },
                 "auto_merge": {
                   "$ref": "objects.json#/$defs/pr_link_auto_merge"
+                },
+                "auto_merge_held": {
+                  "$ref": "objects.json#/$defs/pr_link_auto_merge_held"
                 },
                 "obligation": {
                   "$ref": "objects.json#/$defs/pr_link_obligation"

@@ -197,7 +197,7 @@ AUTO_MERGE_PERSON = {
     "release_base": "the hub merges no release by itself: a person merges it",
     "base_not_allowed": "the hub merges nothing into this base by itself: a person merges it",
     "protected_path": "it changes a protected path, or the hub could not rule that out: a person merges it",
-    "rules_release": "it changes rules documents: an admin of its repository releases it (pr release-rules)",
+    "rules_release": "it changes rules documents: an admin of its repository releases it",
 }
 """Who can merge a head that waits for a reason no session can end (`auto_merge_line`): the conditions that keep the hub
 from merging and no person."""
@@ -429,9 +429,82 @@ def read_detail_text(detail: dict[str, Any]) -> str:
     return ", ".join(parts)
 
 
-def auto_merge_line(value: dict[str, Any] | None) -> str | None:
+HEAD = re.compile(r"[0-9a-f]{40}")
+HELD_KEYS = {
+    "off": frozenset({"kind", "link", "by", "at", "via", "task_id", "reason"}),
+    "task_closed": frozenset({"kind", "at", "reason"}),
+    "rules_release": frozenset({"kind", "head_sha"}),
+}
+"""The keys of `pr_link_auto_merge_held` by its `kind` (contracts/api/objects.json)."""
+HELD_LINKS = {
+    "own": "this link",
+    "other": "another link of the pull request, of task {task},",
+    "other_workgroup": "a link of the pull request in another workgroup",
+}
+"""Whose link an `off` is that holds the pull request, by the hub's `link`."""
+
+
+def valid_held(value: object) -> dict[str, Any] | None:
+    """What holds the link's auto-merge where `auto_merge` cannot say it (contracts/changes/PR-LINK-HELD.md): a link of
+    the pull request set `off` (`off`), its closed task (`task_closed`), or the head whose rules documents an admin
+    releases (`rules_release`). None when the hub names none - also an older one - or a form this tool does not know:
+    the line then says what `auto_merge` says."""
+    if not isinstance(value, dict) or not isinstance(value.get("kind"), str):
+        return None
+    kind = value["kind"]
+    if kind not in HELD_KEYS or set(value) != HELD_KEYS[kind]:
+        return None
+    if kind == "rules_release":
+        return dict(value) if isinstance(value["head_sha"], str) and HEAD.fullmatch(value["head_sha"]) else None
+    if _read_time(value["at"]) is None or value["reason"] not in (None, *AUTO_MERGE_REASONS):
+        return None
+    if kind == "off" and not (
+        value["link"] in tuple(HELD_LINKS)
+        and is_uuid7(value["by"])
+        and value["via"] in (None, "person", "session")
+        # only a link of another workgroup names no task
+        and (value["task_id"] is None if value["link"] == "other_workgroup" else is_uuid7(value["task_id"]))
+    ):
+        return None
+    return dict(value)
+
+
+def release_command(pull: Pull, head: str | None) -> str:
+    """The command with which an admin of the repository releases the rules documents of `pull` at `head` (ADR-4767);
+    without a known head the one that releases the present one."""
+    named = "" if head is None else f" --head {head}"
+    return f"agent-platform pr release-rules --repo {pull[0]} --pr {pull[1]}{named}"
+
+
+def _held_text(held: dict[str, Any], *, task: str | None, pull: Pull | None, name: str | None) -> str:
+    """What `auto_merge_line` adds for a link without a state: who or what holds it, the last reason the hub stored and
+    what lifts it. `name`: the name of the person who set it `off`, their ID without one."""
+    last = "" if held["reason"] is None else f"; the last reason before was {held['reason']}"
+    if held["kind"] == "task_closed":
+        return f" - its task is closed since {_read_time(held['at'])}{last}; the hub merges only for an open task"
+    whose = HELD_LINKS[held["link"]].format(task=held["task_id"])
+    acted = {"person": "", "session": " through a session", None: ""}[held["via"]]
+    text = f" - {whose} was set off by {name or held['by']}{acted} on {_read_time(held['at'])}{last}"
+    if held["link"] == "other_workgroup":
+        return f"{text}; a person who may write in that workgroup takes it back there"
+    if task is None or pull is None:
+        return text
+    command = f"agent-platform pr auto-merge --task {task} --pr {pull[0]}#{pull[1]} inherit"
+    return f"{text}; a person takes it back with: {command}"
+
+
+def auto_merge_line(
+    value: dict[str, Any] | None,
+    held: dict[str, Any] | None = None,
+    *,
+    task: str | None = None,
+    pull: Pull | None = None,
+    name: str | None = None,
+) -> str | None:
     """`Auto-merge: <state> - <reason>` of the hub's answer (the tool decides nothing, KONZEPT E-58): without a state
-    the setting and whether the hub has it in effect; a reason without facts with the hub's detail (`read_detail_text`,
+    the setting, whether the hub has it in effect and, by `held` (`valid_held`), who or what holds it, with the command
+    for the link of `task` to `pull` that takes an `off` back (`_held_text`); `rules_release` with the one command that
+    releases it (`release_command`); a reason without facts with the hub's detail (`read_detail_text`,
     ADR-1316 P5), for example `Auto-merge: waiting - read_throttled until 2026-12-15 19:13 UTC, GitHub: rate_limited,
     HTTP 403, "API rate limit exceeded for installation ID 1."`; `not_eligible` with why the head is in no class
     (`not_eligible: <class_reason>`, ADR-1276); a head that waits for a reason only a person ends with who can merge it
@@ -453,7 +526,13 @@ def auto_merge_line(value: dict[str, Any] | None) -> str | None:
         text += f" {detail}"
     if value["refusals"]:
         text += f" (refusals: {value['refusals']})"
-    if value["state"] == "waiting" and value["reason"] in AUTO_MERGE_PERSON:
+    released = held is not None and held["kind"] == "rules_release"
+    if value["state"] is None and held is not None and not released:
+        text += _held_text(held, task=task, pull=pull, name=name)
+    if value["state"] == "waiting" and value["reason"] == "rules_release" and pull is not None:
+        command = release_command(pull, cast(dict[str, Any], held)["head_sha"] if released else None)
+        text += f" ({AUTO_MERGE_PERSON['rules_release']} with: {command})"
+    elif value["state"] == "waiting" and value["reason"] in AUTO_MERGE_PERSON:
         text += f" ({AUTO_MERGE_PERSON[value['reason']]})"
     elif value["state"] in ("waiting", "stopped") and value["reason"] in AUTO_MERGE_NEXT:
         text += f" (next: {AUTO_MERGE_NEXT[value['reason']]})"
@@ -482,7 +561,7 @@ def open_row(
     """The link item of a hub row of workgroup `wg` (module docstring), None when it does not verify."""
     task, origin, sealed = row.get("task_id"), _origin(row), row.get("sealed")
     outcome, outcome_at = row.get("outcome"), row.get("outcome_at")
-    merge = row.get("auto_merge")
+    merge, held = row.get("auto_merge"), valid_held(row.get("auto_merge_held"))
     owed = _obligation(row.get("obligation"))
     if (
         (merge is not None and not valid_auto_merge(merge))
@@ -519,7 +598,8 @@ def open_row(
         "untold": _untold(row.get("untold")),
         "adopted": None,
         "auto_merge": merge,
-        "auto_merge_line": auto_merge_line(merge),
+        "auto_merge_held": held,
+        "auto_merge_line": auto_merge_line(merge, held),
         "obligation": owed,
         "obligation_line": obligation_line(owed),
         # the pull request's auto-fix, read by repository and number once the link is opened (`_with_auto_fix`)
@@ -543,7 +623,29 @@ def open_row(
         )
     except CryptoError:
         return None
-    return {**item, "repo": repo, "number": number, "adopted": adopted, "details": "available"}
+    line = auto_merge_line(merge, held, task=task, pull=(repo, number))
+    return {
+        **item,
+        "repo": repo,
+        "number": number,
+        "adopted": adopted,
+        "auto_merge_line": line,
+        "details": "available",
+    }
+
+
+def _with_holders(account: Account, links: list[dict[str, Any]]) -> None:
+    """Name the person who set a link of the pull request `off` in its line, by the verified member names of the
+    organization; a person they do not name stays the ID. Nothing is read where no `off` holds a link."""
+    for link in links:
+        held = link["auto_merge_held"]
+        if held is None or held["kind"] != "off" or link["repo"] is None:
+            continue
+        name = account.names(str(link["org_id"])).members.get(held["by"])
+        pull = (str(link["repo"]), int(link["number"]))
+        link["auto_merge_line"] = auto_merge_line(
+            link["auto_merge"], held, task=str(link["task_id"]), pull=pull, name=name
+        )
 
 
 def _page(account: Account, wg: str, query: dict[str, Any]) -> dict[str, Any]:
@@ -992,6 +1094,7 @@ def pr_show(account: Account, ref: str, wg: str | None, status: bool, *, fresh: 
     repo, number = parse_ref(ref)
     found = involvement.read(account, _places(account, wg), (repo, number), ref, open_row)
     links = _with_urls(account, found["links"])
+    _with_holders(account, links)
     involved = {key: found[key] for key in ("tasks", "entries", "platform", "note", "truncated", "unread")}
     result: dict[str, Any] = {
         "repo": repo,

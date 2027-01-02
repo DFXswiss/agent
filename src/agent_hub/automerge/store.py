@@ -200,14 +200,17 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   reason it has no text for, and the hub-written notice of ADR-1316 P4 tells the session. The `read_error` an older
   runner reports (why its own read of the facts failed) is ignored like its facts: the hub builds the facts, so a
   device's read is no cause. Every other reason but `constraints_unjudged` carries no detail. `unread` is never decided
-  any more; a row a previous hub wrote keeps it until the link is decided again.
+  any more; a row a previous hub wrote keeps it until the link is decided again. What the changed files of a head hold
+  (`_BY_CONTENT`) stays shown instead of `not_read_yet` while the facts of the same head are only too old
+  (`_holds_rules`): a pull request whose rules documents wait for a release says so all the time.
 - **Shown** (`views`): the `auto_merge` of every link answer - the setting and conditions, whether the link is a
   candidate (`effective`), and the state with its reason: a link that the workgroup switch or a missing merge account
   holds shows `waiting` with `workgroup_off` or `no_merge_account`; a link nothing wants any more (setting `off`, or
   its task closed) and a link whose pull request ended
   without the hub's merge (a person merged or closed it) show state and reason null - only the hub's `merged` and the
   `merging` of a link whose outcome is pending stay shown; a pending outcome is also shown `merging` instead of the
-  workgroup's `waiting`.
+  workgroup's `waiting`. Who or what took auto-merge from a link that shows neither stands beside it
+  (`agent_hub.automerge.holding`).
 - **Audit and metric.** `workgroup.auto_merge` and `pr.auto_merge_setting` for the person's changes (the same values
   again change nothing and audit nothing); `pr.auto_merge` for every order, outcome and new waiting reason with the
   flags the hub decided on (never a key). The caller counts the events after the commit (`metrics.count`,
@@ -232,8 +235,20 @@ from psycopg.types.json import Jsonb
 from agent_hub import personwaits
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit, append_audits, held_within, hold
 from agent_hub.audit.recorder import unchanged
-from agent_hub.automerge import admins, holds, hubfacts, mergerules, orders, owners, reads, review_columns, selfmerge
+from agent_hub.automerge import (
+    admins,
+    holds,
+    hubfacts,
+    mergerules,
+    orders,
+    owners,
+    reads,
+    review_columns,
+    rulesrelease,
+    selfmerge,
+)
 from agent_hub.automerge.conditions import (
+    BY_FILES,
     CONFLICT,
     DRAFT_NAMED,
     HAND_OVER,
@@ -597,20 +612,26 @@ class Link:
         return self.task_open and self.state is not None and self.state.untold is not None
 
 
-PULL_OFF = (
-    "EXISTS (SELECT 1 FROM (SELECT {link}.wg_id, {link}.epoch, {link}.tag, {link}.task_id) g LEFT JOIN LATERAL ("
+CORE_PULL = (
+    "(SELECT {link}.wg_id, {link}.epoch, {link}.tag, {link}.task_id) g LEFT JOIN LATERAL ("
     + merge_requests.TIE
-    + ") mp(repo_id, number) ON true WHERE "
-    + merge_requests.off_at("q", "mp.repo_id", "mp.number")
+    + ") mp(repo_id, number) ON true"
+)
+"""The core pull request `mp` the link `{link}` is tied to, one row also without one (`PULL_OFF`)."""
+OUTSIDE_PULLS = (
     # one question of every pull request the link may be: `OFFSET 0` keeps it from being planned for each of the three
-    + " OR EXISTS (SELECT 1 FROM (SELECT u.org_id, u.full_name, mp.number FROM hub.core_repo u"
+    "(SELECT u.org_id, u.full_name, mp.number FROM hub.core_repo u"
     " WHERE u.id = mp.repo_id AND u.unlisted_at IS NOT NULL UNION ALL SELECT gt.org_id, gt.repo, gt.number FROM "
     + merge_requests.GROUP_TIE
     + " gt WHERE mp.repo_id IS NULL UNION ALL SELECT np.org_id, np.repo, np.number FROM "
     + merge_requests.NAMED_PULL
-    + " np OFFSET 0) p(org_id, repo, number) WHERE "
-    + merge_requests.LINKS_OFF
-    + "))"
+    + " np OFFSET 0) p(org_id, repo, number)"
+)
+"""The pull requests `p` the link may be outside the core list, by its tie or by a name, beside `CORE_PULL`."""
+PULL_OFF = (
+    f"EXISTS (SELECT 1 FROM {CORE_PULL} WHERE "
+    + merge_requests.off_at("q", "mp.repo_id", "mp.number")
+    + f" OR EXISTS (SELECT 1 FROM {OUTSIDE_PULLS} WHERE {merge_requests.LINKS_OFF}))"
 )
 """Whether any link of the pull request the `hub.pr_link` row aliased `{link}` names is set `off` (`_link`):
 the link's pull request (that of its newest involvement row with a task link among its `NEWEST_ROWS` newest, else the
@@ -2186,6 +2207,21 @@ def _holds_draft(state: State | None, read: reads.Read) -> bool:
     return state.head_sha is not None and state.head_sha == read.head_sha
 
 
+_BY_CONTENT = (*BY_FILES, rulesrelease.RELEASE)
+"""The reasons that rest on the changed files of the head alone, and on an admin's release of exactly it."""
+
+
+def _holds_rules(state: State | None, read: reads.Read) -> bool:
+    """Whether the state names what the changed files of exactly the head the reader shows hold (`_BY_CONTENT`): no new
+    build of the same head finds other files, so it stays true while the facts are only too old. A release of the head
+    ends `rules_release` at once."""
+    if state is None or state.state != WAITING or state.reason not in _BY_CONTENT or not read.pull_read:
+        return False
+    if state.reason == rulesrelease.RELEASE and read.rules_released is True:
+        return False
+    return state.head_sha is not None and state.head_sha == read.head_sha
+
+
 def _seen(facts: Facts, read: reads.Read | None) -> Facts:
     """The facts with what the reader's row says of a conflict now (`Facts.conflict`, shown only): it knows of one
     before the facts are built again."""
@@ -2357,6 +2393,13 @@ def _decided(
             held = cast(State, decision.state)
             decision.state = replace(held, noted=_unmarked(held.noted or []) or None)
             decision.missing = DRAFT
+            return None
+        if unread[0] == "not_read_yet" and _holds_rules(decision.state, read):
+            # the same head with facts that are only too old: its files still hold it, so the reason stays shown, with
+            # no audit row and no notice; nothing is ordered without fresh facts
+            held = cast(State, decision.state)
+            decision.state = replace(held, noted=_unmarked(held.noted or []) or None)
+            decision.missing = held.reason
             return None
     else:
         facts = _seen(facts, prefetched.reads.get(key))
@@ -2915,8 +2958,8 @@ def restarts(state: State | None) -> bool:
 
 
 _TAKE_BACK = (
-    "UPDATE hub.pr_link_auto_merge os SET setting = %(setting)s, set_by = %(user)s, set_at = %(now)s"
-    " FROM (SELECT st.epoch, st.tag FROM hub.pr_link g CROSS JOIN LATERAL ("
+    "UPDATE hub.pr_link_auto_merge os SET setting = %(setting)s, set_by = %(user)s, set_at = %(now)s,"
+    " set_via = 'person' FROM (SELECT st.epoch, st.tag FROM hub.pr_link g CROSS JOIN LATERAL ("
     + merge_requests.TIE
     + ") mp(repo_id, number) CROSS JOIN LATERAL "
     + merge_requests.settings_of("mp.repo_id", "mp.number")
@@ -2972,8 +3015,8 @@ _TAKE_BACK_NAMED = (
         "{newest}", merge_requests.NEWEST_ROW.format(alias="t", wg="g.wg_id", epoch="g.epoch", tag="g.tag")
     )
     + ")"
-    " UPDATE hub.pr_link_auto_merge os SET setting = %(setting)s, set_by = %(user)s, set_at = %(now)s"
-    " FROM (SELECT epoch, tag FROM named UNION SELECT tl.epoch, tl.tag FROM pull JOIN hub.core_repo tr"
+    " UPDATE hub.pr_link_auto_merge os SET setting = %(setting)s, set_by = %(user)s, set_at = %(now)s,"
+    " set_via = 'person' FROM (SELECT epoch, tag FROM named UNION SELECT tl.epoch, tl.tag FROM pull JOIN hub.core_repo tr"
     " ON tr.org_id = pull.org_id AND tr.full_name = pull.repo CROSS JOIN LATERAL "
     + merge_requests.settings_of("tr.id", "pull.number")
     + " tl WHERE tl.setting = 'off' AND tl.wg_id = %(wg)s"
@@ -3037,6 +3080,7 @@ def set_link(
     same setting and conditions of a link that holds none of these (or whose attempt was restarted already) change
     nothing. A `session` (an agent whose pairing belongs to a session, ADR-695 section 1) may only set `off` without
     conditions - anything else is `403 mode_needs_instruction`, as a session's working mode - and restarts nothing.
+    Who set it is `set_by`, the person a session acts for too; `set_via` and the audit's `via` say which of the two.
     A person's `on` or `inherit` also takes back the `off` of every other link of the same pull request in the
     workgroup (`_TAKE_BACK`), each audited as that link's setting: an `off` holds for the pull request
     (`PULL_OFF`). The hold `held:opt_out` of a pull request outside the core list that no `off` holds any more ends in
@@ -3068,13 +3112,14 @@ def set_link(
     wanted = conditions_json(conditions)
     changed = stored is None or (stored[0], stored[1]) != (setting, wanted)
     restart = not session and restarts(state)
+    via = "session" if session else "person"
     if changed:
         connection.execute(
-            "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET"
+            "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at, set_via)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET"
             " setting = EXCLUDED.setting, conditions = EXCLUDED.conditions, set_by = EXCLUDED.set_by,"
-            " set_at = EXCLUDED.set_at",
-            (*key, setting, Jsonb(wanted), user, now),
+            " set_at = EXCLUDED.set_at, set_via = EXCLUDED.set_via",
+            (*key, setting, Jsonb(wanted), user, now, via),
         )
     if restart:
         current = cast(State, state)
@@ -3133,6 +3178,7 @@ def set_link(
                     "github_approvals": asked.github_approvals,
                     "checks": len(asked.checks),
                     "quiet_minutes": asked.quiet_minutes,
+                    "via": via,
                 },
             )
             for its_epoch, its_tag, its_task, asked in written

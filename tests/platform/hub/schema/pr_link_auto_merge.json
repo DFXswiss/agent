@@ -8,7 +8,8 @@
     ["set_by", "uuid"],
     ["set_at", "timestamp with time zone"],
     ["repo_id", "uuid"],
-    ["number", "integer"]
+    ["number", "integer"],
+    ["set_via", "text"]
   ],
   "primary_key": ["wg_id", "epoch", "tag"],
   "indexes": [
@@ -24,7 +25,8 @@
   "notes": {
     "columns": [
       "the core pull request of the link (ADR-695 section 1 amendment of 2026-12-22, migration",
-      "20261222193551_pr_link_auto_merge_pull)"
+      "20261222193551_pr_link_auto_merge_pull), and whether a person or a session set it (migration",
+      "20270102151500_pr_link_auto_merge_via)"
     ],
     "primary_key": [
       "ADR-695"

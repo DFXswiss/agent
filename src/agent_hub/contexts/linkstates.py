@@ -3,9 +3,10 @@ PULLS-LINK-STATES.md, KONZEPT E-101; migration `20261229143000_pr_link_state`).
 
 The jobs `contexts.link_states` (`LinkStates`) and `contexts.link_states_fill` (`fill`) work out `hub.pr_link_state`,
 `hub.pr_link_figure` and `hub.pr_link_task_total`; the lists of `agent_hub.contexts.store` select and sort these rows
-and work nothing out. A row also holds what the list shows of its link (`shown`: the watch, `untold`, the auto-merge and
-the obligation, and `fork` for an open pull request whose checks the hub does not start), read in the same snapshot as
-the values it is filtered and counted by, so a row never contradicts the figure it is counted in.
+and work nothing out. A row also holds what the list shows of its link (`shown`: the watch, `untold`, the auto-merge with
+what holds it where it cannot say so itself, the obligation, and `fork` for an open pull request whose checks the hub
+does not start), read in the same snapshot as the values it is filtered and counted by, so a row never contradicts the
+figure it is counted in.
 
 **The state of a pull request** (`_state_of`), of all its links together (`agent_hub.contexts.same`, one root), the
 first that applies:
@@ -233,6 +234,7 @@ from uuid import UUID
 import psycopg
 from psycopg_pool import PoolTimeout
 
+from agent_hub.automerge import holding
 from agent_hub.automerge import store as automerge
 from agent_hub.contexts import same, store, watch
 from agent_hub.contexts.store import NOBODY, PEOPLE, UNREAD
@@ -1056,17 +1058,19 @@ def shown_of(
     connection: Connection, wg: UUID, keys: Sequence[Key], now: datetime, online: int
 ) -> dict[Key, dict[str, Any]]:
     """What a row of a list shows of each link `keys` besides its state: `watch` (ADR-608), `untold`, `auto_merge`
-    (ADR-695) and `obligation` (ADR-1153); `online`: the seconds a device counts as online after its last sign."""
+    (ADR-695), for a link whose auto-merge something holds that this does not say `auto_merge_held`
+    (`automerge.holding`), and `obligation` (ADR-1153); `online`: the seconds a device counts as online after its last
+    sign."""
     links = list(keys)
     kept = watch.watches(connection, wg, links, now=now)
     untold = watch.untold(connection, wg, links, now=now, online_seconds=online)
-    merges = automerge.views(connection, wg, links)
+    merges = holding.shown(connection, wg, links)
     owed = obligations.views(connection, wg, links)
     return {
         key: {
             "watch": kept.get(key),
             "untold": untold.get(key),
-            "auto_merge": merges[key],
+            **merges[key],
             "obligation": owed[key],
         }
         for key in links

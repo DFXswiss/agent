@@ -30,6 +30,14 @@
       "type": "integer",
       "minimum": 0,
       "maximum": 1440
+    },
+    "via": {
+      "description": "contracts/changes/PR-LINK-HELD.md: whether the person set it or a session acting for them, which the actor (always the person) does not say; absent from a row of an older hub",
+      "type": "string",
+      "enum": [
+        "person",
+        "session"
+      ]
     }
   },
   "required": [

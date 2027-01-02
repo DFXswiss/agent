@@ -654,8 +654,9 @@ def columns(places: list[Place]) -> tuple[list[UUID], list[int], list[str]]:
 def links(connection: Connection, places: list[Place], *, now: datetime, online_seconds: int) -> dict[Place, Any]:
     """The `link` of every place that has one, with its `watch`, `untold` (ADR-608), `auto_merge` (ADR-695 section 10)
     and `obligation` (ADR-1153 decision 8) as the link routes answer them: one statement for the links, one for the
-    obligations of all of them, the two watch reads and the stored states once per workgroup. `auto_merge` is what the
-    job `contexts.link_states` stored (`store.states`, KONZEPT E-101), absent for a link it has not looked at yet."""
+    obligations of all of them, the two watch reads and the stored states once per workgroup. `auto_merge` and, where
+    something holds it, `auto_merge_held` are what the job `contexts.link_states` stored (`store.states`, KONZEPT
+    E-101), absent for a link it has not looked at yet."""
     found: dict[Place, Any] = store.tag_links(connection, places)
     if not found:
         return found
@@ -673,8 +674,8 @@ def links(connection: Connection, places: list[Place], *, now: datetime, online_
             link = found[(wg, *key)]
             link["watch"] = watched.get(key)
             link["untold"] = untold.get(key)
-            if "auto_merge" in stored.get(key, {}):
-                link["auto_merge"] = stored[key]["auto_merge"]
+            shown = stored.get(key, {})
+            link.update({name: shown[name] for name in ("auto_merge", "auto_merge_held") if name in shown})
             built = owed.get((str(wg), *key))
             link["obligation"] = None if built is None else obligations.view(built)
     return found
