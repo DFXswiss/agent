@@ -219,6 +219,19 @@ def test_brackets_need_a_job_that_deploys() -> None:
         ("deploy", {"run": "npm run test:e2e\nnpx wrangler deploy"}, False),
         ("test-and-deploy", {"run": "./all.sh && docker push image"}, False),
         ("deploy-check", {"run": "./all.sh"}, False),
+        ("deploy", {"run": "uv run pytest"}, False),
+        ("deploy", {"run": "CI=1 pytest -q"}, False),
+        ("deploy", {"run": "cd app && python3.12 -m pytest"}, False),
+        ("deploy", {"run": "pnpm -r test"}, False),
+        ("deploy", {"run": "./gradlew clean :app:testDebug"}, False),
+        ("deploy", {"run": "npx tsc --noEmit"}, False),
+        ("deploy", {"uses": "golangci/golangci-lint-action@v6"}, False),
+        ("deploy", {"uses": "aquasecurity/trivy-action@v1"}, False),
+        ("site", {"run": "make check-deploy"}, False),
+        # what only looks like a check
+        ("deploy", {"run": "npx tsc\nmake deploy ENV=test"}, True),
+        ("deploy", {"uses": "actions/checkout@v4"}, True),
+        ("deploy", {"run": "pip install pytest"}, True),
     ],
 )
 def test_a_job_is_a_deployment_by_what_it_does(name: str, step: dict[str, Any], expected: bool) -> None:
@@ -276,8 +289,44 @@ def test_the_measurement_keeps_the_tests_of_a_called_workflow_apart() -> None:
     patterns = m.job_patterns(row, CALLED)
     jobs = [job("Ship / test", T0, T90), job("Ship / Push (arm)", T90, T300)]
     assert m.spans(run(0, "push", "main"), jobs, patterns) == ([0, "push", T0, T90], [0, "push", T90, T300])
-    assert m.leaves_checks(m.jobs_in(CALLED, ["caller.yml"]), CALLED, ["ship/push"])
-    assert not m.leaves_checks(m.jobs_in(CALLED, ["caller.yml"]), CALLED, ["ship/push", "ship/test"])
+    caller = m.jobs_in(CALLED, ["caller.yml"])
+    assert m.check_paths(caller, CALLED, ["ship/push"]) == ["ship/test"]
+    assert m.check_paths(caller, CALLED, ["ship/push", "ship/test"]) == []
+    foreign = {"name": "x", "files": ["foreign.yml"], "deploy_jobs": ["ship/deploy"], "cells": {"main": {}}}
+    jobs = [job("ship / test", T0, T90), job("ship / deploy", T90, T300)]
+    assert m.spans(run(0, "push", "main"), jobs, m.job_patterns(foreign, CALLED))[1] == [0, "push", T90, T300]
+
+
+def test_a_job_that_could_be_a_check_by_its_name_counts_as_one() -> None:
+    def deployed(check: str, deploy: str, name: str) -> bool:
+        inner = {"jobs": {"test": {"name": check}, "push": {"name": deploy}}}
+        files = {"x.yml": {"jobs": {"ship": {"uses": "./.github/workflows/in.yml"}}}, "in.yml": inner}
+        patterns = m.job_patterns({"files": ["x.yml"], "deploy_jobs": ["ship/push"]}, files)
+        return any(re.fullmatch(pattern, f"ship / {name}") for pattern in patterns)
+
+    assert not deployed("Run tests", "Run ${{ matrix.target }}", "Run tests")
+    assert not deployed("Run tests", "Run ${{ matrix.target }}", "Run tests (arm)")
+    assert deployed("Run tests", "Run ${{ matrix.target }}", "Run web")
+    # the check may have any name, so a name that is not fixed proves nothing
+    assert not deployed("${{ matrix.name }}", "Run ${{ matrix.target }}", "Run web")
+    assert deployed("${{ matrix.name }}", "Deploy", "Deploy")
+
+
+def test_a_build_is_exempt_when_the_job_that_waits_for_it_calls_a_named_deployment() -> None:
+    def errors(ship: str, *paths: str, build: Any = None) -> list[str]:
+        jobs = {"build": build or {"steps": [{"run": "npm run build"}]}, "ship": {"needs": "build", "uses": ship}}
+        files = {**CALLED, "x.yml": {"jobs": jobs}}
+        found: list[str] = m.deploy_errors({"name": "x", "files": ["x.yml"], "deploy_jobs": [*paths]}, files)
+        return found
+
+    here, foreign = "./.github/workflows/release.yml", "o/r/.github/workflows/release.yml@v1"
+    assert errors(here, "build", "ship/push") == []
+    assert errors(foreign, "build", "ship/deploy") == []
+    # nothing the record names is deployed by the job that waits for the build
+    for ship in (here, foreign):
+        assert "the job build carries out no deployment" in errors(ship, "build")[0]
+    # the jobs of a build in another repository cannot be read
+    assert "the job build" in errors(here, "build", "ship/push", build={"uses": foreign})[0]
 
 
 def test_a_malformed_record_fails_by_name_and_computes_nothing(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -316,7 +365,9 @@ def test_a_wrong_record_is_named() -> None:
     assert m.record_errors(record(PR={"runs": [run, run]})) == ["check, PR: a run is recorded twice"]
     assert m.record_errors(record(PR={"runs": [[1, "push", T90, T0]]})) == ["check, PR: run 1 ends before it starts"]
     assert m.record_errors(record(PR={"runs": [run], "mean": "1.0"})) == ["check, PR: a reading beside recorded runs"]
-    assert "no time in minutes" in m.record_errors(record(PR={"mean": "about 5"}))[0]
+    for mean in ("about 5", 2.2, 2):  # a number is not exact: 2.2 would be shown as 2.3
+        assert "no time in minutes" in m.record_errors(record(PR={"mean": mean}))[0]
+    assert m.cell_text({"mean": "2.2"}) == "2.2 min"
     many = [[n, "push", T0, T90] for n in range(21)]
     assert m.record_errors(record(PR={"runs": many})) == ["check, PR: 21 runs, at most 20"]
     assert m.record_errors(record(other={})) == ["check, other: no column of the table"]
@@ -425,7 +476,9 @@ def test_where_a_workflow_starts_is_held_against_the_table() -> None:
     assert errors({"push": {"tags": ["v*"]}}) == []
     assert errors(["pull_request"]) == starting("PR")
     assert errors({"pull_request": {"branches": "staging"}}) == starting("staging")
-    assert errors({"pull_request": {"types": ["closed"]}}) == []
+    # the close of a pull request starts a job as well, unless it only calls skipped ones as a canceller does
+    assert errors({"pull_request": {"types": ["closed"]}}) == starting("PR")
+    assert errors({"pull_request": {"types": ["closed"]}}, {"a": {"if": False}}) == []
     assert errors({"schedule": [{"cron": "1 * * * *"}]}) == starting("schedule")
     assert errors({"workflow_call": None}) == []
     # a job that is skipped or calls only such jobs starts nothing; what a condition leaves open is not judged
@@ -483,6 +536,36 @@ def test_a_total_is_red_only_for_a_change_that_made_its_own_workflow_slower() ->
     assert m.judge(rows("2.5", "2.0"), base, touched) == (text, [])
     # slower itself, but the total fell
     assert m.judge(rows("2.5", "2.0"), rows("2.0", "3.0"), touched) == ([], text)
+
+
+def test_a_first_measurement_does_not_make_a_total_red() -> None:
+    def rows(**means: str | None) -> dict[str, Any]:
+        cells = {name: {"PR": {"mean": mean} if mean else {}} for name, mean in means.items()}
+        return {"rows": [{"name": name, "files": [f"{name}.yml"], "cells": cell} for name, cell in cells.items()]}
+
+    base = rows(a="1.0", b=None)
+    text = ["b, PR: 9.5 min, at most 3 min", "Total, PR: 10.6 min, at most 10 min"]
+    assert m.judge(rows(a="1.1", b="9.5"), base, {"a.yml"}) == ([], text)
+    # over the limit without it as well
+    assert m.judge(rows(a="10.1", b="9.5"), base, {"a.yml"})[0] == [
+        "a, PR: 10.1 min, at most 3 min",
+        "Total, PR: 19.6 min, at most 10 min",
+    ]
+
+
+def test_a_change_of_a_called_workflow_counts_for_its_callers() -> None:
+    files = {"top.yml": {"jobs": {"a": {"uses": "./.github/workflows/caller.yml"}}}, **CALLED}
+    assert m.with_callers({"release.yml"}, files) == {"release.yml", "caller.yml", "top.yml"}
+    assert m.with_callers(set(), files) == set()
+
+
+def test_a_base_that_cannot_be_read_leaves_the_change_unjudged(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    git = m.git
+    monkeypatch.setattr(m, "git", lambda root, *args: None if args[0] == "show" else git(root, *args))
+    assert m.main(["--root", str(repo), "check", "--base", "develop"]) == 2
+    assert "the change against develop could not be read" in capsys.readouterr().out
 
 
 def test_the_check_reads_the_base_from_git(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
