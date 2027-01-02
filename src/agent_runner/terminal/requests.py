@@ -88,7 +88,7 @@ from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session as org_session
 from agent_runner.prompts import attachments, deliver
 from agent_runner.prompts.verify import PromptRefused
-from agent_runner.requests.service import Flow, FollowUp, RequestClosed
+from agent_runner.requests.service import UNREACHABLE, Flow, FollowUp, RequestClosed
 from agent_runner.sessions import records
 from agent_runner.subagents import controller as subagent_controller
 from agent_runner.subagents import guest_features
@@ -120,8 +120,6 @@ HOST_KEY_SECONDS = 20.0
 END_WAIT = 5.0
 CLOSED = {"local_closed": "closed", "peer_closed": "closed", "socket_closed": "closed"}
 """Why `splice` ended, as the final response names it."""
-UNREACHABLE = "hub_unreachable"
-"""The code of `RequestClosed` when the hub could not be asked (`requests.service.RequestService.confirm`)."""
 
 Locate = Callable[[Any, str], Awaitable[tuple[str, str | None] | None]]
 Wake = Callable[[Any, str], Awaitable[object]]
@@ -452,7 +450,7 @@ async def _placed(flow: Flow, follow: FollowUp, session: str, access: str, opts:
             await flow.confirm(to=follow)  # nothing is placed for an agent revoked meanwhile (ADR-4880)
         except RequestClosed as closed:
             _line(flow, f"files_refused code={closed.code}")
-            # a hub that could not be asked refused nothing: the window may send the files again
+            # a hub that gave no answer (`429` and `5xx` too) refused nothing: the window may send the files again
             return {"step": "failed", "code": "upstream_unreachable" if closed.code == UNREACHABLE else "forbidden"}
         try:
             paths = await opts.place(flow.context, session, directory, refs)
