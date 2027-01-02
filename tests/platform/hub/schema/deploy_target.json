@@ -19,7 +19,14 @@
     ["retired_by", "uuid"],
     ["retired_at", "timestamp with time zone"],
     ["refused_at", "timestamp with time zone"],
-    ["ask_total", "integer"]
+    ["ask_total", "integer"],
+    ["made_by_agent", "uuid"],
+    ["made_by_gen", "integer"],
+    ["taken_over_by", "uuid"],
+    ["taken_over_at", "timestamp with time zone"]
+  ],
+  "indexes": [
+    "(made_by_agent) WHERE ((made_by_agent IS NOT NULL) AND (taken_over_at IS NULL))"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "triggers": [
@@ -29,7 +36,12 @@
     "columns": [
       "the deploy targets of a workgroup and their sealed mailbox (migration 20261219165955_deploy_mailbox, ADR-849",
       "sections 3 and 4): public keys, the people to ask and a record sealed under the workgroup key; the mailbox is",
-      "append-only; how many people it asks (KONZEPT E-101, migration 20261228124942_deploy_target_ask_total)"
+      "append-only; how many people it asks (KONZEPT E-101, migration 20261228124942_deploy_target_ask_total); the",
+      "agent with full access that registered it and the member who took it over (ADR-5312 sections 3 and 5,",
+      "migration 20270101195500_agent_production_acts)"
+    ],
+    "indexes": [
+      "the targets an agent registered that no member took over (migration 20270101195500_agent_production_acts)"
     ],
     "triggers": [
       "the number of the people to ask, counted when they are written, for every writer (migration",

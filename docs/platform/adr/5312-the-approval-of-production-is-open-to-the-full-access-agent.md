@@ -59,12 +59,17 @@ No second statement can be forgotten, none takes a lock against the order of ADR
 
 What ends:
 
-- **The approval key.** It is no approval key any more; no approval of it counts.
-- **A deploy device.** It reads as retired from the moment of the revocation: it takes no entry, authenticates no device and is no target of a release.
-- **A deploy signature.** The hub hands the entry to no reader and no device any more, and it delivers no release approval.
-- **A release approval whose merge or rollout has not happened.** It counts no longer, at the approval route, at the executor's check right before its write and for the canary.
+- **The approval key.**
+  It is no approval key any more; no approval of it counts.
+- **A deploy device.**
+  It reads as retired from the moment of the revocation: it takes no entry, authenticates no device and is no target of a release.
+- **A deploy signature.**
+  The hub hands the entry to no reader and no device any more, and it delivers no release approval.
+- **A release approval whose merge or rollout has not happened.**
+  It counts no longer, at the approval route, at the executor's check right before its write and for the canary.
   A merge the executor has written stays.
-- **A canary task the agent created.** It stores its agent (`hub.release_canary.agent_id`) and counts only while that agent is not revoked (`production.not_of_revoked`, the rule of ADR-4749 section 7).
+- **A canary task the agent created.**
+  It stores its agent (`hub.release_canary.agent_id`) and counts only while that agent is not revoked (`production.not_of_revoked`, the rule of ADR-4749 section 7).
   The rollout command binds it to no device, the scheduler places it on none, and the job of the canaries ends it with the reason `agent_revoked` and closes its task, before a device or on one.
   A canary the person created themselves names no agent and stays.
 
@@ -136,12 +141,18 @@ The person approves the same request with a key of their own; both approvals sta
 
 ### 8. Nobody else passes
 
-- **Another user, and the agent of another person.** Every row is read with the person the request acts for; a proof, a key or an entry of another person is unknown (`404 not_found`) or does not verify.
-- **Another organization.** The target of a release approval names the organization, so its proof holds there alone (ADR-4880 section 3).
-- **An ordinary session, a subagent, an orchestrator made from a session.** The gate refuses them the routes of `PRODUCTION_STEPS`, and `taken` would refuse them as well.
-- **A revoked agent.** Its requests are refused (`401 key_revoked`), its open challenges are void, and what it made counts no longer (section 3).
-- **A replayed request.** A request nonce is used once, and a challenge is acted on once.
-- **An altered request.** The request signature covers the whole body, and the proof covers the act, the target and the SHA-256 of the content; another text does not verify.
+- **Another user, and the agent of another person.**
+  Every row is read with the person the request acts for; a proof, a key or an entry of another person is unknown (`404 not_found`) or does not verify.
+- **Another organization.**
+  The target of a release approval names the organization, so its proof holds there alone (ADR-4880 section 3).
+- **An ordinary session, a subagent, an orchestrator made from a session.**
+  The gate refuses them the routes of `PRODUCTION_STEPS`, and `taken` would refuse them as well.
+- **A revoked agent.**
+  Its requests are refused (`401 key_revoked`), its open challenges are void, and what it made counts no longer (section 3).
+- **A replayed request.**
+  A request nonce is used once, and a challenge is acted on once.
+- **An altered request.**
+  The request signature covers the whole body, and the proof covers the act, the target and the SHA-256 of the content; another text does not verify.
 
 ### 9. A receiver asks the hub before it acts on an agent's signature
 
@@ -214,7 +225,8 @@ The tool signs a challenge of the hub only when its act, its target, its person,
 The receivers of section 9 take the signature of an agent once the log of their organization states its kind of access.
 Only the person's own key states it, and the person states it once at most, never per step:
 
-- The person's browser signs the entry `agent_access {subject, access: full}` with the person's own key, log by log (`grantFullAccess`, `web/src/core/agents/grant.ts`): with the confirmation of a pairing itself (`web/src/ui/screens/connect/ConnectScreen.tsx`), and for the agents whose access no log names with the one dialog "Confirm full access" under the connected agents (`web/src/ui/settings/sections/agents/FullAccess.tsx`).
+- The person's browser signs the entry `agent_access {subject, access: full}` with the person's own key, log by log (`grantFullAccess`, `web/src/core/agents/grant.ts`).
+  It does so with the confirmation of a pairing itself (`web/src/ui/screens/connect/ConnectScreen.tsx`), and for the agents whose access no log names with the one dialog "Confirm full access" under the connected agents (`web/src/ui/settings/sections/agents/FullAccess.tsx`).
   That one confirmation covers every such agent of the person, the hosted orchestrator among them, and it asks for no passkey.
 - An agent that holds its person's identity states the access of the person's other agents (`agent-platform agents access --id`, `src/agent_platform/stateaccess.py`; the hub's rule in `src/agent_hub/agents/statement.py`).
 - An agent that converts itself to a key of its own carries the certificate `v: 3` that names `full` (`src/agent_platform/delegate.py` with `src/agent_platform/convert.py`).

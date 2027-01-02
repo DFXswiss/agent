@@ -12,14 +12,17 @@
     ["deployed", "text"],
     ["by_user", "uuid"],
     ["entry", "text"],
-    ["received_at", "timestamp with time zone"]
+    ["received_at", "timestamp with time zone"],
+    ["by_agent", "uuid"],
+    ["by_gen", "integer"]
   ],
   "primary_key": ["target_id", "seq"],
   "indexes": [
     "(not_after) WHERE (kind = 'proposal'::text)",
     "(not_after, target_id) WHERE (kind = 'proposal'::text)",
     "(target_id, seq) WHERE (kind = 'proposal'::text)",
-    "(target_id, deployed, seq) WHERE (kind = 'status'::text)"
+    "(target_id, deployed, seq) WHERE (kind = 'status'::text)",
+    "(by_agent) WHERE (by_agent IS NOT NULL)"
   ],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
@@ -44,7 +47,8 @@
     "indexes": [
       "ADR-849 section 7 (20261221150000_deploy_attention): the open proposals, a target's newest proposal and the",
       "status that names it; 20261227041500_deploy_entry_open_target (#3162): the open proposals page by page;",
-      "20261227054200_deploy_entry_open_kept (#3192): the first index stays for the previous hub code"
+      "20261227054200_deploy_entry_open_kept (#3192): the first index stays for the previous hub code;",
+      "20270101195500_agent_production_acts (ADR-5312 section 3): the signature entries an agent stored"
     ],
     "append_only_sample": [
       "one entry of a deploy target's sealed mailbox (ADR-849, migration 20261219165955_deploy_mailbox)"

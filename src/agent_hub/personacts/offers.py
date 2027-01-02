@@ -35,6 +35,7 @@ from psycopg.types.json import Jsonb
 from agent_hub import features
 from agent_hub.db import snapshot
 from agent_hub.db.pool import transaction
+from agent_hub.deploy import targets as deploy_targets
 from agent_hub.personacts import release, store
 from agent_hub.release import exception, overview
 from agent_hub.release.text import BRANCH, HEAD_BRANCH, REPO
@@ -74,10 +75,13 @@ KEEP: LiteralString = (
     " WHERE (k.state, k.head_sha, k.author_id, k.acts)"
     " IS DISTINCT FROM (EXCLUDED.state, EXCLUDED.head_sha, EXCLUDED.author_id, EXCLUDED.acts)"
 )
+TARGET_LIVE = deploy_targets.live("t")
+"""The deploy target `t` is neither retired nor ended with the agent that registered it (ADR-5312 section 3): the rule
+of every reader of a target, so a workgroup whose targets all ended gets no offer."""
 _RELEASE: LiteralString = (
     "SELECT r.org_id, w.wg_id, p.number FROM hub.core_repo r"
     " JOIN hub.core_pull p ON p.repo_id = r.id AND p.base = %(base)s AND p.head = %(head)s"
-    " JOIN (SELECT DISTINCT t.org_id, t.wg_id FROM hub.deploy_target t WHERE t.retired_at IS NULL) w"
+    f" JOIN (SELECT DISTINCT t.org_id, t.wg_id FROM hub.deploy_target t WHERE {TARGET_LIVE}) w"
     " ON w.org_id = r.org_id LEFT JOIN hub.release_own o ON o.wg_id = w.wg_id AND o.number = p.number"
     " WHERE r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
 )

@@ -8,7 +8,10 @@
     ["credential_id", "bytea"],
     ["fingerprint", "text"],
     ["signature", "text"],
-    ["at", "timestamp with time zone"]
+    ["at", "timestamp with time zone"],
+    ["agent_id", "uuid"],
+    ["agent_gen", "integer"],
+    ["proof_id", "uuid"]
   ],
   "triggers": [
     ["release_approval_again_gesture", "O", ["row", "insert"], "release_gesture_kept"]

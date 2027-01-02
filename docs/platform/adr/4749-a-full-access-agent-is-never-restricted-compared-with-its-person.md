@@ -167,7 +167,8 @@ Paths without a directory of their own lie in `src/agent_hub/`, and line numbers
 
 #### Group B: production
 
-B2 to B5 are open from end to end since [ADR-5312](5312-the-approval-of-production-is-open-to-the-full-access-agent.md): the person's agent with full access registers its own approval key (`release key-register`) and a deploy device (`deploy target-add`), stores the signature of its own key (`deploy sign-own`), approves a release with a proof of its own key (`release approve`) and creates its canary (`release canary`).
+B2 to B5 are open from end to end since [ADR-5312](5312-the-approval-of-production-is-open-to-the-full-access-agent.md).
+The person's agent with full access registers its own approval key (`release key-register`) and a deploy device (`deploy target-add`), stores the signature of its own key (`deploy sign-own`), approves a release with a proof of its own key (`release approve`) and creates its canary (`release canary`).
 What is left:
 
 - **B1, approving a release.**

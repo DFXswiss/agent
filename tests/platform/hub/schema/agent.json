@@ -34,7 +34,10 @@
     ["vm_claim", "text"],
     ["vm_claim_at", "timestamp with time zone"],
     ["vm_claim_outcome", "text"],
-    ["vm_claim_missing_since", "timestamp with time zone"]
+    ["vm_claim_missing_since", "timestamp with time zone"],
+    ["approval_key_at", "timestamp with time zone"],
+    ["approval_key_proof", "uuid"],
+    ["approval_key_retired_at", "timestamp with time zone"]
   ],
   "unique": [
     "user_id, gen) WHERE (gen IS NOT NULL"
@@ -50,7 +53,8 @@
       "KOR-42, migration 0017",
       "KOR-57, migration 0026 (ADR-082)",
       "KOR-57, migration 0032 (ADR-082 section 6)",
-      "ADR-320 section 4, migration 20261212103500_orchestrator_vm_claim"
+      "ADR-320 section 4, migration 20261212103500_orchestrator_vm_claim",
+      "ADR-5312 section 4, migration 20270101195500_agent_production_acts: the agent's own key as its approval key"
     ],
     "unique": [
       "ADR-432, migration 0087_agents_alongside"

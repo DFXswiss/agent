@@ -544,19 +544,19 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: release-approve
   - Screen: screens/github-pull (the approval with one approval key in the card "Production release": the signature sealed to the device's mailbox, then given to the hub together with the sealed request for the GitHub approval the platform's App gives in the person's name, whose state the card shows, ADR-1821 sections 4 and 7)
-  - Command: `release approve --wg --pull` (an agent with full access: the signature of its own approval key over exactly the release text, sealed to the device's mailbox, its signed proof at the route of the release approvals and the sealed request for the GitHub approval it signs itself, ADR-5312 sections 7, 9 and 10; the hub refuses the agent of a session; an approval with an exception for open checks and the person's own act on GitHub are the page's, and the GitHub approval needs the kind of access in the log, ADR-4749 B1)
+  - Command: `release approve --wg --pull` (an agent with full access: the signature of its own approval key over exactly the release text, sealed to the device's mailbox, its signed proof and the sealed request for the GitHub approval, ADR-5312 sections 7, 9 and 10; the hub refuses the agent of a session; an exception for open checks is the page's, ADR-4749 B1)
   - State: done
 - Action: release-canary
   - Screen: screens/github-pull (the canary task of the release in the card "Production release": created right after the person's approval, a warning before it without a model access, a failed creation with its reason and "Try again", ADR-1821 section 13)
   - Command: `release canary --wg --pull` (the canary task of the release request with the fixed instruction; the hub takes it from the agent with full access that approved, as from its person, and answers that it exists for a request that has its canary)
   - State: done
 - Action: deploy-request-show
-  - Screen: screens/deploy (the approval page `/deploy/:target/:request` of one production deploy request: the proposal opened with the reader key and checked as the gate checks it, the device's status, and the signatures on the platform counted by distinct key, ADR-849 section 7, the own key of an agent only for an agent with full access that the verified logs of the person in front of the page prove, ADR-5312 section 9; its sub-page `.../keys` of every approval key with its allowed-signers line)
+  - Screen: screens/deploy (the approval page `/deploy/:target/:request` of one production deploy request: the proposal checked as the gate checks it, the device's status, and the signatures by distinct key, ADR-849 section 7, an agent's own key only for an agent with full access the person's logs prove, ADR-5312 section 9; its sub-page `.../keys` of every approval key)
   - Command: `deploy pending --wg` (the open requests of every target the user reads, opened with the reader key and checked as the page of screens/deploy checks them, with the signatures on the platform counted by distinct key)
   - State: done
 - Action: deploy-approve
   - Screen: screens/deploy (a signature with one approval key, a sign-in passkey or a dedicated one, that has not signed, over exactly the shown text, sealed to the device and the reader and stored in the target's mailbox, ADR-849 section 7)
-  - Command: `deploy sign --key --wg` (a signature with one Ed25519 SSH key that has not signed, over exactly the shown text, after the person's confirmation on a terminal, sealed to the device and the reader and stored, a store the person confirms with the passkey when the hub asks, ADR-1750), `deploy sign-own --wg` (an agent with full access signs with its own approval key, without a terminal, a key file or a confirmation, ADR-5312 sections 6 and 10)
+  - Command: `deploy sign --key --wg` (a signature with one Ed25519 SSH key that has not signed, over exactly the shown text, after the person's confirmation on a terminal, sealed and stored, ADR-1750), `deploy sign-own --wg` (an agent with full access signs with its own approval key, without a terminal, a key file or a confirmation, ADR-5312 sections 6 and 10)
   - State: done
 - Action: deploy-targets-list
   - Screen: screens/wg-settings (the section "Deploy targets": each target with its label, repository, gate target, the three fingerprints, the reader line and the people to ask, ADR-849 section 4)

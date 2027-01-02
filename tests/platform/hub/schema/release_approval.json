@@ -8,7 +8,13 @@
     ["credential_id", "bytea"],
     ["fingerprint", "text"],
     ["signature", "text"],
-    ["at", "timestamp with time zone"]
+    ["at", "timestamp with time zone"],
+    ["agent_id", "uuid"],
+    ["agent_gen", "integer"],
+    ["proof_id", "uuid"]
+  ],
+  "indexes": [
+    "(agent_id) WHERE (agent_id IS NOT NULL)"
   ],
   "triggers": [
     ["release_approval_gesture", "O", ["row", "insert"], "release_gesture_kept"]
@@ -29,6 +35,10 @@
     "append_only": [
       "a verified approval of a release of DFXswiss/agent stays as it was given (ADR-1821, migration",
       "20261219170459_release_approvals)"
+    ],
+    "indexes": [
+      "the approvals an agent with full access gave on its own proof (ADR-5312 section 7, migration",
+      "20270101195500_agent_production_acts)"
     ],
     "append_only_sample": [
       "one verified release approval (ADR-1821, migration 20261219170459_release_approvals)"
