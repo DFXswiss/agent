@@ -4675,7 +4675,7 @@ wipe never changes the identity (legacy rule).
 - Table: `platform_log_entry`
   - Columns: `seq` PK, `entry_text`, `entry_hash`
 - Table: `outbox`
-  - Columns: `origin_seq` bigint PK (gapless, `pg_advisory_xact_lock(742180201)` + `MAX+1`), `item_kind` CHECK in (`event`,`session_transition`,`vm_state`,`operation_transition`,`usage`,`quota`,`metrics`,`audit`,`wrap`) (= `contracts/enums/outbox-item-kinds.json`;
+  - Columns: `origin_seq` bigint PK (gapless but for a hole a conflict leaves, `05-runner.md` §2.3, `pg_advisory_xact_lock(742180201)` + `MAX+1`), `item_kind` CHECK in (`event`,`session_transition`,`vm_state`,`operation_transition`,`usage`,`quota`,`metrics`,`audit`,`wrap`) (= `contracts/enums/outbox-item-kinds.json`;
     the kinds added later are listed in `03-api.md` §6.1 - among them ADR-631's `session_release`, runner migration `0072_session_release_item`, and `child_prompt`, `0073_child_prompt_item`), `body_ct` bytea (item body as plaintext JSON encrypted with the storage key), `sealed` jsonb NULL (for `event`: the sealed event, stored at the first push attempt and reused for every retry;
     replaced only after `status:"reseal"`; for a divided `runtime` item: its combined body until the other measurements follow, `05-runner.md` §2.3), `created_at`, `pushed_at` NULL, `task_tag` bytea NULL (the SHA-256 of a prefix and the task of an `event` item, `taskseal.tag`; migration `0083_sealed_results`, also in `outbox_held`).
     An event of a task keeps its body and its sealed event sealed with the task's key as well, only its header in the clear (`agent_runner.taskseal`, ADR-776 §2a)
@@ -4685,7 +4685,7 @@ wipe never changes the identity (legacy rule).
   - Columns: `key` PK, `value`
   - Notes: `pushed_origin_seq`, `hub_ws_last_connect`, `outbox_asked` (the `runtime` item the runner asks the hub for and whether it met a conflict, `05-runner.md` §2.3),
     `outbox_narrowed` (the last number of a push of several items that met a conflict, until that is settled),
-    `outbox_unproven` (the last item written before a stop for a missing receipt and the hub's position then, `05-runner.md` §2.3), `outbox_numbering` (counted up by every renumbering that moved or took away a numbered item of the outbox, `sync.outbox.position`), `workvm_proof_request` and `workvm_proof_result` (`13-work-vm.md` §6)
+    `outbox_unproven` (the hub's position at a stop for a missing receipt, until every item up to it is done; a new item gets a number behind it, `05-runner.md` §2.3), `outbox_numbering` (counted up by every renumbering that moved or took away a numbered item of the outbox, `sync.outbox.position`), `workvm_proof_request` and `workvm_proof_result` (`13-work-vm.md` §6)
 - Table: `inbox_cursor`
   - Columns: `scope_id` PK, `scope_seq`
 - Table: `inbox_start`

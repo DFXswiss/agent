@@ -398,8 +398,8 @@ class Pusher:
         self._met = outbox.UNMET
         # the last number of those items that met a conflict together: one of them has it (`outbox.NARROWED`)
         self._narrowed: int | None = None
-        # up to where a stop for a missing receipt left the items open (`outbox.UNPROVEN`), and the hub's position in the
-        # last answer about the item asked for
+        # up to where a stop for a missing receipt left the items open (`outbox.UNPROVEN`), and the hub's position in
+        # the last answer about the item asked for
         self._open, self._hub_at = 0, 0
         # whether the store may not have one of the two, because the write failed (`_questions`)
         self._unsaved = False

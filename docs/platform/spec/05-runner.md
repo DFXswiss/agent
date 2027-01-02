@@ -692,11 +692,12 @@ Steps (each idempotent):
   The hub may have charged the item or its first measurement, or hold a foreign item there, and the age tells none of these apart, because the hub's clock may have been set forward for a while.
   So no item gets another number for a receipt that is missing, only after conflicts the hub compared.
   Nothing proves more about the other items stored by then, as far as the hub's position reaches.
-  So the stop names all of them (`conflict_range from=… to=… hub=… items=<kind>:<count>,…`) and keeps the numbers in `runner.sync_state` (`outbox_unproven`).
+  So the stop names all of them (`conflict_range from=… to=… hub=… items=<kind>:<count>,…`) and keeps that position in `runner.sync_state` (`outbox_unproven`).
   Once an operator cleared the marker, each of them that is answered `replayed` by a hub beyond it counts as acknowledged, whatever its age, and the log names it (`item_unproven origin_seq=… item_kind=…`); one that still meets a conflict is handled as above.
-  An item written after the stop was never sent: when its number is not above that position, the hub has another item there, and this one moves behind the hub's position like the rest of a lost tail.
-  For such an item neither the limit of 500 items nor an earlier answered push makes the conflict fatal.
-  The numbers are forgotten when the hub stores something again, was restored, or the items moved.
+  An item written after the stop gets a number behind that position from the start, however far ahead the hub is, so it meets no item of the hub and never needs another number for this conflict.
+  The numbers in between stay free: a push ends before such a hole, and once the items before it are done the position counts as pushed and is forgotten.
+  It is also forgotten when the hub was restored and when a conflict moved the items.
+  A hub restored to before the hole asks for a number nothing stands under, and the items behind the hole follow its position (`outbox_items_lost`, as above).
   An item that met none counts as acknowledged, whatever its age (`runtime_taken … as=unproven`).
   A conflict of its first measurement alone is none of the item: mostly the hub has the combined item of a late push, and a foreign item there, which leaves the runtime uncharged, cannot be told from it once the receipt is gone.
   After a conflict of several items the last number of that push stands in `runner.sync_state` (`outbox_narrowed`) until the conflict is settled: up to it also a later process sends single items, and asks in the same way for a combined one written less than 30 minutes ago that is answered `replayed` by a hub beyond it.

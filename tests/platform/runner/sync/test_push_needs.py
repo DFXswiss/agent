@@ -801,8 +801,8 @@ def test_an_unproven_stop_names_every_item_and_loses_none_written_later(
 ) -> None:
     """The finding of Review 1 of #5531: the hub is at 5, the store gave the numbers from 2 on to new items, and the
     receipts are gone. The stop at item 2 names each item stored by then. Cleared, these are done and named one by one;
-    what was written after the stop was never sent and is charged, also when the store is from an old backup and the
-    hub is more than 500 items ahead."""
+    what was written after the stop got a number behind the hub's position and is charged, also when the store is from
+    an old backup and the hub is more than 500 items ahead."""
     hub = 701 if second == "hub-far-ahead" else 5
 
     async def body() -> None:
@@ -927,7 +927,7 @@ def test_an_unproven_stop_whose_commit_fails_is_named_and_loses_nothing(
     run(body)
 
 
-def test_an_item_written_after_a_stop_moves_also_in_a_process_that_was_answered(harness: Harness) -> None:
+def test_an_item_written_after_a_stop_is_charged_also_in_a_process_that_was_answered(harness: Harness) -> None:
     """The finding of Review 1 of #5531: the outbox stopped at an item that was divided before, in a process whose
     pushes were answered. The item written later set the marker once more."""
 
@@ -956,17 +956,111 @@ def test_an_item_written_after_a_stop_moves_also_in_a_process_that_was_answered(
     run(body)
 
 
-def test_the_numbers_a_stop_left_open_follow_an_item_that_leaves_them(harness: Harness) -> None:
+@pytest.mark.parametrize("position", [1, 2], ids=["before-the-stopped-item", "behind-it"])
+def test_an_item_written_after_a_stop_is_charged_once_when_the_hub_is_restored(harness: Harness, position: int) -> None:
+    """The finding of Review 1 of #5531: the first push of that item hangs, and the hub, restored to below the item's
+    number meanwhile, gets it late. It had taken the number of an item the hub lost and was charged twice."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            stopped_at = await behind_two_lost(env)
+            charged = book(env)
+            prune_at_a_conflict(env)
+            with pytest.raises(SyncFatal, match="origin_seq_conflict"):
+                await env.sync.pusher.drain()
+            later = combined_runtime(session_id=uuid())
+            await env.enqueue("runtime", later)
+            async with env.pool.connection() as conn:
+                await outbox.clear_fatal(conn)
+            await env.sync.pusher.push_once()
+            env.hub.scripted = [(503, {"error": "unavailable"}, {})]
+            with pytest.raises(HubRefusal):
+                await env.sync.pusher.push_once()
+            for number in [number for number in env.hub.stored if number > position]:
+                del env.hub.stored[number]
+            pass_time(env, RESTORE_S)
+            under_way = {"items": [{"origin_seq": 4, "item_kind": "runtime", "body": later}], "needs": ["ticks"]}
+            assert env.hub.outbox(under_way)[0] == 409
+            await env.sync.pusher.drain()
+            assert charged() == expected(*([stopped_at] if position == 1 else []), later)
+            assert await state(env) == (env.hub.last, None)
+
+    run(body)
+
+
+@pytest.mark.parametrize("hub", [5, 701])
+def test_a_power_cut_after_a_cleared_stop_charges_nothing_twice(harness: Harness, hub: int) -> None:
+    """The finding of Review 1 of #5531: the commits after the clear are lost, so the store holds the state of the stop
+    again. An item that had been moved was moved and charged once more."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await behind_two_lost(env)
+            for start in range(4, hub + 1, 100):
+                numbers = range(start, min(start + 100, hub + 1))
+                items = [{"origin_seq": n, "item_kind": "metrics", "body": METRICS} for n in numbers]
+                assert env.hub.outbox({"items": items})[0] == 200
+            charged = book(env)
+            prune_at_a_conflict(env)
+            with pytest.raises(SyncFatal, match="origin_seq_conflict"):
+                await env.sync.pusher.drain()
+            later = await clear_and_drain(env)
+            assert charged() == later
+            async with env.pool.connection() as conn:
+                await outbox.set_state(conn, outbox.PUSHED, "1")
+                await outbox.set_unproven(conn, hub)
+            restart(env)
+            await env.sync.pusher.drain()
+            assert charged() == later
+            assert await state(env) == (env.hub.last, None)
+
+    run(body)
+
+
+async def numbers(env: Env, conn: Any) -> list[int]:
+    return [item.origin_seq for item in await outbox.load_batch(conn, env.sync.storage_key, 0, 99)]
+
+
+def test_an_item_behind_a_stop_stays_behind_it_when_others_leave(harness: Harness) -> None:
     async def body() -> None:
         async with harness.env() as env:
             await adopt(env)
             await env.enqueue("event", recording())
-            for _ in range(3):
+            await env.enqueue("metrics", METRICS)
+            async with env.pool.connection() as conn, conn.transaction():
+                await outbox.set_unproven(conn, 4)
+            for _ in range(2):
                 await env.enqueue("metrics", METRICS)
             async with env.pool.connection() as conn, conn.transaction():
-                await outbox.set_unproven(conn, 2, 4)
+                assert await numbers(env, conn) == [1, 2, 5, 6]
                 await outbox.hold(conn, env.sync.storage_key, 1)
-                assert (await outbox.unproven(conn, 3), await outbox.unproven(conn, 4)) == ((1, 4), (0, 0))
+                assert await numbers(env, conn) == [1, 5, 6]
+                assert (await outbox.unproven(conn, 3), await outbox.unproven(conn, 4)) == (4, 0)
+                assert (await outbox.pass_unproven(conn, 0), await outbox.pass_unproven(conn, 1)) == (0, 4)
+                assert await outbox.get_state(conn, outbox.UNPROVEN) is None
+                assert await outbox.pushed_origin_seq(conn) == 4
+
+    run(body)
+
+
+@pytest.mark.parametrize("hub", [2, 3, 9])
+def test_a_repaired_conflict_closes_the_hole_of_a_stop(harness: Harness, hub: int) -> None:
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            sent = [combined_runtime(session_id=uuid()) for _ in range(4)]
+            for item in sent[:2]:
+                await env.enqueue("runtime", item)
+            async with env.pool.connection() as conn, conn.transaction():
+                await outbox.set_unproven(conn, 5)
+            for item in sent[2:]:
+                await env.enqueue("runtime", item)
+            async with env.pool.connection() as conn, conn.transaction():
+                assert await numbers(env, conn) == [1, 2, 6, 7]
+                assert await outbox.adopt_after_loss(conn, env.sync.storage_key, hub) == hub
+                items = await outbox.load_batch(conn, env.sync.storage_key, 0, 99)
+                assert [item.origin_seq for item in items] == list(range(hub + 1, hub + 6))  # with the alert
+                assert [item.body for item in items[:4]] == sent
 
     run(body)
 

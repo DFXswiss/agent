@@ -968,7 +968,8 @@ async def prune(conn: AsyncConnection[Any], *, retain_s: float = RETAIN_S, batch
     highest `origin_seq` always stays, so the numbering (`MAX + 1`) never goes back. Only a prefix goes: nothing above
     the lowest item that is still younger than `retain_s` (`created_at` is the writer's transaction start and does not
     follow `origin_seq`), so it makes no hole and a hub restored below the stored items misses only the range under the
-    lowest one, or under a hole a conflict left (`adopt_after_loss`, `UNPROVEN`; `realign`, KOR-10). Runs under the outbox lock in the caller's transaction, like `enqueue`."""
+    lowest one, or under a hole a conflict left (`adopt_after_loss`, `UNPROVEN`; `realign`, KOR-10). Runs under the
+    outbox lock in the caller's transaction, like `enqueue`."""
     await _lock(conn)
     pushed = await pushed_origin_seq(conn)
     if pushed is None:
