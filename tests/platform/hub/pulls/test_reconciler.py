@@ -8,6 +8,7 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import datetime, timedelta
 from functools import partial
 from types import SimpleNamespace
@@ -139,6 +140,7 @@ def run_22(conclusion: str, second: int) -> list[dict[str, Any]]:
 def told_of(two: Two, answer: list[dict[str, Any]]) -> None:
     """A delivery orders the hub's read of pull request 11, which gets this `answer`, between two reconciliations."""
     two.scene.github.repos[NAME].pulls[11].contexts = answer
+    two.scene.clock.advance(1)  # a delivery in the second of the last read would be answered by it
     two.scene.reader.queue.enqueue(Key.pull(two.scene.repo().id, 11), "check")
     two.scene.run(5)
 
@@ -156,12 +158,21 @@ def settled(two: Two) -> None:
     assert scene.pull(11, "ci") == ("success",)
 
 
-@pytest.mark.parametrize("outdated", ["hub", "job"])
-def test_an_outdated_pass_is_corrected_whichever_of_two_readers_got_it(two: Two, outdated: str) -> None:
+@pytest.mark.parametrize("outdated", ["hub", "job", "job_twice"])
+def test_an_outdated_pass_is_corrected_whichever_of_two_readers_got_it(
+    two: Two, monkeypatch: pytest.MonkeyPatch, outdated: str
+) -> None:
     """Review 2 of #5296: the hub's reader read the failure of 22 for a delivery. Then it, or the reconciliation, got an
     outdated answer with the earlier pass. Only the reader that had read the failure knew it, and only the other one
-    ordered reads by its own memory, so the CI stayed green for good."""
-    scene = two.scene
+    ordered reads by its own memory, so the CI stayed green for good. Also where the base overtook the answer, which
+    was asked again at once (`twice`): the second read found the pass in the rows."""
+    scene, write = two.scene, store.write_pull
+    asked: list[bool] = []
+
+    def overtaken_once(*values: Any, **named: Any) -> store.Written:
+        written = write(*values, **named)
+        return replace(written, overtaken=True) if asked.pop() else written
+
     settled(two)
     told_of(two, run_22("FAILURE", 2))
     assert scene.pull(11, "ci") == ("failure",)
@@ -171,7 +182,13 @@ def test_an_outdated_pass_is_corrected_whichever_of_two_readers_got_it(two: Two,
         scene.github.repos[NAME].pulls[11].contexts = run_22("SUCCESS", 1)
         change(scene, 11, "Changed without an event", event=False)
         scene.clock.advance(60)
-        reconciler.reconcile(scene.context)
+        before = len(scene.github.queries)
+        with monkeypatch.context() as patched:
+            if outdated == "job_twice":
+                asked[:] = [False, True]  # taken from the end
+                patched.setattr(store, "write_pull", overtaken_once)
+            reconciler.reconcile(scene.context)
+        assert reads_of_11(scene, before) == 1 + (outdated == "job_twice")
     assert scene.pull(11, "ci") == ("success",)
     scene.github.repos[NAME].pulls[11].contexts = run_22("FAILURE", 2)
     count = len(scene.github.queries)
