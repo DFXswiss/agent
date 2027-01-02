@@ -502,6 +502,20 @@ def lock_user(connection: Connection, user_id: UUID) -> None:
     connection.execute("SELECT 1 FROM hub.principal WHERE id = %s FOR UPDATE", (user_id,))
 
 
+def lock_logins(connection: Connection, user_id: UUID, kind: str) -> None:
+    """Lock the user's active requests, oldest first, before a new login (any other `kind`: nothing) closes
+    those that are due and those it replaces, which may be older. A report of a device's sign-ins
+    (`agent_hub.requests.places`) locks several in this order, so neither ever holds a younger one while it waits for
+    an older one."""
+    if kind not in SUBSCRIPTION_LOGINS:
+        return
+    connection.execute(
+        "SELECT 1 FROM hub.device_request WHERE user_id = %s AND state IN ('pending', 'delivered')"
+        " ORDER BY created_at, id FOR UPDATE",
+        (user_id,),
+    )
+
+
 def _check_follows(
     connection: Connection, header: dict[str, object], user_id: UUID, now: datetime, org_id: UUID | None = None
 ) -> RequestRow:
@@ -824,6 +838,7 @@ def create_request(
             slot,
             create=org_program_subscriptions,
         )
+    lock_logins(connection, user_id, str(header["kind"]))
     expire_due(connection, now, user_id=user_id)
     expires_at = now + TTL_BY_KIND.get(str(header["kind"]), TTL)
     if header["follows"]:

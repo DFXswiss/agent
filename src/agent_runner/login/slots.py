@@ -6,8 +6,10 @@ Any number may be asked for at once. How many run, and in which order the others
 
 `place` holds a place while its block runs. The device reports every sign-in it holds and its free memory
 (`login.memory`): at once when one comes or ends, and every `PERIOD_S` while there are any, since free memory announces
-itself by no event. The answer names those that may run. A sign-in waits until the hub admits it, and the hub keeps its
-time from running out meanwhile: each answer names the new expiry of its request, which `SignIn.extend` takes.
+itself by no event. A list longer than one report takes goes in several, in the order the contract names, and the
+hub counts over all of them. The answer names those that may run. A sign-in waits until the hub admits it, and the hub
+keeps its time from running out meanwhile: each answer names the new expiry of its request, which `SignIn.extend`
+takes.
 
 There is no number of places to fall back to. While the hub cannot be reached the sign-ins wait, and a request still
 ends with the last expiry the hub named. An answer that refuses the report ends the waiting ones with
@@ -39,7 +41,7 @@ RETRY_S = 2.0
 SERVER_ERROR = 500
 """From this status on, and for `rate_limited`, a refusal says nothing about the report: it is sent again."""
 MOST = 5000
-"""The sign-ins one report names (`contracts/api/device-sign-in-places.request.json`); more wait for the next ones."""
+"""The sign-ins one report names (`contracts/api/device-sign-in-places.request.json`); a longer list takes several."""
 ATTRIBUTE = "sign_in_places"
 
 
@@ -60,6 +62,11 @@ class SignIn:
     admitted: bool = False
     waited: bool = False
 
+    @property
+    def key(self) -> tuple[bool, str]:
+        """Where it stands in the list of the device (the contract): only how a long list is cut into reports."""
+        return self.kind != REQUEST, self.id
+
     def answered(self, answer: dict[str, Any]) -> None:
         """What the hub says of this sign-in."""
         expires_at = answer.get("expires_at")
@@ -71,6 +78,10 @@ class SignIn:
         elif not self.waited:
             self.waited = True
             self.log(f"waits_for_a_place place={answer.get('place')}")
+
+
+def _key(sign_in: SignIn) -> tuple[bool, str]:
+    return sign_in.key
 
 
 class Places:
@@ -96,21 +107,31 @@ class Places:
     def waiting(self) -> list[SignIn]:
         return [item for item in self.held.values() if not item.decided.is_set()]
 
-    def body(self) -> dict[str, Any]:
-        named = sorted(self.held.values(), key=lambda item: not item.admitted)[:MOST]
-        return {
+    def body(self, after: SignIn | None) -> tuple[dict[str, Any], SignIn | None]:
+        """The report of the sign-ins that follow `after` in the list, and the one the next report follows; None: this
+        one reaches the end."""
+        listed = sorted((item for item in self.held.values() if after is None or item.key > after.key), key=_key)
+        named, more = listed[:MOST], len(listed) > MOST
+        body = {
             "memory_available_mib": memory.available_mib(),
             "sign_ins": [{"id": item.id, "kind": item.kind, "running": item.admitted} for item in named],
+            "after": None if after is None else {"kind": after.kind, "id": after.id},
+            "more": more,
         }
+        return body, named[-1] if more else None
 
     async def report(self) -> float:
-        """One report with its answer; the seconds until the next one. After one that did not get through the pause
+        """Report the whole list; the seconds until the next time. After a report that did not get through the pause
         passes here, so a sign-in that comes or ends meanwhile sends no report before the hub wants one."""
         sync = runtime(self.context)
         if sync is None:
             raise LoginFailed("upstream_error")
+        body, after = self.body(None)
         try:
-            answer: dict[str, Any] = await sync.client.request("POST", TARGET, self.body())
+            self.answered(await sync.client.request("POST", TARGET, body))
+            while after is not None:
+                body, after = self.body(after)
+                self.answered(await sync.client.request("POST", TARGET, body))
         except HubTransportError:
             await asyncio.sleep(RETRY_S)
             return 0.0
@@ -119,11 +140,13 @@ class Places:
                 raise
             await asyncio.sleep(float(refusal.retry_after or RETRY_S))
             return 0.0
+        return PERIOD_S
+
+    def answered(self, answer: dict[str, Any]) -> None:
         for item in answer["places"]:
             sign_in = self.held.get(item["id"])
             if sign_in is not None and not sign_in.decided.is_set():
                 sign_in.answered(item)
-        return PERIOD_S
 
     async def run(self) -> None:
         """Report until no sign-in is left; the last report names none. One that does not get through costs nothing:

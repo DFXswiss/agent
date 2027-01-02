@@ -5301,7 +5301,9 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
 - **Places** (`login/slots.py`, rule E-76): each automatic login holds a browser of its own, so it waits for a place before its program starts.
   Any number may be asked for; the hub decides how many run and in which order the others follow.
   The device reports every automatic sign-in it holds, its own renewals of §11.7 included, and its free memory (`login/memory.py`) with `POST /v1/device/sign-in-places`: at once when one comes or ends, and every 15 s while there are any.
+  A list of more than 5,000 goes in several reports one after the other, in the order the contract names, and the hub counts over the whole list.
   The hub admits a login while 1 GiB is free for it and, when others run, 2 GiB beside it; one admitted less than 60 s ago counts with its whole 1 GiB, because the measurement does not show it yet.
+  One the device still reports as not running never heard of its admission: it is decided again, with its memory and its full 15 minutes.
   A device that cannot measure its memory runs one at a time.
   A login a person asked for comes before a renewal, among equals the older one.
   The wait does not count: the expiry of the request moves while it waits, and its 15 minutes begin with its place.

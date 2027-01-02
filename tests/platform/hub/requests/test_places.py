@@ -7,6 +7,7 @@ Against the real PostgreSQL of the hub harness.
 
 from __future__ import annotations
 
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from typing import Any
@@ -41,10 +42,10 @@ def login(request: pytest.FixtureRequest, desk: Desk) -> str:
     return str(request.param)
 
 
-def _asked(desk: Desk, kind: str, **options: Any) -> str:
-    """A login the writer asks for, each of a subscription of its own, so none replaces another."""
+def _asked(desk: Desk, kind: str, of: str | None = None, **options: Any) -> str:
+    """A login the writer asks for: of the subscription `of`, else of one of its own, so it replaces no other."""
     envelope = desk.request(desk.scene.writer, desk.scene.device, kind, **options)
-    slot = {} if options.get("follows") else {"slot": uuid7()}
+    slot = {} if options.get("follows") else {"slot": of or uuid7()}
     answer = desk.scene.writer.browser.post("/v1/device-requests", json={"envelope": envelope, **slot})
     assert answer.status_code == 200, answer.text
     return str(envelope["header"]["id"])
@@ -58,8 +59,10 @@ def _renewal(name: str, *, running: bool = False) -> Json:
     return {"id": name, "kind": "renewal", "running": running}
 
 
-def _report(desk: Desk, *sign_ins: Json, mib: int | None = PLENTY, device: Actor | None = None) -> dict[str, Json]:
-    body = {"memory_available_mib": mib, "sign_ins": list(sign_ins)}
+def _report(
+    desk: Desk, *sign_ins: Json, mib: int | None = PLENTY, device: Actor | None = None, **part: Any
+) -> dict[str, Json]:
+    body = {"memory_available_mib": mib, "sign_ins": list(sign_ins), **part}
     answer = desk.client(device or desk.scene.device).post(PATH, json=body)
     assert answer.status_code == 200, answer.text
     return {item["id"]: item for item in answer.json()["places"]}
@@ -173,9 +176,13 @@ def test_no_wait_counts_against_the_deadline_of_a_login(desk: Desk, login: str) 
     assert answer == {"id": root, "admitted": True, "place": None, "expires_at": format_time(begun)}
     assert _expires(desk, root) == begun > before
     desk.hub.clock.advance(61)
-    for running in (False, True):  # the answer was lost and the device asks again, then it runs: nothing moves
-        assert _report(desk, _request(root, running=running))[root]["admitted"] is True
-        assert _expires(desk, root) == begun
+    # the answer was lost and the device asks again: it did not start, so its 15 minutes begin now
+    assert _report(desk, _request(root))[root]["admitted"] is True
+    begun = _later(desk)
+    assert _expires(desk, root) == _expires(desk, follow) == begun
+    desk.hub.clock.advance(61)
+    assert _report(desk, _request(root, running=True))[root]["admitted"] is True
+    assert _expires(desk, root) == begun  # it runs: nothing moves any more
     desk.hub.clock.advance(FIFTEEN_MINUTES)
     jobs.expire(desk.hub.app.state.hub)
     assert desk.state(root) == desk.state(follow) == "expired"
@@ -206,6 +213,87 @@ def test_the_oldest_due_login_is_closed_first_also_when_its_expiry_moved_behind_
         with desk.hub.pool.connection() as connection, connection.transaction():
             assert store.expire_next(connection, desk.hub.clock()) == 1
         assert (desk.state(older), desk.state(younger)) == expected
+
+
+def test_lost_answers_admit_no_more_than_the_memory_allows(desk: Desk) -> None:
+    held = [_renewal(uuid7()) for _ in range(4)]
+    for _ in range(3):  # the device never hears that two may run
+        assert sorted(place or 0 for place in _places(_report(desk, *held, mib=4096)).values()) == [0, 0, 1, 2]
+        desk.hub.clock.advance(61)
+    # a login a person asked for comes meanwhile: none of them started, so it is the first
+    first = _asked(desk, "claude.login")
+    assert _places(_report(desk, _request(first), *held, mib=1024))[first] is None
+
+
+def _blocked(desk: Desk, count: int) -> None:
+    """Wait until `count` connections wait for a lock."""
+    deadline = time.monotonic() + 10
+    waiting = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+    while desk.world.rows(waiting)[0][0] < count:
+        assert time.monotonic() < deadline, f"{count} connections should wait for a lock"
+        time.sleep(0.02)
+
+
+def test_a_login_that_replaces_an_older_one_and_a_report_of_both_lock_in_one_order(desk: Desk, login: str) -> None:
+    """The report holds the older login, whose expiry moved, and asks for the younger one; the new login finds the
+    younger one due and replaces the older one."""
+    subscription = uuid7()
+    older = _asked(desk, login, subscription)
+    desk.hub.clock.advance(1)
+    younger = _asked(desk, login)
+    desk.hub.clock.advance(61)
+    _report(desk, _request(older), mib=NONE)
+    desk.hub.clock.advance(FIFTEEN_MINUTES - 62)  # the younger one has a second left
+    with ThreadPoolExecutor(max_workers=2) as worker:
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            connection.execute("SELECT 1 FROM hub.device_request WHERE id = %s FOR UPDATE", (older,))
+            report = worker.submit(_report, desk, _request(older), _request(younger), mib=NONE)
+            _blocked(desk, 1)
+            desk.hub.clock.advance(2)
+            asked = worker.submit(_asked, desk, login, subscription)
+            _blocked(desk, 2)
+        assert set(report.result(timeout=10)) == {older, younger}
+        newest = asked.result(timeout=10)
+    # the report came first and kept the younger one waiting, so only the older one ended
+    assert [desk.state(name) for name in (older, younger, newest)] == ["failed", "pending", "pending"]
+
+
+def test_a_list_in_several_reports_is_counted_as_one(desk: Desk, login: str) -> None:
+    """A part is the whole list of its own range; what it does not cover keeps its place and its memory."""
+    renewals = sorted(uuid7() for _ in range(4))
+    low, high = renewals[:2], renewals[2:]
+    after = {"kind": "renewal", "id": low[-1]}
+
+    def first(*more: Json, mib: int = NONE) -> dict[str, int | None]:
+        return _places(_report(desk, *more, *map(_renewal, low), mib=mib, more=True))
+
+    def second(*names: Json, mib: int = NONE) -> dict[str, int | None]:
+        return _places(_report(desk, *names, mib=mib, after=after))
+
+    assert first() == {low[0]: 1, low[1]: 2}
+    desk.hub.clock.advance(1)
+    assert second(*map(_renewal, high)) == {high[0]: 3, high[1]: 4}
+    assert _names(desk) == set(renewals)
+    # the place a person's login takes before all others is seen in every part
+    asked = _asked(desk, login)
+    assert first(_request(asked)) == {asked: 1, low[0]: 2, low[1]: 3}
+    assert second(*map(_renewal, high)) == {high[0]: 4, high[1]: 5}
+    # memory for one: a later part does not take it from the first of the queue
+    assert second(*map(_renewal, high), mib=1024) == {high[0]: 3, high[1]: 4}
+    assert first(_request(asked), mib=1024) == {asked: None, low[0]: 1, low[1]: 2}
+    # not confirmed yet, its memory counts in the other part also after a minute
+    desk.hub.clock.advance(61)
+    assert second(*map(_renewal, high), mib=3072) == {high[0]: 3, high[1]: 4}
+    assert first(_request(asked, running=True)) == {asked: None, low[0]: 1, low[1]: 2}
+    # one that ended goes with the report of its own range only, and an empty last part ends the list
+    assert second(_renewal(high[1])) == {high[1]: 3}
+    assert _names(desk) == {asked, *low, high[1]}
+    assert second() == {}
+    assert _names(desk) == {asked, *low}
+    assert _report(desk, mib=NONE, more=True) == {}  # a part without a sign-in and with more to come covers nothing
+    assert _names(desk) == {asked, *low}
+    assert _report(desk) == {}
+    assert _names(desk) == set()
 
 
 def test_a_report_does_not_wait_while_the_audit_lock_is_held(desk: Desk) -> None:
@@ -339,6 +427,9 @@ def test_a_device_that_cannot_measure_its_memory_runs_one_at_a_time(desk: Desk) 
         {"sign_ins": [{"id": "01930000-0000-7000-8000-000000000001", "kind": "other", "running": False}]},
         {"sign_ins": [{"id": "01930000-0000-7000-8000-000000000001", "kind": "renewal", "running": 1}]},
         {"more": 1},
+        {"after": {"kind": "renewal"}},
+        {"after": {"kind": "other", "id": "01930000-0000-7000-8000-000000000001"}},
+        {"other": 1},
     ],
 )
 def test_a_malformed_report_is_refused(desk: Desk, change: Json) -> None:

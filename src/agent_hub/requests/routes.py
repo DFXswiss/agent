@@ -116,13 +116,23 @@ class SignInBody(BaseModel):
     running: Annotated[bool, Field(strict=True)]
 
 
+class AfterBody(BaseModel):
+    """The last sign-in of the part before."""
+
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["request", "renewal"]
+    id: Annotated[str, Field(pattern=UUID_PATTERN)]
+
+
 class PlacesBody(BaseModel):
     """Body of `POST /v1/device/sign-in-places`: every sign-in the device holds, and its free memory, null where it
-    cannot measure it."""
+    cannot measure it; `after` and `more` only for a list that takes several reports (`places.Part`)."""
 
     model_config = ConfigDict(extra="forbid")
     memory_available_mib: Annotated[int, Field(strict=True, ge=0, le=2**31 - 1)] | None
     sign_ins: Annotated[list[SignInBody], Field(max_length=places.MOST)]
+    after: AfterBody | None = None
+    more: Annotated[bool, Field(strict=True)] = False
 
 
 class RequestBody(EnvelopeBody):
@@ -264,8 +274,9 @@ async def post_sign_in_places(context: Context, principal: ActiveDevice, body: P
     (`agent_hub.requests.places`). After the commit the browsers of a person whose login moved in the queue hear it."""
     device, now = device_id(principal), context.clock()
     listed = {item.id: places.SignIn(UUID(item.id), item.kind, item.running) for item in body.sign_ins}
+    part = places.Part(None if body.after is None else (body.after.kind, UUID(body.after.id)), body.more)
     answers, told_people = await _in_transaction(
-        context, lambda c: places.report(c, device, list(listed.values()), body.memory_available_mib, now)
+        context, lambda c: places.report(c, device, list(listed.values()), body.memory_available_mib, now, part=part)
     )
     for told_person in told_people:
         data = {"request_id": str(told_person.request), "seq": told_person.seq, "place": told_person.place}

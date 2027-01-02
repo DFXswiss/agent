@@ -3,6 +3,7 @@
 ADR-027 section 3: additive.
 
 - New route `POST /v1/device/sign-in-places` (`api/device-sign-in-places.request.json`, `api/device-sign-in-places.response.json`): a device reports every automatic sign-in it holds and its free memory, and the hub answers which of them may run.
+  A list of more than 5,000 sign-ins comes in several reports, each with the range it covers (`after`, `more`); the hub counts over the whole list.
 - `api/requests-get.response.json`: optional `waits {since, place}` or null, for an automatic login that waits for free memory on its device.
 - `ws/sse/objects.json` `data_device_response`: optional `place`, sent when the place of a waiting login changed, 0 once it waits no more.
   Such a frame announces no response, so its `seq` is the newest one there is, and 0 before the first.

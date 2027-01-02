@@ -225,18 +225,46 @@ def test_a_wait_hands_the_new_expiry_on(device: Device) -> None:
     run(main)
 
 
-def test_a_report_names_the_running_ones_first_and_no_more_than_the_hub_takes(
+def test_a_list_longer_than_one_report_goes_in_several_so_the_hub_knows_every_sign_in(
     device: Device, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The login a person asked for came last, and the hub alone ranks it: the device names everything it holds."""
     monkeypatch.setattr(slots, "MOST", 2)
-    places = slots.Places(device.context)
-    for name in "abc":
-        places.held[name] = device.sign_in(name)
-    places.held["c"].admitted = True
+    device.hub.decide = lambda item: RUNS if item["id"] == "z" else waiting()
+
+    async def main() -> None:
+        free = asyncio.Event()
+        started: list[str] = []
+        tasks = [asyncio.create_task(device.hold(name, free, started)) for name in "cabd"]
+        await asyncio.sleep(0)
+
+        async with slots.place(device.context, device.sign_in("z", slots.REQUEST)):
+            whole = [
+                (None, ["z", "a"], True),
+                ({"kind": "renewal", "id": "a"}, ["b", "c"], True),
+                ({"kind": "renewal", "id": "c"}, ["d"], False),
+            ]
+            await until(lambda: len(device.hub.reports) >= 3, "the three reports")
+            sent = [
+                (report["after"], [item["id"] for item in report["sign_ins"]], report["more"])
+                for report in device.hub.reports[:3]
+            ]
+            assert sent == whole
+            await until(lambda: len(device.lines) == 4, "the others wait")
+        device.hub.decide = lambda _item: RUNS
+        await until(lambda: len(started) == 4, "the others run")
+        free.set()
+        await asyncio.gather(*tasks)
+        await device.idle()
+        assert (device.hub.reports[-1]["sign_ins"], device.hub.reports[-1]["after"]) == ([], None)
+
+    run(main)
+
+
+def test_a_report_says_when_the_memory_cannot_be_measured(device: Device) -> None:
     device.free = None
-    body = places.body()
-    assert [item["id"] for item in body["sign_ins"]] == ["c", "a"]
-    assert body["memory_available_mib"] is None
+    body, following = slots.Places(device.context).body(None)
+    assert (body["memory_available_mib"], body["more"], following) == (None, False, None)
 
 
 def test_a_person_sees_no_stage_while_the_login_waits_and_its_time_begins_with_its_place(

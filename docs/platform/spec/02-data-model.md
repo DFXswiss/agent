@@ -3588,7 +3588,8 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: the newest picture of a check for humans of an active `claude.login` or `program.login` only: replaced by a newer frame, deleted with the next response after its `verify`, with the end of the request's chain and by `requests.expire` after its expiry; the hub stores no pictures (never in a backup or the write-ahead log)
 - Table: `sign_in_place` (UNLOGGED, migration `20270102090112_sign_in_places`)
   - Columns: (`device_id`,`id`) PK, `kind` CHECK in (`request`,`renewal`), `since`, `admitted_at` NULL, `place` int NULL (from 1 on; set exactly while `admitted_at` is NULL), `seen_at`
-  - Notes: the automatic sign-ins of a device that run or wait for a place (05-runner.md §11.3, `agent_hub.requests.places`): the device's last report is the whole list, a sign-in it does not name is deleted.
+  - Notes: the automatic sign-ins of a device that run or wait for a place (05-runner.md §11.3, `agent_hub.requests.places`): the device's last report is the whole list, or of a list longer than 5,000 the whole of its own range, and a sign-in it does not name there is deleted.
+    A row whose `admitted_at` is its `seen_at` was admitted by the last report that named it, so the device has not confirmed yet that it runs.
     `id` is the device request of a login a person asked for, else the device's name of a renewal; no foreign key.
     `since` is the time of the request, or when the hub first heard of the renewal.
     `requests.expire` deletes the rows of a device that reported nothing for 15 minutes.
