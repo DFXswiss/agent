@@ -206,7 +206,6 @@ def _device(snapshot: Snapshot, spend: Mapping[str, float] | None) -> list[Metri
         "Memory the host really uses (vm_stat; the promise when unmeasured).",
         capacity.used_mib * MIB,
     )
-    single("agent_runner_device_pool_ready", "Warm pool VMs ready for assignment.", capacity.pool_ready)
     single(
         "agent_runner_device_capacity_low",
         "1 when a new VM is short of room: under 10 % of the RAM above the reserve free"

@@ -7,7 +7,7 @@ and connected, and no work VM started. So an update ends green only after the ru
    waits for the answer (`RESULT_KEY`: `<id> <cause>`, `-` for none). The daemon is asked, never the files on the disk:
    it counted its slots at its start, and only it knows whether the boundary is the one it expects.
 2. The daemon's task `workvm_proof` (`answer`) looks at the boundary anew (`Deps.boundary_look`, no cached answer),
-   clones and starts a work VM of the size every work VM has (`PROOF_CPUS`, so never one of the warm pool) in the scope
+   clones and starts a work VM of the size every work VM has (`PROOF_CPUS`) in the scope
    of a login (`WorkVms.obtain_login`: no session, task or organization, no order of the hub) until it answers a helper
    call, looks at the boundary once more beside the running VM and deletes the VM, which must be gone (`_gone`).
 

@@ -15,13 +15,11 @@ afterwards, `vm.cli.existing_store`); it makes no hub request. Facts, one per li
     runner.status.golden version=… guest_version=<v|unknown> state=ready|retired|building|unknown vms=<n>
         supported=yes|no role=current|unused|kept bytes=<n|unknown>       (per golden version, HOT-38)
     runner.status.goldens count=<n> bytes=<n> unused=<n> unused_bytes=<n> min_guest=<v> vms_unsupported=<n>
-    runner.status.pool size=<n> ready=<n> warm=on|off|unknown|unreadable    (the hub's pool.session while its switch
-        `warm_vm_pool` is on, else 0; ADR-1824, ADR-820)
-    runner.capacity budget_mib=… used_mib=… pool_ready=… capacity_low=yes|no
+    runner.capacity budget_mib=… used_mib=… capacity_low=yes|no
     runner.status.workvm slots=… held=… free=… stopped=… waiting=… oldest_wait_s=… memory_free_mib=…
         load_pct=… load_max_pct=… disk_used_gib=…   (with a store)
 
-The golden facts (`vm.guest_stand.golden_uses`, HOT-38) say how many VMs (not `deleted`, pool VMs included) run each
+The golden facts (`vm.guest_stand.golden_uses`, HOT-38) say how many VMs (not `deleted`) run each
 golden and so each guest stand, whether that guest reaches the runner's minimum (`supported`), the golden's role
 (`current`, `unused`: what the clean-up of the daemon removes, `kept`: in use or being built) and the space
 its instance takes in the Lima home (allocated blocks; `unknown` for a shared cache or an unreadable directory).
@@ -62,7 +60,6 @@ from agent_runner.vm import capacity as capacity_module
 from agent_runner.vm import cli as store_cli
 from agent_runner.vm import guest_stand, lima
 from agent_runner.vm import records as vm_records
-from agent_runner.vm.pool import WARM_POOL_KEY, warm_pool_size
 from agent_runner.workvm import accounts, firewall
 from agent_runner.workvm.records import SLOT_STATES
 
@@ -75,7 +72,7 @@ PLATFORM_STOPPED = "platform_stopped"
 
 
 def register(subparsers: Any) -> None:
-    status = subparsers.add_parser("status", help="identity, hub connection, outbox, VMs, sessions, pool, capacity")
+    status = subparsers.add_parser("status", help="identity, hub connection, outbox, VMs, sessions, capacity")
     status.set_defaults(handler=cmd_status)
     doctor = subparsers.add_parser("doctor", help="check the host, the store, the image and the hub")
     doctor.add_argument("--clear", metavar="NAME", help="remove an operator marker (sync_fatal, platform_stopped, ...)")
@@ -99,8 +96,8 @@ WORKVM_SLOTS = (
     " + (SELECT count(*) FROM runner.workvm_pool) * 50"
 )
 """Only the work VMs on this device, never a session's VM the hub placed on another one (`workvm.records.live`). Work
-VM slots held (a VM that is not stopped, a pool entry), stopped VMs, waiting requests, the age of the oldest in
-seconds, the RAM (MiB) and the disk (GiB) work VMs and their pool hold (ADR-059 addendum 4, `workvm.records`)."""
+VM slots held (a VM that is not stopped, a reserve entry of an earlier runner version), stopped VMs, waiting requests,
+the age of the oldest in seconds, the RAM (MiB) and the disk (GiB) they hold (ADR-059 addendum 4, `workvm.records`)."""
 ADMISSION = (
     "SELECT kind, (CASE kind WHEN 'session' THEN (SELECT count(*) FROM runner.vm WHERE state = ANY(%s))"
     " WHEN 'work' THEN (SELECT count(*) FROM runner.workvm WHERE state = ANY(%s) AND remote_placement IS NULL)"
@@ -242,26 +239,22 @@ def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
     physical = capacity_module.physical_memory_mib()
     held = capacity_module.SLOT_STATES
     try:
-        vm_memory_mib = config.vm_pool_memory_mib
-        pool_size = config.pool_size
+        vm_memory_mib = config.vm_memory_mib
     except decisions.DecisionMissing as missing:
-        # no decision of the hub yet (ADR-820): the device keeps no pool
+        # no decision of the hub yet (ADR-820)
         out.fact("status.decisions", {"missing": missing.field})
-        vm_memory_mib, pool_size = 0, 0
+        vm_memory_mib = 0
     capacity = capacity_module.compute(
         physical_mib=physical,
         reserve_mib=config.memory_reserve_mib,
         vm_memory_mib=vm_memory_mib,
         vms=slots,
     )
-    warm = state.get(WARM_POOL_KEY, "unknown")  # the hub's switch as the daemon applied it last (ADR-1824)
-    out.fact("status.pool", {"size": warm_pool_size(pool_size, warm), "ready": capacity.pool_ready, "warm": warm})
     out.fact(
         "capacity",
         {
             "budget_mib": capacity.budget_mib,
             "used_mib": capacity.used_mib,
-            "pool_ready": capacity.pool_ready,
             "capacity_low": capacity.capacity_low,
         },
     )
@@ -311,7 +304,7 @@ def _workvm_fact(out: Any, config: Config, counts: tuple[int, ...], physical: in
     """`runner.status.workvm`: the slots and what the device's admission sees free (ADR-059 addendum 4, 05 §3.8)."""
     held, stopped, waiting, oldest, work_mib, disk_gib = counts
     total = accounts.slot_count(physical, config.memory_reserve_mib)
-    work = work_mib + held * capacity_module.VM_HOST_MIB  # every work VM and pool entry with its host share
+    work = work_mib + held * capacity_module.VM_HOST_MIB  # every work VM with its host share
     room = physical - capacity_module.host_reserve_mib(config.memory_reserve_mib) - workgroup_mib - work
     out.fact(
         "status.workvm",

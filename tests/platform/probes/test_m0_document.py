@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from probelib.report import markdown_table, read_csv, summarize_path, summarize_series, verdict
-from probelib.timeline import CLONE_MARKS, CLONE_STEPS, POOL_MARKS, POOL_STEPS, TOTAL_BUDGET_S, check_order, end_to_end
+from probelib.timeline import CLONE_MARKS, CLONE_STEPS, TOTAL_BUDGET_S, check_order, end_to_end
 
 MEASUREMENTS = Path(__file__).resolve().parents[3] / "docs" / "platform" / "measurements"
 
@@ -19,14 +19,12 @@ def _runs(path: str, marks: tuple[str, ...]) -> list[dict[str, float]]:
     return runs
 
 
-def test_clone_and_pool_tables_match_the_raw_data() -> None:
+def test_clone_table_matches_the_raw_data() -> None:
     text = (MEASUREMENTS / "M0.md").read_text(encoding="utf-8")
-    for path, steps, marks in (("clone", CLONE_STEPS, CLONE_MARKS), ("pool", POOL_STEPS, POOL_MARKS)):
-        runs = _runs(path, marks)
-        assert len(runs) == 10
-        table = markdown_table(summarize_path(runs, steps, total_budget_s=TOTAL_BUDGET_S[path]))
-        assert table in text, path
-    found = verdict([end_to_end(run) for run in _runs("clone", CLONE_MARKS)])
+    runs = _runs("clone", CLONE_MARKS)
+    assert len(runs) == 10
+    assert markdown_table(summarize_path(runs, CLONE_STEPS, total_budget_s=TOTAL_BUDGET_S["clone"])) in text
+    found = verdict([end_to_end(run) for run in runs])
     assert found.go is True
     assert f"**{found.text}**" in text
 

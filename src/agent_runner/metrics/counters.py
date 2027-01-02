@@ -213,12 +213,12 @@ DEVICE_COUNTERS = (
     ),
     DeviceCounter(
         "agent_runner_workvm_starts_total",
-        "Work VMs started (from the warm pool or cloned on demand).",
+        "Work VMs started (cloned on demand or a stopped one started again).",
         workvm.starts,
     ),
     DeviceCounter(
         "agent_runner_workvm_cold_starts_total",
-        "Work VMs cloned and booted on demand (not from the warm pool).",
+        "Work VMs cloned and booted on demand.",
         workvm.cold_starts,
     ),
     DeviceCounter(
@@ -228,7 +228,7 @@ DEVICE_COUNTERS = (
     ),
     DeviceCounter(
         "agent_runner_workvm_start_failures_total",
-        "Work VM starts that failed in Lima or in the ready check (new, stopped and pool VMs).",
+        "Work VM starts that failed in Lima or in the ready check (new and stopped VMs).",
         workvm.start_failures,
     ),
     *(

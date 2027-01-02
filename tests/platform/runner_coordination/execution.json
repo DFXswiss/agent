@@ -30,7 +30,7 @@
     "usage_merge": "execution:session",
     "vm-class": "execution:VM",
     "vm-idle": "execution:VM",
-    "vm-pool": "execution:VM",
+    "vm-upkeep": "execution:VM",
     "workvm": "execution:VM",
     "workvm_disk": "execution:VM",
     "workvm_guard": "execution:VM",

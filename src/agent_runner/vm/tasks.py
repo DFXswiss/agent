@@ -2,10 +2,12 @@
 
 | Task | Loop |
 |---|---|
-| `vm-pool` | reconciliation (once), on-demand, refill, missing, golden switch, clean-up, test VMs, replace, rebuild |
+| `vm-upkeep` | reconciliation (once), reserve, on-demand, missing, switch, clean-up, test VMs, replace, rebuild |
 | `vm-idle` | health probe of the running VMs every 5 s, idle stop every 60 s (after the reconciliation) |
 
-`vm-pool` runs its steps after every assignment and every 60 s; the clean-up (`vm.golden_cleanup`) at most every 10 min.
+`vm-upkeep` runs its steps every 60 s and when woken (`VmManager.wake_upkeep`); the clean-up (`vm.golden_cleanup`) at
+most every 10 min. Its first step deletes the reserve VMs a runner of an earlier version left
+(`VmManager.reserve_pass`): no device holds a VM ready for a later session, whatever its device state says.
 Before the golden switch it finds the stopped workgroup VMs whose Lima instance is gone (`VmManager.missing_pass`).
 Its last steps delete the VMs of finished test tasks (ADR-112), carry out the operators' `agent-runner vm replace`
 requests and make the fresh VM of every workgroup VM whose instance was found missing and whose sessions wait to
@@ -15,15 +17,13 @@ Both tasks share one `VmManager` per daemon context: `manager_for(context)` buil
 configuration (`limactl` from `PATH`, the daemon's store pool, `$AGENT_RUNNER_HOME/vm/` for the tokens) and keeps it
 on the context, so the session start (RUN-04) calls `manager_for(context).ensure_vm(...)` on the same instance; the
 manager gets the retire hooks of `vm.extensions` bound to the context (KOR-33). On an own device (identity kind `org`)
-it gets `vm.on_demand`: no golden and no pool VM until a VM session needs one; the first step of `vm-pool` removes the
-pool VMs and goldens of such a device that nobody asked for, and a missing golden starts `agent-runner image build`
-in the background (`start_build`). While a valid central certificate names this installation (`central.role.current`,
-ADR-538 section 1) it keeps no pool VM (`VmEnv.pool_size`), nor while the hub's newest device state names no warm
-reserve VMs (`warm_pool`, the switch `warm_vm_pool`, ADR-1824; `warm_pool_of`).
+it gets `vm.on_demand`: no golden until a VM session needs one; a step of `vm-upkeep` removes the
+goldens of such a device that nobody asked for, and a missing golden starts `agent-runner image build`
+in the background (`start_build`).
 Every VM state change becomes an outbox item `vm_state` (RUN-02 `runtime(context).enqueue`, then the pusher is
-woken) and brings the next heartbeat forward (`WsClient.beat_soon`: the capacity, e.g. `pool_ready`, changed); a
+woken) and brings the next heartbeat forward (`WsClient.beat_soon`: the capacity changed); a
 device that is not enrolled has no outbox, its `vm_state` items are written as fact lines to the log. Once the daemon
-is stopping (`context.stopping`, set on SIGTERM before the shutdown hooks run) no pool or hot-path clone is started
+is stopping (`context.stopping`, set on SIGTERM before the shutdown hooks run) no clone is started
 (decisions KOR-03).
 """
 
@@ -38,7 +38,6 @@ from pathlib import Path
 from typing import Any, cast
 
 from agent_runner import admission, registry
-from agent_runner.central import role
 from agent_runner.errors import RunnerError
 from agent_runner.failplace import PassAlarm, guarded
 from agent_runner.host import cli_program
@@ -62,10 +61,10 @@ from agent_runner.vm.guest_hub import SessionLinks
 from agent_runner.vm.hostload import HostLoad
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.on_demand import OnDemand
-from agent_runner.vm.pool import VmEnv, VmSettings, warm_pool_named, warm_pool_unreadable
+from agent_runner.vm.pool import VmEnv, VmSettings
 from agent_runner.vm.records import TokenStore
 
-POOL_INTERVAL_S = 60.0
+UPKEEP_INTERVAL_S = 60.0
 HEALTH_INTERVAL_S = 5.0
 IDLE_INTERVAL_S = 60.0
 MANAGER_KEY = "_vm_manager"
@@ -117,24 +116,6 @@ def figures_of(context: Any, providers: list[Any]) -> Any:
     return figures
 
 
-def warm_pool_of(context: Any) -> bool | None:
-    """The hub's `warm_pool` of the newest device state of this daemon (`vm.pool.warm_pool_named`, ADR-1824): None
-    while there is none yet."""
-    from agent_runner.model.gateways import running_service  # noqa: PLC0415 - the session area builds the service
-
-    service = running_service(context)
-    return warm_pool_named(None if service is None else service.env.desired)
-
-
-def warm_pool_unreadable_of(context: Any) -> bool:
-    """Whether the newest device state of this daemon names `warm_pool` with a value that is no boolean
-    (`vm.pool.warm_pool_unreadable`, ADR-1824)."""
-    from agent_runner.model.gateways import running_service  # noqa: PLC0415 - the session area builds the service
-
-    service = running_service(context)
-    return warm_pool_unreadable(None if service is None else service.env.desired)
-
-
 def build_manager(context: Any) -> VmManager:
     config = context.config
     log = functools.partial(_line, context)
@@ -152,10 +133,9 @@ def build_manager(context: Any) -> VmManager:
         sync.ws.beat_soon()
 
     # the central executor's Linux host runs no VM at all (`Config.container_host`): its Lima answers every call as
-    # missing and it keeps no warm VM, whatever a central certificate says (ADR-538 sections 1 and 2)
-    free = vm_free(context)
-    limactl = lima.refused_limactl if free else functools.partial(lima.run_limactl, env=dict(context.host.env))
-    central = (lambda: True) if free else functools.partial(role.current, context)
+    # missing (ADR-538 sections 1 and 2)
+    run = functools.partial(lima.run_limactl, env=dict(context.host.env))
+    limactl = lima.refused_limactl if vm_free(context) else run
     env = VmEnv(
         lima=lima.Lima(limactl, prefix=config.vm_prefix),
         db=context.pool,
@@ -177,9 +157,6 @@ def build_manager(context: Any) -> VmManager:
         measured_now_mib=fresh_used_mib,
         host_load=HostLoad().measure,
         golden_records=config.home / "golden",
-        central=central,
-        warm_pool=functools.partial(warm_pool_of, context),
-        warm_pool_unreadable=functools.partial(warm_pool_unreadable_of, context),
         allocated_of=lambda name: allocated_bytes(Path(home) / name),
     )
     env.session_room = room.checker(
@@ -200,7 +177,7 @@ def build_manager(context: Any) -> VmManager:
     manager = VmManager(env, retire=Retire(context, retire_hooks(), log))
     identity = getattr(context, "identity", None)
     if getattr(getattr(identity, "device", None), "kind", None) == "org":
-        # an own device: no golden and no pool VM until a VM session needs one (`vm.on_demand`, HOT-50 rule)
+        # an own device: no golden until a VM session needs one (`vm.on_demand`, HOT-50 rule)
         manager.on_demand = OnDemand(env, config.home, build=functools.partial(start_build, context))
     return manager
 
@@ -271,7 +248,7 @@ def vm_free(context: Any) -> bool:
     return bool(getattr(getattr(context, "config", None), "container_host", False))
 
 
-async def run_pool(context: Any) -> None:
+async def run_upkeep(context: Any) -> None:
     if vm_free(context):
         await context.stopping.wait()
         return
@@ -282,16 +259,16 @@ async def run_pool(context: Any) -> None:
         await manager.reconcile()
     guard = _pass(context)
     while not context.stopping.is_set():
+        await guard("reserve_pass", manager.reserve_pass())
         if manager.on_demand is not None:
             await guard("on_demand_clean", manager.on_demand.clean_pass())
-        await guard("refill", manager.refill())
         await guard("missing_pass", manager.missing_pass())
         await guard("golden_switch", manager.golden_switch.run_pass())
         await guard("golden_cleanup", manager.golden_cleanup.run_pass())
         await guard("dedicated_pass", manager.dedicated_pass())
         await guard("replace_pass", manager.replace_pass())
         await guard("rebuild_pass", manager.rebuild_pass())
-        await manager.wait_refill(POOL_INTERVAL_S)
+        await manager.wait_upkeep(UPKEEP_INTERVAL_S)
 
 
 async def run_idle(context: Any) -> None:
@@ -311,4 +288,4 @@ async def run_idle(context: Any) -> None:
         await sleep(HEALTH_INTERVAL_S)
 
 
-TASKS = [TaskSpec("vm-pool", run_pool), TaskSpec("vm-idle", run_idle), TaskSpec("vm-class", device_class.run)]
+TASKS = [TaskSpec("vm-upkeep", run_upkeep), TaskSpec("vm-idle", run_idle), TaskSpec("vm-class", device_class.run)]

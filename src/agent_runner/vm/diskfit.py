@@ -70,13 +70,13 @@ class Disk:
     allocated_bytes: int | None
     """The blocks allocated to it now; None: not measured."""
     work_volume: bool
-    """It lies on the work volume (a work, test, CI or browser VM or a pool entry of the work VMs); false: in the
+    """It lies on the work volume (a work, test, CI or browser VM); false: in the
     container outside it (a session VM)."""
     shared_bytes: int | None = None
     """At most this many of `allocated_bytes` are shared with another file: the allocated bytes of the base it was
     cloned from (0: a disk of its own); None: not known, nothing is deducted."""
     name: str = ""
-    """The Lima name of its work VM or pool entry (`Figures.written_mib`); empty: not named."""
+    """The Lima name of its work VM (`Figures.written_mib`); empty: not named."""
 
     @property
     def own_bytes(self) -> int:

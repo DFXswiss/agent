@@ -1,5 +1,5 @@
 {
-  "ceiling": 15,
+  "ceiling": 14,
   "names": {
     "agent_runner.workvm.image": {
       "KEEP_READY": "WV-28"
@@ -9,7 +9,6 @@
       "BROWSE_TIMEOUT": "RV-10",
       "CAPTURE_TIMEOUT": "WV-27",
       "HEALTH_TIMEOUT": "WV-44",
-      "POOL_HEALTH_TIMEOUT": "WV-16",
       "READY_TIMEOUT": "WV-26",
       "SLOW_QUEUE_SECONDS": "WV-44",
       "START_JOIN_SECONDS": "WV-06",

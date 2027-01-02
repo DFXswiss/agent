@@ -165,7 +165,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
 
 async def live_run(args: argparse.Namespace, token: str) -> dict[str, Any]:
     out: dict[str, Any] = {"model": MODEL, "upstream": UPSTREAM}
-    async with runner_vms(args.golden, args.prefix, pool_size=0) as runner:
+    async with runner_vms(args.golden, args.prefix) as runner:
         wg = uuid7()
         row = await runner.manager.ensure_vm(ORG, wg)
         sid = uuid7()

@@ -26,7 +26,7 @@
    same task and repository is queued, starting or running on this device - `limit_exceeded`, not retried, with a
    sentence that names the run it waits for (`second_heavy`). The device does not know the pull request of a run: the
    task and the repository the command names stand for it, and a command that names none counts for every repository.
-3. **VM**: a fresh VM of scope `run` (`WorkVms.obtain`: warm pool, else the FIFO queue and a cold clone); a failed
+3. **VM**: a fresh VM of scope `run` (`WorkVms.obtain`: the FIFO queue and a clone); a failed
    start fails the operation (retryable: nothing ran). `ready_ms` is measured from here. Its cores are the larger of
    the requested `cpus` and what the resource declaration of the command's script in the exported workspace needs
    (`resources.declared`, ADR-390); neither: the hub's default size (`default_cpus`, 1 core, KONZEPT E-84 point 2).

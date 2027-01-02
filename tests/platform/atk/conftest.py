@@ -172,7 +172,7 @@ def required(name: str) -> str:
 
 
 async def provision(lima: Lima, golden: str, home: Path, index: int) -> LimaVm:
-    settings = VmSettings(cpus=4, memory_mib=8192, disk_gib=20, pool_size=0, memory_reserve_mib=0, vm_idle_seconds=3600)
+    settings = VmSettings(cpus=4, memory_mib=8192, disk_gib=20, memory_reserve_mib=0, vm_idle_seconds=3600)
     env = VmEnv(lima=lima, db=None, settings=settings, tokens=TokenStore(home), physical_mib=lambda: 0)
     token = secrets.token_urlsafe(32)
     vm_id = f"vm-{secrets.token_hex(4)}"

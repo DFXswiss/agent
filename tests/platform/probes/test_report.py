@@ -15,7 +15,7 @@ from probelib.report import (
     verdict,
     write_csv,
 )
-from probelib.timeline import CLONE_STEPS, POOL_STEPS
+from probelib.timeline import CLONE_STEPS
 
 
 def clone_run(offset: float) -> dict[str, float]:
@@ -58,7 +58,7 @@ def test_summarize_reports_a_missed_budget() -> None:
 
 def test_summarize_needs_runs() -> None:
     with pytest.raises(ValueError, match="no runs"):
-        summarize_path([], POOL_STEPS, total_budget_s=3.0)
+        summarize_path([], CLONE_STEPS, total_budget_s=8.5)
 
 
 def test_summarize_series() -> None:

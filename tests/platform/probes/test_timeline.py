@@ -1,4 +1,4 @@
-"""Step breakdown of the clone and pool paths against the budgets of 05-runner.md section 6.1."""
+"""Step breakdown of the clone path against the budgets of 05-runner.md section 6.1."""
 
 from __future__ import annotations
 
@@ -6,8 +6,6 @@ import pytest
 from probelib.timeline import (
     CLONE_MARKS,
     CLONE_STEPS,
-    POOL_MARKS,
-    POOL_STEPS,
     MarkError,
     Step,
     check_order,
@@ -51,22 +49,19 @@ def test_clone_steps() -> None:
     check_order(CLONE_RUN, CLONE_MARKS)
 
 
-def test_pool_steps_and_optional_marks() -> None:
-    run = {key: value - 5.6 for key, value in CLONE_RUN.items() if key in POOL_MARKS and key != "begin"}
-    run["begin"] = 0.0
+def test_optional_marks() -> None:
+    run = dict(CLONE_RUN)
     del run["answered"]
-    found = step_durations(run, POOL_STEPS)
+    found = step_durations(run, CLONE_STEPS)
     assert "answered" not in found
-    assert found["vm_ready"] == pytest.approx(0.05)
-    assert end_to_end(run) == pytest.approx(1.25)
-    check_order(run, POOL_MARKS)
+    assert end_to_end(run) == pytest.approx(6.85)
+    check_order(run, CLONE_MARKS)
 
 
 def test_budgets_follow_the_specification() -> None:
     budgets = {step.name: step.budget_s for step in CLONE_STEPS if step.budget_s is not None}
     assert budgets == {"vm_ready": 6.0, "sandbox": 0.3, "tui_start": 2.0, "prompt_accept": 0.5}
-    assert {step.name: step.budget_s for step in POOL_STEPS}["vm_ready"] == 0.1
-    assert all(step.reference for step in (*CLONE_STEPS, *POOL_STEPS))
+    assert all(step.reference for step in CLONE_STEPS)
 
 
 def test_missing_required_mark() -> None:

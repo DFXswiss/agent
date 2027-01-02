@@ -22,8 +22,8 @@
   at once (a tool call answers `params_invalid` with the same sentence, `TOOL_SIZE_ERROR`). A request or start that
   names no size gets the default the hub names in the device state (`default_cpus`, 1 core, `Deps.default_cpus`;
   KONZEPT E-84 point 2, owner decision of 2026-12-15), for every guest; that default never replaces a VM the scope has,
-  and without the hub's value the start fails visibly (`vm_size.DEFAULT_MISSING`). Pool entries have
-  `POOL_CPUS`, a login VM `LOGIN_CPUS`; a new row names no size name (stored rows keep theirs).
+  and without the hub's value the start fails visibly (`vm_size.DEFAULT_MISSING`). A login VM has
+  `LOGIN_CPUS`; a new row names no size name (stored rows keep theirs).
 - **size from the script** (ADR-390, `resources`): `workvm_exec` reads the resource declaration of the script its
   command runs (the files through the guest's export of listed paths) before it chooses or obtains the VM, and the
   implicit start, `workvm.request` with `command` and the size check of an existing VM use the larger of the declared
@@ -55,12 +55,12 @@
   job starts the VM's helper must relay an agent socket (`jobs.SSH_HELPER`, else `unavailable` with `OLD_SSH_HELPER`),
   each key is asked from the hub and opened on this device, and the relay is ready (`SSH_RELAY` otherwise); a job that
   then does not start ends its forwarding at once (`not_started`). The keys never go to the VM.
-- **slots** (ADR-059 addendum 4, 05-runner.md section 3.7): a slot is held only by a VM that is not stopped (and by a
-  pool entry). A stopped VM keeps its disk in its slot's Lima home and starts again in that slot when the slot is
+- **slots** (ADR-059 addendum 4, 05-runner.md section 3.7): a slot is held only by a VM that is not stopped. A
+  stopped VM keeps its disk in its slot's Lima home and starts again in that slot when the slot is
   free; a new VM prefers the free slot with the fewest stopped VMs. The queue (`queue`, mirrored in
   `runner.workvm_wait`) is FIFO: a request goes when every request before it is a stopped VM whose own slot another VM
   holds; a slot that becomes free wakes the waiting requests at once (`_wake`), not only at the next poll. The
-  accounts only isolate: when every slot is held while the host has room, a ready pool entry or the least recently
+  accounts only isolate: when every slot is held while the host has room, the least recently
   used idle VM gives its slot back at once (`_free_a_slot`, stopped `idle`, disk kept) - a request never waits for a
   slot an idle VM holds (owner, 2026-12-03). A VM taken up after a restart keeps its real last use (`_adopt`).
 - **release** (`workvm.release` executor) and `delete`: `limactl delete -f`, row `deleted`. A subagent releases only
@@ -110,7 +110,7 @@
   call of the resumed session starts it again (`_resume`) through the queue, in its own slot.
 - **run VMs** (scope `run`, `obtain_run_vm`): one fresh VM per `test.run` of `agent_runner.workvm.testrun`.
 - **hard lifetime** (ADR-1849, `lifetime`): a VM of scope `run` or `ci` remembers when it was allocated on the host's
-  monotonic clock (`allocated_at`: its row inserted with a slot, or a pool entry assigned - after the queue), and
+  monotonic clock (`allocated_at`: its row inserted with a slot - after the queue), and
   `run_lifetime` answers the policy the hub names (`Deps.run_lifetime`; `lifetime.PolicyMissing` for a malformed
   value); its owner (`testrun`, `ci.area`) ends it by then and confirms its deletion (`gone`).
 - **browser VMs** (scope `browser`): the VM of a session's platform browser (`agent_runner.workvm.browser`).
@@ -204,7 +204,6 @@ from agent_runner.vm.lima import (
     hand_over,
     settled,
 )
-from agent_runner.vm.pool import warm_pool_fields, warm_pool_state
 from agent_runner.workvm import (
     firewall,
     full_suite,
@@ -239,8 +238,6 @@ READY_POLL_S = (0.5, 1.0, 2.0)
 probe is a `limactl shell` through `sudo` with its processes and user lookups, so a VM that does not answer at once is
 asked at most every 2 s instead of every 0.5 s (2026-12-22, a production runner device whose directory service hung).
 `limactl start` waits for the guest's SSH itself, so the first probe usually answers and no wait is taken."""
-POOL_CPUS = 4
-"""The cores of a work VM pool entry (spec 11 section 7); a request of other cores is cloned on demand."""
 LOGIN_CPUS = 4
 """The cores of a login VM (`obtain_login`)."""
 TOOL_SIZE_ERROR = "params_invalid"
@@ -249,8 +246,8 @@ the cores, or no default size from the hub for a VM it must obtain): the closed 
 `mcp/objects.json#/$defs/tool_error` has no `vm_size_invalid`, so the call answers `params_invalid` with the fixed
 sentence and the reason of `vm_size` (the guest refuses an out-of-range `cpus` itself, journal record
 `platform.refused` `vm_size_invalid`)."""
-POOL_HEALTH_TIMEOUT = 5.0
-POOL_PROBE_ID = "wvm-00000000"
+UNNAMED_ID = "wvm-00000000"
+"""The ID of the handle of an instance whose row is not known (`WorkVms._unnamed`)."""
 NO_ID = "00000000-0000-0000-0000-000000000000"
 NO_IMAGE = "image"
 """`start_refusal`: the device has no ready image and boundary for a new VM."""
@@ -261,8 +258,6 @@ POLL_AFTER = "poll_after_ms"
 """The field of a waiting work start's answer in which the hub names how soon it is to be asked again (`poll_after`)."""
 POLL_AFTER_MIN = 0.05
 """The shortest wait between two polls, whatever an answer names, in seconds."""
-GRANT_YIELD = "grant_yield"
-"""The hub's grant that orders the ready agent pool VMs to give their disk to the start (WORK-DISK.md)."""
 PLACED = "placed"
 """The hub's answer to a work start whose VM it placed on a device it chose (`Deps.placed`, ML-18)."""
 NO_ANSWER = ""
@@ -682,7 +677,6 @@ class Settings:
     queue_seconds: int
     ssh_port_base: int
     test_mode: bool
-    pool_size: int = 0
     keep_stopped_seconds: int = 86_400
     """How long a stopped VM keeps its disk before it is deleted (`decisions.idle.workvm_keep_stopped_s`, ADR-059
     addendum 4)."""
@@ -691,7 +685,7 @@ class Settings:
     account entirely; `service.retired_slots`). Only their VMs are marked deleted without Lima."""
     vm_class: str = vm_size.DEFAULT_CLASS
     """`Config.vm_class`: the class of the device (`vm.device_class`); every work, test, browser, login and CI VM and
-    every pool entry gets the RAM and disk of its row of that class (`sizes`)."""
+    gets the RAM and disk of its row of that class (`sizes`)."""
     run_max_cpus: int | None = None
     """The cores of the largest VM of a `test.run`, of a CI check or placed here by the hub (`HUB_SIZED_SCOPES`): what
     the device physically has, or fewer where a person limited this one device (`service.run_max_cpus`); None:
@@ -783,9 +777,6 @@ class Waiter:
     when the queue deadline ends the wait (`_timed_out`); None while the hub named none (a hub before ML-16), and again
     from its first answer that is no wait."""
     grant: dict[str, Any] | None = None
-    yield_pool: bool = False
-    """The hub's grant ordered the ready agent pool VMs to give their disk to this start (`GRANT_YIELD`, WORK-DISK.md);
-    only then does its attempt claim them (`Deps.claim_agent_pool`)."""
     withdrawn: bool = False
     """Taken out for the cut of its task's turn (`withdraw`, ADR-631 section 6 step 3.3): it ends `device_short`."""
     left: asyncio.Event = field(default_factory=asyncio.Event)
@@ -966,7 +957,7 @@ class SlotState:
     cpu_load: float = 0.0
     """The host's CPU load per core."""
     disk_used_gib: int = 0
-    """The nominal disk of work VMs and pool entries, shown only: no quota bounds it (#1855), the device's measured
+    """The nominal disk of the work VMs, shown only: no quota bounds it (#1855), the device's measured
     figures decide (`Deps.disk_measured`)."""
     kinds: Mapping[str, tuple[int, int]] = field(default_factory=dict)
     """The device's admission: `{kind: (active instances, waiting requests)}` (05-runner.md section 3.8)."""
@@ -1166,9 +1157,9 @@ class Deps:
     device_name: Callable[[str], Awaitable[str | None]] = field(default_factory=lambda: _no_name)
     """The name of this device in an organization (its ID): the label of its `device.profile`, as `list_members`
     shows the device (`service.DeviceName`); None while it has none."""
-    disk_measured: Callable[[int], Awaitable[diskfit.Figures | None]] = field(default_factory=lambda: _no_disk_measured)
+    disk_measured: Callable[[], Awaitable[diskfit.Figures | None]] = field(default_factory=lambda: _no_disk_measured)
     """The device's measured disk figures (`service.disk_measured_of`, `agent_runner.vm.diskfit`, #1855): free space
-    per volume and what the disks there may still take, each pool entry with the GiB given; None: not measured."""
+    per volume and what the disks there may still take; None: not measured."""
     footprints_mib: Callable[[Sequence[int]], Awaitable[Mapping[int, int]]] = field(
         default_factory=lambda: _no_footprints
     )
@@ -1177,13 +1168,6 @@ class Deps:
     refresh_disk: Callable[[], Awaitable[int]] = field(default_factory=lambda: _no_refresh_disk)
     """Ask the slots' wrappers again for what their VM disks hold (`service.SlotAllocations.refresh`, #1855), outside
     every lock: the daemon task `workvm_disk`; the number of slots asked."""
-    agent_pool_gib: Callable[[], Awaitable[int]] = field(default_factory=lambda: _no_agent_pool_gib)
-    """The disk of the device's ready agent pool VMs (`vm.pool.Pool.ready_disk_gib`); only reported."""
-    claim_agent_pool: Callable[[], Awaitable[Callable[[], Awaitable[None]] | None]] = field(
-        default_factory=lambda: _no_agent_pool_claim
-    )
-    """Claim one ready agent pool VM for deletion on the hub's order (`vm.pool.Pool.claim_ready`, under the slot
-    lock); its result finishes the deletion after the lock. None: no ready agent pool VM."""
     spawn: Callable[[WorkVm, Sequence[str]], Awaitable[Any]] = field(default_factory=lambda: _no_spawn)
     """Starts a long-lived process in a VM (the relay of a job's SSH agent socket, ADR-904 stage S1d); default: none."""
     audit: Callable[[Mapping[str, Any]], Awaitable[None]] | None = None
@@ -1229,13 +1213,6 @@ class Deps:
     clear_templates: Callable[[int], Awaitable[None]] = field(default_factory=lambda: _no_templates)
     """Removes the templates of the slot's clone bases a crashed daemon left (`service.Bases.clear_templates`), once at
     the start of the daemon (`reconcile`) under the slot's base lock. Default: there are none."""
-    warm_pool: Callable[[], bool | None] = field(default_factory=lambda: _no_warm_pool)
-    """Whether the hub's device state names warm reserve VMs (`vm.pool.warm_pool_named`, ADR-1824): True keeps
-    `Settings.pool_size` ready entries, False keeps none and gives back those there are, None (no device state yet)
-    holds the pool as it is. Default: False, work VMs only on demand."""
-    warm_pool_unreadable: Callable[[], bool] = field(default_factory=lambda: _readable)
-    """Whether the device state names `warm_pool` with a value that is no boolean (`vm.pool.warm_pool_unreadable`):
-    `warm_pool` is False then, and the change is logged as `decision_missing`. Default: never."""
     checkpointed: Callable[[Sequence[str], datetime | None], Awaitable[bool]] = field(
         default_factory=lambda: _not_checkpointed
     )
@@ -1262,10 +1239,6 @@ def _asks_nowhere() -> bool:
 
 def _no_default_cpus() -> int | None:
     return None
-
-
-def _no_warm_pool() -> bool | None:
-    return False
 
 
 def _no_test_rule() -> tests_rule.Rule | None:
@@ -1668,7 +1641,7 @@ class StartTimes:
     cold: int = 0
     seconds: dict[str, float] = field(default_factory=lambda: dict.fromkeys(START_PHASES, 0.0))
     failures: int = 0
-    """Starts that failed in Lima or in the ready check (new VM, stopped VM, pool entry; HOT-42)."""
+    """Starts that failed in Lima or in the ready check (new VM, stopped VM; HOT-42)."""
     slow: int = 0
     """Starts that waited longer than `SLOW_QUEUE_SECONDS` in the queue (the alarm `workvm_start_wait`)."""
 
@@ -1763,7 +1736,7 @@ async def _no_name(_org_id: str) -> str | None:
     return None
 
 
-async def _no_disk_measured(_pool_gib: int) -> diskfit.Figures | None:
+async def _no_disk_measured() -> diskfit.Figures | None:
     return None
 
 
@@ -1774,13 +1747,6 @@ async def _no_footprints(_slots: Sequence[int]) -> Mapping[int, int]:
 async def _no_refresh_disk() -> int:
     return 0
 
-
-async def _no_agent_pool_gib() -> int:
-    return 0
-
-
-async def _no_agent_pool_claim() -> Callable[[], Awaitable[None]] | None:
-    return None
 
 
 class WorkVms:
@@ -1836,12 +1802,8 @@ class WorkVms:
         self.deps = deps
         self.space_short = False
         """The last `space_pass` found no room for a further start beside the reserve."""
-        self.pool_gib = deps.settings.sizes[POOL_CPUS][2]
         self.base_gib = 0
-        """The disk of the clone base of the current work image as last asked (`_clone_disks`); 0 before that."""
-        """The disk a pool entry holds: a pool clone of the current image's base (`_clone_disks`, set before every
-        pool fill and every disk check), until then that of the pool's cores; the disk sums count each entry with it
-        (`_disk_fits`, `Deps.disk_measured`, `slot_state`, `capacity.usage`)."""
+        """The disk of the clone base of the current work image as last asked (`_clone_disk_gib`); 0 before that."""
         self.locks: dict[str, asyncio.Lock] = {}
         self.queue: list[Waiter] = []
         # Cancellation handles only. No ordering or memory is reserved while the hub holds a ticket.
@@ -1871,13 +1833,7 @@ class WorkVms:
         """When `older_vms` last looked which of them still run (`time.monotonic`)."""
         self.slot_lock = deps.admission.lock
         """The device's one transaction (`Admission.lock`, shared with the workgroup VMs): held from choosing a free
-        slot to inserting its row (work VM or pool entry)."""
-        self.pool_wanted = asyncio.Event()
-        """Set when a pool entry was assigned: the daemon task refills the pool at once (`tasks.py`)."""
-        self.warm_seen: str | None = None
-        """The state of the hub's `warm_pool` (`on`, `off`, `unknown` or `unreadable`, `vm.pool.warm_pool_state`) the
-        last `pool_pass` saw (ADR-1824), so each change is logged once as `runner.workvm warm_pool state=<state>`
-        (`unreadable` with `cause=decision_missing`); None before the first pass."""
+        slot to inserting its row."""
         self.captures: dict[str, set[asyncio.Task[None]]] = {}
         """The memory-timeline sends of ended jobs per work VM (its teardown waits for them)."""
         self.mirror_locks: dict[tuple[str, str], asyncio.Lock] = {}
@@ -1931,15 +1887,15 @@ class WorkVms:
         (`hub_delay` of the refusal, `_guest_link`); None: it named none."""
         self.guest_links_seen = "off"
         """The state of the hub's `guest_links` (`on`, `off` or `unreadable`) the last health pass saw, so each change
-        is logged once as `runner.workvm guest_links state=<state>` (`unreadable` with `cause=decision_missing`), as
-        `warm_seen` for `warm_pool`; it starts at `off`, the state of every device whose hub names no links."""
+        is logged once as `runner.workvm guest_links state=<state>` (`unreadable` with `cause=decision_missing`); it
+        starts at `off`, the state of every device whose hub names no links."""
         self.own_ask_seen: str | None = None
         """How the hub's last read of the links named `own_ask_max_s` (`named`, `missing` or `unreadable`), so each
         change is logged once as `runner.workvm own_ask_max_s state=<state>` (`missing` and `unreadable` with
         `cause=decision_missing`); None before the first read that named a link."""
         self.allocated: dict[str, float] = {}
         """Per VM of a test or CI scope (`lifetime.SCOPES`): when it was allocated, on the host's monotonic clock
-        (`Deps.monotonic`) - its row inserted with a slot, or a ready pool entry assigned - until it is deleted
+        (`Deps.monotonic`) - its row inserted with a slot - until it is deleted
         (`allocated_at`, ADR-1849)."""
         self.kept_runs: set[str] = set()
         """The VMs of the test runs (`TestRuns.reconcile`) and CI checks (`checkkeep.spare`) that go on after a restart
@@ -2040,8 +1996,8 @@ class WorkVms:
         """The live VMs when this daemon started (`left_over`, taken once)."""
         self.alarm = PassAlarm(self._alarm_line, "workvm")
         """The alarm of the passes of `workvm`, `workvm_guard` and `workvm_health` (`failplace.PassAlarm`, HOT-59)."""
-        self.pool_cleared = False
-        """The pool entries and waits of the old daemon are gone (the first `reconcile`)."""
+        self.reserve_cleared = False
+        """The reserve VMs (`runner.workvm_pool`) and waits of the old daemon are gone (`reconcile`)."""
         self.runs_reconciled = False
         """The test runs of the old daemon were ended (`tasks.run_workvm`, once per daemon)."""
         self.placed_left = False
@@ -2087,7 +2043,7 @@ class WorkVms:
         return await records.live(self.deps.db, "starting", "running", "stopping", "deleting")
 
     async def active(self) -> int:
-        """Work VMs that are not stopped, CI VMs aside (a pool entry is not active: it is speculative)."""
+        """Work VMs that are not stopped, CI VMs aside."""
         return sum(1 for vm in await self._not_stopped() if vm.scope != CI_SCOPE)
 
     async def active_ci(self) -> int:
@@ -2162,19 +2118,18 @@ class WorkVms:
     async def volume_away(self) -> bool:
         """The volume of the slot homes is not in place on a device with slots: Lima finds no slot home, a listing is
         empty, a job list fails and a deletion counts as done. Every pass that stops or deletes VMs changes nothing
-        meanwhile: `slot_pass`, `reconcile`, `idle_pass`, `pressure_pass`, `sweep`, `pool_pass`, the pool part of
-        `give_way` (`capacity.reclaim`), the test runs' `TestRuns.reconcile`, the credit pass of the reconcile step
+        meanwhile: `slot_pass`, `reconcile`, `idle_pass`, `pressure_pass`, `sweep`, `space_pass`,
+        the test runs' `TestRuns.reconcile`, the credit pass of the reconcile step
         `reconcile.credit_pass`, the browser's `Browsers.idle_pass`, `Browsers.sweep` and `Browsers.credit_pass`, and
         the pass of the VMs the hub placed here (`PlacedTarget._pass`); the browser's three and the credit pass still
         end a VM the hub placed on another device (`placed_source`), which has no disk there.
         The one exception is `guard_pass`: a boundary that no longer holds ends every VM at once (spec 13
         section 6.4). Not passes, and not held: the teardowns of one VM that its own event decides (a release, a pause
         or the end of its session, the end of its task, test run, login or CI job, the failed start of a new VM, a
-        resize, a start that makes room - by deleting a pool entry or a stopped VM only while the volume is in place);
+        resize, a start that makes room - by deleting a stopped VM only while the volume is in place);
         the instance a deletion leaves on the volume meanwhile is deleted by the sweep as an orphan once it is back. A
-        start waits for the volume (`_ready_image`) and neither gives a pool entry's slot back nor deletes a stopped
-        VM for its disk while it is away (`_obtain`); the resume of a stopped VM waits and gives no pool entry's slot
-        back either (`_resume`, `_volume_back`).
+        start waits for the volume (`_ready_image`) and deletes no stopped VM for its disk while it is away (`_obtain`);
+        the resume of a stopped VM waits as well (`_resume`, `_volume_back`).
         The failed start of a stopped VM is held as well, unlike that of a new VM: a start that finds no instance
         deletes the VM only when it is gone (`instance_gone`), any other failed start only with the volume in place
         (`_start_stopped`, `_resume_held`).
@@ -2391,8 +2346,8 @@ class WorkVms:
             self.start_failed.pop(key, None)  # the scope that got the VM: its kept failure is stale
             # the declaration as `size_for` judged it on this device's class (its RAM that of the class's row)
             return self._result(got, created=False, started=started, choice=self._ran(choice.need, got, None, command))
-        # a start in flight of the scope's VM until this request answers (`_held_by`): also a pool VM handed over
-        # without a waiter, and after the start left the queue (`_leave`); the VM has no ID before its row: the scope
+        # a start in flight of the scope's VM until this request answers (`_held_by`), also
+        # after the start left the queue (`_leave`); the VM has no ID before its row: the scope
         with self._requesting(key):
             vm = await self.obtain(session, scope=scope, cpus=choice.cpus, implicit=implicit, triggered_by=triggered_by)
             self.start_failed.pop(key, None)
@@ -2678,8 +2633,7 @@ class WorkVms:
 
     async def obtain_login(self, request_id: str, *, cpus: int = LOGIN_CPUS) -> WorkVm:
         """A new running login VM for the login request (module docstring): only the device's availability is checked
-        (`workvm_unavailable`), then the warm pool or the capacity queue. The proof of an update asks for the cores of a
-        work VM, which the warm pool never has (`_from_pool`), so its VM is always cloned and started anew."""
+        (`workvm_unavailable`), then the capacity queue; its VM is always cloned and started anew."""
         image = await self._ready_image()
         holder = LocalSession(
             id=request_id,
@@ -2717,7 +2671,7 @@ class WorkVms:
         placed_unnamed: bool = False,
         volume_later: bool = False,
     ) -> WorkVm:
-        """A new running VM of the scope (formal checks, warm pool, else the FIFO queue and a cold clone), admitted as
+        """A new running VM of the scope (formal checks, then the FIFO queue and a clone), admitted as
         `kind` by the device's admission. `wait` False: no wait for the volume of the slot homes (inside a tool call,
         `_ready_image`). An ordinary scope is held to the hub's cap first (`within_cap`, ADR-1836). A work VM this
         device cannot take now is asked of the hub first (`_elsewhere`), but never one the hub placed here
@@ -2922,33 +2876,6 @@ class WorkVms:
                 if placed_unnamed:
                     self.placed_unnamed.add(vm_id)
 
-        async def from_pool() -> WorkVm | None:
-            pooled = await self._from_pool(
-                session,
-                scope,
-                cpus,
-                image,
-                implicit=implicit,
-                workvm_id=workvm_id,
-                triggered_by=triggered_by,
-                within=lambda: self.placed_within(placed_as, cpus),
-                placed=placed,
-            )
-            if pooled is not None:
-                self._allocate(pooled.id, scope)
-            return pooled
-
-        # a request of a moving task goes through the queue, where a cut decision holds it (`_queued`)
-        if (
-            self.deps.start_request is None
-            and not self.queue
-            and not self.deps.moves.closed(session.task_id, session.id)
-        ):
-            pooled = await from_pool()
-            if pooled is not None:
-                self._measured(pooled, {"queue": 0.0})
-                return pooled
-
         def build(slot: int) -> WorkVm:
             return self._row(
                 session,
@@ -2978,8 +2905,8 @@ class WorkVms:
             )
 
         memory_mib = self.deps.settings.sizes[_cores(cpus, self.deps.settings.vm_class)][1]
-        # the disk the clone gets: the disk checks reserve it, its row books it; a pool entry holds its own clone's
-        disk_gib, pool_gib = await self._clone_disks(cpus, image) if image else (0, 0)
+        # the disk the clone gets: the disk checks reserve it, its row books it
+        disk_gib = await self._clone_disk_gib(cpus, image) if image else 0
         waiter = Waiter(
             secrets.token_hex(8),
             kind=kind,
@@ -2995,9 +2922,8 @@ class WorkVms:
         )
 
         async def attempt() -> WorkVm | None:
-            """A ready pool entry (`running`, `POOL_CPUS` only), else a free slot with RAM and disk: the row
-            `build(slot)` (`starting`). A ready pool entry gives its slot, RAM and disk back to a request that does not
-            fit otherwise, the oldest stopped VM its disk - neither while the volume of the slot homes is away: the
+            """A free slot with RAM and disk: the row `build(slot)` (`starting`). The oldest stopped VM gives its disk
+            back to a request whose disk does not fit otherwise, not while the volume of the slot homes is away: the
             deletion would count as done while the disk stays out of sight (`volume_away`). Every try checks the hub's
             cap again (ADR-1836): a start that waited in the queue while the cap came takes nothing and fails with
             `vm_size_invalid` before it claims a slot, a VM the hub placed here the checks of its order's scope
@@ -3007,44 +2933,30 @@ class WorkVms:
             while True:
                 self.within_cap(scope, cpus)
                 self.placed_within(placed_as, cpus)
-                pooled = await from_pool()
-                if pooled is not None:
-                    return pooled
-                yielded: list[Callable[[], Awaitable[None]]] = []
-                inserted = None
-                try:
-                    async with self.slot_lock:
-                        slot = await self._free_slot()
-                        fits, free = await self._fits(memory_mib, waiter.admit, kind=kind)
-                        refused = self.deps.admission.refusals.get(kind)  # of this look: every look holds the lock
-                        disk = await self._disk_fits(disk_gib, cpus, pool_gib=pool_gib)
-                        if waiter.yield_pool and slot is not None and fits and not disk:
-                            disk = await self._yield_agent_pool(yielded, disk_gib, cpus, pool_gib)
-                        if fits and not disk and waiter.admit is not None:
-                            waiter.admit.reason = DISK  # the admission let it through; the device's disk holds it back
-                        if slot is not None and fits and disk:
-                            row = build(slot)
-                            waiter.workvm_id = row.id
-                            placed(row.id)
-                            try:
-                                inserted = await self._insert(row)
-                            except BaseException:  # no row: no purpose stays behind (`_unplaced`)
-                                self._unplaced(row.id)
-                                raise
-                            self._allocate(inserted.id, scope)  # its life starts here, after the queue (ADR-1849)
-                            # it boots: the next one sees its cores taken and its memory settling
-                            await self.deps.admission.started(
-                                kind, memory_mib=vm_footprint_mib(memory_mib), key=inserted.id
-                            )
-                finally:  # the claimed pool VMs go now, outside the hold, also when the hold failed (rows deleted)
-                    await self._finish_yielded(yielded)
-                if inserted is not None:
-                    return inserted
-                # while the volume is away no pool entry and no stopped VM goes: its deletion would count as done
-                if not await self.volume_away() and (
-                    await self._drop_one_pooled(free_mib=free, need_mib=memory_mib, disk_short=not disk)
-                    or (not disk and await self._drop_one_stopped())
-                ):
+                async with self.slot_lock:
+                    slot = await self._free_slot()
+                    fits, free = await self._fits(memory_mib, waiter.admit, kind=kind)
+                    refused = self.deps.admission.refusals.get(kind)  # of this look: every look holds the lock
+                    disk = await self._disk_fits(disk_gib)
+                    if fits and not disk and waiter.admit is not None:
+                        waiter.admit.reason = DISK  # the admission let it through; the device's disk holds it back
+                    if slot is not None and fits and disk:
+                        row = build(slot)
+                        waiter.workvm_id = row.id
+                        placed(row.id)
+                        try:
+                            inserted = await self._insert(row)
+                        except BaseException:  # no row: no purpose stays behind (`_unplaced`)
+                            self._unplaced(row.id)
+                            raise
+                        self._allocate(inserted.id, scope)  # its life starts here, after the queue (ADR-1849)
+                        # it boots: the next one sees its cores taken and its memory settling
+                        await self.deps.admission.started(
+                            kind, memory_mib=vm_footprint_mib(memory_mib), key=inserted.id
+                        )
+                        return inserted
+                # while the volume is away no stopped VM goes: its deletion would count as done
+                if not disk and not await self.volume_away() and await self._drop_one_stopped():
                     continue
                 if await self._make_room(memory_mib, free):
                     continue
@@ -3077,7 +2989,7 @@ class WorkVms:
         return vm
 
     def _measured(self, vm: WorkVm, phases: Mapping[str, float], held_back: str | None = None) -> None:
-        """Count the phases of a VM start (`start_times`) and log them (`start_phases`; pooled: no clone) with what held
+        """Count the phases of a VM start (`start_times`) and log them (`start_phases`) with what held
         it back last in the queue (`held_back`: `turn`, `cpu`, `memory`, `disk`, `slot`, or the reason the hub named for
         its ticket, `_hub_held`: `turn`, `busy`, `disk`, ...; `none`). A start that waited
         longer than `SLOW_QUEUE_SECONDS` raises the alarm (`_slow_start`)."""
@@ -3090,7 +3002,7 @@ class WorkVms:
         queue = phases.get("queue", 0.0)
         parts = " ".join(f"{phase}_ms={int(phases.get(phase, 0.0) * 1000)}" for phase in START_PHASES)
         self.deps.log(
-            f"runner.workvm start_phases workvm_id={vm.id} scope={vm.scope} pooled={int(not cold)} {parts}"
+            f"runner.workvm start_phases workvm_id={vm.id} scope={vm.scope} {parts}"
             f" total_ms={int(sum(phases.values()) * 1000)} held_back={held_back or 'none'}"
         )
         if queue > SLOW_QUEUE_SECONDS:
@@ -3119,8 +3031,8 @@ class WorkVms:
     async def _free_a_slot(self, slot: int | None = None) -> bool:
         """Every slot account is held while the host still has room (or `slot`, the own slot of a stopped VM, is held):
         the slot of the least recently used idle task or session VM (`idle`: no call, no job and not used for
-        `decisions.idle.workvm_s` or no working session) is given back - the VM is stopped (`idle`), its disk stays (a
-        ready pool entry gave its slot before: `_drop_one_pooled`, `_drop_pooled_in`). The accounts only isolate; they
+        `decisions.idle.workvm_s` or no working session) is given back - the VM is stopped (`idle`), its disk stays.
+        The accounts only isolate; they
         never hold a request back while an idle VM could give way (owner, 2026-12-03, the queue of up to six minutes
         after a restart). True when a slot was freed."""
         for vm in await self.idle():
@@ -3179,13 +3091,10 @@ class WorkVms:
                     # the hub did not answer this poll: the same ticket asks again, keeping its action and place
                     await self.deps.sleep(QUEUE_POLL)
                     continue
-                if state not in ("waiting", "moving", "grant", GRANT_YIELD):
+                if state not in ("waiting", "moving", "grant"):
                     raise await self._without_vm(waiter, _request_ended())
                 action = "poll"
-                # the order holds for the ticket's grant until the runner gives it back: a renewal of the same grant
-                # answers `grant` (an answer lost, a held waiter), a refusal or a wait ends it
-                waiter.yield_pool = state == GRANT_YIELD or (state == "grant" and waiter.yield_pool)
-                if state in ("grant", GRANT_YIELD) and not self._held(waiter):
+                if state == "grant" and not self._held(waiter):
                     waiter.admit = self.deps.admission.ticket(
                         waiter.kind, memory_mib, task_id=waiter.task_id, cpus=waiter.cpus
                     )
@@ -3195,7 +3104,6 @@ class WorkVms:
                     if found is not None:
                         return await self._granted(waiter, found)
                     action = "refuse"
-                    waiter.yield_pool = False  # the grant goes back: a new grant brings its own order
                     continue
                 await self.deps.sleep(poll_after(answer))
             raise await self._without_vm(waiter, _timed_out(waiter))
@@ -3429,7 +3337,7 @@ class WorkVms:
                             # only, not the clone and boot that follow
                             with contextlib.suppress(Exception):
                                 await records.wait_remove(self.deps.db, waiter.ticket)
-                            # every grant - a new VM, a pool entry, a stopped VM started again: the doctor reports the
+                            # every grant - a new VM, a stopped VM started again: the doctor reports the
                             # time since as `granted_s` and the release preflight judges by it (ADR-953); a
                             # measurement only, a failure is ignored
                             with contextlib.suppress(Exception):
@@ -3458,7 +3366,7 @@ class WorkVms:
                     await self._pause(released)
         except BaseException as error:
             # only the queue time-out above keeps the place; any other end - also a `timeout` that `attempt` raises for
-            # a slot taken meanwhile (`_insert`, `_from_pool`) - ends it (second review of bf842933), except an implicit
+            # a slot taken meanwhile (`_insert`) - ends it (second review of bf842933), except an implicit
             # start cancelled for a larger one of its scope (`_implicit`): that one continues the place
             if _resized():
                 self._keep_place(waiter, place)
@@ -3472,7 +3380,7 @@ class WorkVms:
     def _held(self, waiter: Waiter) -> bool:
         """A cut decision of the request's task runs, or decided the cut and `withdraw` has not run yet: the gate of
         the task is closed (`sessions.moving`, without an `await` before the decision checks anything). The request
-        takes nothing then - no pool entry, no slot - and does not hold back the requests behind it (`_turn`); what a
+        takes nothing then - no slot - and does not hold back the requests behind it (`_turn`); what a
         look that began before took waits for the decision (`_decided`). So no start of the task is granted between a
         cut decision and the withdrawal (ADR-631 section 6 step 3.3). Its admission ticket stays, though: during the
         decision window a held request's RAM still counts ahead of the requests behind it (a short window, accepted)."""
@@ -3507,8 +3415,7 @@ class WorkVms:
     async def _give_back(self, waiter: Waiter, vm: WorkVm) -> None:
         """What a withdrawn request took in its last look goes back before anything runs (ADR-631 section 6 step 3.3):
         a stopped VM it was about to start stays stopped with its disk, a new row that was not cloned yet is gone
-        (`session_ended`). A ready pool entry it was given already runs: it stays the task's VM, ended with the task's
-        sessions like every other."""
+        (`session_ended`)."""
         if vm.state == "starting" and waiter.slot is not None:
             await records.update(self.deps.db, vm.id, expect=("starting",), state="stopped")
         elif vm.state == "starting":
@@ -3679,7 +3586,7 @@ class WorkVms:
         """When the RAM is short for a VM of `memory_mib`, idle work VMs give way first (ADR-364: nobody waits or is
         refused while an idle VM could give the room back): True when one was stopped, so the request looks again."""
         need = vm_footprint_mib(memory_mib)
-        return free_mib < need and await self.give_way(need - free_mib, pool=False) > 0
+        return free_mib < need and await self.give_way(need - free_mib) > 0
 
     async def pressure_pass(self) -> int:
         """Watch the host while VMs run (ADR-364): when the memory the host really has free falls below the reserve
@@ -3713,8 +3620,7 @@ class WorkVms:
 
     async def _reclaimable(self) -> list[WorkVm]:
         """The stopped work VMs whose disk a start may take back, the oldest first: none whose disk is kept for a
-        placement (`_kept_for_hub`), so none of those is counted as room either (`disk_figures`,
-        `_yield_agent_pool`)."""
+        placement (`_kept_for_hub`), so none of those is counted as room either (`disk_figures`)."""
         return [vm for vm in await records.live(self.deps.db, "stopped") if not self._kept_for_hub(vm)]
 
     async def can_start(self, cpus: int, *, kind: str = WORK) -> bool:
@@ -3731,14 +3637,14 @@ class WorkVms:
         image = await self.available()
         if image is None:
             return NO_IMAGE
-        disk_gib, pool_gib = await self._clone_disks(cpus, image)
+        disk_gib = await self._clone_disk_gib(cpus, image)
         async with self.slot_lock:
             if await self._free_slot() is None:
                 return NO_SLOT
             verdict, _free = await self._judged(memory_mib, kind=kind)
             if not verdict.admitted:
                 return known_reason(verdict.reason) or MEMORY
-            return None if await self._disk_fits(disk_gib, cpus, pool_gib=pool_gib) else DISK
+            return None if await self._disk_fits(disk_gib) else DISK
 
     async def held_by_runs(self, cpus: int, reason: str | None) -> bool:
         """Whether the test runs that went on over the restart (`kept_runs`) hold the room for which a new VM of `cpus`
@@ -3754,7 +3660,7 @@ class WorkVms:
             return False
         _cpus, memory_mib, disk_gib = self.deps.settings.sizes[_cores(cpus, self.deps.settings.vm_class)]
         need_mib, start_mib = vm_footprint_mib(memory_mib), diskfit.start_gib(disk_gib) * 1024
-        disk = await self.deps.disk_measured(self.pool_gib)
+        disk = await self.deps.disk_measured()
         if disk is None:
             return False
         free_mib, room_mib = await self.deps.free_memory_mib(), disk.room_mib()
@@ -3778,7 +3684,7 @@ class WorkVms:
         room = await self.deps.free_memory_mib()
         # the VM's memory and its host share (its Lima helper, `vm.capacity.VM_HOST_MIB`), counted at its start; a work
         # VM a request waits for (`own`) has no other device: a busy CPU holds it back only while another start boots
-        # (`Demand.booting`); a CI VM, a look (`can_start`) and the pool refill keep the CPU as a hard bound
+        # (`Demand.booting`); a CI VM and a look (`can_start`) keep the CPU as a hard bound
         booting = None if own is None or kind == CI else sum(1 for waiter in self.queue if waiter.granted)
         verdict = await self.deps.admission.judge(
             Demand(kind, vm_footprint_mib(memory_mib), booting=booting), Device(free_mib=room), own
@@ -3814,7 +3720,7 @@ class WorkVms:
         return True
 
     async def slot_state(self) -> SlotState:
-        """The slots now: held (a VM that is not stopped, a pool entry), free, the stopped VMs and the waiting
+        """The slots now: held (a VM that is not stopped), free, the stopped VMs and the waiting
         requests - and the capacity that decides: RAM a new work VM may use, CPU load, disk in use."""
         total = self.deps.settings.slots
         held = len(await records.used_slots(self.deps.db))
@@ -3827,7 +3733,7 @@ class WorkVms:
             len(self.queue),
             memory_free_mib=max(0, await self.deps.free_memory_mib()),
             cpu_load=await self.deps.admission.cpu_load(),
-            disk_used_gib=await records.disk_in_use(self.deps.db, self.pool_gib),
+            disk_used_gib=await records.disk_in_use(self.deps.db),
             kinds=await self.deps.admission.summary(),
             unresponsive=self.unresponsive(),
             cpu_idle_cores=None if self.deps.admission.sample is None else self.deps.admission.sample.idle_cores,
@@ -3887,13 +3793,11 @@ class WorkVms:
         of a clone, `_clone_disk`). The disk checks reserve it and the row records it."""
         return max(self.deps.settings.sizes[_cores(cpus, self.deps.settings.vm_class)][2], base_gib)
 
-    async def _clone_disks(self, cpus: int, image: str) -> tuple[int, int]:
-        """The disk of a new clone of `cpus` cores and the disk of a pool entry, both clones of the base of `image`
-        (`_clone_gib`, kept as `pool_gib`); asked before `slot_lock`."""
+    async def _clone_disk_gib(self, cpus: int, image: str) -> int:
+        """The disk of a new clone of `cpus` cores from the base of `image` (`_clone_gib`); asked before `slot_lock`."""
         base_gib = await self.deps.base_disk_gib(image)
         self.base_gib = base_gib  # reported (`disk_figures`): no clone of this base gets less disk
-        self.pool_gib = self._clone_gib(POOL_CPUS, base_gib)
-        return self._clone_gib(cpus, base_gib), self.pool_gib
+        return self._clone_gib(cpus, base_gib)
 
     async def _insert(self, row: WorkVm) -> WorkVm:
         try:
@@ -3932,8 +3836,7 @@ class WorkVms:
         _lap(phases, "ready", lap)
         if asked.over():  # one step with the note: every end from now on finds it
             raise LimaError("lima_cut_off", "start")
-        if probe.id != POOL_PROBE_ID:
-            self.came_up.add(probe.id)
+        self.came_up.add(probe.id)
         return probe
 
     def _ask_start(self, lima_name: str) -> Asked:
@@ -3946,12 +3849,12 @@ class WorkVms:
 
     async def _asked_start(self, probe: WorkVm) -> Asked:
         """`_ask_start` for a new VM, before its clone. It is refused when the boundary does not hold (the request
-        looked before its wait in the queue) or when its row is `starting` no more: the guard or a release deleted it.
-        An entry of the pool has no row yet; one taken out meanwhile goes after its start (`_keep_started`)."""
+        looked before its wait in the queue) or when its row is `starting` no more: the guard or a release deleted
+        it."""
         asked = self._ask_start(probe.lima_name)
         if await self._boundary_holds():
-            current = None if probe.id == POOL_PROBE_ID else await records.get(self.deps.db, probe.id)
-            if probe.id == POOL_PROBE_ID or (current is not None and current.state == "starting"):
+            current = await records.get(self.deps.db, probe.id)
+            if current is not None and current.state == "starting":
                 return asked
             raise LimaError("lima_cut_off", "start")
         raise NoBoundary("lima_cut_off", "start")
@@ -3969,9 +3872,8 @@ class WorkVms:
         replaced or what the clone left cannot be deleted. A device keeps one work image (`image.KEEP_READY`), so a
         build may retire the image of a start at any moment until its clone ended: before its base is looked up
         (`workvm_image_missing`), while Lima creates the base from the exported disk or, in self mode, while it clones
-        the image instance. What the clone left goes, and the row names the new image. A pool entry fails instead
-        (`POOL_PROBE_ID`, no row yet), and the next refill makes it."""
-        if probe.id == POOL_PROBE_ID or (isinstance(error, WorkVmError) and error.code != "workvm_image_missing"):
+        the image instance. What the clone left goes, and the row names the new image."""
+        if isinstance(error, WorkVmError) and error.code != "workvm_image_missing":
             raise error
         ready = await records.ready_image(self.deps.db)
         if ready is None or ready == probe.image:
@@ -3997,7 +3899,7 @@ class WorkVms:
         (`Deps.base_disk_gib`); a base that is larger still - an older one whose replacement failed (`Bases`), or the
         image instance in self mode - is the safety net here, logged (`clone_disk`). A row records the disk the VM
         really holds (`disk_gib`), so the disk booking (`_disk_fits`, `records.disk_in_use`,
-        `vm.records.disk_promised`) counts it; a pool entry has no row before it is assigned (`_probe`). A base Lima
+        `vm.records.disk_promised`) counts it. A base Lima
         does not list by name (a foreign name) leaves the booked disk."""
         try:
             found = await blocking(lima.get, base)
@@ -4007,12 +3909,11 @@ class WorkVms:
         if base_gib <= probe.disk_gib:
             return probe
         self.deps.log(f"runner.workvm clone_disk workvm_id={probe.id} booked_gib={probe.disk_gib} base_gib={base_gib}")
-        if probe.id != POOL_PROBE_ID:
-            await records.update(self.deps.db, probe.id, disk_gib=base_gib)
+        await records.update(self.deps.db, probe.id, disk_gib=base_gib)
         return replace(probe, disk_gib=base_gib)
 
     async def _boot(self, vm: WorkVm, phases: dict[str, float]) -> WorkVm:
-        """Clone, start and wait for the `starting` row's VM (the cold path, empty pool or a larger size). It runs only
+        """Clone, start and wait for the `starting` row's VM. It runs only
         when its row is still `starting` then: one the guard or a release ended meanwhile is deleted. One the guard
         ended is refused for the boundary, also when that holds again by now (`guard_rounds`)."""
         rounds = self.guard_rounds
@@ -4038,101 +3939,24 @@ class WorkVms:
             if refused:
                 raise OperationFailed("workvm_unavailable", message=NO_BOUNDARY) from None
             raise OperationFailed("upstream_error", retryable=True, message=not_started(error)) from None
-        self.deps.log(
-            f"runner.workvm created workvm_id={vm.id} slot={vm.slot} cpus={vm.cpus} scope={vm.scope} pooled=0"
-        )
+        self.deps.log(f"runner.workvm created workvm_id={vm.id} slot={vm.slot} cpus={vm.cpus} scope={vm.scope}")
         return running
-
-    # -- warm pool (spec 11 section 7) -------------------------------------------------------------------------
-
-    async def _from_pool(
-        self,
-        session: LocalSession,
-        scope: str,
-        cpus: int,
-        image: str,
-        *,
-        implicit: bool,
-        workvm_id: str | None = None,
-        triggered_by: str | None = None,
-        within: Callable[[], None] = lambda: None,
-        placed: Callable[[str], None] = lambda _vm_id: None,
-    ) -> WorkVm | None:
-        """Assign a ready pool entry (a row update) when the cores are the pool's (`POOL_CPUS`); None: none fits or it
-        is unhealthy (then the request continues on the cold path). None as well while the pool keeps no entry
-        (`pool_target` 0: the hub names no warm reserve VMs, ADR-1824): the VM is cloned on demand, and an entry left
-        from before goes with the next `pool_pass`. `within`: the last check before the entry, which runs already, is
-        assigned (`placed_within` of a VM the hub placed here), with no await between them. `placed`: registers the
-        purpose of a VM the hub placed here (`placed_scopes`) inside the transaction that writes its running row, so no
-        sample - also one during the health check below - reads that row without it; an assignment that fails or takes
-        nothing takes it back (`_unplaced`), and an unhealthy VM keeps it for the sample of its end (`purpose_of`)."""
-        if self.pool_target() == 0 or cpus != POOL_CPUS:
-            return None
-        disk_gib = self._clone_gib(cpus, await self.deps.base_disk_gib(image))
-        registered: list[str] = []
-
-        def build(lima_name: str, slot: int) -> WorkVm:
-            row = self._row(
-                session,
-                scope=scope,
-                cpus=cpus,
-                image=image,
-                slot=slot,
-                lima_name=lima_name,
-                implicit=implicit,
-                triggered_by=triggered_by,
-                state="running",
-                workvm_id=workvm_id,
-                disk_gib=disk_gib,
-            )
-            placed(row.id)  # in the transaction of the row, before any sample can read it
-            registered.append(row.id)
-            return row
-
-        within()  # a VM the hub placed here: the last check of its order's scope, no await before it is assigned
-        try:
-            vm = await records.pool_assign(self.deps.db, image, self.deps.settings.sizes[cpus][1], disk_gib, build)
-        except RunnerError:
-            self._unplaced(*registered)
-            raise OperationFailed("timeout", retryable=True, message="The work VM slot was taken; try again.") from None
-        except BaseException:
-            self._unplaced(*registered)
-            raise
-        if vm is None:
-            self._unplaced(*registered)
-            return None
-        # its work starts now and touches the guest's memory: it settles (ADR-364 addendum of 2026-12-15)
-        self.deps.admission.settle(vm_footprint_mib(vm.memory_mib), vm.id)
-        self.pool_wanted.set()
-        result = await self.deps.shell_for(vm)(
-            jobs.list_argv(), stdin=None, timeout=POOL_HEALTH_TIMEOUT, limit=jobs.LIST_LIMIT
-        )
-        if result.returncode != 0:
-            self.deps.log(f"runner.workvm pool_unhealthy workvm_id={vm.id} slot={vm.slot}")
-            # its purpose stays for the sample of its end, which takes it out (`purpose_of`, `_forget_gone`)
-            await self._remove(vm, reason="failed")
-            self.allocated.pop(vm.id, None)
-            return None
-        self.deps.log(
-            f"runner.workvm created workvm_id={vm.id} slot={vm.slot} cpus={vm.cpus} scope={vm.scope} pooled=1"
-        )
-        return vm
 
     def _unplaced(self, *vm_ids: str) -> None:
         """The purpose of placed VMs whose row never became visible goes (`placed_scopes`, `placed_unnamed`): an insert
-        or a pool assignment that failed or took nothing."""
+        that failed."""
         for vm_id in vm_ids:
             self.placed_scopes.pop(vm_id, None)
             self.placed_unnamed.discard(vm_id)
 
-    def _probe(self, entry: Pooled, disk_gib: int) -> WorkVm:
-        """A row-shaped handle of a pool entry of `disk_gib` (`_clone_gib`) for Lima and the shell (no row exists
-        before it is assigned)."""
-        cpus, memory_mib, _cores_gib = self.deps.settings.sizes[POOL_CPUS]
+    def _unnamed(self, name: str, slot: int) -> WorkVm:
+        """A row-shaped handle for the shell of an instance whose row is not known (`_guard_rest`)."""
+        cpus, memory_mib, disk_gib = self.deps.settings.sizes[LOGIN_CPUS]
+        now = self.deps.now()
         return WorkVm(
-            id=POOL_PROBE_ID,
-            lima_name=entry.lima_name,
-            slot=entry.slot,
+            id=UNNAMED_ID,
+            lima_name=name,
+            slot=slot,
             scope="task",
             task_id=NO_ID,
             session_id=None,
@@ -4145,161 +3969,59 @@ class WorkVms:
             cpus=cpus,
             memory_mib=memory_mib,
             disk_gib=disk_gib,
-            image=entry.image,
-            state=entry.state,
-            created_at=entry.created_at,
-            last_used_at=entry.created_at,
+            image="",
+            state="running",
+            created_at=now,
+            last_used_at=now,
             stopped_at=None,
         )
 
-    def pool_target(self) -> int:
-        """The ready entries to keep now: `Settings.pool_size` while the hub's device state names warm reserve VMs
-        (`Deps.warm_pool` True, ADR-1824), none otherwise."""
-        return self.deps.settings.pool_size if self.deps.warm_pool() is True else 0
-
-    async def pool_pass(self) -> int:
-        """Keep `pool_target` ready VMs of `POOL_CPUS` cores of the current image (entries of another image, or all when
-        no image is offered, go); never while a request waits, never into the RAM of the last free such VM. Starts at
-        most one entry per pass so the other passes of the daemon task never wait behind a long refill; when more are
-        missing it sets `pool_wanted` for the next pass at once. Returns the number of entries started (0 or 1).
-        Nothing while the volume of the slot homes is away (`volume_away`): no image is offered then, every entry would
-        go and its deletion count as done while its disk stays.
-
-        While the hub's device state names no warm reserve VMs (`Deps.warm_pool` False, ADR-1824) it starts none and
-        gives back every entry there is (`_warm_switch`, `_drop`: only the caller whose removal took the row deletes
-        the VM, so an entry `_from_pool` assigned meanwhile stays a work VM); while it has named nothing yet (None) it
-        holds the pool as it is. An entry whose start ends after the switch went off goes at once instead of becoming
-        ready (`_keep_started`)."""
-        self.pool_wanted.clear()  # also while held: a set wish would make the daemon round loop without its wait
-        size = await self._warm_switch()
-        if size == 0 or await self.volume_away():
-            return 0
-        image = await self.available()
-        memory_mib = self.deps.settings.sizes[POOL_CPUS][1]
-        disk_gib = None if image is None else (await self._clone_disks(POOL_CPUS, image))[0]  # before `slot_lock`
-        for entry in await records.pool(self.deps.db):
-            # an entry of another image or of another class of the device (its RAM), one made before its disk was
-            # recorded (an upgrade, even with the same image) or one with less disk than a clone gets now is never
-            # handed out; one cloned from a larger base keeps its truthful larger disk
-            if (
-                entry.image != image
-                or entry.memory_mib != memory_mib
-                or entry.disk_gib is None
-                or disk_gib is None
-                or entry.disk_gib < disk_gib
-            ):
-                await self._step("pool_pass", "pool_entry", self._drop(entry))
-        if image is None or disk_gib is None or self.queue:
-            return 0
-        async with self.slot_lock:
-            slot = await self._free_slot()
-            if (
-                len(await records.pool(self.deps.db)) >= size
-                or slot is None
-                or not (await self._fits(2 * memory_mib))[0]
-                or not await self._disk_fits(2 * disk_gib, POOL_CPUS, count=2, pool_gib=disk_gib, spare=1)
-            ):
-                return 0
-            lima_name = self.deps.lima_for(slot).name(_lima_suffix())
-            entry = Pooled(lima_name, slot, image, memory_mib, "starting", self.deps.now(), disk_gib)
-            await records.pool_add(self.deps.db, entry)
-        begun = time.monotonic()
-        try:
-            cloned = await self._clone_and_start(self._probe(entry, disk_gib))
-        except Exception as error:  # any failure: the entry goes, so it never holds its slot (HOT-59)
-            self.start_times.failures += 1
-            cause = failure(error) if isinstance(error, (LimaError, WorkVmError)) else self._unexpected(error)
-            self.deps.log(f"runner.workvm pool_failed slot={slot} {cause}")
-            await self._drop(entry)
-            return 0
-        # the entry records the disk its clone really got: a base larger than expected gave it more (`_clone_disk`)
-        if not await self._keep_started(entry, cloned.disk_gib):
-            return 0
-        self.deps.log(f"runner.workvm pool_ready slot={slot} start_ms={int((time.monotonic() - begun) * 1000)}")
-        if len(await records.pool(self.deps.db)) < size:
-            self.pool_wanted.set()
-        return 1
-
-    async def _warm_switch(self) -> int:
-        """`pool_target` after carrying out the hub's `warm_pool` (ADR-1824): each change is logged once
-        (`runner.workvm warm_pool state=on|off|unknown`, a value that is no boolean as `state=unreadable
-        cause=decision_missing`), and while it is off every entry is given back (`_drop`), not
-        while the volume of the slot homes is away (`volume_away`); unknown (no device state yet) touches nothing."""
-        warm = self.deps.warm_pool()
-        state = warm_pool_state(warm, self.deps.warm_pool_unreadable())
-        if state != self.warm_seen:
-            self.warm_seen = state
-            line = " ".join(f"{key}={value}" for key, value in warm_pool_fields(state).items())
-            self.deps.log(f"runner.workvm warm_pool {line}")
-        if warm is False and not await self.volume_away():
-            for entry in await records.pool(self.deps.db):
-                await self._step("pool_pass", "pool_entry", self._drop(entry))
-        return self.pool_target()
-
-    async def _keep_started(self, entry: Pooled, disk_gib: int) -> bool:
-        """Mark the started entry ready with the disk its clone really got (`disk_gib`); False when it went while it
-        started (guard, restart: its VM goes too) or the hub switched the reserve off meanwhile (ADR-1824: the entry and
-        its VM go)."""
-        if not await records.pool_ready(self.deps.db, entry.lima_name, self.deps.now(), disk_gib):
-            await self._delete_instance(entry)
-            return False
-        if self.deps.warm_pool() is False:
-            await self._drop(entry)
-            return False
-        return True
-
     async def _drop(self, entry: Pooled) -> None:
-        """Remove the entry, then its VM: only the caller whose removal took the row deletes the instance (a
-        concurrent assignment turned it into a work VM)."""
+        """Delete a reserve VM an earlier daemon left: the entry first, then its VM. An instance Lima did not delete
+        has no row any more, so the sweep deletes it as an orphan (`_delete_orphans`)."""
         if await records.pool_remove(self.deps.db, entry.lima_name):
             await self._delete_instance(entry)
             self._wake()
 
     async def _delete_instance(self, entry: Pooled, *, bases: bool = True) -> bool:
-        """Delete the instance of an entry taken out of the pool; False when Lima did not (its VM may still run).
+        """Delete the instance of a reserve entry that was taken out; False when Lima did not (its VM may still run).
         `bases` False: the clone bases of its slot are left to the sweep (`_end_bases` asks the store)."""
         if self._beyond(entry):  # no Lima as its account (HOT-57)
             kind = "retired" if self._retired(entry) else "unavailable"
-            self.deps.log(f"runner.workvm pool_slot_{kind} slot={entry.slot}")
+            self.deps.log(f"runner.workvm reserve_slot_{kind} slot={entry.slot}")
             return True
         try:
             await blocking(self.deps.lima_for(entry.slot).delete, entry.lima_name)
         except LimaError as error:
-            self.deps.log(f"runner.workvm pool_delete_failed slot={entry.slot} {failure(error)}")
+            self.deps.log(f"runner.workvm reserve_delete_failed slot={entry.slot} {failure(error)}")
         except Exception as error:  # the sweep deletes the instance as an orphan later (HOT-59)
-            self.deps.log(f"runner.workvm pool_delete_failed slot={entry.slot} {self._unexpected(error)}")
+            self.deps.log(f"runner.workvm reserve_delete_failed slot={entry.slot} {self._unexpected(error)}")
         else:
+            self.deps.log(f"runner.workvm reserve_deleted slot={entry.slot} instance={entry.lima_name}")
             if bases:
                 await self._end_bases(entry.slot, ended=entry.lima_name)
             return True
         return False
 
-    async def _disk_fits(self, disk_gib: int, cpus: int, count: int = 1, *, pool_gib: int, spare: int = 0) -> bool:
-        """The device's last physical check of the disk of `count` new VMs (`disk_gib` together, each charged as a
-        start, `diskfit.start_gib`; `cpus` only names them): the hub's rule with the hub's constants (ADR-2928) on what
-        is measured now - of every volume the new disks land on (the container, and the work volume while it has a limit
-        of its own) the free space less its reserve less the VMs being started there (`Deps.disk_measured`,
-        `diskfit.Figures.room_mib`). At the reserve nothing new starts; what running disks could still take and the
-        number of VMs decide nothing. `spare`: the further starts that must fit beside them, for a VM the hub did not
-        ask for (the warm pool). `pool_gib` is the disk of a pool entry recorded without its own. Unknown figures: the
-        hub's judgement stands."""
-        del cpus
-        found = await self.deps.disk_measured(pool_gib)
-        if found is None:
-            return True
-        need = diskfit.start_gib(-(-disk_gib // count)) * count + diskfit.START_GIB * spare
-        return need * 1024 <= found.room_mib()
+    async def _disk_fits(self, disk_gib: int) -> bool:
+        """The device's last physical check of the disk of a new VM (charged as a start, `diskfit.start_gib`): the hub's
+        rule with the hub's constants (ADR-2928) on what is measured now - of every volume the new disk lands on (the
+        container, and the work volume while it has a limit of its own) the free space less its reserve less the VMs
+        being started there (`Deps.disk_measured`, `diskfit.Figures.room_mib`). At the reserve nothing new starts; what
+        running disks could still take and the number of VMs decide nothing. Unknown figures: the hub's judgement
+        stands."""
+        found = await self.deps.disk_measured()
+        return found is None or diskfit.start_gib(disk_gib) * 1024 <= found.room_mib()
 
     async def space_pass(self) -> int:
         """Give disk back in time (ADR-2928): while the device's room holds no further start (`diskfit.Figures.room_mib`
-        below `START_GIB`; the hub places nothing new here then), one VM nobody uses goes
-        per pass - a ready pool entry of the work VMs, else a ready warm VM of the sessions, else the oldest stopped
-        work VM. Running work is never ended. One per pass, so the next pass judges by the space measured after it.
+        below `START_GIB`; the hub places nothing new here then), the oldest stopped work VM goes, one per pass, so the
+        next pass judges by the space measured after it. Running work is never ended.
         The number given back (0 or 1); nothing while the figures are not known or the volume of the slot homes is
         away. Each change between short and not short is logged once."""
         if await self.volume_away():
             return 0
-        found = await self.deps.disk_measured(self.pool_gib)
+        found = await self.deps.disk_measured()
         room = None if found is None else found.room_mib()
         short = room is not None and room < diskfit.START_GIB * 1024
         if short != self.space_short:
@@ -4307,90 +4029,35 @@ class WorkVms:
             self.deps.log(f"runner.workvm space_{'short' if short else 'ok'} room_mib={room}")
         if not short:
             return 0
-        if await self._drop_one_pooled(free_mib=0, need_mib=0, disk_short=True):
-            given = "pool"
-        else:
-            async with self.slot_lock:
-                finish = await self.deps.claim_agent_pool()
-            if finish is not None:
-                await self._finish_yielded([finish])
-                given = "agent_pool"
-            elif await self._drop_one_stopped():
-                given = "stopped"
-            else:
-                return 0
-        self.deps.log(f"runner.workvm space_given_back from={given} room_mib={room}")
+        if not await self._drop_one_stopped():
+            return 0
+        self.deps.log(f"runner.workvm space_given_back from=stopped room_mib={room}")
         return 1
-
-    async def _yield_agent_pool(
-        self, yielded: list[Callable[[], Awaitable[None]]], disk_gib: int, cpus: int, pool_gib: int
-    ) -> bool:
-        """Carry out the hub's order of a `GRANT_YIELD` (WORK-DISK.md): claim ready agent pool VMs one by one
-        (`Deps.claim_agent_pool`, only unassigned ones) until the start's disk fits or none is left; the caller holds
-        `slot_lock` and books its row in the same hold, so no refill takes the disk meanwhile, and runs the deletions
-        collected in `yielded` after it left the lock. Whether the disk fits now. While the start's own reclaimable disk
-        is there - a ready work VM pool entry or a stopped work VM (`_reclaimable`), which `attempt` drops next - no
-        agent pool VM goes: the reserve yields only when it alone blocks the start."""
-        if not await self.volume_away() and (
-            any(entry.state == "ready" for entry in await records.pool(self.deps.db)) or await self._reclaimable()
-        ):
-            return False
-        while (finish := await self.deps.claim_agent_pool()) is not None:
-            yielded.append(finish)
-            if await self._disk_fits(disk_gib, cpus, pool_gib=pool_gib):
-                return True
-        return False
-
-    async def _finish_yielded(self, yielded: list[Callable[[], Awaitable[None]]]) -> None:
-        """Delete the agent pool VMs claimed for a start (`_yield_agent_pool`), each on its own: their rows are deleted
-        already, so a failure is logged (the VM area's reconciliation removes an instance without a row) and never stops
-        the next one or the start."""
-        for finish in yielded:
-            try:
-                await finish()
-            except Exception as error:  # the instance outlives its row: the VM area's reconciliation deletes it
-                self.deps.log(f"runner.workvm pool_yield_delete_failed {self._unexpected(error)}")
 
     async def disk_figures(self) -> dict[str, int]:
         """The disk figures of the heartbeat's capacity, measured only and judged only by the hub (rule E-76;
         contracts/changes/DISK-MEASURED.md, #1855): the free space per volume, what the disks there may still take
         (display only; `Deps.disk_measured`, `agent_runner.vm.diskfit`), when they were measured (`disk_measured_s`, the
         runner's wall clock in seconds, taken before the measurement), `workvm_disk_reclaim_mib`, what a start takes
-        back by itself (the ready pool entries and the stopped work VMs, `_reclaimable`), and `workvm_disk_base_mib`,
-        the disk of the current image's clone base (no clone gets less, `_clone_gib`; 0 before it was asked). None while
+        back by itself (the stopped work VMs, `_reclaimable`), and `workvm_disk_base_mib`, the disk of the current
+        image's clone base (no clone gets less, `_clone_gib`; 0 before it was asked). None while
         the free space is not known: the hub then judges the device as a runner before these figures."""
         # the time first, then the measurement: every row it reads is at least as new as this time, so the hub counts
         # every grant and VM after it (less a margin) as not held yet (`diskroom.RESERVED_SQL`, review 2 of #1855)
         measured_s = int(self.deps.now().timestamp())
-        found = await self.deps.disk_measured(self.pool_gib)
+        found = await self.deps.disk_measured()
         if found is None:
             return {}
-        # what a start takes back by itself when its disk is short: a ready pool entry (`_drop_one_pooled`, or taken
-        # by a start of its cores) and the oldest stopped work VM (`_drop_one_stopped`); deleting a disk frees at least
-        # its nominal size (what it may still take and what it wrote on its own), as the base reported it
-        ready = [entry for entry in await records.pool(self.deps.db) if entry.state == "ready"]
-        # each ready entry with the disk its clone really got (#1858), as `records.disk_in_use` books it
-        pooled = sum(self.pool_gib if entry.disk_gib is None else int(entry.disk_gib) for entry in ready)
+        # what a start takes back by itself when its disk is short: the stopped work VMs, one by one
+        # (`_drop_one_stopped`); deleting a disk frees at least its nominal size (what it may still take and what it
+        # wrote on its own), as the base reported it
         stopped = sum(vm.disk_gib or 0 for vm in await self._reclaimable())
         return {
             **found.heartbeat(),
             "disk_measured_s": measured_s,
-            "workvm_disk_reclaim_mib": (pooled + stopped) * 1024,
+            "workvm_disk_reclaim_mib": stopped * 1024,
             "workvm_disk_base_mib": self.base_gib * 1024,
-            # what the ready agent pool VMs (session VMs in the container) would give back on the hub's order of a
-            # `grant_yield`: their whole disks, which the container's growth counts (`Waiter.yield_pool`)
-            "workvm_disk_pool_mib": await self.deps.agent_pool_gib() * 1024,
         }
-
-    async def _drop_one_pooled(self, *, free_mib: int, need_mib: int, disk_short: bool) -> bool:
-        """Give the slot, RAM and disk of the oldest `ready` pool entry back (a `starting` one belongs to the running
-        refill) - when the disk is short or the RAM of all ready entries would make the request fit; False otherwise
-        or when there is none."""
-        ready = [entry for entry in await records.pool(self.deps.db) if entry.state == "ready"]
-        if not ready or (not disk_short and free_mib + sum(entry.memory_mib for entry in ready) < need_mib):
-            return False
-        await self._drop(ready[0])
-        return True
 
     async def _wait_ready(self, vm: WorkVm) -> None:
         shell = self.deps.shell_for(vm)
@@ -5187,21 +4854,15 @@ class WorkVms:
         except WorkVmError:
             return True
 
-    async def give_way(self, need_mib: int, *, pool: bool = True) -> int:
-        """Idle work VMs give way (05-runner.md section 3.8): give back up to `need_mib` of RAM to a workgroup VM that
-        needs it - ready pool entries, then the idle task and session VMs, least recently used first: stopped, reason
-        `idle`, their disks stay and they start again when there is room. Idle means no job and no call in progress
-        and, besides, either no use for `decisions.idle.workvm_s` or no working session that may use it (`_unused`: a
-        session between two tool calls keeps its services, containers and background processes, HOT-32). Running work
-        is never ended: `stop(..., unless_busy=True)` checks the calls and jobs again under the VM's lock and backs
-        off. Run and browser VMs belong to their owner. Returns the MiB given back. Without `pool` the pool entries
-        stay (a work VM request settles them itself, `_drop_one_pooled`); they also stay while the volume of the slot
-        homes is away (`volume_away`, HOT-25: the deletion of an entry counts as done then while its disk stays)."""
+    async def give_way(self, need_mib: int) -> int:
+        """Idle work VMs give way (05-runner.md section 3.8): give back up to `need_mib` of RAM to a VM that needs it -
+        the idle task and session VMs, least recently used first: stopped, reason `idle`, their disks stay and they
+        start again when there is room. Idle means no job and no call in progress and, besides, either no use for
+        `decisions.idle.workvm_s` or no working session that may use it (`_unused`: a session between two tool calls
+        keeps its services, containers and background processes, HOT-32). Running work is never ended: `stop(...,
+        unless_busy=True)` checks the calls and jobs again under the VM's lock and backs off. Run and browser VMs belong
+        to their owner. Returns the MiB given back."""
         released = 0
-        for entry in await records.pool(self.deps.db) if pool and not await self.volume_away() else []:
-            if released < need_mib and entry.state == "ready":
-                await self._drop(entry)
-                released += entry.memory_mib
         for vm in await self.idle():
             if released >= need_mib:
                 break
@@ -5496,10 +5157,10 @@ class WorkVms:
 
     async def _resume(self, vm: WorkVm, session_id: str | None = None, *, wait: bool = True) -> WorkVm | None:
         """Start a stopped VM again with its disk (what the session installed is still there) through the queue: in
-        its own slot - the one whose Lima home holds its disk - once that slot is free and its RAM fits (a ready pool
-        entry in that slot gives it back). The VM that is not stopped any more when its turn comes is returned as it
-        is (None: deleted meanwhile). A VM that does not start is deleted (`failed`) and None returned (the caller gets
-        a new VM) only when its instance is gone or it held nothing unsaved (`nothing_unsaved`). Else it stays stopped
+        its own slot - the one whose Lima home holds its disk - once that slot is free and its RAM fits. The
+        VM that is not stopped any more when its turn comes is returned as it is (None: deleted meanwhile). A VM that
+        does not start is deleted (`failed`) and None returned (the caller gets a new VM) only when its
+        instance is gone or it held nothing unsaved (`nothing_unsaved`). Else it stays stopped
         with its disk: `upstream_error` is raised for a transient reason of a busy device (`_start_stopped`, HOT-42),
         `workvm_unavailable` while the volume of the slot homes is away or an absent instance is not confirmed gone
         (`_resume_held`: `NO_VOLUME`, else `NOT_RESUMED`) and with `START_KEPT` for any other failure. It does not
@@ -5545,7 +5206,7 @@ class WorkVms:
                 async with self.slot_lock:
                     enough, free = await self._fits(vm.memory_mib, waiter.admit)
                     refused = self.deps.admission.refusals.get(WORK)  # of this look: every look holds the lock
-                    # its own slot, and that slot's SSH port free: right after `_drop_pooled_in` or `_free_a_slot` the
+                    # its own slot, and that slot's SSH port free: right after `_free_a_slot` the
                     # instance that went may still hold it (`_free_slot`, #1220)
                     # and not being deleted while its slot is held (`_mark_deleting`): it waits until that ended
                     fits = (
@@ -5568,12 +5229,6 @@ class WorkVms:
                             waiter.kind, memory_mib=vm_footprint_mib(vm.memory_mib), key=vm.id
                         )
                         return current
-                # no pool entry goes while the volume is away: its deletion would count as done (`volume_away`)
-                if not await self.volume_away() and (
-                    await self._drop_pooled_in(vm.slot)
-                    or await self._drop_one_pooled(free_mib=free, need_mib=vm.memory_mib, disk_short=False)
-                ):
-                    continue
                 if not enough and await self._make_room(vm.memory_mib, free):
                     continue
                 if enough and await self._free_a_slot(vm.slot):  # an idle VM holds its own slot: it gives way
@@ -5800,14 +5455,6 @@ class WorkVms:
         await _to_the_end(self._back_to_stopped(vm, stop=True))
         self.deps.log(f"runner.workvm resume_kept workvm_id={vm.id} reason={error.reason} failures={count}")
         return True
-
-    async def _drop_pooled_in(self, slot: int) -> bool:
-        """Give the slot of a ready pool entry back to a stopped VM whose own slot it is."""
-        for entry in await records.pool(self.deps.db):
-            if entry.slot == slot and entry.state == "ready":
-                await self._drop(entry)
-                return True
-        return False
 
     async def close_task(self, task_id: str) -> list[str]:
         """Every VM of a closed task goes at once (`task_closed`, ADR-080 section 5): first every implicit start of the
@@ -6531,7 +6178,7 @@ class WorkVms:
         """`Deps.guest_links` for this health pass; each change of the switch as the device applies it is logged once
         (`runner.workvm guest_links state=on|off`, a value that is no boolean as `state=unreadable
         cause=decision_missing`: the device calls no guest link route then, as when it is off, and says so; ADR-820 §4
-        and §5), as `_warm_switch` reports `warm_pool`."""
+        and §5)."""
         named = self.deps.guest_links()
         state = "unreadable" if self.deps.guest_links_unreadable() else "on" if named else "off"
         if state != self.guest_links_seen:
@@ -6658,7 +6305,7 @@ class WorkVms:
 
         async def end(slot: int, lima: Lima, name: str) -> None:
             if not read and not self._since(name):
-                await self._flush(self._probe(Pooled(name, slot, "", 0, "ready", self.deps.now()), 0))
+                await self._flush(self._unnamed(name, slot))
             if self._since(name):
                 return
             outcome = "ended=true"
@@ -6708,7 +6355,7 @@ class WorkVms:
                     ending = self._guard_one(item, left, stopped, removed)
                     await self._step("guard_pass", f"workvm_id={item.id}", ending)
                 else:
-                    await self._step("guard_pass", "pool_entry", self._guard_entry(item))
+                    await self._step("guard_pass", "reserve_entry", self._guard_entry(item))
                 left.pop(item.lima_name, None)
             finally:
                 self._cut_off(left, item.lima_name)
@@ -6733,9 +6380,10 @@ class WorkVms:
         self.deps.log(f"runner.workvm boundary_cut_off instance={lima_name}")
 
     async def _take_pool(self, taken: list[Pooled]) -> bool:
-        """Take every entry out of the pool (`_take_out`); False when one could not be, so that no list names it."""
+        """Take out every reserve VM an earlier daemon left (`_take_out`); False when one could not be, so that no list
+        names it."""
         entries = await records.pool(self.deps.db)
-        return all([await self._step("guard_pass", "pool_entry", self._take_out(entry, taken)) for entry in entries])
+        return all([await self._step("guard_pass", "reserve_entry", self._take_out(entry, taken)) for entry in entries])
 
     async def _take_out(self, entry: Pooled, taken: list[Pooled]) -> None:
         """Remove the entry; only the caller whose removal took the row deletes its instance (`_drop`). One started
@@ -7137,8 +6785,7 @@ class WorkVms:
         queue or boots (`queue`: an explicit `workvm.request` from its row on, a resume), a start until its caller has
         the VM (`resuming`: a resume after it left the queue, until a call counts itself or a request has the running
         VM; a call waiting in `_implicit`, until it counts itself), or an explicit `workvm.request` of the VM's scope
-        that obtains a new VM, until it answered (`requesting`: also a pool VM it was handed and after it left the
-        queue)."""
+        that obtains a new VM, until it answered (`requesting`: also after it left the queue)."""
         return (
             any(start.vm.id == vm.id for start in self.starting.values())
             or any(waiter.workvm_id == vm.id for waiter in self.queue)
@@ -7179,7 +6826,8 @@ class WorkVms:
         placement is not deleted but left to the hub's word, `_out_of_reach`). A VM a session obtained while the
         test-run reconciliation kept the logs of the runs is not in `left` and stays; own `wvm-` instances without a
         live row are deleted. Requests that waited for a slot before the restart are gone with their operations' turns:
-        their mirror rows are removed.
+        their mirror rows are removed. Every reserve VM an earlier daemon left (`runner.workvm_pool`) is deleted,
+        whatever the hub's device state says (`_drop`): a runner keeps none.
 
         A VM this daemon works on now (`_busy_here`: a start in flight, a held lock) is never touched, and one VM or
         instance that fails is logged with its place and the next one follows (`_step`, HOT-59). Each VM is judged by
@@ -7201,14 +6849,16 @@ class WorkVms:
                 self.deps.log("runner.workvm reconcile_held cause=volume_not_in_place")
             return
         self.reconcile_held = False
-        if not self.pool_cleared:  # once: a retry never drops the pool entries this daemon made since
+        if not self.reserve_cleared:  # once per daemon: what its predecessor left, tried again until all of it went
             if cleared := await records.wait_clear(self.deps.db, keep=[waiter.ticket for waiter in self.queue]):
                 self.deps.log(f"runner.workvm waits_cleared count={cleared}")
-            for entry in await records.pool(self.deps.db):
-                await self._step("reconcile", "pool_entry", self._drop(entry))
+            steps = [
+                await self._step("reconcile", "reserve_entry", self._drop(entry))
+                for entry in await records.pool(self.deps.db)
+            ]
             for slot in range(self.deps.settings.slots):
                 await self._step("reconcile", f"templates slot={slot}", self._clear_templates(slot))
-            self.pool_cleared = True
+            self.reserve_cleared = all(steps)
         leftovers = list(await records.live(self.deps.db) if left is None else left)
         evidence = self.evidence()  # every listing before the first deletion: one look decides for all of them
         listed: dict[int, dict[str, str] | None] = {}
@@ -7232,7 +6882,7 @@ class WorkVms:
                 failed.append(current)
         await self._delete_orphans("reconcile")
         self.left = failed
-        self.reconciled = not failed
+        self.reconciled = not failed and self.reserve_cleared
         # an outdated work image is named at every start of the daemon (HOT-60); never the end of the reconciliation
         await self._step("reconcile", "image_check", self.image_check())
 
@@ -7403,12 +7053,11 @@ class WorkVms:
         """Delete every own `wvm-` instance of a slot that has neither a live row nor a pool entry; one failure is
         logged and the next instance follows. Returns the number deleted.
 
-        The slots are listed first and the names read after: a start inserts its row (or pool entry) with its random
+        The slots are listed first and the names read after: a start inserts its row with its random
         name before it clones, so an instance in the listing either has its row by the time the names are read or
         never gets one - a clone in flight is never taken for an orphan (review of HOT-59: the names were read before
         the listing, and the wrapper's removal of an interrupted clone would have removed the directory a running
-        `limactl clone` wrote into). The pool entries are read before the rows: an assignment turns an entry into a row
-        in one transaction, so its name is in one of the two reads. No lock is held, so starts and the admission of
+        `limactl clone` wrote into). No lock is held, so starts and the admission of
         workgroup VMs never wait for the listings. When Lima fails on every slot, that failure is noted for the alarm of
         the pass (`failplace.note`). The orphans go only after a fresh look at the volume of the slot homes, taken once
         there is one, and only when no look found it away since the listing began (`volume_gone`); an orphan is

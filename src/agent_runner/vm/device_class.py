@@ -4,7 +4,7 @@ The hub keeps the class of every device - the class of the chip its runner repor
 chose - and names it in the device state (`vm_class`, absent from an older hub, null for a chip no class names: the hub
 then places no new VM on the device, and the runner keeps the class it has, `runner.vm_class unknown`, once); the
 runner never chooses it (rule E-76). The class decides the size table of every VM the runner creates -
-workgroup VMs and their warm pool, work, test, browser, login and CI VMs and the work VM pool - so the daemon reads it
+workgroup, work, test, browser, login and CI VMs - so the daemon reads it
 once at its start (`read`, into `Config.vm_class`, `cli.CommandContext.config`) and every area sizes its VMs from it.
 
 The task `vm-class` (`TASK`) compares the class of each device state with the one the daemon runs with. Another class
@@ -13,8 +13,7 @@ is written to `FILE` in the home (atomically, 0600) and the daemon restarts itse
 it; log line `runner.vm_class changed from=<class> to=<class>`. While the bound holds the restart back the task asks
 again every `INTERVAL_S`. A device state without a class (an older hub) names `M6`, the packages as sold before the
 classes; a malformed class changes nothing (`runner.vm_class invalid`, once). VMs that exist keep their size: a running
-workgroup VM of another size keeps its sessions until it is replaced, and the warm pools give back their VMs of another
-size (`vm.pool.Pool.purge`, `has_size`).
+workgroup VM of another size keeps its sessions until it is replaced (`vm.pool.has_size`).
 """
 
 from __future__ import annotations

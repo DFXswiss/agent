@@ -490,7 +490,7 @@ class PlacedSource:
             raise _ended()
         waiter.boot_seconds = time.monotonic() - waiter.placed_since
         self.log(
-            f"runner.workvm created workvm_id={running.id} slot=none cpus={running.cpus} scope={running.scope} pooled=0"
+            f"runner.workvm created workvm_id={running.id} slot=none cpus={running.cpus} scope={running.scope}"
         )
         return running
 

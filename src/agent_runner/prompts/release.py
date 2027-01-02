@@ -10,9 +10,9 @@ at}`, in the order of the desired sessions:
 
 - **Locks** (`_take`): the `Deliverer.lock` of the main session (prompt delivery), the `Turns.lock` of every live
   subagent of the task on this device (an instruction is handed over under it) and the per-VM lock of every work VM of
-  the task (`WorkVms.vm_lock`), in this order, never the device's `slot_lock`. None is waited for: a lock that is held,
-  or that a waiter is about to take, is `busy` at once. Taking a free `asyncio.Lock` does not yield, so the checks and
-  the taking are one step of the event loop.
+  the task (`WorkVms.vm_lock`), in this order, never the device's admission lock. None is waited for: a lock that is
+  held, or that a waiter is about to take, is `busy` at once. Taking a free `asyncio.Lock` does not yield, so
+  the checks and the taking are one step of the event loop.
 - **Between turns** (`cut` false, section 3 step 2): `releasing` only when, at that moment, `within_s` has not passed
   since this daemon read the request; the main session is `idle` or `suspended`; it is not the main orchestrator's;
   no terminal is attached to it and none attached since the request was read (`terminal.attached.attaches`: the

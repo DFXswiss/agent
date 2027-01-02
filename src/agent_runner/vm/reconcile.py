@@ -1,6 +1,6 @@
 """Reconcile step `vm_switch` (order 85, after the sessions step; ADR-093 section 5): the desired state names the VMs of
 this device a member asked to switch to the newest golden now (`vm_switch: [vm_id]`, malformed entries ignored). They
-are handed to the switch (`GoldenSwitch.request`), which wakes task `vm-pool`; the switch applies its own rules
+are handed to the switch (`GoldenSwitch.request`), which wakes task `vm-upkeep`; the switch applies its own rules
 (05-runner.md section 3.6) - a request never moves a VM with a running session or without complete checkpoints.
 
 A desired state that names `vm_switch` at all comes from a hub that knows the switch's status fields (`upgrade`,

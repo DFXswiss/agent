@@ -339,7 +339,8 @@ def enrollment_body(
         "agent_version": __version__,
         "os": options.os_name,
         "arch": arch,
-        "capacity": {**capacity.heartbeat(), **decisions.UNKNOWN_SLOTS},  # signed: the former form (VM-SLOTS.md)
+        # signed: the former form (VM-SLOTS.md)
+        "capacity": {**capacity.heartbeat(), **decisions.FORMER_COUNTERS, **decisions.UNKNOWN_SLOTS},
         "entry": entry,
     }
 

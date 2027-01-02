@@ -2,13 +2,13 @@
 
 Every `image build` makes the new golden `ready` and the one before `retired`; until now only `agent-runner image retire
 VERSION` removed one, so a device kept every golden it had ever built (after release 37: 22 instances of six older
-guest stands). `GoldenCleanup.run_pass()` (task `vm-pool`, after the switch pass, at most every `INTERVAL_S`) removes
+guest stands). `GoldenCleanup.run_pass()` (task `vm-upkeep`, after the switch pass, at most every `INTERVAL_S`) removes
 every golden of the store that is
 
 - `retired`, so neither the current golden (the newest `ready` one) nor `building`,
-- named by no VM that is not `deleted` (pool VMs included; they only ever come from the current golden),
+- named by no VM that is not `deleted`,
 - found so by the pass before as well (`seen`): a clone that began just before a newer golden became ready has no row
-  yet when it fills the pool, and it is done long before the next pass,
+  yet, and it is done long before the next pass,
 
 so a device keeps one golden and those its VMs still use (rule E-96, amendment of 2026-12-26). The golden before is no
 way back: nothing makes a retired golden `ready` again, a way back builds the former release's golden.

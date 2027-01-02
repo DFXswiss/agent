@@ -3,7 +3,7 @@
 
 The hub sends them in the field `decisions` of `GET /v1/device/state` (`agent_hub.device.decisions`): `vm_size`
 `{cpus, memory_mib, disk_gib}`, `idle` `{session_s, vm_s, workvm_s, workvm_keep_stopped_s, browser_s, mac_s,
-mac_lost_s}`, `queue` `{workvm_s, mac_s}`, `pool` `{session, workvm}`, `workvm` `{max_size,
+mac_lost_s}`, `queue` `{workvm_s, mac_s}`, `workvm` `{max_size,
 max_size_by_person}`, `context` `{interval_s, workspace_mib, transcript_mib, wait_s}`, `log_max_mib`,
 `browser` `{live_max_kbps, search_url}`, `guest_operator_root`, `default_models` `{opus, sonnet}` (the first program's
 default models, decisions/CLI-355.md decision 9; `agent_runner.sessions.start.model_body`) and `model_guest_changes`
@@ -56,6 +56,10 @@ UNKNOWN_SLOTS = {"vm_slots_total": 0, "vm_slots_free": 0}
 until every verifier - each runner and each open web client - knows the form without them, since one refused entry
 breaks the verification of a whole log. The one place that still writes them; it goes with step 2 of
 contracts/changes/VM-SLOTS.md. The hub stores neither."""
+FORMER_COUNTERS = {"pool_ready": 0}
+"""The former counter of ready reserve VMs in the signed capacity of an enrollment, always 0: no device holds a VM
+ready, nobody reads the value, and the signed bytes keep the form every verifier and every stored log entry has
+(contracts/changes/VM-SLOTS.md, "The signed enrolment"). A heartbeat names it no more."""
 
 
 @dataclass(frozen=True)
@@ -84,8 +88,6 @@ LEAVES: Mapping[str, Leaf] = {
     "idle.mac_lost_s": _integer(30, 86_400),
     "queue.workvm_s": _integer(0, 86_400),
     "queue.mac_s": _integer(0, 86_400),
-    "pool.session": _integer(0, 1),
-    "pool.workvm": _integer(0, 16),
     "workvm.max_size": _integer(1, 16),
     "workvm.max_size_by_person": Leaf("boolean"),
     "context.interval_s": _integer(30, 86_400),

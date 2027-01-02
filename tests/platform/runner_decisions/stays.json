@@ -284,10 +284,6 @@
       "START_ATTEMPTS": "VM-20",
       "START_PAUSE_S": "VM-20"
     },
-    "agent_runner.vm.pool": {
-      "ASSIGN_TIMEOUT_S": "VM-22",
-      "SELFTEST_TIMEOUT_S": "VM-23"
-    },
     "agent_runner.workvm.browser_live": {
       "GIVE_UP_SECONDS": "WV-35",
       "KEEPALIVE_SECONDS": "WV-35"

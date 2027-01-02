@@ -19,7 +19,7 @@ Facts:
 
 `working` counts the sessions on the VM that work now (the replacement waits for them), `paused` the idle and suspended
 ones (main sessions move, resting children end). Refused: `vm_id_invalid` (not `vm-<8 hex>`), `vm_not_replaceable`
-(no live workgroup VM of this runner: unknown, deleted, a pool VM or a VM made for one task of a test workgroup,
+(no live workgroup VM of this runner: unknown, deleted or a VM made for one task of a test workgroup,
 ADR-112), `store_unavailable`.
 `operator_vm` makes these checks for every operator command on one workgroup VM (`vm replace`, `vm cordon`,
 `vm uncordon`).
@@ -82,7 +82,7 @@ def register(subparsers: Any) -> Any:
 @contextlib.contextmanager
 def operator_vm(args: argparse.Namespace, ctx: Any) -> Iterator[OperatorVm]:
     """The live workgroup VM `args.vm_id` of this runner with its sessions; refused `vm_id_invalid`,
-    `store_unavailable` or `vm_not_replaceable` (unknown, deleted, a pool VM, a VM made for one task)."""
+    `store_unavailable` or `vm_not_replaceable` (unknown, deleted, a VM made for one task)."""
     from agent_runner.vm.cli import existing_store  # noqa: PLC0415 - vm.cli registers this module
 
     vm_id = str(args.vm_id)

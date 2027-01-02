@@ -29,9 +29,8 @@ of the code, never input.
 
 from __future__ import annotations
 
-import dataclasses
 import json
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -41,7 +40,6 @@ import psycopg
 from psycopg.rows import dict_row
 
 from agent_runner.errors import RunnerError
-from agent_runner.vm.capacity import vm_footprint_mib
 from agent_runner.vm.diskfit import start_gib
 
 NO_SLOT = -1
@@ -430,27 +428,18 @@ async def parked(db: Any) -> dict[int, int]:
     return {int(row["slot"]): int(row["n"]) for row in rows}
 
 
-async def disk_in_use(db: Any, pool_disk_gib: int) -> int:
-    """GiB of disk allocated to live work VMs plus each pool entry's disk (`Pooled.disk_gib`; `pool_disk_gib` for an
-    entry made before it was recorded)."""
+async def disk_in_use(db: Any) -> int:
+    """GiB of disk allocated to live work VMs."""
     rows = await _rows(
-        db,
-        f"SELECT (SELECT coalesce(sum(disk_gib), 0) FROM runner.workvm WHERE state <> 'deleted' AND {HERE})"
-        " + (SELECT coalesce(sum(coalesce(disk_gib, %s)), 0) FROM runner.workvm_pool) AS gib",
-        (pool_disk_gib,),
+        db, f"SELECT coalesce(sum(disk_gib), 0) AS gib FROM runner.workvm WHERE state <> 'deleted' AND {HERE}"
     )
     return int(rows[0]["gib"])
 
 
-async def disk_starting(db: Any, pool_disk_gib: int) -> int:
-    """GiB the work VMs and pool entries being started are charged (`diskfit.start_gib` each; `pool_disk_gib` for an
-    entry made before its disk was recorded): the measured free space does not show their disks yet (ADR-2928)."""
-    rows = await _rows(
-        db,
-        f"SELECT disk_gib AS gib FROM runner.workvm WHERE state = 'starting' AND {HERE}"
-        " UNION ALL SELECT coalesce(disk_gib, %s) FROM runner.workvm_pool WHERE state = 'starting'",
-        (pool_disk_gib,),
-    )
+async def disk_starting(db: Any) -> int:
+    """GiB the work VMs being started are charged (`diskfit.start_gib` each): the measured free space does not show
+    their disks yet (ADR-2928)."""
+    rows = await _rows(db, f"SELECT disk_gib AS gib FROM runner.workvm WHERE state = 'starting' AND {HERE}")
     return sum(start_gib(int(row["gib"])) for row in rows)
 
 
@@ -478,7 +467,8 @@ async def memory_in_use(db: Any) -> int:
 
 @dataclass(frozen=True)
 class Pooled:
-    """A warm pool entry (migration 0012 `runner.workvm_pool`)."""
+    """A reserve VM an earlier daemon left (migration 0012 `runner.workvm_pool`). Nothing makes one any more; the start
+    of the daemon deletes those it finds (`WorkVms.reconcile`), and until then each counts as what it holds."""
 
     lima_name: str
     slot: int
@@ -487,19 +477,10 @@ class Pooled:
     state: str
     created_at: datetime
     disk_gib: int | None = None
-    """The disk its clone really got (`WorkVms._clone_gib` when it was cloned); None for an entry made before the
-    runner recorded it (migration `20261219210959_workvm_pool_disk`): it is never assigned, the rotation replaces it."""
+    """The disk its clone got; None when that was not recorded."""""
 
 
 POOL_COLUMNS = "lima_name, slot, image, memory_mib, state, created_at, disk_gib"
-
-
-def settling_mib(pooled: Sequence[Pooled]) -> int:
-    """The memory and host share of the warm pool entries that still boot (`starting`; `vm.capacity.Usage`): the pool
-    refill starts no VM through `admission.Admission.started`, so its booting entries are counted here, and a measured
-    host takes them off its room (ADR-364 addendum of 2026-12-15). The VMs started for a request settle in the
-    admission (`Admission.settling_mib`)."""
-    return sum(vm_footprint_mib(entry.memory_mib) for entry in pooled if entry.state == "starting")
 
 
 def memory_keys(live: Sequence[WorkVm], pooled: Sequence[Pooled]) -> frozenset[str]:
@@ -514,77 +495,10 @@ async def pool(db: Any) -> list[Pooled]:
     return [Pooled(**row) for row in rows]
 
 
-async def pool_add(db: Any, entry: Pooled) -> None:
-    """Insert a `starting` entry; a slot already in the pool raises `workvm_exists`."""
-    try:
-        async with db.connection() as conn:
-            await conn.execute(
-                f"INSERT INTO runner.workvm_pool ({POOL_COLUMNS}) VALUES (%s, %s, %s, %s, %s, %s, %s)",
-                (
-                    entry.lima_name,
-                    entry.slot,
-                    entry.image,
-                    entry.memory_mib,
-                    entry.state,
-                    entry.created_at,
-                    entry.disk_gib,
-                ),
-            )
-    except psycopg.errors.UniqueViolation:
-        raise RunnerError("workvm_exists") from None
-
-
-async def pool_ready(db: Any, lima_name: str, at: datetime, disk_gib: int) -> bool:
-    """Mark the entry `ready` with the disk its clone really got (`WorkVms._clone_disk`: a larger base's own disk);
-    False when it no longer exists."""
-    rows = await _rows(
-        db,
-        "UPDATE runner.workvm_pool SET state = 'ready', ready_at = %s, disk_gib = %s WHERE lima_name = %s"
-        " RETURNING lima_name",
-        (at, disk_gib, lima_name),
-    )
-    return bool(rows)
-
-
 async def pool_remove(db: Any, lima_name: str) -> bool:
-    """Delete the entry; False when it was already gone (assigned or removed by another caller)."""
+    """Delete the entry; False when it was already gone (removed by another caller)."""
     rows = await _rows(db, "DELETE FROM runner.workvm_pool WHERE lima_name = %s RETURNING lima_name", (lima_name,))
     return bool(rows)
-
-
-async def pool_assign(
-    db: Any, image: str, memory_mib: int, disk_gib: int, build: Callable[[str, int], WorkVm]
-) -> WorkVm | None:
-    """Take the oldest `ready` entry of `image` and size `memory_mib` whose recorded disk - the disk its clone really
-    got - is at least `disk_gib` (a clone of today's base; an entry without a recorded disk never matches) and turn it
-    into a work VM row of exactly that recorded disk in one transaction (`build(lima_name, slot)` returns the row, its
-    disk set here): never booked at a smaller disk than it holds. None when the pool has none. A second live VM of the
-    scope raises `workvm_exists` and leaves the entry in the pool."""
-    try:
-        return await _assign(db, image, memory_mib, disk_gib, build)
-    except psycopg.errors.UniqueViolation:
-        raise RunnerError("workvm_exists") from None
-
-
-async def _assign(
-    db: Any, image: str, memory_mib: int, disk_gib: int, build: Callable[[str, int], WorkVm]
-) -> WorkVm | None:
-    async with db.connection() as conn, conn.transaction():
-        cursor = conn.cursor(row_factory=dict_row)
-        await cursor.execute(
-            "DELETE FROM runner.workvm_pool WHERE lima_name = (SELECT lima_name FROM runner.workvm_pool"
-            " WHERE state = 'ready' AND image = %s AND memory_mib = %s AND disk_gib >= %s"
-            " ORDER BY created_at, lima_name LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING lima_name, slot, disk_gib",
-            (image, memory_mib, disk_gib),
-        )
-        taken = await cursor.fetchone()
-        if taken is None:
-            return None
-        vm = dataclasses.replace(build(str(taken["lima_name"]), int(taken["slot"])), disk_gib=int(taken["disk_gib"]))
-        await cursor.execute(INSERT, _values(vm))
-        row = await cursor.fetchone()
-        assert row is not None
-        return WorkVm(**row)
 
 
 async def mirror(db: Any, workvm_id: str, session_id: str, root: str) -> dict[str, str] | None:
@@ -711,7 +625,7 @@ GRANTED_KEY = "workvm_granted"
 
 
 async def granted(db: Any, at: datetime) -> None:
-    """A request of the queue got its VM at `at` - a new VM, a pool entry or a stopped VM started again: a measurement
+    """A request of the queue got its VM at `at` - a new VM or a stopped VM started again: a measurement
     (`GRANTED_KEY`) the doctor's `workvm_queue` reports as `granted_s`; the runner release's preflight, not the device,
     judges by it whether a failed queue moves (`scripts/release/runner_update.py` `queue_moves`)."""
     async with db.connection() as conn:

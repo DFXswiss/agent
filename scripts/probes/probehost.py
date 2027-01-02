@@ -1,6 +1,6 @@
 """Host side shared by the probes that drive real VMs on the runner device (PRB-01).
 
-* `runner_vms(golden, prefix, pool_size)` - an own PostgreSQL cluster in a temporary directory with the runner
+* `runner_vms(golden, prefix)` - an own PostgreSQL cluster in a temporary directory with the runner
   schema, the given golden registered as `ready`, and a `VmManager` over real `limactl` (the code of VM-02). The
   Lima wrapper and the guest client are subclassed only to take timestamps (`Marks`); every call does what the
   runner does.
@@ -124,7 +124,7 @@ class Runner:
 
 
 @contextlib.asynccontextmanager
-async def runner_vms(golden: str, prefix: str, pool_size: int) -> AsyncIterator[Runner]:
+async def runner_vms(golden: str, prefix: str) -> AsyncIterator[Runner]:
     with tempfile.TemporaryDirectory(prefix="prb01-") as scratch:
         base = Path(scratch)
         admin = ensure_cluster(base / "pg")
@@ -149,8 +149,7 @@ async def runner_vms(golden: str, prefix: str, pool_size: int) -> AsyncIterator[
                     return client
 
                 settings = VmSettings(
-                    cpus=4, memory_mib=8192, disk_gib=20, pool_size=pool_size, memory_reserve_mib=32768,
-                    vm_idle_seconds=1800,
+                    cpus=4, memory_mib=8192, disk_gib=20, memory_reserve_mib=32768, vm_idle_seconds=1800,
                 )  # fmt: skip
                 env = VmEnv(
                     lima=machine, db=db, settings=settings, tokens=TokenStore(base / "vm"),

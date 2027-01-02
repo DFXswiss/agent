@@ -4,13 +4,13 @@
 live VMs are taken first; the test runs still `running` go on in their VMs or end `error`, with the log of a run VM that
 still runs, which goes after its capture; the VMs of the CI checks that go on are named, `checkkeep.spare`; then every
 VM taken that nobody goes on with goes, ADR-087 section 5), then
-every `INTERVAL` seconds (and at once after a pool entry was assigned) the
+every `INTERVAL` seconds the
 idle pass of the platform browser sessions (`browser_idle`), the test runs of sessions that ended (`ended_pass`), the
 idle pass of the work VMs (an idle VM is stopped and gives its slot back), the stopped VMs of suspended sessions that
 hold nothing unsaved (`give_back_pass`: their disk is given back), the pressure pass (idle work VMs give way while the
 host's really free memory is below the reserve, ADR-364), the slot pass (the slots against the instances Lima lists and
 the sessions, ADR-059 addendum 4), the sweep of failed deletions and orphan instances, the space pass (an unused VM goes
-while the disk is short, ADR-2928), the warm pool refill, and the removal of the result files of test runs whose time
+while the disk is short, ADR-2928), and the removal of the result files of test runs whose time
 passed (ADR-2488). A volume of the slot homes that does not hang at its mount point is logged at the start
 (`volume_missing`, HOT-25); no work VM is offered until it does. Every round first takes a fresh look at the volume
 (`volume_pass`, before the retried reconciliations too: mounted back when it was unmounted, the alarm while it stays
@@ -18,7 +18,7 @@ away); every deletion a pass decides because something is absent waits for a fre
 stayed in place since the pass gathered that evidence (`WorkVms.volume_gone`). Every pass of this task that stops or
 deletes VMs is held while the volume is away (`WorkVms.volume_away`): the reconciliation of the test runs and of the
 work VMs, the browser idle pass with its sweep, the idle pass, the pass that gives disks back, the pressure pass, the
-space pass, the slot pass, the sweep and the pool refill. The task ends at once on a device without work VMs.
+space pass, the slot pass and the sweep. The task ends at once on a device without work VMs.
 
 Beside it `workvm_guard` runs the boundary guard every `INTERVAL` seconds (`guard_pass`: every live VM is ended when the
 host filter check fails; a session's VM keeps its disk). It is not held while the volume is away: a host filter that no
@@ -102,10 +102,9 @@ async def run_workvm(context: Any) -> None:
         await _round(workvms, "slot_pass", workvms.slot_pass())
         await _round(workvms, "sweep", workvms.sweep())
         await _round(workvms, "space_pass", workvms.space_pass())
-        await _round(workvms, "pool_pass", workvms.pool_pass())
         await _round(workvms, "run_files_pass", runs_of(context, workvms).files_pass())
         with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(_either(context.stopping, workvms.pool_wanted), INTERVAL)
+            await asyncio.wait_for(context.stopping.wait(), INTERVAL)
 
 
 async def run_workvm_guard(context: Any) -> None:

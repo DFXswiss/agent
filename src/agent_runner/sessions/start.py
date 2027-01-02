@@ -97,7 +97,7 @@ from agent_runner.vm.lifecycle import Bond
 from agent_runner.vm.records import VmRow
 
 HEALTH_TIMEOUT_S = 5.0
-VM_BUDGET_S = {"running": 0.1, "pool": 0.1, "restart": 6.0, "clone": 6.0}
+VM_BUDGET_S = {"running": 0.1, "restart": 6.0, "clone": 6.0}
 STEP_BUDGET_S = {"model": 0.05, "sandbox": 0.3}
 TOOLS_BUDGET_S = 2.0
 TUI_BUDGET_S = 2.0
@@ -691,7 +691,6 @@ class Starter:
         env = self.env
         before = {row.id: row.state for row in await vm_records.of_workgroup(env.db, desired.wg_id)}
         avoid = await self._lacking(desired, before)
-        pool = {row.id for row in await vm_records.live(env.db, "pool")}
         prefer = [vm for vm in (desired.vm_id_pref, await self._origin_vm(desired)) if vm is not None]
         try:
             row = await env.vms.ensure_vm(
@@ -717,7 +716,7 @@ class Starter:
         if timer.path is None and row.id in before:
             timer.path = "running" if before[row.id] == "running" else "restart"
         elif timer.path is None:
-            timer.path = "pool" if row.id in pool else "clone"
+            timer.path = "clone"
         self.observe(desired.session_id, "vm")
         await self._holds_change(desired, row.id)
         return row

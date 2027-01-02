@@ -1,7 +1,7 @@
 """The platform browser (KOR-44, ADR-085; docs/platform/spec/13-work-vm.md section 13).
 
 `Browsers` owns the browser sessions of the device (`runner.browser_session`, `browser_records`), each driving one VM
-of scope `browser` (`WorkVms.obtain`: warm pool, FIFO queue, slot, RAM, disk, boundary, billing as a run VM):
+of scope `browser` (`WorkVms.obtain`: FIFO queue, slot, RAM, disk, boundary, billing as a run VM):
 
 - **open** (`browser.open` executor) and **implicit open** (a browser tool of a session without an open browser
   session): the formal checks (`WorkVms.check_start`), `browser.state` `starting`, a VM of `BROWSER_CPUS` cores, the

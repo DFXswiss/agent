@@ -47,8 +47,7 @@ person's session was refused. Now:
   measurement for `CPU_SAMPLE_S`, shared by every caller.
 - Every VM admitted holds `START_CORES` for `START_S` (`started`, its boot): the waiting requests are admitted one by
   one, each with the effect of the ones just started, never all at once on one measurement.
-- The warm pool of workgroup VMs (kind `SESSION`, speculative starts: `vm.pool.Pool.refill`) is refilled while
-  `START_CORES` of the idle cores are left after the starts; a work, browser, test or CI VM needs the same above the
+- A work, browser, test or CI VM starts while `START_CORES` of the idle cores are left after the starts above the
   host's reserve (`CPU_LOAD_MAX_PERCENT`, else about 1-2 cores) and `SESSION_CORES` for the start of a session: when
   the CPU is short the work VMs wait first. The VM of a session the hub placed passes no CPU check at all (above).
 
@@ -231,7 +230,7 @@ class Ticket:
     until: float | None = None
     """A hold (a refused session): it ends then unless the next attempt comes back."""
     task_id: str | None = None
-    """The task the VM is for (VM-QUEUE); None when unknown (a login VM, a warm pool entry)."""
+    """The task the VM is for (VM-QUEUE); None when unknown (a login VM)."""
     cpus: int | None = None
     """The vCPUs the VM asks for; None when unknown."""
     reason: str | None = None
@@ -287,7 +286,7 @@ class Admission:
         """MiB admitted for workgroup VMs that are not in the store yet (clones in flight; set by the VM manager)."""
         self.pending_disk: Callable[[], int] = _nothing
         """GiB of disk booked for workgroup VMs that the store's rows do not show yet (set by the VM manager,
-        `Pool.disk_in_flight`): the restarts and clones until they ended and the pool VMs being filled, each charged
+        `Slots.disk_in_flight`): the restarts and clones until they ended, each charged
         what a start takes (`diskfit.start_gib`). Every area's disk room counts it (`workvm.service.disk_room_of`,
         ADR-2928)."""
         self.store: Any = None
@@ -378,11 +377,10 @@ class Admission:
         self.refusals.pop(kind, None)
 
     def settle(self, memory_mib: int, key: str | None) -> None:
-        """`memory_mib` (memory and host share) of the VM `key` (its id; a work VM pool entry: its Lima name) counts as
+        """`memory_mib` (memory and host share) of the VM `key` (its id) counts as
         booting for `START_S` from now - the window a booting VM holds its core in - in place of an earlier entry of
-        the same VM. Also for a VM started without `started`: a
-        warm pool VM added or handed to a session (`vm.pool.Pool.fill_one`, `Pool.take`), a workgroup VM cloned or
-        restarted, a work VM handed over from its pool. Without a key nothing is recorded."""
+        the same VM. Also for a VM started without `started`: a workgroup VM cloned or
+        restarted. Without a key nothing is recorded."""
         if memory_mib > 0 and key:
             self.settling = [entry for entry in self.settling if entry[1] != key]
             self.settling.append((self.clock(), key, memory_mib))
@@ -408,7 +406,7 @@ class Admission:
             await self.mirror()
 
     def booting(self) -> float:
-        """A VM starts (a warm pool clone, or a workgroup VM booked under the device's lock): it holds `START_CORES`
+        """A VM starts (a workgroup VM booked under the device's lock): it holds `START_CORES`
         for `START_S`. Returns the booking for `unbook`."""
         at = self.clock()
         self.starts.append(at)

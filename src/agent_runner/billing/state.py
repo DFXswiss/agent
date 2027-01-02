@@ -8,7 +8,7 @@
   equivalent (`billing.api >= 2`, ADR-477 section 7): the meter runs on every device kind, also while no price list is
   in force, and its items name the VM's capacity.
 - `bearers(desired)`: the hub takes `runtime` items of a bearer other than a session and with the device's class
-  (`billing.api >= 3`, `BEARER_API`): a workgroup VM no session holds, a warm pool VM, a login VM, the device's class
+  (`billing.api >= 3`, `BEARER_API`): a workgroup VM no session holds, a login VM, the device's class
   on every item.
 - `bookings(desired)`: the hub takes the booking of a dedicated Mac on its `runtime` items (`billing.api >= 4`,
   `BOOKING_API`, ADR-1106).

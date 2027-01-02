@@ -34,7 +34,7 @@ Start phases (device counters of 08-monitoring.md section 3, read from `WorkVms.
 (`agent_runner_workvm_starts_total`), of those cloned on demand (`agent_runner_workvm_cold_starts_total`), and the
 summed seconds of each phase (`agent_runner_workvm_start_<phase>_seconds_total`, phases `queue`, `clone`, `boot`,
 `ready`), so a slow cold start can be attributed (`rate` of a phase over `rate` of the starts is its mean), and the
-starts that failed (`agent_runner_workvm_start_failures_total`, HOT-42: new, stopped and pool VMs) and the steps of
+starts that failed (`agent_runner_workvm_start_failures_total`, HOT-42: new and stopped VMs) and the steps of
 the work VM passes that failed unexpectedly (`agent_runner_workvm_step_failures_total`, `WorkVms.step_failures`).
 Without the daemon's work VMs every value is 0.
 """

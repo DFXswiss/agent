@@ -339,7 +339,7 @@ class StoreFacts:
     """The work VM requests waiting in the queue now (`runner.workvm_wait` without a hold) and the seconds the oldest of
     them has waited."""
     workvm_granted_s: int | None = None
-    """The seconds since the queue last granted a request its VM - a new VM, a pool entry or a stopped VM started
+    """The seconds since the queue last granted a request its VM - a new VM or a stopped VM started
     again (`runner.sync_state` key `workvm.records.GRANTED_KEY`, written by the daemon at every grant); None before the
     first. A fact the doctor reports with `stuck` (ADR-953); it judges nothing by it."""
     credentials: list[str] = field(default_factory=list)

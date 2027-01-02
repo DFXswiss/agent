@@ -10,8 +10,7 @@ and the interval is attributed:
   interval is split evenly, with the largest remainder, between the sessions on it in a holding state (`HOLDING`:
   from `agent_starting` through `idle`, `resuming`, `stopping`; never `suspended`) - so the shares add up to the
   interval and a shared VM is never charged twice. A VM no session holds (idle before the idle stop) is borne by its
-  workgroup, a VM of the warm pool (`runner.vm` state `pool`, running, held by no workgroup) by the device - towards a
-  hub of `state.bearers`, else neither is recorded.
+  workgroup - towards a hub of `state.bearers`, else it is not recorded.
 - other VMs come from the extension point `<area>/billing_vms.py:VMS`, a callable `VMS(context, conn)` returning
   `MeteredVm`s (the temporary work VMs of KOR-29: `vm_kind` `work`, their size and the requesting session, which
   bears the whole interval, with the person whose turn requested it, `workvm.triggered_by`).
@@ -34,7 +33,7 @@ Towards a hub that takes items of every bearer (`state.bearers`, `billing.api >=
 `body_runtime`; owner rule of 2026-12-14: whenever capacity is consumed it is recorded with its USD equivalent, on
 every device and for every class, also an own device never charged) every item names its bearer and exactly that
 bearer's ID (`bearer_kind`): `session` (`session_id`, with `triggered_by`), `workgroup` (`wg_id`: a workgroup VM no
-session holds, idle before its idle stop), `device` (`device_id`, this device: a VM no workgroup holds - the warm pools,
+session holds, idle before its idle stop), `device` (`device_id`, this device: a VM no workgroup holds,
 a login VM) or `mac` (`mac_id`, its `vm_id`: a dedicated Mac no session holds); and the device's class (`vm_class`,
 `vm.device_class`; not for a Mac, whose box is no VM of the device). The hub prices by its own record of the class.
 
@@ -154,7 +153,7 @@ class MeteredVm:
     be unknown)."""
     bearer_kind: str = SESSION_BEARER
     """Who bears the runtime when no session does (`sessions` empty, only towards a hub of `state.bearers`):
-    `workgroup` - a workgroup VM no session holds (`wg_id`), `device` - a VM no workgroup holds (a warm pool VM, a
+    `workgroup` - a workgroup VM no session holds (`wg_id`), `device` - a VM no workgroup holds (a
     login VM), `mac` - a dedicated Mac no session holds."""
     wg_id: str | None = None
     booking_id: str | None = None
@@ -191,32 +190,26 @@ def pieces(start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
 
 async def session_vms(context: Any, conn: AsyncConnection[Any]) -> list[MeteredVm]:
     """The running workgroup VMs with the sessions that hold them, their acting users at this moment and the VM's
-    capacity, and the running VMs of the warm pool (held by no workgroup: the device bears them)."""
+    capacity."""
     cursor = await conn.execute(
-        "SELECT v.id, s.id::text, s.depth, v.cpus, v.memory_mib, coalesce(v.disk_gib, %s), v.wg_id::text, v.state"
+        "SELECT v.id, s.id::text, s.depth, v.cpus, v.memory_mib, coalesce(v.disk_gib, %s), v.wg_id::text"
         " FROM runner.vm v"
         " LEFT JOIN runner.session s ON s.vm_id = v.id AND s.state = ANY(%s)"
-        " WHERE v.state IN ('running', 'pool') ORDER BY v.id, s.id",
+        " WHERE v.state = 'running' ORDER BY v.id, s.id",
         (LEGACY_VM_DISK_GIB, sorted(HOLDING)),
     )
     held: dict[str, list[_Holder]] = {}
     sizes: dict[str, tuple[int, int, int | None]] = {}
     owners: dict[str, str | None] = {}
-    pooled: set[str] = set()
-    for vm, session_id, depth, cpus, memory, disk, wg_id, vm_state in await cursor.fetchall():
+    for vm, session_id, depth, cpus, memory, disk, wg_id in await cursor.fetchall():
         holders = held.setdefault(str(vm), [])
         # the VM's own RAM and disk (its cores on the device's class, ADR-1085 D3; a row from before: 20 GiB)
         sizes[str(vm)] = (int(cpus), int(memory), int(disk))
         owners[str(vm)] = wg_id
-        if vm_state == "pool":
-            pooled.add(str(vm))
-        elif session_id is not None:
+        if session_id is not None:
             holders.append(_Holder(str(session_id), int(depth)))
     found = []
     for vm, holders in held.items():
-        if vm in pooled:  # a warm VM no workgroup holds: the device bears it
-            found.append(MeteredVm(vm, SESSION_KIND, None, (), capacity=sizes[vm], bearer_kind=DEVICE_BEARER))
-            continue
         stamps = tuple([await acting.stamp(conn, holder) for holder in holders])
         sessions = tuple(holder.id for holder in holders)
         # a VM no session holds is borne by its workgroup (towards a hub of `state.bearers`)
@@ -264,7 +257,7 @@ def _bearer(vm: MeteredVm, fields: _Fields) -> dict[str, Any] | None:
 
 def _items(vm: MeteredVm, begin: datetime, end: datetime, fields: _Fields) -> list[dict[str, Any]]:
     """The `runtime` items of `vm` for `[begin, end]`: one per session that holds it (split evenly), or - towards a hub
-    of `state.bearers` - one of its bearer when no session does (a workgroup VM no session holds, a warm pool VM, a
+    of `state.bearers` - one of its bearer when no session does (a workgroup VM no session holds, a
     login VM)."""
     total = int((end - begin) / timedelta(milliseconds=1))
     bearers: list[tuple[dict[str, Any], int]] = []
