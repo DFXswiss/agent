@@ -107,6 +107,7 @@ def test_show_leaves_out_what_does_not_verify_and_marks_locked_events(tool: Tool
     del hub.hooks[("GET", f"/v1/scopes/{wg}/events")]
     # without the workgroup key the events are listed as locked
     hub.wraps[:] = [wrap for wrap in hub.wraps if wrap["scope"] != "wg"]
+    tool.forget_kept()
     shown = tool.run("task", "show", "--task", task)[1]
     assert shown["title"] is None
     assert [event.get("locked") for event in shown["events"]] == [True]

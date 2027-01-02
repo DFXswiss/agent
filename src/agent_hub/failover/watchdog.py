@@ -145,6 +145,7 @@ function answers the number of sessions ended; each is logged (`session_stalled`
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -339,7 +340,7 @@ CONNECTED_LAGS_SQL = (
 NO_JIT = "SELECT pg_catalog.set_config('jit', 'off', true)"
 """JIT off for the rest of the transaction of `report_lags`, as `agent_hub.automerge.hubdecide.NO_JIT` for its
 statements: with hundreds of devices the planner counts `CONNECTED_LAGS_SQL` as expensive, and the first call of a
-connection then took up to 140 ms, the later ones 64 to 79 ms."""
+connection then took up to 140 ms, the later ones 64 to 79 ms. `unheard` sets it for `UNHEARD_SQL` as well."""
 
 
 ON_TIME_SECONDS = 10
@@ -349,7 +350,8 @@ LAG_FRESH_SECONDS = 1200
 """Only a report the hub received within this time tells how far the device's reports run behind now (the longest
 limit of `MAX_SECONDS`, so the report that began a state still counts when its limit runs out). A device whose reports
 run behind keeps reporting, each report late; one that reported nothing for this long tells nothing of a delay, so an
-old report - of a device that was cut off for hours, or whose clock ran behind - holds a start back no longer."""
+old report - of a device that was cut off for hours, or whose clock ran behind - holds a start back no longer. What such
+a device owes the hub all the same shows its heartbeat (`unheard`, for the placement alone)."""
 LAG_CAP_SECONDS = 1800
 """The longest delay a limit is moved by, above the 20 minutes measured on 2026-12-30: the device's time of a report
 is the device's own word and not bounded when the hub takes it, so the delay it yields is. A start that hangs on a
@@ -379,7 +381,7 @@ def report_lag(connection: Connection, device_id: UUID, now: datetime) -> timede
 
 def report_lags(connection: Connection, now: datetime, online_after: datetime) -> dict[str, timedelta]:
     """`report_lag` of every device with a heartbeat after `online_after` whose connection has not ended, read with one
-    statement however many devices are connected."""
+    statement however many devices are connected. A device whose reports stopped has none here (`unheard`)."""
     fresh = now - timedelta(seconds=LAG_FRESH_SECONDS)
     connection.execute(NO_JIT)
     rows = connection.execute(CONNECTED_LAGS_SQL, (fresh, online_after)).fetchall()
@@ -507,6 +509,94 @@ def moved_on(state: str, named: str | None) -> bool:
     if state in WAITING:
         return named not in (*WAITING, STOPPING)
     return named != state
+
+
+@dataclass(frozen=True)
+class Unheard:
+    """A report the device of an open session owes the hub (`unheard`): the session's state at the hub since `began`,
+    when a heartbeat named it in a later one for the first time (`first`), and the device's time of its newest sample
+    that came through its outbox (`passed`)."""
+
+    device: str
+    began: datetime
+    first: datetime
+    passed: datetime
+
+    @property
+    def waits(self) -> bool:
+        """The report still waits in the outbox of the device. The outbox is one queue in order, and the device writes
+        the report with the change of the state itself, before a heartbeat names it. So a sample taken after `first`
+        that reached the hub shows that the queue passed the report: the hub refused it, and nothing is late.
+
+        `passed` is the device's time and `first` the hub's, so the two clocks count: on a device whose clock runs ahead
+        a sample from before the standstill may look later, and its missing report is not found; on one whose clock
+        runs behind a refused report counts as missing for that much longer. A device that sends no such samples any
+        more (its backlog is too long for them, `agent_runner.metrics.outbox.BACKLOG_LIMIT`) keeps its last one, so
+        there a refused report counts as missing until the next report of the session. Either way the device only
+        comes last."""
+        return self.passed <= self.first + timedelta(seconds=ON_TIME_SECONDS)
+
+
+UNHEARD_SQL = (
+    "SELECT p.device_id::text, s.id::text, s.state, f.state, f.at, s.since, q.ts FROM hub.device_presence p"
+    " JOIN hub.device_vm_queue q ON q.device_id = p.device_id CROSS JOIN LATERAL ("
+    "SELECT e.key, e.value ->> 0 AS state, (e.value ->> 1)::float8 AS at FROM"
+    f" jsonb_each(COALESCE(p.reported_states -> '{BEFORE}', '{{}}'::jsonb) || p.reported_states) e"
+    " WHERE jsonb_typeof(e.value) = 'array'"
+    f" UNION ALL SELECT w.key, '{WORKING}', w.value::float8 FROM jsonb_each(p.worked_at) w) f"
+    " CROSS JOIN LATERAL (SELECT o.id, o.state, CASE WHEN o.state = 'requested' THEN GREATEST(o.active_at, o.placed_at)"
+    " ELSE o.active_at END AS since FROM hub.session o WHERE o.id = f.key::uuid AND o.device_id = p.device_id"
+    " AND o.state <> f.state AND o.state NOT IN ('stopping', 'stopped', 'failed') LIMIT 1) s"
+    " WHERE p.disconnected_at IS NULL AND p.last_heartbeat_at > %s AND s.since < to_timestamp(f.at - %s)"
+    " AND (s.state = 'requested' OR (SELECT t.reported_by FROM hub.session_transition t WHERE t.session_id = s.id"
+    " ORDER BY t.seq DESC LIMIT 1) = p.device_id) ORDER BY p.device_id, s.id, f.at"
+)
+"""The open sessions of every connected device that a heartbeat named in another state than the hub reads, more than a
+moment after the hub received that state (`requested`: after it placed the session), with both states: what the last
+frame said, and when one last said `working` (`device_presence.worked_at`, which also shows a turn that ended again).
+Both times are the hub's: of the frame, and of the newest transition (`session.active_at`). A state the hub set itself
+is no report of the device and left out. One row per device, and for each session its heartbeats name one read by the
+primary key of the session and, where the states differ for so long, one of its newest transition. A device names at
+most `agent_hub.stream.presence.KEPT_SESSIONS` sessions in each of the three places (twice as many from before a
+connect until its first frame), so the reads are bounded whatever it sends."""
+
+
+def unheard(connection: Connection, online_after: datetime, before: Mapping[str, Unheard]) -> dict[str, Unheard]:
+    """The reports the connected devices owe the hub, by session: a heartbeat, which does not pass the outbox, showed
+    that the session moved on (`moved_on`), and the report of that has not come. A device that has nothing to report
+    names its sessions as the hub reads them and owes none. `before`: the last answer, whose `first` stays while the
+    hub holds no newer report of the session, so the time since then is a delay the report has at least.
+
+    A heartbeat sent while a report was on its way may arrive after it, so the first `ON_TIME_SECONDS` of a state prove
+    nothing. Left out is a device whose samples never came (`hub.device_vm_queue`), since nothing shows then whether its
+    outbox passed the report (`Unheard.waits`). A session `before` does not hold begins anew with the time of the
+    frame that names it now: after a start of the hub, and after a read that did not find its device connected.
+
+    One statement however many devices are connected, without JIT as `report_lags`: the planner counts a read of every
+    session the heartbeats name as expensive, and compiling it anew with every pass costs more than it saves."""
+    connection.execute(NO_JIT)
+    found: dict[str, Unheard] = {}
+    for device, session, state, named, at, since, passed in connection.execute(
+        UNHEARD_SQL, (online_after, ON_TIME_SECONDS)
+    ).fetchall():
+        if not moved_on(state, named):
+            continue
+        first = datetime.fromtimestamp(at, UTC)
+        for known in (found.get(session), before.get(session)):
+            if known is not None and (known.device, known.began) == (device, since):
+                first = min(first, known.first)
+        found[session] = Unheard(device, since, first, passed)
+    return found
+
+
+def unheard_lags(found: Mapping[str, Unheard], now: datetime) -> dict[str, timedelta]:
+    """How long the oldest report each device owes the hub (`unheard`) waits at least, within the bounds of
+    `report_lag`; a device that owes none is missing."""
+    lags: dict[str, timedelta] = {}
+    for owed in found.values():
+        if owed.waits:
+            lags[owed.device] = max(lags.get(owed.device, timedelta(0)), _bounded(now - owed.first))
+    return lags
 
 
 def rests(state: str, depth: int, named: str | None) -> bool:
