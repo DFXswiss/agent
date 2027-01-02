@@ -30,7 +30,7 @@ HISTORY = 400_000
 CALLS = 20
 HUB_LINE = re.compile(
     r"hub\.request method=PUT route=/v1/device/tasks/\{task\}/monitor/runs/\{run\} kind=\w+ status=200 ms=([0-9.]+)"
-    r" budget=\w+ statements=(\d+) db_ms=([0-9.]+)"
+    r" max_ms=[0-9.]+ budget=\w+ statements=(\d+) db_ms=([0-9.]+)"
 )
 _HISTORY = """
 INSERT INTO hub.monitor_hit (id, task_id, digest, fingerprint, severity, state, opened_run, cleared_run, opened_at,
