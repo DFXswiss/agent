@@ -2805,7 +2805,7 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
   - Way without a person: `device assign` (a DFX execution device; the administrator dialog of an own Mac belongs to macOS, ADR-074)
   - Kind: outside
 - Step: next:state
-  - Way without a person: `mailbox signin` (the sign-in at a mailbox's provider is the provider's login of the mailbox's owner, ADR-904 stage S2c and ADR-4749 section 6: with `--show-page` or `--out` the command answers the page's address to the agent, which finishes the page with its own means and hands the redirected address in with `--request <id> --callback-stdin`, in a session as anywhere; a mailbox with an IMAP password needs none, `mailbox add`)
+  - Way without a person: `mailbox signin` (the sign-in at a mailbox's provider is the provider's login of the mailbox's owner, ADR-904 stage S2c and ADR-4749 section 6: in two phases through a device the command answers the page's address to the agent, which hands the redirected address in on standard input with the request's ID; a mailbox with an IMAP password needs none, `mailbox add`)
   - Kind: outside
 - Step: next:not_moved_by_you
   - Way without a person: `subscriptions transfer --org --back --id` (the agent of the account whose move brought the subscription to the organization, person or agent; the hub gives it back to no other account, ADR-1882)

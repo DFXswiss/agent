@@ -295,4 +295,4 @@ def test_the_library_is_loaded_only_when_a_sign_in_runs(monkeypatch: pytest.Monk
     monkeypatch.setattr(builtins, "__import__", without)
     with pytest.raises(requests.Unavailable):
         requests.library()
-    assert requests.HANDLERS == {KIND: requests.telegram_signin}
+    assert list(requests.HANDLERS.items()) == [(KIND, requests.telegram_signin)]

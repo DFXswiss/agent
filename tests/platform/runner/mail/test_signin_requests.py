@@ -85,7 +85,7 @@ async def started(flow: Flow) -> tuple[asyncio.Task[None], dict[str, list[str]],
 def secrets_of(query: dict[str, list[str]], endpoint: Endpoint) -> list[str]:
     """Every value of the attempt that no journal line may hold."""
     found = [SECRET, REFRESH, ACCESS, GRANT, query["state"][0], query["code_challenge"][0], query["redirect_uri"][0]]
-    found += [form["code_verifier"] for _target, form in endpoint.calls]
+    found += [form["code_verifier"] for _target, form in endpoint.calls if "code_verifier" in form]
     return found
 
 
@@ -181,7 +181,11 @@ def test_every_attempt_has_a_state_a_verifier_and_a_port_of_its_own(endpoint: En
 WRONG: list[tuple[str, Callable[[str, str], Any], tuple[str, str]]] = [
     ("another state", lambda redirect, state: f"{redirect}/?code={GRANT}&state={state}x", ("code_invalid", "state")),
     ("no state", lambda redirect, _state: f"{redirect}/?code={GRANT}", ("code_invalid", "state")),
-    ("a state that is no ASCII", lambda redirect, _s: f"{redirect}/?code={GRANT}&state=%C3%A4", ("code_invalid", "state")),
+    (
+        "a state that is no ASCII",
+        lambda redirect, _s: f"{redirect}/?code={GRANT}&state=%C3%A4",
+        ("code_invalid", "state"),
+    ),
     ("denied", lambda redirect, state: f"{redirect}/?error=access_denied&state={state}", ("code_invalid", "denied")),
     ("another port", lambda _r, state: f"http://127.0.0.1:1/?code={GRANT}&state={state}", ("code_invalid", "callback")),
     (
@@ -249,7 +253,9 @@ ENDPOINTS: list[tuple[Answer, tuple[str, str]]] = [
 ]
 
 
-@pytest.mark.parametrize(("answer", "expected"), ENDPOINTS, ids=[f"{case[1][1]}-{n}" for n, case in enumerate(ENDPOINTS)])
+@pytest.mark.parametrize(
+    ("answer", "expected"), ENDPOINTS, ids=[f"{case[1][1]}-{n}" for n, case in enumerate(ENDPOINTS)]
+)
 def test_a_token_endpoint_that_gives_no_refresh_token_ends_the_sign_in(
     endpoint: Endpoint, answer: Answer, expected: tuple[str, str]
 ) -> None:

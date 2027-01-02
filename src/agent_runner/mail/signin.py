@@ -71,6 +71,7 @@ def authorize_address(
     client_id: str,
     scope: str,
     redirect: str,
+    *,
     state: str,
     challenge: str,
     extra: Mapping[str, str],

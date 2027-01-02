@@ -66,7 +66,7 @@ def _line(flow: Any, text: str) -> None:
 
 def library() -> tuple[Any, Any, Any, Any]:
     """The client (`telegram`), the refusal mapping (`telegramsignin`), the library's errors and its session class -
-    imported only when a sign-in runs, so a device without the library loads every other handler; `Unavailable` there."""
+    imported only when a sign-in runs, so a device without the library loads every other handler: `Unavailable`."""
     try:
         from telethon import errors  # noqa: PLC0415 - module docstring
         from telethon.sessions import StringSession  # noqa: PLC0415

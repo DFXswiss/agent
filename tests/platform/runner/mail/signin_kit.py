@@ -25,7 +25,9 @@ OTHER = "0190f000-0000-7000-8000-0000000000a3"
 class Flow:
     """One root request of `kind` and what its handler did with it."""
 
-    def __init__(self, kind: str, body: dict[str, Any], *, lifetime: float = 900.0, session_agent: bool = False) -> None:
+    def __init__(
+        self, kind: str, body: dict[str, Any], *, lifetime: float = 900.0, session_agent: bool = False
+    ) -> None:
         self.kind = kind
         self.id = uuid7()
         self.user = OWNER

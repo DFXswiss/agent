@@ -580,8 +580,8 @@ def _signin_failed(prepared: dict[str, Any], found: dict[str, Any]) -> PlatformE
 
 def _signed_in(account: Account, found: dict[str, Any]) -> dict[str, Any]:
     """Seal the refresh token of a finished `mailbox.signin` into its mailbox, as the sign-in in one process does: into
-    the mailbox the tool's note names, or as the new mailbox it describes. A note or client out of form is
-    `unverifiable` (`response_invalid`): nothing is stored."""
+    the mailbox the tool's note names, or as the new mailbox it describes. A note or client out of form is an
+    answer that does not verify (`response_invalid`): nothing is stored."""
     client, note, refresh = found["client"], found["mailbox"], found["refresh_token"]
     names = ("token_url", "authorize_url", "client_id", "scope", "client_secret", "provider")
     oauth = {name: client[name] for name in names if name in client}
@@ -850,6 +850,22 @@ def register(tree: Tree) -> None:
     sub.add_argument("--id", required=True)
     sub.add_argument("--device", help="the execution device (default: an online one of the user)")
     sub.add_argument("--wait", type=int, default=DEFAULT_WAIT_S, help="seconds to wait for the device (0-600)")
+    _register_signin(tree, group)
+    sub = tree.command(
+        group,
+        "delete",
+        delete,
+        "delete a mailbox (sessions can no longer read it)",
+        writes=True,
+        example="agent-platform mailbox delete --id <mailbox_id>",
+        words="postfach löschen entfernen delete remove mailbox",
+    )
+    sub.add_argument("--id", required=True)
+    _register_writing(tree, group)
+
+
+def _register_signin(tree: Tree, group: Any) -> None:
+    """`mailbox signin`: in one process on the owner's computer, or in two phases through a device (ADR-4749)."""
     sub = tree.command(
         group,
         "signin",
@@ -883,17 +899,6 @@ def register(tree: Tree) -> None:
     sub.add_argument("--device", help="the execution device that signs in (default: an online one of the user)")
     sub.add_argument("--wait", type=int, default=DEFAULT_WAIT_S, help="seconds to wait for the device (0-600)")
     signinpage.options(sub)
-    sub = tree.command(
-        group,
-        "delete",
-        delete,
-        "delete a mailbox (sessions can no longer read it)",
-        writes=True,
-        example="agent-platform mailbox delete --id <mailbox_id>",
-        words="postfach löschen entfernen delete remove mailbox",
-    )
-    sub.add_argument("--id", required=True)
-    _register_writing(tree, group)
 
 
 def _register_writing(tree: Tree, group: Any) -> None:

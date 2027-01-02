@@ -172,7 +172,13 @@ async def mailbox_signin(flow: Any) -> None:
     redirect = signin.redirect_address(client["redirect_host"], port)
     extra = client.get("extra", {})
     address = signin.authorize_address(
-        client["authorize_url"], client["client_id"], client["scope"], redirect, state, challenge, extra
+        client["authorize_url"],
+        client["client_id"],
+        client["scope"],
+        redirect,
+        state=state,
+        challenge=challenge,
+        extra=extra,
     )
     if len(address) > MAX_ADDRESS:
         await _fail(flow, "request")

@@ -733,8 +733,8 @@ def _phase_failed(prepared: dict[str, Any], found: dict[str, Any]) -> PlatformEr
 
 def _phase_sealed(account: Account, found: dict[str, Any]) -> dict[str, Any]:
     """Seal the fields of a finished `telegram.signin` into its item, as the sign-in in one process does: as the new
-    fields of the item the tool's note names, or as the new item it describes. A note out of form is `unverifiable`
-    (`response_invalid`) and fields out of form `invalid_argument` (`item`): nothing is stored."""
+    fields of the item the tool's note names, or as the new item it describes. A note out of form is an answer
+    that does not verify (`response_invalid`) and fields out of form `invalid_argument` (`item`): nothing is stored."""
     fields = {str(name): str(value) for name, value in found["fields"].items()}
     forms = (
         ("api_id", telegramform.API_ID_RE),
@@ -765,9 +765,10 @@ def _phase_sealed(account: Account, found: dict[str, Any]) -> dict[str, Any]:
 
 def _phase_step(prepared: dict[str, Any], root: str | None, found: dict[str, Any]) -> dict[str, Any]:
     """The answer of a step of the sign-in in phases that has not ended: what it waits for and the command that
-    answers it. `root` is the request phase one answered, None when this call read a follow-up alone."""
+    answers it. `root` is the request phase one answered, None when this call only read a request again: the one that
+    answers `code` is the first request itself, and of any other one the tool knows its own ID alone."""
     step = str(found["step"])
-    first = "<the request_id of the first call>" if root is None else root
+    first = root or (str(prepared["id"]) if step == "code" else "<the request_id of the first call>")
     command = f"agent-platform vault telegram --request {first}"
     then = {
         "code": f"{command} --code-stdin (the code on stdin)",
@@ -799,10 +800,10 @@ def _phase_start(account: Account, args: Any, context: Context) -> dict[str, Any
         new |= {} if where.org is None else {"org": where.org}
         new |= {} if args.purpose is None else {"purpose": args.purpose}
         new |= {"tags": list(args.tag)} if args.tag else {}
-        shown = {name: new[name] for name in ("name", "purpose", "tags") if name in new}
+        shown: dict[str, Any] = {name: new[name] for name in ("name", "purpose", "tags") if name in new}
         # the name, purpose and tags are checked before Telegram sends a code; the fields are placeholders of the form
-        placeholder = {"api_id": "1", "api_hash": "0" * 32, "session": "1" + "A" * 352}
-        if not valid_body(telegramform.KIND, {**shown, "fields": placeholder}):
+        form: dict[str, Any] = {**shown, "fields": {"api_id": "1", "api_hash": "0" * 32, "session": "1" + "A" * 352}}
+        if not valid_body(telegramform.KIND, form):
             raise PlatformError("invalid_argument", reason="item")
         note = {"new": new}
     api_id, api_hash, phone = _phase_lines(context, ("api_id", "api_hash", "phone"))

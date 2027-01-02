@@ -64,7 +64,7 @@ def quick(monkeypatch: pytest.MonkeyPatch, hub: HubFake) -> list[float]:
 
 def _text(capsys: Any, *answers: object) -> str:
     """Everything a caller of the tool reads: its answers and its standard error."""
-    return json.dumps(answers) + capsys.readouterr().err
+    return json.dumps(answers) + str(capsys.readouterr().err)
 
 
 def _client(*more: str) -> list[str]:
@@ -284,7 +284,8 @@ def test_a_device_that_refuses_the_root_and_an_answer_out_of_form(tool: Tool, hu
     assert devicereq.response_body(TELEGRAM, {"step": "failed", "code": "code_invalid", "reason": "code"}) is not None
     assert devicereq.response_body("mailbox.check", {"step": "failed", "code": "timeout", "reason": "timeout"}) is None
     assert devicereq.response_body(MAILBOX, {"step": "authorize", "url": "http://login.example.org/a"}) is None
-    assert devicereq.response_body(MAILBOX, {"step": "done", "refresh_token": "a b", "client": {}, "mailbox": {}}) is None
+    spaced: dict[str, Any] = {"step": "done", "refresh_token": "a b", "client": {}, "mailbox": {}}
+    assert devicereq.response_body(MAILBOX, spaced) is None
     assert devicereq.response_body(TELEGRAM, {"step": "code", "code": CODE}) is None
     assert devicereq.response_body(TELEGRAM, {"step": "done", "fields": {"session": SESSION}, "item": {}}) is None
 
@@ -309,12 +310,14 @@ def test_a_note_or_client_out_of_form_in_the_devices_answer_stores_nothing(
         code, refused = tool.run(
             "mailbox", "signin", "--request", first["request_id"], "--callback-stdin", "--wait", "5", stdin=CALLBACK
         )
-        assert (code, refused["error"]) == (1, "unverifiable"), refused
+        assert (code, refused["error"], refused["reason"]) == (1, "hub_refused", "response_invalid"), refused
         assert REFRESH not in _text(capsys, refused)
     assert mailbox_fake.state_of(hub).puts == []
 
 
-@pytest.mark.parametrize("callback", ["", "not an address", "https://127.0.0.1:50123/?code=a", "http://h/ a", "x" * 9000])
+@pytest.mark.parametrize(
+    "callback", ["", "not an address", "https://127.0.0.1:50123/?code=a", "http://h/ a", "x" * 9000]
+)
 def test_an_address_out_of_form_is_refused_before_anything_is_sent(
     tool: Tool, hub: HubFake, account: User, callback: str
 ) -> None:
@@ -487,7 +490,8 @@ def test_the_telegram_account_signs_in_in_three_calls_and_no_value_is_in_a_text(
     )
     assert code == 0, added
     assert seen[2] == {"password": PASSWORD}
-    assert (added["kind"], added["name"], added["scope"], added["version"]) == ("telegram_account", "telegram", "cred", 1)
+    kept = (added["kind"], added["name"], added["scope"], added["version"])
+    assert kept == ("telegram_account", "telegram", "cred", 1)
     assert added["request_id"] == root
     item = opened_item(hub, account, added["item_id"])
     assert item["fields"] == {"api_id": API_ID, "api_hash": API_HASH, "session": SESSION}
@@ -626,9 +630,9 @@ def test_fields_or_a_note_out_of_form_in_the_devices_answer_store_nothing(
 ) -> None:
     assign_device(tool, hub, account)
     fields = {"api_id": API_ID, "api_hash": API_HASH, "session": SESSION}
-    answers = [
-        ({"step": "done", "fields": fields, "item": {"other": 1}}, "unverifiable"),
-        ({"step": "done", "fields": fields, "item": {"new": {"name": "t"}}}, "unverifiable"),
+    answers: list[tuple[dict[str, Any], str]] = [
+        ({"step": "done", "fields": fields, "item": {"other": 1}}, "hub_refused"),
+        ({"step": "done", "fields": fields, "item": {"new": {"name": "t"}}}, "hub_refused"),
         ({"step": "done", "fields": {**fields, "session": "no session"}, "item": None}, "invalid_argument"),
     ]
     for answer, error in answers:

@@ -148,7 +148,13 @@ def _callback(client: Client, environ: Mapping[str, str], browse: Browse, timeou
         redirect = signin.redirect_address(client.redirect_host, port)
         redirects.append(redirect)
         url = signin.authorize_address(
-            client.authorize_url, client.client_id, client.scope, redirect, state, challenge, client.extra
+            client.authorize_url,
+            client.client_id,
+            client.scope,
+            redirect,
+            state=state,
+            challenge=challenge,
+            extra=client.extra,
         )
         print(f"agent-platform: sign in to the mailbox in the browser ({int(timeout)} s): {url}", file=sys.stderr)
         browse(environ, url, f"agent-platform: open {url}")

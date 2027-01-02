@@ -159,7 +159,7 @@ def test_a_caller_that_brings_no_decision_stores_nothing(desk: Desk, kind: str) 
 @BOTH
 def test_another_persons_agent_gains_nothing(desk: Desk, kind: str) -> None:
     """The admin's agent names the writer's request as the one it follows, and the writer as the envelope's user."""
-    admin, writer, device = desk.scene.admin, desk.scene.writer, desk.scene.device
+    writer, device = desk.scene.writer, desk.scene.device
     own = admin_agent(desk)
     root = desk.request(writer, device, kind)
     assert desk.send(writer, root).status_code == 200
