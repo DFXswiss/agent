@@ -368,7 +368,8 @@ def test_every_list_stays_answered_while_the_sweep_works_through_the_volume_with
     """The sweep over the volume for twice the time a row is answered by its age alone, on a clock that counts what
     the job really spends: the pause after each pair and the measured work of each pass. It gets through a part of
     the pairs only, so most rows grow older than that time - and every one of them is still answered, because the
-    jobs lived all the while (ADR-5092, decision 14). No time is judged here: the test asserts what is answered.
+    jobs lived all the while (ADR-5092, decision 14). Then the sweep goes on through the full cycle, until it computed
+    every row once, and every list stays there. No time is judged here: the test asserts what is answered.
     Red before: a row was answered by its age alone, and most lists of the volume were empty without any event."""
     hub = keys.hub
     job = lists.Pass()
@@ -409,6 +410,26 @@ def test_every_list_stays_answered_while_the_sweep_works_through_the_volume_with
     assert answered == rows  # and every list is there
     assert computed < began
     assert (served["computed_at"], bool(served["models"])) == (format_time(computed), True)
+    # the full cycle: the sweep goes on until it computed every row once, and at every hundredth pass and at its end
+    # every list is there
+    passes = 0
+    while computed < began:
+        started = time.perf_counter()
+        found = job(hub, sleep=pause)
+        hub.clock.advance(time.perf_counter() - started)
+        assert found > 0
+        stored += found
+        passes += 1
+        with hub.pool.connection() as connection, connection.transaction():
+            [(org, user, computed)] = connection.execute(oldest).fetchall()
+            if passes % 100 == 0 or computed >= began:
+                [(rows, old, answered)] = connection.execute(ages, {"fresh": hub.clock() - lists.STALE}).fetchall()
+                assert answered == rows
+    cycle = (hub.clock() - began).total_seconds()
+    print(f"{SWEEP_WORK}: the full cycle of {rows} rows took {cycle:.0f} s on the job's clock, {paused:.0f} s pauses")
+    assert stored >= rows
+    assert paused == pytest.approx(stored * lists.PAUSE_SECONDS)
+    assert cycle >= paused > 4 * lists.STALE.total_seconds()  # a cycle is several times the age a row was answered by
 
 
 @pytest.mark.timing
