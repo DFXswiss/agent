@@ -341,7 +341,7 @@ def test_a_long_page_ends_at_its_last_whole_todo_and_the_next_one_goes_on_there(
 @pytest.mark.parametrize("text", ["x" * 300, '"\n' * 150, "\\" * 300, "ü" * 300])
 def test_a_page_dense_in_escapes_stays_within_the_bound_as_a_program_sees_it(text: str) -> None:
     """The bound counts the answer as JSON inside a JSON text, where a quote or a backslash has four bytes: the second
-    agent program cuts at 40,000 bytes of it, without a word. The page is filled: one to-do more would pass the bound."""
+    agent program cuts at 40,000 bytes of it, without a word. The page is filled: one to-do more would pass it."""
     listed = [_todo(position, "person") | {"text": text, "text_state": "available"} for position in range(1, 51)]
     shown, following = todo_words.page(listed, None)
     assert following == len(shown) < 50
@@ -351,8 +351,8 @@ def test_a_page_dense_in_escapes_stays_within_the_bound_as_a_program_sees_it(tex
 
 
 def test_the_longest_todo_the_contract_allows_fits_a_page() -> None:
-    """A text of 4,000 characters that JSON in JSON escapes with seven bytes each, every field filled: each has a page of its own
-    within the bound, so the bound holds for every list and no text is ever cut."""
+    """A text of 4,000 characters that JSON in JSON escapes with seven bytes each, every field filled: each has a page
+    of its own within the bound, so the bound holds for every list and no text is ever cut."""
     repo = "o" * 39 + "/" + "r" * 100
     done = {"repo": repo, "number": 2**31 - 1, "head_sha": "a" * 64, "session_id": TODO, "by": TODO}
     filled = {"finding_position": 2**31 - 1, "pull": {"repo": repo, "number": 2**31 - 1}, "done": done}

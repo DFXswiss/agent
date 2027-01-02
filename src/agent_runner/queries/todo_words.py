@@ -48,9 +48,9 @@ SENTENCES: Mapping[str, str] = {
 SUMMARY_AT = "The summary of this review stands once on this page, at the to-do of position {position}."
 """The `text` of a further to-do of a review record whose summary the page already shows."""
 PAGE_BYTES = 32 * 1024
-"""The most bytes one answer of the list has as a program may see it (`seen_bytes`). One agent program takes a tool answer
-of about 25,000 tokens into the conversation and puts a longer one into a file its session may not read; a list is
-mostly IDs and times, of about two characters per token, so pages of 49 and 58 KB were out of a session's reach (task
+"""The most bytes one answer of the list has as a program may see it (`seen_bytes`). One agent program takes a tool
+answer of about 25,000 tokens into the conversation and puts a longer one into a file its session may not read; a list
+is mostly IDs and times, of about two characters per token, so pages of 49 and 58 KB were out of a session's reach (task
 01a2c234, 2027-01-02). The second program cuts an answer at 10,000 tokens, which it counts as four bytes each. One to-do
 always fits: its text has at most 4,000 characters, of at most 7 bytes each as seen."""
 
