@@ -66,6 +66,7 @@ frames and signals in that order. `refresh` is `refresh_all` of one task.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -1061,7 +1062,26 @@ def refresh_all(
     them (ADR-1191): the rows locked in the order of their task IDs, the inputs read, the changed records written and
     read back together; the frames and signals in the order of the task IDs. The tasks whose record changed.
     `closed`: the caller closed the tasks in this transaction (`agent_hub.tasks.completion`), so their inputs are read
-    as `read_closed_all` reads them. `pull_known`: as `read_inputs_all` takes it."""
+    as `read_closed_all` reads them. `pull_known`: as `read_inputs_all` takes it.
+
+    The statements run in a pipeline of their own, or in the one the caller opened: every writer of the audit chain
+    waits while this transaction holds the audit lock, so what needs no answer in between goes out together, here as in
+    a page of pull request outcomes (`agent_hub.tasks.completion.report`). The pipeline's end waits for every statement
+    and raises the first failure, inside the caller's transaction."""
+    with nullcontext() if connection.pgconn.pipeline_status else connection.pipeline():
+        return _refresh_all(connection, task_ids, now, effects, closed=closed, pull_known=pull_known)
+
+
+def _refresh_all(
+    connection: Connection,
+    task_ids: Sequence[UUID | str],
+    now: datetime,
+    effects: Effects,
+    *,
+    closed: bool,
+    pull_known: Mapping[UUID, str] | None,
+) -> set[UUID]:
+    """The steps of `refresh_all`, in pipeline mode."""
     ids = sorted(set(_ids(task_ids)))
     # the inputs of the derivation - of a closed task `_CLOSED_INPUTS` - are read with the lock of the records, in the
     # same wait

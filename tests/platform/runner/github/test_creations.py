@@ -167,19 +167,50 @@ def test_a_pull_request_the_session_opened_before_its_answer_was_lost_is_no_adop
     asyncio.run(main())
 
 
-def test_a_post_whose_end_was_never_kept_counts_for_the_time_of_one_request(store_dsn: str) -> None:
-    """The daemon stopped while the `POST` was on its way: its row has no end, and it may have opened what GitHub
-    created within `creations.SENT_SPAN_S`, nothing later."""
+def test_a_post_whose_end_was_never_kept_proves_nothing_for_its_own_session(store_dsn: str) -> None:
+    """The daemon stopped while the `POST` was on its way: its row has no end. Its session adopts what it finds, and a
+    session that lost an answer itself waits for it, for what GitHub created within `creations.SENT_SPAN_S`."""
+
+    async def main() -> None:
+        async with world(store_dsn) as w:
+            mine, other, start = uuid7(), uuid7(), datetime.now(UTC)
+            async with session(w.env.context.pool) as conn:
+                await creations.begin(conn, operation_id=uuid7(), session_id=mine, repo="O/R", head="h", base="main")
+            w.open = [pull(start + timedelta(seconds=1))]
+            assert adopted(await w.run(mine))
+            await w.fails(other, lost())
+            assert len((await w.run(other, attempt=2))[creations.UNDECIDED]) == 1
+            assert adopted(await w.run(mine))
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize("restarted", [False, True], ids=["same-attempt", "after-a-restart"])
+def test_an_answer_the_store_did_not_take_makes_no_find_the_session_s_own(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, *, restarted: bool
+) -> None:
+    """GitHub answered the `POST` with the `422` of a pull request that exists, and the store did not take that end:
+    what the session finds then, in the same attempt or with a later operation after a restart, is an adoption. Once
+    an answer of the session was lost and that is kept, its find is its own again."""
 
     async def main() -> None:
         async with world(store_dsn) as w:
             mine, start = uuid7(), datetime.now(UTC)
-            async with session(w.env.context.pool) as conn:
-                await creations.begin(conn, operation_id=uuid7(), session_id=mine, repo="O/R", head="h", base="main")
-            w.open = [pull(start + timedelta(seconds=60))]
-            assert "existing" not in await w.run(mine)
-            w.open = [pull(start + timedelta(seconds=creations.SENT_SPAN_S + creations.OWN_SKEW_S + 10))]
-            assert adopted(await w.run(mine))
+            end = creations.end
+
+            async def fails(*_args: Any, **_kept: Any) -> None:
+                raise OSError("the store is gone")
+
+            monkeypatch.setattr(creations, "end", fails)
+            w.open = [pull(start + timedelta(seconds=1))]
+            w.lists.append([])
+            w.posts.append(httpx.Response(422, json=EXISTS))
+            found = await w.run(mine)
+            assert await w.rows("SELECT outcome FROM runner.creation_post WHERE ended_at IS NULL") == ["sent"]
+            monkeypatch.setattr(creations, "end", end)
+            assert adopted(await w.run(mine, attempt=2) if restarted else found)
+            await w.fails(mine, lost())
+            assert "existing" not in await w.run(mine, attempt=2)
 
     asyncio.run(main())
 
@@ -314,9 +345,49 @@ def test_where_both_sessions_lost_an_answer_nobody_is_the_creator(store_dsn: str
     asyncio.run(main())
 
 
+@pytest.mark.parametrize("at_once", [True, False], ids=["decided-at-once", "decided-one-by-one"])
+def test_two_undecided_finds_of_one_session_become_one_creation(store_dsn: str, *, at_once: bool) -> None:
+    """A session finds the pull request twice while another session's `POST`s are on their way, the second find waiting
+    for one more of them: whether one call decides both or each its own, the first find alone becomes the creation and
+    the second the find of a pull request the session has already."""
+
+    async def main() -> None:
+        async with world(store_dsn) as w:
+            mine, other, start = uuid7(), uuid7(), datetime.now(UTC)
+            await w.fails(mine, lost())
+            w.open = [pull(start + timedelta(seconds=1))]
+            posts: list[str] = []
+            finds: list[str] = []
+            for waits in (1, 2):
+                running = await w.kept(other, "executing")
+                async with session(w.env.context.pool) as conn:
+                    posts.append(
+                        await creations.begin(
+                            conn, operation_id=running, session_id=other, repo="o/r", head="h", base="main"
+                        )
+                    )
+                found = await w.run(mine, attempt=2)
+                assert len(found[creations.UNDECIDED]) == waits
+                finds.append(await w.kept(mine, "succeeded", found))
+            became = 0
+            async with session(w.env.context.pool) as conn:
+                for post in posts:
+                    await creations.end(conn, post, "refused")
+                    became += 0 if at_once else await creations.settle(conn)
+                became += await creations.settle(conn)
+            assert became == 1
+            created = await w.rows(
+                "SELECT id::text FROM runner.operation WHERE state = 'succeeded' AND NOT result ? 'existing'"
+            )
+            assert created == finds[:1]
+            assert await w.rows("SELECT id FROM runner.operation WHERE result ? 'undecided_by'") == []
+
+    asyncio.run(main())
+
+
 def test_which_posts_of_another_session_may_have_opened_a_pull_request(store_dsn: str) -> None:
     """One whose answer is missing, or an operation from before the table, unless it ended before GitHub's time or named
-    another head or base. One that opened this pull request decides the find at once: an adoption."""
+    another head; its base does not count. One that opened this pull request decides the find at once: an adoption."""
 
     async def main() -> None:
         async with world(store_dsn) as w:
@@ -336,7 +407,10 @@ def test_which_posts_of_another_session_may_have_opened_a_pull_request(store_dsn
                 ({"outcome": "refused"}, "own"),
                 ({"head": "o:other"}, "own"),
                 ({"head": "fork:h"}, "own"),
-                ({"base": "other"}, "own"),
+                ({"base": "other"}, "undecided"),  # the base of an open pull request can be changed
+                ({"base": "other", "outcome": "opened", "pull_id": 70}, "adopted"),
+                ({"base": "other", "outcome": "opened", "pull_id": 71}, "own"),
+                ({"base": "other", "outcome": "refused"}, "own"),
                 ({"sent_at": start - hours, "ended_at": start - hours + minute}, "own"),
                 ({"sent_at": start + hours, "ended_at": start + hours + minute}, "own"),
             ]

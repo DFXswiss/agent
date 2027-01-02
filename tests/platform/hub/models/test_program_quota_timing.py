@@ -48,7 +48,7 @@ from agent_hub.usage import binding
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import _decide
+from tests.platform.hub.models.test_access import _decide, _settings
 from tests.platform.hub.models.test_program_limits import FAMILY, _now, _pinned, _record
 from tests.platform.hub.models.test_program_limits_timing import (
     AFTER_ONLY,
@@ -168,7 +168,10 @@ def test_the_second_programs_quota_statements_answer_within_the_maximum_at_produ
     as_central(keys, monkeypatch, meter.low)
 
     def announced() -> None:
-        announce(keys, meter.low)  # the executor's runner announces the measurement (outside the measure)
+        # the executor is online before every timed call, as one that sends heartbeats is (all the calls together take
+        # longer than the hub's online window), and its runner announces the measurement; both outside the measure
+        meter.desk.online(meter.low)
+        announce(keys, meter.low)
 
     figures["POST /v1/device/outbox (quota with family)"] = _slowest_prepared(announced, push)
     own = limits.own_key(writer, FAMILY)
@@ -230,6 +233,7 @@ def _org_holds_the_record(keys: Keys) -> None:
 
     _pinned_main(keys, crossing=True)  # the writer has a login of the family as well
     _further(keys)  # a second one, whose readings name it by its ID
+    _settings(keys)  # no crossing any more: the record's reading would outrank the writer's own login without one
     keys.online(keys.device)
 
 

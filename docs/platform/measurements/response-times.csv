@@ -953,6 +953,8 @@ POST /v1/me/recovery/begin,2.9,2026-12-26T10:58:50.544Z,,500,
 
 DELETE /v1/me/registration,8.8,2026-12-27T06:08:54.513Z,,500,
 
+GET /v1/me/release-reviews,0,0,,500,
+
 PUT /v1/me/settings,9.1,2026-12-26T11:00:00.018Z,,500,
 
 GET /v1/me/step-confirmations,1.8,2026-12-26T10:58:32.445Z,,500,
@@ -1936,6 +1938,8 @@ WORK run_placements.beside_audit_lock,0,0,,500,
 WORK step_wake.attention,0,0,,500,
 
 WORK step_wake.missed,0,0,,500,
+
+WORK store.executed,0,0,,500,
 
 WORK subscriptions.overview,0,0,,500,
 

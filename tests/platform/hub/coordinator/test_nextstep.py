@@ -592,6 +592,31 @@ def test_a_review_without_a_device_waits_for_one() -> None:
         )
 
 
+@pytest.mark.parametrize("tied", [True, False], ids=["tied to the pull request", "tied to none"])
+def test_a_review_without_a_device_is_named_beside_a_test_run_of_the_session(tied: bool) -> None:
+    """A test run goes before a review where both work. Red before: it made Review 2 one that runs, though no device had
+    taken that review."""
+    kept, key = job("review_2", ago(minutes=20), wait_reason="review_waits_device"), store.key_of(REPO, 7)
+    # a second job a minute later: the review may be for either pull request
+    others = {} if tied else {store.key_of(REPO, 8): {**job("review_1", ago(minutes=19)), "number": 8}}
+    review = session(REVIEW, "requested", main=False, reviews=True, created_at=ago(minutes=18), waits=True)
+    test_run = (MAIN, ago(minutes=10), None, "test.run", OP, ago(minutes=10))
+    pushed: list[nextstep.Link] = [(MAIN, REPO, 7, ago(minutes=12))]
+
+    def named(reviewer: Session) -> Next:
+        everyone = {one.id: one for one in (session(state="working"), reviewer)}
+        task = Task(kept, others).with_work([test_run], everyone, pushed, [], NOW)
+        works = task.lives()
+        assert works[0][:2] == (key, Live(nextstep.TEST_RUN, OP, ago(minutes=10)))
+        return derive(Pull(HEAD), kept, task.tied(nextstep.Kept(kept), key, works), NOW)
+
+    waits = named(review)
+    assert (waits.kind, waits.step, waits.by, waits.id) == ("waiting", "review_waits_device", "review", REVIEW)
+    # neither a part of another review nor one that got its device since the machine's last pass is that review
+    for other in (replace(review, lane=True), replace(review, state="working", waits=False)):
+        assert (named(other).kind, named(other).by) == ("running", nextstep.TEST_RUN)
+
+
 def test_a_review_a_limit_refused_waits_for_its_next_order() -> None:
     """ADR-4700: it was shown as a review job nobody works on. Once its time passed it rests, as every wait does."""
     at, until = ago(minutes=20), NOW + timedelta(minutes=10)
