@@ -499,6 +499,49 @@ def test_an_obligation_a_report_opens_or_settles_begins_the_pass(checkpoints: Ch
     assert woken == [linkstates.JOB] * 2
 
 
+def test_a_pass_leaves_an_ended_link_out_until_its_obligation_has_a_new_step(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A job works an ended link with an open obligation out once, again after a pass that failed, and again when the
+    obligation got a step or was met."""
+    _task, session = checkpoints.outbox.session()
+    assert device_link(checkpoints, session, tag=TAG)[0] == 200
+    assert report(checkpoints, owed.merged(session, review2="missing"))[0] == 200
+    link_pass(checkpoints)
+    monkeypatch.setattr(linkstates, "ASKED", linkstates.Asked())
+    monkeypatch.setattr(linkstates.LinkStates, "_walks", lambda _job, _now: False)
+    looked: list[list[linkstates.Key]] = []
+    refresh, fails = linkstates.refresh, [True]
+
+    def counted(connection: Any, wg: UUID, keys: Any, *args: Any, **more: Any) -> Any:
+        looked.append(list(keys))
+        if fails.pop() if fails else False:
+            raise RuntimeError("the pass fails")
+        return refresh(connection, wg, keys, *args, **more)
+
+    monkeypatch.setattr(linkstates, "refresh", counted)
+    job, context = linkstates.LinkStates(), job_context(checkpoints)
+
+    def passes() -> list[linkstates.Key]:
+        linkstates.ASKED.take()  # what a report asked for itself is not what is looked at here
+        looked.clear()
+        job(context)
+        return [key for keys in looked for key in keys]
+
+    assert [passes() for _ in range(3)] == [[(1, TAG)], [(1, TAG)], []]
+    assert report(checkpoints, owed.merged(session, review2="defects"))[0] == 200
+    assert [passes() for _ in range(2)] == [[(1, TAG)], []]
+    shown = page(checkpoints, state="obligation")["items"]
+    assert [item["obligation"]["state"] for item in shown] == ["fix"]
+    with checkpoints.outbox.hub.pool.connection() as connection:
+        connection.execute(
+            "INSERT INTO hub.merge_obligation_step (obligation_id, seq, at, kind)"
+            " SELECT obligation_id, max(seq) + 1, now(), 'met' FROM hub.merge_obligation_step GROUP BY obligation_id"
+        )
+    assert [passes() for _ in range(2)] == [[(1, TAG)], []]
+    assert page(checkpoints, state="obligation")["items"] == []
+
+
 def test_an_obligation_the_hub_opens_begins_the_pass(checkpoints: Checkpoints, woken: list[str]) -> None:
     task, _session = checkpoints.outbox.session()
     repo = owed.core_repo(checkpoints, task)

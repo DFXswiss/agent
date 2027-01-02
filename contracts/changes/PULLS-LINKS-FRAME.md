@@ -62,7 +62,7 @@ Known ones are:
 - what a pass left that failed or could not run;
 - the main session of the watching task and the presence of its device, which decide the reason of `untold`: they change too often to begin a pass.
 
-Any other change on a link that is stored as ended follows in the walk over the ended links, 1,000 of them in a pass, also when one of the events above made it.
+Any other change on a link that is stored as ended follows in the walk over the ended links, 1,000 of them a minute at most, also when one of the events above made it.
 
 ## Clients
 

@@ -67,13 +67,14 @@ that has, a watched one before another, then the newest. It alone is in a list a
 class is the largest bound of `agent_hub.pulls.age.AGES` the pull request is open for longer than. `opened_known` says
 which of the two times `opened_at` is: GitHub's opening, or the time of a link.
 
-**A pass** works out, workgroup by workgroup, every link that has not ended or owes an obligation, every link stored as
-closed whose pull request the hub holds as open again while none of its links goes on (`_REOPENED`), every link it was
-asked for (`ASKED`, "What is left to the pass") and `WALK` links of a walk over all others, which brings what an ended
-link shows up to date. It reads in batches of whole pull requests, at most about `BATCH` links a statement, each batch
-from one snapshot. One process passes at a time (`LOCK_KEY`); a second one does not wait, and while a change of its own
-waits for its pass it asks again soon (`MISSED`), since the process that passes knows nothing of it. A failure of one
-workgroup is logged and leaves the others.
+**A pass** works out, workgroup by workgroup, every link that has not ended, every ended one whose obligation opened,
+moved on or was met since this process worked it out (`_OWED`), every link stored as closed whose pull request the hub
+holds as open again while none of its links goes on (`_REOPENED`) and every link it was asked for (`ASKED`, "What is
+left to the pass"). At most every `WALK_SECONDS` a pass also takes the next `WALK` links of a walk over all links, which
+brings what an ended link shows up to date. It reads in batches of whole pull requests, at most about `PASS_BATCH` links
+a statement, each batch from one snapshot. One process passes at a time (`LOCK_KEY`); a second one does not wait, and
+while a change of its own waits for its pass it asks again soon (`MISSED`), since the process that passes knows nothing
+of it. A failure of one workgroup is logged and leaves the others.
 
 **Whole pull requests.** The batches are planned before the snapshots of their facts are taken, and links can be marked
 the same in between. So each snapshot reads the links of its pull requests again and works out only those that have
@@ -269,7 +270,11 @@ CHUNK = 100
 BATCH = 10
 """The links of one statement: whole pull requests, so a batch ends with the last link of one. Few, because the rows of
 a link, about 20 of its involvement among them, lie anywhere in their tables and may have to come from the disk
-(docs/platform/hub-call-inventory/V36.PR4393.md)."""
+(docs/platform/hub-call-inventory/V36.PR4393.md). It is also the share of a request (module docstring, "A change of a
+request")."""
+PASS_BATCH = 40
+"""`BATCH` for the job and the first fill, which nobody waits for: a pass costs the hub about as much as it sends
+statements, and it sends the same ones for each batch."""
 SWITCHED = 500
 """The links whose auto-merge a change of the workgroup's switch stores in its own transaction (`renew_auto`)."""
 HOLD_WAIT_MS = 30
@@ -284,6 +289,9 @@ UNANNOUNCED_MAX = 1000
 per workgroup and pass: beyond it the oldest are logged at once instead of forgotten."""
 WALK = 1000
 """The links of the walk a pass looks at again, and the most opened again it takes."""
+WALK_SECONDS = 60.0
+"""The least time between two passes that go on with the walk: a wake begins a pass for what changed, and each event
+would otherwise bring `WALK` links nothing happened to."""
 Held = tuple[str, datetime | None]
 """A state of a pull request the hub read, and since when it knows it."""
 LOCK_KEY = 1516_0101
@@ -760,9 +768,17 @@ _WGS = (
 _GONE = "DELETE FROM hub.pr_link_figure f WHERE NOT EXISTS (SELECT 1 FROM hub.wg w WHERE w.id = f.wg_id)"
 """The figures of workgroups that are gone (module docstring)."""
 _LIVE = (
-    "SELECT epoch, tag FROM hub.pr_link_state WHERE wg_id = %(wg)s AND (state <> 'ended' OR obligated)"
-    " UNION SELECT epoch, tag FROM hub.merge_obligation_open WHERE wg_id = %(wg)s"
+    "SELECT epoch, tag, state <> 'ended' FROM hub.pr_link_state"
+    " WHERE wg_id = %(wg)s AND (state <> 'ended' OR obligated)"
 )
+"""The links that go on, and the ended ones stored with an open obligation."""
+_OWED = (
+    "SELECT q.epoch, q.tag, string_agg(q.obligation_id || ':' || coalesce((SELECT max(p.seq)"
+    " FROM hub.merge_obligation_step p WHERE p.obligation_id = q.obligation_id), 0), ',' ORDER BY q.obligation_id)"
+    " FROM hub.merge_obligation_open q WHERE q.wg_id = %(wg)s GROUP BY q.epoch, q.tag"
+)
+"""The links with an open obligation, each with its obligations and the last step of each. Steps are only added, so the
+same text says that nothing of them changed."""
 _WG = "(SELECT %(wg)s::uuid)"
 """The workgroup where its links are looked up by key. As a subquery the planner cannot compare the ID with its
 statistics: it took a workgroup newer than them for empty, read every link of it to find those of a batch and passed
@@ -993,23 +1009,23 @@ def _params(wg: UUID, keys: Sequence[Key]) -> dict[str, Any]:
     return {"wg": wg, "epochs": [key[0] for key in keys], "tags": [key[1] for key in keys]}
 
 
-def _groups(connection: Connection, wg: UUID, keys: Sequence[Key]) -> dict[Key, list[Key]]:
-    """Every link of the pull requests of `keys`, by the root of each."""
+def _groups(connection: Connection, wg: UUID, keys: Sequence[Key], most: int) -> dict[Key, list[Key]]:
+    """Every link of the pull requests of `keys`, by the root of each, `most` of `keys` a statement."""
     groups: dict[Key, list[Key]] = {}
-    for start in range(0, len(keys), BATCH):
-        for row in connection.execute(_GROUPS, _params(wg, keys[start : start + BATCH]), prepare=False).fetchall():
+    for start in range(0, len(keys), most):
+        for row in connection.execute(_GROUPS, _params(wg, keys[start : start + most]), prepare=False).fetchall():
             groups.setdefault((row[0], row[1]), []).append((row[2], row[3]))
     return groups
 
 
-def _batches(connection: Connection, wg: UUID, keys: Sequence[Key]) -> Iterator[list[list[Key]]]:
-    """The links of the pull requests of `keys`, of each pull request together, in batches of at most `BATCH` links or
+def _batches(connection: Connection, wg: UUID, keys: Sequence[Key], most: int) -> Iterator[list[list[Key]]]:
+    """The links of the pull requests of `keys`, of each pull request together, in batches of at most `most` links or
     of one pull request with more."""
     batch: list[list[Key]] = []
     size = 0
-    for found in _groups(connection, wg, keys).values():
+    for found in _groups(connection, wg, keys, most).values():
         links = list(dict.fromkeys(found))
-        if batch and size + len(links) > BATCH:
+        if batch and size + len(links) > most:
             yield batch
             batch, size = [], 0
         batch.append(links)
@@ -1021,7 +1037,7 @@ def _batches(connection: Connection, wg: UUID, keys: Sequence[Key]) -> Iterator[
 def _complete(connection: Connection, wg: UUID, batch: Sequence[list[Key]]) -> list[list[Key]]:
     """Those of the planned pull requests of `batch` that have exactly the planned links in the caller's snapshot
     (module docstring, "Whole pull requests")."""
-    found = _groups(connection, wg, [links[0] for links in batch]).values()
+    found = _groups(connection, wg, [links[0] for links in batch], PASS_BATCH).values()
     whole = {frozenset(links) for links in found}
     return [links for links in batch if frozenset(links) in whole]
 
@@ -1203,7 +1219,7 @@ def _renewed(
 ) -> Stored:
     """`renew`, with whether a list or a figure is another one now (`_keep`)."""
     connection.execute(store.NO_JIT)
-    batch = [key for links in next(_batches(connection, wg, keys[:BATCH]), []) for key in links]
+    batch = [key for links in next(_batches(connection, wg, keys[:BATCH], BATCH), []) for key in links]
     groups = _work_out(connection, wg, batch, now, online)[0] if batch else []
     marked: list[Key] = []
     _written, changed = _keep(connection, wg, groups, whole=True, tasks=tasks, marked=marked)
@@ -1602,7 +1618,7 @@ def refresh(
     changed = 0
     with connection.transaction():
         connection.execute(store.NO_JIT)
-        batches = list(_batches(connection, wg, keys))
+        batches = list(_batches(connection, wg, keys, PASS_BATCH))
     for batch in batches:
         with connection.transaction():
             # one snapshot: what a row shows, what it is filtered by and its state are of one moment
@@ -1702,10 +1718,15 @@ def _leave(tell: set[tuple[UUID, UUID]], *, moved: bool) -> None:
 
 
 class LinkStates:
-    """The job `contexts.link_states` (module docstring); it remembers where its walk stopped."""
+    """The job `contexts.link_states` (module docstring); it remembers where its walk stopped, and the obligations it
+    worked out."""
 
     def __init__(self) -> None:
         self._after: tuple[UUID, int, str] | None = None
+        self._walked: datetime | None = None
+        """When a pass last went on with the walk (`WALK_SECONDS`)."""
+        self._owed: dict[UUID, dict[Key, str]] = {}
+        """The open obligations (`_OWED`) each workgroup's last pass that ended well worked out."""
         self._missed = 0
         """The runs in a row another process kept the lock from, with work of this process waiting."""
 
@@ -1735,7 +1756,7 @@ class LinkStates:
             left: set[UUID] | None = None  # a pass that fails as a whole leaves every workgroup to the next one
             try:
                 back = self._retake(connection)
-                walked = self._ended(connection)
+                walked = self._ended(connection, walk=self._walks(now))
                 connection.execute(_GONE)
                 connection.commit()
                 found = connection.execute(_WGS, (NOBODY,)).fetchall()
@@ -1871,8 +1892,13 @@ class LinkStates:
         marks: list[Key],
     ) -> int:
         """`_workgroup` for one that stands, with its `marks`; `news` as `refresh`."""
-        live = [(row[0], row[1]) for row in connection.execute(_LIVE, {"wg": wg}).fetchall()]
+        stored = connection.execute(_LIVE, {"wg": wg}).fetchall()
+        owed = {(row[0], row[1]): str(row[2]) for row in connection.execute(_OWED, {"wg": wg}).fetchall()}
         connection.commit()
+        known = self._owed.pop(wg, {})  # kept again below: a pass that fails leaves all of them to the next one
+        # an ended link whose obligation is not open any more was stored with it, so it is worked out without it
+        live = [(epoch, tag) for epoch, tag, goes_on in stored if goes_on or (epoch, tag) not in owed]
+        live += [key for key, steps in owed.items() if known.get(key) != steps]
         online = context.config.device_online_seconds
         looked = list(dict.fromkeys(live + besides))
         changed, ends = refresh(connection, wg, looked, now, online, news=news, marked=marks)
@@ -1889,11 +1915,22 @@ class LinkStates:
                 org = store.org_of(reading, wg)
                 watch.reader_frames(reading, [(org, str(wg), *key) for key in settled], now=now, effects=frames)
             frames.flush()
+        self._owed[wg] = owed
         return changed
 
-    def _ended(self, connection: Connection) -> dict[UUID, list[Key]]:
-        """The links opened again and the next ones of the walk, by workgroup."""
+    def _walks(self, now: datetime) -> bool:
+        """Whether the pass that begins at `now` goes on with the walk; it then counts as the last one that did."""
+        if self._walked is not None and timedelta(0) <= now - self._walked < timedelta(seconds=WALK_SECONDS):
+            return False
+        self._walked = now
+        return True
+
+    def _ended(self, connection: Connection, *, walk: bool = True) -> dict[UUID, list[Key]]:
+        """The links opened again and, with `walk`, the next ones of the walk, by workgroup."""
         opened = connection.execute(_REOPENED, {"most": WALK}, prepare=False).fetchall()
+        if not walk:
+            connection.commit()
+            return _by_workgroup(opened)
         after = self._after or (None, None, None)
         params = {"after": after[0], "epoch": after[1], "tag": after[2], "most": WALK}
         found = connection.execute(_NEXT, params, prepare=False).fetchall()
