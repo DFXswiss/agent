@@ -158,8 +158,15 @@ export interface SessionEntry {
   /** Browser time at which a session that waited without an estimate got one (the countdown starts there). */
   readonly estimatedAt: number | null;
   /** The row's VM is the one a frame marked `vm_corrected` named for its newest transition, in this connection of the
-   *  live channel (`forgetCorrections`). */
-  readonly vmCorrected?: boolean;
+   *  live channel (`forgetCorrections`): the number of that correction (`correctionOf`). */
+  readonly vmCorrected?: number;
+}
+
+/** The number of the correction a `session` frame is (`vm_correction`, the larger one is newer; 0 from a hub that names
+ *  none), null for a frame that corrects no VM. */
+export function correctionOf(data: Readonly<Record<string, unknown>>): number | null {
+  if (data.vm_corrected !== true) return null;
+  return typeof data.vm_correction === 'number' ? data.vm_correction : 0;
 }
 
 const PROGRESS = ['requested', 'vm_assigning', 'vm_ready', 'sandbox_ready', 'agent_starting', 'prompt_delivering'];
@@ -172,14 +179,15 @@ const PROGRESS = ['requested', 'vm_assigning', 'vm_ready', 'sandbox_ready', 'age
  * waiting, and the scheduler places it right after the answer, so its `session` frame may arrive first, ADR-2431
  * decision 9); a row without a VM after one with a VM (the hub never takes that away either: the queue's copy of a start
  * step names the VM without a new transition, and its frame may overtake the one of the step itself, ADR-048); a row in
- * the same state with another VM than the corrected one, unless it is a correction itself (`corrected`, the frame's
- * `vm_corrected`: the hub corrects a VM without a new transition too); a start-up state before the stored one.
+ * the same state with another VM than the corrected one, unless it is a correction itself that is not older (`corrected`,
+ * its number, `correctionOf`: the hub corrects a VM without a new transition too); a start-up state before the stored
+ * one.
  */
 export function staleSession(
   known: SessionEntry | undefined,
   row: SessionRow,
   transitions: readonly Transition[],
-  corrected = false,
+  corrected: number | null = null,
 ): boolean {
   if (known === undefined) return false;
   const newest = known.transitions.at(-1)?.seq ?? 0;
@@ -190,7 +198,8 @@ export function staleSession(
   if (known.row.device_id !== null && row.device_id === null) return true;
   if (typeof known.row.vm_id === 'string' && row.vm_id === null) return true;
   const same = own <= newest && row.state === known.row.state;
-  if (known.vmCorrected === true && !corrected && same && row.vm_id !== known.row.vm_id) return true;
+  const overtaken = known.vmCorrected !== undefined && (corrected === null || corrected < known.vmCorrected);
+  if (overtaken && same && row.vm_id !== known.row.vm_id) return true;
   const before = PROGRESS.indexOf(known.row.state);
   const after = PROGRESS.indexOf(row.state);
   return after >= 0 && after < before;
@@ -463,14 +472,14 @@ export function listFailed(store: Store, wg: string, filter: string | null, code
 /**
  * Applies a session row and transitions (duplicates by `seq` are ignored, the order is by `seq`). `now` is the browser
  * time: a known session without an estimate that now has one records it as `estimatedAt`. `corrected`: the frame
- * corrects the session's VM (`staleSession`).
+ * corrects the session's VM, with that number (`correctionOf`, `staleSession`).
  */
 export function putSession(
   store: Store,
   row: SessionRow,
   transitions: readonly Transition[],
   now: number,
-  corrected = false,
+  corrected: number | null = null,
 ): void {
   store.update('tasks', (state) => {
     const known = state.sessions[row.session_id];
@@ -481,14 +490,15 @@ export function putSession(
     const current = stale ? known!.row : row;
     // the correction holds for the newest transition it came with; the next one names the session's VM itself
     const newer = (sorted.at(-1)?.seq ?? 0) > (known?.transitions.at(-1)?.seq ?? 0);
-    const vmCorrected = (corrected && !stale) || (known?.vmCorrected === true && !newer);
+    const kept = newer ? undefined : known?.vmCorrected;
+    const vmCorrected = corrected === null || stale ? kept : Math.max(corrected, kept ?? 0);
     const estimated = known !== undefined && known.row.estimate_ms === null && current.estimate_ms !== null;
     const estimatedAt = known?.estimatedAt ?? (estimated ? now : null);
     const entry: SessionEntry = {
       row: current,
       transitions: sorted,
       estimatedAt,
-      ...(vmCorrected ? { vmCorrected } : {}),
+      ...(vmCorrected === undefined ? {} : { vmCorrected }),
     };
     return { ...state, sessions: { ...state.sessions, [row.session_id]: entry } };
   });
@@ -529,7 +539,7 @@ export function setHubOffset(store: Store, offsetMs: number): void {
  */
 function forgetCorrections(store: Store): void {
   store.update('tasks', (state) => {
-    const marked = Object.entries(state.sessions).filter(([, entry]) => entry.vmCorrected === true);
+    const marked = Object.entries(state.sessions).filter(([, entry]) => entry.vmCorrected !== undefined);
     if (marked.length === 0) return state;
     const plain = marked.map(([id, { row, transitions, estimatedAt }]) => [id, { row, transitions, estimatedAt }]);
     return { ...state, sessions: { ...state.sessions, ...Object.fromEntries(plain) } };
@@ -552,7 +562,7 @@ export const frames: Readonly<Record<string, (store: Store, data: unknown, now: 
   session: (store, data, now) => {
     if (!isRecord(data) || !isSessionRow(data.session)) return;
     const transitions = isTransition(data.transition) ? [data.transition] : [];
-    putSession(store, data.session, transitions, now, data.vm_corrected === true);
+    putSession(store, data.session, transitions, now, correctionOf(data));
     const id = data.session.session_id;
     store.update('tasks', (state) => ({
       ...state,

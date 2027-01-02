@@ -83,8 +83,13 @@
           "$ref": "../../api/objects.json#/$defs/task_usage"
         },
         "vm_corrected": {
-          "description": "the frame brings another `vm_id` for the newest transition, so it is newer than any other frame with this transition; absent otherwise",
+          "description": "the frame brings another `vm_id` for the newest transition, so it is newer than any other frame with this transition that is not marked; absent otherwise",
           "const": true
+        },
+        "vm_correction": {
+          "description": "only beside `vm_corrected`: of two such frames of a session with the same transition the one with the larger number is the newer one (the hub's database clock in microseconds); absent from an older hub",
+          "type": "integer",
+          "minimum": 1
         }
       },
       "required": [

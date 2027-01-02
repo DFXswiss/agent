@@ -211,8 +211,13 @@ def test_a_marked_frame_names_the_vm_a_step_brings(outbox: Outbox, start: Start,
     outbox.hub.clock.advance(1)
     same = outbox.transition(5, start.session, "agent_starting", vm_id=OLD)
     assert start.queue(same) == [(5, "ok", None)]
-    told = [(frame["session"]["vm_id"], frame.get("vm_corrected")) for frame in frames(published, "session")]
+    sent = frames(published, "session")
+    told = [(frame["session"]["vm_id"], frame.get("vm_corrected")) for frame in sent]
     assert told == [(OLD, None), (NEW, True), (OLD, True), (OLD, None)]
+    # both corrections name the same transition: only their number says which one is newer
+    first, second = (frame["vm_correction"] for frame in sent if "vm_corrected" in frame)
+    assert 0 < first < second
+    assert ["vm_correction" in frame for frame in sent] == [False, True, True, False]
 
 
 @pytest.mark.parametrize("whose", ["device", "workgroup"])

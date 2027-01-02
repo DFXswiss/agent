@@ -5,7 +5,8 @@
 // the overview for a reload (a new VM or session), which the screen does at most every `RELOAD_MS` – an entity that a
 // reload still does not list (the hub samples more than the overview shows, e.g. a deleted VM) is not asked for again.
 // A read keeps the samples the previous overview knew (`carryOver`); only the newest of overlapping reads is applied.
-// `session` frames update the VM of a listed session (`withSessionVm`). The memory timeline of an ended job (a test
+// `session` frames update the VM of a listed session (`withSessionVm`), also in the answer of a read that was under way
+// when they came (`OverviewRead`). The memory timeline of an ended job (a test
 // run's or a work VM job's) is read into `jobs` only when the user opens it (`loadJob` of `core/monitoring/job.ts`,
 // which loads with the timeline panel, not with the first load of the app: 06-web.md section 12.2); the series of the
 // open charts likewise (`loadChart`, `pollCharts`, `dropSeries` and `selectChart` of `core/monitoring/charts.ts`, which
@@ -28,7 +29,7 @@ import {
 import type { Point, HubWindow } from '../../monitoring/series';
 import type { Slice, Store } from '../store';
 import { frameOrg } from './session';
-import { isSessionRow, isTransition, staleSession } from './tasks';
+import { correctionOf, isSessionRow, isTransition, staleSession } from './tasks';
 
 export type MonitoringContext = Pick<TasksContext, 'store' | 'client' | 'now'>;
 
@@ -102,8 +103,19 @@ const EMPTY: OrgMonitoring = {
   skip: [],
 };
 
-/** The number of the newest overview read per store and org (only its answer is applied). */
-const reads = new WeakMap<Store, Map<string, number>>();
+/** An overview read under way. `vms`: the VM each `session` frame named since it was asked, by session: the hub may have
+ *  read its answer before the change, so these go before what the answer says. */
+interface OverviewRead {
+  readonly vms: Map<string, string | null>;
+}
+
+/** The newest overview read under way per store and org (only its answer is applied). */
+const reads = new WeakMap<Store, Map<string, OverviewRead>>();
+
+/** After `hello` and `resync` a later change may be among the frames that were lost, and only an answer may know it. */
+function forgetVms(store: Store): void {
+  for (const read of reads.get(store)?.values() ?? []) read.vms.clear();
+}
 
 export const orgMonitoring = (state: MonitoringState, org: string): OrgMonitoring => state.orgs[org] ?? EMPTY;
 
@@ -119,17 +131,19 @@ function setOrg(store: Store, org: string, change: (previous: OrgMonitoring) => 
 export async function loadOverview(context: MonitoringContext, org: string): Promise<void> {
   const { store } = context;
   const generation = store.generation;
-  const numbers = reads.get(store) ?? new Map<string, number>();
-  reads.set(store, numbers);
-  const number = (numbers.get(org) ?? 0) + 1;
-  numbers.set(org, number);
+  const open = reads.get(store) ?? new Map<string, OverviewRead>();
+  reads.set(store, open);
+  const own: OverviewRead = { vms: new Map() };
+  open.set(org, own);
   const asked = orgMonitoring(store.getState().monitoring, org).pending;
-  const current = () => store.generation === generation && numbers.get(org) === number;
+  /** Ends this read; false when a newer one took its place or the person signed out. */
+  const ended = () => open.get(org) === own && open.delete(org) && store.generation === generation;
   setOrg(store, org, (previous) => ({ ...previous, status: previous.overview === null ? 'loading' : 'ready' }));
   try {
     const body = await context.client.request('GET', `/v1/monitoring/overview?org=${encodeURIComponent(org)}`);
-    const read = parseOverview(body);
-    if (!current()) return;
+    const answer = parseOverview(body);
+    if (!ended()) return;
+    const read = [...own.vms].reduce((overview, [session, vm]) => withSessionVm(overview, session, vm), answer);
     setOrg(store, org, (previous) => {
       const overview = carryOver(previous.overview, read);
       const skip = [...new Set([...previous.skip, ...asked])].filter((key) => !lists(overview, key));
@@ -145,7 +159,7 @@ export async function loadOverview(context: MonitoringContext, org: string): Pro
       };
     });
   } catch (error) {
-    if (!current()) return;
+    if (!ended()) return;
     setOrg(store, org, (previous) => ({ ...previous, status: 'error', code: sendErrorCode(error) }));
   }
 }
@@ -162,6 +176,8 @@ export function showEntities(store: Store, org: string, entities: Entities | nul
 }
 
 export const frames = {
+  hello: forgetVms,
+  resync: forgetVms,
   /** `{samples:[{entity_kind, entity_id, sample}]}`: newer samples into the overview of the channel's org (`frameOrg`)
    *  and what the open page of the unassigned entries or the open detail of a device has loaded (`shown`). */
   metrics: (store: Store, data: unknown) => {
@@ -193,11 +209,12 @@ export const frames = {
     if (typeof session !== 'string' || vm === null) return;
     const known = store.getState().tasks.sessions[session];
     const transitions = isTransition(data.transition) ? [data.transition] : [];
-    const corrected = data.vm_corrected === true;
-    if (isSessionRow(data.session) && staleSession(known, data.session, transitions, corrected)) return;
+    if (isSessionRow(data.session) && staleSession(known, data.session, transitions, correctionOf(data))) return;
+    const named = typeof vm === 'string' ? vm : null;
+    reads.get(store)?.get(org)?.vms.set(session, named);
     setOrg(store, org, (entry) => {
       if (entry.overview === null) return entry;
-      const overview = withSessionVm(entry.overview, session, typeof vm === 'string' ? vm : null);
+      const overview = withSessionVm(entry.overview, session, named);
       return overview === entry.overview ? entry : { ...entry, overview };
     });
   },

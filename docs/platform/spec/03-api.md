@@ -6791,7 +6791,8 @@ A refused client waits the
 - Frame: `session`
   - Data: session row + newest transition; after a push with `usage` items also the session's counter (`usage`) and the task's new `task_usage` (§4.6), one frame per session and push after its commit and its answer (the hub's notification worker sends it), so no client reads the totals again;
     the frame of a newly created main session also carries `task_usage` (its context share is not known yet, so no client keeps the former main session's);
-    a frame that corrects `vm_id` without a new transition carries `vm_corrected: true`: it is newer than every other frame with the same transition, in whatever order they arrive (ADR-048)
+    a frame that corrects `vm_id` without a new transition carries `vm_corrected: true`: it is newer than every frame with the same transition without that mark, in whatever order they arrive (ADR-048);
+    of two marked frames of a session with the same transition the one with the larger `vm_correction` is the newer one
 - Frame: `operation`
   - Data: operation row after a change
 - Frame: `log`
