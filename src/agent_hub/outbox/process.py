@@ -180,7 +180,16 @@ from agent_hub.models import dfx
 from agent_hub.monitoring.rollup import RAW_RETENTION
 from agent_hub.outbox import base, handlers_event, handlers_session, runtime
 from agent_hub.outbox.base import Connection, EventsFirst, ItemContext, PartsSpent, PushContext, SavepointsFirst
-from agent_hub.outbox.bodies import METRICS_WORKVMS, EventBody, RawItem, RuntimeBody, UsageBody, parse
+from agent_hub.outbox.bodies import (
+    METRICS_WORKVMS,
+    AuditBody,
+    EventBody,
+    RawItem,
+    RuntimeBody,
+    SessionTransitionBody,
+    UsageBody,
+    parse,
+)
 from agent_hub.outbox.chains import chains
 from agent_hub.sessions.derive import FINAL
 from agent_hub.sessions.effects import Effects
@@ -1312,6 +1321,12 @@ def process(
     phase, checked = _take_events(push, new, parsed, phase, mixes=mixes)
     # ADR-631 section 1: the rooms of the session transitions, before an item takes the audit lock
     handlers_session.prepare(push, [entry.item for entry in new])
+    push.audit_bodies = [body for entry in new if isinstance(body := parsed[entry.origin_seq], AuditBody)]
+    push.turned = frozenset(
+        UUID(body.session_id)
+        for entry in new
+        if isinstance(body := parsed[entry.origin_seq], SessionTransitionBody)
+    )
     kinds = {entry.item.item_kind for entry in new}
     first = audited and kinds != {"event"} and not any(own_rows(entry.item) for entry in new)
     # a part with events and `REPORTS` takes the lock before its first item that may need it, not before the
