@@ -982,7 +982,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             Kept(
                 ORG,
                 ("org_id",),
-                bumped=("read_at", "failed_at", "writes_at", "partial_at", "partial_owners", "ended_at"),
+                bumped=("read_at", "failed_at", "writes_at", "partial_at", "partial_owners", "sure_at", "ended_at"),
             ),
         ),
         "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),

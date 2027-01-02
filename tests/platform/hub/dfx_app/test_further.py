@@ -1299,7 +1299,12 @@ def test_a_renewal_without_an_answer_leaves_every_installation_in_doubt(world: W
     made = _verified(world, key)
     found = made.reach_answer()
     assert found is not None
-    assert (found.partial, found.lacking) == (False, frozenset())
+    assert (found.partial, found.lacking, found.sure) == (False, frozenset(), world.own.clock[0])
+    checked = world.own.clock[0]
+    world.own.clock[0] += 30
+    found = made.reach_answer()
+    assert found is not None
+    assert found.sure == checked  # the checks it rests on, not the ask
     world.failing.append("gifts")
     world.own.installation_status = 500
     assert not made.renew()
@@ -1310,7 +1315,8 @@ def test_a_renewal_without_an_answer_leaves_every_installation_in_doubt(world: W
     assert made.renew()
     found = made.reach_answer()
     assert found is not None
-    assert (found.partial, found.lacking) == (True, frozenset({"gift-org"}))  # the other accounts are decided
+    # the other accounts are decided, and what is in doubt makes them no older
+    assert (found.partial, found.lacking, found.sure) == (True, frozenset({"gift-org"}), checked + 30)
     world.failing.clear()
     found = made.reach_answer()
     assert found is not None
@@ -1323,7 +1329,12 @@ def test_an_open_installation_never_verified_has_no_account_to_name(world: World
     made.verify()
     found = made.reach_answer()
     assert found is not None
-    assert (found.partial, found.lacking) == (True, None)
+    assert (found.partial, found.lacking) == (True, frozenset({""}))
+    world.own.installation_status = 500
+    assert not made.renew()
+    found = made.reach_answer()
+    assert found is not None
+    assert found.lacking == frozenset({"", "dfxswiss"})  # the one it knows is not lost beside it
 
 
 def test_a_check_that_ends_after_the_answer_never_makes_it_look_complete(

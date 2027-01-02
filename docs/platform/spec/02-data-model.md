@@ -1165,18 +1165,19 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
   - Columns: `org_id` uuid PK, `repos` text[] (`owner/name` in lower case, sorted), `read_at` NULL (the hub's time of GitHub's last answer), `failed_at` NULL (the newest failed ask),
     `read_only` text[] (the names of `repos` whose installation lacks the right to write contents or pull requests, by the hub's verification of it at that answer, hub migration `20270102001700_installation_reach_read_only`),
     `writable` text[] (those of `repos` of which that very answer said that the installation may write both) and `writes_at` NULL (the `read_at` of that answer), both since hub migration `20270102015100_installation_reach_writable`,
-    `partial_at` NULL (the `read_at` of an answer that may hold an older word of GitHub about an account), `partial_owners` text[] NULL (the logins of those accounts in lower case, sorted; NULL: not known which)
-    and `ended_at` NULL (when GitHub last said that the App's own installation is removed or suspended), the three since hub migration `20270102060000_installation_reach_partial`;
-    writer grants SELECT, INSERT, UPDATE; history trigger `installation_reach_history` (bump columns `read_at`, `failed_at`, `writes_at`, `partial_at`, `partial_owners`, `ended_at`: only a changed list is kept)
+    `partial_at` NULL (the `read_at` of an answer that may hold an older word of GitHub about an account), `partial_owners` text[] NULL (the logins of those accounts in lower case, sorted, the empty name for one the hub does not know; NULL: not said which),
+    `sure_at` NULL (the time before which GitHub told of nothing the answer does not know: when the oldest check of an installation it rests on asked GitHub, but for those accounts)
+    and `ended_at` NULL (when GitHub last said that the App's own installation is removed or suspended), the four since hub migration `20270102060000_installation_reach_partial`;
+    writer grants SELECT, INSERT, UPDATE; history trigger `installation_reach_history` (bump columns `read_at`, `failed_at`, `writes_at`, `partial_at`, `partial_owners`, `sure_at`, `ended_at`: only a changed list is kept)
   - Notes: the repositories an organization's installation reaches as GitHub last answered (`GET /installation/repositories`), kept by the hub's synchronizer (the job `pulls.linked`, `agent_hub.pulls.linked.keep_installed`, hub migration `20261222193000_pr_link_pull`);
     `GET /v1/device/core-repos` answers from it (KONZEPT E-93) while `read_at` is younger than an hour (`agent_hub.pulls.tasks.INSTALLED_FRESH_S`), else with the core repositories alone, and a delivery's state is written for the organizations whose list names its repository.
     A failed ask keeps the last answer, and an older answer never replaces a newer one; the hub deletes no row (E-66)
     Names, rights and times of a row come from one answer; where `writes_at` is not `read_at`, as after an answer a hub of before kept, or a name is neither in `writable` nor in `read_only`, nobody knows the rights.
-    While `partial_at` is `read_at`, a repository of an account of `partial_owners` is not known to be out of reach or read only, nor, where that is NULL, any the answer does not name.
-    The same holds after a delivery since `read_at`, or since `ended_at` where that is later, or in the minute before it (`github_delivery_raw`, `agent_hub.pulls.device_writer`):
+    While `partial_at` is `read_at`, a repository of an account of `partial_owners` is not known to be out of reach or read only, nor, where that is NULL or has the empty name, any the answer does not name.
+    The same holds after a delivery since `sure_at` (`read_at` where that is NULL), or since the minute before `ended_at` where that is later (`github_delivery_raw`, `agent_hub.pulls.device_writer`):
     a `repository` delivery `created`, `renamed` or `transferred` of an unnamed repository, `installation_repositories` `added` or `installation_target` `renamed` of the account of one,
     and `installation` `created`, `unsuspend` or `new_permissions_accepted` of the account of any repository that is not in `writable`.
-    Once GitHub says that the installation is removed or suspended, `writable` is emptied and the repositories of its account join `read_only`, until a later answer.
+    Once GitHub says that the installation is removed or suspended, `writable`, `partial_at` and `partial_owners` are emptied and the repositories of its account join `read_only`, until a later answer.
     `ended_at` keeps the time of that word, so an answer whose ask began before it and that another process keeps afterwards is not taken.
     `read_at` is the time at which the ask of the answer began.
     A delivery about an installation itself (`installation`, `installation_repositories`, `installation_target`) or about a new, deleted, renamed or transferred repository (`repository`) makes the job verify the installations again and ask GitHub at once (`agent_hub.pulls.linked.installation_told`); the ask every 300 seconds is the safety net.

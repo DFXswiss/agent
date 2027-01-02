@@ -773,6 +773,8 @@ def test_an_answer_that_may_lack_repositories_refuses_no_writer(ops: Ops) -> Non
         (["example-org"], ("no_writer", "unread", "unread")),
         (["someone-else"], ("unread", "no_writer", "no_writer")),
         (None, ("unread", "unread", "no_writer")),
+        ([""], ("unread", "unread", "no_writer")),  # an account the hub does not know
+        (["", "example-org"], ("unread", "unread", "unread")),  # and one it knows beside it
     ):
         ops.desk.execute("UPDATE hub.installation_reach SET partial_owners = %s", owners)
         assert [error(client.get(ask)) for ask in (missing, listed, read_only)] == [none(item) for item in expected]
@@ -808,7 +810,7 @@ def test_an_answer_older_than_a_repository_refuses_no_writer(ops: Ops, monkeypat
     reach(ops, "example-org/one")
     new, other = path(session, "Example-Org/New"), path(session, "example-org/other")
     for event, action, name, seconds in (
-        ("repository", "created", "example-org/new", -61),  # the answer came after it
+        ("repository", "created", "example-org/new", -1),  # the answer asked for after it
         ("repository", "deleted", "example-org/new", 5),
         ("repository", "edited", "example-org/new", 5),
         ("push", None, "example-org/new", 5),
@@ -817,12 +819,15 @@ def test_an_answer_older_than_a_repository_refuses_no_writer(ops: Ops, monkeypat
         assert error(client.get(new)) == none("no_writer"), (event, action)
     delivered(ops, "repository", "created", "example-org/new", 5)
     assert [error(client.get(ask)) for ask in (new, other)] == [none("unread"), none("no_writer")]
-    delivered(ops, "repository", "renamed", "example-org/other", -5)  # the answer may have been on its way
+    delivered(ops, "repository", "renamed", "example-org/other", -5)
+    assert error(client.get(other)) == none("no_writer")
+    # an answer that rests on an earlier check of an installation knows only what GitHub told of before that one
+    ops.desk.execute("UPDATE hub.installation_reach SET sure_at = read_at - interval '10 seconds'")
     assert error(client.get(other)) == none("unread")
     # the next answer names one of them, and not the other
     reached = "repos = %s, writable = %s, read_at = read_at + interval '90 seconds'"
     ops.desk.execute(
-        f"UPDATE hub.installation_reach SET {reached}, writes_at = read_at + interval '90 seconds'",
+        f"UPDATE hub.installation_reach SET {reached}, writes_at = read_at + interval '90 seconds', sure_at = NULL",
         ["example-org/new"],
         ["example-org/new"],
     )
@@ -864,7 +869,7 @@ def test_an_answer_older_than_an_installations_gain_refuses_no_writer(
     def found() -> list[Any]:
         return [error(client.get(ask)) for ask in asked]
 
-    delivered(ops, event, action, "example-org/any", -61)
+    delivered(ops, event, action, "example-org/any", -1)  # the answer it asked for: no doubt is left of it
     assert found() == [none("no_writer")] * 4
     delivered(ops, event, action, "example-org/any", 5)
     assert found() == [none(read_only), none(unnamed), none("no_writer"), none("no_writer")]

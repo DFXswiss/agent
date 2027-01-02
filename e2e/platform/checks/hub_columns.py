@@ -969,7 +969,7 @@ hub_start: metrics | id:uuid kind:code at:time version:code commit_sha:code clea
 hub_wait: metrics | slot:number minute:time kind:code subject:code holder:clear holder_state:clear place:clear
   samples:number waiting:number waited_seconds:number held_seconds:number seen_at:time
 installation_reach: corepulls | org_id:uuid repos:codes read_at:time failed_at:time read_only:codes
-  writable:codes writes_at:time partial_at:time partial_owners:codes ended_at:time
+  writable:codes writes_at:time partial_at:time partial_owners:codes sure_at:time ended_at:time
 issue_type: issuetypes | id:uuid org_id:uuid level:code icon:code color:code created_by:uuid created_at:time
   archived_at:time
 launcher_order: operations | id:uuid device_id:uuid kind:code spec:clear boot:bytes state:code created_at:time

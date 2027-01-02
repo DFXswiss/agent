@@ -114,7 +114,7 @@ INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, action, o
   digest, received_at)
 SELECT i, 'd-' || i, gen_random_uuid(), 'push', NULL, 'someone-else', 'someone-else/repo-' || i %% 500,
   jsonb_build_object('user-agent', repeat('x', 600)), b.body, octet_length(b.body), sha256(b.body),
-  now() - interval '30 seconds' + i * interval '1 millisecond'
+  now() + i * interval '1 millisecond'
 FROM generate_series(1, %s) i, LATERAL (SELECT convert_to(string_agg(md5(i || '-' || n), ''), 'UTF8') AS body
   FROM generate_series(1, 50) n) b
 """

@@ -183,25 +183,27 @@ NAMES = [*deliveries.NAMES_GAINED, *sorted(f"repository.{way}" for way in delive
 it reaches or gives a repository the name it carries."""
 _OWNER: LiteralString = "split_part(%(name)s, '/', 1)"
 _DOUBT: LiteralString = (
-    f"(i.partial_at = i.read_at AND coalesce({_OWNER} = ANY (i.partial_owners), %(name)s <> ALL (i.repos)))"
+    f"(i.partial_at = i.read_at AND ({_OWNER} = ANY (i.partial_owners)"
+    " OR (%(name)s <> ALL (i.repos) AND coalesce('' = ANY (i.partial_owners), true))))"
 )
 """Whether the kept answer `i` may hold an older word of GitHub about the repository: it may lack some of its account,
-or know older rights there. Where the answer does not know of which accounts, that is every one it does not name."""
+or know older rights there. Where the answer does not know an account (the empty name, or NULL), that is also every
+repository it does not name."""
 _TOLD_SINCE: LiteralString = (
     "(SELECT count(*) >= %(most)s OR coalesce(bool_or(d.told = ANY (%(rights)s)), false)"
     " OR (%(name)s <> ALL (i.repos) AND coalesce(bool_or(d.told = ANY (%(names)s)), false))"
     " FROM (SELECT CASE WHEN CASE WHEN x.event = 'repository' THEN x.repository = %(name)s"
     f" ELSE x.owner = {_OWNER} END THEN x.event || '.' || x.action END AS told FROM hub.github_delivery_raw x"
-    " WHERE x.received_at > GREATEST(i.read_at, i.ended_at) - interval '1 minute'"
+    " WHERE x.received_at > GREATEST(coalesce(i.sure_at, i.read_at), i.ended_at - interval '1 minute')"
     " ORDER BY x.received_at DESC LIMIT %(most)s) d)"
 )
-"""Whether GitHub told of something after the kept answer `i`, or in the minute before it, in which that answer may have
-been on its way, by which an App may write the repository now: an installation of its account gained rights, or, for one
+"""Whether GitHub told of something the kept answer `i` may not know (`sure_at`: when the oldest check it rests on
+asked GitHub), by which an App may write the repository now: an installation of its account gained rights, or, for one
 the answer does not name, gained repositories, or the repository got this name. The answer then does not say that none
-writes it (Reviews 1 and 2 of #5708). What GitHub said last of the installation's end (`ended_at`) is such an answer
-too. Of the stored deliveries, so it holds from the moment one is accepted, for every process of the hub and however
-long the next ask waits (`agent_hub.pulls.linked.Spacing`) or fails. More deliveries than it looks through say nothing
-either."""
+writes it (Reviews 1 and 2 of #5708). What GitHub said last of the installation's end is such an answer too; `ended_at`
+is when that ask ended, so what was told in the minute before it may be later than GitHub's word. Of the stored
+deliveries, so it holds from the moment one is accepted, for every process of the hub and however long the next ask
+waits (`agent_hub.pulls.linked.Spacing`) or fails. More deliveries than it looks through say nothing either."""
 READ = (
     "SELECT s.wg_id,"
     " EXISTS (SELECT 1 FROM hub.core_pull p JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"

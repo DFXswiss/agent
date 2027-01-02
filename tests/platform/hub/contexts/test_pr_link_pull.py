@@ -2749,18 +2749,40 @@ def test_an_answer_that_may_lack_repositories_is_kept_as_one(ops: Ops, core_org:
     scope = github_access.Scope(
         ops.scene.org, reach=lambda: (frozenset({NAME}), *answer[0]), clock=lambda: clock[0], wall=wall_of(ops)
     )
-    kept = "SELECT partial_at = read_at, partial_owners FROM hub.installation_reach"
+    kept = (
+        "SELECT partial_at = read_at, partial_owners, extract(epoch FROM read_at - sure_at)::int"
+        " FROM hub.installation_reach"
+    )
+    wall = wall_of(ops)
     for said, expected in (
-        ((True, {}), (True, None)),  # a source that does not say of which accounts
-        ((True, {}, frozenset({"gift-org", "another-org"})), (True, ["another-org", "gift-org"])),
-        ((True, {}, None), (True, None)),
-        ((False, {}, frozenset()), (None, None)),
+        ((True, {}), (True, None, 0)),  # a source that does not say of which accounts
+        ((True, {}, frozenset({"gift-org", "another-org"})), (True, ["another-org", "gift-org"], 0)),
+        ((True, {}, frozenset({"", "gift-org"}), -40), (True, ["", "gift-org"], 40)),
+        ((False, {}, frozenset(), 40), (None, None, 0)),  # never later than the ask itself
     ):
-        answer[0] = said
+        answer[0] = (*said[:3], wall() + said[3]) if len(said) > 3 else said
         job(ops, GitHub(), scope)
         assert ops.desk.rows(kept) == [expected]
         clock[0] += 1000.0
         ops.hub.clock.advance(1000)
+
+
+def test_the_end_of_an_installation_ends_an_earlier_doubt(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 1 of #5708: GitHub did not confirm an installation, and then says that it ended. Red before: the doubt
+    stayed, so every write was refused until the App was back instead of going to the fork."""
+    core_org(ops.scene.org)
+    account, now = NAME.partition("/")[0], at(ops).timestamp()
+    answer = github_access.Answer(
+        installed=frozenset({NAME}), answers=1, answered_on=now, partial=True, lacking=frozenset({account})
+    )
+    kept = "SELECT partial_at IS NULL, partial_owners, read_only FROM hub.installation_reach"
+    linked.STATE.kept = (0, 0)
+    with transaction(ops.hub.pool) as connection:
+        linked.keep_installed(connection, ops.scene.org, answer)
+    assert ops.desk.rows(kept) == [(False, [account], [])]
+    with transaction(ops.hub.pool) as connection:
+        linked.keep_installed(connection, ops.scene.org, replace(answer, failed_on=now + 10, ended=account))
+    assert ops.desk.rows(kept) == [(True, None, [NAME])]
 
 
 def test_an_answer_whose_ask_began_before_the_end_is_not_taken(ops: Ops, core_org: CoreOrg) -> None:

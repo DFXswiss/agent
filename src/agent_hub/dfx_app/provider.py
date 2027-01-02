@@ -457,13 +457,15 @@ ENDED = frozenset({"installation_missing", "installation_suspended"})
 
 class Reached(NamedTuple):
     """One answer of `DfxAppProvider.reach_answer`: the repositories, whether the answer may lack those of a further
-    installation, the facts of exactly these repositories, each from the ask that named it, and the accounts whose
-    repositories or rights it may say wrongly (`DfxAppProvider._in_doubt`)."""
+    installation, the facts of exactly these repositories, each from the ask that named it, the accounts whose
+    repositories or rights it may say wrongly (`DfxAppProvider._in_doubt`), and since when nothing GitHub said of the
+    other ones is older (`DfxAppProvider._sure_since`; None: not told)."""
 
     repos: frozenset[str]
     partial: bool
     facts: Mapping[str, RepositoryFacts]
-    lacking: frozenset[str] | None = frozenset()
+    lacking: frozenset[str] = frozenset()
+    sure: float | None = None
 
 
 HEAD_OPERATION = "heads.read"
@@ -1246,20 +1248,25 @@ class DfxAppProvider:
             facts.update(may_write(listed_facts(own), self._verified.permissions))
             repos = own.union(*(found.repos for found in further))
             lacking = self._in_doubt()
-            return Reached(repos, lacking is None or bool(lacking), MappingProxyType(facts), lacking)
+            return Reached(repos, bool(lacking), MappingProxyType(facts), lacking, self._sure_since(self._verified))
 
-    def _in_doubt(self) -> frozenset[str] | None:
+    def _sure_since(self, own: Verified) -> float:
+        """Under the lock: when the oldest check in force that is not in doubt (`_in_doubt`) asked GitHub, of the own
+        installation or a further one. What GitHub told of before it is in the answer, whatever asked for the answer."""
+        checks = [found.at for at, found in self._further.items() if at not in (self._further_open or ())]
+        return min([*checks, *([] if self._own_open else [own.at])], default=self._clock())
+
+    def _in_doubt(self) -> frozenset[str]:
         """Under the lock: the accounts, in lower case, of whose repositories and rights the provider may hold an older
         word of GitHub: that of its own installation after a renewal without an answer (`_own_open`), and those of the
-        further ones that are open (`further_pending`). None where an open one was never verified, so its account's
-        login is not known."""
+        further ones that are open (`further_pending`). The empty name stands for an account whose login is not known,
+        as its installation was never verified."""
         found = {self._account.login.lower()} if self._own_open and self._account is not None else set[str]()
         if self.further_pending():
             kept = [self._further.get(installation_id) for installation_id in self._further_open or ()]
-            known = [item.account.login.lower() for item in kept if item is not None]
-            if self._further_open is None or len(known) < len(kept):
-                return None
-            found.update(known)
+            found.update("" if item is None else item.account.login.lower() for item in kept)
+            if self._further_open is None:
+                found.add("")
         return frozenset(found)
 
     def _open_named(self) -> None:

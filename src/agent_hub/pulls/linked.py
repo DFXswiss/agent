@@ -1341,10 +1341,11 @@ def _spare(app: GitHubApp, now: datetime) -> bool:
 
 _ANSWERED: LiteralString = (
     "INSERT INTO hub.installation_reach AS r (org_id, repos, read_only, writable, read_at, writes_at, partial_at,"
-    " partial_owners, failed_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    " partial_owners, sure_at, failed_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
     " ON CONFLICT (org_id) DO UPDATE SET repos = EXCLUDED.repos, read_only = EXCLUDED.read_only,"
     " writable = EXCLUDED.writable, read_at = EXCLUDED.read_at, writes_at = EXCLUDED.writes_at,"
     " partial_at = EXCLUDED.partial_at, partial_owners = EXCLUDED.partial_owners,"
+    " sure_at = EXCLUDED.sure_at,"
     " failed_at = GREATEST(r.failed_at, EXCLUDED.failed_at)"
     " WHERE (r.read_at IS NULL OR r.read_at < EXCLUDED.read_at)"
     " AND (r.ended_at IS NULL OR r.ended_at < EXCLUDED.read_at)"
@@ -1361,12 +1362,13 @@ _FAILED: LiteralString = (
 _ENDED: LiteralString = (
     "UPDATE hub.installation_reach SET writable = '{}', read_only = ARRAY(SELECT DISTINCT n COLLATE \"C\""
     " FROM unnest(read_only || repos) AS n WHERE n = ANY(read_only) OR split_part(n, '/', 1) = %(account)s ORDER BY 1),"
-    " ended_at = GREATEST(ended_at, %(at)s)"
+    " ended_at = GREATEST(ended_at, %(at)s), partial_at = NULL, partial_owners = NULL"
     " WHERE org_id = %(org)s AND (read_at IS NULL OR read_at <= %(at)s)"
 )
 """GitHub said that the installation is removed or suspended (`github_access.Answer.ended`): the last answer's rights
 hold no more. The repositories of its account are ones it may not write; of every other one nobody knows the right,
-since the hub asks for no further installation without its own. `ended_at` keeps when GitHub last said so, each time it
+since the hub asks for no further installation without its own. A doubt of before (`partial_at`) ends with it: the App
+writes nothing now. `ended_at` keeps when GitHub last said so, each time it
 does. Never over a later answer, and the next one brings the rights back."""
 
 
@@ -1517,16 +1519,18 @@ def keep_installed(connection: Connection, org_id: str, answer: github_access.An
     repository of neither is one whose rights nobody knows, and `writes_at` repeats the time of the answer: a hub of
     before moves `read_at` alone. `partial_at` repeats it too where the answer may lack repositories (`Answer.partial`,
     hub migration `20270102060000_installation_reach_partial`): a name it does not have is then no refusal where it is
-    of an account of `partial_owners`, or of any where that is NULL (`Answer.lacking`). Once GitHub said that the
-    installation ended, the rights of the last answer are taken back (`_ENDED`). `answer` is one value, so names, rights
-    and times are of one answer."""
+    of an account of `partial_owners`, or of any where that is NULL or has the empty name (`Answer.lacking`). `sure_at`
+    is the time before which GitHub told of nothing the answer does not know (`Answer.sure_on`). Once GitHub said that
+    the installation ended, the rights of the last answer are taken back (`_ENDED`). `answer` is one value, so names,
+    rights and times are of one answer."""
     if answer.answers > STATE.kept[0]:
         said = _said(answer)
         rights = ([name for name in said if said[name] is False], [name for name in said if said[name] is True])
         at = _on(answer.answered_on)
         partial = at if answer.partial else None
         owners = None if partial is None or answer.lacking is None else sorted(answer.lacking)
-        connection.execute(_ANSWERED, (org_id, list(said), *rights, at, at, partial, owners, _on(answer.failed_on)))
+        times = (at, at, partial, owners, _on(answer.sure_on), _on(answer.failed_on))
+        connection.execute(_ANSWERED, (org_id, list(said), *rights, *times))
     if answer.failed_on is not None:  # also where the row did not take the answer: the time of an end is never lost
         connection.execute(_FAILED, (org_id, _on(answer.failed_on)))
     if answer.ended is not None:
