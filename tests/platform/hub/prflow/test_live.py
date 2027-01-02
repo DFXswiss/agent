@@ -180,19 +180,21 @@ def test_a_recovery_needs_facts_that_prove_what_it_was_planned_on() -> None:
         assert found == [False, False, True, True]
     assert proves(None, {"records": "true"})
     assert proves(None, {"records": "true", "reason": plan.TIME_LIMIT})
+    further = {"records": "true", "reason": plan.TIME_LIMIT, plan.PROVEN: at.isoformat()}
+    assert [proves(until, further) for until in (None, at - second, at)] == [False, False, True]
     assert proves(None, {"records": "true"}, "ci_dispatch")
 
 
-@pytest.mark.parametrize("kind", ["ci_dispatch", "ci_recover", "ci_rerun"])
+@pytest.mark.parametrize("kind", ["ci_dispatch", "ci_recover", "ci_rerun", "ci_approve"])
 def test_no_workflow_of_a_repository_whose_light_checks_the_platform_runs_is_started(kind: str) -> None:
     """DFXswiss/backend (`light.PLATFORM`): its light checks are the CI controller's own, and no runner takes its
-    GitHub jobs, so the writer starts or re-runs none of its workflows, also with a list of them and for an intent
-    recorded before; it sends nothing."""
+    GitHub jobs, so the writer starts, re-runs or approves none of its runs, also with a list of them and for an intent
+    recorded before (Review 2 of #5132: an approval planned before the planner stopped to); it sends nothing."""
     fake = Fake()
     repo = "DFXswiss/Backend"
     writer = GitHubWriter(fake, {repo: ["api-pr.yaml"]})
     with pytest.raises(WriteRefused, match=f"^{live.PLATFORM_CI}$"):
-        writer.write(dataclasses.replace(_write(kind), repo=repo))
+        writer.write(dataclasses.replace(_write(kind), repo=repo, runs=(3,)))
     assert not fake.calls
 
 
@@ -767,6 +769,12 @@ def test_only_a_light_run_its_time_limit_ended_after_a_clean_review_1_is_started
     assert not live._time_limited(dataclasses.replace(LIMITED, light_timed_out=False))
     assert not live._time_limited(dataclasses.replace(LIMITED, review1="defects"))
     assert not live._time_limited(dataclasses.replace(LIMITED, light="pending"))
+    # the further one of a head (`plan.PROVEN`) also needs that no lost workflow was started once more yet
+    first = live._restart_check({"reason": plan.TIME_LIMIT})
+    further = live._restart_check({"reason": plan.TIME_LIMIT, plan.PROVEN: "2026-12-31T10:00:00+00:00"})
+    assert (first(LIMITED), further(LIMITED)) == (True, False)
+    assert further(dataclasses.replace(LIMITED, light_first_loss=True))
+    assert not further(dataclasses.replace(LIMITED, light_first_loss=True, light_timed_out=False))
 
 
 @pytest.mark.parametrize(

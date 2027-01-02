@@ -353,6 +353,16 @@ COMBINED: Mapping[str, Callable[[Mapping[str, Any]], bool]] = {
 """Rules across the arguments of a tool (exactly one of, at least one of; section 13.4)."""
 
 
+def arguments_valid(tool: str, arguments: Mapping[str, Any], rules: Mapping[str, Any] = TOOL_RULES) -> bool:
+    """Whether `arguments` are valid for the known `tool` of `rules` (also for a person's tool, `workvm.requests`)."""
+    fields, required = rules[tool]
+    return (
+        required <= set(arguments) <= set(fields)
+        and all(fields[name](value) for name, value in arguments.items())
+        and COMBINED.get(tool, _anything)(arguments)
+    )
+
+
 def parse(body: Mapping[str, Any]) -> tuple[str, str, dict[str, Any]]:
     """`(pending_id, tool, arguments)` of a `workvm.call` body (`JournalRecordInvalid` otherwise)."""
     pending_id, tool, arguments = body.get("pending_id"), body.get("tool"), body.get("arguments")
@@ -364,14 +374,8 @@ def parse(body: Mapping[str, Any]) -> tuple[str, str, dict[str, Any]]:
         or tool not in TOOL_RULES
         or not isinstance(arguments, dict)
         or not storable(arguments)
+        or not arguments_valid(tool, arguments)
     ):
-        raise JournalRecordInvalid(KIND)
-    fields, required = TOOL_RULES[tool]
-    if not required <= set(arguments) or not set(arguments) <= set(fields):
-        raise JournalRecordInvalid(KIND)
-    if not all(fields[name](value) for name, value in arguments.items()):
-        raise JournalRecordInvalid(KIND)
-    if not COMBINED.get(tool, _anything)(arguments):
         raise JournalRecordInvalid(KIND)
     return pending_id, tool, arguments
 

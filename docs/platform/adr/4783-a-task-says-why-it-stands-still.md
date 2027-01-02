@@ -64,6 +64,8 @@ Builds on [ADR-4759](4759-a-wait-has-a-state-of-its-own.md), whose task states s
   A wait that ends without a turn sends the signal `attention.rested`, also where the task has an open pull request, and the notice follows it.
   Where a shorter turn follows, its end tells of the long one before it.
   Both only as long as no person wrote in between and nobody was told since, neither the owner nor an earlier one.
+  The hub decides this in the transaction that writes the notice, under the global audit lock and the lock of the task: a task that went on meanwhile is not told as resting, and two hub processes tell one rest once.
+  A wait for these locks is bounded, and a refused one is repeated at once.
 - A task whose agent the hub is waking says `continues`, while the agent's device is silent `unknown`, and `person` once the hub gave up; all three keep the end of the step as their `since`, and `diagnose` names them with their own findings.
 - `since` of a wait in `blocked` that ends by itself is the beginning of its own reason, also after another such wait (`quota_wait` to `urgency_hold`), and what follows it begins with its end.
   In `pending` and `unknown` it is the beginning of the wait or of the silence, as ADR-4759 sets it.
@@ -125,6 +127,7 @@ Builds on [ADR-4759](4759-a-wait-has-a-state-of-its-own.md), whose task states s
 | a device goes away, returns or is retired | `device.presence`, `device.retired` |
 | the devices of a workgroup change while a task waits for a place | `log.appended`, `device.retired` |
 | the time of a continued turn passes | `attention.timed`, which wakes the job `attention.waits` |
+| a person's terminal holds the task open | `terminal.held` (ADR-4681 section 8) |
 
 - A test and a device move the state of their task, and the record with it (`agent_hub.sessions.signals`).
   After a device the records follow that depend on it while no part of the task does: a waiting prompt or a due continuation of a resting session.

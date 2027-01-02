@@ -248,6 +248,31 @@ def test_a_condition_a_person_set_on_the_link_is_the_persons(ops: Ops, asked: di
     _stays(ops, task, "person_merge")
 
 
+@pytest.mark.parametrize(("setting", "asked"), [("off", {}), ("on", {"github_approvals": 1})], ids=["off", "approval"])
+def test_a_link_known_by_its_watch_row_alone_counts_for_the_hold(ops: Ops, setting: str, asked: dict[str, Any]) -> None:
+    """Review 2 of #5264: no involvement row ties the link, only its watch row and the work of its task
+    (`merging.requests.settings_of`); its `off` and its conditions are a person's all the same."""
+    task, session, repo = finished(ops)
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+        " VALUES (%s, 1, %s, %s, %s, now())",
+        *(ops.desk.wg, TAG, task, session),
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+        " VALUES (%s, 1, %s, %s, %s, %s, now())",
+        *(ops.desk.wg, TAG, setting, Jsonb(asked), ops.scene.writer.id),
+    )
+    assert _sweep(ops, _now(ops)) == 0
+    assert _state(ops, task).wait_reason == "merge_pending"
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at, repo_id, number)"
+        " VALUES (%s, 1, %s, 'clean', now(), now(), %s, %s)",
+        *(ops.desk.wg, TAG, repo, NUMBER),
+    )
+    _stays(ops, task, "person_merge")
+
+
 def test_the_quiet_time_of_a_link_brings_no_job(ops: Ops) -> None:
     """Red on the old state: after an hour the job `not_merged` asked for a new head, which starts the time again."""
     task, _session_id, repo = linked(ops, quiet_minutes=180)

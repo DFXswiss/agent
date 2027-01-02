@@ -519,15 +519,31 @@ def _awaited(crew: Crew, work: Work, head: str) -> bool:
 
 NO_PROGRESS = frozenset(
     {
-        *(machine.CHECKS_PENDING, machine.LIGHT_MISSING, machine.RERUN_PENDING, machine.BASE_RED, machine.SILENT),
+        *(machine.CHECKS_PENDING, machine.CHECKS_HELD, machine.LIGHT_MISSING, machine.RERUN_PENDING),
+        *(machine.BASE_RED, machine.SILENT),
+        *(machine.AUTO_FIX, machine.CONFLICT_LIST, machine.TURN_OPEN, machine.MERGE_UNKNOWN),
+        *(machine.NO_CHANGE_YET, machine.FORK_HEAD, machine.CARRY_PENDING, machine.REVIEW2_UNREAD),
         *WORKED,
         *READ_REASONS,
     }
 )
 """The reasons of the hub that do not show that it knows the end of a check: it waits for one still, it could not read,
-or it names work somebody does, which may have begun before that end."""
-NEXT_JOBS = (machine.REVIEW_2, machine.CLOSING, machine.ASK, machine.FIX_CHECKS)
+also where the checks only look held (`Facts.light_unread`), it names work somebody does, which may have begun before
+that end, or the machine names it whatever the checks are, as the waits for a conflict, for an open turn, for GitHub's
+merge state and for what the hub is to know of a review."""
+NEXT_JOBS = (machine.REVIEW_2, machine.CLOSING, machine.FIX_CHECKS)
 """The jobs the hub orders once it knows how the light checks of a head ended."""
+FINISHED = (*machine.JOB_HOLDS, machine.NOT_MERGED)
+"""The reasons of the job `ask` at a finished head, whose every light check passed (`machine._finished`)."""
+
+
+def _comes_after(order: machine.Order) -> bool:
+    """Whether the hub gives the job only once it knows how the light checks ended. It asks also before: for migrations
+    in place of a review, which the job then names (`Order.run`), and with `CHECKS_REASON` because its wait for the
+    checks is over, which says that it does not know their end."""
+    if order.kind == machine.ASK:
+        return order.reason in FINISHED and order.run is None
+    return order.kind in NEXT_JOBS
 
 
 def _went_on(crew: Crew, work: Work, head: str, since: float) -> bool:
@@ -537,7 +553,7 @@ def _went_on(crew: Crew, work: Work, head: str, since: float) -> bool:
         if (state.number, state.head) != (work.number, head):
             continue
         order = state.order
-        if order is not None and order.kind in NEXT_JOBS and (order.at - START).total_seconds() >= since:
+        if order is not None and _comes_after(order) and (order.at - START).total_seconds() >= since:
             return True
         if state.wait_reason is not None and state.wait_reason not in NO_PROGRESS:
             return True

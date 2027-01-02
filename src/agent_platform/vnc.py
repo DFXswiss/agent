@@ -36,6 +36,9 @@ will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss 
    time ran out; the result names the device's reason, or the step `waiting` when the device sent none in time.
 6. Only with `--trace` it writes type, size and time of every message of the joined connection to that file, for a
    diagnosis and never a content (`agent_platform.vnctrace`).
+7. A tunnel the hub refuses or does not answer is tried again, signed anew (`hubend.steady`), and after that the screen
+   is asked for once more with a new request (`take_over`). What still fails is `device_request_failed` `not_joined`
+   with the hub's status and the device's own word.
 
 `take_over` is the same for a login the tool follows itself (`subscriptions add|login --vnc`): when the device answers
 `needs_human` with `vnc_available`, the tool opens the connection on its own and then follows the login again.
@@ -46,6 +49,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hmac
+import io
 import os
 import re
 import shutil
@@ -76,6 +80,7 @@ from agent_platform.devicereq import (
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
+from agent_platform.hubend import Unjoined, steady
 from agent_platform.sessions import session_row
 from agent_platform.vnctrace import Trace, create
 from agent_platform.wsclient import connect as websocket_connect
@@ -102,6 +107,9 @@ PAIR_SECONDS = 120.0
 HAND_OVER_PAIR_SECONDS = 15.0
 """How long `hand_over` waits for the device, which offered the screen before the person's page made the link."""
 DEFAULT_WAIT_S = 60
+NOT_JOINED = "not_joined"
+REASON_SECONDS = 1
+"""How long the tool looks for the device's own word after the hub did not take its end."""
 PAIRED = '{"type":"paired"}'
 RFB_VERSION = b"RFB 003.008\n"
 PROTOCOL_VERSION = re.compile(rb"RFB (\d{3})\.(\d{3})\n")
@@ -204,7 +212,7 @@ def _say(line: str) -> None:
     try:
         print(f"agent-platform: {line}", file=sys.stderr, flush=True)
     except (OSError, ValueError):
-        sys.stderr = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115 - it stays open until the process ends
+        sys.stderr = io.StringIO()  # needs no descriptor, which a process out of them could not open
 
 
 class Late(Exception):
@@ -746,14 +754,55 @@ def connect_offered(
     trace: Trace | None = None,
 ) -> tuple[str, Failed | None]:
     """Bridge the offered connection (step `vnc`) and return why it ended locally (`bridge`); `opener` is `open_viewer`
-    or its double and gets the one-time password."""
-    url, headers = account.upgrade(f"/v1/vnc/{segment(prepared['id'])}")
+    or its double and gets the one-time password. `device_request_failed` `not_joined` when the hub took the tool's end
+    at no try (`hubend.steady`): `hub_status` is its last answer (0: none), `failure` the device's own word for the end
+    of the request (`waiting` without one)."""
+    path = f"/v1/vnc/{segment(prepared['id'])}"
+    connect = steady(lambda: account.upgrade(path), connect)
+    url, headers = account.upgrade(path)
     key, password = b64u_decode(offered["key"], 32), offered["password"]
     start = partial(opener, password=password)
-    return asyncio.run(bridge(url, headers, key, prepared["id"], password, opener=start, connect=connect, trace=trace))
+    try:
+        return asyncio.run(
+            bridge(url, headers, key, prepared["id"], password, opener=start, connect=connect, trace=trace)
+        )
+    except Unjoined as error:
+        ended = wait(account, prepared, REASON_SECONDS, FINAL)  # the device's word, when it ended the request itself
+        raise PlatformError(
+            "device_request_failed",
+            reason=NOT_JOINED,
+            failure=str(ended.get("reason") or ended.get("code") or "waiting"),
+            hub_status=error.status,
+            request_id=prepared["id"],
+        ) from None
 
 
 def take_over(
+    account: Account,
+    kind: str,
+    target: str,
+    device: str,
+    keys: Keys,
+    *,
+    seconds: int = DEFAULT_WAIT_S,
+    opener: Callable[..., str | None] | None = None,
+    connect: Connect | None = None,
+    org: str | None = None,
+    trace: Trace | None = None,
+) -> dict[str, Any]:
+    """`screen_of`; once more with a new request when the hub did not take the tool's end of the first one
+    (`not_joined`), for example because the device had ended that request."""
+    asked = partial(screen_of, seconds=seconds, opener=opener, connect=connect, org=org, trace=trace)
+    try:
+        return asked(account, kind, target, device, keys)
+    except PlatformError as error:
+        if error.fields.get("reason") != NOT_JOINED:
+            raise
+    _say("the screen could not be joined; asking for it once more")
+    return asked(account, kind, target, device, keys)
+
+
+def screen_of(
     account: Account,
     kind: str,
     target: str,

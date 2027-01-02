@@ -1,7 +1,7 @@
 // The reads of the CI runs of a task (`core/ci/runs.ts`): a page of the hub's list with every event of each run, the
 // older ones from the events route, a run reached by its address with the newer runs of the task, the answers out of
 // form, a sign-out in between, an event the store lost, and the events a mounted view has the store keep.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CI_CHECK_KIND } from '../../../src/core/ci/checks';
 import {
   keepCiEvents,
@@ -168,6 +168,28 @@ describe('readCiRuns', () => {
     expect(NEWER_PAGES * NEWER_RUNS).toBe(80);
     const newest = await readCiRuns(t.context, t.org, t.wg, TASK, null, { ...view, sort: 'newest' });
     expect(newest.meta).toBeUndefined();
+  });
+
+  it('stores and asks for no more behind a page once nobody waits for it, also while an event is stored', async () => {
+    const t = await world();
+    t.client.on(ROUTE, () =>
+      page([listed(runId(8), [stored(runId(8), 20)]), listed(runId(9), [stored(runId(9), 30)])], 'A'.repeat(60), 1000),
+    );
+    const view = { sort: 'oldest', text: '', filters: {} } as const;
+    let waits = true;
+    const ingest = t.context.ingest.getMockImplementation() as (...args: unknown[]) => Promise<void>;
+    let held: () => void = () => undefined;
+    t.context.ingest.mockImplementation(async (...args) => {
+      await new Promise<void>((resolve) => (held = resolve));
+      return ingest(...args);
+    });
+    const later = readLaterRuns(t.context, t.org, t.wg, TASK, 'A'.repeat(60), view, () => waits);
+    await vi.waitFor(() => expect(t.context.ingest).toHaveBeenCalledTimes(1));
+    waits = false;
+    held();
+    expect((await later).map(({ run }) => run)).toEqual([runId(8)]);
+    expect(t.context.ingest).toHaveBeenCalledTimes(1);
+    expect(t.client.of(ROUTE)).toHaveLength(1);
   });
 
   it('says of a run with more events than it reads that it is not whole', async () => {

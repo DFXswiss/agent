@@ -152,6 +152,11 @@ class Budget:
 class Refused(Exception):
     """GitHub does not show the repository; its argument is the read error (`graphql.repository_error`)."""
 
+    claimed: bool = False
+    """Whether the refused read had a claim (`Reader._read`): then `github_id` is the ID of the repository it asked."""
+    github_id: int | None = None
+    """GitHub's ID the repository's row kept when the refused read was claimed (`store.Claim.github_id`)."""
+
 
 class Unread(Exception):
     """The read of one pull request failed, and the pull request is stored as not current."""
@@ -353,8 +358,11 @@ class Reader:
         except Refused as refusal:
             self.outside_due = True
             self.waiting.pop(repo.id, None)
+            # the refusal is one of the repository GitHub was asked for: where the row keeps another ID by now,
+            # another repository took the name while GitHub answered, and that one is not refused
+            asked_id = refusal.github_id if refusal.claimed else repo.github_id
             with transaction(context.pool) as connection:
-                store.write_refused(connection, repo, str(refusal), context.clock())
+                store.write_refused(connection, repo, str(refusal), context.clock(), github_id=asked_id)
             created.wake()  # an end a device reported counts from now on
             return 0
         except Exception as error:
@@ -376,8 +384,10 @@ class Reader:
         try:
             await self.read_pull(context, repo, number)
             return
-        except Refused:
-            self.claims.pop((repo.id, number), None)
+        except Refused as refusal:
+            # `read_pull` asks GitHub only after it kept its claim, so the read GitHub refused always has one
+            refused = self.claims.pop((repo.id, number))
+            refusal.claimed, refusal.github_id = True, refused.github_id
             raise
         except Exception as error:
             claim = self.claims.pop((repo.id, number), None)
@@ -385,6 +395,12 @@ class Reader:
             if code is None:
                 raise
             waiting = self.waiting.get(repo.id)
+            if waiting is not None and claim is not None and not store.same(waiting.github_id, claim.github_id):
+                # the list that named the pull request was of the repository that had the name before the claim: its
+                # node and its mark say nothing of the one the read asked, so nothing of them is stored here; the
+                # next pass drops that reconciliation and asks for the list of the repository that has the name
+                LOG.warning("pulls.covered repo=%s pull=%d failed: %s (%s)", repo.id, number, code, kind)
+                raise Unread from None
             node = None if waiting is None else waiting.nodes.get(number)
             listed = None if node is None else from_list(node)
             mark = None if waiting is None else waiting.mark

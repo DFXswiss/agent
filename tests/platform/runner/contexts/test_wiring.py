@@ -555,7 +555,7 @@ def test_an_undecided_find_is_registered_at_once_and_again_as_the_creation_it_is
         posts = [await undecided(env, mine), await undecided(env, late)]
         assert await involvement.round(ck.contexts) == 2
         assert {key: sent["role"] for key, sent in ck.store.involved.items()} == {mine: "adopted", late: "adopted"}
-        assert sealed_as(ck, "owner/repo", ck.store.involved[mine]["sealed"])  # a link the hub makes of it says so too
+        assert sealed_as(ck, "owner/repo", ck.store.involved[mine]["sealed"])  # its body says so too
         assert await prlinks.round(ck.contexts) == 1
         assert sealed_as(ck, "owner/late", None)
         assert await involvement.round(ck.contexts) == 0  # registered: nothing due while nobody knows more
@@ -626,6 +626,246 @@ def test_the_end_of_an_operation_tells_the_hub_who_opened_a_pull_request_without
                 await creations.end(conn, post, "refused")
             await creations.decided(env.context, "Owner/Repo")
             await asyncio.wait_for(told("created"), 10)
+        finally:
+            stopping.set()
+            await asyncio.wait_for(running, 10)
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("kind", ["involvement", "link"])
+@pytest.mark.parametrize("answer", ["lost", "refused"])
+def test_a_find_decided_while_its_registration_fails_is_due_at_once(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, kind: str, answer: str
+) -> None:
+    """The decision falls while the registration as adopted is on its way, and the hub does not take that one: what the
+    adoption would have waited, or that it was refused, does not hold back the creation, which goes out at once."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        mine = await succeeded_pull(env, existing=True)
+        post = await undecided(env, mine)
+        step, wake = (
+            (involvement.round, ck.contexts.involved) if kind == "involvement" else (prlinks.round, ck.contexts.wake)
+        )
+        send = prlinks.send
+
+        async def meanwhile(_contexts: ContextEnv, _target: str, _sent: dict[str, object]) -> None:
+            monkeypatch.setattr(prlinks, "send", send)
+            async with env.pool.connection() as conn:
+                await creations.end(conn, post, "refused")
+                await creations.settle(conn)
+            raise transport_error() if answer == "lost" else HubRefusal(403, "forbidden")
+
+        monkeypatch.setattr(prlinks, "send", meanwhile)
+        assert await step(ck.contexts) == 1
+        assert wake.is_set()
+        assert await step(ck.contexts) == 1  # no backoff
+        if kind == "involvement":
+            assert ck.store.involved[mine]["role"] == "created"
+        else:
+            assert not sealed_as(ck, "owner/repo", None)
+        assert await step(ck.contexts) == 0
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("kind", ["involve", "link"])
+def test_a_find_decided_after_its_registration_was_refused_goes_out_as_the_creation(rig: Rig, kind: str) -> None:
+    """The hub refused the adoption and that is stored before the find is decided: the refusal was the adoption's, so
+    the creation is registered, and a creation the hub refuses itself is not asked again."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        mine = await succeeded_pull(env, existing=True)
+        post = await undecided(env, mine)
+        step = involvement.round if kind == "involve" else prlinks.round
+        ck.store.refuse[kind] = (403, "forbidden")
+        assert await step(ck.contexts) == 1
+        assert await step(ck.contexts) == 0
+        del ck.store.refuse[kind]
+        async with env.pool.connection() as conn:
+            await creations.end(conn, post, "refused")
+        assert await step(ck.contexts) == 1
+        if kind == "involve":
+            assert ck.store.involved[mine]["role"] == "created"
+        else:
+            assert not sealed_as(ck, "owner/repo", None)
+        other = await succeeded_pull(env, 2, number=8)
+        ck.store.refuse[kind] = (403, "forbidden")
+        assert await step(ck.contexts) == 1
+        del ck.store.refuse[kind]
+        assert await step(ck.contexts) == 0
+        assert any(f"refused code=forbidden operation_id={other}" in line for line in ck.lines)
+
+    run(rig, body)
+
+
+def test_a_creator_s_link_refused_for_an_adoption_is_sent_again_after_its_row(rig: Rig) -> None:
+    """The link of a pull request this session created met the link of another task's adoption: `id_conflict`. The hub
+    gives the session that link with its `created` row, so the link is registered then, without a poll and once."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        op_id = await succeeded_pull(env)
+        ck.store.refuse["link"] = (409, "id_conflict")
+        assert await prlinks.round(ck.contexts) == 1
+        del ck.store.refuse["link"]
+        assert await prlinks.round(ck.contexts) == 0  # refused for good until the hub took the row
+        ck.contexts.wake.clear()
+        assert await involvement.round(ck.contexts) == 1
+        assert ck.contexts.wake.is_set()
+        assert await prlinks.round(ck.contexts) == 1
+        async with env.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT state, tag IS NOT NULL FROM runner.context_pr_link WHERE operation_id = %s", (op_id,)
+            )
+            assert await cur.fetchone() == ("done", True)
+        assert await prlinks.round(ck.contexts) == 0
+
+    run(rig, body)
+
+
+def test_a_backlog_larger_than_one_round_needs_no_poll(rig: Rig) -> None:
+    """More registrations are due than a round of each loop takes (16 links, 50 rows), and both loops sleep for an hour
+    between their polls: the newest creation is at the hub with its row and its link all the same."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        for number in range(1, 61):
+            await succeeded_pull(env, number, number=number)
+        newest = await succeeded_pull(env, 61, repo="Owner/Newest")
+        stopping = asyncio.Event()
+        running = asyncio.create_task(tasks.loop(ck.contexts, stopping, poll=3600.0, outcome_poll=3600.0))
+
+        async def told() -> None:
+            while newest not in ck.store.involved or len(ck.store.links) < 61:
+                await asyncio.sleep(0.01)
+
+        try:
+            await asyncio.wait_for(told(), 60)
+            assert not sealed_as(ck, "owner/newest", None)
+        finally:
+            stopping.set()
+            await asyncio.wait_for(running, 10)
+
+    run(rig, body)
+
+
+def test_a_find_decided_before_its_round_names_its_role_goes_out_once_as_the_creation(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The decision falls after the round read the find as an adoption and before it names the role: the same round says
+    created, and the find is never taken for an earlier creation of its session."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        mine = await succeeded_pull(env, existing=True)
+        post = await undecided(env, mine)
+        listed = involvement.core_repos
+
+        async def meanwhile(contexts: ContextEnv) -> Any:
+            async with env.pool.connection() as other:
+                await creations.end(other, post, "refused")
+                await creations.settle(other)
+            return await listed(contexts)
+
+        monkeypatch.setattr(involvement, "core_repos", meanwhile)
+        assert await involvement.round(ck.contexts) == 1
+        assert ck.store.involved[mine]["role"] == "created"
+        assert not any("reason=own_creation" in line for line in ck.lines)
+        assert await involvement.round(ck.contexts) == 0
+
+        async with env.pool.connection() as conn:
+            assert not await store.own_creation(conn, mine)  # the creation is no earlier one of itself
+        again = await succeeded_pull(env, 2, existing=True)
+        async with env.pool.connection() as conn:
+            assert await store.own_creation(conn, again)
+
+    run(rig, body)
+
+
+def test_a_find_decided_while_its_round_reads_the_store_is_no_second_creation(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The decision falls after the round read the find as an adoption and before it asks whether its session has the
+    creation already: the creation it finds then is the find itself, which is registered as created."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        mine = await succeeded_pull(env, existing=True)
+        post = await undecided(env, mine)
+        asked = store.own_creation
+
+        async def meanwhile(conn: Any, operation_id: str) -> bool:
+            monkeypatch.setattr(store, "own_creation", asked)
+            async with env.pool.connection() as other:
+                await creations.end(other, post, "refused")
+                await creations.settle(other)
+            return await asked(conn, operation_id)
+
+        monkeypatch.setattr(store, "own_creation", meanwhile)
+        assert await involvement.round(ck.contexts) == 1
+        assert await involvement.round(ck.contexts) == 1
+        assert ck.store.involved[mine]["role"] == "created"
+        assert await involvement.round(ck.contexts) == 0
+
+    run(rig, body)
+
+
+def test_a_hub_that_does_not_change_a_role_yet_is_asked_again_for_the_creation(rig: Rig) -> None:
+    """A hub from before the change of role refuses the creation an adoption turned out to be with `id_conflict`: it is
+    due again after the backoff, and the updated hub has it."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        mine = await succeeded_pull(env, existing=True)
+        post = await undecided(env, mine)
+        assert await involvement.round(ck.contexts) == 1
+        async with env.pool.connection() as conn:
+            await creations.end(conn, post, "refused")
+        ck.store.refuse["involve"] = (409, "id_conflict")
+        assert await involvement.round(ck.contexts) == 1
+        assert await involvement.round(ck.contexts) == 0  # waits for its backoff
+        assert ck.store.involved[mine]["role"] == "adopted"
+        del ck.store.refuse["involve"]
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.context_pr_involvement SET next_at = NULL")
+        assert await involvement.round(ck.contexts) == 1
+        assert ck.store.involved[mine]["role"] == "created"
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("first", ["involvement", "link"])
+def test_whichever_round_decides_a_find_first_starts_the_other(rig: Rig, first: str) -> None:
+    """Both loops sleep for an hour between their polls. One of them settles the find before the end of the other
+    session's `POST` is told: the caller told of it then finds nothing to decide, and the hub still has the involvement
+    and the link of the creation at once."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        mine = await succeeded_pull(env, existing=True, age_s=60.0)
+        post = await undecided(env, mine)
+        env.context.pool = env.pool
+        stopping = asyncio.Event()
+        running = asyncio.create_task(tasks.loop(ck.contexts, stopping, poll=3600.0, outcome_poll=3600.0))
+
+        async def until(done: Any) -> None:
+            while not done():
+                await asyncio.sleep(0.01)
+
+        try:
+            await asyncio.wait_for(until(lambda: mine in ck.store.involved), 10)
+            await asyncio.wait_for(until(lambda: not ck.contexts.wake.is_set()), 10)
+            await asyncio.sleep(0.2)  # both loops wait for their next poll
+            assert ck.store.links == []  # the link of an adoption waits
+            async with env.pool.connection() as conn:
+                await creations.end(conn, post, "refused")
+            (ck.contexts.involved if first == "involvement" else ck.contexts.wake).set()
+            await asyncio.wait_for(until(lambda: ck.store.involved[mine]["role"] == "created"), 10)
+            await asyncio.wait_for(until(lambda: ck.store.links), 10)
+            assert not sealed_as(ck, "owner/repo", None)
         finally:
             stopping.set()
             await asyncio.wait_for(running, 10)

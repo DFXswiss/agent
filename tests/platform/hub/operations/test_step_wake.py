@@ -40,6 +40,7 @@ from agent_runner.operations import pipeline
 from agent_runner.pings import note, send
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.test_task_delivered import checked
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.outbox.support import item as outbox_item
 from tests.platform.hub.tasks.support import audit_rows
@@ -1449,13 +1450,16 @@ def test_a_missed_end_whose_ping_fails_is_kept_and_stops_no_other(ops: Ops, monk
 
 
 def turned(ops: Ops, session: str, reason: str | None = prompts.PLATFORM_TURN, read: str | None = None) -> None:
-    """The session has a turn a prompt with the reason began, and rests; `read`: the operation it read in the turn."""
+    """The session has a turn a prompt with the reason began, and rests; `read`: the operation it read in the turn. The
+    runner reports that the end of the turn was checked, as for every turn: a task whose turn nobody checked is no
+    finished one 15 minutes later (`blocked/end_unchecked`, ADR-4681 section 7), whatever became of its wake."""
     later(ops, 1)
     ops.desk.transition(session, "working", reason)
     if read is not None:
         later(ops, 1)
         reads(ops, session, read)
     rest(ops, session)
+    assert checked(ops, session) == "ok"
 
 
 def reads(ops: Ops, session: str, ref: str, kind: str = steps.OPERATION) -> None:
@@ -1464,6 +1468,42 @@ def reads(ops: Ops, session: str, ref: str, kind: str = steps.OPERATION) -> None
     target = {"target_kind": "operation" if kind == steps.OPERATION else "session", "target_id": ref}
     item = ops.outbox.audit(seq, steps.READS[kind], {"result_count": 1}, session_id=session, **target)
     assert ops.outbox.statuses(item) == [(seq, "ok", None)]
+
+
+@pytest.mark.parametrize("acknowledged", [False, True], ids=["read twice", "acknowledged between"])
+def test_the_reads_of_one_push_each_prove_their_own_wake(ops: Ops, acknowledged: bool) -> None:
+    """Behind the audit lock, which the first item takes, the open pings of all reads of a push are looked up together:
+    each read ends the ping of its own session and step, no other one, and a ping that ended within the push is not
+    ended again."""
+    mains = two_mains(ops)
+    steps_of = [step_of(ops, session) for _task, session in mains]
+    unread = step_of(ops, mains[0][1])
+    for (_task, session), operation in zip(mains, steps_of, strict=True):
+        rest(ops, session)
+        ended(ops, operation)
+    ended(ops, unread)
+    for _task, session in mains:
+        later(ops, 1)
+        ops.desk.transition(session, "working", prompts.PLATFORM_TURN)
+        rest(ops, session)
+    seq = itertools.count(ops.outbox.position() + 1)
+
+    def read(session: str, ref: str) -> Any:
+        target = {"target_kind": "operation", "target_id": ref}
+        return ops.outbox.audit(
+            next(seq), steps.READS[steps.OPERATION], {"result_count": 1}, session_id=session, **target
+        )
+
+    (first, second), (one, other) = [session for _task, session in mains], steps_of
+    alert = {"alert": "vm_budget_exceeded", "value": 1}
+    items = [ops.outbox.audit(next(seq), "runner.alert", alert, target_kind="device"), read(first, one)]
+    if acknowledged:
+        ping = {"ping_id": str(steps.ping_id(steps.OPERATION, UUID(other))), "kind": steps.OPERATION, "via": "hook"}
+        items.append(ops.outbox.audit(next(seq), "ping.delivered", ping, session_id=second))
+    items += [read(first, one), read(second, other)]
+    assert [status for _seq, status, _error in ops.outbox.statuses(*items)] == ["ok"] * len(items)
+    told = dict(ops.desk.rows("SELECT ref, delivered_at IS NOT NULL FROM hub.session_ping"))
+    assert told == {one: True, other: True, unread: False}
 
 
 def silent(ops: Ops) -> list[int]:
@@ -1704,8 +1744,8 @@ def migrated(ops: Ops) -> None:
 
 
 def asleep(ops: Ops) -> tuple[str, str, str]:
-    """`(task, session, operation)`: an earlier hub took an old turn, reported late, for the delivery of a wake it had
-    not asked for yet, and dropped it."""
+    """`(task, session, operation)`: an earlier hub took an old turn, reported late with its checked end, for the
+    delivery of a wake it had not asked for yet, and dropped it."""
     task, session = main_of(ops)
     operation = step_of(ops, session)
     rest(ops, session)
@@ -1715,6 +1755,7 @@ def asleep(ops: Ops) -> tuple[str, str, str]:
     ops.desk.transition(session, "working", at=old)
     ops.desk.execute("UPDATE hub.session_ping SET attempts = 0, next_at = NULL WHERE session_id = %s", session)
     ops.desk.transition(session, "idle", at=old + timedelta(seconds=60))
+    assert checked(ops, session) == "ok"
     later(ops, 7200)
     assert steps.wake_due(context(ops)) == 0
     assert listed(ops, session) == []

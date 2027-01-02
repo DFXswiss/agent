@@ -290,6 +290,13 @@ NO_TERMINAL = (
     " have ended there, its VM may run an older image, or you may no longer read this task; this window tries again."
     " `agent-platform window log {task}` shows the task's text log meanwhile.\n"
 )
+HUB_BEHIND = (
+    "No terminal yet: agent.dfx.swiss runs an older release than the device of this session and cannot promise to keep"
+    " the task open while you type, so files could be lost. This window attaches by itself once its update is through."
+    " `agent-platform window log {task}` shows the task's text log meanwhile.\n"
+)
+REFUSED = {"no_terminal": NO_TERMINAL, "flow_unavailable": HUB_BEHIND}
+"""What the window says for a refusal of the device that has words of its own, by the device's failure code."""
 OUTDATED = (
     "The device of this session runs an older runner without the terminal of this window; it attaches once the device"
     " is updated. `agent-platform window log {task}` shows the task's text log meanwhile.\n"
@@ -698,8 +705,9 @@ class Window:
                     self.local.sleep(RETRY_S)
                 answer = tasks.task_answer(self.account, self.task)
             except PlatformError as error:
-                if error.code == "device_request_failed" and error.fields.get("failure") == "no_terminal":
-                    self.say(NO_TERMINAL.format(task=self.task))
+                refused = REFUSED.get(str(error.fields.get("failure")))
+                if error.code == "device_request_failed" and refused is not None:
+                    self.say(refused.format(task=self.task))
                 else:
                     self.say(f"{problem(error)} The agent goes on there; this window tries again.\n")
                 self.local.sleep(RETRY_S)

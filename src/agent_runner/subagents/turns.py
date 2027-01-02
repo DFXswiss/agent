@@ -108,7 +108,8 @@ RESTS_AHEAD_S = 120.0
 """A child whose next try is due sooner is not suspended for its wait: the try would resume it at once."""
 JOBS_S = 5.0
 """The bound of the question whether a job runs in a work VM of a resting child before it is ended for a move
-(`Turns._jobs`, as `prompts.release.JOBS_S`): no answer in time counts as a running job."""
+(`Turns._ends_with`, as `prompts.release.JOBS_S`), for all its work VMs together: no answer in time counts as a running
+job."""
 TASK_LOCK = "task:"
 """Prefix of the lock key that serialises resuming children of one task (one resume at a time per task)."""
 
@@ -391,37 +392,70 @@ class Turns:
     async def rests(self, vm_id: str, child_ids: list[str]) -> dict[str, bool]:
         """Whether nothing of this area keeps each child of `child_ids` on the VM `vm_id`, which moves (the retire hook
         `rests`, `vm.golden_switch`, ADR-093 addendum PR-540; the switch judges the parent's state): `_rests`, its
-        lock is free (no instruction is being handed over), and no job runs in a work VM its end would take (`_jobs`,
-        asked after the store's connection is given back)."""
+        lock is free (no instruction is being handed over), and no job runs that its end would end (`_ends_with`, asked
+        after the store's connection is given back)."""
         async with store_session(self.env.db) as conn:
             kept = await kept_parents(conn)
             found = {
                 child_id: None if self.lock(child_id).locked() else await self._rests(conn, vm_id, child_id, kept)
                 for child_id in child_ids
             }
-        return {child_id: rests is not None and not await self._jobs(rests[0]) for child_id, rests in found.items()}
+        return {
+            child_id: rests is not None and await self._ends_with(rests[0]) is not None
+            for child_id, rests in found.items()
+        }
 
-    async def _jobs(self, child: LocalSession) -> bool:
-        """A job runs for the resting child on this device, which its end would end (Review 2 of #4761): a job of this
-        daemon the child started (`WorkVms.job_sessions`, what the device reports to the hub as `jobs`), or any job -
-        also one from before a restart of the daemon, or started with `wait_seconds` 0 - in a work VM the child's end
-        deletes (`WorkVms.ending_with`: its session VM, and the task VM when no other session of the task is active).
-        The VMs are asked with the bound `JOBS_S`; no answer in time and an unreadable answer count as a running job
-        (`WorkVms.jobs_running`): nothing is ended on a guess. A device without work VMs has no job."""
+    def _work_vms(self) -> Any:
+        """The work VMs of this daemon; None on a device without them."""
         from agent_runner.workvm import service as workvm_service  # noqa: PLC0415 - the work VM area is optional here
 
-        vms = workvm_service.existing(self.env.context)
-        if vms is None:
-            return False
-        if child.id in vms.job_sessions():
-            return True
-        ending = await vms.ending_with(child)
-        if not ending:
-            return False
-        try:
-            return bool(await asyncio.wait_for(vms.jobs_running(ending), JOBS_S))
-        except TimeoutError:
-            return True
+        return workvm_service.existing(self.env.context)
+
+    async def _ends_with(self, child: LocalSession) -> set[str] | None:
+        """The sessions of this device that end with the resting child, itself included; None while a job runs or starts
+        that this end would end (Review 2 of #4761 and of #5407):
+
+        - a job at any depth below the child on any device, by the hub's word (`remote.jobs_below`);
+        - a job of this daemon the child or a session below it here started, and a call of one of them that may start
+          one (`WorkVms.under_way`);
+        - any job - also one from before a restart of the daemon, or started with `wait_seconds` 0 - in a work VM their
+          end deletes (`WorkVms.ending_with`: their session VMs, and the task VM when no other session of the task
+          stays).
+
+        The sessions below the child (`store.below`) count because its end ends them as well (`parent_ended`), whatever
+        `release` answers for them. Which sessions and VMs go is read again after the VMs answered, and a VM that came
+        in meanwhile - another session ended, so the child is now the last one of the task - is asked as well: the
+        answer names sessions only when every VM of the newest reading was asked. A VM once asked is not asked again:
+        a job that started in it since is one of this daemon, and the look at those comes after the last wait, so the
+        caller that goes on without one (`_release`) misses none. All VMs are asked within `JOBS_S` from the first
+        question on; no answer in time and an unreadable answer count as a running job (`WorkVms.jobs_running`):
+        nothing is ended on a guess."""
+        vms = self._work_vms()
+        asked: set[str] = set()
+        until: float | None = None
+        while True:
+            async with store_session(self.env.db) as conn:
+                below = await store.below(conn, child.id)
+            going = {child.id, *(one.id for one in below)}
+            if child.id in remote.jobs_below(self.env.desired):
+                return None
+            if vms is None:
+                return going
+            ending = await vms.ending_with(child, *below)
+            # no wait from here to the answer without a further question
+            if vms.under_way(going, ending) or child.id in remote.jobs_below(self.env.desired):
+                return None
+            new = [vm for vm in ending if vm.id not in asked]
+            if not new:
+                return going
+            until = until or asyncio.get_running_loop().time() + JOBS_S
+            try:
+                async with asyncio.timeout_at(until):
+                    if await vms.jobs_running(new):
+                        return None
+            except TimeoutError:
+                return None
+            asked.update(vm.id for vm in new)
 
     async def _rests(
         self, conn: Any, vm_id: str, child_id: str, kept: set[str]
@@ -491,8 +525,10 @@ class Turns:
         last turn's ping, which the end's ping repeats, told it of that turn, not of the end. This ping never wakes the
         suspended parent (`FinishedPing.wake`): the child's turn had ended before. A parent without a row here rests by
         the hub's word (`_rests`); its own device learns the end from the hub and pings it the same way
-        (`remote.Remote.released`). A child for which a job runs in a work VM is not ended (`_jobs`): the end of the
-        session tears its work VM down, and the job with it."""
+        (`remote.Remote.released`). A child for which a job runs in a work VM, or for which one runs below it, is not
+        ended (`_ends_with`): the end of the session tears its work VM down, and the job with it, and ends its children
+        the same way. From that look on no job starts for the sessions that go, and a task VM another session leaves
+        meanwhile stays while a job runs in it (`WorkVms.end_begins`)."""
         async with store_session(self.env.db) as conn:
             found = await self._rests(conn, vm_id, child_id, kept)
         if found is None:
@@ -500,16 +536,37 @@ class Turns:
         child, parent, newest = found
         if parent is not None and parent.state != "suspended" and parent.state not in ENDING:
             return False
-        if await self._jobs(child):  # asked again here, directly before the end: the hub's word and `rests` are older
+        going = await self._ends_with(child)  # asked again here, directly before the end: `rests` is older
+        if going is None:
             self.c.line(f"release_kept child_session_id={child_id} vm_id={vm_id} reason=job")
             return False
-        stopped = await stop_session(self.env, child_id)
+        stopped = await self._end(child, going)
         self.c.line(f"released child_session_id={child_id} parent_session_id={child.parent_id} vm_id={vm_id}"
                     f" stopped={int(stopped)}")  # fmt: skip
         if stopped:
             ref = child_id if newest is None else newest.operation_id
             await self.c.notify_parent(child, released_ping_id(child_id, ref), wake=False)
         return stopped
+
+    async def _end(self, child: LocalSession, going: set[str]) -> bool:
+        """Stop the child while no job starts for the sessions `going` that end with it (`WorkVms.end_begins`, in one
+        step with the look of `_ends_with`); they may start one again when the child does not end after all. A stop that
+        failed or that its guest did not confirm yet leaves the child `stopping`: it ends."""
+        vms = self._work_vms()
+        if vms is None:
+            return await stop_session(self.env, child.id)
+        vms.end_begins(child.task_id, going)
+        ends = False
+        try:
+            try:
+                return await stop_session(self.env, child.id)
+            finally:
+                async with store_session(self.env.db) as conn:
+                    after = await records.get(conn, child.id)
+                ends = after is None or after.state in ENDING
+        finally:
+            if not ends:
+                vms.end_withdrawn(going)
 
     async def final_ping_id(self, child: LocalSession) -> str | None:
         """The ping ID of a child's end: of its newest instruction; None without one (the former ID per child)."""

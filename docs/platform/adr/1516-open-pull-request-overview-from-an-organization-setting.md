@@ -601,6 +601,7 @@ The rules:
   Until GitHub has been asked again after a reopening, it is open again from the last change of the hub's own row; that read follows within the next passes.
   GitHub names times in whole seconds, so an event in the second it was asked in may be missing in its answer: then it is asked again.
   Where a pull request ended and was reopened within one second, the hub's row does not tell the two apart, and the answer GitHub gave later holds.
+  Where GitHub is not asked for the times of a repository (below, "What the platform created elsewhere"), the pull request is open exactly when the hub's row is.
 
 What is stored (migration `20261231104300_pull_course`), all of it derived (class `3c` of the data model):
 
@@ -620,8 +621,12 @@ The job `pulls.lives` asks GitHub, as part of the central synchronizer ([KONZEPT
   The read that succeeds again tells the pages, also when the line stays the same.
 - **The newest question counts.**
   During a deployment two hubs can read one repository at once, and the one that asked first can finish last.
-  Its answer, failure or hold then changes nothing, because an answer to a later question is stored; an answer beside a later failure is stored, and that failure stays said and due.
+  Its answer, failure or hold then changes nothing, because an answer to a later question is stored; an answer beside a later failure is stored, and that failure stays said and due; an earlier failure or hold does not replace it.
+  The same holds where the past that was known stopped being known after the question, for example because another repository took the name: an earlier failure or hold does not delay the read of the new past.
+  Nor does an earlier answer, which is stored, and a later failure stays said until that read; where the repository only counts again, the read comes with that failure's next try.
+  Where that next try is already under way then and fails too, the new past waits the five minutes after it, as after every failure.
 - A read the budget holds stays due and goes on by itself.
+  In the five minutes after a failure no read is due, so none is held then.
   The hub keeps since when it is held; the answer names this time (`held_since`) in the same two cases, and the page names the cause with it.
 - **No statement waits for the other job.**
   A count of the course holds its rows for seconds at volume, longer than a statement may take ([E-87](../KONZEPT.md#e-87)).

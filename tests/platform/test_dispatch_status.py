@@ -32,7 +32,7 @@ HEAD = "a" * 40
 COMMIT = "c" * 40
 
 JOBS = {
-    "platform-pr-check.yml": ["begin", "platform", "web", "check"],
+    "platform-pr-check.yml": ["begin", "platform", "tests1", "tests2", "web", "check"],
     "platform-static.yml": ["static"],
 }
 """The jobs of the light workflows: the statuses are steps of the existing jobs. platform-pr-check runs its parts on

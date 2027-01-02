@@ -5,6 +5,7 @@ in a fork (`GET /v1/device/core-writer/{owner}/{name}`, `agent_hub.pulls.device_
 from __future__ import annotations
 
 import json
+import secrets
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -16,13 +17,14 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.device.access import DeviceView
 from agent_hub.dfx_app import identity
-from agent_hub.pulls import device_writer
+from agent_hub.pulls import device_writer, handoff
 from tests.platform.hub.contexts.support import NOT_CONTRACT, error
 from tests.platform.hub.contexts.test_core_pull_read import kept
 from tests.platform.hub.contexts.test_core_pull_task import SHA, CoreOrg, core_org, fresh_budget, link, ops, repo
 from tests.platform.hub.contexts.test_pr_involvement import REPO
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.seeding import storing
 from tests.platform.hub.tasks.support import audit_rows
 
 __all__ = ["core_org", "fresh_budget", "ops"]  # the fixtures of the module they come from
@@ -97,12 +99,15 @@ def pulled(ops: Ops, repo_id: str, *, fork: bool, author: str = "someone") -> No
     )
 
 
-def wrote(ops: Ops, repo_id: str, task: str, branch: str = "feature", *, at: float = 0) -> None:
-    """A task wrote `branch` of the repository itself, `at` seconds after the hub's time."""
+def wrote(
+    ops: Ops, repo_id: str, task: str, branch: str = "feature", *, at: float = 0, began: float | None = None
+) -> None:
+    """A task wrote `branch` of the repository itself: the hub heard of it `at` seconds after its time, and the
+    operation began then, or `began` seconds after the hub's time."""
     ops.desk.execute(
         "INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, at)"
         " VALUES (%s, %s, %s, %s, %s, %s, %s)",
-        new_id(),
+        UUID(int=written(ops, at if began is None else began).int | secrets.randbits(62)),
         ops.scene.org,
         task,
         repo_id,
@@ -218,7 +223,8 @@ def test_the_mirror_says_where_an_open_pull_request_outside_the_core_repositorie
     there = named(writer)
     ask = path(session, "someone-else/tool", branch="feature", login="someone")
     assert error(client.get(ask)) == none("unknown")
-    assert error(client.get(f"{ask}&chosen=1")) == none("chosen")
+    assert error(client.get(f"{ask}&chosen=1")) == none("unknown")  # a choice says nothing about the place
+    assert error(client.get(f"{ask}&chosen=1&named=1")) == none("fork")
     mirrored(ops, None)  # a fork that is gone, or one GitHub did not name
     assert error(client.get(ask)) == none("unknown")
     mirrored(ops, 71)
@@ -279,13 +285,45 @@ def test_only_a_session_of_the_asking_device_gets_an_account(
 
 
 def test_a_chosen_account_opens_the_pull_request_of_the_repositorys_branch_itself(ops: Ops, core_org: CoreOrg) -> None:
-    core(ops, core_org)
+    """Review 2 of #4995: only where the hub knows the branch there. A choice for the session or the task is no answer
+    to where a branch is; naming the account in the operation is one, its fork."""
+    repo_id = core(ops, core_org)
     writer = record(ops)
     client = ops.fleet.client(ops.device)
     _task, session = ops.session()
-    assert error(client.get(path(session, act="pull", branch="work", chosen=1))) == none("chosen")
-    assert error(client.get(path(session, branch="work", chosen=1))) == named(writer)
-    assert error(client.get(path(session, act="pull", branch="work", chosen=1, fork=1))) == none("fork")
+    ask = path(session, act="pull", branch="work", chosen=1)
+    assert error(client.get(ask)) == none("unknown")
+    assert error(client.get(f"{ask}&named=1")) == none("fork")
+    assert error(client.get(f"{ask}&here=1")) == none("chosen")
+    placed(ops, repo_id, present=True, at=5, branch="work")
+    for known in (ask, f"{ask}&named=1"):
+        assert error(client.get(known)) == none("chosen")
+    assert error(client.get(path(session, branch="work", chosen=1, named=1))) == named(writer)
+    assert error(client.get(f"{ask}&fork=1")) == none("fork")
+
+
+def test_history_the_device_could_not_read_names_no_place(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 2 of #4995: the device only says what is missing. The missing write may be newer than the open pull
+    request from the fork and than all else the hub keeps, so the hub names no place where an account writes the
+    repository; without one the fork is the only way."""
+    repo_id = core(ops, core_org)
+    client = ops.fleet.client(ops.device)
+    _task, session = ops.session()
+    pulled(ops, repo_id, fork=True)
+    asks = [path(session, act=act, branch="feature", login="someone", missing=1) for act in ("branch", "pull")]
+    for ask in asks:
+        assert error(client.get(ask)) == none("no_writer")
+    other = record(ops, app=OTHER_APP, slug="other-app")
+    for ask in asks:
+        assert error(client.get(ask)) == none("unread")
+    ops.desk.execute("DELETE FROM hub.github_enablement WHERE identity_id = %s", other)
+    record(ops)
+    placed(ops, repo_id, present=True, at=5)
+    for ask in asks:
+        assert error(client.get(ask.replace("&missing=1", ""))) == none("fork")
+        assert error(client.get(ask)) == none("history")
+        assert error(client.get(f"{ask}&chosen=1")) == none("history")
+        assert error(client.get(f"{ask}&chosen=1&named=1")) == none("fork")
 
 
 def test_the_head_of_a_new_pull_request_nobody_wrote_in_the_repository_is_unknown(ops: Ops, core_org: CoreOrg) -> None:
@@ -420,6 +458,29 @@ def test_a_place_the_deliveries_do_not_prove_is_unknown_until_a_write_since(ops:
     assert error(client.get(ask)) == named(writer)
 
 
+def test_a_deletion_without_githubs_time_takes_the_writes_before_its_delivery(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 2 of #5185: pushed at 10, written by the task at 11, and a deletion delivered at 20 that names no time. It
+    may be the later one, so neither the kept write nor the device's own proves the branch; one since then does."""
+    repo_id = core(ops, core_org)
+    writer = record(ops)
+    client = ops.fleet.client(ops.device)
+    task, session = ops.session()
+    now = ops.hub.clock()
+    ask = path(session, act="pull", branch="feature")
+    for present, at, pushed in ((True, 10, now + timedelta(seconds=10)), (False, 20, None)):
+        place = {"full_name": REPO.lower(), "name": "feature", "present": present, "pushed": pushed}
+        with storing(ops.hub.pool) as connection:
+            connection.execute(handoff.PLACE, {**place, "now": now + timedelta(seconds=at)})
+        if present:
+            wrote(ops, repo_id, task, at=11)
+            assert error(client.get(ask)) == named(writer)
+    assert error(client.get(ask)) == none("unknown")
+    assert error(client.get(f"{ask}&here=1&wrote={written(ops, 11)}")) == none("unknown")
+    assert error(client.get(f"{ask}&here=1&wrote={written(ops, 21)}")) == named(writer)
+    wrote(ops, repo_id, task, at=21)
+    assert error(client.get(ask)) == named(writer)
+
+
 @pytest.mark.parametrize("present", [True, False])
 def test_a_push_the_hub_never_stored_makes_the_kept_place_unknown(ops: Ops, core_org: CoreOrg, present: bool) -> None:
     """Review 1 of #4995: the lost push may have made or deleted the branch, so neither the repository nor the fork is
@@ -446,13 +507,92 @@ def test_a_push_the_hub_never_stored_makes_the_kept_place_unknown(ops: Ops, core
         assert error(client.get(ask)) == kept_place
         lost(ops, repo_named, event_named, at=30)
         assert error(client.get(ask)) == none("unknown")
-    assert error(client.get(f"{ask}&chosen=1")) == none("chosen")  # the way out
-    older = named(writer) if present else none("unknown")  # a write from before the deletion proves nothing
-    assert error(client.get(f"{ask}&here=1&wrote={written(ops, 19)}")) == older
+    assert error(client.get(f"{ask}&chosen=1")) == none("unknown")
+    assert error(client.get(f"{ask}&chosen=1&named=1")) == none("fork")  # the way out
+    # a write from before the lost push proves nothing, also one after the kept place: that push may have deleted it
     wrote(ops, repo_id, task, at=25)
+    assert error(client.get(ask)) == none("unknown")
+    for seconds, expected in ((19, none("unknown")), (29, none("unknown")), (30, named(writer))):
+        assert error(client.get(f"{ask}&here=1&wrote={written(ops, seconds)}")) == expected
+    assert error(client.get(path(session, branch="feature"))) == named(writer)  # a write makes the branch
+    wrote(ops, repo_id, task, at=31)
     assert error(client.get(ask)) == named(writer)
     placed(ops, repo_id, present=present, at=35)
     assert error(client.get(ask)) == kept_place
+
+
+def test_a_lost_push_counts_also_where_the_hub_keeps_no_place(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 2 of #4995: no push of the branch was ever delivered, and a later one of the repository was lost."""
+    repo_id = core(ops, core_org)
+    writer = record(ops)
+    client = ops.fleet.client(ops.device)
+    task, session = ops.session()
+    ops.desk.execute("UPDATE hub.core_repo SET github_id = 70 WHERE id = %s", repo_id)
+    ask = path(session, act="pull", branch="feature")
+    wrote(ops, repo_id, task, at=10)
+    assert error(client.get(ask)) == named(writer)
+    lost(ops, 70, "push", at=20)
+    assert error(client.get(ask)) == none("unknown")
+    wrote(ops, repo_id, task, at=21)
+    assert error(client.get(ask)) == named(writer)
+
+
+def test_a_write_the_hub_hears_of_after_a_deletion_revives_no_branch(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 2 of #4995: the device's report of a push waited, the branch was deleted meanwhile. The hub's time of the
+    report is later than the deletion, the push may not be: neither the repository nor the fork is named."""
+    repo_id = core(ops, core_org)
+    writer = record(ops)
+    client = ops.fleet.client(ops.device)
+    task, session = ops.session()
+    ask = path(session, act="pull", branch="feature")
+    placed(ops, repo_id, present=False, at=20)
+    wrote(ops, repo_id, task, began=10, at=15)
+    assert error(client.get(ask)) == none("fork")  # heard before the deletion: it came before
+    wrote(ops, repo_id, task, began=11, at=40)
+    assert error(client.get(ask)) == none("unknown")
+    assert error(client.get(path(session, branch="feature"))) == named(writer)  # a write makes the branch
+    pulled(ops, repo_id, fork=True)  # the acting account's open pull request proves the fork
+    assert error(client.get(path(session, branch="feature", login="someone"))) == none("fork")
+    wrote(ops, repo_id, task, began=20, at=41)
+    assert error(client.get(ask)) == named(writer)
+
+
+def test_a_branch_the_task_made_again_in_the_repository_leaves_the_fork(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 2 of #4995: the task pushed in the fork on one device, made the branch in the repository on another one
+    and came back. The device knows only the pushes, so it says `fork`; the hub kept the later write."""
+    repo_id = core(ops, core_org)
+    writer = record(ops)
+    client = ops.fleet.client(ops.device)
+    task, session = ops.session()
+    ask = f"{path(session, branch='feature')}&fork=1"
+    mine = f"{ask}&wrote={written(ops, 20)}"
+    wrote(ops, repo_id, new_id(), at=30)  # another task's
+    wrote(ops, repo_id, task, at=10)
+    assert error(client.get(mine)) == none("fork")
+    wrote(ops, repo_id, task, began=19, at=40)  # heard later, made before
+    assert error(client.get(mine)) == none("fork")
+    wrote(ops, repo_id, task, at=21)
+    assert error(client.get(mine)) == named(writer)
+    assert error(client.get(mine.replace("act=branch", "act=pull"))) == named(writer)
+    assert error(client.get(ask)) == none("fork")  # the commit to push was made for the fork
+    placed(ops, repo_id, present=False, at=25)
+    assert error(client.get(mine)) == none("fork")
+
+
+def test_an_app_that_may_only_read_the_repository_is_not_named(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 2 of #4995: the installation reaches the repository without the right to write it or to open a pull
+    request there. GitHub would refuse the operation, so the acting account goes on as without an App."""
+    repo_id = core(ops, core_org)
+    writer = record(ops)
+    client = ops.fleet.client(ops.device)
+    _task, session = ops.session()
+    placed(ops, repo_id, present=True, at=1)
+    asked = [path(session), path(session, act="pull", branch="feature")]
+    assert [error(client.get(ask)) for ask in asked] == [named(writer)] * 2
+    ops.desk.execute("UPDATE hub.installation_reach SET read_only = %s", ["example-org/other"])
+    assert [error(client.get(ask)) for ask in asked] == [named(writer)] * 2
+    ops.desk.execute("UPDATE hub.installation_reach SET read_only = %s", [REPO.lower()])
+    assert [error(client.get(ask)) for ask in asked] == [none("no_writer")] * 2
 
 
 def test_a_request_reads_no_file_of_the_app(ops: Ops, core_org: CoreOrg, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -587,6 +727,7 @@ def test_every_branch_name_an_operation_takes_can_be_asked_for(ops: Ops) -> None
         ({"chosen": "yes", "session": ""}, ["/session", "/chosen"]),
         ({"here": "0"}, ["/here"]),
         ({"here": "1", "wrote": "x"}, ["/wrote"]),
+        ({"missing": "0", "named": "0"}, ["/missing", "/named"]),
         ({"login": "octo-app[bot]"}, ["/login"]),
         ({"opened": "x"}, ["/opened"]),
     ],
