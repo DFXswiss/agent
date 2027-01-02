@@ -519,7 +519,7 @@ def test_a_change_of_an_installation_has_the_hub_ask_github_at_once(
     accepted["action"] = "new_permissions_accepted"
     assert post(watch, gh.deliver("installation", accepted, secret)).status_code == 200
     assert (relayed(watch), woken) == (1, ["pulls.linked"])
-    assert linked.TOLD.take() == {("right", "dfx-org")}
+    assert linked.TOLD.take() == frozenset({("right", "dfx-org")})
 
 
 @pytest.mark.parametrize(

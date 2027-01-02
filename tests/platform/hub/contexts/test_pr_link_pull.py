@@ -2888,12 +2888,17 @@ def test_a_delivery_at_any_moment_of_a_pass_is_asked_for(ops: Ops, core_org: Cor
     asked nothing until the timer."""
     core_org(ops.scene.org)
     asked: list[int] = []
+
+    def renew() -> bool:
+        asked.append(1)
+        return True
+
     scope = github_access.Scope(
         ops.scene.org,
         reach=lambda: (frozenset({NAME}), False, {}),
         clock=lambda: 0.0,
         wall=wall_of(ops),
-        renew=lambda: asked.append(1) is None,
+        renew=renew,
     )
     code = linked._keep.__code__
     moments = sorted(
