@@ -34,6 +34,9 @@ it confirmed (`automation.confirm`), as an `automatic` `program.login` would:
   executor runs no login (`starts_none`): it starts none of its own, and a person logs the record in
   (`quota.own_logins`, blocker `manual`).
 
+Several records may be due at once, and each login holds a browser of its own, so each waits for a place like a login a
+person asked for (`login.slots`). Which of them run the hub decides, and there a renewal comes after those.
+
 `login` answers `renewed` or the blocker. It logs `runner.unattended started|renewed|failed id=… reason=…`, never a
 token, code, URL, address or password. The temporary directory and the sandbox are removed on every path.
 """
@@ -52,7 +55,7 @@ from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.credentials.subscriptions import Subscription
 from agent_runner.crypto.ids import uuid7
-from agent_runner.login import automation
+from agent_runner.login import automation, slots
 from agent_runner.login.automation import AutomationFailed, DeviceCode, Plan, mailbox_fields
 from agent_runner.login.pages import Page
 from agent_runner.login.program_login import ProgramLogin
@@ -136,6 +139,7 @@ async def login(context: Any, item: Subscription) -> str:
     if not context.config.login_automation:
         _line(context, f"failed id={item.id} reason=disabled")
         return LOGIN_FAILED
+
     outcome = await _run(context, item, plan)
     _line(context, f"renewed id={item.id}" if outcome == RENEWED else f"failed id={item.id} reason={outcome}")
     return RENEWED if outcome == RENEWED else HUMAN_CHECK if outcome == HUMAN_CHECK else LOGIN_FAILED
@@ -224,9 +228,11 @@ LOGINS = {"claude": _first, "openai": _second}
 async def _run(context: Any, item: Subscription, plan: Plan) -> str:
     """The login itself; `renewed` or the short reason of its failure."""
     job = Job(context, item.owner)
-    _line(context, f"started id={item.id}")
+    sign_in = slots.SignIn(job.id, slots.RENEWAL, lambda text: _line(context, f"{text} id={item.id}"))
     try:
-        await LOGINS[BY_KIND[item.kind].family](context, item, job, plan)
+        async with slots.place(context, sign_in):
+            _line(context, f"started id={item.id}")
+            await LOGINS[BY_KIND[item.kind].family](context, item, job, plan)
     except AutomationFailed as failed:
         return failed.answer
     except LoginFailed as failed:

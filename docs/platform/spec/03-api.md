@@ -4669,6 +4669,8 @@ and status only and not retried; the notification stays in the app.
 - Endpoint: `GET /v1/device-requests/{id}`
   - Right: user (owner)
   - Request → Response: → state + responses, and `picture {frame, envelope}` or null: the newest relayed picture of a check for humans of an active `claude.login` or `program.login`, from its arrival until the response after its own `verify`, the request's end or its expiry; else null (ADR-100 amendment of 2026-12-12; never a stored response)
+  - `waits {since, place}` or null: an automatic `claude.login` or `program.login` that waits for free memory on its device (05-runner.md §11.3), since when and at which place of the queue, both stored by the hub.
+    The wait does not count: `expires_at` moves while it waits, and the 15 minutes begin once it runs
   - `org_id`: the organization the request names (a company account, or ADR-1892 the organization's subscription of a `claude.login`, `mailbox.check` or `vnc.open`), null for the user's own; a client follows such a request, sends its follow-ups and opens its screen with the device of the organization's key
   - `subscription_id` (ADR-1882): the record a `program.login` or a `claude.login` wrote, null before its first stored write and for the primary record of a `claude.login`, so the client that started it can compare its account; a follow-up names the one of its root; absent for every other kind, and from an older hub for `claude.login`
 - ADR-1892 (switch `org_subscriptions`): an active admin's `claude.login`, `mailbox.check` and `vnc.open` of an organization's subscription name the organization (`org_id`, and `owner` in the sealed body, also in every follow-up).
@@ -4797,6 +4799,7 @@ If `GET /v1/me/devices` is empty (fresh private org), the web client first runs 
 The hub sets the request `answered` when
 a response with header `final:true` arrives (success or error – the outcome is inside the ciphertext);
 `expired` after 15 min without a final response (12 hours for `terminal.attach`, 10 minutes for `telegram.link`).
+The time an automatic login waits for a place on its device (05-runner.md §11.3) does not count.
 Follow-up requests
 (`follows` set) are accepted only while the original is `pending` or `delivered`.
 
@@ -6783,7 +6786,8 @@ A refused client waits the
   - Data: task row after a change
 - Frame: `session`
   - Data: session row + newest transition; after a push with `usage` items also the session's counter (`usage`) and the task's new `task_usage` (§4.6), one frame per session and push after its commit and its answer (the hub's notification worker sends it), so no client reads the totals again;
-    the frame of a newly created main session also carries `task_usage` (its context share is not known yet, so no client keeps the former main session's)
+    the frame of a newly created main session also carries `task_usage` (its context share is not known yet, so no client keeps the former main session's);
+    a frame that corrects `vm_id` without a new transition carries `vm_corrected: true`: it is newer than every other frame with the same transition, in whatever order they arrive (ADR-048)
 - Frame: `operation`
   - Data: operation row after a change
 - Frame: `log`
@@ -6795,7 +6799,7 @@ A refused client waits the
 - Frame: `notification`
   - Data: notification row (with `detail` and `target`, §4.9), `unread`, the recipient's unread count, and `counted_at`, when the hub counted it (§4.9)
 - Frame: `device_response`
-  - Data: `{request_id,seq}`
+  - Data: `{request_id,seq,place?}`: a new response, or with `place` the new place of a login that waits for memory on its device (`waits` of §4.10), 0 once it waits no more; `seq` is then the newest response, 0 before the first
 - Frame: `metrics`
   - Data: latest samples of visible entities, each with the hub's `net_rx_rate`/`net_tx_rate`, shares and `stale_at` (every 15 s, only while `monitoring=1` query flag is set)
 - Frame: `attention`
@@ -7236,6 +7240,16 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     A granted claim has a `claim_id` of its own.
     `returned: true` with that `claim_id` gives exactly that claim back, because its request brought no new login or was not made: `claimed: false`, the next elected device may claim at once, and the device may no longer write by that claim.
     A return that arrives after the device claimed again changes nothing; one without `claim_id`, of an older runner, ends the claim the device holds.
+    Audit: the generic row of the request
+- Endpoint: `POST /v1/device/sign-in-places`
+  - Right: an active device; a login counts only for the device its request is addressed to
+  - Request → Response: `{memory_available_mib,sign_ins:[{id,kind,running}],after?,more?}` → `{places:[{id,admitted,place,expires_at}]}`: the device reports every automatic sign-in it holds (`kind` `request` for a login a person asked for, `renewal` for its own) and its free memory, and the hub decides which of them run (05-runner.md §11.3, `agent_hub.requests.places`).
+    The report is the whole list, so a sign-in it does not name has ended.
+    One that was admitted and is still reported as not running never heard of it, so it is decided again with its full 15 minutes.
+    One report names at most 5,000 sign-ins; a longer list comes in several, the logins a person asked for first, then the renewals, each by ascending `id`.
+    `after` `{kind,id}` names the last sign-in of the report before and `more` says that another one follows; each report is the whole list of its own range only, and the hub counts places and memory over all of them.
+    `place` is the place in the queue while it waits; `expires_at` the new expiry of a login that did not run yet.
+    A waiting login whose request is not active any more is left out of the answer.
     Audit: the generic row of the request
 - Endpoint: `GET /v1/device/requests/{id}` / `POST /v1/device/requests/{id}/responses`
   - Right: device addressed
@@ -7901,7 +7915,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     By it the controller tells whether the pull request left the head after the start was given, and it ends a start without an age (ADR-4463 point 13).
     `poll_only` are the other starts the hub refused before ADR-4463, with `rerun`, `outside` and `by_admin` and in no other list: those of pull requests outside the core repositories (`outside`), among them the one an admin gives in the workgroup they name while the hub knows no creation, and those of a listed repository that an admin gives in a workgroup they hold no write grant in (`by_admin`).
     A start `outside` is never `by_admin`, whoever gave it, because a controller from before `outside` compares no workgroup of one that is.
-    The controller compares the `wg_id` of every start of the list with the bearer, except one the hub says is not `outside` and `by_admin`; it reads no fact at GitHub for any of them, and one from before the list takes none.
+    The controller compares the `wg_id` of every start of the list with the bearer, except one the hub says is not `outside`, is `by_admin` and is no `rerun`, since a rerun counts only from the workgroup that bears the head's run, whoever gave it; it reads no fact at GitHub for any of them, and one from before the list takes none.
     The members' and the hub's own come oldest first each, the members' in turn of the workgroups, at most 20 entries in the six lists together (one line of the runner's socket): the members' first, then in the places that are left the hub's own and the starts of `past_review` and `poll_only`, of which the hub's own keep a half where both want more.
     The statement reads at most 100 rows of each of these three kinds, so many of one kind keep no other one from what it reads.
     The page itself does not promise a place to each kind: 20 open starts of members fill it, and the others wait until some of them ended.
@@ -8512,6 +8526,7 @@ One push stands beside that order (`ahead: true`, `agent_hub.outbox.ahead`, [ADR
 The hub takes them in one transaction by the rules of `session_transition`, moves no stream position, writes no receipt and asks for no missing item; `acked_through` is the position as it stands.
 A step the hub has already - the same session, state, device time and device - changes nothing: once the session has gone on it is `replayed`, whether it comes with the outbox or ahead again; while the session still stands in that state it is `ok`.
 One thing such a copy still brings: `vm_id` for an open session that has no VM, since a VM from the pool belongs to a workgroup only once its own `vm_state` has come with the outbox.
+The copy the outbox brings of the step the session is still in, after `vm_ready`, also replaces a former VM, because a start that was set up again on another VM names the new one from its next step on.
 `replayed` says nothing of the session's present state, which the runner reads from `GET /v1/device/state`.
 A step the state machine refuses names the hub's state as in the outbox; its audit row comes with the item of the outbox.
 To a hub that sends `start_steps_ahead` the push may also hold the steps after `vm_ready`: `sandbox_ready`, `agent_starting`, `prompt_delivering` and last the `failed` that ends the start.
