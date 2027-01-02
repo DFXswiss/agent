@@ -29,7 +29,8 @@ device reads GitHub for this decision. Per pull request, in one transaction (`de
     task in the mode: no order here and no `no_task`, since the coordinator orders the base merge at once (`_led`); one
     the coordinator drives but gives no conflict job (a head without a change, or a question to the person that a
     conflict does not end) is ordered here as before; a conflict the coordinator ordered on this very head while the
-    hub led gets no order here either once the setting is off, and every new one is ordered here;
+    hub led gets no order here either once the setting is off, and every new one is ordered here; once the task is out
+    of the mode or closed, such a job counts only while its session may still work on it (`still_fixing`);
   - a head the session's own operation found unwritable (`OPERATION_CODES`, read by the sweep, `blocked.refusals`) or
     whose wake failed (`wake_failed`, `wake.wake`): no new order for that head (`HEAD_BLOCKED`);
   - else an order (`hub.pr_fix`, `ordered`, priority 1, the text the hub builds with `autofix.instruction`)
@@ -623,10 +624,12 @@ def _led(decision: Decision, pull: port.Pull) -> bool:
     """The hub's coordinator drives the pull request - for its responsible task, or for another open task in the mode
     once that one is out of it - and orders the conflict at once, while the hub leads the pull requests of the driving
     task's workgroup (`agent_hub.coordinator.hubleads`), or it ordered the conflict of this very head while the hub led,
-    whatever the setting says since - read in the one statement of `agent_hub.coordinator.store.leading`."""
+    whatever the setting says since - read in the one statement of `agent_hub.coordinator.store.leading`. Or a session
+    may still work on the job it got on this head before its task left the mode or was closed (`still_fixing`)."""
     from agent_hub.coordinator import store as coordinator  # noqa: PLC0415 - the coordinator reads this module
 
-    return coordinator.leading(decision.connection, pull.id)
+    connection = decision.connection
+    return coordinator.leading(connection, pull.id) or coordinator.still_fixing(connection, pull.id, decision.now)
 
 
 def _conflict(

@@ -572,7 +572,7 @@ async def load_batch(conn: AsyncConnection[Any], storage_key: bytes, after: int,
 
 
 START_STEPS = ("vm_assigning", "vm_ready")
-"""The steps of a start the hub takes ahead of the outbox, in their order (`starting`)."""
+"""The steps of a start up to the one it waits for, in their order (`starting`); `STEPS` names all that go ahead."""
 
 
 async def starting(

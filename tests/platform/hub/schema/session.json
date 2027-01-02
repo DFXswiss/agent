@@ -106,7 +106,6 @@
     "(wg_id, created_at, id) WHERE ((device_id IS NULL) AND (state = 'requested'::text) AND ((parent_session_id IS NULL) OR (retry_of IS NOT NULL)))",
     "(task_id) WHERE (state <> ALL (ARRAY['stopped'::text, 'failed'::text]))",
     "(task_id) WHERE ((state <> ALL (ARRAY['stopped'::text, 'failed'::text])) AND (state <> 'stopping'::text) AND ((state <> ALL (ARRAY['idle'::text, 'suspended'::text])) OR (wait_until IS NOT NULL) OR (github_wait_until IS NOT NULL) OR (retry_wait_until IS NOT NULL) OR (state_reason = 'model_quota_exhausted'::text) OR ((interrupted_at IS NOT NULL) AND ((interruption_ended_at IS NULL) OR (interruption_ended_at < interrupted_at))) OR ((meaning ->> 'kind'::text) = 'work'::text) OR ((meaning ->> 'kind'::text) = 'wait'::text) OR ((meaning ->> 'kind'::text) = 'unknown'::text)))",
-    "(device_id, task_id) WHERE ((state = ANY (ARRAY['idle'::text, 'suspended'::text])) AND ((meaning ->> 'kind'::text) IS DISTINCT FROM 'end'::text))",
     "(task_id) WHERE ((release_requested_at IS NOT NULL) AND (release_closed_at IS NULL))",
     "(parent_device_id) WHERE ((device_id IS NULL) AND (state = 'requested'::text) AND (parent_session_id IS NOT NULL) AND (retry_of IS NULL))"
   ],
@@ -189,7 +188,6 @@
       "ADR-1191, #2046, migration 20261223230756_session_waiting_ordinary: the waiting sessions but the first children",
       "ADR-1191, #2046, migration 20261224093000_session_task_live: the sessions of a task that have not ended",
       "ADR-4759, migration 20270101161500_session_unsettled: the live sessions that may be more than at rest",
-      "ADR-4759, migration 20270101194500_session_device_resting: a device's resting sessions whose end is not stored",
       "ADR-1191, #2046, migration 20261224093001_session_release_open_task: the open release marks of a task",
       "ADR-1191, #2046, migration 20261224093004_session_waiting_parent_device: the waiting first children by device",
       "ADR-2928, ADR-3028, migration 20261226193305_session_vm_indexes: a device's sessions whose VM is not known yet, by placement"

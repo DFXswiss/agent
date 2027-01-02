@@ -387,29 +387,17 @@ UNSETTLED_SQL = (
 """SQL over a `hub.session` row: it is live and may be more than at rest, or its stored meaning says so - the predicate
 of the partial index `session_unsettled`, by which the comparison of the operations' job finds the task of a wait no
 writer derived yet, and of a meaning that could not be written while another transaction held the session
-(`agent_hub.sessions.taskstate`, `_KEEP_ALL`): the outdated meaning itself keeps the task found until it is written."""
-
-
-RESTING_UNENDED_SQL = "state IN ('idle', 'suspended') AND meaning ->> 'kind' IS DISTINCT FROM 'end'"
-"""SQL over a `hub.session` row: it rests and its stored meaning does not say that it ended - the predicate of the
-partial index `session_device_resting` (`device_id`, `task_id`). On a retired device such a session has ended for the
-hub (`changed_meanings`), and neither its own columns nor its meaning put it into `session_unsettled`: the retirement
-is written to the row of the device alone. By this index the subscriber of the retirement and the comparison of the
-operations' job find its task until the meaning `end` is written (`retired_resting_sql`)."""
-
-
-def retired_resting_sql(device: str | None = None) -> str:
-    """SQL, the tasks with a resting session whose meaning `end` is due because its device was retired
-    (`RESTING_UNENDED_SQL`): of the device whose ID is the SQL expression `device`, else of every retired device. A
-    closed task is none of them, since nobody derives it. The rows of `hub.device` are few, and each retired device
-    costs one probe of `session_device_resting`, which is empty for it once its sessions are settled."""
-    resting = re.sub(r"\b(state|meaning)\b", r"s.\1", RESTING_UNENDED_SQL)
-    of_device = "" if device is None else f" AND d.id = {device}"
-    return (
-        "SELECT s.task_id FROM hub.device d JOIN hub.session s ON s.device_id = d.id"
-        f" AND {resting} JOIN hub.task t ON t.id = s.task_id AND t.state <> 'closed'"
-        f" WHERE d.retired_at IS NOT NULL{of_device}"
-    )
+(`agent_hub.sessions.taskstate`, `_KEEP_ALL`): the outdated meaning itself keeps the task found until it is written. A
+session at rest on a retired device is not among them: its row says nothing of the device (`RETIRED_SQL`)."""
+RETIRED_SQL = (
+    "SELECT e.task_id FROM hub.device r CROSS JOIN LATERAL (SELECT q.task_id, q.meaning FROM hub.session q"
+    " WHERE q.device_id = r.id AND q.state NOT IN ('stopped', 'failed') AND q.state <> 'stopping' OFFSET 0) e"
+    " WHERE r.retired_at IS NOT NULL AND e.meaning ->> 'kind' IS DISTINCT FROM 'end'"
+)
+"""SQL, the tasks with a live session on a retired device whose stored meaning is not `END` yet, whatever else the row
+says: such a session has ended for the hub (`changed_meanings`), also one that rested, with or without a stored meaning.
+It starts from the devices and reads the open sessions of each retired one by `session_device_open` (`OFFSET 0` keeps
+the planner from starting at every session). A caller may add a condition on the device `r`."""
 
 
 def parts_sql(task: str) -> str:
