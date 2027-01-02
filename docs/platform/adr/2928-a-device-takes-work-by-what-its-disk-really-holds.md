@@ -7,6 +7,7 @@ It amends [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-mac
 [ADR-539](539-runner-vms-never-run-out-of-disk.md) stays: a device whose disk runs short takes no new work.
 Amended by [ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-program.md) (2026-12-26): decision 4, a session joins a running session VM of its workgroup and program first, and only a new or restarted VM is asked for.
 Amended by [ADR-4588](4588-resting-sessions-give-way-and-a-start-waits-for-room.md) (2026-12-30): decision 11, a start still `requested` whose device has no room for it goes back to the queue as after a refusal.
+Amended on 2027-01-02 (pull request 5796, below): decision 11, a subagent's start that a restart of its device's runner cut off goes on like one that got no VM.
 
 - [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-84](../KONZEPT.md#e-84)
 - Deviates from DESIGN.md: no
@@ -84,3 +85,23 @@ Amended by [ADR-4588](4588-resting-sessions-give-way-and-a-start-waits-for-room.
   The isolation accounts of the work VMs are one macOS account, SSH port and packet filter rule per VM; [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) removes them, and until then their number follows the smallest work VM (ADR-059 addendum 4).
   macOS allows two macOS VMs per device by its licence.
   At most two warm VMs are cloned at the same time, and one VM per core starts at the same time, because the start itself has a time limit.
+
+## Amendment of 2027-01-02: a start a restart of the runner cut off (pull request 5796)
+
+The occasion: on 2027-01-01 the runners of seven devices were restarted once, and 81 subagents ended `failed` with `device_shutdown`, up to 29 on one device.
+None of them had worked and none got a new attempt, because decision 11 covers a start that gets no VM, and the attempt after a failure of the platform's own covers main sessions only.
+Their parents were told that the subagent failed.
+
+1. A subagent that ends `failed` with `device_shutdown` before it ever worked gets its next attempt like one whose start the hub ended `stalled`: the same conditions, the same chain (`retry_of`), the same limit and hold, the same placement (`agent_hub.sessions.child_retry`).
+   The reason of the attempt's first transition and of its audit row is `device_shutdown`.
+2. No attempt follows for a subagent the hub had set `stopping`, for one whose parent has begun to end, and for one of a closed task.
+   Of the 81 measured, 24 were `stopping` and 13 had a parent that had ended.
+3. The restarted device did not fail: it is alive again and counts no start failure for it.
+   The attempt goes to another device while one has room, and to the restarted one otherwise, as decision 11 says for the device that gave no VM.
+4. The parent's runner must hold the message that the subagent failed until the hub has decided, as it does after a refusal.
+   A runner says so with the feature `subagent.retry_reasons`, and the hub names the reasons it decides about in the device state (`retry_reasons`), so a further reason needs no further runner change (E-76).
+   For a parent on an older runner the end stays the subagent's end.
+5. A restart fails all starts of a device in one push.
+   The outbox stores at most one such end per transaction and at most four per push (`agent_hub.outbox.process.part_of`), so no transaction creates more than one of these attempts; the runner's next push brings the others.
+6. What a runner does at a restart is unchanged, and so is the successor of a main session ([ADR-371](371-stuck-tasks-the-platform-repairs-itself.md)).
+   A session that rests in a VM the device cannot reach (`guest_unreachable`) is not part of this amendment.
