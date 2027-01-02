@@ -20,10 +20,13 @@ WAITING, RERUN, MEASURING, ORDERED = "waiting", "rerun", "measuring", "ordered"
 PAUSED, SHARED, PERSON, ENDED = "paused", "shared", "person", "ended"
 ATTEMPTS = 3
 """The attempts of a repair in all, as the checks of the tables hold them."""
+WATCHED: LiteralString = "b.unlisted_at IS NULL AND r.unlisted_at IS NULL AND r.coordinated"
+"""SQL over a branch `b` and its repository `r`: both are listed and the hub coordinates the repository, the one
+condition under which a cause gets an order and an order is handed."""
 _CASE: LiteralString = (
     "SELECT c.id, c.org_id, b.repo_id, b.id, b.name, r.full_name, c.kind, c.reason, c.ended_at, c.entries, c.pulls,"
     " c.pulls_unnamed, c.checks, e.head_sha, b.name = 'develop' OR NOT EXISTS (SELECT 1 FROM hub.core_branch d"
-    " WHERE d.repo_id = b.repo_id AND d.name = 'develop' AND d.unlisted_at IS NULL), c.since"
+    f" WHERE d.repo_id = b.repo_id AND d.name = 'develop' AND d.unlisted_at IS NULL), c.since, {WATCHED}"
     " FROM hub.core_branch_red_cause c JOIN hub.core_branch_red e ON e.id = c.red_id"
     " JOIN hub.core_branch b ON b.id = e.branch_id JOIN hub.core_repo r ON r.id = b.repo_id WHERE c.id = %s"
 )
@@ -33,14 +36,14 @@ _REPAIR: LiteralString = (
 )
 _ORDER: LiteralString = (
     "SELECT id, attempt, task_id, ordered_at, delivered_at, failed, task_created FROM hub.core_branch_repair_order"
-    " WHERE repair_id = %s AND kind = 'order' ORDER BY attempt DESC LIMIT 1"
+    " WHERE repair_id = %s AND kind = 'order' ORDER BY attempt DESC LIMIT 1 FOR NO KEY UPDATE"
 )
 
 
 @dataclass(frozen=True)
 class Case:
     """A cause of a red branch. `own`: it is repaired on this very branch - `develop`, or the branch of a repository
-    without a `develop`."""
+    without a `develop`. `watched`: `WATCHED` holds now."""
 
     id: UUID
     org_id: UUID
@@ -58,6 +61,7 @@ class Case:
     head_sha: str
     own: bool
     since: datetime
+    watched: bool
 
     @property
     def rows(self) -> frozenset[tuple[str, str]]:
@@ -122,5 +126,7 @@ def repair_of(connection: Connection, cause: UUID) -> Repair | None:
 
 
 def attempt_of(connection: Connection, repair: UUID) -> Attempt | None:
+    """The newest order of the repair with its row locked, so the report of its delivery comes before the decision on
+    the attempt or after it, never between."""
     row = connection.execute(_ORDER, (repair,)).fetchone()
     return None if row is None else Attempt(*row)

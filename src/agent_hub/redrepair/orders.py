@@ -42,7 +42,7 @@ from agent_hub.openpulls.store import (
 from agent_hub.orgs import rights
 from agent_hub.pulls import tasks
 from agent_hub.redrepair import settings
-from agent_hub.redrepair.case import DEVELOP, Attempt, Case, Connection, Hub
+from agent_hub.redrepair.case import DEVELOP, WATCHED, Attempt, Case, Connection, Hub
 from agent_hub.sessions import failover, rows
 from agent_hub.sessions.derive import CLOSED, IDLE, STOPPING
 from agent_hub.sessions.prompts import REPAIR_REASON
@@ -119,7 +119,10 @@ _TAKERS: LiteralString = (
     " ON p.id = o.repair_id CROSS JOIN LATERAL (SELECT n.device_id, n.state FROM hub.session n"
     " WHERE n.task_id = o.task_id AND n.depth = 0 ORDER BY n.created_at DESC, n.id DESC LIMIT 1) s"
     " WHERE o.task_id = ANY(%s) AND o.delivered_at IS NULL AND o.failed_at IS NULL"
-    " AND (o.kind = 'ended' OR (p.state = 'ordered' AND p.attempt = o.attempt))"
+    " AND (o.kind = 'ended' OR (p.state = 'ordered' AND p.attempt = o.attempt AND EXISTS (SELECT 1"
+    " FROM hub.core_branch_red_cause c JOIN hub.core_branch_red e ON e.id = c.red_id JOIN hub.core_branch b"
+    " ON b.id = e.branch_id JOIN hub.core_repo r ON r.id = b.repo_id WHERE c.id = p.cause_id AND c.ended_at IS NULL"
+    f" AND {WATCHED})))"
     " AND s.state = ANY(%s) AND s.device_id IS NOT NULL"
 )
 """The devices of the tasks' sessions that can take a message now, as `agent_hub.notices.repair` lists it; by the index

@@ -2416,6 +2416,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    While `check-runs.json` cannot be written no check run is created, since a restart would make it a second time; what changes or ends a check run that stands goes out.
    The file holds at most 10,000 names: a new one takes the place of the oldest with nothing open, and never of one that waits for the hub, such as a refused one.
    Where every name has something open, the new one gets no check run until there is room (`ci.check_runs_full`), and its report is made again.
+   The file also names each followed commit whose unfinished check runs the hub has not named completely yet (`unread`), and every poll asks for those again, also when no name of the commit is in the file any more.
    A check the definition no longer names ends as `neutral`.
    After every poll the controller ends each unfinished run that no followed head and no last word reports, with "no result: this head is no longer checked".
    Where a status of the app stands on the commit already, from before the change of the setting, it is kept up to date beside the check run until the next push.
@@ -3027,14 +3028,19 @@ An adoption is registered
 operation at the earliest: the hub keeps the first link of a tag, and only the registering session may seal its body
 again, so an adopter of the same task that registered first would keep a late creator's registration from counting;
 waiting lets the creation's link arrive first, and the adopter's registration then finds it and is settled.
-The involvement row of the adoption goes out at once and makes no link (`agent_hub.contexts.involvement.LINKING`), so
-it never takes that place either, whatever session, task or epoch the creator registers from.
+The involvement row of the adoption goes out at once, and the hub links the task with it, sealed as adopted
+(`agent_hub.contexts.involvement.LINKING`), so the clearing of its "No PR" mark, its attention record ("waiting for the
+merge") and its conflict watch wait for nothing.
+The place of that link stays the creator's: the creator's `created` row takes it over in the same transaction, from
+whatever session or task (`agent_hub.contexts.store.take_adopted`), and under another epoch the creator has a link of
+its own.
+A link of the creator the hub refused while the adoption of another task held the place is sent once more after that
+row (`contexts.involvement._registered`).
 A creator's
 registration that comes later than that bound comes too late for the controller as well (it has refused the pull
 request by then).
-The consequence for an adopted pull request: the task's link, the clearing of its "No PR" mark, its
-attention record ("waiting for the merge") and its HOT-53 outcomes come up to 30 minutes after the operation instead of
-within seconds; a created pull request is registered at once as before.
+The consequence for an adopted pull request: the device's own registration and with it its HOT-53 outcomes come up to
+30 minutes after the operation instead of within seconds; a created pull request is registered at once as before.
 Links
 registered before this change were sealed as created: the runner registers its
 adopted links once more after the update (migration `0070_adopted_pr_links`), the hub replaces the body of such a

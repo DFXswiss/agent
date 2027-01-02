@@ -86,12 +86,12 @@ HANDED_ON = (
     "read of the listed repositories the signs are for",
     # whether the pushed branch is there, kept for every push of a branch (`handoff.PLACE`, #4995)
     "place of the pushed branch",
+    # the repositories listed before whose branch moved, counted for every push of a branch (`handoff.UNLISTED`, #4884)
+    "read of the repositories listed before",
     "release of the signs",
     # the hand-off to the pull reader, rolled back alone when it fails (`handoff.hand_off_safely`)
     "savepoint of the hand-off",
     "read of the listed repositories the hand-off is for",
-    # the rows of a repository not listed now, whose branch moved too (`handoff.UNLISTED`, #4884)
-    "read of the kept rows of the repository's name",
     "release of the hand-off",
     # the covered repositories, rolled back alone when they fail; a push writes nothing there (ADR-4518, #4518)
     "savepoint of the covered repositories",
