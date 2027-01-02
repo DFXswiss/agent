@@ -34,7 +34,7 @@ from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.manager import NO_ANSWER, NO_LEASE, NO_VM, CallFailed, Waiter, WorkVms, sizes_fit
 from agent_runner.workvm.records import Pooled
 
-from .kit import CHILD, SESSION, START, TASK, TASK_B, VM_ID, Job, World, pack_tar, session
+from .kit import CHILD, ORG, SESSION, START, TASK, TASK_B, VM_ID, WG, Job, World, pack_tar, session
 
 
 @pytest.fixture
@@ -1470,20 +1470,22 @@ def test_teardown_records_finished_and_unreadable_runs(world: World) -> None:
     assert sum("runner.workvm job_lost job_id=" in line for line in world.logs) == 1  # the other one had ended
 
 
-def test_session_end_tears_down_session_and_task_vms(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    active = {"n": 1}
-
-    async def active_sessions(db: Any, task_id: str, *, except_id: str | None = None) -> int:
-        return active["n"]
-
-    monkeypatch.setattr(records, "active_sessions", active_sessions)
+def test_session_end_tears_down_session_and_task_vms(world: World) -> None:
+    with psycopg.connect(world.dsn, autocommit=True) as conn:
+        for session_id, state in ((SESSION, "working"), (CHILD, "stopped")):
+            conn.execute(
+                "INSERT INTO runner.session (id, task_id, org_id, wg_id, state, depth, created_at)"
+                " VALUES (%s, %s, %s, %s, %s, 0, %s)",
+                (session_id, TASK, ORG, WG, state, START),
+            )
 
     async def body(vms: WorkVms) -> None:
         await request(vms)
         await request(vms, {"scope": "session"}, session(CHILD))
         await vms.session_ended(session(CHILD))  # its own VM goes, the task VM stays: the main session is active
         assert [row["state"] for row in rows(world)] == ["running", "deleted"]
-        active["n"] = 0
+        with psycopg.connect(world.dsn, autocommit=True) as conn:
+            conn.execute("UPDATE runner.session SET state = 'stopped' WHERE id = %s", (SESSION,))
         await vms.session_ended(session())
         await vms.delete(await records.get(vms.deps.db, rows(world)[0]["id"]), reason="released")  # type: ignore[arg-type]
 

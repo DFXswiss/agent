@@ -7,6 +7,8 @@
   no call: the emitter's request is not longer for it, and several signals before the pass begins are one pass.
   With `wg_id`, `epoch` and `tag` that link became another task's (`agent_hub.contexts.store.take_adopted`): the pass
   works it out with the totals of both tasks whatever its state, as it looks only for links that go on by itself.
+- `link.involved` (`wg_id`, `epoch`, `tag`, `alone`; `agent_hub.contexts.involvement.INVOLVED_SIGNAL`): a task took part
+  in the pull request of that link, so it may be the watching one of a link that ended and owes an obligation.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from typing import Any
 
 from agent_hub import signals
 from agent_hub.contexts import linkstates
+from agent_hub.contexts.involvement import INVOLVED_SIGNAL
 from agent_hub.sessions.taskstate import LINKS_SIGNAL
 
 
@@ -26,4 +29,17 @@ def on_task_links(_name: str, ids: Mapping[str, Any]) -> None:
     linkstates.wake()
 
 
-SUBSCRIBERS: Mapping[str, Sequence[signals.Subscriber]] = {LINKS_SIGNAL: [on_task_links]}
+def on_involved(_name: str, ids: Mapping[str, Any]) -> None:
+    """`link.involved`: the pass that works the link out whatever its state, and every one that owes an obligation
+    unless the row says nothing of another link (`alone`). It announces no decision, so it only leaves the link."""
+    linkstates.ASKED.leave(ids["wg_id"], [(ids["epoch"], ids["tag"])])
+    if ids["alone"]:
+        linkstates.wake_named()
+    else:
+        linkstates.wake()
+
+
+SUBSCRIBERS: Mapping[str, Sequence[signals.Subscriber]] = {
+    LINKS_SIGNAL: [on_task_links],
+    INVOLVED_SIGNAL: [on_involved],
+}
