@@ -47,7 +47,8 @@ which settles that organization alone from what the passes of any hub stored (`s
 waits for a running pass at most one page (`shown.held` with `shown.WAIT_MS`). For it each pass notes the core
 repositories of which it worked out every open pull request it listed (`_note_worked`, `hub.core_repo_worked`), so a
 first save counts them as well, and keeps the flag `counted` of the rows of each organization without a page as the
-first save would set it (`_precounted`, `shown.precount`), so that save flips none of them and its counts come with one
+first save would set it (`_precounted`, `shown.precount`), with its note of such an organization in the transaction of
+the last step, so that save finds the note and the rows of one pass, flips none of them and its counts come with one
 frame, not after a rewrite of every row (Review 2 and Review 1 of #5545).
 """
 
@@ -333,35 +334,52 @@ def run_job(context: Any) -> int:
             changed |= set(found)
             for pull in done if source is shown.CORE else ():
                 worked[page[pull]].add(pull)
-    _note_worked(context, rows, worked, listed_at)
+    pageless = set(worked) - set(orgs)  # no page yet: its rows for the first save, noted with them (`_precounted`)
+    _note_worked(context, [row for row in rows if row[1] not in pageless], worked, listed_at)
     for org in orgs:
         _settle(context, org, worked[org])
-    for org in sorted(set(worked) - set(orgs), key=str):  # no page yet: its rows for the first save
-        _precounted(context, org, worked[org])
+    for org in sorted(pageless, key=str):
+        _precounted(context, org, worked[org], [row for row in rows if row[1] == org], listed_at)
     return len(changed)
 
 
-def _precounted(context: Any, org: UUID, worked: Collection[UUID]) -> None:
-    """Keep the flag `counted` of the rows of an organization without a page (`shown.precounting`, `shown.precount`),
-    each step in a transaction of its own under the lock of its figures, so it never crosses a settlement and holds the
-    organization for one statement of at most `shown.WRITE` rows: a save waits behind it for less than `shown.WAIT_MS`.
-    Another hub that holds them keeps them itself. A failure other than a lost connection, which raises, is logged: the
-    first save then flips those rows itself."""
+def _precounted(
+    context: Any, org: UUID, worked: Collection[UUID], rows: Sequence[Sequence[Any]], listed_at: datetime
+) -> None:
+    """Keep the flag `counted` of the rows of an organization without a page (`shown.precounting`, `shown.precount`)
+    and note the core repositories of it this pass worked out (`rows` of `OPEN` listed at `listed_at`,
+    `shown.worked_out`) in the transaction of the last step, so the passes' note of such an organization never stands
+    before the rows it proves: a first save between the two finds both of the pass before, or both of this one (Review 2
+    of #5545). Each step holds the lock of its figures in a transaction of its own, so it never crosses a settlement and
+    holds the organization for one statement of at most `shown.WRITE` rows: a save waits behind it for less than
+    `shown.WAIT_MS`. Around them this hub holds the preparation of the organization (`shown.preparing`), so no other
+    hub's steps come between: where one holds it, that one prepares and notes. A failure other than a lost connection,
+    which raises, is logged: the first save then flips those rows itself, as the next pass notes them."""
+    listed: defaultdict[UUID, list[UUID]] = defaultdict(list)
+    for pull, _org, repo, _number in rows:
+        listed[repo].append(pull)
+    done = set(worked)
 
-    def find(connection: Connection) -> list[UUID] | None:
-        return shown.precounting(connection, org, context.clock(), worked=worked)
+    def find(connection: Connection) -> shown.Prepared | None:
+        return shown.precounting(connection, org, context.clock(), worked=worked, listed_at=listed_at)
 
     try:
-        repos = _written(context, [org], find)
-        if repos is None:
-            return
-        counting: list[UUID] = repos
+        with context.pool.connection() as fence, shown.preparing(fence, org):
+            prepared = _written(context, [org], find)
+            at: shown.Cursor | None = shown.START
+            while prepared is not None and at is not None:
 
-        def step(connection: Connection) -> bool:
-            return shown.precount(connection, org, counting)
+                def step(
+                    connection: Connection, ready: shown.Prepared = prepared, cursor: shown.Cursor = at
+                ) -> shown.Cursor | None:
+                    found = shown.precount(connection, org, ready, cursor)
+                    if found is None and listed:  # the last step: the note with its rows
+                        shown.worked_out(connection, listed, done, listed_at)
+                    return found
 
-        while _written(context, [org], step):
-            pass
+                at = _written(context, [org], step)
+            if prepared is None and listed:  # a page by now: its settlement reads the note as every other one
+                _note_worked(context, rows, {org: done}, listed_at)
     except shown.Contended:
         return
     except Exception as error:

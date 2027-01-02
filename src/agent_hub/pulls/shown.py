@@ -758,36 +758,95 @@ def _pageless(connection: Connection, org_id: UUID) -> bool:
     return found is not None and not found[0]
 
 
-def precounting(connection: Connection, org_id: UUID, now: datetime, *, worked: Collection[UUID]) -> list[UUID] | None:
-    """The repositories whose rows `precount` counts for an organization without a setting and without a stored row of
-    its figures, as a pass that worked out `worked` leaves them (Review 2 and Review 1 of #5545): each coordinated core
-    repository that counts without the setting naming it (`OTHERS`), with a current read and every open pull request of
-    it worked out by this pass (`_whole`). None for an organization that has either: `settle` keeps its rows."""
+PREPARE: LiteralString = (
+    "SELECT pg_catalog.pg_try_advisory_lock(pg_catalog.hashtextextended('core_pull_precount:' || %s::uuid, 0))"
+)
+UNPREPARE: LiteralString = (
+    "SELECT pg_catalog.pg_advisory_unlock(pg_catalog.hashtextextended('core_pull_precount:' || %s::uuid, 0))"
+)
+
+
+@contextmanager
+def preparing(connection: Connection, org_id: UUID) -> Iterator[None]:
+    """Hold the preparation of the rows of an organization without a page (`precount`) for the block, on this idle
+    `connection` and beside the lock of its figures (`held`), which each step takes and gives back: one hub at a time
+    prepares them, from the start of its steps to its note, so no two passes with different repositories worked out
+    flip the same rows in and out by turns (Review 2 of #5545). Where another hub holds it, `Contended`: that one
+    prepares them, and its note follows its rows."""
+    with connection.transaction():
+        row = connection.execute(PREPARE, (org_id,)).fetchone()
+    if row is None or not row[0]:
+        raise Contended(str(org_id))
+    try:
+        yield
+    finally:
+        advisory.unlock(connection, UNPREPARE, (org_id,), key=org_id, owner="pulls.shown")
+
+
+NEWER: LiteralString = "SELECT repo_id FROM hub.core_repo_worked WHERE org_id = %(org)s AND worked_at > %(at)s"
+"""The repositories of the organization a later pass than the one of `at` has noted: that one prepared their rows."""
+
+
+@dataclass(frozen=True)
+class Prepared:
+    """What the steps of `precount` of one pass change: the rows of `whole` count, the rows outside `kept` do not."""
+
+    whole: tuple[UUID, ...]
+    """The repositories whose rows count from now on."""
+    kept: tuple[UUID, ...]
+    """`whole` and the repositories a later pass noted, whose rows this pass leaves as they are."""
+
+
+def precounting(
+    connection: Connection, org_id: UUID, now: datetime, *, worked: Collection[UUID], listed_at: datetime
+) -> Prepared | None:
+    """What `precount` changes for an organization without a setting and without a stored row of its figures, as a pass
+    that listed at `listed_at` and worked out `worked` leaves it (Review 2 and Review 1 of #5545): the rows of each
+    coordinated core repository that counts without the setting naming it (`OTHERS`), with a current read and every open
+    pull request of it worked out by this pass (`_whole`), count; a repository a later pass noted (`NEWER`) it leaves to
+    that pass, so a pass that ran late never takes back what a newer one prepared and noted. None for an organization
+    that has either: `settle` keeps its rows."""
     if not _pageless(connection, org_id):
         return None
     done = frozenset(worked)
     present = setting(connection, org_id, now)
     read = [one.repo for one in present if one.repo is not None and one.current and one.source is CORE]
-    return [repo for repo in read if done and _whole(connection, repo, done)]
+    newer = {row[0] for row in connection.execute(NEWER, {"org": org_id, "at": listed_at}).fetchall()}
+    whole = tuple(repo for repo in read if done and repo not in newer and _whole(connection, repo, done))
+    return Prepared(whole, (*whole, *sorted(newer)))
 
 
-def precount(connection: Connection, org_id: UUID, repos: Sequence[UUID]) -> bool:
+Cursor = tuple[int, UUID]
+"""Where the steps of `precount` stand: 0 while rows leave the counted ones (`_out`), 1 while rows join them (`_in`),
+and the last pull request done."""
+START: Cursor = (0, UUID(int=0))
+
+
+def precount(connection: Connection, org_id: UUID, prepared: Prepared, at: Cursor) -> Cursor | None:
     """One step of keeping the flag `counted` of the rows of an organization without a page (`precounting`): at most
-    `WRITE` rows that count no longer (`_out`), else at most `WRITE` that count from now on (`_in`), so the caller's
-    transaction holds the organization for one statement. Whether more may follow, a full statement. The rows the pages
-    of a pass store keep their flag (`store`), so the flag changes with the rows and the settlement after the first save
-    finds the rows of every coordinated repository the passes' note proves (`PROVEN`) counted already: it flips none of
-    them and counts the figures from the rows, instead of writing every row before the page hears of the save
-    (CONTRIBUTING E-105). Nothing reads the flag of such an organization: without a stored row it has no known count
-    (`counted`), so no list or figure shows a row, and `settle` decides every row again at the save, with `PROVEN`,
-    whatever this left. No figure, no entry and no time is written here. An organization that has a setting or a row
-    by now is left to `settle`: a save committed before this snapshot is settled by the job it woke, which waits for
-    the lock this caller holds (`held`)."""
+    `WRITE` rows after the cursor `at` that count no longer (`_out`), then at most `WRITE` that count from now on
+    (`_in`), so the caller's transaction holds the organization for one statement. The cursor moves forward only, so the
+    steps end after one sweep of the rows whatever another writer does meanwhile (Review 2 of #5545). The next cursor,
+    None after the last step.
+
+    The rows the pages of a pass store keep their flag (`store`), so the flag changes with the rows and the settlement
+    after the first save finds the rows of every coordinated repository the passes' note proves (`PROVEN`) counted
+    already: it flips none of them and counts the figures from the rows, instead of writing every row before the page
+    hears of the save (CONTRIBUTING E-105). The caller notes the pass's repositories (`worked_out`) in the transaction
+    of the last step, so a note of this pass never stands before its rows (Review 2 of #5545). Nothing reads the flag of
+    such an organization: without a stored row it has no known count (`counted`), so no list or figure shows a row, and
+    `settle` decides every row again at the save, with `PROVEN`, whatever this left. An organization that has a
+    setting or a row by now is left to `settle`: a save committed before this snapshot is settled by the job it woke,
+    which waits for the lock this caller holds (`held`)."""
     if not _pageless(connection, org_id):
-        return False
-    asked = {"org": org_id, "repos": list(repos), "created": [], "after": UUID(int=0), "limit": WRITE}
-    # a flipped row leaves the statement's rows, so each step starts from the first again; `_in` only after `_out` ended
-    return any(len(connection.execute(flip(CORE), asked).fetchall()) == WRITE for flip in (_out, _in))
+        return None
+    phase, after = at
+    flip, repos = (_out, prepared.kept) if phase == 0 else (_in, prepared.whole)
+    asked = {"org": org_id, "repos": list(repos), "created": [], "after": after, "limit": WRITE}
+    rows = connection.execute(flip(CORE), asked).fetchall()
+    if len(rows) == WRITE:
+        return phase, max(row[0] for row in rows)
+    return (1, UUID(int=0)) if phase == 0 else None
 
 
 def digest(pulls: Iterable[UUID]) -> bytes:

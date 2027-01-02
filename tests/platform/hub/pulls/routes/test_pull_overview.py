@@ -1399,7 +1399,7 @@ def test_a_first_save_flips_no_row_the_passes_kept_counted_and_tells_every_count
     )
     ended: list[UUID] = []
     precounted = nextstore._precounted
-    monkeypatch.setattr(nextstore, "_precounted", lambda context, org, worked: ended.append(org))
+    monkeypatch.setattr(nextstore, "_precounted", lambda context, org, *rest: ended.append(org))
     count(desk)  # the pages of the second pass, the save comes before its end
     assert ended == [UUID(str(desk.scene.org))]
     assert desk.fleet.rows(SHOWN_AGAINST_FACTS, changed) == [(True,)]  # stored again
@@ -1453,6 +1453,103 @@ def test_a_pass_keeps_no_row_of_an_organization_without_a_page_that_it_could_not
     count(desk)  # docs#1 fails alone and keeps its row, no longer counted
     assert sorted(desk.fleet.rows(shown_rows, seed.org)) == sorted([(app, True), (docs, False)])
     assert desk.fleet.rows("SELECT count(*) FROM hub.core_pull_counted WHERE org_id = %s", seed.org) == [(0,)]
+
+
+SHOWN_ROWS = "SELECT repo_id::text, counted FROM hub.core_pull_shown WHERE org_id = %s"
+
+
+def pageless(desk: Desk, seed: Seed) -> tuple[str, str, list[UUID], list[Any]]:
+    """Two coordinated repositories of an organization without a page, app with three open pull requests and docs with
+    one, after a pass: every row counted and noted. Their IDs, the open pull requests and the rows of
+    `nextstore.OPEN`."""
+    app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
+    docs = seed.repo("example-org/docs", read_at=seed.now, reconciled_at=seed.now)
+    for number in (1, 2, 3):
+        seed.pull(app, number)
+    seed.pull(docs, 1)
+    count(desk)
+    with desk.hub.app.state.hub.pool.connection() as connection:
+        rows = [row for row in connection.execute(nextstore.OPEN).fetchall() if str(row[1]) == str(desk.scene.org)]
+    return app, docs, [row[0] for row in rows], rows
+
+
+def test_the_steps_of_a_pass_end_after_one_sweep_while_another_writer_flips_the_rows_back(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5545: the steps of `shown.precount` move a cursor forward only, so they end after one sweep of the
+    rows whatever another writer does between two of them - here one that takes every row out of the counted ones after
+    each step, as a pass that worked out other repositories would - and never start from the first row again."""
+    _app, _docs, pulls, rows = pageless(desk, seed)
+    hub, org = desk.hub.app.state.hub, UUID(str(desk.scene.org))
+    seed.run("UPDATE hub.core_pull_shown SET counted = false WHERE org_id = %(org)s", {"org": seed.org})
+    monkeypatch.setattr(pulls_shown, "WRITE", 1)
+    steps = 0
+    precount = pulls_shown.precount
+
+    def fighting(connection: Any, org_id: UUID, prepared: Any, at: Any) -> Any:
+        nonlocal steps
+        steps += 1
+        assert steps <= 2 * (len(pulls) + 1), steps  # one sweep each way, never a new start
+        found = precount(connection, org_id, prepared, at)
+        connection.execute("UPDATE hub.core_pull_shown SET counted = false WHERE org_id = %s", (org_id,))
+        return found
+
+    monkeypatch.setattr(pulls_shown, "precount", fighting)
+    nextstore._precounted(hub, org, pulls, rows, hub.clock() + timedelta(seconds=1))
+    assert steps <= 2 * (len(pulls) + 1)
+
+
+def test_one_hub_at_a_time_prepares_the_rows_of_an_organization_without_a_page(desk: Desk, seed: Seed) -> None:
+    """Review 2 of #5545: while another hub prepares the rows of an organization without a page (`shown.preparing`),
+    a pass leaves them and its note to that one, so the steps of two passes with different repositories worked out
+    never come between each other."""
+    app, docs, pulls, rows = pageless(desk, seed)
+    hub, org = desk.hub.app.state.hub, UUID(str(desk.scene.org))
+    seed.run("UPDATE hub.core_pull_shown SET counted = false WHERE org_id = %(org)s", {"org": seed.org})
+    noted_before = desk.fleet.rows("SELECT repo_id::text, worked_at FROM hub.core_repo_worked ORDER BY 1")
+    with hub.pool.connection() as other, pulls_shown.preparing(other, org):
+        nextstore._precounted(hub, org, pulls, rows, hub.clock() + timedelta(seconds=1))
+    assert sorted(desk.fleet.rows(SHOWN_ROWS, seed.org)) == sorted([(app, False)] * 3 + [(docs, False)])
+    assert desk.fleet.rows("SELECT repo_id::text, worked_at FROM hub.core_repo_worked ORDER BY 1") == noted_before
+    nextstore._precounted(hub, org, pulls, rows, hub.clock() + timedelta(seconds=1))  # free again
+    assert sorted(desk.fleet.rows(SHOWN_ROWS, seed.org)) == sorted([(app, True)] * 3 + [(docs, True)])
+
+
+def test_a_late_pass_leaves_the_rows_a_newer_pass_noted_and_notes_with_its_last_step(desk: Desk, seed: Seed) -> None:
+    """Review 2 of #5545: a pass whose listing is older than a note of another pass (`shown.NEWER`) leaves the rows of
+    that repository as the newer one prepared them, though it worked out less; and a pass notes its repositories in the
+    transaction of its last step, so a first save never finds a note of a pass before its rows."""
+    app, docs, pulls, rows = pageless(desk, seed)
+    hub, org = desk.hub.app.state.hub, UUID(str(desk.scene.org))
+    late = hub.clock() - timedelta(seconds=30)  # listed before the note of the pass above
+    worked = [pull for pull, _org, repo, _number in rows if str(repo) == app]  # docs not worked out by it
+    nextstore._precounted(hub, org, worked, rows, late)
+    assert sorted(desk.fleet.rows(SHOWN_ROWS, seed.org)) == sorted([(app, True)] * 3 + [(docs, True)])
+    seed.run("UPDATE hub.core_pull_shown SET counted = false WHERE org_id = %(org)s", {"org": seed.org})
+    calls: list[str] = []
+    precount, worked_out = pulls_shown.precount, pulls_shown.worked_out
+
+    def stepping(connection: Any, org_id: UUID, prepared: Any, at: Any) -> Any:
+        calls.append("step")
+        return precount(connection, org_id, prepared, at)
+
+    def noting(connection: Any, *args: Any) -> int:
+        calls.append("note")
+        flagged = connection.execute(COUNTED_ROWS, (org_id_of(desk),)).fetchall()
+        assert flagged == [(4,)]  # the note's own transaction already holds every prepared row
+        return worked_out(connection, *args)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(pulls_shown, "precount", stepping)
+        patch.setattr(pulls_shown, "worked_out", noting)
+        nextstore._precounted(hub, org, pulls, rows, hub.clock() + timedelta(seconds=2))
+    assert calls[-1] == "note"
+    assert calls[-2] == "step"
+    assert len(desk.fleet.rows(NOTED, seed.org)) == 2
+
+
+def org_id_of(desk: Desk) -> UUID:
+    return UUID(str(desk.scene.org))
 
 
 NOTED = "SELECT repo_id::text FROM hub.core_repo_worked WHERE org_id = %s ORDER BY repo_id"
@@ -1526,12 +1623,12 @@ def unlisted(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch, *, read_af
         ticks[0] += 1
         return seed.now + timedelta(milliseconds=ticks[0])
 
-    note = nextstore._note_worked
+    note = nextstore._precounted  # the organization has no page yet: its note comes with its rows (Review 2 of #5545)
 
-    def noting(context: Any, rows: Any, worked: Any, listed_at: datetime) -> None:
+    def noting(context: Any, org_id: UUID, worked: Any, rows: Any, listed_at: datetime) -> None:
         listed.append(listed_at)
         if len(listed) > 1:  # a later pass: app#2 is open already, and the pass lists it
-            note(context, rows, worked, listed_at)
+            note(context, org_id, worked, rows, listed_at)
             return
         read_at = context.clock() if read_after_the_listing else listed_at - timedelta(seconds=5)
         opened = seed.pull(app, 2, read_at=read_at)
@@ -1539,9 +1636,9 @@ def unlisted(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch, *, read_af
         assert desk.fleet.rows(SHOWN_AGAINST_FACTS, opened) == [(True,)]  # its row of the present facts
         [(changed_at,)] = desk.fleet.rows("SELECT changed_at FROM hub.core_pull WHERE id = %s", opened)
         assert (changed_at > listed_at) is read_after_the_listing
-        note(context, rows, worked, listed_at)
+        note(context, org_id, worked, rows, listed_at)
 
-    monkeypatch.setattr(nextstore, "_note_worked", noting)
+    monkeypatch.setattr(nextstore, "_precounted", noting)
     nextstore.run_job(replace(desk.hub.app.state.hub, clock=clock))
     noted = "SELECT repo_id::text, worked_at FROM hub.core_repo_worked WHERE org_id = %s ORDER BY repo_id"
     assert desk.fleet.rows(noted, seed.org) == sorted([(app, listed[0]), (docs, listed[0])])

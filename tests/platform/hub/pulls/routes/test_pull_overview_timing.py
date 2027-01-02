@@ -473,9 +473,11 @@ UNSET = (
     "DELETE FROM hub.core_pull_counted WHERE org_id = %(org)s",
     "UPDATE hub.core_pull_shown SET counted = false",
     "UPDATE hub.core_pull_figure SET value = 0",
+    "DELETE FROM hub.core_repo_worked WHERE org_id = %(org)s",
 )
-"""No setting, no row of the organization, no figure and no row counted: the state before the passes kept the rows of
-an organization without a page (`shown.precount`)."""
+"""No setting, no row of the organization, no figure, no row counted and no note of a pass: the state before the passes
+kept the rows of an organization without a page (`shown.precount`) and noted them with the last step (Review 2 of
+#5545: the note never stands before its rows, so the save that follows finds both)."""
 
 
 def precounted(pool: Any, org: UUID, now: datetime, pulls: list[UUID], figures: timing.Timings) -> list[float]:
@@ -486,6 +488,8 @@ def precounted(pool: Any, org: UUID, now: datetime, pulls: list[UUID], figures: 
     context: Any = SimpleNamespace(pool=pool, clock=lambda: now)
     written = nextstore._written
     holds: list[float] = []
+    with pool.connection() as connection:
+        rows = [row for row in connection.execute(nextstore.OPEN).fetchall() if row[1] == org]
 
     def timed(*args: Any, **kwargs: Any) -> Any:
         began = time.perf_counter()
@@ -499,7 +503,12 @@ def precounted(pool: Any, org: UUID, now: datetime, pulls: list[UUID], figures: 
         patch.setattr(nextstore, "_written", timed)
         for name in ("precounting", "precount"):
             patch.setattr(shown, name, timing.owned("job", nextstore.JOB.name, getattr(shown, name)))
-        nextstore._precounted(context, org, pulls)
+        nextstore._precounted(context, org, pulls, rows, now)
+    with pool.connection() as connection:
+        flagged = "SELECT count(*) FILTER (WHERE counted) FROM hub.core_pull_shown WHERE org_id = %s"
+        assert connection.execute(flagged, (org,)).fetchall() == [(len(pulls),)]  # as the first pass leaves them
+        notes = "SELECT count(*) FROM hub.core_repo_worked WHERE org_id = %s"
+        assert connection.execute(notes, (org,)).fetchall() == [(REPOS,)]  # noted with the last step, after its rows
     return holds
 
 
@@ -548,8 +557,6 @@ def test_a_first_save_at_the_volume_tells_its_counts_within_one_second(
             for statement in UNSET:
                 owner.execute(statement, {"org": org})
             holds.extend(precounted(pool, ident, now, pulls, kept))
-            [(flagged,)] = owner.execute("SELECT count(*) FROM hub.core_pull_shown WHERE counted").fetchall()
-            assert flagged == len(pulls)  # every row, as the first pass after the seed leaves them
             quiet(migrated_db, *FACTS, "hub.core_pull_overview")
             nextstore.SAVED.take()
             told.clear()
