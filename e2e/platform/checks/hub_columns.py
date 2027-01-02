@@ -1232,6 +1232,8 @@ task_figure: metrics | task_id:uuid wg_id:uuid tokens:number value_micro_usd:num
   memory_peak_bytes:number runtime_ms:number equivalent_micro_usd:number
 model_name: tasks | model_id:word label:clear
 org_model_list: tasks | org_id:uuid user_id:uuid listed:json due_at:time computed_at:time access_keys:json
+  joined_seq:number failed_at:time
+org_model_list_alive: tasks | only_row:flag since:time alive_at:time
 session_open_count: tasks | wg_id:uuid vm_id:code sessions:number
 context_use: contexts | id:number org_id:uuid archive:flag bytes:number
 session_open_delta: tasks | id:number wg_id:uuid vm_id:code sessions:number
