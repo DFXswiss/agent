@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/vault-item-reveal.request.json",
+  "title": "POST /v1/vault/items/{id}/reveal request",
+  "description": "The caller's agent tool is about to give out one value of an item of the caller's own personal collection (ADR-4749 D7, ADR-5437): version names the version it opened and field the name of the field, never its value. Only an item of the caller's own personal collection is known here; every other item is 404 not_found. Another version than the stored one is 409 version_conflict with detail.expected, and nothing is recorded. The person's own identity sends the request without proof and is answered {}: the web view shows a value without a record as well. The person's agent with full access proves the act with its own key (ADR-4880): its request without proof is answered the statement to sign (response field proof) and records nothing as shown; its request with proof - the statement's proof_id and the agent's signature over it - is verified for exactly this item, version and field, used up, audited as agent.proof with the agent and the person, and the person is told. A proof of a person is 400 request_invalid; a used, replaced or expired one or one for another item, version or field is 400 challenge_mismatch, another signature 401 signature_invalid, a proof of another agent 404 not_found, a revoked agent 401 key_revoked. The agent of an ordinary session (an agent paired to a platform session that is not its person's hosted orchestrator) and an agent without full access get 403 forbidden with reason human_only after the 404 rule.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "$ref": "../common.json#/$defs/positive"
+    },
+    "field": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,31}$"
+    },
+    "proof": {
+      "type": "object",
+      "description": "the agent's own proof of this act: the ID of the statement the hub answered and the agent's Ed25519 signature over it (b64u)",
+      "properties": {
+        "proof_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "signature": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{86}$"
+        }
+      },
+      "required": [
+        "proof_id",
+        "signature"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "version",
+    "field"
+  ],
+  "additionalProperties": false
+}

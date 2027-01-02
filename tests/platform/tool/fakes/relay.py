@@ -54,6 +54,7 @@ KINDS = (
     "browser.operate",
     "telegram.link",
     "model.check",
+    "kas.call",
 )
 ACTIVE = ("pending", "delivered")
 LINK = "telegram.link"
@@ -73,6 +74,10 @@ class Relay:
     callable answer is called with the opened request body."""
     features: dict[str, list[str]] = field(default_factory=dict)
     """The features a device announced (`GET /v1/me/devices` lists them; a device without an entry lists none)."""
+    refusals: dict[str, list[tuple[int, Json]]] = field(default_factory=dict)
+    """Per kind, what the hub answers the next requests of that kind instead of storing them: its own rule for the
+    sender, which this double does not know (a `kas.call` of the agent of an ordinary session is `403 forbidden` with
+    reason `human_only`, `agent_hub.requests.store`), or a failure of the hub itself."""
 
 
 def relay(hub: HubFake) -> Relay:
@@ -218,6 +223,9 @@ def install(hub: HubFake) -> None:
             return 403, {"error": "forbidden"}
         if header["kind"] not in KINDS:
             return 400, {"error": "header_invalid"}
+        refused = found.refusals.get(header["kind"])
+        if refused:
+            return refused.pop(0)
         known = found.requests.get(cast(str, header["id"]))
         if known is not None:
             if canonical(known["envelope"]) != canonical(envelope):

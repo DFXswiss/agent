@@ -215,7 +215,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `credentials show-kas --org`
   - State: done
 - Action: org-kas-reveal
-  - Screen: settings/credentials, "Show password" of the organization's KAS login (the person's own identity, audited; "Hide password" hides it again, `useReveal`) - in the card an organization's row opens, on the landing page `/subscriptions/access` and its full list `/subscriptions/access/kas` (screens/subscriptions)
+  - Screen: settings/credentials, "Show password" of the organization's KAS login (audited; an agent with full access proves it with its own key, ADR-4749 D5; "Hide password" hides it again, `useReveal`) - in the card an organization's row opens, on the landing page `/subscriptions/access` and its full list `/subscriptions/access/kas` (screens/subscriptions)
   - Command: `credentials reveal-kas --org`
   - State: done
 - Action: org-kas-move
@@ -394,9 +394,9 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `vault rotate --id --merge --expires`
   - State: done
 - Action: vault-reveal
-  - Screen: settings/vault ("Show a value": one value of an item of the own personal collection, on request, until hidden, never stored)
-  - Command: (defect to be opened, group D, ADR-4749 D7: the tool gives out no value of an item yet; an agent uses an item through the platform tools without seeing it)
-  - State: n/a
+  - Screen: settings/vault ("Show a value": one value of an item of the own personal collection, on request, until hidden, never stored; the tool asks the hub first, `POST /v1/vault/items/{id}/reveal` without the value, and the person's agent with full access proves the act with its own key, ADR-4749 D7 - never the agent of an ordinary session, `human_only`)
+  - Command: `vault show --id --field --output`
+  - State: done
 - Action: vault-revoke
   - Screen: settings/vault (revoke an item, apart and asked once: no session or device uses it again)
   - Command: `vault revoke --id`
@@ -1809,6 +1809,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: vault-policy
 - Route: `POST /v1/vault/items/{id}/revoke`
   - Actions: vault-revoke
+- Route: `POST /v1/vault/items/{id}/reveal`
+  - Actions: vault-reveal
 - Route: `PUT /v1/vault/items/{id}/vm`
   - Actions: vault-vm
 - Route: `PUT /v1/vault/items/{id}/vm/sessions/{session}`
@@ -2531,12 +2533,15 @@ Every request is audited with its agent for its user.
 - Actions: passkey-add, recovery-new, the laptop bridge
   - Hosted orchestrator: refused (`not_in_session`, hub `403 forbidden`)
   - Reason: a passkey needs the person's authenticator; a new recovery code is shown on the agent's terminal, so the person would never see it (ADR-1750 gap G1, still open); the laptop bridge is the person's own laptop (ADR-1750 §2); superseded by E-107, to be opened by groups A and D (ADR-4749 A4, A6 and D4)
-- Actions: the person's steps of a subscription login (`subscriptions add --vnc`, `subscriptions login --vnc`, `subscriptions check --click`, `subscriptions mailbox --from-kas`)
+- Actions: the person's steps of a subscription login (`subscriptions add --vnc`, `subscriptions login --vnc`, `subscriptions check --click`)
   - Hosted orchestrator: refused (`not_in_session`); the commands run without these options
-  - Reason: ADR-1528 §3: the viewer opens on the person's own computer (ADR-106 §3b), the click into a check for humans is the person's (E-39), and the provider's mailbox passwords are the owner's; superseded by E-107, to be opened by group D (ADR-4749 D3 and D5), but for the provider's own check for humans (section 6)
+  - Reason: ADR-1528 §3: the viewer opens on the person's own computer (ADR-106 §3b) and the click into a check for humans is the person's (E-39); superseded by E-107, to be opened by group D (ADR-4749 D3), but for the provider's own check for humans (section 6)
+- Actions: taking mailboxes over from the mail provider (`subscriptions mailbox --from-kas`)
+  - Hosted orchestrator: the command runs; in its session the device that checks the mailboxes makes the calls of the mail provider as the sealed device request `kas.call`, which the hub takes only while the agent is active and has full access, audits with the agent and tells the person of; the agent of any other session is answered `403 forbidden` `human_only`
+  - Reason: ADR-4749 D6 (ADR-5505) on the base of ADR-4880; a local agent calls the provider from the person's computer (ADR-5437)
 - Actions: org-kas-show, org-kas-store, org-kas-reveal, org-kas-move, org-kas-delete (`credentials show-kas`, `set-kas` while both `org_kas` and `org_subscriptions` are on, `reveal-kas`, `move-kas`, `delete-kas`) and the rotation of an organization that holds its KAS login (`subscriptions org-rotate`)
-  - Hosted orchestrator: refused (`not_in_session`); the hub answers an agent paired to a session `403 forbidden` `human_only` on every route of `/v1/orgs/{org}/kas` and on the rotation while the organization holds the KAS login, and lists no `kas` item for it; the reveal's audit route refuses every agent
-  - Reason: ADR-418 as amended on 2026-12-23, the owner's order "never to a session": the KAS login stays with the person, and an own login moves with the person's own key (ADR-1750 gap G1); superseded by E-107, to be opened by group D (ADR-4749 D5 and D6)
+  - Hosted orchestrator: the commands run and the hub decides by the agent that asks: it serves the person's hosted orchestrator like the person on every route of `/v1/orgs/{org}/kas` and on the rotation, and lists the `kas` item for it; the reveal is recorded on the proof of the agent's own key and the person is told; the agent of any other session is answered `403 forbidden` `human_only`
+  - Reason: ADR-4749 D5 and D6 (ADR-5437) on the base of ADR-4880; ADR-418 as amended on 2026-12-23 holds for the agent of an ordinary session
 - Actions: the commands that act on the computer the tool runs on (pairing, registering, recovering, the Claude Code login and service, a program login, windows, the MCP server and its installation, the community key server, `device add` and `device remove` of this computer, VNC)
   - Hosted orchestrator: refused (`not_in_session`)
   - Reason: ADR-1528 §3: in a session that computer is the guest's account that holds the agent's keys
@@ -2608,9 +2613,6 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
   - Kind: outside
 - Step: next:human_only
   - Way without a person: `subscriptions check --relay` (gives the automation up: link and code); the check for humans of the provider's sign-in page is answered by a person by design and never by a model (ADR-100 §4) – a demand of the provider, ADR-4749 section 6
-  - Kind: outside
-- Step: next:owner_only
-  - Way without a person: `subscriptions mailbox --id --mailbox-password-stdin` stores a mailbox password the agent was given; replacing or showing the passwords at the mail provider needs the account's own identity, which only the agent of an account of an agent alone holds (ADR-418), and stays a step of the person (ADR-1528 §3) – defect to be opened, group D, ADR-4749 D5
   - Kind: outside
 - Step: action:screen-take-over
   - Way without a person: `browser show`, `browser frames` (an agent watches the screen); `vnc --session` opens it in the native viewer on the person's computer when the person is needed (ADR-106 §3b) – defect to be opened, group D, ADR-4749 D1

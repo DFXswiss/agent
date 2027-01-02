@@ -333,6 +333,9 @@ NEXT_FOR_ORG: dict[str, str] = {
         "done. `kas_<code>` with `password_replaced` false: the provider refused the new password, the mail account is "
         'unchanged; with `password_replaced` "unknown" (`kas_unreachable`, `kas_response_invalid`, `kas_fault`) the '
         "provider may have replaced it already, run the command again for that subscription to set a known one. "
+        "`call_failed` (in a session, where a device calls the provider): the device could not be asked or did not "
+        "answer (see `error`, `hub_error`, `failure`), no answer of the provider; run the command again for that "
+        "subscription. "
         "`store_failed`: the password was replaced at the provider but not stored, run the command again for that "
         "subscription. `reread_failed`, `takeover_lost` (the run lost its reservation of the organization's login) or "
         "`reservation_check_failed` (the run could not read or renew that reservation, see `error` and `hub_error`; it "
@@ -802,11 +805,13 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         'web ("Alle Abos"); `agent-platform subscriptions check --request <request_id> --relay` gives the automation '
         "up."
     ),
-    ("invalid_argument", "owner_only"): (
-        "This command replaces or shows the passwords of the mail provider; it needs the account's own identity, which "
-        "an agent of a person never holds. Your user sets a mailbox password in the provider's web panel; then store "
-        "it with `agent-platform subscriptions mailbox --id <subscription_id> --mailbox-password-stdin ...`. The "
-        'password of an organization\'s KAS login an admin of it reads in the web ("Passwort anzeigen").'
+    ("invalid_argument", "vault_personal_only"): (
+        "`vault show` gives out a value of an item of your own personal collection only, as the web view does; this "
+        "item belongs to a workgroup or an organization. Sessions use it through the platform tools once its policy "
+        "allows them (`agent-platform vault policy --id <item_id> ...`)."
+    ),
+    ("invalid_argument", "vault_field"): (
+        "The item has no field of this name; `known` lists the fields it has. Name one of them with `--field`."
     ),
     ("invalid_argument", "kas_missing"): (
         "No KAS login is stored: store it once with `printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials "
@@ -885,9 +890,12 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("hub_refused", "human_only"): (
         "This step stays with the person. A session makes nobody an admin of an organization where the person cannot "
-        "confirm it with a passkey. The hub never gives the organization's KAS login to a session, nor rotates an "
-        "organization that holds it for one, and shows its password to no agent of a person: an admin reads it in the "
-        "web (`agent-platform credentials show-kas --org <org_id>` names the login). The screen of a "
+        "confirm it with a passkey. The hub gives the organization's KAS login, its password and the rotation of an "
+        "organization that holds it to an admin and to the admin's agent with full access (the agent the person "
+        "connected, or the person's hosted orchestrator), never to the agent of another session: there an admin reads "
+        "it in the web (`agent-platform credentials show-kas --org <org_id>` names the login). A value of the "
+        "personal vault (`agent-platform vault show`) is given out to the person and to the person's agent with full "
+        "access alone; a session uses an item through the platform tools without seeing it. The screen of a "
         "sandbox opens only from the agent tool on your user's own computer (`agent-platform vnc`)."
     ),
     ("hub_refused", "kas_takeover_running"): (

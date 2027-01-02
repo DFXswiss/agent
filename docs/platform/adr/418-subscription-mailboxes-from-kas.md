@@ -6,7 +6,10 @@ Amended 2026-12-23 by the owner's decision on the KAS login (section "Amendment 
 Amended 2026-12-27 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Built: one list and one shape"): with `list=one` the organization's list names the KAS login in its own field `kas`, null for an agent paired to a session; where this record says `program_records`, that is the form for older clients.
 Amended a second time on 2026-12-27 by ADR-1882 (section "Amendment of 2026-12-27: one login for both programs"): `subscriptions mailbox --from-kas` takes the subscriptions of both providers.
 Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): the sections "The password and the reveal" and "Never to a session" are superseded where they bar the agent with full access of an admin, the hosted orchestrator included; a session without full access stays barred.
-Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, D5 and D6).
+[ADR-5437](5437-the-mail-provider-login-for-the-agent-with-full-access.md) opens both: the agent with full access shows the password on the proof of its own key, and the hosted orchestrator uses the login like the agent a person connected.
+Where this record says that only the person's own identity shows the password or runs `--from-kas`, or that the login never reaches a session, it holds for the agent of an ordinary session alone.
+Amended on 2027-01-02 by [ADR-5505](5505-taking-mailboxes-over-from-inside-a-session.md): inside a session `subscriptions mailbox --from-kas` has a device make the calls of the mail provider as the sealed device request `kas.call`, for the hosted orchestrator with full access and never for the agent of an ordinary session.
+Where this record says that no device request uses the login or that no device reads it, it holds for the stored record, which the hub serves to no device; the sender of a `kas.call` opens the record and seals the login for the one call to a device that holds the owner's credential key, which keeps it in memory for that call alone.
 
 - [KONZEPT](../KONZEPT.md): [E-04](../KONZEPT.md#e-04), [E-31](../KONZEPT.md#e-31), [E-33](../KONZEPT.md#e-33)
 - Deviates from DESIGN.md: no
@@ -51,7 +54,7 @@ Builds on [ADR-100](100-parallel-subscription-logins.md) §1 (an own mailbox per
 
 ### 2. `subscriptions mailbox --from-kas`
 
-- Only the user's own identity runs it (`account.user_identity_only`, reason `owner_only`): it replaces passwords at the provider.
+- The user's own identity runs it, and the user's agent with full access (ADR-5437): it replaces passwords at the provider.
 - Targets: `--id <subscription_id>` or `--all-missing` (every further subscription); a candidate is a further
   subscription that opens, has an address to sign in with and no own mailbox.
   Every other one is `unchanged` with its
@@ -203,7 +206,7 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
 ### The password and the reveal
 
 - An admin must be able to sign in to the provider's web panel, so reading includes the password.
-- It is shown only on an explicit command or click of the person's own identity: `agent-platform credentials reveal-kas` (the tool refuses an agent with its own identity, `owner_only`, and a session refuses the command) or the web's "Show password" (German "Passwort anzeigen"; "Hide password" hides it again), the hook `useReveal` of `web/src/ui/hooks/useReveal.ts`, which the vault's values share.
+- It is shown only on an explicit command or click: `agent-platform credentials reveal-kas` (the person, or the person's agent with full access, ADR-5437; never the agent of an ordinary session) or the web's "Show password" (German "Passwort anzeigen"; "Hide password" hides it again), the hook `useReveal` of `web/src/ui/hooks/useReveal.ts`, which the vault's values share.
 - The client opens the record itself and first reports the reveal to the hub (`POST /v1/orgs/{org}/kas/reveal` with the ID and version of the record it opened; another record or version than the stored one is `409 version_conflict`, nothing audited).
   The hub answers the `404` rule first (an unknown or malformed organization, anybody who is no active admin of it, also an agent of such a person).
   Then it admits only the person's own identity (`403 forbidden`, reason `human_only`, for an agent of an active admin with its own identity or one paired to a session) and writes the audit row `credential.reveal` without the value; the client shows the password only after that answered.

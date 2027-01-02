@@ -13,6 +13,10 @@
 
 `POST /v1/device/requests/{id}/person-act` is a route of the acts of a person on GitHub (`agent_hub.personacts`).
 
+A `kas.call` (a call of the mail provider with a KAS login, ADR-5505) is an act of the person: `POST
+/v1/device-requests` never takes one from the agent of an ordinary session (`403 forbidden`, reason `human_only`) and
+from the person's hosted orchestrator only while it has full access (`store.create_request`, `caller`).
+
 `GET /v1/me/devices` lists one item per device and org with the workgroups that make the device eligible, its
 presence, the features it announced on its last live-channel connection (`agent_hub.device.features`) and the
 purposes it can serve (`can`); with the query `purpose` (and `org`, `wg`, `task`) the hub orders the rows for that
@@ -236,6 +240,7 @@ async def post_request(context: Context, principal: CurrentPrincipal, body: Requ
             kinds=store.request_kinds(context.config.features),
             org_subscriptions=context.config.features.enabled(ORG_SUBSCRIPTIONS),
             org_program_subscriptions=context.config.features.enabled(ORG_PROGRAM_SUBSCRIPTIONS),
+            caller=principal,  # a `kas.call` is an act of the person (ADR-5505): judged by who signed the request
         )
         require_computer(principal, created.row)
         if created.replayed:

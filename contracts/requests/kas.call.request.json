@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/requests/kas.call.request.json",
+  "title": "device request body kas.call",
+  "description": "Plaintext body of the device request kind kas.call inside the HPKE ciphertext (04-crypto.md section 4.5, ADR-5505): one call of the mail provider's KAS API with the KAS login the sender opened (credentials/kas.json), made by the device because the sender's computer reaches the hub alone. mail_accounts lists the mail accounts (get_mailaccounts); set_password sets mail_password on the mail account mail_login (update_mailaccount) and sends autologin, the account's own webmail_autologin as it was listed, so no other setting changes. The login, its password and the new mailbox password exist on the device only for the call and are never stored, logged or answered. owner (ADR-1892): the organization whose KAS login it is.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "const": "mail_accounts"
+        },
+        "login": {
+          "$ref": "#/$defs/login"
+        },
+        "password": {
+          "$ref": "#/$defs/password"
+        },
+        "owner": {
+          "$ref": "#/$defs/owner"
+        }
+      },
+      "required": [
+        "action",
+        "login",
+        "password"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "const": "set_password"
+        },
+        "login": {
+          "$ref": "#/$defs/login"
+        },
+        "password": {
+          "$ref": "#/$defs/password"
+        },
+        "mail_login": {
+          "$ref": "#/$defs/login"
+        },
+        "mail_password": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9]{10,30}$"
+        },
+        "autologin": {
+          "type": "string",
+          "enum": [
+            "Y",
+            "N"
+          ]
+        },
+        "owner": {
+          "$ref": "#/$defs/owner"
+        }
+      },
+      "required": [
+        "action",
+        "login",
+        "password",
+        "mail_login",
+        "mail_password",
+        "autologin"
+      ],
+      "additionalProperties": false
+    }
+  ],
+  "$defs": {
+    "login": {
+      "type": "string",
+      "pattern": "^[a-z0-9]{1,32}$"
+    },
+    "password": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "owner": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "the organization whose KAS login the call uses (ADR-1892, ADR-418): the sender is an active admin of it, the device holds its credential key"
+    }
+  }
+}

@@ -9,6 +9,7 @@ clear. The KAS API is mocked completely (`fakes/kas.py`)."""
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import logging
@@ -17,7 +18,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from copy import copy
 from datetime import UTC, datetime, timedelta
-from functools import partial
+from functools import cached_property, partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -46,8 +47,9 @@ from agent_platform import (
 from agent_platform import hub as hub_client
 from agent_platform.account import Account, LogUnverifiable
 from agent_platform.errors import PlatformError
+from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
-from agent_runner.crypto.encoding import body_json, format_time
+from agent_runner.crypto.encoding import b64u_decode, b64u_encode, body_json, canonical, format_time
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
 from agent_runner.crypto.log.platform import verify_platform_log
@@ -153,6 +155,16 @@ class Hub:
         self.unchecked: list[str] | None = None
         """The subscriptions the list names in `unchecked`; None: the answer of an older hub."""
 
+    @cached_property
+    def asks(self) -> Json:
+        """What a hub that asks an agent for another act changes of its statement (`_statement`); a test sets it."""
+        return {}
+
+    @cached_property
+    def proofs(self) -> dict[str, bytes]:
+        """The open proofs of a reveal by an agent: the challenge of each (`_asked`, `_proven`)."""
+        return {}
+
     @property
     def epoch(self) -> int:
         return max(self.keys, default=0)
@@ -178,6 +190,47 @@ class Hub:
         """A log entry of `alice` that makes `label` a member: no admin and no reader of the key any more."""
         self.builder.add("role", "alice", subject=v.pid(label), role="member")
         self.log = verify_log(self.builder.entries, v.sig_pk("alice"))
+
+    def _statement(self, caller: Person, body: Json, challenge: bytes) -> Json:
+        """The statement of the hub for a reveal by an agent (`agent_hub.agents.proof.issue` with `orgkas.reveal_ask`),
+        with what `self.asks` changes of it (a hub that asks for another act)."""
+        content = canonical({"record_id": body["record_id"], "version": body["version"]})
+        return {
+            "act": "kas_reveal",
+            "agent": caller.agent_id,
+            "challenge": b64u_encode(challenge),
+            "content": b64u_encode(hashlib.sha256(content).digest()),
+            "expires": TS,
+            "person": caller.user_id,
+            "target": f"{self.org}/{body['record_id']}",
+            **self.asks,
+        }
+
+    def _asked(self, caller: Person, body: Json) -> Json:
+        proof_id, challenge = uuid7(), secrets.token_bytes(32)
+        self.proofs[proof_id] = challenge
+        return {"proof_id": proof_id, **self._statement(caller, body, challenge)}
+
+    def _proven(self, caller: Person, body: Json) -> bool:
+        """Whether the request carries the agent's signature over the statement of an open proof (used up here)."""
+        proof = body.get("proof")
+        if proof is None:
+            return False
+        challenge = self.proofs.pop(proof["proof_id"], None)
+        if challenge is None:
+            raise refused("challenge_mismatch")
+        said = self._statement(caller, body, challenge)
+        text = agent_crypto.act_text(
+            act=said["act"],
+            agent_id=said["agent"],
+            challenge=challenge,
+            content=b64u_decode(said["content"]),
+            expires=said["expires"],
+            person=said["person"],
+            target=said["target"],
+        )
+        agent_crypto.verify_text(caller.agent.sig_public(), proof["signature"], text)
+        return True
 
     def call(self, caller: Person, method: str, path: str, body: Any = None) -> Json:
         """The answer in the form the request asks for (`fakes.onelist`); `calls` names the paths without `list=one`."""
@@ -293,9 +346,8 @@ class Hub:
         self.org_record = None
         return {}
 
-    def _kas(self, caller: Person, method: str, part: str, body: Any) -> Json:  # noqa: PLR0912 - one per route
+    def _kas(self, caller: Person, method: str, part: str, body: Any) -> Json:
         stored = self.org_record
-        version = 0 if stored is None else int(stored["header"]["version"])
         if (method, part) == ("GET", ""):
             if isinstance(self.kas_answer, Exception):
                 raise self.kas_answer
@@ -307,15 +359,28 @@ class Hub:
         if method == "DELETE":
             return self._delete(caller, part)
         if (method, part) == ("POST", "/reveal"):
-            if self.refuse_reveal:
-                raise refused("forbidden", reason="human_only")
-            if stored is None:
-                raise refused("not_found")
-            # the record the client opened, by ID and version (`orgkas.reveal` of the hub)
-            if (body["record_id"], body["version"]) != (stored["header"]["id"], version):
-                raise refused("version_conflict", expected=version)
-            self.reveals.append((caller.label, body["version"]))
-            return {}
+            return self._reveal(caller, body)
+        return self._kas_write(caller, method, part, body)
+
+    def _reveal(self, caller: Person, body: Any) -> Json:
+        """`POST .../kas/reveal`: the record the client opened, by ID and version; an agent with its own identity is
+        answered the statement first and is recorded with its signature of it (`orgkas.reveal` of the hub)."""
+        stored = self.org_record
+        if self.refuse_reveal:
+            raise refused("forbidden", reason="human_only")
+        if stored is None:
+            raise refused("not_found")
+        version = int(stored["header"]["version"])
+        if (body["record_id"], body["version"]) != (stored["header"]["id"], version):
+            raise refused("version_conflict", expected=version)
+        if caller.identity is None and not self._proven(caller, body):
+            return {"proof": self._asked(caller, body)}
+        self.reveals.append((caller.label, body["version"]))
+        return {}
+
+    def _kas_write(self, caller: Person, method: str, part: str, body: Any) -> Json:
+        stored = self.org_record
+        version = 0 if stored is None else int(stored["header"]["version"])
         steps, self.before_write = self.before_write, []
         for step in steps:
             step()
@@ -419,6 +484,9 @@ class Person:
         self.user_id = self.actor = v.pid(label)
         self.signer = v.identity(label)
         self.identity: object | None = None if agent else self.signer
+        self.agent_id = uuid7()
+        self.agent = v.identity(f"{label}-agent")
+        """The agent's own keys (`Account.agent`): what an agent with its own identity proves an act with."""
         self.ck = {1: secrets.token_bytes(32)}
 
     def call(self, method: str, path: str, body: Any = None) -> Json:
@@ -564,23 +632,63 @@ def test_a_second_admin_who_did_not_store_it_shows_and_reveals_it(hub: Hub, capl
     assert gone.value.fields["reason"] == "org_kas_missing"
 
 
-def test_the_reveal_is_only_for_the_persons_own_identity(hub: Hub) -> None:
+def test_an_agent_with_its_own_identity_reveals_it_on_its_own_proof(hub: Hub, caplog: pytest.LogCaptureFixture) -> None:
+    """ADR-4749 D5: the person's agent is answered the statement, signs it with its own key and is shown the password
+    only after the request with that proof recorded the reveal; the password is in the command's answer alone."""
+    caplog.set_level(logging.DEBUG)
     alice = person(hub, "alice")
     store(alice)
     agent = person(hub, "alice", agent=True)
-    with pytest.raises(PlatformError) as local:
+    revealed = orgkas.reveal(cast(Any, agent), _args())
+    assert revealed == {"org_id": hub.org, "login": KAS_LOGIN, "version": 1, "password": SECRET}
+    assert hub.reveals == [("alice", 1)]
+    url = ("alice", "POST", f"/v1/orgs/{hub.org}/kas/reveal")
+    assert hub.calls[-2:] == [url, url]  # the statement, then the proof: the reveal is the last call
+    assert hub.proofs == {}
+    _no_secret(caplog.text)
+
+
+@pytest.mark.parametrize(
+    "asks",
+    [
+        {"act": "kas_delete"},
+        {"target": f"{OTHER_ORG}/01930001-0000-7000-8000-00000000c0de"},
+        {"person": "01930001-0000-7000-8000-00000000c0de"},
+        {"agent": "01930001-0000-7000-8000-00000000c0de"},
+        {"content": "A" * 43},
+        {"more": "field"},
+    ],
+)
+def test_the_agent_signs_no_statement_but_the_one_of_its_own_reveal(hub: Hub, asks: Json) -> None:
+    """A hub answer that names another act, target, person, agent or content, or a further field, is signed by
+    nobody: `response_invalid`, no second request, no password."""
+    alice = person(hub, "alice")
+    store(alice)
+    agent = person(hub, "alice", agent=True)
+    hub.asks = asks
+    with pytest.raises(PlatformError) as refused_once:
         orgkas.reveal(cast(Any, agent), _args())
-    assert local.value.to_json()["reason"] == "owner_only"
-    # the hub's own refusal of an agent: the password is never printed
-    hub.refuse_reveal = True
-    with pytest.raises(PlatformError) as remote:
-        orgkas.reveal(cast(Any, alice), _args())
-    assert (remote.value.fields["reason"], remote.value.fields["hub_error"]) == ("human_only", "forbidden")
-    _no_secret(json.dumps(remote.value.to_json()), json.dumps(local.value.to_json()))
+    assert refused_once.value.fields["reason"] == "response_invalid"
+    url = ("alice", "POST", f"/v1/orgs/{hub.org}/kas/reveal")
+    assert hub.calls.count(url) == 1
     assert hub.reveals == []
-    # a session never runs the reveal or the move (`agent_platform.relay`)
+    _no_secret(json.dumps(refused_once.value.to_json()))
+
+
+def test_a_reveal_the_hub_refuses_prints_no_password(hub: Hub) -> None:
+    """The hub's own refusal (the agent of an ordinary session, an agent without full access): `human_only`."""
+    alice = person(hub, "alice")
+    store(alice)
+    hub.refuse_reveal = True
+    for who in (alice, person(hub, "alice", agent=True)):
+        with pytest.raises(PlatformError) as remote:
+            orgkas.reveal(cast(Any, who), _args())
+        assert (remote.value.fields["reason"], remote.value.fields["hub_error"]) == ("human_only", "forbidden")
+        _no_secret(json.dumps(remote.value.to_json()))
+    assert hub.reveals == []
+    # the tool refuses neither in a session: the hub decides by the agent that asks (`agent_platform.relay`)
     for words in (["credentials", "reveal-kas"], ["credentials", "move-kas", "--org", hub.org]):
-        assert relay.refused_in_session(words)
+        assert not relay.refused_in_session(words)
 
 
 SOCKET = "/run/agent/orch.sock"
@@ -660,37 +768,50 @@ def test_the_kas_commands_run_through_the_command_line(
     assert json.dumps(spaced) in text
 
 
-def test_a_session_never_reads_stores_or_removes_the_kas_login(hub: Hub, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The owner's order "never to a session": in a session the tool refuses every command of the organization's KAS
-    login (`not_in_session`) - `show-kas`, `reveal-kas`, `move-kas` and `delete-kas` by the relay's deny-list,
-    `set-kas` with the switch on in the command itself, `subscriptions mailbox --from-kas` by its option - and
-    `subscriptions org-rotate` of an organization that holds it, since the hub sends a session no KAS login and refuses
-    the rotation without it; nothing changes. With the switch off `set-kas` stores the user's own login there as before,
-    and without a KAS login the rotation runs there as before."""
+def test_in_a_session_the_hub_decides_who_uses_the_kas_login(hub: Hub, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-4749 D6: in a session the tool refuses no command of the organization's KAS login itself - it cannot tell
+    the person's hosted orchestrator from the agent of another session -, so every one of them reaches the hub, which
+    serves the hosted orchestrator like its person and refuses the agent of an ordinary session (`human_only`);
+    nothing changes for that one. `subscriptions mailbox --from-kas` is none the tool refuses there either (ADR-5505):
+    a device makes its calls of the mail provider, which the hub takes from the hosted orchestrator alone
+    (`test_kas_in_session.py`). With the switch off `set-kas`
+    stores the user's own login there as before, and without a KAS login the rotation runs there as before."""
     alice = person(hub, "alice")
     store(alice)
-    stored = hub.org_record
     for words in (
         ["credentials", "show-kas"],
         ["credentials", "reveal-kas", "--org", hub.org],
         ["credentials", "move-kas"],
         ["credentials", "delete-kas", "--org", hub.org],
+        ["credentials", "set-kas", "--login", KAS_LOGIN],
+        ["subscriptions", "org-rotate", "--org", hub.org],
         ["subscriptions", "mailbox", "--from-kas", "--all-missing"],
     ):
-        assert relay.refused_in_session(words), words
-    # refused in part, in the command itself (`relay.ORG_KAS_IN_SESSION`, named in the `next` of the refusal)
-    for words in (["credentials", "set-kas", "--login", KAS_LOGIN], ["subscriptions", "org-rotate", "--org", hub.org]):
         assert not relay.refused_in_session(words), words
     monkeypatch.setattr(relay, "relay_path", lambda: SOCKET)
-    hub.session = True  # the hub's rule for an agent paired to a session (`agent_hub.credentials.orgkas.admit`)
+    # the hosted orchestrator: the hub serves it, so every command runs in its session as for its person
+    agent = person(hub, "alice", agent=True)
+    assert orgkas.show(cast(Any, agent), _args())["kas"]["login"] == KAS_LOGIN
+    assert orgkas.reveal(cast(Any, agent), _args())["password"] == SECRET
+    assert store(alice, "another-password")["version"] == 2
+    rotated = orgsubs.org_rotate(cast(Any, alice), SimpleNamespace(org=hub.org), cast(Any, None))
+    assert (rotated["epoch"], hub.epoch) == (2, 2)
+    stored = hub.org_record
+    # the agent of an ordinary session: the hub's rule (`agent_hub.credentials.orgkas.admit`)
+    hub.session = True
+    for command in (orgkas.show, orgkas.reveal, orgkas.delete):
+        with pytest.raises(PlatformError) as refused_once:
+            command(cast(Any, alice), _args())
+        assert (refused_once.value.code, refused_once.value.detail) == ("hub_refused", {"reason": "human_only"})
     with pytest.raises(PlatformError) as set_kas:
-        store(alice, "another-password")
+        store(alice, "a-third-password")
+    assert (set_kas.value.code, set_kas.value.fields["reason"]) == ("hub_refused", "human_only")
     with pytest.raises(PlatformError) as rotation:
         orgsubs.org_rotate(cast(Any, alice), SimpleNamespace(org=hub.org), cast(Any, None))
-    for refusal in (set_kas.value, rotation.value):
-        assert refusal.code == "not_in_session"
-        assert relay.ORG_KAS_IN_SESSION in str(refusal.to_json()["next"])
-    assert (hub.org_record, hub.epoch) == (stored, 1)
+    assert rotation.value.code == "not_in_session"
+    assert relay.ORG_KAS_IN_SESSION in str(rotation.value.to_json()["next"])
+    assert (hub.org_record, hub.epoch) == (stored, 2)
+    assert hub.reveals == [("alice", 1)]
     # the hub alone keeps it from a session too: no `kas` item in the list, and its routes refuse it
     listed = orgsubs.org_list(cast(Any, alice), SimpleNamespace(org=hub.org), cast(Any, None))
     assert "kas" not in listed
@@ -700,7 +821,7 @@ def test_a_session_never_reads_stores_or_removes_the_kas_login(hub: Hub, monkeyp
     # without the organization's KAS login the rotation runs in a session as before
     hub.org_record = None
     rotated = orgsubs.org_rotate(cast(Any, alice), SimpleNamespace(org=hub.org), cast(Any, None))
-    assert rotated == {"org_id": hub.org, "epoch": 2, "records": 0}
+    assert rotated == {"org_id": hub.org, "epoch": 3, "records": 0}
     # with the switch off `set-kas` stores the user's own login in a session as before
     hub.features = {}
     assert store(alice)["kind"] == "kas"
@@ -941,14 +1062,15 @@ def test_a_company_account_waits_for_the_rotation_while_the_kas_logins_author_le
 
 def test_the_next_of_not_in_session_names_the_kas_refusals_whatever_the_switch_says(hub: Hub) -> None:
     """The second change of an existing answer whatever `org_kas` says (`agent_platform.orgsubs`, module docstring):
-    the `next` of `not_in_session` is built without an account (`relay.not_in_session_next`), so it names the commands
-    of the KAS login a session refuses and ends with `relay.ORG_KAS_IN_SESSION` also while the switch is off, and
-    building it calls the hub not at all."""
+    the `next` of `not_in_session` is built without an account (`relay.not_in_session_next`), so it ends with
+    `relay.ORG_KAS_IN_SESSION` - how a session reaches the KAS login, by the hub's decision - also while the switch is
+    off, and building it calls the hub not at all. None of its commands is one the tool refuses in a session."""
     hub.features["org_kas"] = False
     found = str(PlatformError("not_in_session").to_json()["next"])
     assert found.endswith(relay.ORG_KAS_IN_SESSION)
-    for command in ("credentials show-kas", "credentials reveal-kas", "credentials move-kas", "credentials delete-kas"):
-        assert command in found
+    for command in ("show-kas", "reveal-kas", "move-kas", "delete-kas"):
+        assert f"`{command}`" in relay.ORG_KAS_IN_SESSION
+        assert ("credentials", command) not in relay.SESSION_REFUSED
     assert hub.calls == []
 
 
@@ -1931,10 +2053,9 @@ def test_a_second_admin_runs_the_dry_run_with_the_organizations_login(
     with pytest.raises(PlatformError) as not_org:
         kas_mailbox.from_kas(cast(Any, carol), named, cast(Any, None))
     assert not_org.value.fields["reason"] == "kas_not_org"
-    # only the person's own identity runs it
-    with pytest.raises(PlatformError) as agent:
-        kas_mailbox.from_kas(cast(Any, person(hub, "carol", agent=True)), dry, cast(Any, None))
-    assert agent.value.fields["reason"] == "owner_only"
+    # the person's agent with its own identity runs it like its person (ADR-4749 D5)
+    by_agent = kas_mailbox.from_kas(cast(Any, person(hub, "carol", agent=True)), dry, cast(Any, None))
+    assert (by_agent["dry_run"], by_agent["org_id"]) == (True, hub.org)
     for text in (json.dumps(answer), caplog.text, json.dumps(not_org.value.to_json())):
         assert PASSWORD not in text
 

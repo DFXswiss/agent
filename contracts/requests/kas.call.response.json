@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/requests/kas.call.response.json",
+  "title": "device response body kas.call",
+  "description": "Plaintext body of the device's one final response to kas.call (ADR-5505). done: the provider took the call; accounts (only of mail_accounts) names every mail account with its login, its addresses in lower case and its webmail_autologin (null when the provider names none), and nothing else of the provider's answer. fault: the provider did not take the call, or the device did not get its answer; code is one of the provider's documented fault strings, fault for any other one, response_invalid for an answer that does not read and unreachable when the provider could not be reached - never a refusal of the platform. delay is the seconds the provider asks to wait before the next call of the same login. failed: the request ended before the call or without its result; upstream_unreachable when the hub gave the device no answer to its question directly before the call, which refuses nobody: the call was not made and nothing was sent to the provider. Never contains a secret.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "done"
+        },
+        "delay": {
+          "$ref": "#/$defs/delay"
+        },
+        "accounts": {
+          "type": "array",
+          "maxItems": 2000,
+          "items": {
+            "type": "object",
+            "properties": {
+              "login": {
+                "type": "string",
+                "pattern": "^[a-z0-9]{1,32}$"
+              },
+              "addresses": {
+                "type": "array",
+                "maxItems": 200,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 320
+                }
+              },
+              "autologin": {
+                "enum": [
+                  "Y",
+                  "N",
+                  null
+                ]
+              }
+            },
+            "required": [
+              "login",
+              "addresses",
+              "autologin"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "step",
+        "delay"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "fault"
+        },
+        "code": {
+          "type": "string",
+          "enum": [
+            "flood_protection",
+            "kas_session_invalid",
+            "got_no_login_data",
+            "in_progress",
+            "kas_access_forbidden",
+            "kas_login_syntax_incorrect",
+            "kas_password_incorrect",
+            "mail_login_not_found",
+            "missing_parameter",
+            "no_auth",
+            "nothing_to_do",
+            "otp_pin_incorrect",
+            "password_syntax_incorrect",
+            "unkown_action",
+            "webmail_autologin_change_requires_new_password",
+            "webmail_autologin_syntax_incorrect",
+            "fault",
+            "response_invalid",
+            "unreachable"
+          ]
+        },
+        "delay": {
+          "$ref": "#/$defs/delay"
+        }
+      },
+      "required": [
+        "step",
+        "code",
+        "delay"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "failed"
+        },
+        "code": {
+          "$ref": "objects.json#/$defs/failure_code"
+        }
+      },
+      "required": [
+        "step",
+        "code"
+      ],
+      "additionalProperties": false
+    }
+  ],
+  "$defs": {
+    "delay": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 60
+    }
+  }
+}

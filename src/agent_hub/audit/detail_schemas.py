@@ -699,6 +699,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "kind": [{"type": "string", "enum": ["kas"]}],
             "version": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
             "owner_kind": [{"type": "string", "enum": ["org"]}],
+            "proof": [{"type": "string", "enum": ["agent_key"]}],
+            "agent": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
         },
         "required": ["kind", "version", "owner_kind"],
     },
@@ -875,6 +879,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "github.release_review",
                         "github.person_act",
                         "browser.operate",
+                        "kas.call",
                         "github.pull_status",
                     ],
                 }
@@ -904,6 +909,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "github.release_review",
                         "github.person_act",
                         "browser.operate",
+                        "kas.call",
                         "github.pull_status",
                     ],
                 }
@@ -933,6 +939,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "github.release_review",
                         "github.person_act",
                         "browser.operate",
+                        "kas.call",
                         "github.pull_status",
                     ],
                 }
@@ -962,6 +969,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "github.release_review",
                         "github.person_act",
                         "browser.operate",
+                        "kas.call",
                         "github.pull_status",
                     ],
                 }
@@ -991,6 +999,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "github.release_review",
                         "github.person_act",
                         "browser.operate",
+                        "kas.call",
                         "github.pull_status",
                     ],
                 }

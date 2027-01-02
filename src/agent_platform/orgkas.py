@@ -27,12 +27,14 @@ organization (`scope`, `for_org`): its failure names `org_id`, so its `next` nam
   `orgsubs.ensure_key`) and stored with `PUT /v1/orgs/{org}/kas` (one retry after `409 version_conflict`).
 - `credentials show-kas [--org]`: the login, version, author and time of the last change, never the password
   (`not_found` `org_kas_missing` without a record).
-- `credentials reveal-kas [--org]`: the password, for the person's own identity only - never an agent with its own
-  identity (`invalid_argument` `owner_only`, checked here first) and never a session (`agent_platform.relay`
-  refuses the command; the hub refuses an agent as well, `human_only`). The tool opens the record, asks the hub to
-  record the reveal (`POST /v1/orgs/{org}/kas/reveal` with the ID and version of the record it opened; the hub's
-  audit row `credential.reveal` holds no value) and prints the password only after that answered, only in this
-  command's answer on standard output; an error never carries it.
+- `credentials reveal-kas [--org]`: the password, for the person's own identity and for the person's agent with full
+  access (ADR-4749 D5) - never the agent of an ordinary session (the hub refuses it, `human_only`). The tool opens the
+  record, asks the hub to record the reveal (`POST /v1/orgs/{org}/kas/reveal` with the ID and version of the record it
+  opened; the hub's audit row `credential.reveal` holds no value) and prints the password only after that answered,
+  only in this command's answer on standard output; an error never carries it. An agent with its own identity proves
+  the reveal with its own key (`_recorded`, `agent_platform.ownproof`): the hub answers the statement, the tool signs
+  it only when it names exactly the record it opened, and the hub records the reveal as the agent's act and tells the
+  person.
 - `credentials move-kas [--org]`: the caller's own `kas` record from before moves to the organization without the
   password being typed again: the tool opens it with the caller's `CK` and seals the same body under the
   organization's key (same ID, the next version), `POST /v1/orgs/{org}/kas/move`. The hub swaps the owner in one
@@ -61,13 +63,13 @@ organization (`scope`, `for_org`): its failure names `org_id`, so its `next` nam
   is ancillary: when it fails, no hint is named and the command answers as without it. While the switch is off none
   of them carries either.
 
-Never in a session (the owner's order of 2026-12-23): no session reads, stores, reveals, moves or removes the
-organization's KAS login. `agent_platform.relay` refuses `show-kas`, `reveal-kas`, `move-kas` and `delete-kas` in a
-session (`not_in_session`); `set-kas` there is refused only while the switch is on (with it off it stores the user's
-own record as before), and `subscriptions org-rotate` of an organization that holds the KAS login is refused there too
-(`orgsubs.org_rotate`). The key cannot enforce this, because an admin's agent reads the organization's key; the hub's
-routes do: they answer an agent paired to a session `403 forbidden` `human_only` after the 404 rule and never send it
-the sealed record.
+Never in an ordinary session (the owner's order of 2026-12-23, as ADR-4749 D6 narrows it): the agent of an ordinary
+session never reads, stores, reveals, moves or removes the organization's KAS login; the person's hosted orchestrator
+does what its person does. The tool cannot tell the two apart and must not decide it (`agent_platform.relay`): in a
+session it sends the request and the hub decides. The key cannot enforce this, because an admin's agent reads the
+organization's key; the hub's routes do: they answer the agent of an ordinary session `403 forbidden` `human_only`
+after the 404 rule and never send it the sealed record (`hub_refused` `human_only` here, and `not_in_session` for
+`subscriptions org-rotate` of an organization that holds the login, `orgsubs.org_rotate`).
 
 A `404 not_found` of the organization's routes means no record, or that the caller is no active admin of the
 organization (the hub answers both alike), or a hub before the routes.
@@ -80,8 +82,8 @@ from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime
 from typing import Any
 
-from agent_platform import orgsubs, refusals, relay, subscriptions, trust
-from agent_platform.account import Account, unverified, user_identity_only
+from agent_platform import orgsubs, ownproof, refusals, subscriptions, trust
+from agent_platform.account import Account, unverified
 from agent_platform.credentials import ReadFirst, read_record, valid_kas
 from agent_platform.errors import PlatformError, for_org
 from agent_platform.eventio import uuid_argument
@@ -424,9 +426,6 @@ def store(account: Account, args: Any, password: str) -> dict[str, Any]:
             if named is not None:
                 raise PlatformError("hub_refused", reason="org_kas_off")
             return creds.set_kas(account, args, password)
-        if relay.relay_path() is not None:
-            # the organization's KAS login never in a session (module docstring; `relay.ORG_KAS_IN_SESSION`)
-            raise PlatformError("not_in_session")
     org, me = resolve(account, named)
     with for_org(org):
         body = {"login": args.login.strip(), "password": password.removesuffix("\n")}  # checked by `_check_login`
@@ -486,9 +485,29 @@ def show(account: Account, args: Any) -> dict[str, Any]:
         return {"org_id": org, "kas": shown, **own_hint(account, org, me)}
 
 
+REVEAL = "kas_reveal"
+"""The act an agent proves with its own key before its password is shown (the hub's `credentials.orgkas.REVEAL`)."""
+
+
+def _recorded(account: Account, org: str, record_id: str, version: int) -> None:
+    """The hub recorded that this client shows the password of the record `record_id` of `version` (`POST
+    /v1/orgs/{org}/kas/reveal`). The person's own identity is answered `{}` at once. An agent with its own identity is
+    answered the statement to sign (`proof`): the tool signs it with the agent's key only when it names exactly this
+    act, this organization, this record and version, this agent and its person (`ownproof.signed`), and sends the
+    request again with the proof; only that request records the reveal. Any other answer is `response_invalid`."""
+    named = {"record_id": record_id, "version": version}
+    answer = account.call("POST", _url(org, "/reveal"), named)
+    if answer == {}:
+        return
+    if set(answer) != {"proof"}:
+        raise unverified("response_invalid")
+    proof = ownproof.signed(account, answer["proof"], act=REVEAL, target=f"{org}/{record_id}", content=named)
+    if account.call("POST", _url(org, "/reveal"), {**named, "proof": proof}) != {}:
+        raise unverified("response_invalid")
+
+
 def reveal(account: Account, args: Any) -> dict[str, Any]:
     """`credentials reveal-kas` (module docstring): the password, after the hub recorded the reveal."""
-    user_identity_only(account)
     named = named_org(args)
     with scope(named):
         require_on(account)
@@ -500,7 +519,7 @@ def reveal(account: Account, args: Any) -> dict[str, Any]:
         version, header, body = opened(account, org, found["record"])
         try:
             # the record it opened by ID and version: one deleted and stored anew meanwhile is `version_conflict`
-            account.call("POST", _url(org, "/reveal"), {"record_id": str(header["id"]), "version": version})
+            _recorded(account, org, str(header["id"]), version)
         except PlatformError as error:
             body.clear()
             raise _refusal(error) from None

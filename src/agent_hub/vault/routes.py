@@ -7,6 +7,7 @@
 | `PUT /v1/vault/items/{id}` | `user`: a version of an item in a collection the caller writes (`store.put_item`) |
 | `PUT /v1/vault/items/{id}/policy` | `user`: the policy of an item the caller writes (`store.set_policy`) |
 | `POST /v1/vault/items/{id}/revoke` | `user`: the revocation of an item the caller writes (`store.revoke`) |
+| `POST /v1/vault/items/{id}/reveal` | `user`: before the tool gives out a value of an own item (`reveal.reveal`) |
 | `PUT /v1/vault/items/{id}/vm` | `user`: an item the caller writes into the VMs of an own task (`store.set_vm`) |
 | `PUT /v1/vault/items/{id}/vm/sessions/{session}` | `user`: a session confirmed for SSH (`store.confirm_session`) |
 | `POST /v1/device/vault/items/{id}/use` | `device:session`: the record for a session's task and tool (`store.use`) |
@@ -47,9 +48,10 @@ from agent_hub.events import paging
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.mailboxes import store as mailbox_store
+from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.sessions.effects import Effects
-from agent_hub.vault import hold, store, telegram
+from agent_hub.vault import hold, reveal, store, telegram
 
 router = HubRouter()
 MAX_SAFE_INTEGER = 2**53 - 1
@@ -84,6 +86,25 @@ class PolicyBody(BaseModel):
 
 class EmptyBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class OwnProofBody(BaseModel):
+    """The proof of an agent with full access (ADR-4880): the ID of the statement the hub answered and the agent's
+    signature over it."""
+
+    model_config = ConfigDict(extra="forbid")
+    proof_id: Uuid
+    signature: Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{86}$")]
+
+
+class RevealBody(BaseModel):
+    """Body of `POST /v1/vault/items/{id}/reveal`: the version of the item the tool opened and the name of the field
+    it is about to give out, never its value; `proof` only from an agent, on its second request."""
+
+    model_config = ConfigDict(extra="forbid")
+    version: Annotated[int, Field(strict=True, ge=1, le=MAX_SAFE_INTEGER)]
+    field: Annotated[str, Field(pattern=reveal.FIELD)]
+    proof: OwnProofBody | None = None
 
 
 class VmBody(BaseModel):
@@ -200,6 +221,25 @@ async def post_revoke(context: Context, principal: CurrentPrincipal, id: str, bo
         return format_time(store.revoke(connection, item, ("user", user), now))
 
     return {"revoked_at": await _in_transaction(context, work)}
+
+
+@router.post("/v1/vault/items/{id}/reveal", auth="browser", right="user")
+async def post_reveal(context: Context, principal: CurrentPrincipal, id: str, body: RevealBody) -> dict[str, Any]:
+    """Before the agent tool gives out one value of an item of the caller's own personal collection
+    (`agent_hub.vault.reveal`): the person's own identity with its request alone, the person's agent with full access
+    with the proof of its own key - its first request answers the statement to sign (`proof`), its second carries the
+    signature. The agent of an ordinary session, and every agent without full access, is `403 forbidden`
+    `human_only`. No request and no answer carries a value."""
+    user, now = user_id(principal), context.clock()
+    shown = reveal.Shown(_path(id), body.version, body.field)
+    signed = None if body.proof is None else (UUID(body.proof.proof_id), body.proof.signature)
+
+    def work(connection: Any) -> tuple[dict[str, Any], list[Notification]]:
+        return reveal.reveal(connection, user=user, caller=principal, shown=shown, signed=signed, now=now)
+
+    answer, told = await _in_transaction(context, work)
+    await publish_rows_async(context, told)  # after the commit: telling the person never holds the act
+    return answer
 
 
 @router.put("/v1/vault/items/{id}/vm", auth="browser", right="user")

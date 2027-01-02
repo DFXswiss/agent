@@ -1,0 +1,19 @@
+{
+  "description": "Endpoint added by ADR-5437 (ADR-4749 D7): what the agent tool asks before it gives out one value of an item of the caller's own personal vault collection - the person's own identity with its request alone, the person's agent with full access with the proof of its own key (03-api.md section 4.8).",
+  "rights": [
+    "user"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/vault/items/{id}/reveal",
+      "rights": [
+        "user"
+      ],
+      "section": "4.8"
+    }
+  ]
+}

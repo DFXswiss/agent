@@ -71,6 +71,9 @@ request with the stored credential of the owner's primary record; the answers ar
 refused login is not valid); a connection or TLS failure `upstream_unreachable`, a failed `LIST` `upstream_error`.
 With `{mailbox}` (ADR-099 section 9) the same check of that mailbox body, which the owner's client sealed into the
 request (any mailbox of the store, also before it is saved); a malformed body is `upstream_error`.
+
+`kas.call` (`kas_call`, ADR-5505): one call of the mail provider's KAS API for a sender whose computer reaches the hub
+alone, on the device that checks the mailboxes of the same command.
 """
 
 from __future__ import annotations
@@ -98,7 +101,7 @@ from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused,
 from agent_runner.errors import RunnerError
 from agent_runner.github import account_check
 from agent_runner.httpshare import AsyncClient
-from agent_runner.login import automation, container, memory, program_login, slots
+from agent_runner.login import automation, container, kas_call, memory, program_login, slots
 from agent_runner.login.automation import (
     CODE_RE,
     EMAIL_RE,
@@ -864,4 +867,6 @@ HANDLERS: Mapping[str, Callable[..., Any]] = {
     # the second program's subscription login, like `claude.login` (owner decision of 2026-12-14, `program_login`);
     # `model.login` stays only the central executor's (`central_models.handlers`)
     "program.login": program_login.program_login,
+    # one call of the mail provider for a sender whose computer reaches the hub alone (ADR-5505)
+    kas_call.KIND: kas_call.kas_call,
 }

@@ -63,7 +63,7 @@ ALLOWED: dict[str, dict[str, tuple[int, str]]] = {
         "hostchrome.Browser.close": (1, "closes the connection to the browser on this computer, not at the hub"),
         "identities.rewrap_own": (1, "raised once every other record was tried"),
         "kas_mailbox._check": (1, "a row with the result `failed`, which ends the command as `kas_incomplete`"),
-        "kas_mailbox._take_over": (1, "a row with the result `failed`, which ends the command as `kas_incomplete`"),
+        "kas_mailbox._take_over": (2, "a row with the result `failed`, which ends the command as `kas_incomplete`"),
         "kas_mailbox._work": (1, "rows with the result `failed`, which end the command as `kas_incomplete`"),
         "mailboxes.resign_replaced": (
             1,
@@ -96,6 +96,7 @@ ALLOWED: dict[str, dict[str, tuple[int, str]]] = {
         "errors.PlatformError.to_json": (1, "the answer of a command that failed as a whole"),
         "hostchrome.Operation.failed": (1, "beside its own `ok: false`"),
         "hostchrome._finding": (2, "a note of the search for a browser on this computer, no answer"),
+        "kas_mailbox._call_failure": (1, "a row with the result `failed`, which ends the command as `kas_incomplete`"),
         "kas_mailbox._check": (1, "a row with the result `failed`, which ends the command as `kas_incomplete`"),
         "kas_mailbox._check_failure": (1, "a row with the result `failed`, which ends the command as `kas_incomplete`"),
         "kas_mailbox._still_candidate": (

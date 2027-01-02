@@ -10,7 +10,7 @@ Target of [ADR-538](538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md
 Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28, not built yet): from its package RA-05 on, `web.request` with an item is refused to the hosts of GitHub, also where the item's `url` names one, because such a request would pass no decision about the repository.
 The use of an item in a work VM stays as it is.
 Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): decision 5 is superseded where it keeps showing a value of the personal vault for the person against their own agent with full access.
-Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, D7).
+[ADR-5437](5437-the-mail-provider-login-for-the-agent-with-full-access.md) section 4 opens it: `vault show` gives one value of an item of the person's own personal collection to the person and to the person's agent with full access, which proves the act with its own key; a session still never sees a value.
 Amended by [ADR-5285](5285-a-persons-agent-operates-a-sandbox-browser.md): the person's agent types a field of an item into a sandbox browser without seeing it, and `vault add --generate` makes a password nobody sees.
 The sign-in by a session itself ("sign in with item X") is not part of it.
 

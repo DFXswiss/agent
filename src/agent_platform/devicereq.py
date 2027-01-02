@@ -41,6 +41,7 @@ from agent_platform.credentials import EMAIL_RE, LOGIN_RE, SOURCES, valid_github
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import may_have_taken_effect, segment
+from agent_platform.kas import AUTOLOGIN, FAULTS, MAIL_LOGIN_RE
 from agent_platform.orgs import device_assign, now_text
 from agent_platform.pairing import open_browser
 from agent_platform.reader import excluded
@@ -261,6 +262,36 @@ def _check(body: dict[str, Any]) -> bool:
     return body.get("step") == "done" and _keys(body, {"step", "valid"}) and isinstance(body.get("valid"), bool)
 
 
+KAS_CODES = FAULTS | {"fault", "response_invalid", "unreachable"}
+"""The codes of a `fault` of `kas.call`: what the client of the provider's API raises (`agent_platform.kas`)."""
+
+
+def _kas_account(item: object) -> bool:
+    return (
+        isinstance(item, dict)
+        and _keys(item, {"login", "addresses", "autologin"})
+        and _match(item["login"], MAIL_LOGIN_RE)
+        and isinstance(item["addresses"], list)
+        and len(item["addresses"]) <= 200
+        and all(isinstance(address, str) and 1 <= len(address) <= 320 for address in item["addresses"])
+        and (item["autologin"] is None or item["autologin"] in AUTOLOGIN)
+    )
+
+
+def _kas_call(body: dict[str, Any]) -> bool:
+    """`contracts/requests/kas.call.response.json` (ADR-5505): the provider's answer to one call a device made, or its
+    `fault` with a code of `KAS_CODES`; `failed` is checked for every kind."""
+    delay = body.get("delay")
+    if isinstance(delay, bool) or not isinstance(delay, int | float) or not 0 <= delay <= 60:
+        return False
+    if body.get("step") == "fault":
+        return _keys(body, {"step", "code", "delay"}) and body["code"] in KAS_CODES
+    if body.get("step") != "done" or not _keys(body, {"step", "delay"}, frozenset({"accounts"})):
+        return False
+    accounts = body.get("accounts", [])
+    return isinstance(accounts, list) and len(accounts) <= 2000 and all(_kas_account(item) for item in accounts)
+
+
 def _vnc(body: dict[str, Any]) -> bool:
     """A response to `vnc.open` (ADR-106): the connection's key and one-time password, or why it ended."""
     if body.get("step") == "vnc":
@@ -364,6 +395,7 @@ CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "credential.check": _check,
     "mailbox.check": _check,
     "model.check": _check,  # ADR-1027: on the central executor only (`agent_platform.modelcreds`)
+    "kas.call": _kas_call,  # ADR-5505: a call of the mail provider a device makes (`agent_platform.kas_device`)
     "vnc.open": _vnc,
     "mac.restore": _mac_restore,
     PROFILE_KIND: _profile,

@@ -543,8 +543,9 @@ running `--from-kas`, no secret; ADR-418 and ADR-1892 as amended on 2026-12-23: 
 most one primary `kas` record sealed under its credential key, read by its active admins and their agents and by no
 device, and a user's record from before stays, sealed under the user's `CK`, until its owner moves it - same ID, the
 same body sealed again under the organization's key; only the agent tool and the web client use it, for `subscriptions
-mailbox --from-kas`, 11-agent-access.md section 8.4, and to show the password to an admin's own identity; no device
-request uses it), `telegram_bot {token, bot_id,
+mailbox --from-kas`, 11-agent-access.md section 8.4, and to show the password to an admin's own identity; the hub
+serves the record to no device, and inside a session the tool seals the opened login for one call of the provider to a
+device that holds the owner's key, the device request `kas.call` of ADR-5505), `telegram_bot {token, bot_id,
 bot_username|null, accounts:[{user_id, chat_id, linked_at}], notice_confirmed_at}` (ADR-706: the user's own Telegram
 bot of the hosted orchestrator, one record per user; `bot_id` the token's numeric prefix, also sent in plaintext with
 the `PUT` and kept in `hub.telegram_bot_use`; `accounts` the explicitly linked Telegram accounts, at most 10, each

@@ -82,6 +82,7 @@ SPEC_REQUEST_KINDS = (
     " github.release_review"  # the GitHub approval of a release, only with its approval (ADR-1821 section 7)
     " github.person_act"  # an act of a person on GitHub, only with its stored act (ADR-3726)
     " browser.operate"  # a person's agent operates a session's browser, through the tunnel of ADR-106 (ADR-5285)
+    " kas.call"  # a call of the mail provider with a KAS login the sender opened (ADR-5505)
 )
 # 03-api.md section 6.1: the device endpoints (CTR-03 rows of INDEX.json) and the two live channels.
 SPEC_CHANNELS = {

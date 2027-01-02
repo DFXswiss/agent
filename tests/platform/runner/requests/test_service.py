@@ -842,6 +842,7 @@ def test_the_daemon_task_and_the_service_of_a_device_that_is_not_enrolled(store_
             "github.release_review",  # the GitHub approval of a release (ADR-1821 section 7)
             "github.person_act",  # an act of a person on GitHub (ADR-3726)
             "browser.operate",  # the steps of a person's agent in a sandbox browser (ADR-5285)
+            "kas.call",  # a call of the mail provider with a login the sender opened (ADR-5505)
         }
         env.context.stopping.set()
         await task.run(env.context)

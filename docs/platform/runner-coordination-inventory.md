@@ -88,6 +88,7 @@ The kinds of the runner's registry (`<area>/requests.py:HANDLERS`).
 | `program.login` | `login/requests.py` | credential |
 | `credential.check` | `login/requests.py` | credential |
 | `mailbox.check` | `login/requests.py` | credential |
+| `kas.call` | `login/requests.py` | credential |
 | `mac.restore` | `mac/requests.py` | execution:VM |
 | `process.profile` | `profiling/requests.py` | execution:support |
 | `terminal.attach` | `terminal/requests.py` | execution:session |

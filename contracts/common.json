@@ -1553,7 +1553,8 @@
         "program.login",
         "github.release_review",
         "github.person_act",
-        "browser.operate"
+        "browser.operate",
+        "kas.call"
       ]
     },
     "release_review_outcome": {
@@ -1602,6 +1603,7 @@
         "github.release_review",
         "github.person_act",
         "browser.operate",
+        "kas.call",
         "github.pull_status"
       ]
     },
