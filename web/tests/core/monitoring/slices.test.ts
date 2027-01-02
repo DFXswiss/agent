@@ -6,14 +6,15 @@ import { NO_FILTERS } from '../../../src/core/monitoring/audit';
 import { jobEntry, loadJob } from '../../../src/core/monitoring/job';
 import { entitiesOf } from '../../../src/core/monitoring/overview';
 import { CHARTS, seriesKey } from '../../../src/core/monitoring/series';
+import { applyFrame } from '../../../src/core/net/frames';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { createStore } from '../../../src/core/store';
 import { setActiveOrg } from '../../../src/core/store/slices/session';
 import { auditView, loadAudit, verifyAudit, verifyState, viewKey } from '../../../src/core/store/slices/audit';
 import { dropSeries, loadChart, loadSeries, pollCharts, selectChart } from '../../../src/core/monitoring/charts';
 import { frames, loadOverview, orgMonitoring, showEntities } from '../../../src/core/store/slices/monitoring';
-import { FakeClient } from '../tasks/world';
-import { auditRow, DEV, iso, jobBody, ORG, overviewBody, S1, S2, sample, T0, TASK } from './fixtures';
+import { FakeClient, sessionRow } from '../tasks/world';
+import { auditRow, DEV, iso, jobBody, ORG, overviewBody, S1, S2, sample, T0, TASK, WG } from './fixtures';
 
 /** The window the hub answers with a series (`from`, `to`, `step`, `rollup`). */
 const WINDOW = { from: iso(T0 - 900_000), to: iso(T0), step: 15, rollup: false };
@@ -484,8 +485,37 @@ describe('monitoring slice', () => {
     const sessions = () => orgMonitoring(t.store.getState().monitoring, ORG).overview!.sessions;
     frames.session(t.store, { session: { session_id: S1, vm_id: 'vm-00000002' } });
     expect(sessions().map((item) => item.vm_id)).toEqual(['vm-00000002', 'vm-00000002']);
+    frames.session(t.store, { session: { session_id: S2, vm_id: null } }); // the hub never takes a VM away
+    expect(sessions()[1]!.vm_id).toBe('vm-00000002');
     frames.session(t.store, { session: { session_id: S2 } });
     expect(sessions()[1]!.vm_id).toBeNull();
+  });
+
+  it('keeps the VM a later frame named when the frame of the step itself arrives after it (#5765)', async () => {
+    const t = setup();
+    t.client.on('GET /v1/monitoring/overview', () => overviewBody());
+    setActiveOrg(t.store, ORG);
+    await loadOverview(t.context, ORG);
+    const transition = { seq: 6, state: 'prompt_delivering', reason: null, at: 'a', received_at: 'b' };
+    const frame = (vm: string | null) => ({
+      session: sessionRow({ org: ORG, wg: WG, me: { id: 'u' } } as never, {
+        session_id: S1,
+        state: 'prompt_delivering',
+        vm_id: vm,
+      }),
+      transition,
+    });
+    const tell = (data: unknown) => applyFrame(t.store, 'session', data, 0);
+    const shown = () => orgMonitoring(t.store.getState().monitoring, ORG).overview!.sessions[0]!.vm_id;
+    tell({ ...frame('vm-00000009'), vm_corrected: true });
+    expect(shown()).toBe('vm-00000009');
+    tell(frame(null));
+    tell(frame('vm-00000008'));
+    expect(shown()).toBe('vm-00000009');
+    // after a reconnect a correction may have been missed: the next frame names the VM again
+    applyFrame(t.store, 'hello', {}, 0);
+    tell(frame('vm-00000008'));
+    expect(shown()).toBe('vm-00000008');
   });
 });
 

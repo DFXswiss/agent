@@ -229,13 +229,20 @@ def _expire(context: Any, now: datetime, due: list[UUID]) -> set[UUID]:
     with context.pool.connection() as connection, connection.transaction():
         try_audit_lock(connection)
         found = connection.execute(
-            "SELECT id, org_id, wg_id, task_id, session_id, device_id, type, state, github_identity, triggered_by"
+            "SELECT id, org_id, wg_id, task_id, session_id, device_id, type, state, github_identity, triggered_by,"
+            " decided_at, started_at"
             f" FROM hub.operation WHERE id = ANY(%(due)s) AND ({OVERDUE_SQL} OR {LOST_SQL})"
             " ORDER BY created_at, id FOR UPDATE SKIP LOCKED",
             {**_limits(now), "due": due},
         ).fetchall()
         for row in found:
-            ref = replace(OperationRef(*row[:7]), github_identity=row[8], triggered_by=row[9])
+            ref = replace(
+                OperationRef(*row[:7]),
+                github_identity=row[8],
+                triggered_by=row[9],
+                accepted_at=row[10],
+                started_at=row[11],
+            )
             code = CODES[row[7]]
             connection.execute(
                 "UPDATE hub.operation SET state = 'expired', error_code = %s, finished_at = %s WHERE id = %s",
@@ -279,16 +286,11 @@ session on a retired device that is not stored as ended, which a skipped write l
 (`RETIRED_SQL`). The literal states are those of the partial indexes."""
 PAGE = 100
 """The tasks one read of the comparison derives."""
-NO_JIT = "SET LOCAL jit = off"
-"""A page is read without JIT compilation: with hundreds of retired devices the planner's estimate of `RETIRED_SQL`
-passes the server's JIT threshold, and compiling takes longer than the read (as `agent_hub.orchestration.passes`)."""
 
 
 def _active(connection: Any, after: UUID | None) -> list[UUID]:
-    """The page of `ACTIVE_SQL` after the task `after`, in a transaction of its own (`NO_JIT`)."""
-    with connection.transaction():
-        connection.execute(NO_JIT)
-        return [row[0] for row in connection.execute(ACTIVE_SQL, {"after": after, "page": PAGE}).fetchall()]
+    """The page of `ACTIVE_SQL` after the task `after`."""
+    return [row[0] for row in connection.execute(ACTIVE_SQL, {"after": after, "page": PAGE}).fetchall()]
 
 
 def _lagging(context: Any, now: datetime) -> dict[UUID, bool]:

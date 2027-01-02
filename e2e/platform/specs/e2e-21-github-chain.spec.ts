@@ -193,17 +193,13 @@ test('@E2E-21 @R-6.3 @R-9.2 @R-9.3 @R-9.5 @R-10.11 @R-11.1 @R-11.8 @R-11.9 @R-14
   );
   for (const op of operations) {
     expect(await operationStates(orchestrator, op.id)).toEqual(['received', 'accepted', 'executing', 'succeeded']);
-    // the lifecycle audits in order; a read of the operation by the browser (`read.operation`, read log) may come
-    // between them, whenever the open task shows the operation
+    // the operation leaves one audit row, the one of its end (ADR-063 section 4); a read of it by the browser
+    // (`read.operation`, read log) may come beside it, whenever the open task shows the operation
     const audit = await operationAudit(orchestrator, op.id);
     expect(
       audit.filter((action) => !action.startsWith('operation.')).every((action) => action === 'read.operation'),
     ).toBe(true);
-    expect(audit.filter((action) => action.startsWith('operation.'))).toEqual([
-      'operation.accepted',
-      'operation.executing',
-      'operation.succeeded',
-    ]);
+    expect(audit.filter((action) => action.startsWith('operation.'))).toEqual(['operation.succeeded']);
   }
   const devices = await orchestrator.hubQuery<{ device_id: string }>(
     `SELECT DISTINCT device_id FROM hub.operation WHERE task_id = '${uuid(task)}'`,

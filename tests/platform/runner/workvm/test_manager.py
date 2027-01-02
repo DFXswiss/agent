@@ -940,8 +940,9 @@ def test_ensure_running_accepts_only_running_vms(world: World) -> None:
     assert world.run(body) == ["workvm_gone", "workvm_gone"]
 
 
-def test_idle_pass_stops_only_idle_vms_without_running_jobs(world: World) -> None:
-    """ADR-059 addendum 4: an idle VM is stopped (slot and RAM free, disk kept), never one with a running job."""
+def test_idle_pass_deletes_only_idle_vms_without_running_jobs(world: World) -> None:
+    """ADR-059 addendum 4 as amended by ADR-5782: an idle VM is deleted (slot, RAM and disk free), never kept stopped,
+    and never one with a running job."""
 
     async def body(vms: WorkVms) -> list[list[str]]:
         created = await request(vms)
@@ -958,7 +959,7 @@ def test_idle_pass_stops_only_idle_vms_without_running_jobs(world: World) -> Non
         stopped = await vms.idle_pass()
         vm = await records.get(vms.deps.db, created["workvm_id"])
         assert vm is not None
-        assert vm.state == "stopped"
+        assert (vm.state, vm.stopped_at) == ("deleted", None)
         assert await records.used_slots(vms.deps.db) == set()
         return [first, busy, stopped]
 
@@ -966,9 +967,9 @@ def test_idle_pass_stops_only_idle_vms_without_running_jobs(world: World) -> Non
     assert first == []
     assert busy == []
     assert len(stopped) == 1
-    assert world.vm_states() == [("created", None), ("stopped", "idle")]
-    assert ("stop", 0) in world.calls
-    assert not any(operation == "delete" for operation, _ in world.calls)
+    assert world.vm_states() == [("created", None), ("deleted", "idle")]
+    assert ("delete", 0) in world.calls
+    assert not any(operation == "stop" for operation, _ in world.calls)
     assert sum("runner.workvm job_lost job_id=" in line for line in world.logs) == 1
 
 
@@ -1950,18 +1951,18 @@ def test_a_vm_the_watcher_ended_before_keeps_its_disk(world: World) -> None:
     assert [row["state"] for row in rows(world)] == ["stopped"]
 
 
-def test_the_keep_time_of_a_stopped_vm_does_not_run_while_the_boundary_fails(world: World) -> None:
-    """No session can fetch its files meanwhile: a fault longer than the keep time took them with the idle pass."""
+def test_a_vm_the_guard_stopped_goes_only_once_the_boundary_holds_again(world: World) -> None:
+    """ADR-5782: a stopped VM has no keep time, but the idle pass deletes none while the boundary fails, however long
+    that lasts."""
 
     async def body(vms: WorkVms) -> tuple[list[str], list[str]]:
         await request(vms)
         world.boundary = False
         await vms.guard_pass()
-        world.now += timedelta(seconds=vms.deps.settings.keep_stopped_seconds + 60)
+        world.now += timedelta(days=2)
         await vms.guard_pass()
-        world.boundary = True
         kept = await vms.idle_pass()
-        world.now += timedelta(seconds=vms.deps.settings.keep_stopped_seconds)
+        world.boundary = True
         return kept, await vms.idle_pass()
 
     kept, later = world.run(body)

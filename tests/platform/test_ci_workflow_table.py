@@ -219,10 +219,143 @@ def test_brackets_need_a_job_that_deploys() -> None:
         ("deploy", {"run": "npm run test:e2e\nnpx wrangler deploy"}, False),
         ("test-and-deploy", {"run": "./all.sh && docker push image"}, False),
         ("deploy-check", {"run": "./all.sh"}, False),
+        ("deploy", {"uses": "golangci/golangci-lint-action@v6"}, False),
+        ("deploy", {"uses": "aquasecurity/trivy-action@v1"}, False),
+        ("deploy", {"uses": "wagoid/commitlint-github-action@v6"}, False),
+        ("deploy", {"uses": "ludeeus/action-shellcheck@v2"}, False),
+        ("deploy", {"uses": "o/deploy-test-action@v1"}, False),
+        ("deploy", {"uses": "actions/checkout@v4"}, True),
     ],
 )
 def test_a_job_is_a_deployment_by_what_it_does(name: str, step: dict[str, Any], expected: bool) -> None:
     assert m.deploys(name, {"steps": [step]}, {}) is expected
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "pytest",
+        "CI=1 pytest -q",
+        'CI="a b" pytest',
+        "uv run pytest",
+        "uv run --extra dev pytest",
+        "poetry run -C app pytest",
+        "timeout 600 pytest",
+        "coverage run -m pytest",
+        "cd app && python3.12 -m pytest",
+        "xvfb-run npx playwright test",
+        "timeout 600 npx jest",
+        "if ! npx eslint .; then exit 1; fi",
+        "docker run --rm img npx jest",
+        'docker run --rm img sh -c "npx jest --ci"',
+        "dotenv -- npx jest",
+        "npx jest@29",
+        "./node_modules/.bin/vitest run",
+        "npx tsc --noEmit",
+        "npx prettier --check .",
+        "npm test",
+        "npm run test:e2e",
+        "npm --prefix app run lint",
+        "pnpm -r test",
+        "pnpm --filter web type-check",
+        "yarn workspace web test",
+        "npm ci && npm test",
+        "go test ./...",
+        "cargo clippy",
+        "make check-deploy",
+        "make install test",
+        "timeout 60 make -C app test",
+        "./gradlew clean :app:testDebug",
+        "mvn -B verify",
+        "echo it's done; pytest",
+        "npm -w web test",
+        "pnpm -w test",
+        "npm --prefix ci test",
+        "npm --prefix ci exec jest",
+        "make deploy test",
+        # in a quoted text, also one that goes on in another line
+        'npm test"',
+        'npx concurrently "npm run lint" "npm test"',
+        'eval "make check-all"',
+        'ssh host "cd app && npm test"',
+        'output="$(npm test)"',
+        'echo "$(npm test)"',
+        'echo "## Tests" >> "$GITHUB_STEP_SUMMARY" && make check-all',
+        # behind a word that only looks like an installation
+        "docker compose run --rm ci npm test",
+        "docker run -w /ci node:22 npx jest",
+        "doppler run --config ci -- npm test",
+        "make test/unit",
+        "make check/unit",
+        "npm run test.unit",
+        "npm run test${{ matrix.suffix }}",
+        "npx jest-cli",
+        "turbo run test",
+        "turbo run build lint",
+        "npm run build:check",
+        "cargo xtask test",
+        "nx run-many -t test",
+        "deno test",
+        "cargo +nightly test",
+        "cargo fmt --check",
+        "node --test",
+        "python -m unittest",
+        "bundle exec rspec",
+        "./scripts/lint.sh",
+        "npm run ci:test",
+    ],
+)
+def test_a_command_that_tests_or_lints_is_a_check(line: str) -> None:
+    assert m.line_checks(line)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "",
+        "npx tsc",
+        "npx playwright install",
+        "npx wrangler deploy",
+        "npm run build",
+        "npm run deploy:test",
+        "npm --prefix test run deploy",
+        "npm run deploy -- test",
+        "npm ci",
+        "npm install eslint",
+        "pip install pytest ruff",
+        "uv tool install ruff",
+        "make deploy ENV=test",
+        "make -C test deploy",
+        "./gradlew publish -x test",
+        "mvn deploy -DskipTests",
+        'echo "make sure to check"',
+        "./ship.sh # after the lint",
+        "rm -rf node_modules/.cache/eslint",
+        "docker push image:test",
+        "docker push org/eslint",
+        "git push origin lint",
+        "npm publish --tag test",
+        "yarn deploy test",
+        "dotnet publish -o test",
+        "make deploy test-env",
+        "npm run build:test",
+        "npm run migrate:test",
+        "make build-test",
+        "npm run build -w test",
+        "npm -w test run build",
+        "yarn workspace test deploy",
+        "cargo build --target test",
+        "npx cypress install",
+        "aws s3 cp dist s3://b/eslint",
+    ],
+)
+def test_a_command_that_only_names_a_check_is_none(line: str) -> None:
+    assert not m.line_checks(line)
+
+
+def test_many_options_of_a_command_are_read_at_once() -> None:
+    """A pattern with nested repeats took a time that doubled with each option."""
+    assert not m.line_checks("npm " + "-a b " * 2000 + "run build")
 
 
 def test_no_job_of_a_release_check_is_a_deployment() -> None:
@@ -276,8 +409,114 @@ def test_the_measurement_keeps_the_tests_of_a_called_workflow_apart() -> None:
     patterns = m.job_patterns(row, CALLED)
     jobs = [job("Ship / test", T0, T90), job("Ship / Push (arm)", T90, T300)]
     assert m.spans(run(0, "push", "main"), jobs, patterns) == ([0, "push", T0, T90], [0, "push", T90, T300])
-    assert m.leaves_checks(m.jobs_in(CALLED, ["caller.yml"]), CALLED, ["ship/push"])
-    assert not m.leaves_checks(m.jobs_in(CALLED, ["caller.yml"]), CALLED, ["ship/push", "ship/test"])
+    caller = m.jobs_in(CALLED, ["caller.yml"])
+    assert m.check_paths(caller, CALLED, ["ship/push"]) == ["ship/test"]
+    assert m.check_paths(caller, CALLED, ["ship/push", "ship/test"]) == []
+    foreign = {"name": "x", "files": ["foreign.yml"], "deploy_jobs": ["ship/deploy"], "cells": {"main": {}}}
+    jobs = [job("ship / test", T0, T90), job("ship / deploy", T90, T300)]
+    assert m.spans(run(0, "push", "main"), jobs, m.job_patterns(foreign, CALLED))[1] == [0, "push", T90, T300]
+
+
+def test_a_job_that_could_be_a_check_by_its_name_counts_as_one() -> None:
+    def deployed(check: str, deploy: str, name: str, matrix: Any = None) -> bool:
+        strategy = {"strategy": {"matrix": matrix}}
+        inner = {"jobs": {"test": {"name": check, **strategy}, "push": {"name": deploy}}}
+        files = {"x.yml": {"jobs": {"ship": {"uses": "./.github/workflows/in.yml"}}}, "in.yml": inner}
+        patterns = m.job_patterns({"files": ["x.yml"], "deploy_jobs": ["ship/push"]}, files)
+        return any(re.fullmatch(pattern, f"ship / {name}") for pattern in patterns)
+
+    assert not deployed("Run tests", "Run ${{ matrix.target }}", "Run tests")
+    assert not deployed("Run tests", "Run ${{ matrix.target }}", "Run tests (arm)", {"os": ["arm", "x64"]})
+    assert not deployed("Package", "Package (arm, 22)", "Package (arm, 22)", {"os": ["arm"], "node": [20, 22]})
+    assert deployed("Run tests", "Run ${{ matrix.target }}", "Run web")
+    # the check may have any name, so a name that is not fixed proves nothing
+    assert not deployed("${{ matrix.name }}", "Run ${{ matrix.target }}", "Run web")
+    assert not deployed("${{ matrix.name }}", "Deploy", "Deploy")
+    assert not deployed("${{ matrix.name }}", "Deploy", "Deploy", {"name": "${{ fromJSON(inputs.names) }}"})
+    assert not deployed("${{ matrix.name }}", "Deploy", "Deploy", {"name": ["unit"], "include": [{"name": "Deploy"}]})
+    # the matrix lists the names, and the deployment has none of them
+    assert deployed("${{ matrix.name }}", "Deploy", "Deploy", {"name": ["unit", "e2e"], "include": [{"os": "arm"}]})
+
+
+@pytest.mark.parametrize(
+    ("name", "matrix", "could_be"),
+    [
+        ("Package", None, False),
+        ("Package", {"os": ["arm", "x64"]}, False),
+        ("Package", {"include": [{"os": "arm"}, {"os": "x64"}]}, False),
+        ("Package", {"os": ["arm"], "include": [{"os": "x64"}, {"os": "arm", "fast": True}]}, False),
+        ("Package", {"os": ["arm", "prod"], "exclude": [{"os": "prod"}]}, False),
+        ("Package", {"os": ["arm"], "node": "${{ fromJSON(inputs.node) }}"}, False),
+        ("${{ matrix.n }}", {"include": [{"n": "Package"}]}, False),
+        ("${{ matrix.suite.name }}", {"suite": [{"name": "unit"}]}, False),
+        ("Package", "${{ fromJSON(inputs.matrix) }}", True),
+        ("Package", {"os": "${{ fromJSON(inputs.os) }}"}, True),
+        ("Package", {"os": "${{ fromJSON(inputs.os) }}", "include": [{"os": "arm"}]}, True),
+        ("Package", {"include": "${{ fromJSON(inputs.jobs) }}"}, True),
+        ("Package", {"os": [{"name": "prod"}]}, True),
+        ("Package", {"os": ["arm"], "include": [{"os": "prod"}]}, True),
+        ("Package", {"os": ["prod"], "include": [{"os": "prod", "fast": True}]}, True),
+        ("Package (${{ matrix.os }})", {"os": ["arm", "prod"]}, True),
+        ("${{ matrix.suite.name }}", {"suite": [{"name": "Package (prod)"}]}, True),
+    ],
+)
+def test_a_check_has_the_names_its_matrix_gives_it(name: str, matrix: Any, could_be: bool) -> None:
+    check = {"name": name, "strategy": {"matrix": matrix}}
+    files = {"x.yml": {"jobs": {"test": check, "push": {"name": "Package (prod)", "steps": []}}}}
+    (pattern,) = m.job_patterns({"files": ["x.yml"], "deploy_jobs": ["push"]}, files)
+    assert (re.fullmatch(pattern, "Package (prod)") is None) is could_be
+
+
+def test_the_values_of_a_matrix_stand_in_a_name_as_github_writes_them() -> None:
+    def names(name: str, matrix: Any) -> str:
+        return str(m.listed([(name, {"strategy": {"matrix": matrix}})], check=True))
+
+    assert re.fullmatch(names("Test", {"v": [1.0]}), "Test (1)")
+    assert re.fullmatch(names("Test", {"v": [3.12], "fast": [False]}), "Test (3.12, false)")
+    assert not re.fullmatch(names("Test", {"v": [1]}), "Test")  # GitHub always adds the values to a fixed name
+    # a job of another repository's workflow may call one itself
+    foreign = {"files": ["foreign.yml"], "deploy_jobs": ["ship/deploy"]}
+    assert re.fullmatch(m.job_patterns(foreign, CALLED)[0], "ship / deploy / push")
+
+
+def test_a_check_of_any_name_is_told_apart_from_a_deployment_elsewhere() -> None:
+    checks = {"jobs": {"any": {"name": "${{ inputs.name }}"}}}
+    files = {
+        **CALLED,
+        "qa.yml": checks,
+        "x.yml": {
+            "jobs": {
+                "qa": {"name": "QA", "uses": "./.github/workflows/qa.yml"},
+                "ship": {"name": "Ship", "uses": "./.github/workflows/release.yml"},
+                "top": {"name": "${{ inputs.name }}"},
+            }
+        },
+    }
+    patterns = m.job_patterns({"files": ["x.yml"], "deploy_jobs": ["ship/push"]}, files)
+    jobs = [job("QA / Push", T0, T90), job("Ship / test", T0, T90), job("Push", T0, T90), job("Ship / Push", T90, T300)]
+    assert m.spans(run(0, "push", "main"), jobs, patterns) == ([0, "push", T0, T90], [0, "push", T90, T300])
+
+
+def test_a_build_is_exempt_when_the_job_that_waits_for_it_calls_a_named_deployment() -> None:
+    def errors(ship: str, *paths: str, build: Any = None) -> list[str]:
+        jobs = {"build": build or {"steps": [{"run": "npm run build"}]}, "ship": {"needs": "build", "uses": ship}}
+        files = {**CALLED, "x.yml": {"jobs": jobs}}
+        found: list[str] = m.deploy_errors({"name": "x", "files": ["x.yml"], "deploy_jobs": [*paths]}, files)
+        return found
+
+    here, foreign = "./.github/workflows/release.yml", "o/r/.github/workflows/release.yml@v1"
+    assert errors(here, "build", "ship/push") == []
+    assert errors(foreign, "build", "ship/deploy") == []
+    # nothing the record names is deployed by the job that waits for the build
+    for ship in (here, foreign):
+        assert "the job build carries out no deployment" in errors(ship, "build")[0]
+    # a job of the same name in another workflow is another job
+    other = {"rel": {"uses": "./.github/workflows/caller.yml"}}
+    files = {**CALLED, "x.yml": {"jobs": {**other, "build": {}, "ship": {"needs": "build", "uses": here}}}}
+    row = {"name": "x", "files": ["x.yml"], "deploy_jobs": ["build", "rel/ship/push"]}
+    assert m.deploy_errors(row, files) == ["x: the job build carries out no deployment, or has checks in it"]
+    # the jobs of a build in another repository cannot be read
+    assert "the job build" in errors(here, "build", "ship/push", build={"uses": foreign})[0]
 
 
 def test_a_malformed_record_fails_by_name_and_computes_nothing(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -316,7 +555,9 @@ def test_a_wrong_record_is_named() -> None:
     assert m.record_errors(record(PR={"runs": [run, run]})) == ["check, PR: a run is recorded twice"]
     assert m.record_errors(record(PR={"runs": [[1, "push", T90, T0]]})) == ["check, PR: run 1 ends before it starts"]
     assert m.record_errors(record(PR={"runs": [run], "mean": "1.0"})) == ["check, PR: a reading beside recorded runs"]
-    assert "no time in minutes" in m.record_errors(record(PR={"mean": "about 5"}))[0]
+    for mean in ("about 5", 2.2, 2):  # a number is not exact: 2.2 would be shown as 2.3
+        assert "no time in minutes" in m.record_errors(record(PR={"mean": mean}))[0]
+    assert m.cell_text({"mean": "2.2"}) == "2.2 min"
     many = [[n, "push", T0, T90] for n in range(21)]
     assert m.record_errors(record(PR={"runs": many})) == ["check, PR: 21 runs, at most 20"]
     assert m.record_errors(record(other={})) == ["check, other: no column of the table"]
@@ -425,7 +666,9 @@ def test_where_a_workflow_starts_is_held_against_the_table() -> None:
     assert errors({"push": {"tags": ["v*"]}}) == []
     assert errors(["pull_request"]) == starting("PR")
     assert errors({"pull_request": {"branches": "staging"}}) == starting("staging")
-    assert errors({"pull_request": {"types": ["closed"]}}) == []
+    # the close of a pull request starts a job as well, unless it only calls skipped ones as a canceller does
+    assert errors({"pull_request": {"types": ["closed"]}}) == starting("PR")
+    assert errors({"pull_request": {"types": ["closed"]}}, {"a": {"if": False}}) == []
     assert errors({"schedule": [{"cron": "1 * * * *"}]}) == starting("schedule")
     assert errors({"workflow_call": None}) == []
     # a job that is skipped or calls only such jobs starts nothing; what a condition leaves open is not judged
@@ -485,6 +728,36 @@ def test_a_total_is_red_only_for_a_change_that_made_its_own_workflow_slower() ->
     assert m.judge(rows("2.5", "2.0"), rows("2.0", "3.0"), touched) == ([], text)
 
 
+def test_a_first_measurement_does_not_make_a_total_red() -> None:
+    def rows(**means: str | None) -> dict[str, Any]:
+        cells = {name: {"PR": {"mean": mean} if mean else {}} for name, mean in means.items()}
+        return {"rows": [{"name": name, "files": [f"{name}.yml"], "cells": cell} for name, cell in cells.items()]}
+
+    base = rows(a="1.0", b=None)
+    text = ["b, PR: 9.5 min, at most 3 min", "Total, PR: 10.6 min, at most 10 min"]
+    assert m.judge(rows(a="1.1", b="9.5"), base, {"a.yml"}) == ([], text)
+    # over the limit without it as well
+    assert m.judge(rows(a="10.1", b="9.5"), base, {"a.yml"})[0] == [
+        "a, PR: 10.1 min, at most 3 min",
+        "Total, PR: 19.6 min, at most 10 min",
+    ]
+
+
+def test_a_change_of_a_called_workflow_counts_for_its_callers() -> None:
+    files = {"top.yml": {"jobs": {"a": {"uses": "./.github/workflows/caller.yml"}}}, **CALLED}
+    assert m.with_callers({"release.yml"}, files) == {"release.yml", "caller.yml", "top.yml"}
+    assert m.with_callers(set(), files) == set()
+
+
+def test_a_base_that_cannot_be_read_leaves_the_change_unjudged(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    git = m.git
+    monkeypatch.setattr(m, "git", lambda root, *args: None if args[0] == "show" else git(root, *args))
+    assert m.main(["--root", str(repo), "check", "--base", "develop"]) == 2
+    assert "the change against develop could not be read" in capsys.readouterr().out
+
+
 def test_the_check_reads_the_base_from_git(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     m.write(repo, record(PR={"mean": "4.0"}, develop={"mean": "2.9"}))
     assert m.main(["--root", str(repo), "check", "--base", "develop"]) == 0
@@ -534,18 +807,20 @@ def test_the_action_runs_the_script_of_its_own_commit_and_no_code_of_the_checkou
 
 def test_a_job_of_a_called_workflow_or_a_matrix_is_known_by_its_name() -> None:
     jobs = [job("Deploy app / push", T0, T90), job("Deploy app (arm)", T90, T300), job("Deploy apples", T0, T90)]
-    assert m.spans(run(1, "push", "main"), jobs, [m.listed(["Deploy app"])]) == (
+    assert m.spans(run(1, "push", "main"), jobs, [m.listed([("Deploy app", {"uses": "x"})])]) == (
         [1, "push", "2027-01-01T10:00:01Z", T90],
         [1, "push", T0, T300],
     )
 
 
 def test_an_expression_in_the_name_of_a_deployment_job_stands_for_any_text() -> None:
-    pattern = m.listed(["Deploy ${{ matrix.app }} (${{ matrix.os }})"])
+    pattern = m.listed([("Deploy ${{ matrix.app }} (${{ matrix.os }})", {})])
     assert re.fullmatch(pattern, "Deploy web (linux/arm64)")
     assert not re.fullmatch(pattern, "Test web (linux/arm64)")
-    # such a name alone would name every job, so its time counts as a check
-    assert m.listed(["${{ matrix.name }}"]) is None
+    # such a name alone would name every job, so its time counts as a check, unless the matrix lists its values
+    assert m.listed([("${{ matrix.name }}", {})]) is None
+    pattern = m.listed([("${{ matrix.name }}", {"strategy": {"matrix": {"name": ["Web", True]}}})])
+    assert [name for name in ("Web", "true", "Test") if re.fullmatch(pattern, name)] == ["Web", "true"]
     row = {"files": ["x.yml"], "deploy_jobs": ["deploy", "gone"]}
     assert m.job_patterns(row, {"x.yml": {"jobs": {"deploy": {"name": "${{ matrix.name }}"}}}}) == []
 

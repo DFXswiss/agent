@@ -95,12 +95,14 @@ The owner decided the shape and the limits on that day, for every repository tha
    A value over a limit is an open defect, repaired by making the run faster, never by dropping a test or hiding a workflow.
    It holds a pull request only when that pull request changes the workflow and makes it slower, so a repository over a limit is not blocked before its repair.
    A time the base did not measure proves nothing slower and is an open defect; a new workflow brings all of its time.
+   The same holds for a total that is over the limit only with such a time.
 8. `scripts/ci_workflow_table.py` makes the table from `docs/ci-workflow-runs.json`, renews the times from the newest 20 successful first attempts per cell, and checks both files.
    The start and end of each run are recorded, so every mean can be computed again.
 9. The budget of 10 runner minutes ([ADR-3413](3413-every-a38-repository-states-its-ci-runner-budget.md)) stays beside these limits: it counts the seconds of every job on a runner, parallel ones each, and no wait.
 10. The light check of every repository holds the table and its limits with that script.
     Here it runs with the guards of what a change touches (`scripts/light_consistency.py`).
     A pull request is red for an error of the table it brings itself; one its base already has is an open defect, and on a branch without a base every error is red.
+    The test of the recorded starts in this repository holds to the same: it fails no change that touches none of the files it compares.
     A value over a limit counts as point 7 says.
     A workflow that certainly starts by itself has a cell there; a start that hangs on a job condition the script cannot read is left to the reviews.
     A workflow switched off on GitHub stands under `disabled` in the record, with the day that was read, because its file does not show it.

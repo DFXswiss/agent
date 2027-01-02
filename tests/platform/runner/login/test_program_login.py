@@ -24,12 +24,14 @@ import pytest
 from agent_cli.account_login import Mailbox
 from agent_runner.credentials import program_records
 from agent_runner.credentials.cache import CredentialUnavailable
-from agent_runner.login import program_login
+from agent_runner.login import program_login, slots
 from agent_runner.login.automation import AutomationFailed, DeviceCode, Plan
 from agent_runner.login.relay import LoginOptions
 from agent_runner.quota import after_login
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
+
+from ..credentials.kit import every_place
 
 URL = "https://auth.provider.example/codex/device"
 CODE = "ABCD-EFGHJ"
@@ -129,11 +131,21 @@ class Flow:
     def remaining(self) -> float:
         return self.left
 
+    def lives_until(self, expires_at: str) -> None:
+        raise AssertionError(f"no wait for a place here: {expires_at}")
+
     async def sleep(self, seconds: float) -> None:
         del seconds
 
     async def respond(self, body: dict[str, Any], *, final: bool = False, to: Any = None) -> None:
         self.answers.append((dict(body), final))
+
+
+class Hub:
+    """A hub that gives every automatic login its place at once (`login.slots`)."""
+
+    async def request(self, _method: str, _target: str, body: dict[str, Any]) -> dict[str, Any]:
+        return every_place(body)[1]
 
 
 named: list[str | None] = []
@@ -390,6 +402,7 @@ def test_a_program_that_ends_although_its_page_failed_is_checked_like_the_automa
 
     monkeypatch.setattr(program_login, "_plan", plan)
     monkeypatch.setattr(requests, "_automate", automate)
+    monkeypatch.setattr(slots, "runtime", lambda _context: SimpleNamespace(client=Hub()))
     monkeypatch.setattr(program_records, "store_login", store)
     token = jwt({"exp": EXP, "https://api.openai.com/profile": {"email": address}})
     body: dict[str, Any] = {"kind": "openai_subscription", "mode": "automatic", "extended": True}
