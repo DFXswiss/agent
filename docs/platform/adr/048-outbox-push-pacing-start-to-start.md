@@ -361,6 +361,11 @@ Without `later` the devices push as an older runner does.
 | two threads | push with `later` | 1,046 | 0 | 149 ms | 417 ms | 484 ms |
 | two threads | question for the answer | 1,321 | 0 | 87 ms | 267 ms | 303 ms |
 
+Open: a single statement of a push can still take longer than 500 ms, after its request is answered.
+It is the wait for the audit lock, and it was seen only beside other work in the hub's process.
+Statements over 500 ms of all calls together, without and with `later`: 0 and 0 without other work, 3 and 4 beside one thread, 26 and 12 beside two.
+With `later` two of the 4 were of pushes, the longest 1,480 ms; beside two threads the longest of a push was 2,257 ms (2,643 ms without `later`).
+
 Rejected:
 
 - A request for the answer that the hub holds until the push is stored: it would need a maximum above the 500 ms of [ADR-4525](4525-every-endpoint-has-its-own-maximum-response-time.md), and the wait would only have moved.
