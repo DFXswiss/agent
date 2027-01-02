@@ -1453,8 +1453,8 @@ def _ended(known: dict[str, bool | None], account: str) -> dict[str, bool | None
 
 def _keep(context: Any, scope: github_access.Scope) -> None:
     """Ask GitHub what the installations reach and may do, after a delivery about one (`installation_told`; also in a
-    pass something else began before the one that delivery waits for, `Spacing`) and else when due, and keep a new answer
-    (`keep_installed`).
+    pass something else began before the one that delivery waits for, `Spacing`) and else when due, and keep a new
+    answer (`keep_installed`).
 
     The timed ask is the safety net of these deliveries, so a changed answer without one is a defect of the event path
     and logged as such (`UNTOLD`, KONZEPT E-105 point 6), also when the ask of another job found it first. The pass

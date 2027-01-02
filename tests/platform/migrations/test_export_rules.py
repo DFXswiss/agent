@@ -70,8 +70,9 @@ def select_into(body: str) -> bool:
 ANY_DROP = re.compile(r"\bDROP\s+TABLE\b", re.IGNORECASE)
 ANY_RENAME = re.compile(r"\bALTER\s+TABLE\b[^;]*?\bRENAME\s+TO\b", re.IGNORECASE)
 SET_SCHEMA = re.compile(r"\bSET\s+SCHEMA\b", re.IGNORECASE)
-DYNAMIC = re.compile(r"\bEXECUTE\s+(?!FUNCTION\b|PROCEDURE\b|ON\b)[^;]*", re.IGNORECASE)
-"""Dynamic SQL up to the end of its statement; not a trigger's `EXECUTE FUNCTION` or a `GRANT EXECUTE ON`."""
+DYNAMIC = re.compile(r"\bEXECUTE\s+(?!FUNCTION\b|PROCEDURE\b|ON\b)(?:'[^']*'|[^;'])*", re.IGNORECASE)
+"""Dynamic SQL up to the end of its statement, over a semicolon within its strings; not a trigger's
+`EXECUTE FUNCTION` or a `GRANT EXECUTE ON`."""
 KEEPS_TABLE = re.compile(r"\b(?:ALTER|LOCK)\s+TABLE\b", re.IGNORECASE)
 DYNAMIC_TABLE = re.compile(r"TABLE(?!_name\b)|RENAME|SCHEMA", re.IGNORECASE)
 """Dynamic SQL is read as no table statement when, without its `ALTER TABLE`s and `LOCK TABLE`s, it holds none of these
