@@ -2916,9 +2916,8 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   switch); a restore names in its note the `github.checkout` of each branch and what git did not hold, and the session
   checks the code out itself; an archive whose transcript and `unsaved` are unchanged ends there (and for a `working` session whose conversation ends with a final answer and did not change
   since its export before, the guest is asked to end the turn, `end_turn`, §6.3); a refusal names the guest's cause in
-  the log (`detail.cause`; `unknown` from an older guest or for an error it does not name); gzip level 6, pieces of 256 KiB,
-  or of 1 MiB over a link that proved fast (`archive.PIECE_BYTES`, `archive.LARGE_PIECE_BYTES`, `contexts.pace`; the
-  limit of a chunk is 2 MiB)
+  the log (`detail.cause`; `unknown` from an older guest or for an error it does not name); gzip level 6, pieces of 256 KiB
+  (`archive.PIECE_BYTES`; 2 MiB, the limit of a chunk, before #2766)
   sealed with `k_ctx` under the workgroup's current epoch (`crypto.context`); signed manifest; local cache
   `<home>/contexts/` (`CONTEXT_CACHE_MIB`, 20480).
   No step blocks
@@ -5369,8 +5368,9 @@ moved it to `resuming` and no request went to a guest since; one resume of a ses
 transition with the reason `terminal_wake` (a resume for a monitor run or a platform prompt, also a
 notice of the conflict watch or of a merge obligation, a fix order and the continuation after a model error, carries
 `platform_wake` and ends the same way, ADR-1495 section 7), kept as the row's
-`resume_reason` - and its pane awaited (180 s from the start of the request, the resume included, so the answer comes
-while the window still waits; a resume that takes longer goes on): once its guest reports the
+`resume_reason` - and its pane awaited (180 s from the start of the request, the resume and every lookup of the right and
+of the pane included, so the answer comes while the window still waits; a pane found only later is not granted; a resume
+that takes longer goes on, and the log names its error): once its guest reports the
 resumed agent ready (`prompt_delivering`, no transition from `resuming`) the journal makes it `idle`
 (`sessions/journal.py`), also when the window closed meanwhile; else `failed no_terminal`.
 The VM's host key (`agent-guest-attach.sh hostkey` over `limactl shell`; `failed
@@ -7479,6 +7479,12 @@ the keys only while the session runs; the guest ends the orchestrator only when 
 when the runner ends it).
 The runner deletes the row once the session ended or its pairing moved to the next main session (§17.7), together with a checkpoint still due
 for it and a terminal noted as open from before the pairing, whose end would ask for one.
+A session that once was the orchestrator never gets a checkpoint either: it keeps a mark in `runner.orchestrator_session` (runner migration `20270102034527_orchestrator_session`) that outlasts the row, so nothing that arrives late asks for one.
+The mark is written with the pairing, and for a takeover (§17.7) before the new session's guest gets the state.
+It ends a request still due, and one that arrives at the same moment holds neither the wipe of the task nor the next session's start.
+Since the turns of such a session make no request, a session that worked is held on its VM and its device (`workspace_incomplete`), whatever an earlier checkpoint said; the switch to a new golden still moves an orchestrator whose state is kept (§17.7).
+An export that began before the pairing is checked again in the transaction that would store its checkpoint: the archive is dropped, and its answer about the workspace does not count.
+A session at rest is reported without waiting for a request from before the pairing, which is never taken.
 A person's terminal on it is counted and held like on every main session (ADR-4681 section 8); what was known of its workspace before ends with it, and the runner reports `unknown`.
 The relay also stops once the verified log no longer shows the organization private with the task owner as
 its only user (§17.2), and only the pairing's own key (`Agent-Key` = `agent.<pairing id hex>`) is relayed.

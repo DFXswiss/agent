@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 95 | 24 | 95 | 214 |
 | total | 427 | 69 | 113 | 609 |
 
-609 items in 1096 modules; 570 modules decide nothing (their line in the module table names why).
+609 items in 1101 modules; 574 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -140,6 +140,8 @@ On 2027-01-02 two names the guard's lists had held as deciding nothing got the s
 `_scheduled` of `src/agent_runner/model/retry.py` takes the device's own waits and counts when the hub sends no schedule: MQ-37, verdict "moves", WP-22.
 `RECEIPT_S` of `src/agent_runner/sync/push.py` is the age of an item up to which a conflict whose receipt the hub deleted is repaired instead of stopping the push: CT-26, verdict "moves", WP-17.
 No item and no module line was added, and the figures were counted again from the summary and the module table, which held two module lines more than the counts above said, one of them without an item: 609 items, 1096 module lines, of which 570 name no item.
+On 2027-01-02 the module lines of `src/agent_runner/jsontext.py` and `src/agent_runner/workvm/browser_rules.py`, which #5582 had added to the detail files alone, were added; neither names an item.
+The figures were counted again, with module lines no count above included: 609 items, 1101 module lines, of which 574 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -2048,7 +2050,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: choose, fallback, retry-policy, threshold
-  - Where: `src/agent_runner/github/fork.py` `route` (269), `pull_route` (296), `find` (210), `ensure` (332), `_ready` (319), `sync` (359), `may_push` (145), `READY_DELAYS` (57); `src/agent_runner/github/branch_home.py` `writes_here` (96), `changes_here` (126), `_place` (153), `_decided` (172)
+  - Where: `src/agent_runner/github/fork.py` `route` (277), `pull_route` (304), `find` (218), `ensure` (343), `_ready` (330), `sync` (370), `may_push` (153), `READY_DELAYS` (59); `src/agent_runner/github/branch_home.py` `writes_here` (104), `changes_here` (134), `_place` (161), `_decided` (180)
   - Decides: that a write goes through a fork once the hub named no account that writes the repository.
     `branch_home.writes_here` asks `GET /v1/device/core-writer/{owner}/{name}` and carries the answer out.
     Without a decision of the hub it refuses the operation; it reads nothing at GitHub.
@@ -2433,7 +2435,7 @@ covers that.
   - Verdict: moves
   - Kind: local-state, schedule
   - Where: `src/agent_runner/orchestrator/work.py` `sweep` (289), `revoked` (280); `src/agent_runner/orchestrator/store.py` `forget` (71), `session_ids` (79), `RELAYING` (15)
-  - Decides: That a session with an orchestrator row of any state is never suspended when idle and never checkpointed (a due checkpoint is cleared), and when the row and the guest's orchestrator are ended (session ended, or the hub listed `revoked`).
+  - Decides: That a session with an orchestrator row of any state is never suspended when idle, that one that is or was the orchestrator is never checkpointed (`mark` in `runner.orchestrator_session`, `contexts.store.storable`; a due checkpoint is cleared) and is held on its VM once it worked, and when the row and the guest's orchestrator are ended (session ended, or the hub listed `revoked`).
   - Package: WP-13
 - ID: MI-25
   - Risk: medium
@@ -6030,6 +6032,8 @@ covers that.
   - Items: none - starts the task of `release_order.py`
 - Module: `src/agent_runner/install/update.py`
   - Items: MI-35
+- Module: `src/agent_runner/jsontext.py`
+  - Items: none - formal check of a JSON value
 - Module: `src/agent_runner/lifecycle.py`
   - Items: none - own process lifecycle
 - Module: `src/agent_runner/login/__init__.py`
@@ -7052,6 +7056,8 @@ covers that.
   - Items: RV-12, WV-32, WV-35
 - Module: `src/agent_runner/workvm/browser_records.py`
   - Items: none - store rows only
+- Module: `src/agent_runner/workvm/browser_rules.py`
+  - Items: none - formal argument rules of the browser tools
 - Module: `src/agent_runner/workvm/calls.py`
   - Items: none - carries the calls of a work VM the hub placed on another device (ML-18) over the phase `calls` of the device sockets and hands the call key from the source to the target sealed and signed; it decides nothing: the placement and the admission of each end are the hub's (transport, format)
   - `KEY_SECONDS` (transport): how long the target waits for the key record after its end paired before it leaves the stream

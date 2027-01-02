@@ -15,9 +15,10 @@
 - `context_pr_involvement` (ADR-650): registrations of every operation that touched a pull request
   (`involvement_work`, `pull_of_branch`, `read_before`, `unreported`, `involvement_state`).
 
-A session of the main orchestrator (a row in `runner.orchestrator`, 05-runner.md section 17.6) never becomes due:
-`mark_due`, `mark_periodic` and `mark_vm_due` leave it out, and `due` and `due_on_vm` never name it (also a checkpoint
-that was due before the session became the orchestrator).
+A session that is or was the main orchestrator (a row in `runner.orchestrator`, or the lasting mark in
+`runner.orchestrator_session`; 05-runner.md section 17.6) never becomes due: `mark_due`, `mark_periodic` and
+`mark_vm_due` leave it out, and `due` and `due_on_vm` never name it (also a checkpoint that was due before the session
+became the orchestrator). An export that began before asks `storable` before anything of it is stored.
 
 HOT-24 (ADR-093 addendum): a session *worked* when a prompt was accepted for it on this device (`runner.prompt_delivery`
 `accepted`, `_TURNS`). A request that ended for good is `drop_due` with an outcome: `dropped` (as before), `nothing`
@@ -91,8 +92,17 @@ OBJECT_COLUMNS = (
 )
 
 
-_NOT_ORCHESTRATOR = "NOT EXISTS (SELECT 1 FROM runner.orchestrator o WHERE o.session_id = {column})"
-"""The session `{column}` is not the main orchestrator (05-runner.md section 17.6)."""
+_ORCHESTRATOR = (
+    "EXISTS (SELECT 1 FROM (SELECT session_id FROM runner.orchestrator"
+    " UNION ALL SELECT session_id FROM runner.orchestrator_session) o WHERE o.session_id = {column})"
+)
+"""The session `{column}` is or was the main orchestrator (05-runner.md section 17.6): its row goes with the end of the
+session, the mark stays (`orchestrator.store.mark`)."""
+_NOT_ORCHESTRATOR = "NOT " + _ORCHESTRATOR
+NEVER_TAKEN = _ORCHESTRATOR.format(column="c.session_id")
+"""No request of the `context_session` row `c` is ever taken, so nothing waits for one (`contexts.rest`, `pending`,
+`taskwipe.wipe.GATES`). One can still stand there: a mark that waited for the row while the session became the
+orchestrator (`orchestrator.store.mark`) does not see that in its own statement."""
 _TURNS = "(SELECT count(*) FROM runner.prompt_delivery d WHERE d.session_id = {column} AND d.state = 'accepted')"
 """The prompts accepted for the session `{column}` on this device (HOT-24: a session with none never worked)."""
 _ON_VM = "(SELECT s.vm_id FROM runner.session s WHERE s.id = {column})"
@@ -180,10 +190,12 @@ async def turn_ended(conn: AsyncConnection[Any], session_id: str, *, rests: bool
 
 async def forget_rest(conn: AsyncConnection[Any], session_id: str) -> None:
     """A person's terminal was attached to the resting session and is gone (`terminal_open` ends): nothing known of its
-    workspace holds any more, and a session that could never be checkpointed is asked again as well (`_SETTLED`)."""
+    workspace holds any more, and a session that could never be checkpointed is asked again as well (`_SETTLED`). A
+    checkpoint under way may have read the files before the person changed them, so its answer does not count (the next
+    `due_seq`), also for an orchestrator's session, which `mark_due` leaves out."""
     await conn.execute(
         "UPDATE runner.context_session SET rest_reported = NULL, workspace_state = NULL, impossible_turns = NULL,"
-        " terminal_open = false WHERE session_id = %s",
+        " due_seq = due_seq + 1, terminal_open = false WHERE session_id = %s",
         (session_id,),
     )
 
@@ -301,6 +313,18 @@ async def current(conn: AsyncConnection[Any], session_id: str) -> DueSession | N
     return None if row is None else DueSession(**row)
 
 
+async def storable(conn: AsyncConnection[Any], session_id: str) -> bool:
+    """Whether a checkpoint of the session may be stored: it neither is nor was the main orchestrator. The caller's
+    export had a request, so the session has a row here, which stays locked until the transaction ends; a session that
+    becomes the orchestrator writes the same row first (`orchestrator.store.mark`). So either that came first and is
+    seen here, or the checkpoint is stored before it and holds nothing of the orchestrator."""
+    await conn.execute("SELECT 1 FROM runner.context_session WHERE session_id = %s FOR UPDATE", (session_id,))
+    # a statement of its own: it sees what was committed while the one before waited for the lock
+    cur = await conn.execute(f"SELECT {_NOT_ORCHESTRATOR.format(column='%s::uuid')}", (session_id,))
+    row = await cur.fetchone()
+    return row is not None and bool(row[0])
+
+
 async def mark_vm_due(conn: AsyncConnection[Any], vm_id: str, at: datetime) -> int:
     """Every main session on the VM that has not ended becomes due (before the VM stops or goes away, a new request:
     `_NEXT_REQUEST`), except one that can never be checkpointed and has not worked since (`_SETTLED`)."""
@@ -332,9 +356,11 @@ async def due_on_vm(conn: AsyncConnection[Any], vm_id: str, *, worked: bool = Fa
 
 
 async def pending(conn: AsyncConnection[Any], session_id: str) -> bool:
-    """Whether a checkpoint of the session is due (not taken, dropped or given up yet)."""
+    """Whether a checkpoint of the session is due (not taken, dropped or given up yet) and can be taken."""
     cur = await conn.execute(
-        "SELECT 1 FROM runner.context_session WHERE session_id = %s AND due_at IS NOT NULL", (session_id,)
+        "SELECT 1 FROM runner.context_session c WHERE c.session_id = %s AND c.due_at IS NOT NULL"
+        f" AND NOT {NEVER_TAKEN}",
+        (session_id,),
     )
     return await cur.fetchone() is not None
 
@@ -443,7 +469,10 @@ async def checkpoint_holds(conn: AsyncConnection[Any], session_ids: list[str]) -
     object in the local cache and no restore from that object failed here before) or when it has nothing to save
     (it never worked, or its newest request found no complete turn: `nothing`, HOT-24), else the hold reason
     `checkpoint_due`, `checkpoint_missing`, `workspace_incomplete` (ADR-093 section 1) or `checkpoint_impossible`
-    (never savable on this VM, HOT-24). A session never checkpointed here is `checkpoint_missing` when it worked."""
+    (never savable on this VM, HOT-24). A session never checkpointed here is `checkpoint_missing` when it worked. One
+    that is or was the main orchestrator and worked is `workspace_incomplete`, whatever an earlier checkpoint said: its
+    turns make no request, so nothing tells what they left (05-runner.md section 17.6). A switch to a new golden still
+    moves the orchestrator whose state is kept (`orchestrator.vm_retire.checkpoints` vouches for it)."""
     if not session_ids:
         return {}
     cursor = conn.cursor(row_factory=dict_row)
@@ -451,6 +480,7 @@ async def checkpoint_holds(conn: AsyncConnection[Any], session_ids: list[str]) -
         "SELECT ids.sid::text AS session_id, c.session_id IS NOT NULL AS known, c.due_at IS NOT NULL AS due,"
         f" c.archive_sha256, c.checkpoint_state, {_TURNS.format(column='ids.sid')} AS turns,"
         f" c.impossible_vm_id IS NOT DISTINCT FROM {_ON_VM.format(column='ids.sid')} AS here,"
+        f" {_ORCHESTRATOR.format(column='ids.sid')} AS orchestrator,"
         " EXISTS (SELECT 1 FROM (SELECT o.object_id FROM runner.context_object o WHERE o.session_id = c.session_id"
         " AND o.kind = 'context' ORDER BY o.created_at DESC, o.object_id DESC LIMIT 1) newest"
         " WHERE NOT EXISTS (SELECT 1 FROM runner.context_session f WHERE f.task_id = c.task_id"
@@ -480,12 +510,13 @@ async def saved_since(conn: AsyncConnection[Any], session_ids: list[str], at: da
 def _hold(row: Mapping[str, Any]) -> str | None:
     """The hold reason of one row of `checkpoint_holds` (None: nothing holds)."""
     state = row["checkpoint_state"]
-    if row["turns"] == 0 or (row["known"] and not row["due"] and state == "nothing"):
+    saved_nothing = row["known"] and not row["due"] and state == "nothing" and not row["orchestrator"]
+    if row["turns"] == 0 or saved_nothing:
         return None  # it never worked, or its newest request found no complete turn: nothing to save
-    if not row["known"]:
-        return "checkpoint_missing"
-    if row["due"]:
-        return "checkpoint_due"
+    if row["orchestrator"]:
+        return "workspace_incomplete"  # no checkpoint will ever say more, so no start of the VM ends it
+    if not row["known"] or row["due"]:
+        return "checkpoint_due" if row["known"] else "checkpoint_missing"
     if state == "impossible" and row["here"]:
         return "checkpoint_impossible"  # on another VM (it moved) its guest may well export it: missing there
     if row["archive_sha256"] is None or state is None or state == "dropped" or not row["cached"]:
@@ -1118,12 +1149,14 @@ def _openings(rows: list[_Known]) -> list[_Known]:
 def _spans(rows: list[_Known]) -> tuple[list[_Span], list[_Known]]:
     """The pull requests of the rows of one number by their facts, in the order they began, and the rows `_pulls`
     places by time (`_joined`): the parts between the creations that did not find their pull request open, each split
-    by its facts."""
+    by its facts. Those that began at the same moment follow each other by what identifies them (`_known_by`), then by
+    their last proof, then by their facts, which no two of them share: never by the order the store gave the rows in,
+    which no statement defines."""
     opening = _openings(rows)
     parts: dict[int, list[_Known]] = {}
     for row in rows:
         parts.setdefault(sum(1 for made in opening if made.at <= row.at), []).append(row)
-    spans: list[_Span] = []
+    found: list[tuple[int, list[tuple[str, ...]], _Span]] = []
     bare: list[_Known] = []
     for part in parts.values():
         joined, loose = _joined(part)
@@ -1132,9 +1165,23 @@ def _spans(rows: list[_Known]) -> tuple[list[_Span], list[_Known]]:
             proving = [row for row in members if _facts(row) != _NOTHING] or members
             begun = min(row.at for row in proving)
             opened = any(row.at == begun and row in opening for row in proving)
-            spans.append((begun, opened, max(row.at for row in proving), members if sound else None))
-    spans.sort(key=lambda span: span[0])
-    return spans, bare
+            facts = sorted({tuple(fact or "" for fact in _facts(row)) for row in proving})
+            span = (begun, opened, max(row.at for row in proving), members if sound else None)
+            found.append((_known_by(members), facts, span))
+    found.sort(key=lambda pull: (pull[2][0], pull[0], pull[2][2], pull[1]))
+    return [span for _by, _named, span in found], bare
+
+
+def _known_by(members: list[_Known]) -> int:
+    """What identifies a pull request of `_joined`, for the order of those that began at the same moment (`_spans`): 0
+    its creations or adoptions alone, 1 an observation with an ID as well, 2 a creation by its branch alone, 3 an
+    observation by its branch alone. The next pull request of the number ends only its neighbour (`_pulls`), so a read
+    of another branch at the moment of an adoption, which may be stale, stands between the adoption and what follows."""
+    identified = [row for row in members if _facts(row)[0] is not None or None not in _facts(row)[1:]]
+    creations = [row.kind == "github.create_pull_request" for row in identified or members]
+    if identified:
+        return 0 if all(creations) else 1
+    return 2 if any(creations) else 3
 
 
 def _moments(rows: list[_Known]) -> list[datetime]:
@@ -1506,6 +1553,7 @@ async def pull_of_branch(
     | order, open | first those that could be open at `at`: the newest row of the scope at or before `at`, then |
     | | the first row of the device after it that names it with the branch |
     | order, later | then those opened (or opened again) after `at`, by that moment alone: the first one |
+    | order, equal | the lower number, then of one number the one that began first (`_spans`), never the ID of a row |
 
     "Opened it again": its own reopening (`github.update_issue` with `open`) after `at`; a read, which may come from the
     cache, a creation that found it open or a merge preparation proves it open, never since when. "Opened after": a
@@ -1568,8 +1616,8 @@ async def proof_of_branch(
 
     head_id = None if head_repo_id is None else str(head_repo_id)
     own = head_repo is not None and head_repo.lower() == repo.lower()
-    fitting: list[tuple[_Place, int, tuple[str, ...]]] = []
-    unknown: list[tuple[_Place, int, tuple[str, ...]]] = []
+    fitting: list[tuple[_Place, int, int, tuple[str, ...]]] = []
+    unknown: list[tuple[_Place, int, int, tuple[str, ...]]] = []
     for number, rows in by_number.items():
         try:
             value = int(number)
@@ -1577,20 +1625,20 @@ async def proof_of_branch(
             continue
         if value < 1:
             continue
-        for pull, over, after in _pulls(rows):
+        for turn, (pull, over, after) in enumerate(_pulls(rows)):  # of one number in the order they began (`_spans`)
             place = _judged(pull, (over, after), branch, at, in_scope)
             if place is None:
                 continue
             fits = _fits(pull, head_repo, head_id, head_repo_kept, own)
             proof = tuple(sorted(row.id for row in pull))
             if fits is True:
-                fitting.append((place, value, proof))
+                fitting.append((place, value, turn, proof))
             elif fits is None:
-                unknown.append((place, value, proof))
+                unknown.append((place, value, turn, proof))
     chosen = fitting or unknown
     if not chosen:
         return None
-    place, value, proof = min(chosen)
+    place, value, _turn, proof = min(chosen)
     return value, proof, place
 
 
