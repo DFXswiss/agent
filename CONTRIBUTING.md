@@ -125,7 +125,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   Of ADR-4749 section 7, the end of what the agent left open in the steps of groups B and C (merge requests, workflow starts, merge orders, releases of rules pull requests, deploy signatures) is not built yet.
   It is built with the pull requests that open those groups (ADR-4749 section 4), and no such step counts as fully opened to the agent before it.
   A step that is still to be opened is opened to the agent only together with both: the notice, and a revocation that ends what the agent left open in that step (ADR-4749 sections 2 and 7).
-  Open today without a notice are the grants into a release base and the merge freeze: of the agents, `src/agent_hub/merging/grants.py` and `freeze.py` refuse only one that acts as a session, and they write the audit row and no notice (ADR-4749 section 4, B7).
+  The person has to be told at once when their agent sets or revokes a grant into a release base or changes the merge freeze; the notice for these acts is not built yet and is built with a pull request of group B (ADR-4749 section 4, B7).
   A person and their agent are one approver, never two, wherever a second one is asked for.
   Being able to is not being told to: the agent acts on its person's order, and the working rules on when an agent acts, for example who merges into `main`, stay as they are.
   Where this file or [REVIEW.md](REVIEW.md) names only a person for a step, the platform still never refuses that step to their agent with full access; when the agent is to take it, the working rules say.
@@ -719,7 +719,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   - Setting a merge grant is no longer kept for a person (ADR-1905, section "Amendment (2026-12-22)"): a locally connected agent or the hosted orchestrator sets and revokes a grant into a base that is no release base, and appoints and ends a merge manager, on its person's word and with that person's rights at the hub.
     Every admin of the organization has the right to set grants, and needs none for their own request into a base that is no release branch (ADR-1660, amendment of 2026-12-29); `github.merge` of a session always needs one.
   - A locally connected agent and the hosted orchestrator do the same for their person, on that person's word, with the opt-out, grants into a release base (`staging`, `main`) and the freeze; the hub refuses none of these to them (ADR-4749 section 4, B7).
-    These are open today; the hub does not yet tell the person of such an act of their agent (**An agent with full access is never restricted compared with its person** above).
+    The person has to be told at once of such a grant and of a change of the freeze by their agent; the notice for these acts is not built yet and is built with a pull request of group B (**An agent with full access is never restricted compared with its person** above).
     The code still keeps these steps to production for the person: approving a release, the approval keys, registering a deploy target, signing a deploy and, through the approval it needs, the canary of a release.
     Each is a defect to be opened and no permission (ADR-4749 section 4, B1 to B5); for **A person's own act** the mark stands there.
     An agent acting as a platform session stays refused every write of grants, managers and the freeze (`mode_needs_instruction`).
