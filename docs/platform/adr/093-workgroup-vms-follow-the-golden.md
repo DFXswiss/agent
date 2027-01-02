@@ -16,6 +16,7 @@ Amended by [ADR-5856](5856-no-warm-vm-pool.md) (2027-01-02): the new VM of a swi
   Since the addendum PR-5102 a running job keeps a resting child.
   Since the addendum PR-5503 a job that starts and one below the child on another device keep it as well.
   Since the addendum PR-5608 this also holds over a restart of a daemon and for a child that stopped without its guest.
+  Since the addendum PR-5764 the work VMs themselves keep the hold over a restart, and a long job list hides no running job.
 
 Implements [Idee 40](../KONZEPT.md#k-idee-40) (the original session with its full context continues, also on another
 VM), [Idee 39](../KONZEPT.md#k-idee-39) (a VM is kept while sessions use it), [Idee 38](../KONZEPT.md#k-idee-38)
@@ -891,7 +892,7 @@ The addendum PR-5503 left four gaps.
    When the row could not be read, the slot pass reads it (`WorkVms._settle_unsure`).
 5. **Every decision that drops a hold, takes a mark away or lets a teardown delete a VM asks one shared read whether a session stays** (`records.staying`).
    It locks the row of the session that stays (`FOR SHARE`) and checks its state again under the lock, so an end under way is waited for and judged as it was committed.
-   A hold or a mark goes while that lock is held.
+   A mark and the hold of a task VM go while that lock is held; a session VM needs no lock (addendum PR-5764, decision 4).
    The answer that no session stays needs no lock, because an ending session only ends and an ended one never returns.
    The read never waits while it holds the lock of another session, so two ends cannot wait for each other.
    It serves the slot pass (`_needed`, `_forget_ended`, `_settle_unsure`, `records.unmark`), the teardown (`session_ended`), the look before an end (`ending_with`) and the read after it (`Turns._end`).
@@ -904,6 +905,56 @@ The addendum PR-5503 left four gaps.
 - The measured device state has resting children with sessions below them and the ended jobs of a long history.
   The plan test refuses a scan of `hub.child_jobs`.
 - Tests: `tests/platform/runner/subagents/test_vm_release.py` and `test_remote.py`, `tests/platform/runner/workvm/test_slots.py` and `test_records.py`, `tests/platform/hub/operations/test_remote_children_timing.py`.
+
+## Addendum PR-5764 (2027-01-02): the work VMs keep the hold, and a long job list hides no job
+
+### Finding
+The addendum PR-5608 left these gaps.
+
+- The hold of an end stood only in the daemon's memory until a deletion found the job and marked the VM.
+  A restart between the stop of the child and that mark lost it, and the next teardown or slot pass deleted the VM without asking for a job.
+- The job list of a work VM named the 50 newest jobs.
+  A job that still ran was missing after 50 newer ones, so after a restart its VM counted as one without a job.
+- A VM that ran no more left the memory of the device only while a placed child asked for it.
+- The text said that every hold goes under the lock of a session that stays, which the code does not do for a session VM.
+
+### Decision
+1. **The hold is written on the work VMs before the child is stopped** (`WorkVms.end_marks`, `records.mark`).
+   It is the mark a deletion already left: `delete_reason` `session_ended` on a row that is not being deleted.
+   The live session VMs of the sessions that end and the VM of their task get it, here or on another device.
+   When it cannot be written, nothing is stopped.
+   The hub's word on a job below the child (`jobs_below`) is read again once it is written, directly before the stop: a job reported meanwhile keeps the child.
+   The slot pass takes it off as before, but not while a session of the task ends for a move.
+   Both write one after the other, so the pass never takes off the mark of an end that began after its look.
+2. **The job list names every running job before the ended ones** (`workvm-job list`, helper version 12).
+   It still holds 50 jobs at most, so an older runner reads it as well.
+   A list full of running jobs may leave one out, and so may a full list of an older helper.
+   After a restart both count as a job of the daemon before, until the VM says otherwise or runs no more (`WorkVms._runs_unknown`).
+   Both count as a running job as well when the device asks before it ends a session, releases a task, lets an idle VM give way or deletes a VM only without a job (`WorkVms._busy`).
+   The end after the idle time goes by the jobs the list names, here and on another device: a full list of an older helper stays full, and the VM would never end.
+3. **Each tick of the subagents looks which VMs of the daemon before still run** while it knows one, also when no placed child is left or each has a job of its own (`Remote.report_jobs`).
+4. **A session VM needs no lock when the hold of an ended session goes.**
+   Only the answer that its own session ended keeps the hold, and that answer is final.
+   A session that has not ended needs no hold of another one: when it ends for a move it has its own.
+   Locking several sessions at once would break the rule that the read never waits while it holds the lock of another session.
+5. **The wait for the lock of a session has no time limit of its own.**
+   No row lock of the runner has one; only its migrations set `lock_timeout`.
+   A change of a session's state holds the row for a few statements of one transaction, and the guest is called after its commit.
+   A limit would add an outcome "not known" that every caller had to treat as "stays", without a case that needs it.
+6. **A work VM on another device still ends with the session that requested it**, also while a hold stands and a job runs in it.
+   The hub ends the placement then ([13-work-vm.md](../spec/13-work-vm.md)), and its decision stands (rule E-76), so the device that asked could not keep the job.
+   The hold is for the end of a child, and a child never requests the VM of the task: it works in its own.
+   Keeping such a VM would need a placement that belongs to the task instead of a session, which is a change of the hub's contract and not part of this addendum.
+7. The runner raise is `PR-5764` (kind `rule`).
+
+### Consequences
+- After an end that did not begin, the mark stays on the VMs until the next slot pass.
+  The ordinary end of the last session within that minute asks for a job first.
+- A VM of an older work image with 50 jobs or more counts as running a job, until it is stopped for idleness or ends.
+  Until then it holds a resting child and a move of its task, and it does not give way to another VM.
+- The job helper reads the state of every job for a list, one small file per job.
+- Tests: `tests/platform/runner/subagents/test_vm_release.py` and `test_remote.py`, `tests/platform/runner/workvm/test_slots.py` and `test_placed_source.py`, `tests/platform/images/test_workvm_job_end.py`.
+- Like the earlier addenda on resting children it holds for the built state (addendum PR-5806).
 
 ## Addendum PR-5806 (2027-01-02): once nothing rests, a switch carries nothing over
 

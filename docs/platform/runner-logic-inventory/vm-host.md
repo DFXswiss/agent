@@ -391,11 +391,11 @@
 - since WP-00 (2026-12-21, #1966): the hub sends `decisions.idle.vm_s`; `VM_IDLE_SECONDS` is not read.
 
 ### VM-25  Health probe consequences
-- where: `src/agent_runner/vm/lifecycle.py` `VmManager.health_pass` (1675), `_unhealthy` (1707); `src/agent_runner/vm/tasks.py` (51)
-- names: `agent_runner.vm.lifecycle:VmManager.health_pass`, `agent_runner.vm.lifecycle:VmManager._unhealthy`, `agent_runner.vm.lifecycle:UNHEALTHY_LIMIT`, `agent_runner.vm.tasks:HEALTH_INTERVAL_S`
+- where: `src/agent_runner/vm/lifecycle.py` `VmManager.health_pass` (2340), `_unhealthy` (2400), `handles_unhealthy` (2425), `_restart_unhealthy` (2431), `_left_stopped` (2452); `src/agent_runner/vm/tasks.py` (69)
+- names: `agent_runner.vm.lifecycle:VmManager.health_pass`, `agent_runner.vm.lifecycle:VmManager._unhealthy`, `agent_runner.vm.lifecycle:VmManager.handles_unhealthy`, `agent_runner.vm.lifecycle:VmManager._restart_unhealthy`, `agent_runner.vm.lifecycle:VmManager._left_stopped`, `agent_runner.vm.lifecycle:UNHEALTHY_LIMIT`, `agent_runner.vm.tasks:HEALTH_INTERVAL_S`
 - kind: measure-decide, retry-policy, local-state
-- decides: after three failed probes (5 s apart) the VM's sessions are failed `guest_unreachable` and the VM restarted once; a second time it is stopped.
-- inputs: guest health, in-memory counters `_failures`, `_recovered`.
+- decides: after three failed probes (5 s apart) the VM's sessions are handed to the session area (SE-16: a suspended or resuming session is left as it is, every other one fails `guest_unreachable`) and the VM restarted once; a second time it is stopped; the sessions of a VM that does not run afterwards are handed over once more.
+- inputs: guest health, in-memory counters `_failures`, `_recovered`, `_in_handling`.
 - hub knows today: the outcomes (session failures, VM states).
 - two devices differ: counters are lost at a restart; sessions are failed after 15 s here, later elsewhere.
 - verdict: moves

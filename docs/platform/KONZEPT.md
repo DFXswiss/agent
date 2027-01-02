@@ -4477,11 +4477,18 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
       Die Synchronisierung läuft ausserhalb des Anfragepfads, und ein Verzug zeigt sich als Synchronisierungsgrund (Punkt 4), nie als Wartezeit eines Aufrufs und nie als angehobene Grenze.
       Zugangsdaten bleiben nach den Regimen von [E-92](#e-92): eigene Zugangsdaten von DFX allein nach dem Verfahren je Gerät (age-Dateien für den YubiKey des Geräts), kein Tresor, kein Geheimnis in einem Text, einem Log oder einem Beispiel.
   11. **Das eigene Update eines Runner-Geräts (Auftraggeber, 2026-12-26).**
-      Einzige Ausnahme von den Punkten 1 bis 3 und 7: Ein Runner-Gerät der Plattform lädt seine eigene freigegebene Version direkt von GitHub, prüft vor der Installation ihre Signatur und ihre Prüfsumme und holt sonst nichts von GitHub.
+      Exception to points 1 to 3 and 7: a runner device of the platform downloads its own approved release directly from GitHub, checks its signature and its checksum before it installs, and gets nothing else from GitHub.
       Den Weg beschreibt [ADR-1821](adr/1821-one-step-production-release-of-dfxswiss-agent.md) Abschnitt 14; er ist auch die Ausnahme von [E-96](#e-96) Punkt 5.
+  12. **The Git mirror in the local network (owner, 2027-01-02).**
+      Addition to points 1 and 3: it is no violation when the Git mirror in the local network ([ADR-4717](adr/4717-a-git-mirror-in-the-local-network-serves-reads.md)) fetches the Git objects and refs of the covered repositories from GitHub and requests the access token for that.
+      The mirror stores and answers no data about pull requests, reviews or checks; for them the Agent database stays the only source (point 2).
+      The refs of pull request heads it fetches with them are Git refs and no such data.
+      Every other read of the mirror at GitHub stays excluded.
+      This point does not decide whether the mirror is switched on.
 - **Wortlaut:** Zu Punkt 11, die Frage: „Dürfen die Runner-Geräte ihr freigegebenes Update direkt von GitHub holen?
   Ich empfehle Ja, nur dafür (#2774).“ – die Antwort auf diese und zwei weitere Empfehlungen zusammen: „mach alles vollständig!“
   (Entscheid des Auftraggebers vom 2026-12-26.)
+  On point 12: the owner's decision of 2027-01-02, given here in the document's own words.
 - **Bezug:** Schärft [E-83](#e-83) (der Hub hält den Zustand der Pull Requests in seiner Datenbank) von den Core-Repositories auf jede GitHub-Information der Plattform und macht die Datenbank zur einzigen Quelle für jeden Verbraucher.
   Schränkt [E-88](#e-88) ein: Der Hub liest GitHub für die Koordination nur noch mit seiner Hintergrundsynchronisierung; seine Entscheide und Ausführungen lesen nur die Datenbank, und ein Lesefehler wird als Synchronisierungsgrund ausgewiesen statt durch eine weitere Lesung behandelt.
   Das Schreiben bleibt beim Hub und seinen zentralen Executoren; es gibt weiter keinen Ausweichweg über ein Gerät.
@@ -5542,9 +5549,11 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     `pulls.skips` lädt nach einem neuen Commit, höchstens alle drei Stunden, das Archiv eines Core-Repositorys und zählt die im Code übersprungenen Tests ([ADR-3234](adr/3234-ignored-measurements-and-tests-per-repository.md)).
     Der Code geht dabei nur durch den Arbeitsspeicher; gespeichert werden Pfad, Zeile und Art ([E-67](#e-67)).
     Der Git-Spiegel im lokalen Netz ([ADR-4717](adr/4717-a-git-mirror-in-the-local-network-serves-reads.md)) liest GitHub neben der zentralen Synchronisierung.
+    Since the decision of 2027-01-02 this is no gap ([E-93](#e-93) point 12).
     Er holt die Git-Objekte und Refs der abgedeckten Repositories beim Start, nach einem Signal des Hubs, im regelmässigen Abgleich und für einen fehlenden Commit.
     Ist eine App konfiguriert, fordert er je abgedecktem Repository ein Installations-Token an.
     Er liest, solange sein Dienst läuft, auch nachdem der Hub seine Adresse nicht mehr nennt; ohne laufenden Dienst liest er nichts.
+    The runners' reads of whole commits at GitHub remain a gap.
     Die Lesung ganzer Commits durch die Runner bei GitHub bleibt daneben bestehen: als Rückfall, und als einziger Weg für nicht abgedeckte Repositories, für Geräte einer Organisation und für einen Hub ohne Adresse des Spiegels.
     Gebaut ist [ADR-1869](adr/1869-e93-agent-db-authority-implementation.md) Teil 1: die gespeicherte Entscheidung je offenem Pull Request der koordinierten Core-Repositories und ihre periodische Neubewertung aus der Agent-Datenbank, nur hinter dem Schalter `e93_agent_db_authority` (seine Umgebungen stehen in `src/agent_hub/features.json`).
     Sie bewertet die Regeln des Pull Requests und die hubweiten Sperren des Merge-Executors, nicht die Bedingungen eines einzelnen Merge-Auftrags (Herkunft des Auftrags, eigene Merge-Kriterien der Arbeitsgruppe, Berechtigung, Sperre, gebundener Commit).

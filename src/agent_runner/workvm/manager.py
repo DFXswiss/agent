@@ -1827,6 +1827,8 @@ class WorkVms:
         with its teardown (`session_ended`), and one that ended without one with the slot pass (`_forget_ended`)."""
         self.unsure: dict[str, str] = {}
         """Those of `ending` whose end may not have begun, each with the child whose row says it (`end_unsure`)."""
+        self.marking = asyncio.Lock()
+        """One writer at a time for the mark of `ending` on the rows of the VMs (`end_marks`, `_release_unneeded`)."""
         self.older: dict[str, Older] | None = None
         """The VMs that may still run a job from before this daemon, by ID (`older_job`); None before the first look."""
         self.older_looked = -math.inf
@@ -4321,8 +4323,11 @@ class WorkVms:
         """Whether a deletion with `unless_busy` leaves the VM as it is (called under the VM's lock): it neither runs
         nor is stopped, a call or a job is in progress, or - the idle end of a VM on another device (`placed_source`) -
         a call used it since the pass looked, also one that ended already; `_last_use` is read after the look at the
-        jobs, which takes a call to that device."""
-        if vm.state not in ("running", "stopped") or self.calls[vm.id] or await self._busy(vm):
+        jobs, which takes a call to that device. The idle end goes by the jobs the list names, as `idle_pass` does for
+        a VM of this device: a full list of an older helper stays full, so the VM would never end otherwise."""
+        if vm.state not in ("running", "stopped") or self.calls[vm.id]:
+            return True
+        if await self._busy(vm, listed=reason == "idle"):
             return True
         if reason != "idle" or vm.remote_placement is None:
             return False
@@ -4678,8 +4683,7 @@ class WorkVms:
             if vm is None or vm.state not in ("running", "stopping"):
                 one.runs = False  # its jobs ended with it, or it starts and has none yet
             else:
-                found = await self._jobs(vm)
-                one.runs = any(job["state"] == "running" and job["job_id"] not in self.runs for job in found)
+                one.runs = await self._runs_unknown(vm)
         except Exception as error:  # unreadable, or the store failed: nothing is called ended on a guess
             if one.runs is None:  # said once per VM, not with every question
                 self.deps.log(f"runner.workvm older_jobs_unknown workvm_id={one.vm.id} {describe(error)}")
@@ -4688,6 +4692,25 @@ class WorkVms:
             one.question = None
         if one.runs is False and self.older is not None:
             self.older.pop(one.vm.id, None)
+
+    async def _runs_unknown(self, vm: WorkVm) -> bool:
+        """Whether a job this daemon does not know runs in the VM; a list that may leave one out (`_leaves_out`) counts
+        as such a job."""
+        found = await self._jobs(vm)
+        if any(job["state"] == "running" and job["job_id"] not in self.runs for job in found):
+            return True
+        return await self._leaves_out(vm, found)
+
+    async def _leaves_out(self, vm: WorkVm, found: Sequence[Mapping[str, Any]]) -> bool:
+        """Whether the job list `found` of the VM may leave a running job out: it is full of running jobs, or full at
+        all from a helper before `jobs.LIST_HELPER`."""
+        if len(found) < jobs.LISTED:
+            return False
+        if all(job["state"] == "running" for job in found):
+            return True
+        answer = await self.deps.shell_for(vm)(jobs.version_argv(), stdin=None, timeout=10.0, limit=64)
+        version = jobs.helper_version(answer)
+        return version is None or version < jobs.LIST_HELPER
 
     def _record(self, job_id: str, view: JobView, *, state: str | None = None, silent: bool = False) -> None:
         """Take a known job that ended out of `runs` and send its memory timeline. Nothing of the job is written as an
@@ -4845,12 +4868,17 @@ class WorkVms:
                 stopped.append(vm.id)
         return stopped
 
-    async def _busy(self, vm: WorkVm) -> bool:
-        """A job runs in the running VM (an unreadable answer counts as busy: nothing is stopped on a guess)."""
+    async def _busy(self, vm: WorkVm, *, listed: bool = False) -> bool:
+        """A job runs in the running VM. An unreadable answer and a job list that may leave a running job out
+        (`_leaves_out`) count as busy: nothing is stopped on a guess. With `listed` only a job the list names counts,
+        for an end after the idle time (`_in_use`)."""
         if vm.state != "running":
             return False
         try:
-            return any(job["state"] == "running" for job in await self._jobs(vm))
+            found = await self._jobs(vm)
+            if any(job["state"] == "running" for job in found):
+                return True
+            return not listed and await self._leaves_out(vm, found)
         except WorkVmError:
             return True
 
@@ -5684,10 +5712,14 @@ class WorkVms:
         """The sessions of `ending` that had ended before the pass looked at the VMs leave it: a session stopped without
         its guest (`sessions.stop`) has no teardown (`session_ended`) that would take it out, and every later end in its
         task would ask for jobs. One stays while a VM of its task, here or on another device, is neither gone nor marked
-        (`_delete_without_job`) and no session keeps it: its turn in the pass failed, or the last other session is
-        still ending, and its teardown asks for jobs only for this hold. Its own session keeps a session VM until it
-        ended; the task VM is kept only by a session that is not ending either, whose row stays locked until the hold
-        is gone (`records.staying`). The next pass looks again."""
+        (`end_marks`, `_delete_without_job`) and no session keeps it: its turn in the pass failed, or the last other
+        session is still ending, and its teardown asks for jobs only for this hold. The next pass looks again.
+
+        - The task VM is kept only by a session that is not ending either, whose row stays locked until the hold is
+          gone (`records.staying`).
+        - A session VM is kept by its own session until that ended. This needs no lock: only the answer that it ended
+          holds anything here, and that one is final. A session that has not ended needs no hold of another one: when
+          it ends for a move it has its own in `ending`, which this pass does not take out."""
         tasks = {self.ending[one] for one in session_ids if one in self.ending}
         if not tasks:
             return
@@ -5723,8 +5755,10 @@ class WorkVms:
     async def _release_unneeded(self, vm: WorkVm, changed: list[str]) -> None:
         if await self._needed(vm):
             # a new session of the task came; not when the last one was only ending at the look above and its teardown
-            # marked the VM for its job since
-            await records.unmark(self.deps.db, vm)
+            # marked the VM for its job since, nor while a session of the task ends for a move (`end_marks`)
+            async with self.marking:
+                if vm.task_id not in self.ending.values():
+                    await records.unmark(self.deps.db, vm)
             return
         released = f"runner.workvm slot_released workvm_id={vm.id} cause=sessions_ended"
         if await self._held_for_jobs(vm):
@@ -5738,8 +5772,8 @@ class WorkVms:
 
     async def _held_for_jobs(self, vm: WorkVm) -> bool:
         """The VM, which no session uses any more, stays while a job runs in it: a session of its task ends for a move
-        (`ending`), or its deletion for such an end found a job (`_delete_without_job`: the row keeps why it goes,
-        also over a restart of the daemon)."""
+        (`ending`), or its row says so, also after a restart of the daemon: since that end began (`end_marks`), or
+        since a deletion for it found a job (`_delete_without_job`)."""
         return vm.task_id in self.ending.values() or await records.delete_reason(self.deps.db, vm.id) == "session_ended"
 
     async def _delete_without_job(self, vm: WorkVm) -> bool:
@@ -6658,6 +6692,15 @@ class WorkVms:
         for session_id in session_ids:
             self.unsure.pop(session_id, None)  # this end decides now
 
+    async def end_marks(self, task_id: str, session_ids: Collection[str]) -> None:
+        """Write the hold of an end that began (`end_begins`) on the rows of the VMs it concerns (`records.mark`),
+        before anything of the end is done: a daemon that restarts meanwhile knows nothing of `ending`, and its teardown
+        or slot pass asks these VMs for jobs all the same (`_held_for_jobs`). The slot pass takes the mark off once no
+        end is under way and a session that stays may use the VM (`_release_unneeded`), one step at a time with this
+        one (`marking`), so it never takes off the mark of an end that began since its look."""
+        async with self.marking:
+            await records.mark(self.deps.db, task_id, session_ids)
+
     def end_withdrawn(self, session_ids: Collection[str]) -> None:
         """The sessions leave `ending`: their end did not begin and they stay as they were (`end_begins`), or it is
         over (`session_ended`)."""
@@ -6733,7 +6776,8 @@ class WorkVms:
 
     async def jobs_running(self, vms: Sequence[WorkVm]) -> bool:
         """A job runs in one of the running VMs - also one started with `wait_seconds` 0 after its turn (`_busy`: an
-        unreadable answer counts as running). All VMs are asked at once: callers bound the whole question."""
+        unreadable answer and a list that may leave a job out count as running). All VMs are asked at once: callers
+        bound the whole question."""
         return any(await asyncio.gather(*(self._busy(vm) for vm in vms)))
 
     async def withdraw(self, task_id: str, session_ids: Collection[str]) -> list[Waiter]:

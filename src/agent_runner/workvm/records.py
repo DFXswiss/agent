@@ -30,7 +30,7 @@ of the code, never input.
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Collection, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -277,6 +277,19 @@ async def delete_reason(db: Any, workvm_id: str) -> str | None:
     """The teardown reason recorded for the VM (set when its deletion began)."""
     rows = await _rows(db, "SELECT delete_reason FROM runner.workvm WHERE id = %s", (workvm_id,))
     return str(rows[0]["delete_reason"]) if rows and rows[0]["delete_reason"] is not None else None
+
+
+async def mark(db: Any, task_id: str, session_ids: Collection[str]) -> None:
+    """Write on the live session VMs of the sessions and on the live VM of their task that they go with an end for a
+    move (`delete_reason`), wherever they run: the row then says over a restart of the daemon that a job in it is asked
+    for first (`WorkVms.end_marks`)."""
+    await _rows(
+        db,
+        "UPDATE runner.workvm SET delete_reason = 'session_ended' WHERE task_id = %s AND (scope = 'task'"
+        " OR scope = 'session' AND session_id = ANY(%s::uuid[])) AND delete_reason IS NULL"
+        " AND state IN ('starting', 'running', 'stopping', 'stopped') RETURNING id",
+        (task_id, sorted(session_ids)),
+    )
 
 
 async def unmark(db: Any, vm: WorkVm) -> bool:
@@ -740,8 +753,10 @@ async def staying(
     The row of the session that stays is locked (`FOR SHARE`) until the block ends and judged again under the lock, so a
     change of its state under way is waited for and none begins meanwhile. A row that left while its lock was waited for
     is given back before the next one is asked for: the read never waits while it holds the lock of another session, so
-    two ends cannot wait for each other. The answer False holds no lock and needs none: no session leaves `stopping`
-    but for its end, and none leaves `stopped` or `failed` (`sessions.records.allowed`)."""
+    two ends cannot wait for each other. The wait has no time limit of its own, like every other row lock of the runner:
+    a change of a session's state holds the row for a few statements of one transaction. The answer False holds no lock
+    and needs none: no session leaves `stopping` but for its end, and none leaves `stopped` or `failed`
+    (`sessions.records.allowed`)."""
     gone = ["stopped", "failed"] if ending else ["stopping", "stopped", "failed"]
     asked = "id = %s" if session_id is not None else "task_id = %s"
     async with db.connection() as conn, conn.transaction():
@@ -768,7 +783,8 @@ async def staying(
 async def stays(
     db: Any, task_id: str, *, session_id: str | None = None, without: Sequence[str] = (), ending: bool = False
 ) -> bool:
-    """The answer of `staying` for a caller that acts only on False, which stays true without a lock."""
+    """The answer of `staying` for a caller that needs no lock: it acts only on False, which stays true, and an answer
+    True that is no longer true when it is used changes nothing it does."""
     answer = False
     async with staying(db, task_id, session_id=session_id, without=without, ending=ending) as (_conn, found):
         answer = found

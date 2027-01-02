@@ -165,6 +165,9 @@ How these waits stand to the bounds of the turns and of the rounds is decided in
   The price is that they also wait those 15 minutes when the refusal was of the registration the guest held, or when the session was not active and the guest holds nothing.
   Limit: when an older runner left several refusals unread and an older guest takes the next registration, the second of them still releases its jobs, so the session can do one twice.
   Limit: when that answer is lost, a new job of the next registration is handed again under its own ID, so the session can do it twice; with a guest that names no attempt this can happen after every refusal of a first registration.
+  Limit: when the hub lists a job of such a prompt under another ID before the runner registered the prompt again, a refusal that names no attempt still releases its jobs.
+  The guest may hold a later registration than the one it refused, so the session can do such a job twice.
+  Limit: when an older guest's answer to the repeated registration is lost, a further refusal without an attempt that is read afterwards releases the jobs too, because only that answer would have bound an attempt.
   While a repeated registration waits for its answer, the refusal of the one before it is kept; when the guest does not take the repeated one, that refusal counts again and the jobs are handed at once, except in the case above.
   It counts only when the journal's transaction that read it was committed: the refusal writes the prompt's row without changing a value, and the runner compares the version of the row (`xmin`) under its lock.
   The journal marked no refusal in that row and so sent no notification; the runner wakes the fetch itself once the refusal is stored (`agent_runner.notices.delivery._store_answers`).

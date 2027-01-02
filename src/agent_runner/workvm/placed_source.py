@@ -798,7 +798,9 @@ class PlacedSource:
             self.known.add(vm.id)
             self.log(f"runner.workvm placed_adopted workvm_id={vm.id} placement={vm.remote_placement}")
         if not await records.session_live(self.db, vm.requested_by):
-            return "session_ended"  # the hub ends a placement with the session it was made for
+            # the hub ends a placement with the session it was made for, and nothing here could keep its job: also not
+            # the hold of an end for a move (`WorkVms.ending`), which never is the end of that session for a task VM
+            return "session_ended"
         standing = await self._word(vms, vm)
         state = self._end_of(standing)
         if state is None:
