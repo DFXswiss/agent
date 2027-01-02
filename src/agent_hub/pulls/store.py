@@ -1056,7 +1056,12 @@ def stored_pulls(connection: Any, repo: Repo, *, records: bool = False, number: 
 
 
 HEAD_RUNS = (
-    "SELECT p.head_sha, c.workflow, c.name, c.github_id, c.conclusion, c.completed_at FROM hub.core_pull p"
+    "SELECT p.head_sha, CASE WHEN c.workflow <> '' THEN c.workflow ELSE COALESCE((SELECT w.workflow_name"
+    " FROM hub.core_repo r JOIN hub.gh_check_run g ON g.id = c.github_id AND g.owner = split_part(r.full_name, '/', 1)"
+    " AND g.repository_id = r.github_id JOIN hub.gh_workflow_run w ON w.repository_id = g.repository_id"
+    " AND w.check_suite_id = g.suite_id AND w.owner = g.owner AND w.workflow_name IS NOT NULL WHERE r.id = p.repo_id"
+    " ORDER BY w.id DESC, w.attempt DESC LIMIT 1), '') END, c.name, c.github_id, c.conclusion, c.completed_at"
+    " FROM hub.core_pull p"
     " JOIN hub.core_check c ON c.repo_id = p.repo_id AND c.head_sha = p.head_sha AND c.kind = 'check_run'"
     " WHERE p.repo_id = %s AND p.number = %s AND NOT starts_with(c.workflow, %s)"
 )
@@ -1065,7 +1070,9 @@ HEAD_RUNS = (
 def head_runs(connection: Any, repo: Repo, number: int) -> tuple[str | None, list[derive.CheckRow]]:
     """The stored head of the pull request `number` and its check runs as the hub holds them now, for a read that is
     about to ask GitHub (`reader.Reader._learn`): one statement by the unique keys of both tables, no lock. None and no
-    run where the head has none. A run that stands apart (`derive.apart`) is left out: no answer settles it."""
+    run where the head has none. A run that stands apart (`derive.apart`) is left out: no answer settles it. A delivery
+    of a run does not name its workflow: where the row has none, the mirror of the deliveries does by the run's suite
+    (`hub.gh_check_run`, `hub.gh_workflow_run`), so a newer run of that workflow settles it beside another one's too."""
     rows = connection.execute(HEAD_RUNS, (repo.id, number, derive.APART)).fetchall()
     return (rows[0][0] if rows else None), [derive.CheckRow("check_run", *row[1:]) for row in rows]
 

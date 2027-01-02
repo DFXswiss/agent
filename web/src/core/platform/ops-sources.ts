@@ -2,7 +2,9 @@
 // with their stored results, for platform admins only.
 //
 // The hub stores the colour of a result. Here a result only ever loses it: from the moment its `stale_at` passes, or
-// when it has none, it is grey (`shownResult`), so an old or a missing result is never green.
+// when it has none, it is grey (`shownResult`), so an old or a missing result is never green. That moment is counted
+// from when the answer was asked for, by the hub's own clock at the answer (`as_of`): a colour never holds too long,
+// whatever this browser's clock says. The time of a measurement is shown, so it stays exactly the hub's.
 import { parseTime } from '../encoding/time';
 import { HubError, type SignedClient } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -54,8 +56,9 @@ export interface OpsResult {
   /** The single tests of a run, both empty where its report named none. */
   readonly failedTests: readonly SingleTest[];
   readonly passedTests: readonly SingleTest[];
-  /** Unix milliseconds; null for a result that never came. */
+  /** When it was measured, as the hub dated it (Unix ms); null for a result that never came. */
   readonly measuredAt: number | null;
+  /** Until when its colour holds, on this browser's clock (Unix ms); null for a result that never came. */
   readonly staleAt: number | null;
 }
 
@@ -73,14 +76,15 @@ const refuse = (): never => {
   throw new HubError('unavailable', 200);
 };
 
-function timeOrNull(value: unknown): number | null {
-  if (value === null) return null;
+function timeOf(value: unknown): number {
   try {
     return parseTime(value);
   } catch {
     return refuse();
   }
 }
+
+const timeOrNull = (value: unknown): number | null => (value === null ? null : timeOf(value));
 
 function singleTests(raw: unknown): readonly SingleTest[] {
   if (raw === undefined) return [];
@@ -97,7 +101,8 @@ function singleTests(raw: unknown): readonly SingleTest[] {
   });
 }
 
-function result(raw: unknown): OpsResult {
+/** `offset` is how far this browser's clock is ahead of the hub's. */
+function result(raw: unknown, offset: number): OpsResult {
   if (
     !isRecord(raw) ||
     !isOneOf(RESULT_KINDS, raw.kind) ||
@@ -114,22 +119,24 @@ function result(raw: unknown): OpsResult {
     failedTests: singleTests(raw.value.failed_tests),
     passedTests: singleTests(raw.value.passed_tests),
     measuredAt: timeOrNull(raw.measured_at),
-    staleAt: timeOrNull(raw.stale_at),
+    staleAt: raw.stale_at === null ? null : timeOf(raw.stale_at) + offset,
   };
 }
 
-function source(raw: unknown): OpsSource {
+function source(raw: unknown, offset: number): OpsSource {
   if (!isRecord(raw) || typeof raw.id !== 'string' || typeof raw.name !== 'string' || !Array.isArray(raw.items))
     return refuse();
   const retired = timeOrNull(raw.retired_at) !== null;
-  return { id: raw.id, name: raw.name, retired, items: raw.items.map(result) };
+  return { id: raw.id, name: raw.name, retired, items: raw.items.map((item: unknown) => result(item, offset)) };
 }
 
 /** The sources with their results in the order of the hub (`unavailable` for a malformed answer). */
 export async function readOpsSources(client: Client): Promise<readonly OpsSource[]> {
+  const askedAt = Date.now();
   const answer = await client.request('GET', '/v1/platform/ops-sources');
   if (!isRecord(answer) || !Array.isArray(answer.sources)) return refuse();
-  return answer.sources.map(source);
+  const offset = askedAt - timeOf(answer.as_of);
+  return answer.sources.map((raw: unknown) => source(raw, offset));
 }
 
 /** The state and colour of a result at `now` (module comment): out of date once `stale_at` has passed; without a

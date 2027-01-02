@@ -604,6 +604,52 @@ def test_the_operation_of_a_session_never_names_the_workgroup(
     owner.rollback()
 
 
+def test_the_named_start_runs_a_check_again_and_its_refusal_carries_the_mark(checkpoints: Checkpoints) -> None:
+    """Review 1 of #5342 at `015a3853`: the start an admin gives in the workgroup they name is the role's alone in
+    every direction. A refusal after the mark says so in its audit row; its rerun is stored so, its repetition is a
+    duplicate, and the workgroup the hub takes for the bearer runs the check again beside it (`OPEN_RERUN`)."""
+    desk, scene = checkpoints.outbox.desk, checkpoints.scene
+    row = outside(checkpoints, 557, reviewed=True)
+    desk.execute("UPDATE hub.pull_record_pull SET wg_id = %s WHERE id = %s", _elsewhere(checkpoints), row)
+    named: dict[str, Any] = {"repo": OUTSIDE, "checks": ["ci"]}
+    assert ask(checkpoints, scene.admin, 557, **named, head_sha=NEWER) == _refusal("not_the_head")
+    status, again = ask(checkpoints, scene.admin, 557, **named, rerun=True)
+    assert (status, again["state"]) == (200, "open"), again
+    assert ask(checkpoints, scene.admin, 557, **named, rerun=True) == _duplicate(checkpoints)
+    status, other = ask(checkpoints, scene.admin, 557, repo=OUTSIDE, checks=["lint"], rerun=True)
+    assert status == 200, other
+    assert desk.rows("SELECT rerun, by_admin FROM hub.ci_start ORDER BY created_at") == [(True, True), (True, True)]
+    refused = (
+        "SELECT detail->>'reason', detail->>'by_admin' FROM hub.audit WHERE action = %s"
+        " AND detail->>'event' = 'refused' ORDER BY seq"
+    )
+    assert desk.rows(refused, store.AUDIT) == [("not_the_head", "true"), ("duplicate", "true")]
+    [item] = [item for item in device_open(checkpoints)[1]["poll_only"] if item["id"] == again["id"]]
+    assert (item["wg_id"], item["rerun"], item["outside"]) == (str(scene.wg), True, True)
+    desk.execute("UPDATE hub.pull_record_pull SET wg_id = %s WHERE id = %s", str(scene.wg), row)
+    status, beside = ask(checkpoints, scene.writer, 557, **named, rerun=True)
+    assert status == 200, beside
+
+
+def test_past_the_review_rule_a_start_of_any_workgroup_repeats_the_named_one(checkpoints: Checkpoints) -> None:
+    """Review 1 of #5342 at `92353989`, ADR-4463 point 2: past the review rule every open start past the rule of the
+    head is a duplicate, also one the role alone gave in another workgroup, for the admin who names the workgroup they
+    write in as for everybody. The row is of the other workgroup (Review 1 of #5834), so the first start is given where
+    the hub takes the bearer to be and the second is the named one; the ordinary start in the same place is none
+    (`test_an_admin_names_the_workgroup_while_the_hub_knows_no_creation`)."""
+    desk, scene = checkpoints.outbox.desk, checkpoints.scene
+    elsewhere = _elsewhere(checkpoints)
+    row = outside(checkpoints, 558)
+    desk.execute("UPDATE hub.pull_record_pull SET wg_id = %s WHERE id = %s", elsewhere, row)
+    body = {"repo": OUTSIDE, "number": 558, "head_sha": HEAD, "checks": ["ci"], "past_review": True}
+    checkpoints.outbox.hub.clock.advance(1)
+    status, first = error(scene.admin.browser.post(f"/v1/workgroups/{elsewhere}/ci-starts", json=body))
+    assert (status, first["past_review"]) == (200, True), first
+    asked: dict[str, Any] = {"repo": OUTSIDE, "checks": ["lint"], "past_review": True}
+    assert ask(checkpoints, scene.admin, 558, **asked) == _duplicate(checkpoints, elsewhere)
+    assert desk.rows("SELECT wg_id::text FROM hub.ci_start") == [(elsewhere,)]
+
+
 @pytest.mark.parametrize("reason", ["other_workgroup", "not_from_session"])
 def test_the_controller_refuses_a_start_whose_workgroup_does_not_bear_the_checks(
     checkpoints: Checkpoints, reason: str

@@ -39,6 +39,9 @@
         },
         "opened_as": {
           "$ref": "#/$defs/opened_as"
+        },
+        "opened_as_by_id": {
+          "$ref": "#/$defs/opened_as_by_id"
         }
       },
       "required": [
@@ -87,6 +90,9 @@
         },
         "opened_as": {
           "$ref": "#/$defs/opened_as"
+        },
+        "opened_as_by_id": {
+          "$ref": "#/$defs/opened_as_by_id"
         }
       },
       "required": [
@@ -129,6 +135,9 @@
         "opened_as": {
           "type": "null",
           "description": "contracts/changes/PR-LINK-OPENED-AS.md: no session made this link"
+        },
+        "opened_as_by_id": {
+          "$ref": "#/$defs/opened_as_by_id"
         }
       },
       "required": [
@@ -152,6 +161,10 @@
         "worked",
         null
       ]
+    },
+    "opened_as_by_id": {
+      "description": "contracts/changes/PR-LINK-OPENED-AS.md: this hub regards GitHub's ID of the pull request for opened_as, so its answer outweighs one without this field; absent from an older hub",
+      "const": true
     }
   }
 }
