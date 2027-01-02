@@ -654,6 +654,19 @@ describe('publishNewest', () => {
       publication: { published: false, reason: 'unavailable' },
     });
   });
+
+  it('names the failure of the pull of newer settings', async () => {
+    const t = await taskWorld();
+    hub(t, 6);
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    await expect(publishNewest(t.context, t.org, t.wg)).resolves.toEqual({
+      scopeSeq: 6,
+      publication: { published: false, reason: 'unavailable' },
+    });
+    expect(sent(t)).toEqual([]);
+  });
 });
 
 describe('loadCompared', () => {
@@ -741,6 +754,21 @@ describe('loadCompared', () => {
       await expect(loadCompared(t.context, t.wg, true)).resolves.toMatchObject({ state: 'current' });
       expect(sent(t)).toEqual([]);
     }
+  });
+
+  it('takes what an answer leaves out as the default, and compares nothing of another form', async () => {
+    const t = await taskWorld();
+    putEvents(t.store, t.wg, [entry(t, 5, DEFAULTS)]);
+    const differs = (kept: object) =>
+      keptDiffers(t.context, t.wg, {
+        constraints: { scope_seq: 5, event_id: 's5', ...kept },
+        newest_seq: 5,
+        state: 'current',
+      });
+    expect(differs({})).toBe(false);
+    expect(differs({ separate_duties: true })).toBe(true);
+    expect(differs({ separate_duties: true, merge_criteria: 'x' })).toBe(false);
+    expect(differs({ separate_duties: true, protected_branches: 'main' })).toBe(false);
   });
 
   it('compares the defaults of a workgroup without any settings event', async () => {

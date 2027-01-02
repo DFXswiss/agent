@@ -6,6 +6,7 @@ import {
   Eye,
   NEAR_END_MARGIN,
   nearView,
+  rowBelowInserted,
   rowHeldOn,
   scrollParent,
   watchEdges,
@@ -84,6 +85,17 @@ describe('rowHeldOn', () => {
   it('is none when neither the held row nor one below it stays', () => {
     expect(rowHeldOn(view, 'b', among(['a']))).toBeUndefined();
     expect(rowHeldOn(view, 'b', among([]))).toBeUndefined();
+  });
+});
+
+describe('rowBelowInserted', () => {
+  it('is the first row below the place where older rows came in', () => {
+    const row = (key: string, index: number, loadedAbove: number) => ({ key, index, offset: index * 40, loadedAbove });
+    // a header above the loaded rows stands whatever page is loaded
+    const view = { rows: [row('head', 0, 0), row('b', 1, 0), row('c', 2, 1)], loaded: ['b', 'c'] };
+    const now = (places: Readonly<Record<string, number>>) => (key: string) => places[key];
+    expect(rowBelowInserted(view, now({ head: 0, b: 3, c: 4 }))).toBe(view.rows[1]);
+    expect(rowBelowInserted(view, now({ head: 0, b: 1, c: 2 }))).toBeUndefined();
   });
 });
 
@@ -174,6 +186,16 @@ describe('Eye', () => {
     expect(none).toMatchObject({ near: [], atNewest: false });
     expect(none.anchor(new Set(['a']), new Map())).toBeUndefined();
     expect(new Eye().rows()).toEqual([]);
+  });
+
+  it('keeps the place by the row that is held, while it or one below it stays', () => {
+    const { eye, row } = seen({ a: 60, b: 210, c: 240 });
+    eye.hold({ row: row('c'), moved: () => 0, place: () => undefined });
+    const { anchor } = eye.reading('start');
+    const all = new Map(['a', 'b', 'c'].map((key, index) => [key, index] as const));
+    expect(anchor(new Set(all.keys()), all)).toBe('c');
+    eye.hold(null);
+    expect(eye.reading('start').anchor(new Set(all.keys()), all)).toBe('b');
   });
 
   it('takes the topmost row in view by its place on the screen, not by its place in the document', () => {

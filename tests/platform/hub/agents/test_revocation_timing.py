@@ -1,8 +1,9 @@
 """U-HUB-agents (revocation at volume, ADR-1191 section 6): the calls that revoke many agents at once answer within the
 maximum, on a real PostgreSQL, and their statements do not grow with the agents.
 
-- `DELETE /v1/me/agents`, asked by one of `AGENTS` active agents of the user: each of them is revoked, with an audit row
-  and a notification to the user; `DELETE /v1/me/agents/{agent_id}` revokes one of as many;
+- `DELETE /v1/me/agents`, asked by one of `AGENTS` active agents of the user, each with an open device request: each of
+  them is revoked, with an audit row and a notification to the user, and its request ends, audited too;
+- `DELETE /v1/me/agents/{agent_id}` revokes one of as many, and `POST /v1/session/end` the one that signs it;
 - `POST /v1/orgs/{org}/log` with the `accept` of a second user in a private organization in which `AGENTS` main sessions
   each have an orchestrator: each of them is revoked, since the organization is no longer the owner's alone.
 
@@ -14,19 +15,21 @@ from __future__ import annotations
 import logging
 import re
 import time
+from datetime import timedelta
 from typing import Any
 
 import pytest
 
 from agent_hub.http import maximum, timing
-from tests.platform.hub.agents.support import rows, stored_agent
+from tests.platform.hub.agents.support import TestAgent, rows, stored_agent
 from tests.platform.hub.conftest import HubDatabase, HubHarness, uuid7
 from tests.platform.hub.orgs.support import OrgDraft, World
 from tests.platform.hub.platform.conftest import orchestrators
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.seeding import storing
 
 AGENTS = 1000
-SEEDED = ("hub.agent", "hub.session", "hub.task", "hub.notification", "hub.audit")
+SEEDED = ("hub.agent", "hub.device_request", "hub.session", "hub.task", "hub.notification", "hub.audit")
 
 
 def figures(caplog: pytest.LogCaptureFixture, method: str, route: str) -> tuple[float, int]:
@@ -44,12 +47,40 @@ def figures(caplog: pytest.LogCaptureFixture, method: str, route: str) -> tuple[
     return float(ms) / 1000, int(statements)
 
 
-def revoke_all(hub: HubHarness, count: int) -> None:
-    """One of `count` agents of a new user revokes all of them."""
+def agents_of(world: World, count: int) -> list[TestAgent]:
+    """`count` active agents of a new user, each with a device request it signed that is still open."""
+    hub, device = world.hub, world.device("platform").id
     user = uuid7(hub.clock())
     agents = [stored_agent(hub, user) for _ in range(count)]
+    with storing(hub.pool) as connection:
+        connection.execute(
+            "INSERT INTO hub.device_request"
+            " (id, user_id, device_id, kind, state, envelope, created_at, expires_at, slot)"
+            " SELECT k.id, %s, %s, 'github.connect', 'pending', jsonb_build_object('header',"
+            " jsonb_build_object('user', k.agent, 'follows', ''))::text, %s, %s, k.id"
+            " FROM unnest(%s::uuid[], %s::uuid[]) AS k(id, agent)",
+            (
+                user,
+                device,
+                hub.clock(),
+                hub.clock() + timedelta(minutes=10),
+                [uuid7(hub.clock()) for _ in agents],
+                [agent.agent_id for agent in agents],
+            ),
+        )
+    return agents
+
+
+def revoke_all(world: World, count: int) -> None:
+    """One of `count` agents of a new user revokes all of them, which ends the device request each has open."""
+    hub, agents = world.hub, agents_of(world, count)
+    user = agents[0].user_id
     answer = agents[-1].client(hub).delete("/v1/me/agents")
     assert (answer.status_code, answer.json()) == (200, {"revoked": count})
+    states = "SELECT state, count(*) FROM hub.device_request WHERE user_id = %s GROUP BY state"
+    assert rows(hub, states, user) == [("failed", count)]
+    ended = "SELECT count(DISTINCT target_id) FROM hub.audit WHERE action = 'device_request.failed' AND actor_id = %s"
+    assert rows(hub, ended, user) == [(count,)]
     told = "SELECT count(*), count(DISTINCT ref) FROM hub.notification WHERE recipient_id = %s"
     assert rows(hub, told, user) == [(count, count)]
     audited = "SELECT count(DISTINCT target_id) FROM hub.audit WHERE action = 'agent.revoke' AND actor_id = %s"
@@ -94,7 +125,7 @@ def test_the_statements_of_a_revocation_do_not_grow_with_the_agents(
     world = World(hub)
     revoked, joined = [], []
     for count in (1, 2, 12):
-        revoke_all(hub, count)
+        revoke_all(world, count)
         revoked.append(figures(caplog, "DELETE", "/v1/me/agents")[1])
         accept(world, second_member(world, count), count)
         joined.append(figures(caplog, "POST", "/v1/orgs/{org}/log")[1])
@@ -107,10 +138,10 @@ def test_every_agent_of_a_user_is_revoked_within_the_maximum(
     hub: HubHarness, migrated_db: HubDatabase, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.INFO, logger=timing.LOGGER)
-    revoke_all(hub, 1)  # the first call of a process imports and plans
+    world = World(hub)
+    revoke_all(world, 1)  # the first call of a process imports and plans
     figures(caplog, "DELETE", "/v1/me/agents")
-    user = uuid7(hub.clock())
-    agents = [stored_agent(hub, user) for _ in range(AGENTS)]
+    agents = agents_of(world, AGENTS)
     quiet(migrated_db, *SEEDED)
     answer = agents[-1].client(hub).delete("/v1/me/agents")
     assert (answer.status_code, answer.json()) == (200, {"revoked": AGENTS})
@@ -122,15 +153,18 @@ def test_one_of_many_agents_is_revoked_within_the_maximum(
     hub: HubHarness, migrated_db: HubDatabase, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.INFO, logger=timing.LOGGER)
-    user = uuid7(hub.clock())
-    agents = [stored_agent(hub, user) for _ in range(AGENTS)]
+    agents = agents_of(World(hub), AGENTS)
     quiet(migrated_db, *SEEDED)
     client = agents[-1].client(hub)
     for agent in agents[:2]:  # the first call of a process imports and plans
         assert client.delete(f"/v1/me/agents/{agent.agent_id}").json() == {}
         took = figures(caplog, "DELETE", "/v1/me/agents/{agent_id}")[0]
     assert took < maximum.DEFAULT_SECONDS
-    assert rows(hub, "SELECT count(*) FROM hub.agent WHERE state = 'revoked'") == [(2,)]
+    for agent in agents[2:4]:
+        assert agent.client(hub).post("/v1/session/end", json={}).json() == {}
+        took = figures(caplog, "POST", "/v1/session/end")[0]
+    assert took < maximum.DEFAULT_SECONDS
+    assert rows(hub, "SELECT count(*) FROM hub.agent WHERE state = 'revoked'") == [(4,)]
 
 
 @pytest.mark.timing

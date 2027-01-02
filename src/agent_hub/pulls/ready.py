@@ -6,7 +6,8 @@ On 2026-12-26 the facts of a finished pull request (DFXswiss/app#2444) thus stay
 than ten minutes: every push to a base makes the facts of all of its open pull requests old at once.
 
 This job builds only what a merge waits for (`hubfacts.READY_RANK`: a live merge request, a finished pull request, a
-moved head, a head with a clean Review 1), the ones an event just named first (`agent_hub.pulls.told`), several at a
+moved head, a head with a clean Review 1, a draft whose ordered Ready waits for its facts),
+the ones an event just named first (`agent_hub.pulls.told`), several at a
 time, and decides each of them right after its build (`hubfacts.build_told`).
 An event begins its pass at once (`agent_hub.jobs.wake`); its interval is only the net below.
 While nothing of these is due it builds a few overdue facts of any other open pull request, a draft included, so all of
@@ -28,7 +29,8 @@ per head, also below the reserve (`agent_hub.pulls.mergebase`): `cicontrol.plan`
 - A build the budget refuses ends the pass; the pull requests stay due.
 - While less than `RESERVE` is left in any live window of the installation - of either REST budget (`core`, two by
   endpoint family, ADR-1914) or of GraphQL (`RateGuard.left_below`) - it builds only the pull requests with a live merge
-  request, the open release pull request (`hubfacts._RELEASE`, ADR-1821 section 15), or with the clean reviews their
+  request, the open release pull request (`hubfacts._RELEASE`, ADR-1821 section 15), the ones whose ordered Ready
+  waits for these facts (`hubfacts._ORDERED`), or with the clean reviews their
   base needs, no failed check and no conflict (`hubfacts._AWAITED`), and nothing once the guard pauses: these budgets
   are the ones the sessions' operations spend as well. One whose checks still run is among them: the hub's row does
   not say whether a check that runs is one the merge needs.

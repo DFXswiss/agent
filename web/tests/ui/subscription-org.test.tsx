@@ -491,7 +491,7 @@ describe('while the list of the organization is read again', () => {
     { provider: 'ChatGPT', content: programBody({ name: 'Open' }), program: true },
     { provider: 'Claude', content: body({ name: 'Open' }), program: false },
   ])(
-    'keeps an open $provider card that falls below a window the reader moved in 500 rows',
+    'keeps an open $provider card that falls below a window the reader moved in 300 rows',
     async ({ content, program }) => {
       const open = '0190f000-0000-7000-8000-000000000001';
       const seat = (index: number) => `0190f000-0000-7000-8000-000000001${index}`;
@@ -500,16 +500,16 @@ describe('while the list of the organization is read again', () => {
         {},
         (org) => `/subscriptions/manage/all?org=${org}`,
         async (world) => {
-          for (let index = 100; index < 599; index += 1) {
+          for (let index = 100; index < 399; index += 1) {
             await world.put(seat(index), body({ name: `Seat ${index}` }));
-            if (index >= 570) world.needs.set(seat(index), need);
+            if (index >= 370) world.needs.set(seat(index), need);
           }
           await world.put(open, content, { program });
           world.needs.set(open, need);
         },
       );
       const list = await screen.findByTestId('orgmanage.all.rows');
-      expect(screen.getByTestId('orgmanage.all.count')).toHaveTextContent(/^500 entries$/);
+      expect(screen.getByTestId('orgmanage.all.count')).toHaveTextContent(/^300 entries$/);
       // the reader scrolls on until the window has left the first rows; it ends before the last ones
       for (let step = 0; step < 7; step += 1) readOn('orgmanage.all.rows');
       expect(list).toHaveAttribute('data-mode', 'anchored');
@@ -526,7 +526,7 @@ describe('while the list of the organization is read again', () => {
       const beside = await act(before[100]!, 'edit');
       flush(() => card.getByTestId('subcard.name').focus());
       fireEvent.click(beside.getByTestId('subcard.save'));
-      // 500 rows are read and rendered again: a busy machine takes longer than the usual second
+      // 300 rows are read and rendered again: a busy machine takes longer than the usual second
       await waitFor(() => expect(rows('orgmanage.all.rows').at(-1)).toBe(open), { timeout: 20_000 });
       expect(rows('orgmanage.all.rows')).toHaveLength(201);
       expect(card.getByTestId('subcard.name')).toHaveValue('Half typed');

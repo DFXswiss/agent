@@ -274,8 +274,9 @@ class PullRef(BaseModel):
     """GitHub's ID of the pull request a creation or adoption created or took over (`result.id` of
     `github.create_pull_request`), for `created` and `adopted` only (another role is refused at `/pull/id`): kept with
     the task link of a core repository, so a later incarnation of the repository under the same name does not inherit
-    the creation by that ID, apart from the gaps the addendum names (`agent_hub.automerge.admins.creation_counts`,
-    ADR-695 addendum of 2026-12-31); absent from an older device."""
+    the creation by that ID while the hub holds the present pull request's ID
+    (`agent_hub.automerge.admins.creation_counts`, ADR-695 addenda of 2026-12-31 and 2027-01-02); absent from an older
+    device."""
 
 
 class InvolvementRequest(BaseModel):
@@ -622,7 +623,7 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
         effects.flush()
         for result in counted:
             metrics.count(result)  # after the commit (agent_hub.automerge.metrics)
-        hubdecide.wake_writers(counted)
+        hubdecide.wake_writers(counted, acted)
         for pull, events in acted:
             hubdecide.note_end(pull, events)
 

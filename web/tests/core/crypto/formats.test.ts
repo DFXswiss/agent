@@ -1,11 +1,12 @@
 // U-WEB-crypto (formats): bundle, wrap, event, credential record, device request, invitation, recovery, enrollment,
 // dedupe and context checkpoints – the refusal paths and round trips beyond the shared vectors.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { b64uDecode, b64uEncode } from '../../../src/core/encoding/b64u';
 import { utf8 } from '../../../src/core/encoding/bytes';
 import { uuid7 } from '../../../src/core/encoding/ids';
 import { bodyJson, canonical } from '../../../src/core/encoding/json';
 import * as aead from '../../../src/core/crypto/aead';
+import * as agent from '../../../src/core/crypto/agent';
 import * as bundle from '../../../src/core/crypto/bundle';
 import * as context from '../../../src/core/crypto/context';
 import * as credential from '../../../src/core/crypto/credential';
@@ -45,6 +46,22 @@ describe('fields', () => {
     expect(await codeOf(() => F.text(''))).toBe('header_invalid');
     expect(await codeOf(() => F.literal(1, 'x'))).toBe('header_invalid');
     expect(F.uuidOrEmpty('')).toBe('');
+  });
+});
+
+describe('agent certificate', () => {
+  it('reads the kind of access only from a certificate text, and never hides a failure of another kind', async () => {
+    const [alice, device] = [await actor('alice'), await actor('device')];
+    const fields = { agent: ORG, pub: device.public(), user: WG, gen: 1 };
+    const text = agent.certText(fields, agent.CERT_VERSION_ACCESS, 'full');
+    expect(agent.certTextAccess(text)).toBe('full');
+    expect(await codeOf(() => agent.certTextAccess(utf8('another text')))).toBe('header_invalid');
+    const unknown = utf8(new TextDecoder().decode(text).replace('"full"', '"other"'));
+    expect(await codeOf(() => agent.certTextAccess(unknown))).toBe('header_invalid');
+    const cert = await agent.signCert(alice.sig.privateKey, fields, agent.CERT_VERSION_ACCESS, 'full');
+    expect(await agent.certNames(alice.sigPublic(), cert, fields, 'full')).toBe(true);
+    expect(await agent.certNames(alice.sigPublic(), cert, fields, 'session')).toBe(false);
+    await expect(agent.certNames(undefined as never, cert, fields, 'full')).rejects.toBeInstanceOf(TypeError);
   });
 });
 
@@ -172,6 +189,51 @@ describe('credential records', () => {
     expect(await credential.openCredential(key, record, alice.sigPublic())).toEqual(utf8('{"x":1}'));
     const big = zero(credential.MAX_CT_BYTES);
     expect(await codeOf(() => credential.sealCredential(key, fields, big, alice.sig.privateKey))).toBe('size_exceeded');
+  });
+
+  it('opens with the key of the checked header after one check of the signature, and asks for none before', async () => {
+    const alice = await actor('alice');
+    const bob = await actor('bob');
+    const key = Secret.random();
+    const fields = credential.newHeader({
+      id: uuid7(),
+      owner: actorId('alice'),
+      kind: 'mailbox',
+      version: 2,
+      epoch: 3,
+      author: actorId('alice'),
+      ts: TS,
+    });
+    const record = await credential.sealCredential(key, fields, utf8('{"x":1}'), alice.sig.privateKey);
+    const asked: unknown[] = [];
+    const keyOf = (found: F.Fields) => {
+      asked.push(found.epoch);
+      return key;
+    };
+    const verify = vi.spyOn(crypto.subtle, 'verify');
+    expect(await credential.openCredentialWith(keyOf, record, alice.sigPublic())).toEqual({
+      header: record.header,
+      plaintext: utf8('{"x":1}'),
+    });
+    expect(verify).toHaveBeenCalledTimes(1);
+    verify.mockRestore();
+    expect(asked).toEqual([3]);
+    // another author, another header or another ciphertext: no key is asked for
+    for (const [found, author] of [
+      [record, bob],
+      [{ ...record, header: { ...record.header, epoch: 4 } }, alice],
+      [{ ...record, ct: b64uEncode(zero(32)) }, alice],
+    ] as const)
+      expect(await codeOf(() => credential.openCredentialWith(keyOf, found, author.sigPublic()))).toBe(
+        'signature_invalid',
+      );
+    expect(asked).toEqual([3]);
+    const other = () => Secret.random();
+    expect(await codeOf(() => credential.openCredentialWith(other, record, alice.sigPublic()))).toBe('decrypt_failed');
+    const none = () => {
+      throw new RangeError('no key of this epoch');
+    };
+    await expect(credential.openCredentialWith(none, record, alice.sigPublic())).rejects.toThrow(RangeError);
   });
 });
 

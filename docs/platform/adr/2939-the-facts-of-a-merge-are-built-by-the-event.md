@@ -29,6 +29,13 @@ It amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositori
    Amended on 2027-01-02 (#5917): while the checks of a head run, a step of one of them alone is no longer a build of its own ("No build per step of a check" below).
    This limits the amendment of 2026-12-27: a check that ended beside others still names its pull requests, but their facts are built at once only for a live merge request, an ordered Ready, a failure, the end of the light checks or the end of all checks, and else up to 95 seconds after the last build plus the queue and the build.
    The amendment of 2026-12-28 stays whole: a check that fails is built at once.
+   Amended on 2027-01-02 (#5550): a draft for which the hub ordered a Ready that is not written yet is built at once after a change as well, whatever its checks say and also while the budget is low (`hubfacts._ORDERED`).
+   The job that writes the Ready begins right after the facts of a draft are kept, whether this job or the reader built them.
+   The commit of the order begins both jobs and names the pull request again, whichever path recorded it (`hubdecide.begin_ready`): a change before that commit was an event without an order, which the builder had already left to the reader.
+   Where no running loop of a job takes one of these events, the hub logs it as lost with the pull request ([E-105](../KONZEPT.md#e-105)).
+   Ready asks no check, but a failed one left these facts to the reader: DFXswiss/app#2723 was ordered out of draft at 00:04 UTC with a failed check and was still a draft when a person merged it at 00:09.
+   The order makes no facts due by itself (point 7): it only moves a changed pull request forward.
+   Such a pull request never waits for its checks either: the rule of #5917 exempts every ordered and unwritten Ready (`hubfacts._READY_OWED`, which holds wherever `_ORDERED` does).
 3. Up to four builds run at once, each on answers it asked for beside each other: the hub remembers which reads the newest build of the repository needed and sends the same ones for the next build together.
    A build checks and decides as before; a remembered read that is missing or fails only costs time.
 4. The job reads with a client of its own under the reader's rate guard: one budget, one hold.
@@ -64,6 +71,7 @@ It amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositori
   On 2026-12-26 from 23:00 to 23:17 UTC it sent 4,681 counted requests of the 7,850 of the hour, and since its release at 19:28 UTC the quota was spent before the end of every hour.
   Below the reserve the job first built nothing and left these pull requests to the reader.
   Amended on 2026-12-27 (#3336): below the reserve, and below 1,000 points, it builds only a pull request with a live merge request, or one with the clean reviews its base needs, no failed check and no conflict (`hubfacts._AWAITED`).
+  Amended on 2027-01-02: and one whose ordered Ready waits for these facts (point 2).
   Amended on 2026-12-28: and the open release pull request `staging` -> `main` of DFXswiss/agent ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 15).
   A pull request whose checks still run is among them: the hub's row does not say whether a check that runs is one the merge needs, and leaving it out would hold back a merge that needs only the others.
   Only the pause below 200 points stops it.

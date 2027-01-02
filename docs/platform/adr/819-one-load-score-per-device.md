@@ -22,6 +22,7 @@ Where §4, §7 and §11 below say otherwise, ADR-1452 applies.
 Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) (2026-12-26): section 5, a device has room when its really free CPU, RAM and disk hold the VM, and no slot decides.
 Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) and DFXswiss/agent#3088 (2026-12-27, `contracts/changes/VM-SLOTS.md`): `vm_slots_free` of §8 is no longer reported, and no device list serves `session_limit`.
 Amended by [ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-program.md) (2026-12-26): a device where the session joins a running session VM of its workgroup and program comes before every device that would need a new VM.
+Amended by [ADR-5880](5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md) (2027-01-02, rule [E-113](../KONZEPT.md#e-113)): section 8, of the refusals kept there `turn` and the room check of `vm.room` leave the device; `memory` for the VM itself, `disk`, `macos` and a VM that cannot be cloned or booted stay.
 
 - [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-61](../KONZEPT.md#e-61), [§3](../KONZEPT.md#k-3)
 - Deviates from DESIGN.md: no
@@ -292,8 +293,10 @@ score:
     that passed the points before has fewer than three; when every such device has three or more, all stay candidates.
     Since 2027-01-01 a device whose reports reach the hub more than 5 minutes late counts as delayed too: its starts
     wait without a waiting prompt, so the count of the prompts alone missed devices that were 1 to 2 hours behind.
-    For a move, a child, a placed test run and a placed work VM it comes after every other device instead, since their
-    room is tested after the order.
+    So does a device whose reports stopped: its heartbeat names a session further on than the hub reads, for more than 5 minutes (`agent_hub.failover.watchdog.unheard`).
+    Its last report is no measure of that delay, since it came before the standstill.
+    A device that has nothing to report is not delayed.
+    For a move, a child, a placed test run, a placed work VM, a CI check, a central build, the build of a VM image and a measuring VM it comes after every other device instead and still takes the work when no other one has room.
 
 **An attempt after a failed start** (the addendum of point 9): the platform's attempt of ADR-371 whose session failed to
 start avoids that session's device - it is left out of the devices points 1-10 found eligible while another of them
@@ -578,7 +581,7 @@ scheduler.placed session=<id> device=<id> score=<n> new_vm=yes|no pinned=yes|no 
 - `not_eligible`: every other device of the workgroup with the first reason it failed on, in the order of section 5:
   `offline`, `keys`, `unpaid`, `stale(<seconds>)`, `none` (never reported a score), `full`, `refused`,
   `strained(<strains joined by +>)` (point 8, ADR-910), `failing(<start failures>)` (point 9, ADR-371 addendum of
-  2026-12-11), `delayed(<prompts waiting>)` (point 10); `-` for none.
+  2026-12-11), `delayed(<prompts waiting>)` or `behind(<seconds>s)` (point 10); `-` for none.
   An attempt that avoided the device its session failed to start on ends the line with
   `avoided=<device>`.
 - It replaces `level=`, `cpu=<reported>+<starts_pct>/<bound>`, `starting=`, `memory_free_mib=` and

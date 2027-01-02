@@ -1101,6 +1101,12 @@ machine-id at first boot (cloud-init new instance-id).
   On a safe release (ADR-631) the old session withdraws its request and the successor requests a fresh grant.
   A busy session retains its workspace.
   The hub never forwards commands or workspace content to another runner.
+- **A work VM works or is deleted** ([ADR-5782](../adr/5782-a-work-vm-works-or-is-deleted.md), 2027-01-02): the runner never stops a work VM of its own accord to keep its disk.
+  Wherever this document says so - idle, a session that ended or was suspended, a slot or memory given to another VM, an organization without credit -, the runner deletes the VM instead, with that reason and without a look for unsaved work (`WorkVms.retire`).
+  The log line is `runner.workvm deleted workvm_id=<id> … reason=<reason>`.
+  A VM on another device ends with its placement.
+  A stopped VM that still exists - one from before this rule, or one a failure left stopped - is deleted by the next idle pass without a keep time, while the network boundary holds and the volume of the slot homes is in place.
+  What this document says of a stopped VM (its resume, its keep time `decisions.idle.workvm_keep_stopped_s`, the give-back for suspended sessions) holds only for those until that pass, and for the disk of a placement the hub keeps on its target.
 - **Slots** (ADR-059 addendum 4, 05-runner.md §3.7): a slot is held only by a VM that is not stopped.
   An idle VM (no
   call, no call in progress and no running job for `decisions.idle.workvm_s`, default 600) is **stopped**
@@ -2300,7 +2306,8 @@ search is not switched on: open a search page with url, like a person."
   - a separator (`.,:;/()+_'-`) between other characters replaced by another one or a space, when the field has one between its characters for each that stands for no other, or a dot;
   - a phone number in its international form (`+` or `00`, also in brackets) that ends with all its digits in order, its first zeros (in Hungary `06`) aside, one with a zero more behind its country code, or one without its brackets and a `(0)` directly after the country code; another first digit that the field drops, such as the 8 of a Russian number, is missing;
     the country code stands for no area code after a zero, also where the two look alike (`041` and `+41`);
-    one zero more in front fills a number up, unless a space or a bracket then sets a country code apart (`0041 123` for `041 123`);
+    one zero more in front fills a number up, unless a space, a bracket or a `(0)` then sets a country code apart (`0041 123` for `041 123`);
+    a zero behind a country code of two or three digits that a `+` or a gap sets apart makes up for no area code that looks like it (`+41 0123` for `041 123`);
   - an e-mail address with its domain in ASCII.
   Everywhere else the helper masks the value, and it refuses a screenshot that would show it.
   One browser takes either `browser_evaluate` or vault values, whichever comes first, and refuses the other one until it is closed and opened again.

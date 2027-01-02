@@ -90,6 +90,21 @@ export async function verify(
   return { header, ct };
 }
 
+/**
+ * `verify` once, then decrypt with the scope key `keyOf` names for the checked header (`decrypt_failed` for a wrong
+ * one); what `keyOf` throws for a header it has no key for is thrown before anything is decrypted.
+ */
+export async function openWith(
+  format: Format,
+  keyOf: (header: Fields) => Secret,
+  sealed: unknown,
+  authorSigPublic: Uint8Array,
+): Promise<{ header: Fields; plaintext: Uint8Array<ArrayBuffer> }> {
+  const { header, ct } = await verify(format, sealed, authorSigPublic);
+  const key = await format.deriveKey(keyOf(header), b64uDecode(header.salt));
+  return { header, plaintext: await aead.open(key, b64uDecode(header.nonce), ct, canonical(header)) };
+}
+
 /** `verify`, then decrypt (`decrypt_failed` for a wrong scope key). */
 export async function open(
   format: Format,
@@ -97,7 +112,5 @@ export async function open(
   sealed: unknown,
   authorSigPublic: Uint8Array,
 ): Promise<Uint8Array<ArrayBuffer>> {
-  const { header, ct } = await verify(format, sealed, authorSigPublic);
-  const key = await format.deriveKey(scopeKey, b64uDecode(header.salt));
-  return aead.open(key, b64uDecode(header.nonce), ct, canonical(header));
+  return (await openWith(format, () => scopeKey, sealed, authorSigPublic)).plaintext;
 }
