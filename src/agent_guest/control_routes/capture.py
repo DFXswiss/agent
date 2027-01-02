@@ -75,7 +75,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
-from agent_guest import files, sessions, tmux
+from agent_guest import files, sessions, shown, tmux
 from agent_guest.control import ControlContext
 from agent_guest.control_routes.hooks import FILE_HINTS
 from agent_guest.policy import JS_WHITESPACE, lexical
@@ -540,6 +540,7 @@ class Capture:
             return False  # the session is ending: its last scan reports the file
         given = path.strip(JS_WHITESPACE)
         absolute = lexical(given if given.startswith("/") else f"{session.workspace}/{given}")
+        absolute = shown.disk_path(session.workspace, absolute)  # a restored session's program names another text
         prefix = session.workspace.rstrip("/") + "/"
         if not absolute.startswith(prefix):
             return False

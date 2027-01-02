@@ -23,6 +23,7 @@ Pull request #4743 built it.
 Amended on 2026-12-31 (#4680, section 4, "The base is taken in"): beside the merge the executor sends one more write, GitHub's merge of the base into the head of a finished pull request that is only behind.
 Amended on 2027-01-02 (#5748, section 4): the hub takes the base into every head that is behind, not only where both changed one file, and a merge rule can ask for the light checks on the merge result instead.
 Amended by [ADR-4767](4767-rules-documents-change-alone-and-with-an-admins-release.md) (2026-12-31): no grant covers a change of rules documents, and the executor asks for the two conditions on them by itself before every write.
+Amended on 2027-01-02, on the owner's order of that day: a merge never waits, and every wait inside the merge process is a priority 1 defect ([amendment](#amendment-of-2027-01-02-a-merge-never-waits)).
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -436,6 +437,7 @@ What existed before this decision:
 - A read that fails in a look at an enqueued request leaves the request to its lease (`lease_expired`) or to its next look; the log line `merging.execute request failed` is the alarm for it (since Review 2 of #4187 at 515e2272 no read comes before a refusal is recorded).
 
 **The base is taken in** (amendment of 2026-12-31, #4680; for every head behind its base since 2027-01-02, #5748; `agent_hub.merging.basetake`, `agent_hub.automerge.basestate`).
+The waits named below describe the built state; since the [amendment of 2027-01-02](#amendment-of-2027-01-02-a-merge-never-waits) they are defects and no permission.
 
 - **The rule**: light checks hold for the state of the base their head contains.
   Where the base has any commit the head does not contain, whatever files it changed, the hub does not merge on them: it merges the base into the head, the light checks of the new head run, and that head is merged.
@@ -537,7 +539,7 @@ What existed before this decision:
   The place below keeps the hub's own merges away, so only a person's merge, a push to the base or a place that ran out overtakes a pull request and costs it a round.
   After the third round its request ends `refused` with `base_rounds`, its place is free for the next one, and the guard of open pull requests may tell a session, whose push begins anew.
   An unsent order that is used again takes the next number after the calls made meanwhile.
-- **Place**: while a pull request takes the base in and its checks run, every other waiting request of the same base waits with `base_place`.
+- **Place** (built, and a defect since the amendment of 2027-01-02): while a pull request takes the base in and its checks run, every other waiting request of the same base waits with `base_place`.
   That holds also for one whose head contains the base: its merge would move the base and put the first one behind again.
   The older base merge goes first, so two never wait for each other, and each pull request reaches its merge after one base merge as long as only the hub merges.
   The place is held for 30 minutes at most, and it is free at once when the checks of the new head fail, the pull request closes or becomes a draft, or its request ends here.
@@ -704,6 +706,20 @@ Where this holds, it takes the place of the base merge above, so nothing is merg
 - **Reuse the merge orders for single requests**: an order covers every pull request of a person and lifts only `not_eligible`; a request is a single, pinned act with its own authority, and mixing both would blur who decided a merge.
 - **Grant by role (every write member may merge)**: an implicit grant, which the mandate excludes.
 - **Hand the merge account's token to the device for requests**: general token delegation, which the mandate excludes.
+
+## Amendment of 2027-01-02: a merge never waits
+
+The owner's rule of 2027-01-02 for every merge the hub makes:
+
+- A pull request that fulfils the merge conditions is merged in the pass that sees the last one fulfilled.
+- When the hub has to take the base in first (section 4), it does so at once, and it merges as soon as the light checks of that head are green.
+  The reviews hold over that merge ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md#amendment-of-2027-01-02-every-clean-merge-keeps-the-reviews)), and none is asked for again.
+- No merge request waits in a queue until the base has moved on and its head is stale.
+  That covers the place of another pull request (`base_place`) and every other wait of section 4 whose cause lies in the merge process.
+- Every wait inside the merge process is a priority 1 defect.
+  The Agent API reports it with its cause and its beginning, and it is repaired, never accepted; a bound such as the 30 minutes of section 4 limits the harm and permits nothing.
+- No such wait are the light checks that run at the new head, and a merge condition that is not fulfilled: a missing release, a freeze, a hold or an opt-out a person set, or a conflict.
+- No condition of the merge is weakened: the executor still judges the head right before its write.
 
 ## Amendment (2026-12-18): Owner decision of 2026-12-18: a dedicated right
 

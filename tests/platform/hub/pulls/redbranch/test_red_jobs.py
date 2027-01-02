@@ -361,7 +361,7 @@ def test_the_sweep_names_what_no_event_announced(world: World, context: Any, cap
     passes.run(context)
     (line,) = missed(caplog)
     assert line == (
-        f"pulls.red_branches repo={world.repo} branch={world.id()} head={sha('a')} judged by the sweep,"
+        f"pulls.red_branches repo={world.repo} branch={world.id()} head={sha('a')} judged by the timer,"
         " no event announced it"
     )
     world.clock.advance(60)
@@ -1057,8 +1057,146 @@ def test_the_sweep_names_a_blocked_repository_that_nobody_announced(
         world.clock.advance(60)
         passes.run(context)
     assert missed(caplog) == [
-        f"pulls.red_branches repo={world.repo} stored as blocked or free by the sweep, no event announced it"
+        f"pulls.red_branches repo={world.repo} stored as blocked or free by the timer, no event announced it"
     ]
+
+
+def test_a_held_branch_hides_no_figure_missed_because_of_another_one(
+    world: World, context: Any, owner: psycopg.Connection[Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    """`staging` was announced and is held while the CI of `develop` fails unannounced. Red on the old state: a held
+    branch explained every wrong figure of its repository, and nothing was logged."""
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.branch = "staging"
+    world.push("b")
+    world.check("b", types="success")
+    with owner.transaction():
+        owner.execute("SELECT 1 FROM hub.core_branch WHERE id = %s FOR UPDATE", (world.id(),))
+        announced(world, context, passes, 61)  # sooner there is no verdict, and the pass asks for no lock
+        assert passes.held == {world.id()}
+        world.branch = "develop"
+        world.push("a")
+        world.running("a", "in_progress")  # no verdict, so no branch is named
+        world.check("a", types="failure")  # nobody announces it
+        world.clock.advance(60)
+        passes.run(context)  # the sweep
+        assert (state(world), blocked(world)) == (None, True)
+    for _ in range(2):
+        world.clock.advance(60)
+        passes.run(context)
+    (line,) = missed(caplog)
+    assert f"repo={world.repo} stored as blocked or free" in line
+
+
+def test_a_verdict_of_another_hub_on_a_branch_held_before_is_no_missed_event(
+    world: World, context: Any, owner: psycopg.Connection[Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Another hub held the announced branch, judged it green and ended before it wrote that the repository is free; the
+    retry writes that. Red on the old state: only a branch that is held now explained it, so an event was missing."""
+    passes = red_jobs.Passes()
+    world.push("a")
+    world.check("a", types="failure")
+    passes.run(context)
+    assert (state(world), blocked(world)) == ("red", True)
+    world.push("b", "a")
+    world.check("b", types="success")
+    with owner.transaction():
+        owner.execute("SELECT 1 FROM hub.core_branch WHERE id = %s FOR UPDATE", (world.id(),))
+        announced(world, context, passes, 61)
+    assert passes.held == {world.id()}
+    with world.writer.transaction():
+        store.step(world.writer, world.id(), world.clock())
+    assert (state(world), blocked(world)) == ("green", True)
+    world.clock.advance(1)
+    passes.run(context)  # the retry; no sweep is due
+    assert (blocked(world), passes.finds) == (False, {})
+    for _ in range(2):
+        world.clock.advance(60)
+        passes.run(context)
+    assert missed(caplog) == []
+
+
+def test_a_branch_held_before_hides_no_missed_end_of_its_failed_ci(
+    world: World, context: Any, owner: psycopg.Connection[Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    """`develop` blocks by its CI alone and is held when its run ends; then a new attempt passes its check and nobody
+    announces it. Red on the old state: the branch held before explained the figure, and nothing was logged."""
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("a")
+    world.running("a", "in_progress")  # no verdict yet
+    world.check("a", types="failure")
+    announced(world, context, passes)
+    world.running("a", "completed")
+    with owner.transaction():
+        owner.execute("SELECT 1 FROM hub.core_branch WHERE id = %s FOR UPDATE", (world.id(),))
+        announced(world, context, passes)
+    assert (state(world), blocked(world), passes.held) == (None, True, {world.id()})
+    assert passes.blocking == {world.repo: {world.id(): True}}
+    world.clock.advance(1)
+    world.running("a", "in_progress", attempt=2)
+    world.check("a", types="success")  # nobody announces it
+    passes.run(context)  # the retry; no sweep is due
+    assert (state(world), blocked(world), set(passes.finds)) == (None, False, {world.repo})
+    for _ in range(2):
+        world.clock.advance(60)
+        passes.run(context)
+    (line,) = missed(caplog)
+    assert f"repo={world.repo} stored as blocked or free" in line
+
+
+def test_a_figure_that_could_not_be_written_is_still_a_missed_event(
+    world: World, context: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Red on the old state: the next pass took the repository as one it owed, and nothing was logged."""
+
+    def fails(_connection: Any, _repo: UUID) -> Any:
+        raise RuntimeError("invented")
+
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("a")
+    world.running("a", "in_progress")
+    world.check("a", types="failure")  # nobody announces it
+    world.clock.advance(60)
+    with monkeypatch.context() as failing:
+        failing.setattr(store, "block", fails)
+        passes.run(context)
+    assert blocked(world) is False
+    for _ in range(2):
+        world.clock.advance(60)
+        passes.run(context)
+    assert (blocked(world), len(missed(caplog))) == (True, 1)
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_a_retry_between_two_sweeps_names_the_event_it_found_first(
+    world: World, context: Any, owner: psycopg.Connection[Any], caplog: pytest.LogCaptureFixture, *, late: bool
+) -> None:
+    """`develop` was announced and is held, so its repository is taken again: that pass stores the red `staging` nobody
+    announced, and no sweep finds it again. Red on the old state: nothing was logged. An announcement that was only
+    `late` explains it."""
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("a")
+    world.check("a", types="failure")
+    told.announce([world.repo])
+    with owner.transaction():
+        owner.execute("SELECT 1 FROM hub.core_branch WHERE id = %s FOR UPDATE", (world.id(),))
+        passes.run(context)
+    world.branch = "staging"
+    world.push("b")
+    world.check("b", types="failure")
+    world.clock.advance(1)
+    passes.run(context)  # the retry; no sweep is due
+    assert (state(world), set(passes.finds)) == ("red", {world.id()})
+    if late:
+        announced(world, context, passes)
+    for _ in range(2):
+        world.clock.advance(60)
+        passes.run(context)
+    assert [f"branch={world.id()} head={sha('b')} " in line for line in missed(caplog)] == ([] if late else [True])
 
 
 def test_an_announced_or_failed_figure_is_no_missed_event(

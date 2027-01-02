@@ -267,7 +267,8 @@ class Signer:
 
 class DeviceRequests(RequestService):
     """The device's request service with the one flow of a connection. `Flow`, `Incoming` and the service are the real
-    classes, so what the terminal reads of its flow is what a device has. Stood in for: the daemon's context, the
+    classes, so what the terminal reads of its flow is what a device has, and its question whether the hub still serves
+    a request (`Flow.confirm`, ADR-4880) goes to the real hub as the device. Stood in for: the daemon's context, the
     signed client of the hub, and the sealing and sending of an answer (it needs the device's database), whose
     answers to follow-ups are kept in `answers` as `(follow-up ID, body, final)`."""
 
