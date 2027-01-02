@@ -258,6 +258,8 @@ class RecordState(OwnerState):
     """The login that did not open in the last read (logged once per login), None when it opened."""
     ref: str | None = None
     """The account of the login the last read sent (`program_account.ref_of`), None for one that names none."""
+    ends: float | None = None
+    """When that login itself ends (`need.ends_of`)."""
 
 
 @dataclass
@@ -383,7 +385,7 @@ class ProgramQuotaPoller:
             async with subscriptions.opened(self.context, item) as body:
                 token = provision.owner_secret(KIND, body)
                 account = provision.owner_account(KIND, body)
-                state.ref = program_account.ref_of(body)
+                state.ref, state.ends = program_account.ref_of(body), need.ends_of(body)
         except cache.CredentialUnavailable as exc:
             told = (item.state, self.told)  # told again once the hub takes the cause
             if state.unopened != told:
@@ -443,6 +445,7 @@ class ProgramQuotaPoller:
         reading: dict[str, Any] = {"owner_id": owner, "family": FAMILY}
         if self.named:
             reading["subscription_id"] = item.id
+        reading |= need.told_end(self.desired, state.ends)
         if refused(response):
             await self._refused(item, state, reading, status, now=now)
             return

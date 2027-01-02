@@ -210,8 +210,9 @@ describe('bodies', () => {
     expect(validBody(kind, login)).toBe(true);
     expect(loginEndOf(login)).toBe(Date.parse(TS));
     expect(loginEndOf(NEW_LOGIN[kind])).toBeNull();
-    // the mark of a dead login keeps the time, which says nothing any more
-    expect(loginEndOf({ relogin: 'renewal_refused', login_ends_at: TS })).toBeNull();
+    // a refused renewal keeps the time, to compare it with that of the refusal; after a logout it says nothing any more
+    expect(loginEndOf({ relogin: 'renewal_refused', login_ends_at: TS })).toBe(Date.parse(TS));
+    expect(loginEndOf({ relogin: 'logged_out', login_ends_at: TS })).toBeNull();
     for (const wrong of ['soon', '2026-11-23', 7, null]) {
       expect(validBody(kind, { ...login, login_ends_at: wrong })).toBe(false);
       expect(loginEndOf({ ...login, login_ends_at: wrong })).toBeNull();

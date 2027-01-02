@@ -31,7 +31,8 @@ state carries `subscriptions.api >= API`) and keeps them for the monitoring (`Wa
     never one, whatever its age and whoever names its account: its record keeps its name, use and history, and its
     owner's next login brings it back.
   - `login_ending` (ADR-092 section 2, `with_end`; `manual`): the record keeps when its login itself ends
-    (`login_ends_at`), and that is near. It counts only while the record needs nothing else, and goes only to a hub
+    (`login_ends_at`), and that is near. It counts only while the record needs nothing else and the usage endpoint
+    took the token of this version, so it stands behind every other cause, and goes only to a hub
     that says how long before the end it wants to hear of it (`lead`). The login still works, so the record stays in
     service, the monitoring does not count it, and no login of the platform starts for it: the time is the word of a
     provider that was never verified against a live answer, and a wrong one would log the record in again and again.
@@ -61,13 +62,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from agent_runner.credentials import cache, subscriptions
 from agent_runner.login.automation import mailbox_fields
 from agent_runner.login.full_login import LOGIN_END
 from agent_runner.quota import renewal
+from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 API = 4
@@ -152,8 +154,8 @@ class Facts:
 
 def _time(value: object) -> float | None:
     try:
-        return datetime.fromisoformat(str(value)).timestamp()
-    except ValueError:
+        return datetime.fromisoformat(str(value)).astimezone(UTC).timestamp()
+    except (ValueError, OverflowError, OSError):  # no time, or one whose UTC lies outside the years 1 to 9999
         return None
 
 
@@ -173,7 +175,7 @@ def facts(body: Mapping[str, Any], record: Mapping[str, Any] | None = None) -> F
         relogin=body.get("relogin") == renewal.RELOGIN,
         mailbox=isinstance(box, dict) and mailbox_fields(box) is not None,
         empty=empty,
-        ends=_time(body[LOGIN_END]) if LOGIN_END in body else None,
+        ends=ends_of(body),
     )
 
 
@@ -366,13 +368,28 @@ def with_address(
     return wanted if wanted is not None or not nameless else Need(ADDRESS_UNKNOWN, "manual")
 
 
-def with_end(desired: Mapping[str, Any] | None, wanted: Need | None, now: float, *, found: Facts) -> Need | None:
+def with_end(
+    desired: Mapping[str, Any] | None, wanted: Need | None, now: float, *, found: Facts, read: bool
+) -> Need | None:
     """`wanted`, or `login_ending` for a record with a token that needs nothing else and whose login ends within the
-    `lead` of the hub (module docstring), also once that time has passed."""
+    `lead` of the hub (module docstring), also once that time has passed. `read`: the usage endpoint took the token of
+    this version. Without that nothing shows that the login works, and the hub may know another cause, whose place this
+    one would take."""
     before = lead(desired)
-    if wanted is not None or before is None or not found.token or found.ends is None:
+    if wanted is not None or before is None or not (read and found.token) or found.ends is None:
         return wanted
     return Need(LOGIN_ENDING, "manual") if now >= found.ends - before else None
+
+
+def ends_of(body: Mapping[str, Any]) -> float | None:
+    """When the login of an opened body itself ends (seconds), None when the record does not say."""
+    return _time(body[LOGIN_END]) if LOGIN_END in body else None
+
+
+def told_end(desired: Mapping[str, Any] | None, ends: float | None) -> dict[str, Any]:
+    """`login_ends_at` of a reading (`quota`), null for a record that names no end; nothing for a hub that does not
+    take it (`lead`). The hub cannot open the record, and its lists show the time."""
+    return {} if lead(desired) is None else {LOGIN_END: None if ends is None else time_text(ends)}
 
 
 @dataclass

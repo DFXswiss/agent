@@ -2081,22 +2081,31 @@ def test_full_logins_show_expiry_plan_and_log_in_again(tool: Tool, hub: HubFake,
     assert "relogin" not in stored(hub, account, refused)
 
 
+@each_kind()
 @pytest.mark.parametrize("form", onelist.FORMS)
-def test_the_list_names_the_end_of_a_login_of_either_program_where_its_record_does(
-    tool: Tool, hub: HubFake, account: User, form: str
+def test_the_list_names_the_end_of_a_login_where_its_record_does(
+    tool: Tool, hub: HubFake, account: User, form: str, subscription_kind: str
 ) -> None:
+    """Also of a login whose renewal was refused, to compare the two times (runbook subscription-relogin); nothing of
+    one its owner logged out."""
     state_of(hub).older = form == "older-hub"
-    ends = "2026-12-26T06:00:00.000Z"
-    plain = add(hub, account.id, sealed(hub, account, body(name="Plain", **FULL)))
-    told = add(hub, account.id, sealed(hub, account, body(name="Told", **FULL, login_ends_at=ends)))
-    marked = {name: value for name, value in FULL.items() if name != "refresh_token"}
-    gone = {**marked, "relogin": "renewal_refused", "login_ends_at": ends}
-    dead = add(hub, account.id, sealed(hub, account, body(None, name="Dead", **gone)))
-    other = second(hub, account, {**GPT, "login_ends_at": ends})
-    code, listed = tool.run("subscriptions", "list")
-    assert code == 0, listed
-    found = {item["id"]: item.get("login_ends_at") for item in listed["subscriptions"]}
-    assert found == {plain: None, told: ends, dead: None, other: ends}  # of a dead login the end says nothing
+    ends = {"login_ends_at": "2026-12-26T06:00:00.000Z"}
+    login = body_of(subscription_kind)
+    left = {name: value for name, value in login.items() if name not in ("token", "refresh_token")}
+
+    def shown(content: Json) -> object:
+        if subscription_kind == PROGRAM_KIND:
+            record_id = second(hub, account, content)
+        else:
+            record_id = add(hub, account.id, sealed(hub, account, content))
+        code, listed = tool.run("subscriptions", "list")
+        assert code == 0, listed
+        return {item["id"]: item.get("login_ends_at") for item in listed["subscriptions"]}[record_id]
+
+    assert shown(login) is None
+    assert shown({**login, **ends}) == ends["login_ends_at"]
+    assert shown({**left, **ends, "relogin": "renewal_refused"}) == ends["login_ends_at"]
+    assert shown({**left, **ends, "relogin": "logged_out"}) is None
 
 
 def _person(user: str, tokens: int, share: float, estimated: float | None) -> Json:

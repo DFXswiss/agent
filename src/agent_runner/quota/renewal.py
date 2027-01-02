@@ -121,7 +121,7 @@ from agent_runner.credentials.subscriptions import Login, Subscription
 from agent_runner.login.full_login import LOGIN_END, MAX_SCOPES, login_end
 from agent_runner.model import gateways
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import ahead, claims, refusals
+from agent_runner.quota import ahead, claims, reading, refusals
 from agent_runner.quota.reader import ClientFactory, default_client
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -129,13 +129,18 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 KIND = "oauth_login"
 REFUSALS = (400, 401)
 """The answers of a token endpoint that refuse the renewal itself (RFC 6749 section 5.2); any other failure passes."""
-REFUSED_FOR = (
-    ("expired", ("expired",)),
-    ("revoked", ("revoked", "invalidated")),
-    ("replaced", ("reused", "already used", "already been used", "rotated", "replaced")),
-    ("not_found", ("not found", "does not exist")),
+REFUSED_FOR = tuple(
+    (cause, re.compile(rf"\b(?:{signs})\b"))
+    for cause, signs in (
+        ("expired", "expired"),
+        ("revoked", "revoked|invalidated"),
+        ("replaced", "reused|already used|already been used|rotated|replaced"),
+        ("not_found", "not found|does not exist"),
+    )
 )
-"""The words a refused renewal is logged with, each with what an answer says for it (`refusal_cause`)."""
+"""The words a refused renewal is logged with, each with the whole words an answer says for it (`refusal_cause`)."""
+DENIES = re.compile(r"\b(?:not|non|no|never|neither|nor|without)\b|n['\u2019]t\b")
+"""A word that may turn one of `REFUSED_FOR` into its opposite ("not expired")."""
 UNKNOWN = "unknown"
 """The word for an answer that names none of `REFUSED_FOR`, or several of them at once."""
 
@@ -216,14 +221,15 @@ def expires(body: Mapping[str, object]) -> float | None:
 
 def refusal_cause(answer: Mapping[str, Any]) -> str:
     """Why the provider refused a renewal, as one word of `REFUSED_FOR` or `UNKNOWN`, never as its own text. `error` is
-    a code (RFC 6749 section 5.2) or an object that holds one; the first text that names exactly one cause counts."""
+    a code (RFC 6749 section 5.2) or an object that holds one; the first text that names exactly one cause counts. A
+    text that denies anything beside what it names (`DENIES`) names none: the log never says the opposite of it."""
     error = answer.get("error")
     named = [error.get(name) for name in ("code", "type", "message")] if isinstance(error, Mapping) else [error]
     for text in (*named, answer.get("code"), answer.get("error_description")):
         words = text.lower().replace("_", " ") if isinstance(text, str) else ""
-        found = [cause for cause, signs in REFUSED_FOR if any(sign in words for sign in signs)]
-        if len(found) == 1:
-            return found[0]
+        found = [(cause, signs) for cause, signs in REFUSED_FOR if signs.search(words)]
+        if len(found) == 1 and not DENIES.search(found[0][1].sub("", words)):
+            return found[0][0]
     return UNKNOWN
 
 
@@ -694,10 +700,11 @@ class Renewer:
         fields: dict[str, Any] = {}
 
         async def asked() -> tuple[int, Pending | None]:
+            at = reading.current(self.context, now)  # what the answer counts from, not the start of the round
             async with self.client() as client:
                 response = await client.post(config.claude_token_url, json=request, timeout=TIMEOUT)
                 answer.update(_json(response))
-                found = _fields(answer, now, ends=LOGIN_END in body) if response.status_code == 200 else None
+                found = _fields(answer, at, ends=LOGIN_END in body) if response.status_code == 200 else None
                 if found is None:
                     return response.status_code, None
                 fields.update(found)
@@ -706,10 +713,12 @@ class Renewer:
                 return response.status_code, renewed
 
         try:
+            if self.unanswered.get(current.id, current.login) != current.login:
+                del self.unanswered[current.id]  # of a login that is not the record's any more
             status, item = await to_end(self.context, asked())
             if item is not None:
-                _line(self.context, f"renewal_stored id={current.id} base={current.version}")
                 self.unanswered.pop(current.id, None)
+                _line(self.context, f"renewal_stored id={current.id} base={current.version}")
                 if forced:
                     await noted(self.context, current.id, current.version + 1, now)
                 if not current.primary:

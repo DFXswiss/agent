@@ -6,15 +6,20 @@ reading without one clears it (no job of the hub removes it)."""
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
 import pytest
 
+from agent_hub.crypto.encoding import b64u_encode
+from agent_hub.models import access
 from agent_hub.subscriptions import need
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.subscriptions.outcome_support import seen
-from tests.platform.hub.usage.support import Meter, window
+from tests.platform.hub.usage.support import PROGRAMS, Meter, window
+from tests.platform.hub.usage.test_subscription_outcomes import _record, copy_of
 from tests.platform.hub.usage.test_subscription_quotas import _further
+from tests.platform.kind_cases import each_kind
 
 CAUSES = ("login_ending", "token_expiring", "token_expired", "token_refused", "renewal_failed")
 """Every cause a measuring device names of a login."""
@@ -139,6 +144,93 @@ def test_a_403_alone_is_shown_as_unreadable_and_a_stored_need_goes_before_it(
     assert sorted(notice["ref"] for notice in _notices(writer)) == sorted(told)  # still unread: not told again
 
 
+ENDING = {"cause": "login_ending", "blocker": "manual"}
+
+
+def _report(
+    meter: Meter, kind: str, record: str, at: str, *, worked: bool, wanted: dict[str, Any] | None = None, **extra: Any
+) -> None:
+    """A reading of the writer's further `record`, `worked` or refused, with what the login needs: in the reading itself
+    for the first program, in an item beside it for the second one."""
+    family = dict(PROGRAMS)[kind]
+    base = {"owner_id": meter.scene.writer.id, "subscription_id": record, "fetched_at": at, **copy_of(meter, record)}
+    body = {**base, **({"windows": [window("seven_day", 3)]} if worked else {"unavailable": True}), **extra}
+    items = [body] if family is None else [{**body, "family": family}]
+    if wanted is not None and family is None:
+        body["need"] = wanted
+    elif wanted is not None:
+        items.append({**base, "unavailable": True, "need": wanted})
+    for item in items:
+        assert meter.status("quota", item, meter.low) == ("ok", None)
+
+
+@each_kind()
+def test_a_login_that_ends_soon_stays_in_service_and_yields_to_every_other_cause(
+    meter: Meter, subscription_kind: str
+) -> None:
+    """`login_ending` stands behind every other cause (ADR-092 section 2): its record stays a choice for the sessions, a
+    refused reading takes its place, and without a reading that worked it takes the place of none. The need on either
+    side of it has a `since` and a notification of its own."""
+    writer, kind = meter.scene.writer, subscription_kind
+    record = _record(meter, writer, kind, further=True)
+    at = [meter.time(-50 + 10 * step) for step in range(5)]
+
+    def out_of_service() -> set[str]:
+        with meter.hub.pool.connection() as connection:
+            return access.needing_login(connection, [UUID(record)])
+
+    def told() -> list[str]:
+        return sorted(notice["ref"].rpartition(":")[2] for notice in _notices(writer))
+
+    def needed() -> dict[str, Any] | None:
+        return {item["id"]: item["need"] for item in _items(writer, kind)}[record]
+
+    _report(meter, kind, record, at[0], worked=True, wanted=ENDING)
+    assert (needed(), out_of_service(), told()) == ({**ENDING, "since": at[0]}, set(), ["login_ending"])
+    _report(meter, kind, record, at[1], worked=False)
+    unreadable = {"cause": "unreadable", "blocker": "manual", "since": at[1]}
+    assert (needed(), told()) == (unreadable, ["login_ending", "unreadable"])
+    late = {"owner_id": writer.id, "subscription_id": record, "unavailable": True, "fetched_at": at[2], "need": ENDING}
+    assert meter.status("quota", late, meter.low) == ("ok", None)
+    assert needed() == unreadable
+    _report(meter, kind, record, at[3], worked=True, wanted=ENDING)
+    assert (needed(), out_of_service()) == ({**ENDING, "since": at[3]}, set())
+    refused = {"cause": "token_refused", "blocker": "manual"}
+    _report(meter, kind, record, at[4], worked=False, wanted=refused)
+    assert (needed(), out_of_service()) == ({**refused, "since": at[4]}, {record})
+    assert told() == ["login_ending", "token_refused", "unreadable"]
+
+
+@each_kind()
+def test_the_list_names_the_end_of_a_login_only_as_read_in_the_stored_record(
+    meter: Meter, subscription_kind: str
+) -> None:
+    writer, kind = meter.scene.writer, subscription_kind
+    record = _record(meter, writer, kind, further=True)
+    ends, other = meter.time(20 * 86_400), meter.time(30 * 86_400)
+    copied = {"read_copy": {"id": record, "sig": b64u_encode(bytes(64))}}  # of another version than the stored one
+    for step, (said, shown) in enumerate(
+        (
+            ({}, None),
+            ({"login_ends_at": ends}, ends),
+            ({}, ends),  # an item that says nothing of it
+            ({"login_ends_at": other, **copied}, ends),
+            ({"login_ends_at": None}, None),
+        )
+    ):
+        _report(meter, kind, record, meter.time(-50 + 10 * step), worked=True, **said)
+        assert [(item["id"], item["login_ends_at"]) for item in _items(writer, kind)] == [(record, shown)], said
+    _report(meter, kind, record, meter.time(-1), worked=False, login_ends_at=other)  # a refused reading opened it too
+    assert [item["login_ends_at"] for item in _items(writer, kind)] == [other]
+
+
+def _items(owner: Actor, kind: str) -> list[dict[str, Any]]:
+    """The rows of the one list of the kind."""
+    response = owner.browser.get("/v1/me/subscriptions?list=one")
+    assert response.status_code == 200, response.text
+    return [item for item in response.json()["subscriptions"] if item["kind"] == kind]
+
+
 def test_a_read_notification_is_sent_again_for_the_next_occasion(meter: Meter) -> None:
     writer = meter.scene.writer
     meter.subscribe(writer)
@@ -210,8 +302,10 @@ def test_the_need_of_every_record_is_kept_by_its_id(meter: Meter, holder: str, k
         for record in records:
             assert report(record, meter.time(-ago), {"cause": cause, "blocker": "manual"}) == ("ok", None)
         assert meter.rows(kept) == [(record, cause, "manual") for record in sorted(records)]
-        # told with the first one that waits for them, not again while it does
-        told = told or [f"manual:{record}:{cause}" for record in records]
+        # told with the first one that waits for them, not again while it does; the login worked while its end was the
+        # only need, so the cause after that one is told as well
+        if cause in CAUSES[:2]:
+            told += [f"manual:{record}:{cause}" for record in records]
         assert sorted(notice["ref"] for notice in _notices(told_to)) == sorted(told)
     assert report(records[-1], meter.time(-3), None) == ("ok", None)
     left = [(record, CAUSES[-1], "manual") for record in records[:-1]]

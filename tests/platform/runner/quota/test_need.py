@@ -1484,18 +1484,34 @@ def test_the_end_of_a_login_counts_only_while_nothing_else_is_needed() -> None:
     assert found.ends == end
     ending = Need("login_ending", "manual")
     assert ending.body() == ENDING
-    assert need.with_end(ENDS, None, end - LEAD_S - 1, found=found) is None
+    assert need.with_end(ENDS, None, end - LEAD_S - 1, found=found, read=True) is None
     for at in (end - LEAD_S, end, end + 86_400):
-        assert need.with_end(ENDS, None, at, found=found) == ending
-    assert need.with_end(DESIRED, None, end, found=found) is None  # a hub that does not take it
+        assert need.with_end(ENDS, None, at, found=found, read=True) == ending
+        assert need.with_end(ENDS, None, at, found=found, read=False) is None  # nothing shows that the login works
+    assert need.with_end(DESIRED, None, end, found=found, read=True) is None  # a hub that does not take it
     expired = Need("token_expired", "mailbox_missing")
-    assert need.with_end(ENDS, expired, end, found=found) == expired
+    for read in (True, False):
+        assert need.with_end(ENDS, expired, end, found=found, read=read) == expired
     for fields in (
         login_token(NOW),  # the record does not say
         login_token(NOW, login_ends_at="soon"),
         {**REFUSED, "login_ends_at": time_text(end)},  # no login any more
     ):
-        assert need.with_end(ENDS, None, end, found=need.facts(fields)) is None, fields
+        assert need.with_end(ENDS, None, end, found=need.facts(fields), read=True) is None, fields
+
+
+def test_a_reading_names_the_end_of_the_login_only_to_a_hub_that_takes_it() -> None:
+    end = time_text(NOW + 86_400)
+    for fields, told in (
+        (login_token(NOW, login_ends_at=end), end),
+        (login_token(NOW), None),
+        (login_token(NOW, login_ends_at="soon"), None),
+        (login_token(NOW, login_ends_at="9999-12-31T23:59:59-23:00"), None),  # no time a reading can name
+    ):
+        ends = need.facts(fields).ends
+        assert ends == need.ends_of(fields)
+        assert need.told_end(ENDS, ends) == {"login_ends_at": told}
+        assert need.told_end(DESIRED, ends) == {}
 
 
 @pytest.mark.parametrize("primary", [False, True], ids=["further", "primary"])

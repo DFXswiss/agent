@@ -302,10 +302,13 @@ export const isHeaderTime = (value: unknown): boolean => {
   }
 };
 
-/** When the login in the opened body of a subscription of either program ends (Unix ms, `login_ends_at`), null for a
- *  body that holds no login or does not say. */
+/** When the login in the opened body of a subscription of either program ends (Unix ms, `login_ends_at`), also of one the
+ *  provider refused to renew, whose refusal is compared with it; null for a body its owner logged out or that does not
+ *  say. */
 export const loginEndOf = (body: Readonly<Record<string, unknown>>): number | null =>
-  body.token !== undefined && isHeaderTime(body.login_ends_at) ? Date.parse(String(body.login_ends_at)) : null;
+  (body.token !== undefined || body.relogin === 'renewal_refused') && isHeaderTime(body.login_ends_at)
+    ? Date.parse(String(body.login_ends_at))
+    : null;
 
 /** The subscription login of the second agent program (`contracts/credentials/openai_subscription.json`), a record
  *  under `CK` like `claude_subscription` (the owner decision of 2026-12-14, ADR-1027): a token its owner pasted, with

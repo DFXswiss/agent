@@ -214,11 +214,12 @@ describe('parsing', () => {
     // the second provider's login names its address in the record where its token names none
     const second = { token: 'not-a-jwt', email: 'second@example.com', name: 'Second' };
     expect(openedBody(second, 'openai')).toMatchObject({ name: 'Second', email: 'second@example.com', token: true });
-    // the end of the login, of either provider's record that names it
-    for (const provider of ['claude', 'openai'] as const) {
-      expect(openedBody({ ...second, login_ends_at: AT }, provider).loginEndsAt).toBe(ms(AT));
-      expect(openedBody({ ...second, login_ends_at: 'soon' }, provider)).not.toHaveProperty('loginEndsAt');
-    }
+  });
+
+  it.each(SUBSCRIPTIONS)('reads the end of a login where the record names one ($family)', ({ family }) => {
+    const login = { token: 'not-a-jwt', email: 'person@example.com' };
+    expect(openedBody({ ...login, login_ends_at: AT }, family).loginEndsAt).toBe(ms(AT));
+    expect(openedBody({ ...login, login_ends_at: 'soon' }, family)).not.toHaveProperty('loginEndsAt');
   });
 
   it('takes a login that ends soon as one its owner renews', () => {

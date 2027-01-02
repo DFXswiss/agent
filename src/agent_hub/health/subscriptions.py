@@ -18,7 +18,8 @@ tenant). No caller chooses the organization: the route takes no parameter.
 `summary.org_requests`): a record the hub verifies (`verdict.verdicts`, for an organization's record its key and its
 admins' signatures) whose need (`store.need_of`: the stored need of the measuring device, else a block by the
 provider, else an unreadable reading) names a blocker. A record that does not verify is not counted, as the page leaves
-it out.
+it out. One need the page shows is not counted: `login_ending` (ADR-092 section 2) announces the end of a login that
+works, so nothing waits yet.
 
 **Who reads it.** Only the internal monitor that holds the dedicated read-only token: the route answers only a request
 with `Authorization: Bearer <token>` whose SHA-256 is `AGENT_HUB_HEALTH_SUBSCRIPTION_TOKEN_SHA256`
@@ -55,6 +56,7 @@ from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.log.platform import PlatformState
 from agent_hub.subscriptions import verdict as verdict_rule
+from agent_hub.subscriptions.need import LOGIN_ENDING
 from agent_hub.subscriptions.orgowned import asked_records
 from agent_hub.subscriptions.store import rows_for
 
@@ -136,6 +138,8 @@ def scope_waiting(
     for row in rows_for(connection, org, now, held):
         wanted = row["need"]
         if verdicts.get(UUID(row["id"])) != verdict_rule.VERIFIED or wanted is None or wanted["blocker"] is None:
+            continue
+        if wanted["cause"] == LOGIN_ENDING:
             continue
         found.append(Waiting(str(wanted["cause"]), str(wanted["blocker"]), _since(wanted.get("since"))))
     return found

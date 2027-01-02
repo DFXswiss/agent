@@ -4365,10 +4365,12 @@ An entry under `models` opens no access: Codex's models are listed there with th
   of writing it (§10.6b).
   For both agent programs the answer to this request may take 60 s, every other step of it 30 s (`renewal.TIMEOUT`): an answer given up loses the only copy of a replaced refresh token.
   An answer `400` or `401` is logged with its status, one word for its reason (`expired`, `revoked`, `replaced`, `not_found`, `unknown`) and `unanswered=yes|no`, whether an earlier request for the same login got no answer, never with the provider's text (`renewal.refusal_words`).
+  The reason is matched by whole words, and a text that names several reasons or denies anything beside the one it names ("not expired") is `unknown`.
   The line is `runner.renewal renew_refused` for `invalid_grant` and `renew_failed` for any other, the second program's with the prefix `program_`.
   The note of an unanswered request is kept in memory, so `no` proves nothing after a restart, a move to another device or a new version of the record.
   An answer that tells when the login itself ends (`refresh_token_expires_in`, seconds) sets `login_ends_at` of the record, for both programs; the name is taken from public descriptions and was not verified against a live answer.
-  Absent or out of form it changes nothing, and neither does an end less than 7 days away for a record that has none (`full_login.login_end`).
+  A lifetime in an answer counts from the request for that renewal, not from the start of the round it belongs to.
+  Absent or out of form the end changes nothing, and neither does an end less than 7 days away for a record that has none (`full_login.login_end`).
   Setup-token
   records are never renewed.
   A person's own Claude login (the primary record) that holds a refresh token is renewed by the same steps, towards a hub with `subscriptions.primary_renewal`: written with `PUT /v1/device/credentials/{owner}/claude_subscription` and `renewal: true`, its row in `runner.credential_renewal` (`quota/subscription.py`).
@@ -4672,8 +4674,10 @@ from the usage endpoint's answer (`quota/need.py`):
   - A login that completed and has ended since - its renewal refused, its token over - is never one, also when nobody names its address: the record keeps its name, use and history and waits for its owner's login.
 
   `login_ending` (ADR-092 §2, blocker `manual`, after every other cause): the record names the end of its login (`login_ends_at`), and that is at most `subscriptions.login_ends_lead_s` of the device state away (`need.with_end`, for both programs).
+  It is reported only after the usage endpoint took the token of that version, so neither a `403` nor a restart before the first reading puts it in the place of another cause; a device that renews a record whose quota another one reads needs no reading of its own.
   The login still works: the record is measured and stays in service, the platform starts no login of its own for it, and the metric below does not count it.
   Towards a hub that names no `login_ends_lead_s` it is never reported.
+  Towards one that does, every reading and every refusal of either program names `login_ends_at`, `null` for a record without an end (`need.told_end`): the hub cannot open the record, and its lists show the time.
 - **blocker** - what stops the platform: none (the platform logs it in again itself, §11.7), `mailbox_missing`,
   `human_check`, `login_failed` (the platform's last own login of this record version), `manual` (`address_unknown`,
   `login_incomplete` and `login_ending`: its owner logs it in).

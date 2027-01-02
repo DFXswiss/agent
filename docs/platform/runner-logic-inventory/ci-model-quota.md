@@ -698,7 +698,7 @@
 - names: `agent_runner.quota.need:cause`, `agent_runner.quota.need:judge`, `agent_runner.quota.need:judge_primary`, `agent_runner.quota.need:with_end`, `agent_runner.quota.need:EXPIRING_S`, `agent_runner.quota.need:Watch`
 - kind: policy-check, estimate
 - decides: the cause and blocker shown to the person (expiring within 6 h, expired, refused, renewal failed; mailbox missing, human check, login failed, manual);
-  `login_ending` by the lead the hub names (`subscriptions.login_ends_lead_s`), since only the opened record holds the time.
+  `login_ending` by the lead the hub names (`subscriptions.login_ends_lead_s`) once the usage endpoint took the token, since only the opened record holds the time.
 - inputs: the opened record, the endpoint's answer, the outcome of the device's own login.
 - hub knows today: the result in `quota.need`.
 - two devices differ: the blocker of a failed login is kept by one device (`runner.login_refusal`); after an election move it is gone and the login is tried again.

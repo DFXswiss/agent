@@ -627,6 +627,11 @@ SECRET = "SECRETMARK"
         ({"error": "invalid_grant"}, "unknown"),
         ({"error": "invalid_grant", "error_description": "Refresh token not found or expired"}, "unknown"),
         ({"error": ["expired"], "error_description": None}, "unknown"),
+        ({"error": "invalid_grant", "error_description": "Refresh token is not expired"}, "unknown"),
+        ({"error": "invalid_grant", "error_description": "The token wasn't revoked"}, "unknown"),
+        ({"error": "invalid_grant", "error_description": "The token has never been replaced"}, "unknown"),
+        ({"error": "invalid_grant", "error_description": "An unexpired session exists"}, "unknown"),
+        ({"error": {"code": "token_not_revoked"}}, "unknown"),
         ({}, "unknown"),
     ],
 )
@@ -701,6 +706,21 @@ def test_a_renewal_that_worked_ends_the_note_of_a_lost_answer_and_keeps_the_end_
         stored = hub.opened(record)
         assert (stored["token"], stored["login_ends_at"]) == ("a" * 20, time_text(DUE + 30 * DAY_S))
         assert SCHEMAS.errors("credentials/claude_subscription.json", stored) == []
+
+    run(store_dsn, body)
+
+
+def test_the_note_of_a_lost_answer_goes_with_its_login(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble, auth: AuthPageDouble) -> None:
+        record = hub.add(login(), owner=ALICE)
+        await poller(env, double).tick(DESIRED, NOW)
+        [item] = await cached(env)
+        transport = httpx.MockTransport(lambda _request: httpx.Response(400, json={"error": "invalid_request"}))
+        found = renewal.Renewer(context=env.context, client=lambda: httpx.AsyncClient(transport=transport))
+        found.unanswered[record] = (record, item.version + 1, None)
+        await found.renew(item, DUE, force=True)
+        assert found.unanswered == {}
+        assert "status=400 cause=unknown unanswered=no" in env.log()
 
     run(store_dsn, body)
 

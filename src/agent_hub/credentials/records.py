@@ -545,9 +545,9 @@ SAME_LOGIN = (
 """The assignments of a write that keeps the login: a record without one stays without one under the new `version`, and
 the time of the login stays (`LOGIN_AT`); `c` names the table's row before the write. `version` stands there twice."""
 _ENDED = {
-    "login": "ended_version = NULL",
+    "login": "ended_version = NULL, login_ends_at = NULL",
     "kept": SAME_LOGIN.format(c="credential", version="%(version)s"),
-    "ended": "ended_version = %(version)s",
+    "ended": "ended_version = %(version)s, login_ends_at = NULL",
 }
 
 
@@ -846,6 +846,8 @@ class Identity:
     created_at: datetime
     updated_at: datetime
     kind: str = GITHUB
+    login_ends_at: datetime | None = None
+    """When the login of a subscription itself ends, as a device read it in the sealed record (`keep_end`)."""
 
     def meta(self, app: GithubApp | None = None) -> dict[str, Any]:
         """The `github_identity_meta` object; `app` the record's GitHub App (ADR-681), None for a record without."""
@@ -872,8 +874,20 @@ class Identity:
 
 
 IDENTITY_COLUMNS = (
-    "id, owner_id, owner_kind, is_primary, version, epoch, header_text, ct, sig, created_at, updated_at, kind"
+    "id, owner_id, owner_kind, is_primary, version, epoch, header_text, ct, sig, created_at, updated_at, kind,"
+    " login_ends_at"
 )
+KEEP_END = (
+    "UPDATE hub.credential SET login_ends_at = %(ends)s WHERE id = %(id)s AND sig = %(sig)s"
+    " AND login_ends_at IS DISTINCT FROM %(ends)s"
+)
+
+
+def keep_end(connection: Connection, record_id: UUID, sig: bytes, ends: datetime | None) -> None:
+    """Keep when the login of the stored subscription `record_id` ends, as a device read it in the record with the
+    signature `sig`; nothing for another version, and no write for what is kept already. A write that brings a new
+    login or ends one removes it (`_ENDED`), one that keeps the login keeps it."""
+    connection.execute(KEEP_END, {"ends": ends, "id": record_id, "sig": sig})
 
 
 def identity_of(row: Sequence[Any]) -> Identity:
@@ -890,6 +904,7 @@ def identity_of(row: Sequence[Any]) -> Identity:
         row[9],
         row[10],
         row[11],
+        row[12],
     )
 
 

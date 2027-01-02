@@ -701,7 +701,8 @@ class SubscriptionPoller(OwnLogins):
         need.watch_for(self.context, "primary").mark(record_id, seen, now, measured=read)
         login = self._read(owner, record_id, opened)
         wanted = need.with_address(self.context, self.desired, owner, login, wanted, found=found)
-        wanted = need.with_end(self.desired, wanted, now, found=found)
+        wanted = need.with_end(self.desired, wanted, now, found=found, read=read)
+        item = {**item, **need.told_end(self.desired, found.ends)}
         if wanted is None:
             return item
         self.line(f"need owner={owner} cause={wanted.cause} blocker={wanted.blocker}")

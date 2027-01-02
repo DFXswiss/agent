@@ -86,6 +86,10 @@ With `failure` (ADR-1892 section 6d; only from a runner told `subscriptions.outc
 its cause is kept for the record (`agent_hub.subscriptions.outcomes.fail`) and nothing else of the item's owner changes;
 the next reading, or `unavailable: true`, ends it.
 
+A reading or a refusal of either program may carry `login_ends_at` (ADR-092 section 2): when the login the device read in
+the sealed record ends, null when the record names no end. It is kept for the lists while `read_copy` is the stored
+version (`agent_hub.credentials.records.keep_end`).
+
 A report of a measurement from before the stored record was created changes nothing at all when there was a record
 before it (`agent_hub.subscriptions.outcomes.of_former`; ADR-1892 section 6d): a reading, a refusal or a failure that
 waited in a device's outbox is about that one. It is acknowledged like an item the hub ignores. `read_copy` names the
@@ -118,6 +122,7 @@ from agent_hub import signals
 from agent_hub.central import runs
 from agent_hub.costs import record as cost_record
 from agent_hub.costs.periods import hour_of
+from agent_hub.credentials import records
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import Handler, ItemContext, PushContext, moment, session_facts
@@ -460,6 +465,10 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
         item.dropped = True  # the stored reading, limit and need stay as they are, for the next handler too
         return
     item.after.append(partial(_tell, UUID(body.owner_id)))
+    copy = _read_copy(body)
+    if copy is not None and "login_ends_at" in body.model_fields_set:
+        ends = None if body.login_ends_at is None else moment(body.login_ends_at)
+        records.keep_end(item.connection, *copy, ends)
     if body.family is not None:
         if body.account_ref is not None:
             _name_account(item, body, subscription, fetched, kind=kind_of(body.family))

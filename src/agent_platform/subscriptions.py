@@ -25,8 +25,8 @@ measure only). The token is created on the device and never printed here.
   record ID; the login stores the address, ADR-1892 section 6e); a refused token without a need (an older hub) is
   `login_needed` since the refusal; `unverifiable` with its code), `use`, `login` (the kind: `oauth_login`,
   `setup_token`, `login_token`), `expires_at` of the access token, `login_ends_at` (when the login itself ends,
-  only when the program or the provider told it: `login_end`), `plan` (`type`: `unknown` when the login
-  names none; `tier`), for the primary record its own sealed name as `record_name` when it has one (`name` stays
+  only when the program or the provider told it, also after a refused renewal: `login_end`), `plan` (`type`:
+  `unknown` when the login names none; `tier`), for the primary record its own sealed name as `record_name` when it has one (`name` stays
   `own sessions`), the last reading (`week_percent`, `week_resets_at`, `window_percent`, `window_resets_at`,
   `measured_at`, `device_id`; one whose measurement failed: `measured_at` null and `failure` `{cause, at, text}` - the
   hub lists a subscription only with a reading or its failure, ADR-1892 section 6d) and, for a
@@ -935,9 +935,10 @@ def _status(meta: dict[str, Any], body: dict[str, Any], unreadable: bool) -> str
 
 
 def login_end(body: dict[str, Any]) -> dict[str, str]:
-    """`login_ends_at` of an opened body of either provider: nothing of one without a login or without the field."""
-    end = body.get("login_ends_at")
-    return {"login_ends_at": end} if "token" in body and isinstance(end, str) else {}
+    """`login_ends_at` of an opened body of either provider, also of a login the provider refused to renew, so that the
+    time of the refusal can be compared with it; nothing of one its owner logged out or without the field."""
+    end, holds = body.get("login_ends_at"), "token" in body or body.get("relogin") == RELOGIN
+    return {"login_ends_at": end} if holds and isinstance(end, str) else {}
 
 
 def _entry(

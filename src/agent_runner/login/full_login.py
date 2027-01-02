@@ -218,7 +218,7 @@ def login_end(told: object, now: float, *, lasts: bool = False, known: bool = Fa
     if not isinstance(told, (int, float)) or isinstance(told, bool) or not abs(told) <= MAX_EXPIRY_MS:
         return None
     end = now + told if lasts else told / 1000
-    if not now + (0 if known else SHORTEST_LOGIN) < end <= MAX_EXPIRY_MS / 1000:
+    if not now < end <= MAX_EXPIRY_MS / 1000 or (not known and end < now + SHORTEST_LOGIN):
         return None
     return time_text(end)
 

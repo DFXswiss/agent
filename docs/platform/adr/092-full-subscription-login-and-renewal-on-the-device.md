@@ -117,16 +117,19 @@ Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, p
   access token (and a usable or no refresh token) is never discarded for a secondary field: an `expires_in` out of
   form counts as 3600 s, scopes out of form are left out.
 - **Why a renewal was refused** (added by #5754, for both agent programs): the log line of a `400` or `401` names the status, one word of a closed set and whether an earlier request for the same login got no answer, never the provider's text.
-  The words are `expired`, `revoked`, `replaced`, `not_found` and `unknown`; an answer that fits none of them, or several at once, is `unknown`.
+  The words are `expired`, `revoked`, `replaced`, `not_found` and `unknown`; an answer that fits none of them, or several at once, or that denies anything beside what it names, is `unknown`.
   The words are logged only: `quota.need` is a closed contract whose causes say what a person has to do, which is the same for each of them, and `relogin` is a fixed word older clients check.
   The note of an unanswered request is kept in memory, so `unanswered=yes` proves one and `unanswered=no` proves nothing: a restart, another device or a new version of the record forgets it.
 - **The end of a login** (added by #5754, for both agent programs): the record keeps when the login itself ends as `login_ends_at`, where the login's store (`refreshTokenExpiresAt`, ms) or the answer of a renewal (`refresh_token_expires_in`, seconds) tells it.
   Both names are taken from public descriptions and were not verified against a live answer; an absent field, or one out of form, changes nothing and the record keeps the end it has.
   An end that is less than 7 days away when it is first told is not taken: it would be the one of a refresh token that every renewal replaces, not of the login.
-  The field is sealed with the record, so the web client and the agent tool show it, and the hub cannot name it in an answer of its own.
+  The field is sealed with the record, and the web client and the agent tool show it from there, also of a login whose renewal was refused.
+  The hub cannot open the record, so the measuring device tells it the time with every reading (`quota.login_ends_at`), and the lists of a person's and of an organization's subscriptions name it as `login_ends_at`.
+  It is a time and no secret; the hub keeps it only for the version the device read, and a new login or a logout ends it until the next reading.
 - **An end that is near is told before it comes** (added by #5754): the measuring device reports the need `login_ending` with the blocker `manual` once the end is as near as the hub says (`subscriptions.login_ends_lead_s` of the device state, 5 days).
   The lead is the hub's, as every limit that decides something ([ADR-820](820-a-device-decides-nothing.md)); a hub that names none hears nothing.
-  The need stands behind every other one, and the login still works: the subscription stays in service, the monitoring does not count it and the platform starts no login of its own for it, because a wrong time would log the record in again and again.
+  The need stands behind every other one: the device reports it only after the usage endpoint took the token of that very version, and at the hub a refused reading and a block by the provider go before it.
+  The login still works: the subscription stays in service, the monitoring does not count it and the platform starts no login of its own for it, because a wrong time would log the record in again and again.
 - **Hub:** `PUT /v1/device/subscriptions/{id}` without `request_id` is also allowed when the record is a non-primary
   subscription of the owner and the device is the one that polls the owner now (`polls_for`, the rule of the
   `quota` items) **or wrote the stored version itself** (it finishes a renewal it began before the measuring duty

@@ -200,8 +200,8 @@ def test_the_end_of_the_login_is_read_where_the_store_tells_it(tmp_path: Path) -
 
 def test_an_end_of_a_login_is_a_time_ahead_and_a_near_one_needs_a_known_end() -> None:
     now, shortest = 1_790_000_000.0, full_login.SHORTEST_LOGIN
-    assert full_login.login_end(shortest, now, lasts=True) is None
-    assert full_login.login_end(shortest + 1, now, lasts=True) == time_text(now + shortest + 1)
+    assert full_login.login_end(shortest - 1, now, lasts=True) is None
+    assert full_login.login_end(shortest, now, lasts=True) == time_text(now + shortest)
     assert full_login.login_end(1, now, lasts=True, known=True) == time_text(now + 1)
     assert full_login.login_end(0, now, lasts=True, known=True) is None
     assert full_login.login_end(float("nan"), now) is None

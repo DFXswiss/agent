@@ -624,14 +624,18 @@ class ProgramRenewer(OwnLogins):
         self, owner: str, login: Login, found: need.Facts, token: need.Need | None, now: float
     ) -> need.Need | None:
         """What the record needs (`login` with its facts `found`), marked for the monitoring (`need.Watch`): what its
-        `token` needs (`_need`), else its address (`need.with_address`), else the end of the login (`need.with_end`)."""
+        `token` needs (`_need`), else its address (`need.with_address`), else the end of the login (`need.with_end`),
+        once the usage endpoint took the token of this version here, or where this device does not read the quota of the
+        record. A renewal that is tried again takes nothing of that back."""
         record_id, version, _sig = login
         refused = self.readings.get(record_id) == (version, True)
         unread = self.unread.get(record_id) if found.token else None
         measured = found.token and not refused and unread is None
         need.watch_for(self.context, WATCH).mark(record_id, token or unread, now, measured=measured)
         wanted = need.with_address(self.context, self.desired, owner, login, token, found=found)
-        return need.with_end(self.desired, wanted, now, found=found)
+        taken = self.readings.get(record_id) == (version, False) and unread != need.UNREADABLE
+        read = taken or not self._reads(owner, record_id)
+        return need.with_end(self.desired, wanted, now, found=found, read=read)
 
     async def _report(self, owner: str, records: list[str], now: float) -> None:
         """Report what each record of an owner needs, and log in again what the platform can (module docstring)."""
@@ -860,10 +864,11 @@ class ProgramRenewer(OwnLogins):
         answer: dict[str, Any] = {}
 
         async def asked() -> tuple[int, Pending | None]:
+            at = reading.current(self.context, now)  # what the answer counts from, not the start of the round
             async with self.client() as client:
                 response = await client.post(url, json=request, timeout=renewal.TIMEOUT)
                 answer.update(_answer(response))
-                found = renewed(body, answer, now) if response.status_code == 200 else None
+                found = renewed(body, answer, at) if response.status_code == 200 else None
                 if found is None:
                     return response.status_code, None
                 stored = Pending(slot, version, record, seal(found))
@@ -872,6 +877,8 @@ class ProgramRenewer(OwnLogins):
                 return response.status_code, stored
 
         try:
+            if self.unanswered.get(slot.key, login) != login:
+                del self.unanswered[slot.key]  # of a login that is not the record's any more
             status, item = await renewal.to_end(self.context, asked())
             if item is not None:
                 _line(self.context, f"program_renewal_stored {slot} base={version}")

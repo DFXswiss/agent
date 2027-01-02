@@ -188,7 +188,7 @@ One of the second program (section 2a) writes the same words as `program_renew_r
 
 1. Find the line of the time at which the subscription began to need a login (`since` in `subscriptions list`).
 2. Read `cause` and `unanswered` together:
-   - `cause=expired` with `unanswered=no`: the login reached its greatest age, and no retry would have helped.
+   - `cause=expired` with `unanswered=no`: the provider calls the login expired; whether that is a greatest age of every login is not verified, step 4 helps to tell.
    - `cause=revoked`: the provider or the account's holder ended the login, for example with "sign out everywhere".
    - `cause=replaced`: another request used the same refresh token before.
      With `unanswered=yes` it was most likely this device's own request whose answer was lost; look for the `renew_failed … error=ReadTimeout` before it.
@@ -196,9 +196,11 @@ One of the second program (section 2a) writes the same words as `program_renew_r
    - `cause=unknown`: the answer named no reason, or several; only `unanswered` and the age of the login help.
 3. `unanswered=no` is no proof: the note is kept in memory, so look for a restart of the runner and for another device that measured the owner since the last `renewed` line.
    A line `renewal_failed_at_stop` names a renewal the stop of the daemon cut off.
-4. Compare with `login_ends_at` of `subscriptions list`, where the login told its end: a refusal at that time is its age, one long before it is not.
+4. Compare the time of the line with `login_ends_at` of `subscriptions list`, which stays visible after the refusal until the next login or a logout.
+   A refusal at about that time fits an end the login had from the start, one long before it has another reason.
+   Without the field nobody told an end, and this step says nothing.
 
-Several logins of about the same age that are refused with `cause=expired` within a few days have reached their greatest age together: log in the remaining ones of that age before they end.
+Several logins of about the same age that are refused with `cause=expired` within a few days suggest a greatest age, which no provider's answer has confirmed: logging in the remaining ones of that age early does no harm and may avoid a gap.
 
 **Login needed** with the cause `login_ending` is the early word of it: the login still works, and a new one before `login_ends_at` leaves no gap.
 

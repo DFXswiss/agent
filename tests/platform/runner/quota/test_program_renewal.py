@@ -578,6 +578,19 @@ def test_a_renewal_that_worked_ends_the_note_of_a_lost_answer(store_dsn: str) ->
     run(store_dsn, body)
 
 
+def test_the_note_of_a_lost_answer_goes_with_its_login(store_dsn: str) -> None:
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        add(env, login())
+        found = renewer(env, endpoint)
+        found.unanswered[ALICE] = (RECORD_ID, 1, "of-the-login-before")
+        endpoint.answers.append(httpx.Response(400, json={"error": "invalid_request"}))
+        await found.tick(desired(ALICE), NOW)
+        assert found.unanswered == {}
+        assert "status=400 cause=unknown unanswered=no" in env.log()
+
+    run(store_dsn, body)
+
+
 SEAT = "seat@example.test"
 NAMING = jwt({"exp": EXP, program_account.PROFILE_CLAIM: {"email": SEAT}})
 """A token that alone names the address of its login, as a device stored it before 2026-12-27."""

@@ -252,6 +252,7 @@ The hub is operated as exactly one process
     The scope is only the subscription records the organization owns itself (ADR-1892), the records the page `/subscriptions/orgs` lists to its admins (`owner_requests` of `GET /v1/orgs/{org}/subscriptions`), so its admins can always clear the count.
     Never a member's record, also not one released to the organization's sessions, never a record of another organization.
     A subscription waits by the one rule of the lists `/subscriptions/all?waiting=1` (the caller's own) and `/subscriptions/orgs` (the organizations'): a verified record whose need names a blocker.
+    One need those lists show is not counted: `login_ending` (ADR-092 §2), since the login still works.
     The answer holds counts and the hub's fixed words of cause and blocker only - no name, label, record ID, owner, device or organization ID.
     The protected lists of the subscriptions (`/subscriptions/all?waiting=1` with the own ones, to which the former address `/subscriptions?waiting=1` leads, and `/subscriptions/orgs` with the organization's) show every admin of the organization, with the rights it always had, each case of the count.
     The job `health.subscription_state` computes it every 60 seconds, and at once after a stored change it depends on (ADR-4753), and keeps it in the process; the request only reads that state (ADR-1191 §4); every answer carries `Cache-Control: no-store`.
@@ -4048,7 +4049,9 @@ ADR-081 §6, ADR-091 §3), else `null`; and, with a reading, `fable_state {usabl
 `null` without a reading.
 A record is listed only once its measurement has an outcome (ADR-1892 §6d): a row whose `reading` is `null` names in `failure {cause,at}` why there is none - here, in `shared`, in the summary and in the lists of an organization -, and a row with a reading names there a measurement after it that failed, else `null`.
 Since 2026-12-15 (ADR-818 §6, "Amendment 2026-12-15") a window of the whole subscription at 100 % or more without a known reset makes `state` not usable as well, with `release` `null`.
-The `cause` of `need` may also be `login_ending`, the device's word that the login still works and ends soon (ADR-092 §2); the time itself is in the sealed record (`login_ends_at`), so only a client that opens it can show it, and no list names it.
+The `cause` of `need` may also be `login_ending`, the device's word that the login still works and ends soon (ADR-092 §2); every other cause, also one the hub derives, wins over it.
+Every row names in `login_ends_at` when the login itself ends, as the measuring device read it in the sealed record (`quota.login_ends_at`, ADR-092 §2), here and in the lists of an organization;
+`null` when the record names no end or no device told one since the login was stored.
 The `cause` of `need` may also be `provider_refused`, which the hub derives, no client does, while the provider refuses the record (a `blocked` limit of `hub.access_limit` that holds, made by a `401`/`403` of a session on it, ADR-818 §6; a further record's by its ID, the primary record's by its owner's key), with `blocker` `manual` and `since` the time of the first such block.
 That need is never stored and ends with the block: a further record's with a new version of the record or, unless the block is confirmed, a reading or an answered request that shows its current version works after the block (`access_observation` below);
 the primary record's when its owner stores it again or, unless the block is confirmed, with a reading of its current version taken after the block (ADR-818 §6, amendment of 2026-12-16).
@@ -8315,6 +8318,9 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     SUB-NEED, 05-runner.md §10.6a): kept in `subscription_need` for the record (the further subscription, else the owner's primary record), a new `blocker` notifies the owner (`subscription.attention`), a report without it that is not older clears it; with `subscription_id` (KOR-69, only to a hub whose state carries `subscriptions.api`) the reading of that further subscription
     or, with `subscriptions.outcomes`, `{owner_id,failure,fetched_at}` with the optional `subscription_id` and `family` (ADR-1892 §6d): the measurement gave no reading, `failure` one of `rate_limited`, `unreachable`, `provider_error`, `invalid_answer`, `no_windows`, `unopened`, `no_login`; kept in `subscription_failure` until the next reading, and nothing else changes
   - The cause `login_ending` (ADR-092 §2) comes only while the hub's device state names `subscriptions.login_ends_lead_s`, always with the blocker `manual`: the login still works, and the record stays in service.
+    A refused reading replaces it, and the cause that follows it has its own `since` and its own notification; a report without a reading that worked never puts it in the place of `unreadable`.
+  - A reading or a refusal of either program may carry `login_ends_at` (only to a hub that names `subscriptions.login_ends_lead_s`): when the login the device read ends, `null` when the record names no end.
+    It is kept in `credential.login_ends_at` while `read_copy` is the stored version.
   - The causes `address_unknown` and `login_incomplete` come only while the hub's device state says `subscriptions.addresses: true` (ADR-1892 §6e).
     `login_incomplete` names the `version` of the record the device opened, and no other cause names one; it always comes with the `subscription_id` of the record, also of a primary one, and changes nothing without it.
     While it is the stored version the record is in no list, and the hub removes it within 15 s once that version is 30 minutes old by its own time, when no login can fill it any more; a report about another version changes nothing.

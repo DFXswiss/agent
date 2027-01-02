@@ -6415,6 +6415,9 @@
             }
           ],
           "description": "SUB-NEED: what the subscription needs before it can be measured again, null when it needs nothing; absent from an older hub"
+        },
+        "login_ends_at": {
+          "$ref": "#/$defs/subscription_login_end"
         }
       },
       "required": [
@@ -6608,6 +6611,9 @@
           },
           "minItems": 0,
           "maxItems": 20
+        },
+        "login_ends_at": {
+          "$ref": "#/$defs/subscription_login_end"
         }
       },
       "additionalProperties": false,
@@ -6628,6 +6634,17 @@
         "duplicate",
         "need",
         "limits"
+      ]
+    },
+    "subscription_login_end": {
+      "description": "contract change PR-5754 (ADR-092 section 2): when the login of the subscription itself ends, as the measuring device read it in the sealed record; null when the record names no end, or no device has told it since the login was stored; the word of the program or the provider, not verified against a live answer; absent from an older hub",
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
       ]
     },
     "shared_subscription_reading": {

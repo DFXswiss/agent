@@ -331,7 +331,8 @@ def test_the_own_record_stays_logged_out_until_a_login(
 ) -> None:
     """The hub keeps the version that ended the login (`hub.credential.ended_version`): a new name and a key rotation
     write a newer version without a login and carry it, and a login ends it, so what waits for one never takes any of
-    them for it (`records.LOGGED_IN`). Nor does the time of the login move with them (`records.LOGIN_AT`, ADR-4686)."""
+    them for it (`records.LOGGED_IN`). Nor does the time of the login move with them (`records.LOGIN_AT`, ADR-4686), and
+    the time the login ends goes with a new login and a logout alone (`records.keep_end`, ADR-092)."""
     monkeypatch.setattr(occasions, "credential_sessions", lambda *_args, **_options: [])
     kind, writer = subscription_kind, desk.scene.writer
     state = f"SELECT c.version, c.ended_version, {records.LOGGED_IN} FROM hub.credential c WHERE c.owner_id = %s"
@@ -339,11 +340,16 @@ def test_the_own_record_stays_logged_out_until_a_login(
     assert desk.put(writer, record, 0).status_code == 200
     assert desk.world.rows(state, writer.id) == [(1, None, True)]
     times: list[Any] = []
+    ends: list[bool] = []
 
     def noted() -> None:
-        """Keep the time of the login after a write; the next write is a second later."""
-        query = f"SELECT {records.LOGIN_AT} FROM hub.credential c WHERE c.owner_id = %s"
-        times.extend(row[0] for row in desk.world.rows(query, writer.id))
+        """Keep the time of the login after a write and whether its end stayed; the next write is a second later."""
+        query = f"SELECT {records.LOGIN_AT}, c.login_ends_at, c.id, c.sig FROM hub.credential c WHERE c.owner_id = %s"
+        [(time, end, stored_id, sig)] = desk.world.rows(query, writer.id)
+        times.append(time)
+        ends.append(end is not None)
+        with desk.hub.pool.connection() as connection:
+            records.keep_end(connection, stored_id, bytes(sig), desk.hub.clock())
         desk.hub.clock.advance(1)
 
     noted()
@@ -370,6 +376,7 @@ def test_the_own_record_stays_logged_out_until_a_login(
     assert stored(write(6, epoch=2, key=desk.key_only(writer, 2))) == (6, None, True)
     # a new name, a logout, a new name, a rotation, a login
     assert [now != before for before, now in pairwise(times)] == [False, True, False, False, True]
+    assert ends == [False, True, False, True, True, False]
 
 
 @pytest.mark.parametrize(
