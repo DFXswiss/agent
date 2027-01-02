@@ -117,7 +117,7 @@ class Place:
     (`AppGitHub.tidy_runs`)."""
     fresh: bool = field(default=False, compare=False)
     """This process made the last report itself. One read from the file may be older than what another controller
-    reported meanwhile, so it never goes over a newer run that ended (`AppGitHub._overtaken`); not kept in the file."""
+    reported meanwhile, so it gives way to every newer run (`AppGitHub._yields`); not kept in the file."""
 
     @property
     def open(self) -> bool:

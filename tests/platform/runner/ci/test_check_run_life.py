@@ -1356,13 +1356,15 @@ RESULTS = {"success": "passed", "failure": "failed"}
 
 @pytest.mark.parametrize(("saved", "newer"), [("success", "failure"), ("failure", "success")])
 @pytest.mark.parametrize("made", ["made", "missing", "older hub"])
+@pytest.mark.parametrize("reports", ["check_runs", "both"])
 def test_a_resumed_book_repeats_no_result_over_the_one_of_another_controller(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, saved: str, newer: str, made: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, saved: str, newer: str, *, made: str, reports: str
 ) -> None:
     """The answer to a result is lost, the controller stops, another one reports a different result, and the first one
     comes back with its old book. Without a report of its own it changes nothing; its next report counts. Red on the
-    old state: the polls sent the saved result again, so it stood over the newer one."""
-    scene = Scene(tmp_path)
+    old states: the polls sent the saved result again, so it stood over the newer one, at last only beside statuses,
+    where the book says that the check run is owed."""
+    scene = Scene(tmp_path, reports)
     if made == "missing":
         scene.double.faults["check_runs"] = [(502, {})]
     else:
@@ -1372,7 +1374,7 @@ def test_a_resumed_book_repeats_no_result_over_the_one_of_another_controller(
     _stands(scene, newer)
     if made == "older hub":
         monkeypatch.setattr(cireports, "decide", lambda *_asked: ("adopt", 1, None))
-    scene.start()
+    scene.start(reports)
     for _ in range(4):
         scene.time += SETTLED_S
         _tidied(scene)
@@ -1399,6 +1401,67 @@ def test_a_resumed_book_leaves_the_newer_result_the_record_names(tmp_path: Path)
     assert scene.runs(UNIT) == [("success", "passed"), ("failure", "of another start")]
     _reports(scene, "success", "passed")
     assert scene.runs(UNIT)[-1] == ("success", "passed")
+
+
+@pytest.mark.parametrize("newer", ["failure", None, "nobody"])
+def test_a_result_owed_before_a_stop_is_written_only_over_what_the_book_knew(tmp_path: Path, newer: str | None) -> None:
+    """The record names a failure over the controller's success, so that one is owed a new run, and the controller stops
+    before it writes it. Another one reports a `newer` result or begins anew meanwhile, or `nobody` does. Red on the
+    old state: the first poll wrote the success over whatever stood there, without a look at the hub's record."""
+    scene = Scene(tmp_path)
+    _reports(scene, "success", "passed")
+    _stands(scene, "failure")
+    scene.time += 30
+    asyncio.run(scene.app._read_commit(scene.control.config.repositories[0], SHA))
+    assert scene.app.runs.save()
+    assert [(place.owed, place.asked) for place in scene.app.runs.places.values()] == [(True, None)]
+    if newer != "nobody":
+        _stands(scene, newer)
+    scene.start()
+    before = scene.runs(UNIT)
+    _tidied(scene)  # the record is not whole yet for what was written before the restart
+    assert scene.created() == 1
+    for _ in range(3):
+        scene.time += SETTLED_S
+        _tidied(scene)
+    own, waited = ("success", "passed"), [*before[:-1], ("cancelled", REPLACED)]
+    assert scene.runs(UNIT) == {"failure": before, None: waited, "nobody": [*before, own]}[newer]
+    _reports(scene, "success", "passed")
+    _tidied(scene)
+    assert (scene.runs(UNIT)[-1], scene.created(), scene.unfinished()) == (own, 2, [])
+
+
+@pytest.mark.parametrize("failed", [True, False])
+@pytest.mark.parametrize(
+    ("reports", "made"),
+    [("check_runs", "known"), *((reports, made) for reports in ("check_runs", "both") for made in ("made", "missing"))],
+)
+def test_a_resumed_book_writes_no_result_into_the_waiting_run_of_another_controller(
+    tmp_path: Path, reports: str, made: str, *, failed: bool
+) -> None:
+    """The book holds a success whose run is known, or whose creation got no answer. Another controller `failed` the
+    check meanwhile or not, and its newest run waits. That one ends without a result, and the next report counts. Red
+    on the old state: the saved success went into the run that waited, so the check was green."""
+    scene = Scene(tmp_path, reports)
+    if made == "missing":
+        scene.double.faults["check_runs"] = [(502, {})]
+    elif made == "made":
+        scene.lost = ["POST"]
+    error = {"known": None, "made": "unreachable", "missing": "server_error"}[made]
+    _reports(scene, "success", "passed", error)
+    scene.time += 30
+    for conclusion in ("failure", None) if failed else (None,):
+        _stands(scene, conclusion)
+    scene.start(reports)
+    for _ in range(4):
+        scene.time += SETTLED_S
+        _tidied(scene)
+    own = ("success", "passed")
+    stood = [own] * (made != "missing") + [("failure", "of another start")] * failed + [("cancelled", REPLACED)]
+    assert (scene.runs(UNIT), scene.created()) == (stood, 1)
+    _reports(scene, "success", "passed")
+    _tidied(scene)
+    assert (scene.runs(UNIT), scene.created(), scene.unfinished()) == ([*stood, own], 2, [])
 
 
 def test_a_resumed_book_still_sends_a_result_nobody_reported_after(tmp_path: Path) -> None:
@@ -1741,8 +1804,8 @@ def test_a_last_report_the_hub_held_back_becomes_a_check_run_beside_its_status(t
     assert (scene.runs(UNIT), scene.statuses(UNIT)[-1]) == ([("failure", "failed")], "success")
     scene.start(reports)
     scene.record.down = False
-    for _ in range(3):
-        scene.time += 10
+    for _ in range(3):  # the new process made no report itself, so the hub's record has to be whole first
+        scene.time += SETTLED_S
         asyncio.run(scene.app.tidy_runs(repository, {SHA}))
     assert scene.runs(UNIT) == [("failure", "failed"), ("success", "passed")]
     assert scene.created() == 3
