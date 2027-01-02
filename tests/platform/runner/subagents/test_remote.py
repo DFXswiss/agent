@@ -3184,6 +3184,9 @@ def test_a_job_from_before_a_restart_of_the_daemon_is_reported_until_its_work_vm
         answer.set_result(WorkVmError("workvm_unreachable"))
         assert await reported(listed=True) == []
         monkeypatch.setattr(manager, "OLDER_AGAIN_SECONDS", 0.0)
+        answer = WorkVmError("workvm_unreachable")
+        assert await reported(listed=True) == []
+        assert asked == ["wvm-old", "wvm-old"]  # unreadable a second time: one line all the same (below)
         answer = "running"
         assert await reported(listed=True) == []
         assert await reported(listed=False) == [True]
@@ -3195,6 +3198,50 @@ def test_a_job_from_before_a_restart_of_the_daemon_is_reported_until_its_work_vm
         assert set(asked) == {"wvm-old"}
         assert len(asked) == count  # it runs only jobs of this daemon from now on
         assert sum("older_jobs_unknown workvm_id=wvm-old" in line for line in found.lines) == 1
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("now", [None, "stopped"])
+def test_a_work_vm_from_before_the_daemon_that_runs_no_more_has_no_job_and_is_not_asked(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, now: str | None
+) -> None:
+    """Its jobs ended with it: once its row is gone (None) or says that it no longer runs, an unreadable answer before
+    counts no longer, and the VM is asked neither then nor later."""
+
+    async def body(env: Any) -> None:
+        from agent_runner.workvm import manager  # noqa: PLC0415
+        from agent_runner.workvm import records as workvm_records  # noqa: PLC0415
+        from agent_runner.workvm.jobs import WorkVmError  # noqa: PLC0415
+
+        old: Any = SimpleNamespace(id="wvm-old", scope="task", state="running", task_id="task", session_id=None)
+        row: Any = old
+        asked: list[str] = []
+        lines: list[str] = []
+
+        async def get(_db: Any, _workvm_id: str) -> Any:
+            return row
+
+        async def jobs(vm: Any) -> list[dict[str, Any]]:
+            asked.append(vm.id)
+            raise WorkVmError("workvm_unreachable")
+
+        monkeypatch.setattr(workvm_records, "get", get)
+        monkeypatch.setattr(manager, "OLDER_AGAIN_SECONDS", 0.0)
+        vms: Any = object.__new__(manager.WorkVms)
+        vms.runs, vms.older, vms._jobs = {}, {old.id: manager.Older(old)}, jobs
+        vms.deps = SimpleNamespace(db=env.pool, log=lines.append)
+
+        assert vms.older_job("task", set()) is None
+        await vms.older[old.id].question
+        assert vms.older[old.id].runs is True
+        row = None if now is None else SimpleNamespace(**{**vars(old), "state": now})
+        assert vms.older_job("task", set()) is True  # the look that asks still has the last answer
+        await vms.older[old.id].question
+        assert vms.older == {}
+        assert vms.older_job("task", set()) is False
+        assert asked == ["wvm-old"]
+        assert sum("older_jobs_unknown" in line for line in lines) == 1
 
     run(rig, body)
 
