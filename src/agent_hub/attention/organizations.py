@@ -291,7 +291,7 @@ class Asked:
     of: str
     without: UUID
     since: datetime
-    limit: int = PAGE_MAX
+    limit: int
     after: tuple[datetime, UUID] | None = None
 
 

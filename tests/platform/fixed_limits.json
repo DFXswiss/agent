@@ -4777,6 +4777,9 @@
    "/properties/agents/maxItems": "answer",
    "/properties/total/maximum": "integer"
   },
+  "contracts/api/me-attention-organizations.response.json": {
+   "/properties/rows/maxItems": "page"
+  },
   "contracts/api/me-audit.response.json": {
    "/properties/rows/maxItems": "answer",
    "/properties/total/maximum": "integer"
