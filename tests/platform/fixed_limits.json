@@ -352,6 +352,9 @@
   "src/agent_hub/auth/ceremonies.py": {
    "MAX_AUDIT_REFERENCE": "size"
   },
+  "src/agent_hub/auth/gate.py": {
+   "KNOWN_MAX": "rate"
+  },
   "src/agent_hub/auth/recovery.py": {
    "MAX_SOURCES": "answer"
   },
@@ -1450,11 +1453,16 @@
    "DUE_PAGE_LIMIT": "page"
   },
   "src/agent_hub/notices/repair.py": {
+   "ESCAPED_MAX": "size",
    "LIST_MAX": "answer",
    "NAME_MAX": "size"
   },
   "src/agent_hub/notices/routes.py": {
    "CODE_MAX": "size"
+  },
+  "src/agent_hub/notices/row_repair.py": {
+   "ESCAPED_MAX": "size",
+   "LIST_MAX": "answer"
   },
   "src/agent_hub/notifications/pings.py": {
    "STATE_LIMIT": "page"
@@ -1479,6 +1487,9 @@
   "src/agent_hub/openpulls/jobs.py": {
    "PASS_LIMIT": "page",
    "SWEEP_LIMIT": "page"
+  },
+  "src/agent_hub/openpulls/store.py": {
+   "FORMER_LIMIT": "page"
   },
   "src/agent_hub/openpulls/wakes.py": {
    "LIMIT": "retry",
@@ -2975,6 +2986,9 @@
    "MAX_FEED": "size",
    "MAX_PACKAGE": "time"
   },
+  "src/agent_runner/jsontext.py": {
+   "MAX_DEPTH": "structure"
+  },
   "src/agent_runner/login/automation.py": {
    "MAX_EMAIL": "size",
    "MAX_STEPS": "retry"
@@ -3175,9 +3189,6 @@
   },
   "src/agent_runner/operations/hold.py": {
    "MAX_ASK_AGAIN": "time"
-  },
-  "src/agent_runner/operations/journal.py": {
-   "MAX_DEPTH": "structure"
   },
   "src/agent_runner/operations/local_ci_record.py": {
    "MAX_JOBS": "answer",

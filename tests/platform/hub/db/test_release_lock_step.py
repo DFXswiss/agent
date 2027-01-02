@@ -1,26 +1,30 @@
-"""MIG-01 for the migrations 20270101060040_core_pull_order_lock_order, 20270101060050_rules_release_lock_order and
-20270101060100_release_tables_lock_order: the migrations that wait for the next release run beside a hub of the release
-before, and neither waits for the other."""
+"""MIG-01 for the migrations 20270101060030_release_lock_name_order, 20270101060040_core_pull_order_lock_order,
+20270101060050_rules_release_lock_order and 20270101060100_release_tables_lock_order: the migrations that wait for the
+next release run beside a hub of the release before and beside a rebuild, and neither waits for the other."""
 
 from __future__ import annotations
 
+import re
 import shutil
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from agent_hub.backup.rebuild import mutable_tables
 from agent_hub.db import migrate
 from agent_hub.db.migrate import run_migrate
 from tests.platform.hub.conftest import HubDatabase
 
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
-STEP = "20270101060040_core_pull_order_lock_order"
+STEP = "20270101060030_release_lock_name_order"
 NEWEST = "20270101205000_ci_placement_task_ended"
 """The newest migration of the release before."""
 PENDING = frozenset(
     {
+        "release_lock_name_order",
         "core_pull_order_lock_order",
         "core_pull_order_retired_session",
         "org_model_list",
@@ -30,13 +34,16 @@ PENDING = frozenset(
         "release_tables_lock_order",
         "browser_operate",
         "installation_reach_read_only",
+        "installation_reach_writable",
         "core_branch_place_characters",
         "release_total",
         "pull_record_pull_no_checks_held",
         "merge_request_written_at",
         "pull_overview_unsettled",
+        "core_branch_place_bounds",
         "merge_release_identity",
         "core_base_move_repo",
+        "task_mode_reason_hub_leads_off",
     }
 )
 """The names of the migrations that release does not have, whose tables the step locks. One that is not there yet is
@@ -80,6 +87,8 @@ def _released(hub_db: HubDatabase, tmp_path: Path) -> None:
         ("rules_release", "core_pull"),
         ("core_pull", "core_pull_order"),
         ("core_pull_order", "core_pull"),
+        ("core_pull", "task_mode"),
+        ("task_mode", "core_pull"),
     ],
     ids=" then ".join,
 )
@@ -140,3 +149,45 @@ def test_the_pending_migrations_take_no_lock_the_step_did_not_take(hub_db: HubDa
             later = {table: MODES[mode] for table, mode in locks.items() if mode > held.get(table, 0)}
             assert (migration.stem, later) == (migration.stem, {})
         owner.rollback()
+
+
+def test_the_step_takes_its_tables_in_the_order_of_a_rebuild() -> None:
+    first = (MIGRATIONS / f"{STEP}.sql").read_text().partition("LOCK TABLE")[2].partition(" IN SHARE UPDATE")[0]
+    tables = re.findall(r"hub\.(\w+)", first)
+    assert len(tables) == 19
+    assert tables == sorted(tables)
+
+
+def test_the_pending_migrations_end_in_no_deadlock_with_a_rebuild(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """A rebuild has locked the first of its tables and waits for a reader of `core_branch_place` when the migrations
+    start. Red before: the step held `core_pull`, which the rebuild comes to next, and waited behind the rebuild."""
+    _released(hub_db, tmp_path)
+    waiting = (
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+        " AND cardinality(pg_catalog.pg_blocking_pids(pid)) > 0"
+    )
+
+    def rebuild() -> None:
+        with hub_db.connect(hub_db.owner_role) as connection, connection.transaction():
+            tables = ", ".join(f"hub.{name}" for name in mutable_tables(connection))
+            connection.execute(f"LOCK TABLE {tables} IN EXCLUSIVE MODE")
+
+    def waits(admin: Any, count: int) -> None:
+        end = time.monotonic() + 30
+        while admin.execute(waiting).fetchone() != (count,):
+            assert time.monotonic() < end
+            time.sleep(0.01)
+
+    with (
+        hub_db.admin() as admin,
+        hub_db.connect(hub_db.owner_role) as reader,
+        ThreadPoolExecutor(max_workers=2) as threads,
+    ):
+        with reader.transaction():
+            reader.execute("LOCK TABLE hub.core_branch_place IN ROW SHARE MODE")
+            rebuilding = threads.submit(rebuild)
+            waits(admin, 1)
+            running = threads.submit(run_migrate, hub_db.migrate_env())
+            waits(admin, 2)
+        rebuilding.result(60)
+        assert running.result(60) == (f"applied {len(migrate.load_migrations())}", 0)

@@ -8,7 +8,8 @@ while it runs starts the next pull at its end (the trigger), otherwise the next 
 
 The rule before is every kind but the watched ones (`agent_hub.events.watched`), the rule after `HINTED_KINDS`. The
 figures per device are the hints, the pulls and, for every consumed event, the wait from its arrival to the start of
-the pull that returns it. The production mix of kinds per hour is still to be measured; the mixes below are the six
+the pull that returns it. The kinds a device fetches by name (`FETCHED_KINDS`) wait for no pull, so their wait is not
+counted. The production mix of kinds per hour is still to be measured; the mixes below are the six
 leading kinds of 2026-12-24 01:00-02:00 UTC with a small share of prompts, outputs and whiteboard entries.
 """
 
@@ -92,7 +93,7 @@ def _pull_starts(hints: list[float]) -> list[float]:
 def simulate(mix: Mapping[str, int], hinted: Callable[[str], bool], *, seed: int = 1191) -> Figures:
     """The figures of one hour of `mix` under the hint rule `hinted` (module docstring)."""
     events = _events(mix, seed)
-    consumed = frozenset().union(*(consumer.kinds for consumer in consumers()))
+    consumed = frozenset().union(*(consumer.kinds for consumer in consumers())) - notify.FETCHED_KINDS
     hints = pulls = 0
     waits: list[float] = []
     for device in range(DEVICES):

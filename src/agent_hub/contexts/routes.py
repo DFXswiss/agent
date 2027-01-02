@@ -616,6 +616,8 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
             linkstates.wake_to_tell(renamed)  # as below, and the lists' pages learn of the new reason, event or not
         elif counted or moved or any(frame == watch.FRAME for _to, frame, _data, _wg in effects.frames):
             linkstates.wake()  # what the report changed of a link is in the lists after the next pass: begin it now
+        if moved:
+            outside_hold.wake()  # an `off` of a link without a name holds only the pull request its watch row says now
         effects.flush()
         for result in counted:
             metrics.count(result)  # after the commit (agent_hub.automerge.metrics)

@@ -1338,7 +1338,7 @@ class Reader:
                 if item.spec.branch == BASE:  # last: it holds the row of the setting
                     renewal.keep(connection, repo.org_id, now, effects=effects)
             effects.flush()
-            red_told.announce([repo.id])
+            red_told.announce([repo.id], lists=item.spec.branch == BASE)
         return True
 
     async def _read_queue(self, context: Any, repos: Mapping[UUID, store.Repo], changed: set[UUID]) -> None:
@@ -1521,10 +1521,8 @@ class Reader:
             if found is not None and found.unsaid:
                 self._recovered(repo, whole, now)
                 self.found[key] = replace(found, unsaid=False)  # told once, also when GitHub is asked again
-        if written.moved:  # an opening, an end or a task's title no delivery said: its links' states follow at once
-            from agent_hub.contexts import linkstates  # noqa: PLC0415 - the contexts area imports the pulls area
-
-            linkstates.wake()
+        if written.moved:
+            self._moved()
         if written.overtaken:
             # asked again at once: no later try is needed, whatever GitHub said of the merge state, and the answer is
             # none of the `TRIES`, which its repeats within moments would use up
@@ -1534,6 +1532,17 @@ class Reader:
         if self.beside and written.pending:
             self.asked[key] = now
         return written.changed, False
+
+    @staticmethod
+    def _moved() -> None:
+        """A read wrote an opening, an end or a task's title no delivery said: after the commit its links' states follow
+        at once, and so do the holds outside the core repositories, since a title may tie a link set `off` to its pull
+        request, and it holds no other one any more."""
+        from agent_hub.contexts import linkstates  # noqa: PLC0415 - the contexts area imports the pulls area
+        from agent_hub.records import outside_hold  # noqa: PLC0415 - the records area imports the pulls area
+
+        linkstates.wake_moved()
+        outside_hold.wake()
 
     def _recovered(self, repo: store.Repo, pull: Pull, began: datetime) -> None:
         """The reconciliation wrote a change no delivery had brought: a defect of the event path, logged as one

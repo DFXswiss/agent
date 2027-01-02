@@ -1315,6 +1315,9 @@ def test_every_light_job_that_installs_python_uses_the_cache_as_pinned(files: di
         decided = {"if": NEED} if job == "web" else {}
         checkout = _uses(steps, "actions/checkout@")
         python = _uses(steps, "actions/setup-python@")
+        if job in TESTS:
+            # its input `cache` saves pip's downloads at the end of the job by itself, and these jobs save nothing
+            assert steps[python]["with"] == {"python-version": "3.12"}, (name, job)
         key = _index(steps, id=KEY_ID)
         assert steps[key] == {
             "name": KEY_STEP,

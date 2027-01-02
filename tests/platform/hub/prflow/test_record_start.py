@@ -960,17 +960,22 @@ def test_a_second_start_leaves_out_the_workflow_that_passed_or_still_runs(  # no
     assert [(write.kind, write.begun) for write in dispatcher.writes] == [("ci_dispatch", ()), ("ci_recover", begun)]
 
 
-@pytest.mark.parametrize("first_loss", [True, False], ids=["its first loss", "it was started again already"])
+@pytest.mark.parametrize(
+    "later",
+    [{"passed": LIGHT, "first_loss": True}, {"retried": LIGHT, "first_loss": True}, {"passed": LIGHT}],
+    ids=["its first loss", "its first loss beside a lost second run", "it was started again already"],
+)
 def test_a_workflow_that_still_ran_at_the_second_start_and_is_lost_later_is_started_once_more(
     writer: psycopg.Connection[Any],
     owner: psycopg.Connection[Any],
     hub_pool: Pool,
     monkeypatch: pytest.MonkeyPatch,
-    first_loss: bool,
+    later: dict[str, Any],
 ) -> None:
     """The second start leaves out the workflow that still runs; later its runner is lost as well. Red before: the
     head's one second start was spent, so that workflow stayed behind. It is started once, without the other one, whose
-    second run passed meanwhile, and no later pass starts either of them again."""
+    second run passed meanwhile or was lost without a suite that ties it to its check (`check_details.RETRIED`; red
+    before: that one got a third run), and no later pass starts either of them again."""
     on = features.Switches("local", frozenset({features.RECORDS_DECIDE, features.HUB_PR_ORCHESTRATION}))
     monkeypatch.setitem(globals(), "FLOW", on)  # the passes of this module read it
     now = datetime.now(UTC)
@@ -1002,9 +1007,9 @@ def test_a_workflow_that_still_ran_at_the_second_start_and_is_lost_later_is_star
     _passes(hub_pool, now, monkeypatch, dispatcher, first=150, last=150)
     started = [("ci_dispatch", ()), ("ci_recover", ("other.yml",))]
     assert [(write.kind, write.begun) for write in dispatcher.writes] == started
-    lost(42, passed=LIGHT, **({"first_loss": True} if first_loss else {}))
+    lost(42, **later)
     _passes(hub_pool, now, monkeypatch, dispatcher, first=1200, last=3000)
-    further = [("ci_recover", ("ci.yml",))] if first_loss else []
+    further = [("ci_recover", ("ci.yml",))] if "first_loss" in later else []
     assert [(write.kind, write.begun) for write in dispatcher.writes] == [*started, *further]
 
 

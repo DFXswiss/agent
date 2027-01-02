@@ -42,6 +42,9 @@ that commit, in the order of arrival, from the relay's position (`hub.github_del
   off), whatever its event, is named to the Git mirror's signal in one call (`agent_hub.gitmirror.signal.note`,
   ADR-4717): it signals a covered repository whose refs changed from a thread of its own; in memory, without a
   statement, and nothing of it reaches the step.
+- after its commit a delivery about an installation itself (`deliveries.INSTALLATION_EVENTS`), of either hook, wakes the
+  job `pulls.linked` to ask GitHub again at once what the installations reach and may do
+  (`agent_hub.pulls.linked.installation_told`): the delivery is only the occasion, GitHub's answer decides.
 
 One delivery is one transaction: the feed row, the hand-off and the move of the position commit together, so each
 stored delivery is handed on exactly once. A relay holds the try lock `store.RELAY_LOCK` and never waits for another
@@ -83,7 +86,7 @@ from agent_hub.features import GITHUB_WRITE_ECHO, PULL_PAGE_LINK
 from agent_hub.gitmirror import signal
 from agent_hub.jobs import wake as wake_job
 from agent_hub.jobs import wakes as job_wakes
-from agent_hub.pulls import frames, handoff, page_link, renames
+from agent_hub.pulls import frames, handoff, linked, page_link, renames
 from agent_hub.pulls.covered import created
 from agent_hub.pulls.covered import delivery as covered
 from agent_hub.records import contained
@@ -131,6 +134,9 @@ class Step:
     named: tuple[str, str | None, str | None] | None = None
     """The delivery's event, action and repository, for the signal to the Git mirror; None for one that is not
     `trusted`."""
+    installation: bool = False
+    """It tells of an installation of the App (`deliveries.INSTALLATION_EVENTS`), also one that is not `trusted`: it
+    only has the hub ask GitHub itself (`agent_hub.pulls.linked.installation_told`)."""
 
 
 def trusted(stored: store.Stored) -> bool:
@@ -205,7 +211,9 @@ def _hand_on(
         store.count(connection, store.HANDOFF_SKIPPED, store.APP_HOOK, now)
         return True, [], arrival
     _note(stored, payload, now)
-    reads = handoff.hand_off_safely(connection, stored.event, payload, seq, now, count_contained=count_contained)
+    reads = handoff.hand_off_safely(
+        connection, stored.event, payload, seq, now, count_contained=count_contained, received=stored.received_at
+    )
     covered.from_delivery_safely(connection, stored.event, payload, seq, now)
     return True, reads, arrival
 
@@ -222,7 +230,7 @@ def _signs(connection: Any, stored: store.Stored, now: datetime) -> tuple[UUID, 
     if payload is None:
         return ()
     with connection.transaction():
-        return handoff.signs(connection, stored.event, payload, now)
+        return handoff.signs(connection, stored.event, payload, now, received=stored.received_at)
 
 
 def _renamed(connection: Any, stored: store.Stored, now: datetime) -> list[UUID]:
@@ -365,7 +373,8 @@ def relay_one(connection: Any, now: datetime, *, count_contained: bool = False) 
         LOG.warning("webhooks.relay seq=%d event=%s failed (%s)", stored.seq, stored.event, type(exc).__name__)
         raise
     named = (stored.event, stored.action, stored.repo) if trusted(stored) else None
-    return Step(stored.seq, fed, reads, arrival, stored.received_at, told, renamed, named)
+    installation = stored.event in deliveries.INSTALLATION_EVENTS
+    return Step(stored.seq, fed, reads, arrival, stored.received_at, told, renamed, named, installation)
 
 
 def _platform_devices(connection: Any) -> list[UUID]:
@@ -417,6 +426,8 @@ def drain(
             handoff.enqueue(step.reads)
             if step.named is not None:
                 signal.note(context, *step.named)
+            if step.installation:
+                linked.installation_told()
             told.update(dict.fromkeys(step.told))
             _echo("arrived", functools.partial(github_echo.ECHO.arrived, step.seq, step.received_at, step.arrival))
             unhinted += step.fed

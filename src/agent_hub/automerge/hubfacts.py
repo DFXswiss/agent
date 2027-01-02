@@ -1334,6 +1334,13 @@ class Used:
     runs_mirrored: bool = False
     """The mirror gave the build the list of the head's workflow runs (`AppRead._held`); False when GitHub did, also
     where the ledger proves the list but the mirror lacks a time or a file of one run (`_proven_at`)."""
+    tips: set[tuple[str, str]] = field(default_factory=set)
+    """Each branch with each commit GitHub named as its tip (`_tip`). What the build read at that commit, the listing of
+    the workflows among it, it judged as this branch's; the address of such a read names the commit alone."""
+
+    def at(self, tips: Mapping[str, str]) -> bool:
+        """Whether each branch stood at its own proven tip (`tips`) whenever the build asked for it."""
+        return all(tips.get(branch) == tip for branch, tip in self.tips)
 
     def changed(self) -> bool:
         """Whether a delivery said a change of a repository or of a rule since the build began. The build may hold an
@@ -2220,7 +2227,12 @@ async def _tip(read: Any, repo: str, base_ref: str) -> str | None:
         _swallow(error)
         return None
     sha = _obj(found.get("object")).get("sha")
-    return sha if isinstance(sha, str) and _SHA_IN.fullmatch(sha) is not None else None
+    if not isinstance(sha, str) or _SHA_IN.fullmatch(sha) is None:
+        return None
+    used = USED.get()
+    if used is not None:
+        used.tips.add((base_ref, sha))
+    return sha
 
 
 async def _definition_file(read: Any, repo: str, sha: object) -> bytes | None:
@@ -4970,9 +4982,9 @@ def _seen(
     if changed is None or changed < held.as_of or built.head_sha != held.sha or pull.get("draft") is not held.draft:
         return None
     final = held.draft or pull.get("mergeable_state") in unchanged.FINAL
-    # the base's listing is always read first: one at another commit that is the default branch's tip proves nothing
-    listed = {_listing_ref(held, ask) for ask in asks} - {None}
-    elsewhere = bool(listed) and tip not in listed
+    # `_covers` sees only the commit of a listing: the base's at the tip of the default branch, or the two exchanged,
+    # proves nothing
+    elsewhere = not used.at(job.tips)
     if not isinstance(mergeable, bool) or not final or elsewhere or built.facts.get("head_at") == _ms(job.at):
         return None
     merge = pull.get("merge_commit_sha") if isinstance(pull.get("merge_commit_sha"), str) else None

@@ -1035,10 +1035,18 @@ _NO_NAME = (
     "NOT EXISTS (SELECT 1 FROM hub.pr_link_pull fx WHERE fx.wg_id = fl.wg_id AND fx.epoch = fl.epoch"
     " AND fx.tag = fl.tag)"
 )
+_UNKNOWN_PULL = (
+    _NO_NAME + " AND NOT EXISTS (SELECT 1 FROM hub.pr_link_watch fw JOIN hub.core_pull_task fe"
+    " ON fe.repo_id = fw.repo_id AND fe.number = fw.number AND fe.task_id = fl.task_id"
+    " WHERE fw.wg_id = fl.wg_id AND fw.epoch = fl.epoch AND fw.tag = fl.tag)"
+)
+"""Nothing says which pull request the link `fl` is, whose setting row keeps none: it has no name and no tie by its
+watch row (`held.TIE`). One with such a tie is that pull request's alone, found there as one of `TIED_LINKS`."""
 _UNKEPT_OFF = _OFF_LINK.format(key="fl") + " AND fs.repo_id IS NULL WHERE fl.outcome IS DISTINCT FROM 'merged' AND "
-_UNNAMED_OFF = _UNKEPT_OFF + _NO_NAME
-"""The link `fl` is set `off`, not `merged`, and nothing says which pull request it is: no name and no task link."""
-_TIED_OR_UNNAMED_OFF = f"{_UNKEPT_OFF}((fl.epoch, fl.tag) = (fm.epoch, fm.tag) OR {_NO_NAME})"
+_UNNAMED_OFF = _UNKEPT_OFF + _UNKNOWN_PULL
+"""The link `fl` is set `off`, not `merged`, and nothing says which pull request it is: no name, no task link and no tie
+by its watch row."""
+_TIED_OR_UNNAMED_OFF = f"{_UNKEPT_OFF}((fl.epoch, fl.tag) = (fm.epoch, fm.tag) OR ({_UNKNOWN_PULL}))"
 """`_UNNAMED_OFF` beside the tied link `fm`, which counts itself whatever its name says: the tie goes before the name
 (`tie_allows`)."""
 _NAMED = (
@@ -1163,7 +1171,7 @@ _ITSELF_OFF = (
     " WHERE fs.wg_id = fm.wg_id AND fs.epoch = fm.epoch AND fs.tag = fm.tag AND fs.setting = 'off'"
     " AND fs.repo_id IS NULL))"
 )
-"""The link `fm` itself is set `off`, by the primary key: `offs` leaves the named ones out."""
+"""The link `fm` itself is set `off`, by the primary key: `offs` leaves the named and the tied ones out."""
 OFF_AMONG: LiteralString = _outside_off(
     f"(EXISTS (SELECT 1 FROM {_NAMED} WHERE {_AMONG})"
     f" OR EXISTS (SELECT 1 FROM {TIED_LINKS.format(pull='p')} fm WHERE {_AMONG} OR {_ITSELF_OFF}))",
@@ -1178,11 +1186,10 @@ OFFS: LiteralString = (
     f" (SELECT fl.wg_id, {_ROOT.format(a='fl')}, fl.task_id FROM hub.pr_link_auto_merge fs"
     " JOIN hub.pr_link fl ON fl.wg_id = fs.wg_id AND fl.epoch = fs.epoch AND fl.tag = fs.tag"
     " WHERE fs.setting = 'off' AND fs.repo_id IS NULL AND fl.outcome IS DISTINCT FROM 'merged'"
-    " AND NOT EXISTS (SELECT 1 FROM hub.pr_link_pull fx"
-    " WHERE fx.wg_id = fl.wg_id AND fx.epoch = fl.epoch AND fx.tag = fl.tag))"
+    f" AND {_UNKNOWN_PULL})"
 )
-"""The start of a statement that asks `OFF_AMONG` of many rows: the unnamed links set `off`, by
-`pr_link_auto_merge_off`."""
+"""The start of a statement that asks `OFF_AMONG` of many rows: the links set `off` of which nothing says which pull
+request they are (`_UNKNOWN_PULL`), by `pr_link_auto_merge_off`."""
 
 
 RELEASE_ROWS = 50

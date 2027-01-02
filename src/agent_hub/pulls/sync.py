@@ -546,7 +546,7 @@ def _tell(org_id: UUID | str, result: SyncResult) -> None:
 
     if result.moved:
         frames.send([org_id])
-    told.announce(result.moved)
+    told.announce(result.moved, lists=True)  # a repository that came back has the lists it had
 
 
 def _renamed(context: Any, org_id: UUID | str, result: SyncResult) -> None:

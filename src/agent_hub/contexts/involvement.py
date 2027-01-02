@@ -37,8 +37,9 @@ at once as `adopted`, also while it does not know yet which of its sessions open
 as `created` when it knows (the runner's `operations.creations`). The row of the same session, operation and pull
 request (its tag, or one of `aliases` after a rotation of the key) then takes the role `created` (`hub.row_history`
 keeps the row before), a core repository's pull request gets one more task link of that role, and the change is audited
-like a new row. Only from `adopted` to `created`: every other pair stays `409 id_conflict`, and the same request again
-is `replayed`.
+like a new row. The session's own link, sealed as adopted until then, gets the body of this row (`store.reseal`), so no
+reader takes it for an adoption's any more. Only from `adopted` to `created`: every other pair stays `409 id_conflict`,
+and the same request again is `replayed`.
 
 **A release pull request** (`register_release`, `release` true; ADR-4675, the runner's op `release`): the CI controller
 of the device opened it by a release rule, so no operation created it. The session is the one of the repository's fixed
@@ -353,7 +354,19 @@ def register(
         session_id=session.session_id,
         device_id=device,
     )
-    _link(connection, session, device, (epoch, tag), role=role, sealed=sealed, now=now, effects=effects, links=links)
+    tags = [(epoch, tag), *aliases]
+    _link(
+        connection,
+        session,
+        device,
+        tags,
+        role=role,
+        sealed=sealed,
+        now=now,
+        effects=effects,
+        links=links,
+        raised=raised,
+    )
     if count_contained and task_linked and pull is not None:
         # after every other row of the task, the pull request and the link; before the names lock below, as a delivery's
         # hand-off writes its queue row in its handler before `linked.from_delivery` takes the names lock
@@ -389,18 +402,21 @@ def _link(
     connection: Connection,
     session: store.SessionRow,
     device: UUID,
-    key: tuple[int, str],
+    tags: Sequence[tuple[int, str]],
     *,
     role: str,
     sealed: str,
     now: datetime,
     effects: Effects | None,
     links: same.Recorded | None,
+    raised: bool,
 ) -> None:
-    """The link of a new row of `register` under the audit lock: a role in `LINKING` links the tag `key` nothing links
-    yet to the session's task, a `created` one takes over the link of an adoption, and with `links` (the pull request's
-    links `same.marked` or `same.group` locked) a new link is marked with their oldest one and each changed mark
-    audited."""
+    """The link of a new row of `register` under the audit lock: a role in `LINKING` links the tag of the request (the
+    first of `tags`, its aliases after it) nothing links yet to the session's task, a `created` one takes over the link
+    of an adoption - its own, which an adoption of the session sealed as adopted, gets the body of this row (`raised`:
+    the row itself was that adoption) -, and with `links` (the pull request's links `same.marked` or `same.group`
+    locked) a new link is marked with their oldest one and each changed mark audited."""
+    key = tags[0]
     inserted = False
     if role in LINKING:
         # a pull request the task works on that nothing links yet: the row's body (bound to the task and the session
@@ -409,9 +425,11 @@ def _link(
             connection, session, device, epoch=key[0], tag=key[1], sealed=sealed, now=now, effects=effects
         )
         if not inserted and role == "created":
-            store.take_adopted(
-                connection, session, device, epoch=key[0], tag=key[1], sealed=sealed, now=now, effects=effects
-            )
+            taken = store.take_adopted(connection, session, device, tags=tags, sealed=sealed, now=now, effects=effects)
+            if not taken and (raised or store.adopted(connection, session, tags)):
+                store.reseal(
+                    connection, session, device, epoch=key[0], tag=key[1], sealed=sealed, now=now, effects=effects
+                )
     if links is not None:
         _joined = same.join(connection, session.wg_id, key, links) if inserted else []
         # one `pr.same` row per link whose mark the request changed in the end (`same.net`)

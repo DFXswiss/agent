@@ -299,10 +299,10 @@ def failure_code(reason: str) -> str:
 async def _offered(flow: Flow, offer: Offer, watch: Watch | None, opts: VncOptions) -> None:
     """Start the screen's VNC server, answer the requester and serve the connection until it ends."""
     password, key = one_time_password(), new_key()
-    screens = screens_for(flow.context)
+    screens, mine = screens_for(flow.context), object()
     watcher: asyncio.Future[None] | None = None
     try:
-        await screens.start(offer, password)
+        await screens.start(offer, password, mine)
         watcher = asyncio.ensure_future(watch()) if watch is not None else None
         _line(flow, f"offered kind={offer.kind} by={'person' if flow.person else 'agent'}")
         idle = max(1, round(opts.idle))
@@ -316,7 +316,7 @@ async def _offered(flow: Flow, offer: Offer, watch: Watch | None, opts: VncOptio
     finally:
         if watcher is not None:
             watcher.cancel()
-        await screens.stop(offer)
+        await screens.stop(offer, mine)
     _line(flow, f"closed reason={reason}")
     await flow.respond({"step": "done", "reason": reason}, final=True)
 
