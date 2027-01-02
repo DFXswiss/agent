@@ -57,8 +57,8 @@ so a replay reads no bytes. Other bytes at an index whose file an archived row o
 `409 id_conflict` as well: they would replace that file. A read returns the bytes only when they have the SHA-256 (and
 the size) of the row; bytes that are missing or differ fail the request loudly (`blobs.Missing`, `blobs.Damaged`: an
 error of the hub, counted in `agent_hub_blob_store_read_failures_total`), never as `404`. A piece stored before keeps
-its bytes in `ct` (`place` `column`) and is read from there. Nothing here deletes a file: every removal removes rows as before, and the file of a
-piece goes only after its row is gone from the live table and from the archive.
+its bytes in `ct` (`place` `column`) and is read from there. Nothing here deletes a file: every removal removes rows as
+before, and the file of a piece goes only after its row is gone from the live table and from the archive.
 
 **Newest first** means: ordered by the creation time of the checkpoint's session at the hub, then by the object ID
 (UUIDv7, chosen by the session's own device), both descending - never by a device clock or by the time of the commit.
