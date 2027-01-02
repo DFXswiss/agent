@@ -6,6 +6,7 @@ are handed to the switch (`GoldenSwitch.request`), which wakes task `vm-pool`; t
 A desired state that names `vm_switch` at all comes from a hub that knows the switch's status fields (`upgrade`,
 `replaced_by` of `vm_state`): only then the runner sends them (`hub_reads_status`). One whose `vm_upgrade_version` is 2
 or later also knows the hold reason `checkpoint_impossible` and its `checkpoint_at` (`hub_reads_impossible`, HOT-24);
+one of 3 or later also knows the hold reason `set_aside` (`hub_reads_aside`, ADR-093 addendum PR-5895);
 `vm_switch_at` gives the time of each request (a request covers the holds the device reported before it).
 """
 
@@ -20,6 +21,7 @@ FIELD = "vm_switch"
 TIMES = "vm_switch_at"
 VERSION = "vm_upgrade_version"
 IMPOSSIBLE_VERSION = 2
+ASIDE_VERSION = 3
 
 
 async def step(run: Run) -> None:
@@ -28,8 +30,10 @@ async def step(run: Run) -> None:
         return
     switch = manager_for(run.context).golden_switch
     switch.hub_reads_status = FIELD in desired
-    version = desired.get(VERSION)
-    switch.hub_reads_impossible = isinstance(version, int) and version >= IMPOSSIBLE_VERSION
+    named = desired.get(VERSION)
+    version = named if isinstance(named, int) else 0
+    switch.hub_reads_impossible = version >= IMPOSSIBLE_VERSION
+    switch.hub_reads_aside = version >= ASIDE_VERSION
     await switch.request(vm_ids(desired.get(FIELD)), request_times(desired.get(TIMES)))
 
 

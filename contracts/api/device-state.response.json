@@ -1939,7 +1939,7 @@
         },
         "vm_upgrade_version": {
           "type": "integer",
-          "description": "the version of vm_state.upgrade this hub reads: 2 adds the hold reason checkpoint_impossible and the hold field checkpoint_at (ADR-093 addendum HOT-24); absent: version 1 (KOR-70), and the runner reports such a hold as checkpoint_missing",
+          "description": "the version of vm_state.upgrade this hub reads: 2 adds the hold reason checkpoint_impossible and the hold field checkpoint_at (ADR-093 addendum HOT-24), 3 the hold reason set_aside (addendum PR-5895), which a runner keeps to itself below 3; absent: version 1 (KOR-70), and the runner reports such a hold as checkpoint_missing",
           "minimum": 1,
           "maximum": 1000
         },

@@ -2,10 +2,10 @@
 live workgroup VMs of the device a member asked to switch to the newest golden now, oldest request first
 (`service.requested`). The field is always present, so a runner knows this hub reads `upgrade` and `replaced_by`;
 `vm_upgrade_version` (always `UPGRADE_VERSION`) tells it which hold reasons this hub reads (2: `checkpoint_impossible`
-and `checkpoint_at`, ADR-093 addendum HOT-24), and `vm_switch_at` gives the time of each request: a request covers
-only the `checkpoint_impossible` holds the device had seen by then (HOT-24). `report_goldens` (always true) tells it
-that this hub takes the outbox item `goldens` (`agent_hub.vmswitch.goldens`): an older hub refuses the whole push for an
-item kind it does not know, so a runner sends none without the field."""
+and `checkpoint_at`, ADR-093 addendum HOT-24; 3: `set_aside`, addendum PR-5895), and `vm_switch_at` gives the time of
+each request: a request covers only the `checkpoint_impossible` holds the device had seen by then (HOT-24).
+`report_goldens` (always true) tells it that this hub takes the outbox item `goldens` (`agent_hub.vmswitch.goldens`): an
+older hub refuses the whole push for an item kind it does not know, so a runner sends none without the field."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.vmswitch.service import requested, requested_read
 
-UPGRADE_VERSION = 2
+UPGRADE_VERSION = 3
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:

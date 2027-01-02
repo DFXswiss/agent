@@ -873,7 +873,7 @@ Hub files named above were located by search in `src/agent_hub`, not read in ful
 
 - `vm/pool.py`: health and self-test polls and their timeouts are execution mechanics of the device's own hypervisor.
 - `vm/lifecycle.py`: `delete_workgroup` carries out a hub trigger and is no item.
-- `vm/reconcile.py`: hands the hub's `vm_switch` to the switch and sets `hub_reads_status`/`hub_reads_impossible`, which feed `forced` (VM-33).
+- `vm/reconcile.py`: hands the hub's `vm_switch` to the switch and sets `hub_reads_status`/`hub_reads_impossible`, which feed `forced` (VM-33), and `hub_reads_aside`, which only opens the report of a VM set aside.
 - `vm/heartbeat.py`: reports only; the shaping of the report is VM-03 and VM-04.
 - `vm/guest_stand.py`: `golden_uses` and `allocated_bytes` are status figures.
 - `vm/lima.py`: operation timeouts, prefix ownership and the removal of a partial clone are hypervisor mechanics.

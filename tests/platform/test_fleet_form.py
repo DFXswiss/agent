@@ -38,7 +38,8 @@ FORMS = {
 have the same fields and differ in the index stored beside them (`fleet_store.FORM`). Form 5 stayed when the causes of a
 held VM became a definition of their own (`vm_upgrade_hold_reason`): the contract allows the same answers, only the name
 of the definition is new. Form 6 stayed when the bound of a device's features rose to 88
-(contracts/changes/AGENT-FEATURES-BOUND.md): every answer stored before fits the wider lists."""
+(contracts/changes/AGENT-FEATURES-BOUND.md): every answer stored before fits the wider lists. Form 7 stayed for the same
+reason when a hold could be `set_aside` (contracts/changes/PR-5895.md)."""
 
 
 def fields(schema: Any, *, names: bool = False) -> Any:

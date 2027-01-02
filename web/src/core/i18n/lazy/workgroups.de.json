@@ -67,6 +67,7 @@
   "vm-switch.hold.checkpoint_impossible": "Session {session} lässt sich auf dieser VM nicht sichern (seit {time}). Die VM bleibt auf ihrer Fassung, bis du von Hand wechselst; die Session macht dann ohne den Stand dieser VM weiter.",
   "vm-switch.hold.capacity": "Das Gerät hat noch keinen Platz für die neue VM (seit {time}).",
   "vm-switch.hold.switch_failed": "Der letzte Versuch ist fehlgeschlagen und wird wiederholt (seit {time}).",
+  "vm-switch.hold.set_aside": "Die VM wurde nach einem fehlgeschlagenen Neustart beiseitegestellt; ihre Platte bleibt für die Analyse (seit {time}).",
   "vm-switch.hold.unknown": "Aus einem anderen Grund festgehalten (seit {time}).",
   "vm-switch.session.none": "–",
   "vm-switch.open": "Jetzt wechseln",

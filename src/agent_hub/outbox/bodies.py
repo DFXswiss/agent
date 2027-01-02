@@ -376,7 +376,8 @@ class SessionTransitionBody(Strict):
 
 
 class VmUpgradeHold(Strict):
-    """`vm_upgrade_hold` (ADR-093 section 1; `checkpoint_impossible` and `checkpoint_at`: addendum HOT-24)."""
+    """`vm_upgrade_hold` (ADR-093 section 1; `checkpoint_impossible` and `checkpoint_at`: addendum HOT-24;
+    `set_aside`: addendum PR-5895)."""
 
     reason: Literal[
         "session_active",
@@ -387,6 +388,7 @@ class VmUpgradeHold(Strict):
         "checkpoint_impossible",
         "capacity",
         "switch_failed",
+        "set_aside",
     ]
     session_id: Uuid7 | None = None
     since: Time

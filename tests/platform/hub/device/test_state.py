@@ -130,7 +130,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
     },
     "vm_switch": [],  # KOR-70 (ADR-093 section 5)
     "vm_switch_at": {},  # HOT-24 (ADR-093 addendum)
-    "vm_upgrade_version": 2,
+    "vm_upgrade_version": 3,
     "report_goldens": True,  # VM-STAND (ADR-093 addendum)
     "agent_profiles": {"api": 1, "sessions": {}, "workgroups": {}},  # KOR-51
     "task_modes": {"api": 1, "tasks": {}},  # KOR-75

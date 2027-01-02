@@ -1595,7 +1595,8 @@ left out),
 `checkpoint_impossible` (HOT-24: the guest refused the export `not_found` – also a guest without the export route –
 or `size_exceeded`; stored as `impossible` with `impossible_reason` and the accepted prompts at that moment; no request
 makes the session due again until it worked again; with `checkpoint_at`, the save it would continue from), `capacity`,
-`switch_failed`.
+`switch_failed`, `set_aside` (ADR-093 addendum PR-5895: the stopped VM was set aside after a failed restart, §3.3, and the switch never touches it; only to a hub with `vm_upgrade_version` ≥ 3).
+A `capacity` or `switch_failed` keeps its `since` while the switch tries again, so its age is that of the first refusal.
 
 Task `vm-pool` runs the switch after every refill (60 s and after every assignment), requested VMs first, each under
 a claim on the VM (`vm/claims.py`; a session start waits for it at most 30 s, §3.3, and then chooses the new VM):
@@ -1689,14 +1690,13 @@ Still refused, the start fails as before, and the next one needs no replacement 
 `vm.golden_replaced` is logged once the VM is replaced.
 A refusal is `vm.golden_replace_failed` alone, once per VM until its reason changes.
 
-**Bound** (ADR-093 addendum PR-5895): a VM that is stopped and outdated for longer than the hub's `decisions.vm_held_warn_s` (one day, the figure of `agent-runner doctor` and the storage notice) is resolved or reported, never kept in silence.
+**Bound** (ADR-093 addendum PR-5895): a VM that is stopped and outdated for longer than the hub's `decisions.vm_held_warn_s` (one day, the figure of `agent-runner doctor` and the storage notice) is reported, never kept in silence.
 The time counts from the first pass that found it so and is kept in `runner.outdated_since`; it starts again only once the VM ran for its sessions.
 The `since` of a cause cannot serve, because it starts again whenever the cause changes.
 
-- Resolved: a VM that waits only for memory or its turn is retired without a successor.
-- Resolved where it can be: a VM held by `workspace_incomplete` is started once, when there is room, to count the workspaces again (`vm.golden_recount`), since a commit or push made after the last checkpoint puts into git what that checkpoint missed.
-  It is not started for a session that is or was the main orchestrator, of which no checkpoint is ever taken.
-- Reported: whatever still holds the VM then, once per VM, as `runner.alert vm_outdated_held {vm_id, wg_id, golden_version, holds, sessions, since}`, and by the metric `agent_runner_device_outdated_held{kind="vm"}` with its alert `agent-runner-outdated-held` as long as it lasts.
+- The bound starts, stops and deletes nothing: whether such a VM stays is the hub's to decide (rule E-110, #5880), and what the steps above could not resolve by then is reported.
+- A VM set aside after a failed restart (§3.3) counts like any other, with the cause `set_aside`; it keeps its disk for the analysis, and its golden.
+- Reported: whatever holds the VM then, once per VM, as `runner.alert vm_outdated_held {vm_id, wg_id, golden_version, holds, sessions, since}`, and by the metric `agent_runner_device_outdated_held{kind="vm"}` with its alert `agent-runner-outdated-held` as long as it lasts.
 - Work that git does not hold is never deleted for the bound.
 - A retired golden that is still there after the same time is reported as `runner.alert golden_retired_held {version, vms, since}` and under `kind="golden"`.
 - Without the hub's figure (an older hub) nothing counts as overdue.

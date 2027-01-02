@@ -10,10 +10,11 @@ The bound is the hub's `decisions.vm_held_warn_s` (`bound`: one day, the same fo
 doctor` and the platform overview already judge a held VM: a device has no threshold of its own (rule E-76, ADR-820).
 Without it - an older hub, no device state yet - nothing counts as overdue.
 
-Older than the bound (`overdue`), the switch first does what it still can (`vm.golden_switch`); what stays is a defect
-and is reported: one alert line per VM or golden (`alert_due`: `runner.alert vm_outdated_held`, `runner.alert
-golden_retired_held`) and the metric `agent_runner_device_outdated_held{kind}` (`counts`), which the alert
-`agent-runner-outdated-held` watches as long as it lasts.
+A VM set aside after a failed restart (HOT-34) counts like any other: the switch never touches it, so only a report
+names it. What is older than the bound (`overdue`) is a defect and is reported, nothing more: one alert line per VM or
+golden (`alert_due`: `runner.alert vm_outdated_held`, `runner.alert golden_retired_held`) and the metric
+`agent_runner_device_outdated_held{kind}` (`counts`), which the alert `agent-runner-outdated-held` watches as long as it
+lasts.
 """
 
 from __future__ import annotations

@@ -131,6 +131,7 @@ describe('upgradeOf', () => {
       'checkpoint_impossible',
       'capacity',
       'switch_failed',
+      'set_aside',
     ]);
   });
 });

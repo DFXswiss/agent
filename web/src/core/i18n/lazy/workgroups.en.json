@@ -67,6 +67,7 @@
   "vm-switch.hold.checkpoint_impossible": "Session {session} cannot be saved on this VM (since {time}). The VM stays on its version until you switch it by hand; the session then continues without the state of this VM.",
   "vm-switch.hold.capacity": "The device has no room for the new VM yet (since {time}).",
   "vm-switch.hold.switch_failed": "The last attempt failed and is repeated (since {time}).",
+  "vm-switch.hold.set_aside": "The VM was set aside after a failed restart; its disk is kept for the analysis (since {time}).",
   "vm-switch.hold.unknown": "Held for another reason (since {time}).",
   "vm-switch.session.none": "–",
   "vm-switch.open": "Switch now",
