@@ -57,11 +57,17 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    Whoever stores a view says its time in memory after the commit (`decide.stored`): the job itself, the merge executor and the job `openpulls.step`; no other process stores views, and a database has one hub process.
    Only while a release replaces it two hubs run side by side (`docs/platform/runbooks/hub-operation.md`, section 3.1): what one of them stores the other learns with its next read or look, within 60 s.
    After each look, decision or statement the job compares the times with the clock, and a view that aged meanwhile is looked at before anything else begins; a job that waits begins its pass at the next time.
-   The hand-over of a pass to a worker of the job runner is a wait of its own, and a view waits for it only when it ages while nothing of the job runs (#5517): a pass does not give its worker back while a view is due, it goes on with that look.
+   The hand-over of a pass to a worker of the job runner is a wait of its own, and a view waits for it only when it ages while nothing of the job runs (#5517): a pass does not give its worker back while a view is due, it goes on with that look, also after a statement that failed.
+   Excepted is a look that failed: its repeat waits for its time without the worker, so the hand-over comes on top then.
+   What the looks found and a failed statement left undecided counts as named from then on, so the same pass or the next one, which begins at once, decides it after one look at most (`decide._take`).
    So from the time a view ages, or from its later commit, to its mark it takes at most the greater of 0.05 s plus the longest single step and 0.25 s plus the hand-over, plus the look that marks it.
    That is 0.95 s while a step and a look take at most 0.45 s each and the hand-over at most 0.25 s, and never the sum of a look, a read, a decision and a wait; `test_no_order_of_events_marks_a_view_a_second_late` holds it over their orders.
    Amended on 2027-01-02 (#5517): no step waits for more than one look, however many views age.
    When views aged during a look, the next look runs beside the next step, on a thread and a connection of its own (`decide._beside`), so what an event named is decided and the bound stays.
+   Names go before every step but the step back, also before each decision of what the looks found, which may have no end, and right after a look that ran alone.
+   So a name waits for the step or look that runs and one look more, and behind other names for these and the one step they went ahead of.
+   After an event that outdated facts it waits, besides what runs, for the look at every view, the step back and a second look, which runs when a view aged meanwhile or the last look began 0.5 s ago: at most 1.35 s while each takes at most 0.45 s.
+   The same holds for a name that comes during the look of the batch, since the step back after that look takes no names.
    What a writer says between the check of the times and their read is not lost: the read replaces only times that were said before the check and had not passed then, and a time that has passed is taken out by a look alone, also when the first read of the process is repeated.
    One function decides the order of looks, named events, decisions, reads and the hand-over from one snapshot, taken in one hold of the lock with what the answer uses up (`decide._next`, `decide._take`).
    What of the bound is enforced, measured and assumed:
@@ -74,6 +80,9 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
      A view nobody told the process of is not measured.
    After a failure the bound does not hold: a failed look keeps the known ages, and the next one begins 0.25 s after it began, then after twice as long each time, at most 5 s.
    The first read of the ages is repeated in the same way, and a pass that ends with an error still asks for its next one.
+   No event brings either forward, so a database that fails is not asked with every wake; what outdated facts meanwhile is kept until the job looks at every view and steps back (`decide._Snapshot.held`).
+   A pass that ends before that begins the next one for it, also when the repeated look ran before a decision of its own (`decide._Snapshot.rests_until`).
+   Only the batch looks all the same, once in 60 s, and uses up what was kept.
    A pass that only a named pull request begins leaves the step out within 0.25 s of the last one, so a stream of events costs no walk each.
    A reconciliation wakes the job right after the commit of its first page (`Reader._write_first`), not at its end.
    After a lost wake or a restart the interval of 60 s finds it.

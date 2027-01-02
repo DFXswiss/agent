@@ -45,6 +45,7 @@ from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.notifications import signals as worker
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, settle_all
+from agent_hub.sessions.work import RETIRED_SQL
 
 LOG = logging.getLogger("agent_hub.sessions")
 BATCH = 10
@@ -59,15 +60,17 @@ DEVICE_TASKS = (
     " UNION SELECT s.task_id FROM hub.session s WHERE s.device_id = %(device)s"
     " AND s.state NOT IN ('stopped', 'failed') AND s.state NOT IN ('idle', 'suspended', 'stopping')"
     " UNION SELECT p.task_id FROM hub.run_placement p WHERE p.target = %(device)s"
-    " AND p.state IN ('placed', 'accepted', 'running') ORDER BY 1"
+    " AND p.state IN ('placed', 'accepted', 'running')"
+    f" UNION {RETIRED_SQL} AND r.id = %(device)s ORDER BY 1"
 )
 """The tasks with a part on the device: a running operation of one of its sessions, a session of it that is being woken
-for the end of a step (ADR-4685), a session that is not at rest (`session_device_open`), and a test placed on it
-(`run_placement_target`). The literal states are those of the partial indexes. The running operations are read once by
-`operation_task_running`, the open wakes once by `session_ping_due`, and both reach each of their sessions by its
-primary key: the materialized part keeps the planner from starting at every session that was ever placed on the device
-(`session_device`), which grows with the device's history, and the lookup of its own for each (`OFFSET 0`) keeps it from
-joining them with a scan of every session of the hub, which it took for a few hundred of them
+for the end of a step (ADR-4685), a session that is not at rest (`session_device_open`), a test placed on it
+(`run_placement_target`), and once the device is retired every open session of it that is not stored as ended
+(`agent_hub.sessions.work.RETIRED_SQL`). The literal states are those of the partial indexes. The running operations are
+read once by `operation_task_running`, the open wakes once by `session_ping_due`, and both reach each of their sessions
+by its primary key: the materialized part keeps the planner from starting at every session that was ever placed on the
+device (`session_device`), which grows with the device's history, and the lookup of its own for each (`OFFSET 0`) keeps
+it from joining them with a scan of every session of the hub, which it took for a few hundred of them
 (`tests/platform/hub/operations/test_task_state_timing.py` holds the plan and measures it)."""
 _lock = threading.Lock()
 _pending: set[UUID] = set()

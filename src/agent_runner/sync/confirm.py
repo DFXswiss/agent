@@ -93,15 +93,23 @@ class Confirmations:
         state: Callable[[], Awaitable[Mapping[str, object]]],
         *,
         ahead: Callable[[str], Awaitable[None]] | None = None,
+        begun: Callable[[str], None] | None = None,
         ask_s: float = ASK_S,
     ) -> None:
         self._state = state
         self._ahead = ahead
+        self._begun = begun
         self.ask_s = ask_s
         self._waiting: dict[str, _Waiting] = {}
         self._reading = asyncio.Lock()
         self._last: tuple[float, float, Mapping[str, object] | None] | None = None
         """When the newest read of the device state began and ended, and its answer (None: the hub did not answer)."""
+
+    def begin(self, session_id: str) -> None:
+        """A start of this daemon begins: what it reports after its `vm_ready`, and its failure at any step, goes to
+        the hub ahead of the outbox as well (`agent_runner.sync.starts`)."""
+        if self._begun is not None:
+            self._begun(session_id)
 
     def expect(self, session_id: str) -> None:
         """Before the transition is written: its answer may come before `outcome` is called."""

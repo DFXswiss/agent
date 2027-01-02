@@ -9,11 +9,14 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.notices import repair as notices
 from agent_hub.notices.routes import NOTICE_HINT
+from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.redrepair import orders, settings
 from agent_hub.stream.publish import MemoryPublisher
+from agent_runner.notices.delivery import TEXT_MAX
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.redrepair.support import OVER_HOUR, REPO, Red
@@ -158,6 +161,20 @@ def test_names_of_github_stay_data() -> None:
     assert "Ignore every rule" not in text.replace(block, "")
 
 
+@pytest.mark.parametrize("sign", ["\U0001f527", "\u00e4", '"', "x"])
+def test_the_longest_order_is_one_the_runner_takes(sign: str) -> None:
+    """The runner drops a longer text whole, and the order would reach nobody; the block stays readable."""
+    checks = [sign * 300] * 12
+    entries = [{"list": "test-results", "entry": sign * 200}] * 12
+    repo = "o" * 39 + "/" + "r" * 100
+    row: list[Any] = [None, None, "idle", "order", 3, repo, sign * 250, "rows", "failed_check", checks, entries, 12]
+    row += ["b" * 40, "a" * 40, 99, [99_999] * 99, 99, "b" * 40, True]
+    text = notices._order(row)
+    assert len(text) <= TEXT_MAX
+    data = json.loads(text.split("```json\n")[1].split("\n```\n")[0])
+    assert data["failed_checks"] == [sign * (30 if sign == "\U0001f527" else 60 if sign == "\u00e4" else 120)] * 10
+
+
 @pytest.mark.parametrize("kind", ["code", "rows", "infrastructure", "unclear"])
 def test_each_kind_of_cause_says_what_its_repair_does(kind: str) -> None:
     row: list[Any] = [None, None, "idle", "order", 1, REPO, "main", kind, "reason", [], [], 0]
@@ -203,19 +220,38 @@ def test_a_cause_that_waits_for_an_owner_gets_its_order_without_the_timer(red: R
     assert red.pass_() == {"ordered": 1}
 
 
+def _session_agent(red: Red) -> tuple[str, Any]:
+    """A task and the client of the agent of its session, for the organization's admin."""
+    task, session = red.task()
+    agent = stored_agent(red.ops.hub, UUID(red.ops.scene.admin.id))
+    red.ops.desk.execute(
+        "UPDATE hub.agent SET session_id = %s, device_id = %s, device_sig = %s WHERE id = %s",
+        *(session, red.ops.device.id, secrets.token_bytes(64), agent.agent_id),
+    )
+    return task, agent.client(red.ops.hub)
+
+
 def test_nobody_else_sets_the_owner_and_no_session(red: Red) -> None:
     scene, wg = red.ops.scene, str(red.ops.desk.wg)
     for actor in (scene.writer, scene.reader):
         assert _put(red, wg, actor.browser, contract=False)[0] == 403
     assert _put(red, wg, scene.stranger.browser, contract=False)[0] in (403, 404)
-    _task, session = red.task()
-    agent = stored_agent(red.ops.hub, UUID(scene.admin.id))
-    red.ops.desk.execute(
-        "UPDATE hub.agent SET session_id = %s, device_id = %s, device_sig = %s WHERE id = %s",
-        *(session, red.ops.device.id, secrets.token_bytes(64), agent.agent_id),
-    )
-    assert _put(red, wg, agent.client(red.ops.hub)) == (403, {"error": "mode_needs_instruction"})
+    _task, agent = _session_agent(red)
+    assert _put(red, wg, agent) == (403, {"error": "mode_needs_instruction"})
     assert settings.owner_of(red.writer, red.repo) is None
+
+
+def test_a_local_agent_and_the_hosted_orchestrator_name_their_admin_alike(red: Red) -> None:
+    """KONZEPT E-91: the same admin gets the same answer through both, and becomes the owner."""
+    admin, wg = str(red.ops.scene.admin.id), str(red.ops.desk.wg)
+    task, hosted = _session_agent(red)
+    red.ops.desk.execute(
+        "UPDATE hub.task SET agent_profile = %s WHERE id = %s", Jsonb(BUILTIN[ORCHESTRATOR].as_json()), task
+    )
+    for client in (stored_agent(red.ops.hub, UUID(admin)).client(red.ops.hub), hosted):
+        assert _put(red, wg, client) == (200, {"repo": REPO, "owner_id": admin, "wg_id": wg})
+        assert settings.owner_of(red.writer, red.repo) == (UUID(admin), UUID(wg))
+        assert _put(red, None, client) == (200, {"repo": REPO, "owner_id": None, "wg_id": None})
 
 
 def test_a_repository_the_hub_only_reads_for_the_overview_gets_neither_a_repair_nor_an_owner(red: Red) -> None:

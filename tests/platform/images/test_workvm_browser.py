@@ -124,6 +124,59 @@ for (const name of Object.keys(shows)) {
 }
 </script></body></html>""",
     ),
+    "/fields": (
+        "text/html",
+        b"""<!doctype html><html><head><title>Fields</title></head><body>
+<label>Short<input id="short" maxlength="8"></label>
+<label>Code<input id="code"></label>
+<div id="edit" contenteditable="true" aria-label="Edit"></div>
+<button id="cut">cut</button><button id="squeeze">squeeze</button>
+<button id="former">former</button><button id="capitals">capitals</button><button id="tell">tell</button>
+<button id="turn">turn</button><button id="plain">plain</button>
+<button id="label" aria-labelledby="edit">label</button>
+<p id="said"></p><div id="links"></div>
+<script>
+const said = document.getElementById('said'), code = document.getElementById('code');
+const edit = document.getElementById('edit');
+document.getElementById('cut').onclick = () => {
+  for (const type of ['input', 'change']) code.addEventListener(type, () => { code.value = code.value.slice(0, 5); });
+};
+document.getElementById('squeeze').onclick = () => {
+  code.addEventListener('input', () => { code.value = [...code.value].slice(0, 9).reverse().join(''); });
+};
+document.getElementById('former').onclick = () => { document.getElementById('short').value = 'former'; };
+document.getElementById('capitals').onclick = () => {
+  code.addEventListener('input', () => { code.value = code.value.toUpperCase().replaceAll(' ', ''); });
+};
+document.getElementById('tell').onclick = () => { said.textContent = 'It is ' + code.value; };
+document.getElementById('turn').onclick = () => {
+  code.value = [...code.value].reverse().join('');
+  code.style.removeProperty('-webkit-text-security');
+  edit.textContent = [...edit.textContent].reverse().join('');
+};
+document.getElementById('plain').onclick = () => { code.type = 'button'; edit.removeAttribute('contenteditable'); };
+code.addEventListener('input', () => {
+  const link = document.createElement('a');
+  link.href = '/named'; link.download = code.value + '.txt'; link.textContent = 'Save';
+  document.getElementById('links').replaceChildren(link);
+});
+</script></body></html>""",
+    ),
+    "/named": ("application/octet-stream", DOWNLOAD),
+    "/outer": (
+        "text/html",
+        b'<!doctype html><title>Outer</title><iframe src="/checked" width="400"></iframe>',
+    ),
+    "/hidden": (
+        "text/html",
+        b'<!doctype html><title>Outer</title><iframe src="/checked" style="display:none"></iframe>',
+    ),
+    "/many": (
+        "text/html",
+        b"<!doctype html><title>Outer</title>"
+        + b'<iframe src="/frame" style="display:none"></iframe>' * 40
+        + b'<iframe src="/checked" width="400"></iframe>',
+    ),
     "/moment": ("text/html", b"<!doctype html><title>Just a moment...</title><p>Checking</p>"),
     "/checked": (
         "text/html",
@@ -633,6 +686,86 @@ def test_a_vault_secret_typed_through_a_label_is_guarded_in_its_field(fresh: Hel
     assert unseen(told)
 
 
+def test_a_covered_field_stands_as_a_mask_whatever_the_page_makes_of_it(fresh: Helper, site: str) -> None:
+    """ADR-5285: the field is covered by where it is, not by what it holds."""
+    value = "Canary-Value-42"
+    parts = ("Canary", "Value", "yranaC", "eulaV", "24-")
+    fresh.call("browser_navigate", url=f"{site}/fields")
+    for target in ("#code", "#edit"):
+        typed = fresh.call("browser_type", target=target, secret=sealed(fresh, site, value))
+        assert typed["ok"] is True, typed["error"]
+    for button in ("#turn", "#plain"):
+        told = fresh.call("browser_click", target=button)
+        assert told["ok"] is True, told["error"]
+        assert not [part for part in parts if part in json.dumps(told)], button
+        assert len(re.findall(r'- textbox "[^"]*" \[ref=e[0-9]+\] value="\u2022{4}"', told["snapshot"])) == 2
+
+
+@pytest.mark.parametrize(
+    ("value", "written"), [("ada", "ADA"), ("canary 42 value", "CANARY42VALUE"), ("stra\u00dfe", "STRASSE")]
+)
+def test_a_field_that_writes_the_whole_vault_secret_in_another_way_keeps_it_covered(
+    fresh: Helper, site: str, value: str, written: str
+) -> None:
+    fresh.call("browser_navigate", url=f"{site}/fields")
+    fresh.call("browser_click", target="#capitals")
+    typed = fresh.call("browser_type", target="#code", secret=sealed(fresh, site, value))
+    assert typed["ok"] is True, typed["error"]
+    assert re.search(r'- textbox "Code" \[ref=e[0-9]+\] value="\u2022{4}"', typed["snapshot"])
+    told = fresh.call("browser_click", target="#tell")
+    assert "It is \u2022\u2022\u2022\u2022" in told["snapshot"]  # the field holds it
+    assert written not in json.dumps([typed, told], ensure_ascii=False)
+
+
+def test_a_part_of_a_secret_is_told_from_another_writing_of_it(node_env: dict[str, str]) -> None:
+    script = """
+const { holdsAll } = require(process.argv[1]);
+console.log(JSON.stringify(JSON.parse(process.argv[2]).map(([held, value]) => holdsAll(held, value))));
+"""
+    cases = [
+        ("ADA", "ada", True),
+        ("0791234567", "079 123 45 67", True),
+        ("\u00c9a", "e\u0301a", True),
+        ("42-eulaV", "Value-42", True),
+        ("AD", "ada", False),
+        ("ad", "ada", False),
+        ("Value42", "Value-42", False),
+        ("VALUE", "Canary-Value-42", False),
+    ]
+    pairs = json.dumps([case[:2] for case in cases])
+    ran = subprocess.run(
+        ["node", "-e", script, str(HELPER), pairs], env=node_env, capture_output=True, timeout=60, check=False
+    )
+    assert ran.returncode == 0, ran.stderr.decode()
+    assert json.loads(ran.stdout) == [case[2] for case in cases]
+
+
+@pytest.mark.parametrize(
+    ("target", "before"), [("#short", None), ("#short", "#former"), ("#code", "#cut"), ("#code", "#squeeze")]
+)
+def test_a_field_that_takes_only_a_part_of_a_vault_secret_is_left_empty(
+    fresh: Helper, site: str, target: str, before: str | None
+) -> None:
+    fresh.call("browser_navigate", url=f"{site}/fields")
+    if before is not None:
+        fresh.call("browser_click", target=before)
+    typed = fresh.call("browser_type", target=target, secret=sealed(fresh, site, "Canary-Value-42"))
+    assert typed["ok"] is False
+    assert "takes fewer characters" in typed["error"]
+    assert not [part for part in ("Canar", "ranaC") if part in json.dumps(typed)]
+    assert 'value="' not in typed["snapshot"]
+
+
+def test_the_name_of_a_download_is_masked_and_in_no_path(fresh: Helper, site: str) -> None:
+    fresh.call("browser_navigate", url=f"{site}/fields")
+    fresh.call("browser_type", target="#code", secret=sealed(fresh, site, "Canary-Value-42"))
+    saved = fresh.call("browser_download", target="text=Save")
+    assert saved["ok"] is True, saved["error"]
+    assert "Canary" not in json.dumps(saved)
+    assert saved["file"]["name"] == "\u2022\u2022\u2022\u2022.txt"
+    assert Path(saved["file"]["path"]).read_bytes() == DOWNLOAD
+
+
 @pytest.mark.parametrize("target", ["#user", "#pw"])
 def test_a_browser_that_took_a_vault_secret_runs_no_expression(fresh: Helper, site: str, target: str) -> None:
     fresh.call("browser_navigate", url=f"{site}/signup")
@@ -708,6 +841,9 @@ def test_a_check_for_humans_is_named_until_it_is_passed(helper: Helper, site: st
     assert helper.call("browser_navigate", url=f"{site}/moment")["human_check"] == "page"
     assert helper.call("browser_navigate", url=f"{site}/checked", snapshot=False)["human_check"] == "widget"
     assert helper.call("browser_click", target="text=Pass")["human_check"] is None
+    assert helper.call("browser_navigate", url=f"{site}/outer")["human_check"] == "widget"
+    assert helper.call("browser_navigate", url=f"{site}/hidden")["human_check"] is None
+    assert helper.call("browser_navigate", url=f"{site}/many")["human_check"] == "widget"  # hidden frames do not count
 
 
 @pytest.mark.parametrize(

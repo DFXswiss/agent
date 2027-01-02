@@ -230,7 +230,7 @@ def test_files_travel_over_the_tunnel_only(world: World, monkeypatch: pytest.Mon
             )
         ]
         found.append(await tool.ask("browser_screenshot"))
-        world.packfile = pack_tar({"r.pdf": large})
+        world.packfile = pack_tar({browser.HANDED: large})
         found.append(await tool.ask("browser_download", {"target": "e2"}))
         world.packfile = pack_tar({"other": b"x"})  # a helper that hands over another file than it named
         found.append(await tool.ask("browser_screenshot"))
@@ -252,6 +252,7 @@ def test_files_travel_over_the_tunnel_only(world: World, monkeypatch: pytest.Mon
     assert files == [b"\x89PNG", large]
     assert (odd["ok"], odd["result"]["ok"], "file" in odd) == (True, False, False)
     assert world.imports == []  # nothing reached the session's workspace
+    assert world.packed_as == [browser.HANDED] * 3  # the name of a file is in no command line
 
 
 def test_a_first_page_that_does_not_load_is_told_with_its_cause(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -395,6 +396,7 @@ def test_a_failure_of_the_runner_names_its_code(world: World, monkeypatch: pytes
         def __init__(self, vms: WorkVms, error: Exception) -> None:
             self.workvms = vms
             self.error = error
+            self.receiving = Browsers(vms).receiving
 
         async def close_for(self, _session: Any) -> Any:
             raise self.error
@@ -719,3 +721,43 @@ def test_a_message_is_bounded_on_both_ends() -> None:
             await device.receive()
 
     asyncio.run(main())
+
+
+def test_the_browser_stays_open_until_the_files_of_a_step_came_and_it_ran(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    passes: list[list[str]] = []
+    run = requests.perform
+
+    async def body(vms: WorkVms) -> tuple[Flow, Any]:
+        browsers = make(vms)
+
+        async def late(*args: Any) -> dict[str, Any]:
+            """The idle pass comes after the last byte and before the step renews the idle time."""
+            if args[3].tool == UPLOAD["tool"]:
+                passes.append(await browsers.idle_pass())
+            return await run(*args)
+
+        monkeypatch.setattr(requests, "perform", late)
+
+        async def talk(tool: Tool) -> Any:
+            await tool.ask("open", {"idle_seconds": 60})
+            await tool.channel.send({**UPLOAD, "files": [{"name": "a", "bytes": 2}]})
+            await tool.channel.write(b"1")
+            while not browsers.arriving:
+                await asyncio.sleep(0.01)
+            world.now += timedelta(seconds=61)
+            passes.append(await browsers.idle_pass())
+            await tool.channel.write(b"2")
+            found = await tool.answer()
+            world.now += timedelta(seconds=61)
+            passes.append(await browsers.idle_pass())
+            await tool.channel.end()
+            return found
+
+        return await served(monkeypatch, vms, talk, browsers=browsers)
+
+    _flow, found = world.run(body)
+    assert found["result"]["ok"] is True
+    assert passes[:2] == [[], []]
+    assert [len(ended) for ended in passes[2:]] == [1]

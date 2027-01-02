@@ -40,8 +40,9 @@ after the expiries' commit and their frames and signals, without the audit lock 
 voids the booking of a request the runner ends, in the same outbox item).
 
 Last, every pass compares the stored task states with the derivation (`settle_lagging`, ADR-4581, ADR-4759), of the
-tasks that work, wait or are unknown, of those with a running operation and of those with a session that waits or whose
-stored meaning is not the one of a resting session. The states follow a device or the place of
+tasks that work, wait or are unknown, of those with a running operation, of those with a session that waits or whose
+stored meaning is not the one of a resting session and of those with a session on a retired device that is not stored as
+ended. The states follow a device or the place of
 a test by the signal of that change (`agent_hub.sessions.signals`), at once, also a device whose offline time a
 heartbeat cleared (`agent_hub.stream.presence.Heartbeat.returned`); the comparison stands beside that path, settles the
 waits whose known end passed, derives again what else it still finds and logs each such task it corrected, once and
@@ -49,8 +50,8 @@ after its commit, as a lag it corrected: the signal of the change was still queu
 (`settle_lagging`). It compares the stored task state alone: a resting task
 without a running operation whose session is being woken (ADR-4685) changes only its attention record with its device,
 is not found here and follows by the signal. It reads without a lock, `PAGE` tasks per statement, and takes the audit
-lock with a try only when it found a task. It corrects them in parts, each in a transaction of its own that begins no
-further task once it would hold the lock longer than `HOLD_SECONDS`, and goes on with the rest after
+lock with a try only when it found a task. It corrects them in parts, each at once in a transaction of its own with as
+many tasks as fit into `HOLD_SECONDS` by the time the part before took, and goes on with the rest after
 `RETRY_PAUSE_SECONDS`, so the other writers get the lock in between. A held lock is tried again as below, for at most
 `RETRY_SECONDS` since the last part; only then the rest is left to the next pass.
 
@@ -95,7 +96,7 @@ from agent_hub.outbox.handlers_operation import operation_row
 from agent_hub.sessions.derive import ACTIVE_TASK_SQL, CONTINUED_TASK_SQL, moded_sql
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, outdated, settle_all
-from agent_hub.sessions.work import UNSETTLED_SQL
+from agent_hub.sessions.work import RETIRED_SQL, UNSETTLED_SQL
 
 LOG = logging.getLogger("agent_hub.operations")
 METRIC = "agent_operations_expire_held_total"
@@ -110,8 +111,9 @@ RETRY_SECONDS = 1.0
 """How long a pass tries again at most without expiring or comparing anything, more than the longest wait for that lock
 seen in production (730 ms, #2705)."""
 HOLD_SECONDS = 0.05
-"""How long a part of the comparison holds the audit lock at most, but for its first task and its commit (`_correct`):
-less than the steps of other jobs wait for that lock (`agent_hub.audit.chain.BRIEF_WAIT_MS`)."""
+"""How long a part of the comparison is to hold the audit lock, its commit included: less than the steps of other jobs
+wait for that lock (`agent_hub.audit.chain.BRIEF_WAIT_MS`). The size of a part follows it (`_size`), so a part is
+longer only when its tasks take longer than those of the part before, and the next one is smaller then."""
 RECEIVED_LIMIT = timedelta(minutes=10)
 ACCEPTED_LIMIT = timedelta(minutes=30)
 BATCH = 10
@@ -265,15 +267,16 @@ ACTIVE_SQL = (
     f"SELECT x.id FROM (SELECT t.id FROM hub.task t WHERE t.state IN {ACTIVE_TASK_SQL}"
     " UNION SELECT o.task_id FROM hub.operation o WHERE o.state IN ('accepted', 'executing')"
     f" UNION SELECT id FROM hub.task WHERE {CONTINUED_TASK_SQL}"
-    f" UNION SELECT task_id FROM hub.session WHERE {UNSETTLED_SQL}) x"
+    f" UNION SELECT task_id FROM hub.session WHERE {UNSETTLED_SQL} UNION {RETIRED_SQL}) x"
     " WHERE %(after)s::uuid IS NULL OR x.id > %(after)s ORDER BY x.id LIMIT %(page)s"
 )
 """One page of the tasks whose state can go out of date without a write of theirs (`settle_lagging`): those that work,
 wait or are unknown (`task_active`), those with a running operation (`operation_task_running`), those that rest after a
-refusal the platform continues after (`task_model_stopped`, ADR-4686) and those with a live session that may be more
+refusal the platform continues after (`task_model_stopped`, ADR-4686), those with a live session that may be more
 than at rest or is stored as more (`session_unsettled`): the wait of a resting task no hub derived yet, and a meaning a
-writer skipped because another transaction held the session (`agent_hub.sessions.taskstate`). The literal states are
-those of the partial indexes."""
+writer skipped because another transaction held the session (`agent_hub.sessions.taskstate`) - and those with a live
+session on a retired device that is not stored as ended, which a skipped write leaves at rest or without a meaning
+(`RETIRED_SQL`). The literal states are those of the partial indexes."""
 PAGE = 100
 """The tasks one read of the comparison derives."""
 
@@ -318,29 +321,32 @@ def settle_lagging(context: Any) -> int:
 
     Found without a lock and settled in parts. Before each part the next `BATCH` tasks are compared once more without a
     lock, so the audit lock is taken only for tasks that still differ, not for those another writer settled meanwhile.
-    The transaction of a part corrects them one after the other for about `HOLD_SECONDS` (`_correct`); what it did not
-    reach stays at the front of the next part, after `RETRY_PAUSE_SECONDS`. The audit lock is only tried. A try never
-    passes a writer that waits for the lock, so whoever waits gets it between two parts. While another transaction
-    holds it, the pass tries again after the same pause, for at most `RETRY_SECONDS` since the search or the last part;
-    then it leaves the rest to the next pass and logs nothing of it. How many it corrected.
+    The transaction of a part corrects its tasks at once (`_correct`): the first part has one task, each further one as
+    many as fit into `HOLD_SECONDS` by the time the part before took (`_size`). What does not fit stays at the front of
+    the next part, after `RETRY_PAUSE_SECONDS`. The audit lock is only tried. A try never passes a writer that waits
+    for the lock, so whoever waits gets it between two parts. While another transaction holds it, the pass tries again
+    after the same pause, for at most `RETRY_SECONDS` since the search or the last part; then it leaves the rest to
+    the next pass and logs nothing of it. How many it corrected.
 
     Only a task this pass corrected is logged, once, after its commit and so outside the audit lock: `settle_all`
     reads each task again under the lock of its row, so a task the subscriber settled between the search and the lock
     is no finding, and a corrected task is not found again."""
-    tasks, settled = list(_lagging(context, context.clock())), 0
+    tasks, settled, size = list(_lagging(context, context.clock())), 0, 1
     until = time.monotonic() + RETRY_SECONDS
     while tasks:
         with context.pool.connection() as connection:
             lagging = outdated(connection, tasks[:BATCH], context.clock())
-        part = list(lagging)
+        found = list(lagging)
+        part, rest = found[:size], found[size:]
         if part:
             try:
-                reached, corrected = _correct(context, part)
+                held, corrected = _correct(context, part)
             except AuditHeld:
                 if time.monotonic() + RETRY_PAUSE_SECONDS > until:
                     break
                 time.sleep(RETRY_PAUSE_SECONDS)
                 continue
+            size = _size(len(part), held)
             settled += len(corrected)
             lost = [task for task in corrected if not lagging[task]]
             if lost:
@@ -350,33 +356,31 @@ def settle_lagging(context: Any) -> int:
                     LAGGING_METRIC,
                     ",".join(str(task) for task in lost),
                 )
-            part = part[reached:]
-        tasks = part + tasks[BATCH:]
+        tasks = rest + tasks[BATCH:]
         until = time.monotonic() + RETRY_SECONDS
         if tasks and lagging:
             time.sleep(RETRY_PAUSE_SECONDS)  # a writer that comes now finds the lock free
     return settled
 
 
-def _correct(context: Any, tasks: list[UUID]) -> tuple[int, list[UUID]]:
-    """Settle `tasks`, at least one, in their order in one transaction under the audit lock, until the next one would
-    probably end after `HOLD_SECONDS`: how many it reached, and those it corrected. The first one is always settled,
-    so every part gets on, and a single slow task is all that can hold the lock longer. `AuditHeld`, with nothing
-    changed, while another transaction holds the audit lock."""
+def _size(tasks: int, held: float) -> int:
+    """How many tasks the next part has after one of `tasks` tasks that held the audit lock for `held` seconds: as many
+    as fit into `HOLD_SECONDS` at that time per task, at least one, so every part gets on, and at most `BATCH`."""
+    return max(1, min(BATCH, int(HOLD_SECONDS * tasks / max(held, 1e-6))))
+
+
+def _correct(context: Any, tasks: list[UUID]) -> tuple[float, list[UUID]]:
+    """Settle `tasks` at once in one transaction under the audit lock: how many seconds it held that lock, its commit
+    included, and the tasks it corrected. `AuditHeld`, with nothing changed, while another transaction holds the
+    lock."""
     effects = Effects()
-    reached = 0
-    corrected: list[UUID] = []
     with context.pool.connection() as connection, connection.transaction():
         try_audit_lock(connection)
         began = time.monotonic()
-        for task in tasks:
-            corrected += settle_all(connection, [task], context.clock(), HUB, effects)
-            reached += 1
-            held = time.monotonic() - began
-            if held + held / reached > HOLD_SECONDS:
-                break
+        corrected = settle_all(connection, tasks, context.clock(), HUB, effects)
+    held = time.monotonic() - began
     effects.flush()
-    return reached, corrected
+    return held, corrected
 
 
 def _held() -> None:
