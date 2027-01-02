@@ -33,6 +33,9 @@ def missing(account: Account, log: VerifiedLog) -> bool:
     state = log.state
     if state.member(account.user_id) is None or state.member(account.agent_id) is not None:
         return False
+    known = state.principals.get(account.agent_id)
+    if known is not None and known.access not in (None, account.stated_access().get("access")):
+        return False  # its user stated another kind of access here since (ADR-4880): the log refuses this certificate
     gen = int(account.state["gen"])
     others = (p for p in state.principals.values() if p.parent == account.user_id and p.id != account.agent_id)
     return all(gen > cast(int, p.gen) for p in others)
@@ -48,6 +51,7 @@ def add(account: Account, org: str) -> dict[str, Any] | None:
         "gen": int(account.state["gen"]),
         "cert": account.cert,
         "alongside": True,
+        **account.stated_access(),
     }
 
     def attempt() -> dict[str, Any] | None:

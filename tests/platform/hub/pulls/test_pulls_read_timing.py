@@ -31,7 +31,7 @@ from agent_hub.coordinator import store as coordinator_store
 from agent_hub.ghmirror import compare
 from agent_hub.http import maximum
 from agent_hub.openpulls import store as openpulls_store
-from agent_hub.pulls import read, tasks
+from agent_hub.pulls import awaiting, read, tasks
 from agent_hub.pulls import store as pulls_store
 from agent_hub.supervision import facts
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
@@ -104,6 +104,11 @@ INSERT INTO hub.core_head_light (repo_id, head_sha, org_id, number, workflows, s
 SELECT r.id, repeat('b', 40), %(org)s, 1, '{{ci.yml}}', 'success', 'passed', 'https://github.com/x', %(now)s,
   'check_run', 99
 FROM hub.core_repo r WHERE r.org_id = %(org)s;
+INSERT INTO hub.core_pull_awaited (repo_id, number, org_id, head_sha, runs, unordered, at)
+SELECT p.repo_id, p.number, p.org_id, p.head_sha,
+  CASE WHEN p.number %% 10 = 0 THEN '[["ci", "check-1", 1, "failure", null, false]]'::jsonb ELSE '[]'::jsonb END,
+  false, %(now)s
+FROM hub.core_pull p WHERE p.org_id = %(org)s;
 INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)
 SELECT {V7}, %(org)s, r.id, n,
   %(now)s + ((CASE WHEN n <= {IGNORED} THEN {LATE_MS} ELSE 0 END) + k * {PULLS} + n) * interval '1 millisecond',
@@ -140,7 +145,7 @@ SOURCES = {True: COMMENTS, False: RECORDS}
 ANALYZE = """
 ANALYZE hub.core_repo, hub.core_branch, hub.core_pull, hub.core_check, hub.core_pull_change, hub.core_pull_task,
   hub.core_pull_ignore, hub.core_review, hub.pull_record, hub.core_run_check, hub.core_head_light, hub.core_pull_facts,
-  hub.core_pull_decision;
+  hub.core_pull_decision, hub.core_pull_awaited;
 """
 SEEDED = (
     "hub.core_repo",
@@ -156,6 +161,7 @@ SEEDED = (
     "hub.core_head_light",
     "hub.core_pull_facts",
     "hub.core_pull_decision",
+    "hub.core_pull_awaited",
     "hub.task",
 )
 """The tables `SEED`, `SOURCES` and `JUDGE` fill (with the tasks of `LINKS`), quieted before the first timed read
@@ -273,6 +279,7 @@ def sweeps(owner: psycopg.Connection[Any], comments: bool) -> dict[str, Read]:
     judged = pulls_store.stored_pulls(owner, left, records=True).values()
     red = {(stored.miscounted, stored.superseded_by) for stored in judged if stored.ci == "failure"}
     assert red == {(False, frozenset({21}))}
+    assert len(awaiting.of_repo(owner, repo.id)) == PULLS // 10
     return {
         "coordinator.store._REVIEWS": lambda c: c.execute(coordinator_store._REVIEWS[True], pull).fetchall(),
         "coordinator.carry.OWN": lambda c: c.execute(carry.OWN[True], pull).fetchall(),
@@ -286,6 +293,8 @@ def sweeps(owner: psycopg.Connection[Any], comments: bool) -> dict[str, Read]:
             c, left, records=True
         ),
         "pulls.store.head_runs": lambda c: pulls_store.head_runs(c, repo, 500),
+        "pulls.awaiting.of_pull": lambda c: awaiting.of_pull(c, repo.id, 500),
+        "pulls.awaiting.of_repo": lambda c: awaiting.of_repo(c, repo.id),
         "pulls.store.stored_pulls (one pull request)": lambda c: pulls_store.stored_pulls(c, repo, number=500),
         "ghmirror.compare.REVIEWS": lambda c: c.execute(
             compare.REVIEWS, (True, compare.FIRST, compare.PAGE)
