@@ -1546,12 +1546,13 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `waiting_before` is the `waiting_next_before` of the page before; one that names no check of the task: `400 request_invalid`
 - Endpoint: `GET /v1/orgs/{org}/attention`
   - Right: org:member (rows of readable workgroups only)
-  - Request → Response: `?category=needs_decision|blocked|working|done&mine=1&since=&before=&limit=` (KOR-39, ADR-076) → `{items:[{task:task_row,attention:attention_row}],next_before,total?}`;
+  - Request → Response: `?category=needs_decision|blocked|working|pending|unknown|done&mine=1&since=&before=&limit=` (KOR-39, ADR-076) → `{items:[{task:task_row,attention:attention_row}],next_before,total?}`;
     `category` required, or instead `overview=working|pending|unknown|waiting|no_agent` (the open tasks of one number of the start page: `working`, `pending` and `unknown` = the category of that name, `waiting` = `needs_decision`, `no_agent` = `blocked` and `done` without `done/closed`;
-    contracts/changes/HOME-COUNTS.md), or `situation=answer|person|merge|decision|stuck|paused|pull|result|todo|working|closed` (HOT-53, ADR-387 §3: the open tasks of one tile of the sub-page of the situations, `agent_hub.attention.derive.SITUATIONS` – `answer` = `needs_decision/question|approval`, `person` = `needs_decision/assigned`, `merge` = `needs_decision/merge`,
+    contracts/changes/HOME-COUNTS.md), or `situation=answer|person|merge|decision|stuck|paused|pull|result|todo|unknown|pending|working|closed` (HOT-53, ADR-387 §3: the open tasks of one tile of the sub-page of the situations, `agent_hub.attention.derive.SITUATIONS` – `answer` = `needs_decision/question|approval`, `person` = `needs_decision/assigned`, `merge` = `needs_decision/merge`,
     `decision` = every other `needs_decision`, `stuck` = `blocked` without `quota_wait`, `urgency_hold`, `wake_pending`, `wake_unknown` and `model_retry`, `paused` = these five,
     `pull` = `done/pull_*` (contracts/changes/PULL-LACKS.md),
-    `result` = `done` without `done/closed`, `done/unstarted` and `done/pull_*`, `todo` = `done/unstarted`, `working` = `working`; `closed` = the closed tasks, with `since` those finished since then), two of them together `request_invalid`; order `since ASC, task_id ASC` for `needs_decision` and `waiting` (longest waiting first), else `since DESC, task_id DESC`; `limit` default 50, max 100;
+    `result` = `done` without `done/closed`, `done/unstarted` and `done/pull_*`, `todo` = `done/unstarted`, `unknown`, `pending` and `working` = the category of that name;
+    `closed` = the closed tasks, with `since` those finished since then), two of them together `request_invalid`; order `since ASC, task_id ASC` for `needs_decision` and `waiting` (longest waiting first), else `since DESC, task_id DESC`; `limit` default 50, max 100;
     `mine=1`: the records that wait for the caller (`waits_for`, §4.6.0); `since` (RFC 3339): only records whose `since`, the beginning of the reason they name (§4.6.0), is at or after it.
     `total` (contracts/changes/list-pages.md), only in the answer without `before`: the records all filters of the request leave together, counted up to 1,001, which means more than 1,000
 - Endpoint: `GET /v1/orgs/{org}/attention/summary`
@@ -1810,8 +1811,8 @@ client.
 Both routes take `people=1` (only while the feature `work_management` is on; any other value `400 request_invalid`
 `/people`): the answer then also holds `people {items:[{person_id, open, active}], complete}`, the open tasks (status
 `todo` or `inProgress`) per responsible person - the task's person, else its owner, an ID of an agent read as its user
-(`agent_hub.tasks.people`) - over the same workgroups and filters, `active` those of them in state `starting` or
-`working`; the most open tasks first, at most 200 people (`complete` false beyond; contracts/changes/TASKS-BY-PERSON.md).
+(`agent_hub.tasks.people`) - over the same workgroups and filters, `active` those of them in state
+`working` (a task that starts or waits is not active, ADR-4759); the most open tasks first, at most 200 people (`complete` false beyond; contracts/changes/TASKS-BY-PERSON.md).
 With `people=1` the route of one organization also takes `members=<user id>,…` (at most 50, contracts/changes/LISTS-MEMBERS.md): `people` then holds one entry for each of these people, counted from every person and with zeros for one without an open task in the counted workgroups, whoever the ID names, and `complete` is true.
 Without `people=1`, and with `assignee`, `topic`, `mine`, `query` or `group` (which read every task instead of the kept counts), `members` is `400 request_invalid` `/members`.
 
@@ -1938,14 +1939,15 @@ value, core_time, memory_peak, runtime, equivalent}` (integers: tokens, comparis
 milliseconds, memory peak in bytes, session runtime in ms, USD equivalent at market prices in micro-USD; CPU and
 memory null when never measured, ordered after every measured one) and the cursor the figure.
 These figures are the ones the hub keeps (`task_figure`, 02-data-model.md): for a task at work they are up to about 30 s old.
-Both routes take `overview=working|waiting|no_agent`: the open tasks of one of the start page's three groups, read
+Both routes take `overview=working|pending|unknown|waiting|no_agent`: the open tasks of one of the start page's five groups, read
 from the task's attention record (`agent_hub.attention.derive.OVERVIEW`:
-`working`; `needs_decision`; `blocked` and `done` except `done/closed`); the counts answer `by_overview {working,
-waiting,no_agent}` (ignoring the `overview` filter).
+`working`; `pending`; `unknown`; `needs_decision`; `blocked` and `done` except `done/closed`); the counts answer `by_overview {working,
+pending,unknown,waiting,no_agent}` (ignoring the `overview` filter).
+A task that waits is never in `working` (ADR-4759).
 A captured task nobody started has the record `done/unstarted` (HOT-53; before: `done/idle`, re-derived by
 `attention.recheck`) and counts as `no_agent`.
-Both also take `situation=answer|person|merge|decision|stuck|paused|pull|result|todo|working` (HOT-53, as for
-`…/attention`); the counts answer `by_situation {answer,person,merge,decision,stuck,paused,pull,result,todo,working}` (ignoring the
+Both also take `situation=answer|person|merge|decision|stuck|paused|pull|result|todo|unknown|pending|working` (HOT-53, as for
+`…/attention`); the counts answer `by_situation {answer,person,merge,decision,stuck,paused,pull,result,todo,unknown,pending,working}` (ignoring the
 `overview` and `situation` filters) - the same numbers as the tiles of the sub-page of the situations and `task overview`.
 The counts also answer `by_work_state {merge,waiting,working,pending,unknown,noagent,done}`, the seven task states of the design DFX Work (contracts/changes/DFX-WORK-STATES.md), under the same filters as `by_situation`.
 Every task with an attention record lies in exactly one of them (`agent_hub.attention.derive.work_state_of`): `merge` is the situation `merge`, `waiting`, `working`, `pending` and `unknown` the rest of their overview, `noagent` the overview `no_agent` and `done` a closed task.
@@ -8081,17 +8083,19 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     Read audit `read.device.core_pull`
 - Endpoint: `GET /v1/device/core-writer/{owner}/{name}?session=<id>&act=<act>` **(HOT-33, addendum of 2026-12-31)**
   - Right: device:wg
-  - Request → Response: `act` `branch` (with `branch` a commit or push to it, without it a new branch), `pull` (`branch` is the head) or `change` (`number`), and the device's facts → `{writer:{identity,login,installed}}` or `{writer:null,reason}`.
+  - Request → Response: `act` `branch` (with `branch` a commit or push to it, without it a new branch), `pull` (`branch` is the head) or `change` (`number`), and the device's facts → `{writer:{identity,login,installed},home}` or `{writer:null,reason,home}`.
     The facts: `fork=1` or `here=1` (the task wrote the branch last in a fork or in the repository), `wrote` (the ID of that write's event, a UUIDv7), `missing=1` (the device could not read them), `chosen=1`, `named=1` (the operation itself named the chosen account), `login` (the acting account) and `opened` (the record the task opened the pull request with).
     The company account that writes the repository in place of the acting account, which may only read it (`agent_hub.pulls.device_writer`): the platform's own GitHub App, enabled for the session's workgroup, where its installation reaches the repository as the hub keeps it, or for `change` exactly the App of the workgroup that opened the pull request.
     `installed` is always true, and the device takes no account without it.
-    `reason` `fork` (the branch is in a fork and stays there), `chosen` (a pull request of a chosen account from a branch of the repository, for which no fork is looked for, or a write of one while the hub does not know which App writes), `author` (no account of the workgroup opened the pull request) or `no_writer`: the acting account goes on as before.
-    `reason` `unread` (the hub does not know whether an App of the workgroup reaches the repository), `unknown` (nor whether the head of a pull request is in the repository), `history` (only to `missing`, where an account writes the repository) or `session` (another device's or an unknown session): nothing is decided, and the device refuses the operation as `upstream_error`.
+    `home` is where the branch lives, `repository` or `fork`, and null for `change` and where nothing is decided; the device takes the place from it alone and refuses an answer without it (#5535).
+    `reason` `fork` (the branch is in a fork and stays there), `chosen` (a pull request of a chosen account from a branch of the repository, for which no fork is looked for, or a write of one while the hub does not know which App writes), `author` (no account of the workgroup opened the pull request) or `no_writer`: the acting account goes on, in the place `home` names.
+    `reason` `unread` (the hub does not know whether an App of the workgroup reaches the repository), `unknown` (nor whether the head of a pull request is in the repository), `history` (to `missing`, but for a write without an account that writes the repository) or `session` (another device's or an unknown session): nothing is decided, and the device refuses the operation as `upstream_error`.
     A branch of a listed core repository is there or gone after its last delivered push or deletion (`hub.core_branch_place`), and unknown after a later push the hub never stored (`hub.gh_delivery_gap`); `here` counts only when `wrote` is not older than the deletion, and always without `wrote`.
-    It is unknown as well while the deliveries do not prove whether a push or a deletion of the same second was later (`present` NULL).
+    It is unknown as well while the deliveries do not prove whether the last push or the last deletion was later (`present` NULL); a write since the latest time of a deletion counts all the same (`deleted_until`).
     A write of a task in the hub's record (`hub.core_head_write`) proves the branch from the time its operation began, while no deletion and no such lost push followed; one the hub heard of only after a deletion leaves the place unknown.
     After `fork=1` with `wrote` a later write of the task in the repository counts.
-    An App whose installation may not write contents and pull requests of the repository is not named (`hub.installation_reach.read_only`).
+    A later push brings the branch back, not the task's claim to it: a write from before the last deletion or lost push takes no branch out of a fork.
+    An App is named only where GitHub's last answer said that its installation may write contents and pull requests of the repository (`hub.installation_reach.writable`); where it did not say so the reason is `unread`, where it may only read `no_writer`.
     One statement of indexed reads from the database, no request to GitHub (E-93); the device carries the answer out and decides nothing (`agent_runner.github.branch_home`, E-76).
     A malformed owner or name is `404 not_found`, anything else malformed or missing `400 request_invalid` with its pointer.
     Read audit `read.device.core_writer`
@@ -10177,6 +10181,7 @@ The result of a push to a fork also names the repository the fork is of (`fork_o
 The fork is the last way (HOT-33, addendum of 2026-12-31): the runner first asks the hub for the company account that writes the repository (`GET /v1/device/core-writer/{owner}/{name}`), these four types act with the one it names, and the branch and the pull request are in the repository (`github.branch_home`).
 An identity chosen explicitly or by a default is not replaced: the operation is `repo_read_only` and names the other one.
 Only a branch the task already has in its fork goes on there, which the hub decides as well.
+A pull request whose head the hub places in the fork is `not_found` when that account has no fork or the fork lacks the branch; it is never opened from the repository in its place.
 A pull request a GitHub App of the workgroup opened is also changed and closed with that App (`github.update_pull_request`, and `state` of `github.update_issue`), since GitHub refuses that to another account that may only read the repository.
 The results of `github.create_branch` and `github.create_pull_request` with `fork` also carry `fork_notice` (at most 1024 characters): that the hub starts no light checks for the branch, so its heavy runs stay refused and the hub does not merge it, and what helps.
 When no fork can be

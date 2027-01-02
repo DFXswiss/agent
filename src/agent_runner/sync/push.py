@@ -343,11 +343,11 @@ class Pusher:
         self.transition_resets = False
         # whether the hub takes the steps of a start ahead of the outbox (`SyncRuntime.take`)
         self.starts_ahead = False
-        # the starts that wait until the hub took their `vm_ready` (ADR-2928)
         # the starts whose later steps go ahead of the outbox as well
         self.starts = Starts(
             states=self._session_states, begun=self._starts_left, send=self.steps_ahead, line=self.line
         )
+        # the starts that wait until the hub took their `vm_ready` (ADR-2928)
         self.confirmations = Confirmations(
             lambda: client.request("GET", STATE_TARGET), ahead=self.start_ahead, begun=self.starts.follow
         )
