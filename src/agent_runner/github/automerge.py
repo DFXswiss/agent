@@ -745,7 +745,8 @@ REASON_TEXTS: Mapping[str, str] = {
     NOT_ADMIN: "it comes from no admin of the organization",
 }
 """The reasons of a `waiting` notice; `guard` names its source where the facts of the head named one
-(`GUARD_TEXTS`). `checks_unread` is a reason of the notice alone: the link shows `checks` or `guard` meanwhile."""
+(`GUARD_TEXTS`). `checks_unread` is a reason of the notice alone: the link shows `checks`, `guard` or
+`migrations` meanwhile."""
 GUARD_TEXTS: Mapping[str, str] = {
     "status": "the guard's commit status A38 / report on the head is red",
     "approval": "the approval gate's check run agent/approval is red",

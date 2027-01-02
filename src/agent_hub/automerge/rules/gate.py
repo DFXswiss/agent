@@ -41,7 +41,15 @@ from typing import Any
 
 from agent_hub import vm_size
 from agent_hub.automerge.rules import guard_config
-from agent_hub.automerge.rules.checks import HUB_STATUSES, checks_state, github_id
+from agent_hub.automerge.rules.checks import (
+    GATE_UNREAD,
+    HUB_STATUSES,
+    LIGHT_IDLE,
+    LIGHT_UNREAD,
+    checks_state,
+    github_id,
+    without_job,
+)
 from agent_hub.automerge.rules.read import GitHubRead, is_holding
 from agent_hub.dfx_app import display
 from agent_hub.pulls.github_app import GitHubAppError
@@ -439,7 +447,9 @@ async def light_passes(
     check the judgement implements (`database_notice.stands_for`), the rule asks neither for it nor for its checks,
     since the hub's judgement stands in for them; a run of it that exists, or another or renamed job of it, decides as
     before. `proven` gets `LIGHT_FAILED` where a light check of the head failed (`light_failed`), which false alone does
-    not say: it is the same for one that runs, is missing or did not read. It is for the notice to the task alone."""
+    not say: it is the same for one that runs, is missing or did not read; `LIGHT_IDLE` beside it where only runs
+    without a job failed (`checks.without_job`), and `LIGHT_UNREAD` where GitHub did not answer. All are for the notice
+    to the task alone."""
     from agent_hub.automerge.rules import database_notice, light  # noqa: PLC0415 - `light` imports `Status` here
 
     try:
@@ -469,18 +479,25 @@ async def light_passes(
         bad = light.judge(found, workflows, runs)
         if proven is not None and bad["failure"]:
             proven.add(LIGHT_FAILED)
+            # a run without a job checked nothing: it holds the head until a start brings a result and proves no failure
+            if not light.judge(found, [run for run in workflows if not without_job(run)], runs)["failure"]:
+                proven.add(LIGHT_IDLE)
         return light.code_of(bad) is None
     except GitHubAppError as error:
         if is_holding(error):
             raise
+        if proven is not None:
+            proven.add(LIGHT_UNREAD)
         return False
 
 
 async def gate_passes(
-    read: GitHubRead, repo: str, number: int, head: str, *, gated: bool = False, login: str | None = None
-) -> bool:
+    read: GitHubRead, repo: str, number: int, head: str, *, gated: bool = False, login: str | None = None,
+    proven: set[str] | None = None,
+) -> bool:  # fmt: skip
     """Whether agent CI's merge gate lets the head merge (module docstring; `automerge.gate_passes`): true without
-    `gated`; else the pull request open and no draft at exactly `head`, and `refusal` none."""
+    `gated`; else the pull request open and no draft at exactly `head`, and `refusal` none. `proven` gets `GATE_UNREAD`
+    where GitHub did not answer, for the notice to the task alone."""
     if not gated:
         return True
     try:
@@ -499,4 +516,6 @@ async def gate_passes(
     except GitHubAppError as error:
         if is_holding(error):
             raise
+        if proven is not None:
+            proven.add(GATE_UNREAD)
         return False

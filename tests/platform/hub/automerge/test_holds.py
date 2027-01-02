@@ -15,6 +15,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.automerge import conditions, holds, hubdecide, hubfacts, selfmerge, store
+from agent_hub.automerge.rules import checks
 from agent_hub.merging import policy
 from agent_hub.operations import readying
 from agent_hub.prflow import facts as prflow_facts
@@ -338,6 +339,12 @@ def test_the_version_of_the_text_check_changes_no_key_of_the_facts() -> None:
     """A new version of the check says nothing of the pull request, so no attempt is ordered again for it (ADR-702)."""
     versions = (hubfacts.TEXT_VERSION, "a later version")
     assert {key_of({hubfacts.TEXT_CHECK: version}) for version in versions} == {key_of({})}
+
+
+def test_nothing_a_build_could_not_read_changes_a_key_of_the_facts() -> None:
+    """Whatever the release, no attempt is ordered again for it (#5589)."""
+    both = [checks.WITHHELD, checks.GUARD_UNREAD]
+    assert {key_of({checks.UNREAD: found}) for found in (True, [], both[:1], both[1:], both)} == {key_of({})}
 
 
 def key_of(held: dict[str, Any]) -> str:

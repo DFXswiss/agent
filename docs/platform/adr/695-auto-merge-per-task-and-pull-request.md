@@ -649,19 +649,40 @@ Then the hub orders the merge at once, with the head and the method in the attem
    Lists of checks or workflow runs that did not read are no failure, but nobody knows whether a check is red there.
    While nothing that did read is a failure (the fact `checks_unread`), `checks` or the gate's verdict is told under a reason of its own, `checks_unread`: the hub could not read everything, the merge stays held, the hub reads again by itself, and the session looks at the checks and repairs a red one.
    It is a reason of the notice alone; the link goes on showing `checks` or `guard`.
-   It is told once per head for both, and not after `checks` or `guard` was told for that head; it has a key of its own in `told_key`, so a failure found later at the same head is still told once.
-   This gives at most one notice more per head than without it.
+   It is told once per head for both, however long the outage lasts, and not after `checks` or `guard` was told for that head; a failure found later at the same head is told at once.
+   Another thing is a reason that is withheld: `checks`, the gate's verdict or the migrations are `failure` for something the hub did read, or could not, and that may prove harmless.
+   That is a failed check that may be one of an ignored workflow, a skipped check that may belong to a workflow the base deleted, and a rule of the gate, an ignored row, the gate's verdict or migrations that did not read.
+   The facts of the head name it under `checks_unread`: `true` there is the outage, a list names what is withheld (`checks`, `guard_unread`), and `migrations_unread` stays a fact of its own.
+   All of it stands under names the earlier release keeps out of its facts key and reads as `true` alone, so the same head has the same facts key on both: a rollback or an upgrade orders no refused merge again and takes back no attempt that runs.
+   Here the task is told `checks_unread` too, in place of `checks`, `guard` or `migrations`, also while another check is red, since the link shows that reason.
+   Unlike an outage this can stay so for good while a real failure stands behind it, so it is bounded: the first report ten minutes after the first one that held a reason of the head back (`store.WITHHELD_S`) tells the reason in its own name.
+   If it reads before, the failure is told at once.
+   The hub keeps that time per link together with its head (`withheld` of `hub.auto_merge_state`, migration `20270102121141_auto_merge_withheld`), so only a new head begins another: no restart, no other pull request at the same commit, no check that runs in between, no base that moves, no notice nobody delivered and no other reason told meanwhile does.
+   An outage begins no time, and a withheld reason after it has the whole ten minutes.
+   The memory of what was told stays the last reason alone (`told_key`), so two reasons that take turns are told in turn, as for every other reason.
+   This gives at most one notice more per head than telling every reason at once under its own name, and an outage gives none.
+   The form of `told_key` does not change and a hub of the earlier release neither reads nor writes `withheld`, so each of the two reads every row of the other: a rollback repeats no notice, and that hub tells a withheld reason at once.
    Like every notice it is handed to an idle session as a prompt and starts a turn of the model.
-   A runner that did not announce `notice.checks_unread` has no text for it and is told `checks` or `guard`, and a failure found later once more.
+   A runner that did not announce `notice.checks_unread` has no text for it and is told the reason the link shows: for an outage once, and a failure found later once more; a withheld reason once in all.
    A failure that did read is told at once as what it is: a check of the head or of the merge commit alone, also while the statuses of that commit did not read, a light check of the head that failed while the runs of the merge commit did not read, a failed judgement of the database change notice, or a row the pull request may not ignore.
    The gate's verdict stays `guard` where its own text names a reason no check explains (`guard_refused`): a head several open pull requests share, a conflict, changed CI workflows, or a base or source the policy does not allow.
    The hub's mirror of the check runs does not hold that text, and a verdict it answers is told as `checks_unread`.
    These proofs are for the notice alone: an incomplete list counts as unread for the merge, the facts key and every kept result.
    Own check runs of the platform whose newer green status may not have read are no proof.
    A check that ended skipped or neutral counts there as well, unless it is not required and the lifecycle ignores workflows whose runs did not read: nobody knows then whether it is one of them.
-   A failed read of the gate, of its verdict, of the migrations or of an ignored row sets no `checks_unread` and is told like a failure.
-   A skipped check of a workflow the base deleted may count as failed while the workflow runs did not read.
-   Facts kept by a build before `checks_unread` are judged without it.
+   A failed or cancelled check that may be one of an ignored workflow is withheld, and so is a skipped one that may belong to a workflow the base deleted while a read that can still prove that is missing; each holds the merge like a failure.
+   A failed check that can be none of an ignored workflow is told at once: one of another app, one whose check suite is out of form, and one whose suite belongs to another workflow by the runs of the head that did read, also by a run of another pull request.
+   Every answer that no later build can change at this head and base decides at once whether the base deleted the workflow, and a skipped check it does not leave out is told as a failure (`hubfacts._place`, with the table of all causes).
+   After an answer that did not read the build asks nothing more for this, as before (`hubfacts._left_out`), so a failure only a later answer would prove is withheld until the missing one reads.
+   Such an answer is a pull request that changes the workflow itself, 300 files or more in the pull request or its comparison, a listing of the workflows GitHub does not find twice, a check run without an ID, and a workflow run without a check suite, an ID or an attempt.
+   A comparison, a list of jobs or of workflows, or a trusted configuration that answers but proves nothing, that GitHub refuses or that is over the size limit leaves the check withheld, and the next builds ask for it again.
+   Such a build comes early only for a failure that passes by itself and for a comparison or a list of jobs that proves nothing.
+   This settles only whether the base deleted the workflow: while the lifecycle ignores workflows and the workflow runs did not read, a skipped check that is not required is part of the outage, also with 300 files or more.
+   A required workflow whose only run on the head had no job proves no failure beside a list that did not read, so it is withheld.
+   The facts say so for as long as it is so and keep no time: the notice alone ends the doubt.
+   `tests/platform/hub/automerge/test_unread_states.py` holds the table of every read and every way it fails, with what the task is told and when, and compares every short sequence of reports with what the release before told.
+   A rule of the gate or an ignored row that did not read is told only once no check runs any more, since the gate holds the head until then anyway.
+   Facts a build of an earlier release kept do not say whether a `failure` is withheld (they lack `checks_unread`): it is held back in silence until the next build of the head, which is due within eight minutes anyway, and at most for the same ten minutes.
    This changes only the notice, no merge condition.
    No time bounds the silence of a running check: while it never ends, the task is told nothing of `checks` and the gate's verdict.
    A check that fails is told at once, also while others run, and a head still held when nothing runs any more is told as well.

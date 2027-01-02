@@ -628,7 +628,7 @@ auto_merge_release: corepulls | wg_id:uuid org_id:uuid enabled:flag identity_id:
 auto_merge_state: corepulls | wg_id:uuid epoch:number tag:code state:code reason:code head_key:code facts_key:code
   attempt:uuid refusals:number updated_at:time restarted:flag classed:flag dispatched:code method:code readied:code
   told_key:code ordered:uuid reason_detail:clear head_sha:code class_reason:code handed:uuid untold:clear
-  noted:codes
+  noted:codes withheld:code
 automation_cursor: automations | id:number seq:number at:time paused:flag held_seq:number held_tries:number
 automation_offer: automations | id:uuid rule_id:uuid run_id:uuid org_id:uuid wg_id:uuid task_id:uuid offered_to:uuid
   created_at:time state:code answered_by:uuid answered_at:time

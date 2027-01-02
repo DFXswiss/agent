@@ -351,9 +351,23 @@ class Facts:
     """Checks or workflow runs did not read, and nothing that did is a failure (`rules.checks.UNREAD`): asked only by
     what the task is told (`store._told`, `store._blind`), by no condition; false in the facts of a build that does not
     name it."""
+    checks_withheld: bool = False
+    """`checks` is `failure` for something that may be none of the head (`rules.checks.WITHHELD`): asked only by what
+    the task is told (`store._withheld`), by no condition."""
     guard_refused: bool = False
-    """Beside `checks_unread`, the gate's verdict is red for a reason of its own (`rules.checks.REFUSED`): asked only by
-    what the task is told (`store._blind`), by no condition; false where nobody knows why the verdict is red."""
+    """Beside `checks_unread` or `checks_withheld`, the gate's verdict is red for a reason that what did not read cannot
+    change (`rules.checks.REFUSED`): asked only by what the task is told (`store._blind`, `store._withheld`), by no
+    condition; false where nobody knows why the verdict is red."""
+    guard_unread: bool = False
+    """`guard` is `failure` because the verdict did not read (`rules.checks.GUARD_UNREAD`): asked only by what the task
+    is told (`store._withheld`), by no condition."""
+    migrations_unread: bool = False
+    """`migrations` is `failure` because they did not read (`hubfacts.MIGRATIONS_UNREAD`): asked only by what the task
+    is told (`store._withheld`), by no condition."""
+    tell_judged: bool = True
+    """The build named what it withholds (`rules.checks.UNREAD`): without it nobody knows whether a `failure` of
+    `checks`, `guard` or `migrations` is one, so the task hears of it once the next build said so, or the time of the
+    head has passed (`store._withheld`); asked by no condition."""
     conflict: bool = False
     """The reader's row shows a conflict with the base (`reads.Read.conflict`): shown only, as the reason `CONFLICT` of
     a held draft (`draft_reason`), and asked by no decision - a draft's `mergeable` is never true, conflict or not."""
