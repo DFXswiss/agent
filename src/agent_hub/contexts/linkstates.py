@@ -68,10 +68,10 @@ class is the largest bound of `agent_hub.pulls.age.AGES` the pull request is ope
 which of the two times `opened_at` is: GitHub's opening, or the time of a link.
 
 **A pass** works out, workgroup by workgroup, every link that has not ended, every ended one whose obligation opened,
-moved on or was met since this process worked it out (`_OWED`), every one that owes an obligation once in
-`WALK_SECONDS` and after a change whose caller names no link (`wake`, `UNNAMED`), every link stored as closed whose
-pull request the hub holds as open again while none of its links goes on (`_REOPENED`) and every link it was asked for
-(`ASKED`, "What is left to the pass"), among them those with an open obligation of every task whose person or state changed (`TASKS`). At
+moved on or was met since this process worked it out (`_OWED`), every one that owes an obligation once in `WALK_SECONDS`
+and after a change whose caller names no link (`wake`, `UNNAMED`), every link stored as closed whose pull request the
+hub holds as open again while none of its links goes on (`_REOPENED`) and every link it was asked for (`ASKED`, "What is
+left to the pass"), among them those with an open obligation of every task whose person or state changed (`TASKS`). At
 most every `WALK_SECONDS` a pass also takes the next `WALK` links of a walk over all links, which brings what an ended
 link shows up to date. It reads in batches of whole pull requests, at most about `PASS_BATCH` links a statement, each
 batch from one snapshot. One process passes at a time (`LOCK_KEY`); a second one does not wait, and while a change of
@@ -1774,8 +1774,7 @@ class LinkStates:
     def _again(self) -> None:
         """The run got no lock: no other process knows what a change of this one left to it (`SETTINGS`, `ASKED`,
         `MARKED`, `TELL`, `MOVED`, `UNNAMED`, `TASKS`), and no event comes when the lock is free, so the next run comes
-        soon
-        (`MISSED`). The other process may have read the links before that change."""
+        soon (`MISSED`). The other process may have read the links before that change."""
         if MOVED.is_set() or UNNAMED.is_set() or any(each.waiting() for each in (SETTINGS, ASKED, MARKED, TELL, TASKS)):
             next_pass(JOB, MISSED[min(self._missed, len(MISSED) - 1)])
             self._missed += 1
