@@ -11,8 +11,10 @@ task's workgroup, a bare number among the task's own links). The person is a use
 `reason: assignee_unknown` otherwise, as the web client offers only the members; `tickets.assignee_id`). The tool sends
 `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` `{assignee_id}` (`task:write`): that user ID or, with
 `--as-task`, null, so the link follows the responsible person of its task again. The hub checks the person once more
-(`400 request_invalid`) and answers `{assignee_id}`, the person the link holds now; the tool checks that answer (null or
-a user ID, nothing else) and decides nothing itself.
+(`400 request_invalid`) and answers `{assignee_id}`, the person the link holds now (null or a user ID), and while its
+feature `pulls_stale_by_person` is on also `person_id`, the responsible person of the link by the hub's rule (a user ID,
+never null; contracts/changes/PR-STALE-BY-PERSON.md). The tool checks that answer (`_held`: these fields in this form,
+nothing else) and decides nothing itself.
 """
 
 from __future__ import annotations
@@ -29,6 +31,19 @@ from agent_platform.orgs import find_org
 from agent_runner.crypto.ids import is_uuid7
 
 
+def _held(answer: Any) -> str | None:
+    """The person the link holds now as the hub answers it (`workgroup-pr-link-assignee-put.response`, module
+    docstring), else `response_invalid`."""
+    if not isinstance(answer, dict) or not {"assignee_id"} <= set(answer) <= {"assignee_id", "person_id"}:
+        raise unverified("response_invalid")
+    held = answer["assignee_id"]
+    if not (held is None or is_uuid7(held)):
+        raise unverified("response_invalid")
+    if "person_id" in answer and not is_uuid7(answer["person_id"]):
+        raise unverified("response_invalid")
+    return None if held is None else str(held)
+
+
 def pr_assign(account: Account, task: str, ref: str, assignee: str | None) -> dict[str, Any]:
     """Set the responsible person of the task's link to the pull request (module docstring; `assignee` None: as the
     task again)."""
@@ -37,12 +52,7 @@ def pr_assign(account: Account, task: str, ref: str, assignee: str | None) -> di
     org = str(link.get("org_id") or find_org(account, str(link["wg_id"])))
     person = tickets.assignee_id(account, org, assignee)
     target = f"/v1/workgroups/{segment(link['wg_id'])}/pr-links/{link['epoch']}/{segment(link['tag'])}/assignee"
-    answer = account.call("PUT", target, {"assignee_id": person})
-    if not isinstance(answer, dict) or set(answer) != {"assignee_id"}:
-        raise unverified("response_invalid")
-    held = answer["assignee_id"]
-    if not (held is None or is_uuid7(held)):
-        raise unverified("response_invalid")
+    held = _held(account.call("PUT", target, {"assignee_id": person}))
     return {
         "task_id": task,
         "url": weblinks.task_url(account, org, task),

@@ -282,7 +282,8 @@ A formula of its own for the choice would be a second figure.
   `agent_hub.agents.store`) around reading the candidates, choosing and recording the placement.
   A second start waits
   for the first and then counts it.
-  An order for a subscription that needed no comparison is recorded under the same lock, and the creation of a task that chooses a program holds a lock of its own until the task is stored (`choice.CHOICE_LOCK`).
+  An order for a subscription or an own API key that needed no comparison is recorded under the same lock.
+  The creation of a task that chooses a program holds it too, from its choice until the task is stored, so a creation and a placement at the same time count each other (#5737).
   No network call and no file work happens under the lock.
   It is always taken
   after the lock of the audit chain (`agent_hub.audit.chain.AUDIT_LOCK`): the transactions that place a session

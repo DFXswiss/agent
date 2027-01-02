@@ -1924,6 +1924,9 @@
   "src/agent_hub/redrepair/__init__.py": {
    "NOTES_MAX": "size"
   },
+  "src/agent_hub/redrepair/jobs.py": {
+   "BATCHES_MAX": "rate"
+  },
   "src/agent_hub/redrepair/orders.py": {
    "BEHIND_MAX": "answer"
   },
