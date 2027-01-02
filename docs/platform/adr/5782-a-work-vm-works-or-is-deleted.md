@@ -12,7 +12,7 @@ It amends addendum 4 of [ADR-059](059-work-vm-on-request.md) and the keep time o
 ## Context
 
 - An idle work VM was stopped and kept its disk for `decisions.idle.workvm_keep_stopped_s`, 24 hours by default, so that work its session had not brought back was not lost.
-- Stopped work VMs filled the disks of runner devices although each had been used shortly before, so a shorter keep time would not have been enough.
+- A stopped VM keeps its whole disk, so idle VMs fill the disk of a device whatever the keep time is.
 - The rule of the owner: a work VM either works or is deleted, and it is never stopped to be kept.
 
 ## Decision
@@ -20,6 +20,7 @@ It amends addendum 4 of [ADR-059](059-work-vm-on-request.md) and the keep time o
 1. **A VM that is not needed is deleted.**
    Wherever the runner stopped a work VM of its own accord (`WorkVms.retire`: idle, a session that ended or was suspended, a slot or memory given to another VM, an organization without credit), it deletes the VM with that reason.
    The conditions stay: a VM with a call or a job in progress is left alone as before.
+   Because the deletion is final, the end of an idle VM and the end for a suspended session look again under the VM's lock and after the mark: a call that began or ended since the look at the jobs keeps the VM, and so does, for a suspended session, a working session that may use it.
 2. **A VM on another device ends with its placement.**
    The source no longer asks the hub to stop an idle VM and keep its disk; it ends the placement, and the target deletes the disk.
 3. **What is unsaved goes with the VM.**
