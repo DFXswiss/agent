@@ -1158,6 +1158,21 @@ def test_a_sandbox_without_a_device_names_how_far_it_came(
     assert found["task_closed"] is False
 
 
+@pytest.mark.parametrize(("code", "reason"), [("browser_failed", "session_not_started"), ("hub_unreachable", None)])
+def test_a_read_that_ends_with_the_time_leaves_the_last_state(
+    monkeypatch: pytest.MonkeyPatch, code: str, reason: str | None
+) -> None:
+    late = PlatformError(code, **({"reason": "not_offered"} if reason else {}))
+    read = MagicMock(side_effect=[{"session": {"state": "requested"}}, late])
+    monkeypatch.setattr(operate, "session_row", read)
+    account: Any = None
+    with pytest.raises(PlatformError) as failed:
+        operate._await_session(account, uuid7(), 5.0, Options(sleep=lambda _: None, clock=lambda: 0.0))
+    found = failed.value
+    assert (found.code, found.fields.get("reason"), read.call_count) == (code, reason, 2)
+    assert found.fields.get("session_state") == ("requested" if reason else None)
+
+
 def _refuses(_account: Any, _task: str, **_named: Any) -> None:
     raise PlatformError("hub_unreachable")
 

@@ -611,7 +611,12 @@ def _await_session(account: Account, session: str, deadline: float, options: Opt
     the session's state and the hub's reason when it ends or does not get one in time. No read starts after it."""
     answer: dict[str, Any] = {"session": {}}
     while options.clock() < deadline:
-        answer = session_row(account, session)
+        try:
+            answer = session_row(account, session)
+        except PlatformError as error:
+            if error.fields.get("reason") != "not_offered":
+                raise
+            break  # the time ended while the read was prepared (`_in_time`): what the last one said stands
         if answer["session"].get("state") in FINAL:
             break
         if isinstance(answer["session"].get("device_id"), str) and options.clock() < deadline:
