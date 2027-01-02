@@ -605,33 +605,45 @@ def ops(checkpoints: Checkpoints, fleet: Fleet) -> Iterator[Ops]:
 
 
 @pytest.mark.timing
-def test_the_involvement_route_naming_a_pull_request_within_the_maximum(seeded: str, ops: Ops) -> None:
-    task, session = ops.session()
+@pytest.mark.parametrize("adopted", [False, True], ids=["new-link", "adoption-taken-over"])
+def test_the_involvement_route_naming_a_pull_request_within_the_maximum(
+    seeded: str, ops: Ops, *, adopted: bool
+) -> None:
+    """A creation with a new link, and one that takes over the link another task's adoption made before."""
+    _task, session = ops.session()
+    _other, adopter = ops.session()
     numbers = itertools.count(1)
-    operations: list[str] = []
+    asked: list[tuple[int, str]] = []
 
-    def operation() -> None:
-        operations.append(done(ops, session, "github.create_pull_request"))
-
-    def involve() -> None:
-        number = next(numbers)
+    def send(one: str, role: str, number: int, operation: str) -> None:
         tag = context.pr_link_tag(context.pr_link_key(WK), "example-org/repo-1", number)
-        _task, wg = ops.scene.sessions[session]
+        task, wg = ops.scene.sessions[one]
         body: dict[str, Any] = {
-            "session_id": session,
-            "operation_id": operations[-1],
+            "session_id": one,
+            "operation_id": operation,
             "epoch": 1,
             "tag": tag,
-            "role": "created",
-            "sealed": sealed(task, f"device:{session}", tag=tag, wg=wg),
+            "role": role,
+            "sealed": sealed(task, f"device:{one}", tag=tag, wg=wg),
             "pull": {"repo": "example-org/repo-1", "number": number},
         }
         response = ops.fleet.client(ops.device).post("/v1/device/pr-involvement", json=body, extensions=NOT_CONTRACT)
         assert response.status_code == 200, response.text
 
-    took = measured(involve, operation)
-    report("POST device/pr-involvement with pull", took)
+    def before() -> None:
+        number = next(numbers)
+        if adopted:
+            send(adopter, "adopted", number, done(ops, adopter, "github.create_pull_request"))
+        asked.append((number, done(ops, session, "github.create_pull_request")))
+
+    def involve() -> None:
+        send(session, "created", *asked[-1])
+
+    took = measured(involve, before)
+    report(f"POST device/pr-involvement with pull{', an adoption taken over' if adopted else ''}", took)
     assert took[-1] <= BUDGET_MS
+    links = ops.desk.rows("SELECT count(*) FROM hub.pr_link WHERE session_id = ANY(%s::uuid[])", [adopter])
+    assert links == [(0,)]
 
 
 HELD_BY_MEMBERS = 100

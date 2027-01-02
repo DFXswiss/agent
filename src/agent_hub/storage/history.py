@@ -1105,6 +1105,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the check run that shows a dispatched run (ADR-3794, 20261228095911_core_run_check): a change of only its
         # retry keeps nothing
         "core_run_check": (Kept(ORG, ("repo_id", "run_id"), bumped=("posted_at", "tries", "next_at", "failure")),),
+        # the newest move of a branch (ADR-3826, 20261231205000_core_base_move): a count and its time, which no earlier
+        # one explains
+        "core_base_move": (Kept(ORG, ("repo_id", "name"), bumped=("moved", "moved_at")),),
         # the stages of a merged core pull request (TASK-GLANCE, 20261214173809_core_pull_stages): the job
         # `glance.stages` overwrites the current row; a re-check that changes only its time and the branch head it saw
         # keeps nothing; `core_pull_revert` is append-only
@@ -1439,6 +1442,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "one row per model with its name in the catalog of the configuration, written by the job models.names"
             " (20261229060700_model_name)",
+        ),
+        "org_model_list": (
+            "3c",
+            "the model list of an organization for each of its members, computed from the model catalog, the settings,"
+            " the records of model access, their readings and limits by the job models.lists"
+            " (20270101113202_org_model_list)",
         ),
         "task_figure": (
             "3c",

@@ -477,6 +477,33 @@ describe('the merge rules of the workgroup at the hub', () => {
     expect(t.client.of('POST /v1/events')).toEqual([]);
   });
 
+  it('offers no publication beside another person’s settings while the hub names no later event', async () => {
+    const t = await writerWorld();
+    const wg = OTHER_WG;
+    // the hub's newest event lies before the one held here
+    answer(t, stale(4), wg);
+    putEvents(t.store, wg, [{ ...signedBy(t, t.ada.id), scopeId: wg }]);
+    open(t, wg);
+    expect(await notice()).toHaveAttribute('data-state', 'stale');
+    expect(screen.queryByTestId('wg-settings.constraints.publish')).toBeNull();
+    expect(t.client.of(`PUT ${constraintsOf(t, wg)}`)).toEqual([]);
+    cleanup();
+    // a later event at the hub offers it; once the hub answers no more, the page offers only to read again
+    const s = await writerWorld();
+    answer(s, stale(6), wg);
+    putEvents(s.store, wg, [{ ...signedBy(s, s.ada.id), scopeId: wg }]);
+    open(s, wg);
+    await notice();
+    s.client.on(`GET ${constraintsOf(s, wg)}`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    fireEvent.click(publishButton());
+    expect(await screen.findByTestId('wg-settings.constraints.unread')).toBeVisible();
+    await waitFor(() => expect(screen.queryByTestId('wg-settings.constraints.publish')).toBeNull());
+    expect(screen.getByTestId('wg-settings.constraints.read-again')).toBeVisible();
+    expect(s.client.of(`PUT ${constraintsOf(s, wg)}`)).toEqual([]);
+  });
+
   it('offers the publication of stale merge rules of settings the own connected agent saved', async () => {
     const t = await writerWorld();
     const wg = OTHER_WG;

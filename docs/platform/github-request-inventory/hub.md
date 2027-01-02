@@ -519,6 +519,7 @@ Notes:
 | `PATIENCE`, `TRIED_FOR`, `PAGE` | `cicontrol/checkruns.py` | 1 h, 1 h, 100 | H-125 (ADR-4550) |
 | `SETTLED` | `ghmirror/cireports.py` | 2 min, and the mirror proves it: before a creation without an answer goes out again | H-125 (ADR-4550, #4670) |
 | `MERGEABLE_DELAYS` | `pulls/reader.py` | 2, 4, 8, 16, 30 s, then 30 s | Re-read of a pull while `mergeable` is `UNKNOWN` |
+| `OVERTAKEN_READS` | `pulls/reader.py` | 3 | Answers one read of a pull asks for at once while its base moves under each of them (#4884) |
 | `TAKE` | `pulls/reader.py` | 100 | Queue keys read per pass |
 | `DEFAULT_MIN_INTERVAL`, `DEFAULT_BOUND` | `pulls/queue.py` | 3.0 s, 10,000 | Minimum gap between two reads of one key; queue size |
 | `CHECK_EVERY` | `pulls/handoff.py` | 30.0 s | Throttle of check-event reads per pull |
@@ -576,7 +577,7 @@ Each event with its handler in `pulls/handoff.py`, what it writes from the paylo
 
 - **`pull_request`, every action** (`_pull_request`):
   - Written: number, title, author, draft, labels, state (`merged`), base, head, head SHA, merger and the four times.
-  - Written: `mergeable_current` false on a new head or base, the CI from `hub.core_check` and the title's task link.
+  - Written: `mergeable_current` false on a new head or base or a reopen (#4884), the CI from `hub.core_check` and the title's task link.
   - Queued: the pull, reason `pull_request`.
 - **`pull_request_review`, `pull_request_review_comment`** (`_review`):
   - Written: nothing.
@@ -595,7 +596,7 @@ Each event with its handler in `pulls/handoff.py`, what it writes from the paylo
   - Queued: the branch, reason `push`.
 - **`push` to any branch** (`_push`):
   - Written: `mergeable_current` false on the open pulls into it, since #4601 also where the hub does not list the branch.
-    There every push moves their `changed_at` too, in every repository (#4721).
+  - Written: the number of the branch's newest move, `hub.core_base_move`, also while the repository is not listed (#4884).
   - Queued: every open pull into it (reason `base_moved`) and every open pull with that head branch (reason `push`).
 - **`issues`** (`_issues`):
   - Written: nothing.
@@ -612,7 +613,7 @@ What each queued read fetches:
 - For `check` the read fetches the contexts again to get the workflow name of each run (`checkSuite.workflowRun.workflow.name`).
   The hand-off says it cannot write that name for suites ("a gap of ADR-1137, kept on purpose").
 - For `base_moved` and `mergeable` the read exists only for `mergeable`, retried by `MERGEABLE_DELAYS` while GitHub answers `UNKNOWN`.
-  Since #4721 it is retried likewise where the base moved while the answer was on its way, and after the first read of a pull into a base the hub does not list (`store.Seen`).
+  Where the base moved while the answer was on its way, the read asks again at once, up to `OVERTAKEN_READS` answers in all, and then queues the pull without a delay (#4884, `Reader.read_pull`).
 - A `repo` or `branch` key runs H-10, a full reconciliation of the repository (`Reader._read`): every page of its open pulls.
   For an `issues` event that is only to get `issues.totalCount`.
   For a push to a listed branch that is only to get the branch's head and contexts.

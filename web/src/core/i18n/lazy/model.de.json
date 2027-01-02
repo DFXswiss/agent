@@ -98,6 +98,7 @@
   "task.withheld.retired": "eingestellt",
   "task.wait": "Das Kontingent für dieses Modell ist bis {time} erschöpft: Der Task wartet bis dann.",
   "task.wait.open": "Das Kontingent für dieses Modell ist erschöpft: Der Task wartet, bis es wieder frei ist.",
+  "task.preparing": "Die Modellliste wird vorbereitet und erscheint hier, sobald sie bereit ist.",
   "task.lost": "Das gewählte Modell „{model}“ ist hier nicht verwendbar: Der Agent dieses Tasks führt es nicht aus, oder die Modellliste bietet es nicht an. Wähle erneut ein Modell oder fahre mit dem Standard fort.",
   "task.lost.default": "Standardmodell verwenden",
   "task.heading": "Modell",

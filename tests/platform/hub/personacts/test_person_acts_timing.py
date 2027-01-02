@@ -31,7 +31,17 @@ from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer,
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.merging.support import local_client, repo_id
-from tests.platform.hub.personacts.support import ACCOUNT, GITHUB, KEPT, NUMBER, Acts, conditions_of, named, worked_out
+from tests.platform.hub.personacts.support import (
+    ACCOUNT,
+    GITHUB,
+    KEPT,
+    NUMBER,
+    Acts,
+    conditions_of,
+    named,
+    reached,
+    worked_out,
+)
 from tests.platform.hub.personacts.test_release_own import AGENT, MERGED, Release
 from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 from tests.platform.hub.quiet import quiet
@@ -377,6 +387,10 @@ SELECT {V7}, %(org)s, %(repo)s, CASE WHEN n %% 10 = 0 THEN %(number)s ELSE %(fir
     }
     owner.execute("UPDATE hub.github_right SET role = 'write' WHERE account_id = %s", (ACCOUNT,))
     measured["POST rules-release (no admin)"] = _measure(timer, refused)
+    # an admin of the organization, whose installation reaches as many repositories as the hub reads of one
+    reached(checkpoints, *(f"dfxswiss/repo-{n:03d}" for n in range(999)), "dfxswiss/services")
+    owner.execute("UPDATE hub.org_member SET role = 'admin' WHERE principal_id = %s", (acts.writer.id,))
+    measured["POST rules-release (an admin of the organization)"] = _measure(timer, given, moved)
     _within(measured)
 
 
