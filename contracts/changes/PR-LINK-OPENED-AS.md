@@ -27,7 +27,8 @@ The sealed body says only whether the session adopted it, so the link alone does
     counts as above;
   - `created` of an answer without `opened_as_by_id` counts only where no answer with it says how the session came to the
     pull request: the older process may name the creation of an older pull request of the number.
-    Where that alone keeps the session from being the creator, nothing is decided: the lookup ends as one the hub did
+    Where that alone keeps the session from being the creator, or a process before `opened_as` answers one of its links
+    while one with `opened_as_by_id` says that it did not create the pull request, nothing is decided: the lookup ends as one the hub did
     not answer, and the controller asks again on its next tick, whatever the age of the pull request.
     Once a newer process answers both links, the session is the creator or not by its answer.
     The runner keeps for one hour (`ci.links.DENIED_S`) that a newer process did not name the session as the creator, so

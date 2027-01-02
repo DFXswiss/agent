@@ -25,11 +25,11 @@ move a link. `HubPulls.find(repo, number, org_id)` reads that link back on any d
    without that answer (an older hub, or no row) it counts unless the session has a link sealed as adopted or, where an
    older hub answered beside a newer one (a rolling start), another answer says that it did not create it. In the same
    way `created` of a hub that does not say that it regards GitHub's ID of the pull request (no `opened_as_by_id`)
-   counts only where no answer of one that does names the session; where that alone decides, the lookup ends as one
-   the hub did not answer (below) and is asked again until the newer hub answers both links. The adopted mark does not
-   veto the link of another session that created the pull request (after a key rotation the creator's link and an
-   adopter's link lie under different epochs). A link without a body (registered by an older runner) authenticates no
-   task and does not count;
+   counts only where no answer of one that does names the session; where that alone decides, or an older hub's answer
+   without `opened_as` stands against it, the lookup ends as one the hub did not answer (below) and is asked again
+   until the newer hub answers both links. The adopted mark does not veto the link of another session that created the
+   pull request (after a key rotation the creator's link and an adopter's link lie under different epochs). A link
+   without a body (registered by an older runner) authenticates no task and does not count;
 3. the owner is the workgroup's organization (from the verified logs of `OrgBook.assignments`), the workgroup, the
    task and the session: the session bears the runtime of the checks (D-13), wherever it runs.
 
@@ -40,7 +40,7 @@ The creating device registers its link a few seconds after the operation, later 
 request was opened and refuses only then (spec 16 section 18.6). No link is kept between lookups: the session that
 registered a link may seal its body again (an adopted pull request, CI-02), so every lookup reads the links anew; the
 controller asks once per head. Only that a newer hub said that a session did not create the pull request is kept for
-`DENIED_S`, so a later lookup that only older hubs answer does not take their `created` for it. Log lines carry IDs and
+`DENIED_S`, so a later lookup that only older hubs answer does not take the session for it. Log lines carry IDs and
 codes only, never the repository.
 """
 
@@ -63,8 +63,8 @@ TARGET = "/v1/device/pr-links/{wg}/{epoch}/{tag}"
 ASKED_AT_ONCE = 8
 """The links of one lookup asked at the hub at the same time."""
 DENIED_S = 3600.0
-"""How long the answer of a hub that regards GitHub's ID that a session did not create a pull request outweighs
-`created` of one that does not: longer than a rolling start, and it ends by itself where the hub was set back."""
+"""How long the answer of a hub that regards GitHub's ID that a session did not create a pull request outweighs that of
+one that does not: longer than a rolling start, and it ends by itself where the hub was set back."""
 
 
 class _Adopted(Exception):
@@ -145,7 +145,7 @@ class HubPulls:
 
     def _sure(self, pull: tuple[str, int], said: Iterable[tuple[object, object, bool]]) -> set[object]:
         """The sessions a hub that regards GitHub's ID of the pull request spoke of, by the answers of this lookup or as
-        no creator within `DENIED_S` before it (`denied`): `created` of another hub alone decides nothing for them."""
+        no creator within `DENIED_S` before it (`denied`): what another hub answers alone decides nothing for them."""
         now = self.clock()
         self.denied = {key: at for key, at in self.denied.items() if now - at < DENIED_S}
         answers = [(session, opened_as) for session, opened_as, by_id in said if by_id]
@@ -201,7 +201,7 @@ class HubPulls:
             if owner is not None:
                 # nothing said of the link: by a hub that knows the answer (null), or by an older one, whose silence
                 # counts only where no other answer of this lookup names the session
-                silent = row["opened_as"] is None if "opened_as" in row else owner.session_id not in named
+                silent = row["opened_as"] is None if "opened_as" in row else owner.session_id not in named | sure
                 owners.append((scope[2], owner, silent))
 
         def creates(epoch: int, owner: Owner, *, silent: bool) -> bool:
@@ -214,9 +214,12 @@ class HubPulls:
             return silent and owner.session_id not in adopted
 
         first = next((owner for epoch, owner, silent in owners if creates(epoch, owner, silent=silent)), None)
-        # a creation only such an older hub names, against the answer of a newer one: the links may be of one pull
-        # request, whose creator it is, or of an older one of the number; once the newer hub answers both, it says which
-        contested = {session for session, opened_as, _by_id in said if opened_as == "created"} - created
+        # a creation only such an older hub names, or does not rule out (no `opened_as`), against the answer of a newer
+        # one: the links may be of one pull request, whose creator it is, or of an older one of the number; once the
+        # newer hub answers both, it says which
+        claimed = {session for session, opened_as, _by_id in said if opened_as == "created"}
+        unsaid = {row.get("session_id") for row in rows if row is not None and "opened_as" not in row}
+        contested = ((claimed | unsaid) & sure) - created
         if (first is None or first.session_id not in created) and any(
             owner.session_id in contested and epoch > adopted.get(owner.session_id, 0)
             for epoch, owner, _silent in owners

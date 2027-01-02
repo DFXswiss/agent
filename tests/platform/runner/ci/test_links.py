@@ -371,6 +371,32 @@ def test_a_lookup_only_older_hubs_answer_overrules_no_newer_one(world: World, fi
     _run(world, body, (ORG, WG))
 
 
+def test_a_hub_before_the_field_overrules_no_newer_one(world: World) -> None:
+    """The same with a hub that does not answer `opened_as` at all: the session only worked on the pull request by the
+    newer hub's answer, so its link decides nothing where the older one answers, beside the newer one or alone."""
+
+    async def body(pulls: HubPulls, hub: FakeHub, _logs: list[str]) -> None:
+        now = [0.0]
+        pulls.clock = lambda: now[0]
+        newer: dict[str, Any] = {"opened_as": "worked", "opened_as_by_id": True}
+        hub.link(NEW_KEY, WG, 2, **newer)
+        assert await pulls.find(REPO, 7) is None
+        hub.link(NEW_KEY, WG, 2)
+        with pytest.raises(LinkRefused, match="hub_unavailable"):
+            await pulls.find(REPO, 7)
+        hub.link(OLD_KEY, WG, 1, **newer)
+        with pytest.raises(LinkRefused, match="hub_unavailable"):
+            await pulls.find(REPO, 7)
+        hub.link(NEW_KEY, WG, 2, **newer)
+        assert await pulls.find(REPO, 7) is None
+        hub.link(OLD_KEY, WG, 1)
+        hub.link(NEW_KEY, WG, 2)
+        now[0] += DENIED_S
+        assert await pulls.find(REPO, 7) == Owner(ORG, WG, PR_TASK, PR_SESSION)
+
+    _run(world, body, (ORG, WG))
+
+
 def test_a_link_from_before_the_rows_counts_beside_later_work(world: World) -> None:
     """The hub has no row for the creation's link (null) and names the session's later work under the newer key: the
     older link still names its creator."""
