@@ -5431,6 +5431,7 @@ The page shows at a glance what works and what does not: one row per item the hu
 - **A row** names the item, its kind, its state in words, its colour as a badge with a word, and the age of the value.
   A colour never stands alone.
   A kind or a state the client does not know gets a neutral word, never the raw code.
+  Every age on the page is counted on the hub's clock (`as_of`), so a wrong clock in the browser changes none; the exact time on demand is the one the hub stored.
 - **Old or missing data is grey, never green.**
   A shown row turns grey at its `stale_at` on the hub's clock and then says "No current data" with the last known state; a source whose result has ended says "Out of date".
 - **Live without polling**: the page reads when it opens, on the frame `platform_operations` and after a reconnect.
