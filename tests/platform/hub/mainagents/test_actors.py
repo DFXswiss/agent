@@ -54,14 +54,15 @@ def test_the_steps_of_an_operation_are_its_sessions_agent(ops: Ops) -> None:
     writer, reader, device = ops.scene.writer, ops.scene.reader, ops.device.id
     _task, main = ops.session()
     operation = _register(ops, main, triggered_by=writer.id)
+    assert _actors(ops, "target_id = %s", operation) == []  # one row, the one of its end (ADR-063 section 4)
     ops.finish(operation)
     assert _actors(ops, "target_id = %s", operation) == [
-        (f"operation.{state}", "main_agent", main, writer.id, device, main)
-        for state in ("accepted", "executing", "succeeded")
+        ("operation.succeeded", "main_agent", main, writer.id, device, main)
     ]
     # without a single person (a turn with several authors or none) the agent acts on behalf of nobody
     nobody = _register(ops, main)
-    assert _actors(ops, "target_id = %s", nobody) == [("operation.accepted", "main_agent", main, None, device, main)]
+    ops.finish(nobody)
+    assert _actors(ops, "target_id = %s", nobody) == [("operation.succeeded", "main_agent", main, None, device, main)]
     # a refused registration is the agent's as well
     denied = ops.request(main, "github.comment", local_check="rejected", error_code="params_invalid")
     assert ops.register(denied).json() == {"state": "rejected", "error_code": "params_invalid"}
@@ -70,14 +71,8 @@ def test_the_steps_of_an_operation_are_its_sessions_agent(ops: Ops) -> None:
     # it): the operation is accepted, the agent acts on behalf of nobody, and the detail keeps the report
     stranger = ops.scene.stranger.id
     forged = _register(ops, main, triggered_by=stranger)
-    assert _actors(ops, "target_id = %s", forged) == [("operation.accepted", "main_agent", main, None, device, main)]
-    assert ops.audit(forged)[0][4]["triggered_by"] == stranger
-    # ... also in every step the device reports later (`steps.on_behalf_of`), while the detail keeps the report
     ops.finish(forged)
-    assert _actors(ops, "target_id = %s", forged) == [
-        (f"operation.{state}", "main_agent", main, None, device, main)
-        for state in ("accepted", "executing", "succeeded")
-    ]
+    assert _actors(ops, "target_id = %s", forged) == [("operation.succeeded", "main_agent", main, None, device, main)]
     assert {row[4]["triggered_by"] for row in ops.audit(forged)} == {stranger}
     # the start of a child: the requesting agent on behalf of the child's person; the task's refresh stays the device's
     child = _register(ops, main, SUBAGENT, triggered_by=reader.id)
@@ -90,7 +85,8 @@ def test_the_steps_of_an_operation_are_its_sessions_agent(ops: Ops) -> None:
     assert {row[1] for row in _actors(ops, "action LIKE 'task.%%'")} <= {"device"}
     # the child's own operation: a subagent on behalf of the operation's person, not the session's
     own = _register(ops, child, triggered_by=writer.id)
-    assert _actors(ops, "target_id = %s", own) == [("operation.accepted", "subagent", child, writer.id, device, child)]
+    ops.finish(own)
+    assert _actors(ops, "target_id = %s", own) == [("operation.succeeded", "subagent", child, writer.id, device, child)]
     grandchild = _register(ops, child, SUBAGENT)
     assert _actors(ops, "action = 'session.requested' AND session_id = %s", grandchild) == [
         ("session.requested", "subagent", child, None, device, grandchild)
@@ -139,7 +135,8 @@ def test_the_audit_api_names_the_agents_and_filters_by_person(ops: Ops) -> None:
     number = ops.desk.rows("SELECT number FROM hub.task WHERE id = %s", task)[0][0]
     child = _register(ops, main, SUBAGENT, triggered_by=reader.id)
     by_child = _register(ops, child, triggered_by=writer.id)
-    _register(ops, main)
+    ops.finish(by_child)
+    ops.finish(_register(ops, main))
     page = _page(ops, actor=main)
     assert {row["actor_id"] for row in page["rows"]} == {main}
     assert {row["actor_kind"] for row in page["rows"]} == {"main_agent"}
@@ -170,7 +167,7 @@ def test_the_audit_api_names_the_agents_and_filters_by_person(ops: Ops) -> None:
         },
     }
     grandchild = _register(ops, child, SUBAGENT)
-    _register(ops, grandchild)
+    ops.finish(_register(ops, grandchild))
     deep = _page(ops, actor=grandchild)["actors"][grandchild]
     assert (deep["agent_path"], deep["handle"], deep["main_handle"]) == ("1.1", f"{main_handle}.1.1", main_handle)
     both = _page(ops, task=task)
