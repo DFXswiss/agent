@@ -9,16 +9,18 @@ from typing import Any
 
 import pytest
 
-from agent_runner.contexts import rest, store
+from agent_runner.contexts import leaving, rest, store, vm_retire
 from agent_runner.contexts.checkpoint import Checkpointer
 from agent_runner.crypto.ids import uuid7
 from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.orchestrator import store as orchestrator_store
+from agent_runner.taskwipe import wipe
 from agent_runner.terminal import requests as terminal
 
 from ..prompts.kit import run
 from ..reconcile.rig import Rig
-from ..sessions.kit import session_id
+from ..sessions.kit import TASK, WG, session_id
+from .kit import accept
 from .test_checkpoint import AT, due_rows, exports, objects, observe, prepared, turn_start
 from .test_orchestrator_session import make_orchestrator
 from .test_rest import api, attaches, reports, stored
@@ -84,6 +86,75 @@ def test_a_checkpoint_waits_for_a_pairing_under_way_before_it_is_stored(rig: Rig
             await asyncio.sleep(0.2)
             assert not asked.done()
         assert not await asked
+
+    run(rig, body)
+
+
+def test_a_failed_takeover_leaves_no_request_and_holds_the_files_of_later_turns(rig: Rig) -> None:
+    """Red before: the mark is written before the guest takes the state, and when that fails the session works on with
+    no row of an orchestrator. Its request stayed due for good, and the `git` of its last checkpoint stayed the answer
+    for turns that make no request, so a switch to a new golden deleted their files with the VM."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        fresh = await ck.pk.add_session(2, task=uuid7())
+        worker = Checkpointer(ck.contexts)
+        vm = await ck.pk.vm()
+
+        async def holds() -> Any:
+            return await vm_retire.checkpoints(env.context, vm, [sid, fresh])
+
+        await accept(env, sid)
+        await observe(ck, sid, state="idle", at=AT)
+        assert await worker.round() == 1
+        assert await holds() == {sid: None, fresh: None}
+        await observe(ck, sid, state="idle", at=AT)  # due again when the takeover begins
+        async with env.pool.connection() as conn:
+            assert await store.pending(conn, sid)
+            await orchestrator_store.mark(conn, sid, ck.contexts.now())
+            await orchestrator_store.mark(conn, fresh, ck.contexts.now())
+        assert await env.rows("SELECT due_at FROM runner.context_session") == [(None,)]
+        await turn_start(ck, sid)
+        await observe(ck, sid, state="idle", at=AT)
+        assert await worker.round() == 0
+        # the one that never worked has nothing to lose
+        assert await holds() == {sid: "workspace_incomplete", fresh: None}
+        assert await leaving.kept(env.context, await ck.pk.session(sid)) == "workspace_incomplete"
+
+    run(rig, body)
+
+
+def test_a_request_marked_while_the_session_becomes_the_orchestrator_holds_nothing(rig: Rig) -> None:
+    """A mark that waits for the session's row does not see the mark of the orchestrator written meanwhile, so its
+    request stands afterwards: nobody waits for it."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        api(ck, rest.BOUND_API)
+        await observe(ck, sid, state="idle", at=AT)
+
+        async def request() -> None:
+            async with env.pool.connection() as conn, conn.transaction():
+                await store.mark_due(
+                    conn, session_id=sid, task_id=TASK, org_id=str(ck.pk.kit.guest.org_id), wg_id=WG,
+                    at=ck.contexts.now(),
+                )  # fmt: skip
+
+        async with env.pool.connection() as conn, conn.transaction():
+            await orchestrator_store.mark(conn, sid, ck.contexts.now())
+            late = asyncio.create_task(request())
+            await asyncio.sleep(0.2)
+            assert not late.done()
+        await late
+        [(due_at,)] = await env.rows("SELECT due_at FROM runner.context_session")
+        assert due_at is not None
+        async with env.pool.connection() as conn:
+            assert not await store.pending(conn, sid)
+            cur = await conn.execute(dict(wipe.GATES)["checkpoint"], {"task": TASK})
+            assert await cur.fetchone() is None
+        assert await due_rows(ck) == []
+        assert await rest.round(ck.contexts) == 1
+        assert await reports(ck) == [("unknown", False)]
 
     run(rig, body)
 

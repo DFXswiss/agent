@@ -50,9 +50,12 @@ async def mark(conn: AsyncConnection[Any], session_id: str, at: datetime) -> Non
     nothing that arrives late asks for a checkpoint of it (05-runner.md section 17.6). A checkpoint under way is not
     stored (`contexts.store.storable`, which waits for the row written first here), and its answer about the workspace
     does not count (the next `due_seq`): a turn of the orchestrator may change files after it was read, and the end of
-    that turn makes no request."""
+    that turn makes no request. A request still due ends here, since a session whose takeover failed has no row that
+    `forget` would end it with; one marked at the same moment, which cannot see this mark yet, is passed over by all who
+    wait for a request (`contexts.store.NEVER_TAKEN`). Its VM and its task stay on this device while it has not ended
+    (`contexts.store.checkpoint_holds`)."""
     await conn.execute(
-        "UPDATE runner.context_session SET due_seq = due_seq + 1 WHERE session_id = %s",
+        "UPDATE runner.context_session SET due_at = NULL, due_seq = due_seq + 1 WHERE session_id = %s",
         (session_id,),
     )
     await conn.execute(
