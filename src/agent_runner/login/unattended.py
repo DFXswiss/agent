@@ -31,6 +31,9 @@ it confirmed (`automation.confirm`), as an `automatic` `program.login` would:
 - any other failure (`LOGIN_AUTOMATION` off, no sandbox, a page that is not as expected, no mail in time, the program
   failed, the write refused) is `login_failed`; a missing mailbox is `mailbox_missing` before anything starts.
 
+Several records may be due at once, and each login holds a browser of its own, so each waits for a place like a login a
+person asked for (`login.slots`). Which of them run the hub decides, and there a renewal comes after those.
+
 `login` answers `renewed` or the blocker. It logs `runner.unattended started|renewed|failed id=… reason=…`, never a
 token, code, URL, address or password. The temporary directory and the sandbox are removed on every path.
 """
@@ -48,7 +51,7 @@ from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.credentials.subscriptions import Subscription
 from agent_runner.crypto.ids import uuid7
-from agent_runner.login import automation
+from agent_runner.login import automation, slots
 from agent_runner.login.automation import AutomationFailed, DeviceCode, Plan, mailbox_fields
 from agent_runner.login.pages import Page
 from agent_runner.login.program_login import ProgramLogin
@@ -125,6 +128,7 @@ async def login(context: Any, item: Subscription) -> str:
     if not context.config.login_automation:
         _line(context, f"failed id={item.id} reason=disabled")
         return LOGIN_FAILED
+
     outcome = await _run(context, item, plan)
     _line(context, f"renewed id={item.id}" if outcome == RENEWED else f"failed id={item.id} reason={outcome}")
     return RENEWED if outcome == RENEWED else HUMAN_CHECK if outcome == HUMAN_CHECK else LOGIN_FAILED
@@ -214,7 +218,6 @@ async def _run(context: Any, item: Subscription, plan: Plan) -> str:
     """The login itself; `renewed` or the short reason of its failure. A check for humans stays the reason whatever
     fails after it, for example the end of the program: after it no other login follows (`quota.own_logins`)."""
     job = Job(context, item.owner)
-    _line(context, f"started id={item.id}")
     try:
         found = await _outcome(context, item, job, plan)
     except Exception:
@@ -225,9 +228,12 @@ async def _run(context: Any, item: Subscription, plan: Plan) -> str:
 
 
 async def _outcome(context: Any, item: Subscription, job: Job, plan: Plan) -> str:
-    """`_run` without the check for humans."""
+    """`_run` without the check for humans: the login waits for its place (`login.slots`) and then runs."""
+    sign_in = slots.SignIn(job.id, slots.RENEWAL, lambda text: _line(context, f"{text} id={item.id}"))
     try:
-        await LOGINS[BY_KIND[item.kind].family](context, item, job, plan)
+        async with slots.place(context, sign_in):
+            _line(context, f"started id={item.id}")
+            await LOGINS[BY_KIND[item.kind].family](context, item, job, plan)
     except AutomationFailed as failed:
         return failed.answer
     except LoginFailed as failed:

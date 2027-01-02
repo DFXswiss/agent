@@ -16,6 +16,7 @@
 `src/agent_runner/login/capture.py` | none - helper script only
 `src/agent_runner/login/full_login.py` | CR-22
 `src/agent_runner/login/mailcode.py` | CR-24
+`src/agent_runner/login/memory.py` | CR-21
 `src/agent_runner/login/pages.py` | CR-25
 `src/agent_runner/login/profile.py` | CR-26
 `src/agent_runner/login/pty.py` | none - PTY process mechanics
@@ -24,6 +25,7 @@
 `src/agent_runner/login/sandbox.py` | CR-17
 `src/agent_runner/login/screen.py` | none - terminal emulation only
 `src/agent_runner/login/setup_token.py` | none - screen parsing only
+`src/agent_runner/login/slots.py` | CR-21
 `src/agent_runner/login/unattended.py` | CR-23, CR-60
 `src/agent_runner/dfxkeys/__init__.py` | none - docstring only
 `src/agent_runner/dfxkeys/issuer.py` | CR-27, CR-28, CR-29, CR-30, CR-31
@@ -389,10 +391,12 @@
 - risk: medium
 
 ### CR-21  Time limits of the login
-- where: `src/agent_runner/login/relay.py` `LoginOptions` (61), `LoginSession._complete` (202)
-- names: `agent_runner.login.relay:LoginOptions`, `agent_runner.login.relay:URL_POLL`, `agent_runner.login.relay:PROMPT_SETTLE`, `agent_runner.login.relay:resolve`, `agent_runner.login.relay:login_env`
+- where: `src/agent_runner/login/relay.py` `LoginOptions` (61), `LoginSession._complete` (202); `src/agent_runner/login/slots.py` `place`; `src/agent_runner/login/memory.py` `low`
+- names: `agent_runner.login.relay:LoginOptions`, `agent_runner.login.relay:URL_POLL`, `agent_runner.login.relay:PROMPT_SETTLE`, `agent_runner.login.relay:resolve`, `agent_runner.login.relay:login_env`, `agent_runner.login.memory:LAST_MIB`, `agent_runner.login.memory:low`, `agent_runner.login.slots:place`
 - kind: threshold
 - decides: `url_wait` 30 s, `prompt_wait` 30 s, `token_wait` 60 s, `code_margin` 5 s, `page_timeout` 30 s, `mail_poll` 5 s, `mail_wait` 600 s, `mail_turn_hold` 11 s, `mail_from`, `verify_wait` 180 s, and the mapping of the program's outcome to `timeout`, `code_invalid`, `login_cli_failed`, `token_invalid`.
+  No login container starts with less than 512 MiB free (`LAST_MIB`, a plain bound of the device's memory).
+  How many automatic logins run at once and in which order the others follow the hub decides (`agent_hub.requests.places`); the device reports them and its free memory.
 - inputs: code constants; the program found in the service `PATH`.
 - hub knows today: only the request's 15-minute lifetime.
 - two devices differ: with different releases a login times out on one device and succeeds on another; a device without the login program fails `login_cli_failed`.
