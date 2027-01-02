@@ -1,8 +1,8 @@
-"""MIG-01 for the migrations 20270101060005_agent_acts_lock_order, 20270101060010_list_totals_lock_order,
-20270101060020_core_pull_wait_lock_order, 20270101060030_release_lock_name_order,
-20270101060040_core_pull_order_lock_order, 20270101060050_rules_release_lock_order and
-20270101060100_release_tables_lock_order: the migrations that wait for the next release run beside a hub of the release
-before and beside a rebuild, and neither waits for the other."""
+"""MIG-01 for the migrations 20270101060005_agent_acts_lock_order, 20270101060005_core_check_lock_order,
+20270101060010_list_totals_lock_order, 20270101060020_core_pull_wait_lock_order,
+20270101060030_release_lock_name_order, 20270101060040_core_pull_order_lock_order,
+20270101060050_rules_release_lock_order and 20270101060100_release_tables_lock_order: the migrations that wait for the
+next release run beside a hub of the release before and beside a rebuild, and neither waits for the other."""
 
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ DELIVERED = 810
 a new migration belongs into `PENDING`, also one whose number is below `NEWEST`."""
 PENDING = frozenset(
     {
+        "core_check_lock_order",
         "core_pull_wait_lock_order",
         "release_lock_name_order",
         "core_pull_order_lock_order",
@@ -50,11 +51,13 @@ PENDING = frozenset(
         "core_branch_place_bounds",
         "merge_release_identity",
         "core_base_move_repo",
+        "core_pull_awaited",
         "task_mode_reason_hub_leads_off",
         "list_totals_lock_order",
         "pr_task_part",
         "attention_org_total",
         "support_people_due",
+        "core_check_counted_at",
         "agent_acts_lock_order",
         "agent_production_acts",
     }
@@ -126,6 +129,8 @@ def test_every_migration_is_of_the_release_before_or_named() -> None:
         *WRITTEN,
         ("core_pull", "core_pull_wait"),
         ("core_pull_wait", "core_pull"),
+        ("core_pull", "core_check"),
+        ("core_check", "core_pull"),
         ("release_approval", "core_pull"),
     ],
     ids=" then ".join,

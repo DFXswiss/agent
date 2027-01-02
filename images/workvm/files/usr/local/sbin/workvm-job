@@ -8,7 +8,7 @@ The runner runs every command of a session through this helper as root over Lima
                                       TIMEOUT 0 = no limit
   workvm-job wait ID OFFSET LIMIT WAIT  one JSON header line, then the output bytes (OFFSET -1 = the tail)
   workvm-job kill ID SIGNAL           TERM, INT, HUP or KILL to the job's process group
-  workvm-job list                     the last 50 jobs as one JSON line
+  workvm-job list                     every running job and the newest others, 50 in all, as one JSON line
   workvm-job selftest                 start, wait and kill a job; prints "ok"
   workvm-job version                  prints HELPER_VERSION (the runner compares it with its own, HOT-60)
   workvm-job apply ROOT               stdin: a push tar; applied below /workspace/ROOT; prints {files, bytes, deleted}
@@ -192,13 +192,16 @@ BASE_ENV = {
     "DEBIAN_FRONTEND": "noninteractive",
 }
 KILL_GRACE = 10.0
-HELPER_VERSION = 11
+HELPER_VERSION = 12
 """Raised with every change of this helper the runner depends on (`agent_runner.workvm.jobs.HELPER_VERSION`); 3: the
 exit code `TOO_LARGE_EXIT` of `pack` (ADR-524); 4: `crypt` (ADR-776 section 4); 5: the command `memory`, the job's
 memory and CPU timeline (JOB-TIMELINE); 6: vault items of a job, placed in a tmpfs and masked in its output (ADR-904
 stage S1c); 7: `agent`, the relay of a job's SSH agent socket to the runner (ADR-904 stage S1d); 8: `collect`, the
 result files of a run (ADR-2488); 9: `collect` names and counts every entry it leaves out; 10: `relaykey` and the
-model access of a run (ADR-2970); 11: the disk record of a job (JOB-DISK)."""
+model access of a run (ADR-2970); 11: the disk record of a job (JOB-DISK); 12: `list` names a running job however many
+jobs started after it (ADR-093 addendum PR-5764)."""
+LISTED = 50
+"""The jobs `list` names at most (`agent_runner.workvm.jobs.LISTED`)."""
 RELAY_KEY = "/run/workvm-relay/key"
 """The private key of this VM's `relaykey` until `start` opened the grant with it (a tmpfs, 0600)."""
 RELAY_INFO = b"agent.dfx.swiss/v1/run-grant\x00"
@@ -1192,13 +1195,18 @@ def kill_request(directory: str) -> int | None:
 
 
 def cmd_list() -> None:
+    """At most `LISTED` jobs, newest first: every running one, however many started after it, then the newest others."""
     jobs = []
     if os.path.isdir(ROOT):
         names = [name for name in os.listdir(ROOT) if ID_RE.match(name)]
         names.sort(key=lambda name: os.path.getmtime(os.path.join(ROOT, name)), reverse=True)
-        for name in names[:50]:
-            directory = os.path.join(ROOT, name)
-            spec, state = read_json(os.path.join(directory, "spec.json")), state_of(directory)
+        states = {name: state_of(os.path.join(ROOT, name)) for name in names}
+        first = sorted(names, key=lambda name: states[name]["state"] != "running")  # stable: newest first in both
+        taken = set(first[:LISTED])
+        for name in names:
+            if name not in taken:
+                continue
+            spec, state = read_json(os.path.join(ROOT, name, "spec.json")), states[name]
             ended = state.get("ended_at") or now_ms()
             jobs.append(
                 {
