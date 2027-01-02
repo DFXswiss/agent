@@ -1076,9 +1076,9 @@ The routes of tasks, counters, attention and boards in this and the two tables a
 | Route | Handler in `H/` | Reveals | Filter |
 |---|---|---|---|
 | `GET /me/tasks/counts` | `tasks/routes.py:965` | counts of tasks waiting for a merge | Count |
-| `GET /me/attention/summary` | `attention/routes.py:151` | the counts of all organizations | Count |
-| `GET /me/attention/organizations` | `attention/routes.py:170` | the count of every organization, also of tasks waiting for a merge | Count |
-| `GET /me/open-steps` | `attention/routes.py:165` | open steps with reasons | Task |
+| `GET /me/attention/summary` | `attention/routes.py:152` | the counts of all organizations | Count |
+| `GET /me/attention/organizations` | `attention/routes.py:166` | the count of every organization, also of tasks waiting for a merge | Count |
+| `GET /me/open-steps` | `attention/routes.py:191` | open steps with reasons | Task |
 | `GET /me/release-reviews` | `release/routes.py:141` | releases with number, head and review state | Row, Task |
 | `GET /me/audit` | `audit/routes.py:160` | own actions with repository and number | Row |
 | `GET /me/pr-involvement` | `contexts/routes.py:1250` | involvement across workgroups | Task |

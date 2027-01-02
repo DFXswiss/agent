@@ -177,9 +177,7 @@ async def attention_organizations(
     """The caller's other organizations with tasks of a situation, a page at a time
     (`agent_hub.attention.organizations`, E-101)."""
     user = cast(UUID, principal.principal_id)
-    wanted = organizations.asked(
-        of, without, since=parse_since(since), before=before, limit=limit, now=context.clock()
-    )
+    wanted = organizations.asked(of, without, since=parse_since(since), before=before, limit=limit, now=context.clock())
     return await asyncio.to_thread(_organizations, context, user, wanted)
 
 

@@ -347,8 +347,8 @@ def page(connection: Connection, person: UUID, wanted: Asked) -> dict[str, Any]:
     }
     if wanted.of == DONE:
         found = connection.execute(_FINISHED, params).fetchall()
-        total = int(found[0][0])
-        rows = [row[1:] for row in found if row[1] is not None]
+        total: int | None = int(found[0][0])
+        rows =[row[1:] for row in found if row[1] is not None]
     else:
         rows = connection.execute(_PAGE, params).fetchall()
         stored = connection.execute(_TOTAL, params).fetchone()

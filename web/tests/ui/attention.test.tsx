@@ -1582,7 +1582,7 @@ describe('the one overview of all tasks', () => {
     expect(screen.getByTestId('home.elsewhere.of')).toHaveAttribute('data-of', 'working');
     expect(screen.getByTestId('home.elsewhere.back')).toHaveAttribute('href', `/o/${t.org}/situation?show=working`);
     await waitFor(() => expect(screen.getAllByTestId('overview.elsewhere.org')).toHaveLength(10));
-    readOn(screen.getByTestId('home.elsewhere'));
+    readOn('home.elsewhere.rows');
     await waitFor(() =>
       expect(screen.getAllByTestId('overview.elsewhere.org').map((node) => node.dataset.org)).toEqual(others),
     );

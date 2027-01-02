@@ -2,11 +2,11 @@
 // `/o/:org/situation/organizations`, right `org:member`; 06-web.md section 4.0, calm pages ADR-796 C4): the full list
 // the link "In other organizations" (`ElsewhereLink`) leads to, of the situation the address names
 // (`?show=`) or of the open tasks of the view by person (`?by=person`), in the sub-page shell with the way back to that
-// view and the shared windowed list (`home.situation.organizations`), ten at a time from the hub while scrolling, with the
-// hub's number of all of them (`useElsewhere.ts`). A search finds an organization by its name; the order is the hub's, the
-// most tasks first or by name. The names are sealed for the hub, so the search and both other orders read every further
-// page first and apply only to the whole list. A row leads to the same view of its organization. A read that failed says
-// so with its reason and "Reload", never "Loading".
+// view and the shared windowed list (`home.situation.organizations`), ten at a time from the hub while scrolling, with
+// the hub's number of all of them (`useElsewhere.ts`). A search finds an organization by its name; the order is the
+// hub's, the most tasks first or by name. The names are sealed for the hub, so the search and both other orders read
+// every further page first and apply only to the whole list. A row leads to the same view of its organization. A read
+// that failed says so with its reason and "Reload", never "Loading".
 import '../../../core/i18n/lazy/home';
 import '../../../core/i18n/lazy/mainagent';
 import { useMemo } from 'react';
@@ -39,7 +39,11 @@ export function HomeElsewhereScreen() {
   const sorts = useMemo<readonly SortDef<Elsewhere>[]>(
     () => [
       { id: 'newest', label: t('attention.overview.elsewhere.sort.newest'), compare: asGiven },
-      { id: 'count', label: t('attention.overview.elsewhere.sort.count'), compare: ofWhole((a, b) => b.count - a.count) },
+      {
+        id: 'count',
+        label: t('attention.overview.elsewhere.sort.count'),
+        compare: ofWhole((a, b) => b.count - a.count),
+      },
       { id: 'name', label: t('calm.list.sort.name'), compare: byText(text, locale) },
     ],
     [t, text, locale],
