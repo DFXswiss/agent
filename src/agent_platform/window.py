@@ -973,6 +973,10 @@ RECORDS = {
         " and has given up. A prompt continues it."
     ),
     ("done", "unstarted"): "Nobody has started an agent on this task yet; a prompt starts it.",
+    ("pending", "repair_place"): (
+        "The task repairs an ignored row and waits for a free place, because only a few such repairs of an organization"
+        " run at the same time; the platform starts it by itself, and a prompt starts it at once."
+    ),
     ("blocked", "ended_early"): (
         "The session ended its last turn or an earlier one with a question, an announced step or open work, and no turn"
         " finished that work since: the task is not finished; a prompt starts the next turn."

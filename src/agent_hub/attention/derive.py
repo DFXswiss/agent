@@ -115,8 +115,9 @@ record of rule 2b (ADR-4759):
    the pull request furthest from its merge lacks (`Inputs.pull`, `agent_hub.attention.pulls`): `needs_decision/merge`
    only when every one of them fulfils its merge conditions at its head and a person's merge is all that is missing,
    else `done/pull_*` (`PULL_LACKS`: nobody is asked, the task's agent, the hub or another person has the next step);
-   neither has a ref, the entry names its pull requests itself; a task that never had a main session (a captured task
-   nobody started) → `done/unstarted` (HOT-53: no agent ever worked on it, so no result is ready); a task whose live
+   neither has a ref, the entry names its pull requests itself; a task without a main session that the hub is to start
+   for the repair of an ignored row (`Inputs.repair_since`, ADR-5456) → `pending/repair_place` (`REPAIR_PLACE`) with
+   `since` the time it became due; any other task that never had a main session (a captured task nobody started) → `done/unstarted` (HOT-53: no agent ever worked on it, so no result is ready); a task whose live
    main session holds a prompt no turn took yet (`Inputs.prompt_waits`, ADR-4783) → `pending/device` (`PROMPT_WAITS`):
    the next turn is on its way, so what the last one left is neither a result nor an unproven end; a task that rested
    15 minutes and whose end the hub cannot prove (`UNPROVEN`, ref: the main session): nobody checked the end of its
@@ -193,6 +194,10 @@ GOES_ON = tuple(cause for cause in CAUSES if cause not in (CONFIRMATION, RETRY))
 """The causes of a wait that is no person's: the reasons of `pending`. The one for a person's confirmation is a reason
 of `needs_decision` (rule 2b), and the one for the next try after a refusal of the model provider makes no task
 `pending`: its record is `blocked/model_retry` (rule 3d, ADR-4686)."""
+REPAIR_PLACE: tuple[str, str] = (PENDING, "repair_place")
+"""Rule 6 (ADR-5456, KONZEPT E-106): the hub is to start the task because it repairs an ignored row of a repository's
+list, and only a few such tasks of an organization work at the same time. It waits for a place among them, not for a
+computer, so its cause is none of ADR-4759, which name what a session or an operation waits for."""
 ASCENDING, DESCENDING = "since_asc", "since_desc"
 PULL_LATE = (
     "pull_late_silent",
@@ -278,7 +283,7 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
             ),
         ),
         WORKING: (DESCENDING, ("working", "operation", "subagents")),
-        PENDING: (DESCENDING, GOES_ON),
+        PENDING: (DESCENDING, (*GOES_ON, REPAIR_PLACE[1])),
         UNKNOWN: (DESCENDING, UNKNOWNS),
         DONE: (DESCENDING, ("idle", "closed", "unstarted", *PULL_LACKS)),
     }
@@ -904,6 +909,9 @@ class Inputs:
     closes: bool = False
     """The task rests and nothing keeps it open any more: the hub books it as finished within its next passes
     (`agent_hub.tasks.completion.closes_sql`)."""
+    repair_since: datetime | None = None
+    """Since when the hub is to start the idle task, which never had a main session, for the repair of an ignored row
+    (rule 6, `agent_hub.tasks.repair_due`), else None."""
 
     @property
     def works(self) -> bool:
@@ -929,7 +937,8 @@ class Attention:
     wait_until: datetime | None = None
     need: str | None = None
     since: datetime | None = None
-    """When what the record names began, where the inputs say so (`model_access_missing` of a subagent)."""
+    """When what the record names began, where the inputs say so (`model_access_missing` of a subagent,
+    `REPAIR_PLACE`)."""
 
 
 def _session(outcome: Outcome, main_id: UUID | None) -> Attention:
@@ -1044,9 +1053,14 @@ def _idle(inputs: Inputs) -> Attention:
         return _session(held, inputs.main_id)
     if inputs.pull is not None:
         return Attention(*MERGE) if inputs.pull == MERGE[1] else Attention(DONE, inputs.pull)
-    if inputs.main_id is None:
+    return _unstarted(inputs) if inputs.main_id is None else _after_turn(inputs)
+
+
+def _unstarted(inputs: Inputs) -> Attention:
+    """Rule 6: no main session yet - the hub starts one once a place is free, or nobody started the task."""
+    if inputs.repair_since is None:
         return Attention(DONE, UNSTARTED)
-    return _after_turn(inputs)
+    return Attention(*REPAIR_PLACE, since=inputs.repair_since)
 
 
 def _after_turn(inputs: Inputs) -> Attention:

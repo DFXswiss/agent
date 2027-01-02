@@ -76,6 +76,7 @@ from agent_hub.attention.derive import (
     PULLS_UNHEARD,
     QUOTA_CHOICE,
     QUOTA_WAIT,
+    REPAIR_PLACE,
     RESTS,
     URGENCY_HOLD,
 )
@@ -264,9 +265,11 @@ def _reasons(connection: Any, tasks: Sequence[UUID]) -> dict[UUID, str]:
 
 
 def _ripened(before: Mapping[UUID, str], after: Mapping[UUID, str]) -> set[UUID]:
-    """The tasks whose record left a reason of `RESTS` for another one: every writer of a task derives its record
-    itself and a device changes only the next step of such a record, so time alone did that (module docstring)."""
-    return {task_id for task_id, reason in after.items() if before.get(task_id) in RESTS and before[task_id] != reason}
+    """The tasks whose record left a reason of `RESTS` or the wait for a place of a repair (`REPAIR_PLACE`) for another
+    one: every writer of a task derives its record itself and a device changes only the next step of such a record, so
+    time alone did that (module docstring)."""
+    timed = (*RESTS, REPAIR_PLACE[1])
+    return {task_id for task_id, reason in after.items() if before.get(task_id) in timed and before[task_id] != reason}
 
 
 def _due(connection: Any, tasks: list[UUID], context: Any, lacking: Mapping[UUID, str], *, job: str) -> list[UUID]:
