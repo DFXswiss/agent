@@ -164,6 +164,8 @@ def test_a_hold_that_was_hidden_follows_its_link_as_soon_as_it_shows_again(
     assert ops.scene.writer.browser.put(path, json={"setting": "off"}).status_code == 200
 
     def wake(name: str) -> None:
+        if name == outside_hold.TAKEOVER_JOB:
+            return  # it looks at the core repositories alone
         woken.append(name)
         outside_follow.settle(ops.hub.pool, UUID(str(ops.desk.org)))
 

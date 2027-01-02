@@ -836,7 +836,10 @@ def run_job(context: Any) -> int:
                     break
         store.refresh(context, reach.org_id)
     if changed:
+        from agent_hub.records import outside_hold  # noqa: PLC0415 - the records area imports the pulls area
+
         created.wake()  # where the hub no longer reads a repository, an end a device reported counts from now on
+        outside_hold.wake_takeover()  # GitHub's ID of a repository may be known now, which the take-over waits for
     with transaction(context.pool) as connection:
         counted = [cast(UUID, row[0]) for row in connection.execute(shown.COUNTED_ORGS).fetchall()]
     for org_id in sorted({*counted, *(reach.org_id for reach in reaches)}):

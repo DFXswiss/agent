@@ -52,16 +52,18 @@ def tell(connection: Any, effects: Any) -> None:
 
 def wake() -> None:
     """Let the holds follow now (`outside_follow.settle`), after the commit of a change of a link, a role or a task that
-    may end one or change who can merge."""
+    may end one or change who can merge. The take-over looks again as well (`wake_takeover`): an `off` of a link without
+    a name holds it back, and a pull request written for the first time is one of these changes."""
     with _WOKEN_LOCK:
         if not WOKEN:
             WOKEN.append(monotonic())
     wake_job(FOLLOW_JOB)
+    wake_takeover()
 
 
 def wake_takeover() -> None:
-    """Let the core take over what the hub kept of a pull request outside it (`records.takeover`), after the commit that
-    wrote the pull request for the first time or changed the list of the core repositories."""
+    """Let the core take over what the hub kept of a pull request outside it (`records.takeover`), after a commit that
+    changed the list of the core repositories or what is known of a repository's identity."""
     wake_job(TAKEOVER_JOB)
 
 

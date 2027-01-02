@@ -1777,7 +1777,6 @@ class Reader:
 
         linkstates.wake_moved()
         outside_hold.wake()
-        outside_hold.wake_takeover()
 
     def _recovered(self, repo: store.Repo, pull: Pull, began: datetime) -> None:
         """The reconciliation wrote a change no delivery had brought: a defect of the event path, logged as one

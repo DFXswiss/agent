@@ -435,6 +435,26 @@ The hub then also acts for the repositories of that account; it needs no key, no
 4. Check, within five minutes, in the hub's log: `dfx_app.further ok installation_id=<new> account_id=<new> repositories=<count>`; `dfx_app.further refused` names the reason.
    Way back: the same request with the list without that entry; the first installation is untouched either way.
 
+*Before a repository of such an account becomes a core repository (`when: reached`): does the App reach it already?*
+An entry counts as soon as the release with it is deployed and the App reaches the repository, whichever comes last ([ADR-5847](../adr/5847-the-hub-coordinates-the-repositories-of-dfxserver.md)).
+Any one of these three shows it:
+
+- `agent-platform api GET /v1/orgs/<org_id>/pulls/open-counts`: a repository named in `unreadable` with the reason `not_installed` is not reached.
+- The hub's log, every five minutes: `dfx_app.further ok installation_id=<id> account_id=<id> repositories=<count>`, one line for each further installation; the account of DFXServer is `id` in `https://api.github.com/orgs/DFXServer`.
+- The database, read only: `SELECT repos, read_at FROM hub.installation_reach WHERE org_id = '<org_id>'` names every repository the App reaches.
+
+The order for the repositories of DFXServer, where a guard workflow still returns a ready pull request without a review comment to draft:
+
+- Reached already: remove the guard workflows first, then release; the further installation needs no step.
+- Not reached yet: release and remove the guard workflows in either order, and name the installation last (steps 1 to 4 above).
+
+Check after both: `GET /v1/orgs/<org_id>/pulls/summary` names the repositories with a `read_at`.
+A line `records.takeover repo=<name> number=<n> waits reason=<reason>` names an open pull request whose earlier records are left aside:
+
+- `identity`: GitHub's ID of the repository is not known or differs, so the pull request needs its reviews anew.
+- `off`: a link without a name is set `off`; name it with `agent-platform pr name` or change its setting.
+- `review2`: its clean Review 2 is of a model the approval policy does not count, so it needs a new one.
+
 Never:
 
 - change or clear the installation choice of the provider's organization (`PUT /v1/github-identities/{id}/installation` on its company record of the App), and never give that organization a second company record of the App with another choice;
