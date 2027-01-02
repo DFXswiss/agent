@@ -114,8 +114,8 @@ def agent_act(  # noqa: PLR0917 - the parts of one notification
 
 
 def recovery_notice(connection: psycopg.Connection[Any], user: UUID, now: datetime, passkey: str) -> list[Notification]:
-    """`recovery_finished` for the user: an anonymous recovery added the passkey `passkey`, or - for an account
-    without a passkey (KOR-62) - made the agent `passkey` (its ID) the main orchestrator (no acting agent)."""
+    """`recovery_finished` for the user: an anonymous recovery added the passkey `passkey`, or - with an agent
+    instead (KOR-62, ADR-5003) - let in the agent `passkey` (its ID) as a main orchestrator (no acting agent)."""
     return _insert(connection, user, "recovery_finished", now, agent=None, target=passkey)
 
 

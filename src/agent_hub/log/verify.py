@@ -53,6 +53,11 @@ valid under the user's signing key in the state before the entry. The generation
   by the user's own key, states or changes the kind of an active agent (`log_rights` for anybody else, `log_agent` for
   the kind it already has); an agent that comes back needs the kind its user signed last. Without either the log proves
   no kind (`Principal.access` None).
+- an agent that another agent confirmed (ADR-5003): an entry with `access` may carry `chain`, the agents between the
+  user and the new one (`Principal.via`). `cert` is then the certificate the last of them signed (`v: 4`), and the chain
+  leads back to the user's own signature, each agent in it with full access (`_chain_valid`). That last agent may
+  write the `agent_add` itself (`by`), like the user. Whoever removes an agent as its owner removes every agent it
+  confirmed at the same `seq`, and none of them comes back; a removal by an admin leaves them.
 
 An agent authors every other entry with the rights of its user (`OrgState.acting`); `remove` of a user removes all its
 active agents at the same `seq`; an agent is removed by itself (leaving), its user (or one of the user's agents) or an
@@ -93,11 +98,11 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import cast
+from typing import Any, cast
 
 from agent_hub.crypto import agent as agent_format
 from agent_hub.crypto.encoding import b64u_decode, parse_time
-from agent_hub.crypto.errors import fail
+from agent_hub.crypto.errors import CryptoError, fail
 from agent_hub.log import rotation
 from agent_hub.log.entries import Head, check_log_entry, entry_hash, log_text, signature_valid
 from agent_hub.log.platform import PlatformState
@@ -125,6 +130,40 @@ def _signer(body: Body, own: str) -> str:
     return own if agent is None else agent["pub"]["sig"]
 
 
+def _chain_valid(state: OrgState, parent: Principal, agent: Body) -> bool:
+    """The certificate of an agent that another agent confirmed (ADR-5003, `agent.chained_access`) and its chain: the
+    entry states the kind the certificate names, and every agent of the chain that this log knows is the same agent of
+    the same user, with full access and not revoked. One this log does not know is proven by the chain alone: an agent
+    may join an organization its confirming agent was never in."""
+    chain = cast(list[dict[str, Any]], agent["chain"])
+    for link in chain:
+        known = state.principals.get(link["id"])
+        if known is None:
+            continue
+        same = (known.parent, known.gen, known.kem, known.sig) == (
+            parent.id,
+            link["gen"],
+            link["pub"]["kem"],
+            link["pub"]["sig"],
+        )
+        if not same or known.access != agent_format.ACCESS_FULL or known.removed_by_owner:
+            return False
+    try:
+        access = agent_format.chained_access(
+            b64u_decode(parent.sig),
+            agent["cert"],
+            chain,
+            agent_id=cast(str, agent["id"]),
+            pub=agent["pub"],
+            user_id=parent.id,
+            gen=agent["gen"],
+            stated=chain[0]["id"] in state.principals,  # full access there, as just read
+        )
+    except CryptoError:
+        return False
+    return access == agent["access"]
+
+
 def _cert_valid(user_sig: str, agent: Body, user: str, *, alongside: bool) -> bool:
     """The user's certificate of the agent: a certificate of the current form (`v: 2`, ADR-432) only in an entry that
     adds its agent `alongside`, one of the form of ADR-082 (`v: 1`) in either form of the entry. An entry that states
@@ -143,7 +182,8 @@ def _add_agent(state: OrgState, user: str, agent: Body, seq: int, *, by_agent: b
     """The agent rule of ADR-082 sections 1 and 9.1 and ADR-432 (`log_agent`): without `alongside` the new agent
     replaces every active agent of the user, with it the user's other agents stay. An entry written by the agent
     itself (`by_agent`: an `agent_add` with `by == subject`, or the `agent` member of `genesis`/`accept`) adds it
-    `alongside` only above the generation of every agent of the user in the log; below, only the user adds it."""
+    `alongside` only above the generation of every agent of the user in the log; below, only the user or the agent that
+    confirmed it (ADR-5003) adds it."""
     agent_id, gen, pub = cast(str, agent["id"]), cast(int, agent["gen"]), cast(dict[str, str], agent["pub"])
     alongside = agent.get("alongside") is True
     parent = state.member(user)
@@ -166,7 +206,11 @@ def _add_agent(state: OrgState, user: str, agent: Body, seq: int, *, by_agent: b
         and parent.kind == USER
         and allowed
         and ordered
-        and _cert_valid(parent.sig, agent, user, alongside=alongside)
+        and (
+            _chain_valid(state, parent, agent)
+            if "chain" in agent
+            else _cert_valid(parent.sig, agent, user, alongside=alongside)
+        )
     )
     if not valid:
         fail("log_agent")
@@ -178,11 +222,26 @@ def _add_agent(state: OrgState, user: str, agent: Body, seq: int, *, by_agent: b
     # below it, and its return `alongside` does not take that back (ADR-432 section 1, `wraps.revoked_agents`)
     marked = alongside and (former is None or former.alongside)
     principals[agent_id] = Principal(
-        agent_id, AGENT, AGENT, pub["kem"], pub["sig"], seq, parent=user, gen=gen, alongside=marked, access=access
+        agent_id,
+        AGENT,
+        AGENT,
+        pub["kem"],
+        pub["sig"],
+        seq,
+        parent=user,
+        gen=gen,
+        alongside=marked,
+        access=access,
+        via=_via(agent),
     )
     after = replace(state, principals=principals)
     owed = frozenset(scope for found in replaced for scope in rotation.required_set(state, after, found.id))
     return _owe(after, owed, user) if owed else after
+
+
+def _via(agent: Body) -> tuple[str, ...]:
+    """The agents between the user and the agent an entry adds (`Principal.via`)."""
+    return tuple(link["id"] for link in cast(list[dict[str, Any]], agent.get("chain", [])))
 
 
 def _owe(state: OrgState, scopes: frozenset[Scope], user: str) -> OrgState:
@@ -506,6 +565,10 @@ def _remove(state: OrgState, body: Body, seq: int) -> OrgState:
     # an agent removed by its user, the user's agent or itself is revoked in every log (`wraps.revoked_agents`)
     by_owner = found.parent is not None and state.acting(by) == found.parent
     principals = {**state.principals, subject: replace(found, removed_seq=seq, removed_by_owner=by_owner)}
+    if by_owner:  # an agent ends with every agent between it and its user (ADR-5003), for good
+        for agent in [found for found in principals.values() if subject in found.via]:
+            ended = seq if agent.removed_seq is None else agent.removed_seq
+            principals[agent.id] = replace(agent, removed_seq=ended, removed_by_owner=True)
     for agent in state.agents_of(subject):  # "with its user" (ADR-082 section 9.2), every one of them (ADR-432)
         principals[agent.id] = replace(agent, removed_seq=seq, removed_with_user=True)
     after = replace(
@@ -586,20 +649,21 @@ def _join(state: OrgState, body: Body, entry: Body, seq: int, ctx: _Context) -> 
 
 
 def _agent_add(state: OrgState, body: Body, entry: Body, seq: int) -> OrgState:
-    """`agent_add`: L4 under the user's key (`by == user`) or the agent's own key from the body (`by == subject`, the
-    agent is no principal yet), L8 for an author that is a principal, then the agent rule (`log_agent`)."""
+    """`agent_add`: L4 under the user's key (`by == user`), the agent's own key from the body (`by == subject`, the
+    agent is no principal yet) or the key of the agent that confirmed it (the last of `chain`, ADR-5003), L8 for an
+    author that is a principal, then the agent rule (`log_agent`)."""
     by, subject, user = cast(str, body["by"]), cast(str, body["subject"]), cast(str, body["user"])
     author = state.principals.get(by)
     key = cast(dict[str, str], body["pub"])["sig"] if by == subject else None if author is None else author.sig
     if key is None or not signature_valid(b64u_decode(key), entry["sig"], log_text(body)):
         fail("log_signature")
     _rights(by == subject or cast(Principal, author).active)
-    if by not in (user, subject):
+    if by not in (user, subject, *_via(body)[-1:]):
         fail("log_agent")
     return _add_agent(
         state,
         user,
-        {"id": subject, **{k: body[k] for k in ("pub", "gen", "cert", "alongside", "access") if k in body}},
+        {"id": subject, **{k: body[k] for k in ("pub", "gen", "cert", "alongside", "access", "chain") if k in body}},
         seq,
         by_agent=by == subject,
     )
@@ -626,15 +690,18 @@ def _agent_access(state: OrgState, body: Body) -> OrgState:
     """`agent_access {subject, access}` (ADR-4880): the user states the kind of access of its active agent, for one
     added before the certificate named it, or to change it. Only the user's own key writes it: an agent never sets the
     kind of itself or of another agent, and an admin never that of a member's agent (`log_rights`). A kind the agent
-    already has is `log_agent`."""
+    already has is `log_agent`. An agent that loses full access takes it from every agent it confirmed (ADR-5003)."""
     subject = cast(str, body["subject"])
     found = state.member(subject)
     if found is None or found.kind != AGENT or found.parent != body["by"]:
         fail("log_rights")
     if found.access == body["access"]:
         fail("log_agent")
-    stated = replace(found, access=cast(str, body["access"]))
-    return replace(state, principals={**state.principals, subject: stated})
+    access = cast(str, body["access"])
+    principals = {**state.principals, subject: replace(found, access=access)}
+    if access != agent_format.ACCESS_FULL:
+        principals |= {p.id: replace(p, access=access) for p in state.principals.values() if subject in p.via}
+    return replace(state, principals=principals)
 
 
 Transition = Callable[[OrgState, Body, int, _Context], OrgState]

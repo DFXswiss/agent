@@ -37,7 +37,6 @@ from tests.platform.hub.agents.own import (
     user_uuid,
 )
 from tests.platform.hub.agents.support import (
-    STEP_CONFIRMATION_OFF,
     agent_row,
     certificate,
     gesture_client,
@@ -340,18 +339,6 @@ def test_the_old_form_is_outdated_for_a_browser_and_the_forms_never_mix(world: W
     row = agent_row(hub, agent.agent_id)
     assert row is not None
     assert row["state"] == "open"
-
-
-# a step of the person as built without the person's confirmation (ADR-1750 G1, switch off)
-@STEP_CONFIRMATION_OFF
-def test_an_own_identity_agent_never_confirms(world: World) -> None:
-    hub = world.hub
-    user = world.user()
-    own = own_agent(hub, user, [])
-    successor = paired(hub)
-    body = handover(successor, user.id, user.identity, gen=2).body
-    response = own.agent.client(hub).post("/v1/me/agents", json=body)
-    assert (response.status_code, response.json()) == (403, {"error": "forbidden"})
 
 
 def test_the_agent_of_an_account_alone_confirms_its_successor_in_the_new_form(hub: HubHarness) -> None:

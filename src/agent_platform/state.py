@@ -55,6 +55,8 @@ PENDING_FILE = "pending.json"
 PENDING_KEY_FILE = "pending.key"
 REPLACEMENTS_FILE = "replacements.jsonl"
 TITLES_FILE = "titles.json"
+PASSKEY_PREFIX = "passkey-"
+"""`passkey-<credential_id>.json` (`0600`): the key of a passkey of the agent itself, deleted with the agent's keys."""
 TITLES_MAX = 20_000
 """The most verified task titles `titles.json` keeps (the newest ones)."""
 PARALLEL_REASON = "confirmed in the browser while another pairing completed on this computer (without --replace)"
@@ -232,6 +234,15 @@ class Home:
                 os.unlink(temporary)
             raise
 
+    # --- passkey-<credential_id>.json (ADR-5003) ---
+
+    def save_passkey(self, credential_id: str, data: Mapping[str, Any]) -> Path:
+        """Keep the key of a passkey of the agent itself (`agent_platform.ownpasskey`); its file."""
+        self.ensure_dir()
+        path = self.path / f"{PASSKEY_PREFIX}{credential_id}.json"
+        self._write(path, json.dumps(data, sort_keys=True) + "\n")
+        return path
+
     # --- private keys ---
 
     def store_keys(self, agent_id: str, agent: Identity, key_file: Path | None = None) -> str:
@@ -405,6 +416,6 @@ class Home:
         """Remove the state and the private keys (after `key_revoked`, or before a new pairing)."""
         if where == KEYCHAIN and agent_id is not None:
             run_security(self.security, ["delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", agent_id])
-        for path in (self.key_file, self.state_file):
+        for path in (self.key_file, self.state_file, *self.path.glob(f"{PASSKEY_PREFIX}*.json")):
             with contextlib.suppress(FileNotFoundError):
                 path.unlink()

@@ -81,6 +81,11 @@ These guards belong to the same pull request:
   The guard knows no exception: a step of section 4 is a strict expected failure that names its group, and it turns red when the step is opened, so that the mark goes with the defect.
   Its parts beside it are `route_parity_table.py` (the routes and the kept steps), `route_parity_cases.py`, `route_parity_kept.py` and `route_parity_stage.py`.
 - **The list of section 4:** `tests/platform/test_agent_route_parity_table.py` holds the table of the hub's guard to the entries of section 4 without a database, among the light checks.
+- **The steps that ask for the person:** `tests/platform/test_person_steps.py` reads the source of the hub, among the light checks, and finds every place that asks for a confirmation, a passkey or an approval of the person.
+  Such a place is open to the agent with full access, or its row in `tests/platform/hub/agents/person_steps.py` names the pull request that opens it; a place added in the code alone fails.
+  A row of section 4 that has no pull request yet is open work with a written reason and what follows, and the check fails when the reason is missing.
+  Only a standing rule keeps a step with the person: such a row names its rule, and the check fails when the rule is missing.
+  The [list of these places](../agent-parity-inventory/person-steps.md) is held to the register by the same check.
 - **The web client:** `web/tests/core/swallowed.test.ts` with `web/tests/core/swallowed/scan.ts` fails when a write the hub refused is turned into nothing.
 - **The tool:** `tests/platform/tool/test_refusal_guard.py` fails when a command answers success although a part of its effect was refused; `src/agent_platform/refusals.py` is what every command reports with.
 
@@ -108,62 +113,17 @@ It names what the code did on 2026-12-31, and it only gets shorter.
 A place that is missing here is a defect all the same.
 Each group is opened by a later pull request of its own, unless an entry says otherwise.
 Such a pull request shows that nobody but the person's own agent with full access gains anything: no other user, no ordinary session, no revoked agent, no replayed or altered request.
+The [list of the places that ask for the person](../agent-parity-inventory/person-steps.md) names for every row that is still open the pull request that opens it, or the open work with its reason and what follows.
+One row is no defect: acting as support (D9) stays with the person by the standing rule on secrets, and the list names that rule.
 
 "Confirmation" means the person's single-use confirmation with a fresh passkey gesture ([ADR-1750](1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) gap G1, `agents.scope.ORCHESTRATOR_EXCEPTIONS`).
 Paths without a directory of their own lie in `src/agent_hub/`, and line numbers are those of commit `1d6cc9537c88efc8e22259d0ece5739630b45909`, as in the inventory.
 
 #### Group A: agents, sign-in and keys
 
-- **A1, confirming a further agent.**
-  Place: `agents/routes.py:246`, `agents/store.py:395` and `:473`, `agents/scope.py:81`; the commands `pair`, `agents confirm` and `recover`.
-  Blocks: `POST /v1/me/agents` for every agent of an account with a passkey, also after the confirmation.
-  In the session of the hosted orchestrator the tool refuses `pair`, `register` and `recover` altogether (`src/agent_platform/relay.py:68` to `:70`).
-  Set by: [ADR-056](056-delegated-agent-access.md) section 4a, [ADR-082](082-agent-own-identity.md) sections 6.4, 7 and 8, [ADR-563](563-one-account-model.md) section 10.4.
-- **A2, revoking agents.**
-  Place: `agents/scope.py:82` and `:83`.
-  Blocks: `DELETE /v1/me/agents` and `DELETE /v1/me/agents/{agent_id}` until the confirmation.
-  Set by: [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) section 3, ADR-1750 section 5.
-- **A3, making a session the main orchestrator, its handover, and the first start of the hosted orchestrator.**
-  Place: `agents/orchestrator.py:215` and `:503`, `agents/scope.py:111` and `:115`.
-  Blocks: `POST /v1/sessions/{session}/orchestrator` and `POST /v1/agent-pairings/{pairing_id}/orchestrator-handover` for every agent, also after the confirmation.
-  Set by: ADR-082 sections 6.4 and 8, [ADR-320](320-hosted-orchestrator.md) section 2, [ADR-763](763-one-hosted-orchestrator-per-user.md).
-- **A4, adding a passkey.**
-  Place: `agents/scope.py:63` and `:64`, `auth/register.py:148` and `:187`; the command `passkey add` only opens the settings page.
-  Blocks: `POST /v1/passkeys/register/begin` and `/finish` for every agent, and in the session of the hosted orchestrator the command as well (`src/agent_platform/relay.py:76`).
-  Set by: ADR-056 section 4, ADR-563 section 10.5.
-- **A5, removing a passkey.**
-  Place: `agents/scope.py:85`.
-  Blocks: `DELETE /v1/passkeys/{credential_id}` until the confirmation.
-  Set by: ADR-1528 section 3, ADR-1750 section 5.
-- **A6, the recovery code and the recovery to a new agent.**
-  Place: `agents/scope.py:65`, `auth/recovery.py:229`; the command `recovery new` opens the settings page for an agent with an identity of its own.
-  Blocks: `POST /v1/me/recovery/begin` for every agent, and `POST /v1/recovery/finish` with an agent on an account with a passkey.
-  In the session of the hosted orchestrator the tool refuses `recovery new` altogether (`src/agent_platform/relay.py:77`).
-  Set by: ADR-056 section 4, ADR-1528 section 3, [ADR-071](071-agent-own-account.md) section 3.
-- **A7, key bundles and the rotation of the credential key.**
-  Place: `agents/scope.py:97` and `:99`.
-  Blocks: `PUT /v1/me/bundles/{slot}` and `POST /v1/me/credentials/rotate` until the confirmation.
-  Set by: ADR-1528 section 3, ADR-1750 section 5.
-- **A8, appointing an admin through the hosted orchestrator.**
-  Place: `orgs/routes.py:504`, also called by `invites/routes.py:77`.
-  Blocks: an entry or an invitation that makes an admin, until the confirmation; a locally connected agent is not affected.
-  Set by: ADR-1528 section 3, ADR-1750 section 5.
-- **A9, confirming an organization.**
-  Place: `orgs/routes.py:518`; the command `org catch-up --trust`, which takes the exact name only the person confirms.
-  Blocks: a `trust` entry at `POST /v1/orgs/{org}/log` until the confirmation.
-  Set by: ADR-082 section 9.1 as far as it asks the person instead of their active agent, ADR-1528 section 3, ADR-1750 section 5.
-- **A10, the step confirmation itself.**
-  Place: `agents/scope.py:67`, `stepconfirm/gate.py:255`.
-  Blocks: `POST /v1/me/step-confirmations/{confirmation_id}/confirm` for every agent.
-  Set by: ADR-1750 section 5.
-- **A11, approving held messages, mails and sessions.**
-  Place: `agents/scope.py:101` and `:103`.
-  Blocks: `PUT /v1/vault/items/{id}/confirmations/{operation}` and `PUT /v1/vault/items/{id}/vm/sessions/{session}` until the confirmation.
-  Set by: [ADR-904](904-hosted-session-with-the-owners-full-capabilities.md) decision 9, ADR-1528 section 3.
-- **A12, the settings of those approvals.**
-  Place: `agents/scope.py:105` to `:109`.
-  Blocks: `PUT /v1/vault/items/{id}/vm`, `PUT /v1/vault/items/{id}/send` and `PUT /v1/mailboxes/{id}/write` until the confirmation.
-  Set by: ADR-904 decisions 8 and 9, ADR-1528 section 3.
+[ADR-5003](5003-the-steps-on-agents-sign-in-and-keys-are-open-to-the-full-access-agent.md) opened the whole group, A1 to A12.
+Four of them have a form of their own for the agent (its section 8): a passkey (A4), a recovery code (A6), the key bundle of a passkey (A7) and the step confirmation (A10).
+The steps still behind the confirmation are named in the groups B and C.
 
 #### Group B: production
 
@@ -220,6 +180,12 @@ Paths without a directory of their own lie in `src/agent_hub/`, and line numbers
 C3 and C4 ask for the ability alone.
 The working rules on who merges into `main` without an order stay as they are (section 2).
 
+What a person can do directly on github.com is possible for that person, and so for the person's agent with full access through the platform.
+The platform is never stricter than GitHub for them.
+The platform's ban on deleting binds what the built software does by itself, not what a user or an administrator orders.
+A merge into a production branch keeps its normal way.
+Pull request #5610 opens the deleting of a branch, and pull requests that follow it open the other acts of C2 with a general request to GitHub.
+
 #### Group D: screens, bridges, secrets and the remaining differences
 
 - **D1, the pass to a screen.**
@@ -239,6 +205,7 @@ The working rules on who merges into `main` without an order stay as they are (s
   Blocks: `PUT /v1/me/host`, `POST /v1/me/host/poll`, `POST /v1/me/host/answer` and `PUT /v1/workgroups/{wg}/host`.
   In its session the tool refuses `host on`, `off`, `release`, `confirm`, `allow` and `revoke` as well (`src/agent_platform/relay.py:84` to `:89`).
   Set by: ADR-904 section 4, ADR-1528 section 3.
+  The protection level of the person's own laptop is the person's to set, and so their agent's with full access; pull request #5576 opens it.
 - **D5, showing the password of the organization's mail provider login.**
   Place: `credentials/routes.py:860`, `src/agent_platform/account.py:71`.
   Blocks: `POST /v1/orgs/{org}/kas/reveal` for every agent with an identity of its own.
@@ -260,6 +227,8 @@ The working rules on who merges into `main` without an order stay as they are (s
   Place: the rows `support-area` and `support-read-write`.
   Blocks: the agent of a support person reaches no workgroup released to support.
   Set by: [ADR-096](096-support-release.md) section 6, which left the case open.
+  Stays with the person: the DFX credentials stay protected with the person's hardware key, which is the standing rule on secrets.
+  No pull request opens this step, and it is no defect of this list.
 - **D10, the consents of a new provider account.**
   Place: `src/agent_runner/login/requests.py:594`.
   Blocks: the consents in an agent's request are dropped, and only the runner's log says so.
@@ -336,6 +305,10 @@ The platform then offers the closest possible way and names it.
   Its operator writes it there by hand, for a person's key as for an agent's.
 - **A key with a passphrase or on hardware that asks for a touch.**
   Closest way: a listed key of the agent's own.
+  The DFX credentials stay protected with the person's hardware key by the standing rule on secrets, so acting as support (D9) stays with the person.
+- **What GitHub allows the person.**
+  GitHub decides what an account may do there, and the platform is never stricter than GitHub for a person and their agent with full access.
+  A merge into a production branch keeps its normal way.
 - **What exists only in a browser**, such as its own session or its push subscription.
   Closest way: the agent's own key and `notifications list`.
 

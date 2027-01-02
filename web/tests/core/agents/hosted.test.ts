@@ -195,7 +195,7 @@ beforeEach(() => {
   mocks.checkSessionPairing.mockResolvedValue({ pairingId: PAIRING, expiresAt: Number.MAX_SAFE_INTEGER });
   mocks.pairingGen.mockResolvedValue(2);
   mocks.preparePairing.mockResolvedValue({ pairingId: PAIRING });
-  mocks.confirmPairing.mockResolvedValue(undefined);
+  mocks.confirmPairing.mockImplementation(async (_context, prepared) => prepared);
   mocks.handOver.mockResolvedValue(undefined);
 });
 

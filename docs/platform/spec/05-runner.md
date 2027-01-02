@@ -7441,7 +7441,8 @@ end (`03-api.md` §4 and §6); this section is the runner's, the guest's and the
    `{session_id, user_id, requested_at, requested, pairing:{pairing_id, state, expires_at, handover:{ct, sig}|null}}`.
    It accepts the handover only when `session_id` and `pairing_id` are its own row, `user_id` is the session's task
    owner, the task owner is an active user of the session's organization in the runner's **verified** log and `sig`
-   verifies under that user's signing key over `P‖"orchestrator-handover\0"‖canonical({"ct","pairing","session"})`.
+   verifies under the signing key of who confirmed the session's agent (that user, or the last agent of the `chain` in
+   the verified log, which must be an active agent with full access of that user, ADR-5003 section 5) over `P‖"orchestrator-handover\0"‖canonical({"ct","pairing","session"})`.
    Anything else is refused (log line `handover_refused`, the pairing stays `registered`).
    A hub therefore cannot hand
    the session an account of its choosing.

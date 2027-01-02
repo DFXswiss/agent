@@ -395,6 +395,20 @@ describe('account-level notifications of an agent (11-agent-access.md section 8)
         params: { agent: 'Claude Code' },
       });
     }
+    // the acts of an agent the person looks at themselves have a sentence of their own, every other act the common one
+    for (const [target, key] of [
+      ['passkey_add:cred', 'agent_act.passkey_add'],
+      ['bundle_replace:', 'agent_act.bundle_replace'],
+      ['recovery_new:u', 'agent_act.recovery_new'],
+      ['step_confirm:x', 'agent_act'],
+    ]) {
+      const message = notificationMessage(
+        change({ action: 'agent_act', agent: AGENT, target: target! }),
+        NAMES,
+        FALLBACK,
+      );
+      expect(message.key).toBe(`notifications.text.agent.${key}`);
+    }
     expect(notificationMessage(change(null), NONE, FALLBACK)).toEqual({
       key: 'notifications.text.agent.unknown',
       params: { agent: 'an agent' },
@@ -419,6 +433,7 @@ describe('account-level notifications of an agent (11-agent-access.md section 8)
         remote: true,
         ownIdentity: false,
         heldIdentity: false,
+        passkeys: 0,
         gen: null,
         revokedReason: null,
         sessionId: null,

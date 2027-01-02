@@ -57,6 +57,8 @@ class Ceremony:
     invite_id: str | None
     hub_value: bytes | None = field(repr=False)
     pairing_id: uuid.UUID | None = None
+    agent_id: uuid.UUID | None = None
+    """The agent that began an `add_passkey` ceremony for a credential of its own (ADR-5003)."""
 
 
 def relying_party(config: HubConfig) -> RelyingParty:
@@ -140,6 +142,7 @@ def insert_ceremony(
     invite_id: str | None = None,
     hub_value: bytes | None = None,
     pairing_id: uuid.UUID | None = None,
+    agent_id: uuid.UUID | None = None,
 ) -> Ceremony:
     """Store a new ceremony in the caller's transaction; its challenge is the hub value for a login, else 32 random
     bytes. A login ceremony may carry the agent pairing it confirms (ADR-056). A `begin` that writes other rows as well
@@ -153,10 +156,11 @@ def insert_ceremony(
         invite_id=invite_id,
         hub_value=hub_value,
         pairing_id=pairing_id,
+        agent_id=agent_id,
     )
     connection.execute(
         "INSERT INTO hub.ceremony (id, kind, challenge, user_id, invite_id, hub_value, created_at, expires_at,"
-        " pairing_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        " pairing_id, agent_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (
             ceremony.id,
             kind,
@@ -167,6 +171,7 @@ def insert_ceremony(
             now,
             now + timedelta(seconds=CEREMONY_SECONDS),
             pairing_id,
+            agent_id,
         ),
     )
     return ceremony
@@ -184,7 +189,7 @@ def take_ceremony(
     kind, wrong caller)."""
     with transaction(pool) as connection:
         row = connection.execute(
-            "SELECT id, kind, challenge, user_id, invite_id, hub_value, pairing_id FROM hub.ceremony"
+            "SELECT id, kind, challenge, user_id, invite_id, hub_value, pairing_id, agent_id FROM hub.ceremony"
             " WHERE id = %s AND used_at IS NULL AND expires_at > %s FOR UPDATE",
             (uuid.UUID(ceremony_id), now),
         ).fetchone()
@@ -251,7 +256,7 @@ def consumed(
     with transaction(pool) as connection:
         active = connection.execute(user_lock, (user_id,)).fetchone() is not None
         row = connection.execute(
-            "SELECT id, kind, challenge, user_id, invite_id, hub_value, pairing_id FROM hub.ceremony"
+            "SELECT id, kind, challenge, user_id, invite_id, hub_value, pairing_id, agent_id FROM hub.ceremony"
             " WHERE id = %s AND used_at IS NULL AND expires_at > %s FOR UPDATE SKIP LOCKED",
             (uuid.UUID(ceremony_id), now),
         ).fetchone()
@@ -270,7 +275,8 @@ def consumed(
 
 
 def _ceremony(row: Sequence[Any]) -> Ceremony:
-    """A `Ceremony` of the columns `id, kind, challenge, user_id, invite_id, hub_value, pairing_id`."""
+    """A `Ceremony` of the columns `id, kind, challenge, user_id, invite_id, hub_value, pairing_id,
+    agent_id`."""
     return Ceremony(
         id=row[0],
         kind=row[1],
@@ -279,6 +285,7 @@ def _ceremony(row: Sequence[Any]) -> Ceremony:
         invite_id=row[4],
         hub_value=None if row[5] is None else bytes(row[5]),
         pairing_id=row[6],
+        agent_id=row[7],
     )
 
 
@@ -292,8 +299,8 @@ def purge_ceremonies(pool: Pool, now: datetime) -> int:
 
 
 def lock_credential_id(connection: Any, credential_id: bytes) -> None:
-    """Hold the one writer of a credential ID across the sign-in and the approval passkeys until the end of the
-    transaction, so two registrations of the same ID never both commit (ADR-849 section 5). It never waits (ADR-1191
+    """Hold the one writer of a credential ID across the sign-in, the approval and the agents' passkeys until the end of
+    the transaction, so two registrations of the same ID never both commit (ADR-849 section 5). It never waits (ADR-1191
     section 7): a registration of the same ID that runs at this moment already holds it, and this one is
     `credential_invalid`."""
     digest = hashlib.sha256(b"agent.dfx.swiss credential id\0" + credential_id).digest()

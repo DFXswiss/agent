@@ -17,7 +17,7 @@ account, whatever its methods. §9.14 (company GitHub accounts) amended by
 §9.14 (the tool's `credentials.read_record`) amended by [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md)
 §3: for the kind `telegram_bot` it also admits a device entitled to the owner's `CK` as author.
 Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): sections 6.4, 7 and 8 are superseded where they keep a step for the person against their own agent with full access, and so is the demand of section 9.1 that the person confirms an organization; the protections of section 9 against a revoked or replaced agent stay.
-Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, A1, A3 and A9).
+[ADR-5003](5003-the-steps-on-agents-sign-in-and-keys-are-open-to-the-full-access-agent.md) opened it.
 
 - [KONZEPT](../KONZEPT.md): [Idee 30](../KONZEPT.md#k-idee-30), [Idee 34](../KONZEPT.md#k-idee-34), [A3](../KONZEPT.md#a-3), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no

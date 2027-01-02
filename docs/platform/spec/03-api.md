@@ -308,7 +308,8 @@ The hub is operated as exactly one process
   - Request → Response: `{invite_id}` (refused with `invite_unknown` if the invitation is used, revoked, expired, already has a `registered_user` or has no known `pk_inv`;
     the binding happens at `finish` with `inv_sig`, ADR-043) or `{add:true,assertion:{ceremony_id,credential_id,authenticator_data,client_data_json,signature}}` (a further passkey:
     `assertion` of an active own passkey over a `POST /v1/me/recovery/begin` challenge, checked as for the recovery-code replacement – a foreign, used or expired ceremony `400 ceremony_invalid`, a credential that is no active own passkey `credential_invalid`, the assertion like a login, counter included; without it `403 forbidden`;
-    the finished add notifies the user, `passkey_added`) → `{ceremony_id,user_id,options}` (`PublicKeyCredentialCreationOptions` JSON: rp, user id = `user_id` bytes, challenge, `pubKeyCredParams` `[{type:"public-key",alg:-7}]` only (ES256/P-256, the only algorithm the reused `agent_core.passkey` verification accepts), `authenticatorSelection{residentKey:"required",userVerification:"required"}`,
+    the finished add notifies the user, `passkey_added`); an agent with full access sends `{add:true}` without `assertion` and registers a passkey of its own (ADR-5003 section 8): it signs in that agent alone and ends with it, and the user gets `agent_act`, `passkey_add`
+    → `{ceremony_id,user_id,options}` (`PublicKeyCredentialCreationOptions` JSON: rp, user id = `user_id` bytes, challenge, `pubKeyCredParams` `[{type:"public-key",alg:-7}]` only (ES256/P-256, the only algorithm the reused `agent_core.passkey` verification accepts), `authenticatorSelection{residentKey:"required",userVerification:"required"}`,
     `extensions.prf.eval.first`, timeout 300000)
 - Endpoint: `POST /v1/passkeys/register/finish`
   - Right: anon / user
@@ -321,7 +322,9 @@ The hub is operated as exactly one process
   - Request → Response: `{pairing_id?}` → `{ceremony_id,hub_value,options}` (allowCredentials empty; UV required; `pairing_id`: the login confirms that agent pairing, `11-agent-access.md` §5)
 - Endpoint: `POST /v1/passkeys/login/finish`
   - Right: anon
-  - Request → Response: `{ceremony_id,certificate:{statement,credential_id,authenticator_data,client_data_json,signature}}` → `{user_id,key_id,expires_at,bundle_ct?,prf_expected:bool}`; verification by `certificate.verify_certificate` + `check_counter`
+  - Request → Response: `{ceremony_id,certificate:{statement,credential_id,authenticator_data,client_data_json,signature}}` → `{user_id,key_id,expires_at,bundle_ct?,staged_ct?,prf_expected:bool}`; verification by `certificate.verify_certificate` + `check_counter`
+  - `staged_ct`: a key bundle the user's agent made for this passkey (ADR-5003 section 8); the client opens it, compares the identity in it, and writes the one that holds with `PUT /v1/me/bundles/{slot}`
+  - The passkey of an agent itself opens a session of that agent: no `bundle_ct`, `prf_expected` false, and never for a login with `pairing_id` (`400 credential_invalid`)
 - Endpoint: `POST /v1/recovery/begin`
   - Right: anon
   - Request → Response: `{recovery_id}` → `{user_id,bundle_ct,challenge}`
@@ -329,7 +332,7 @@ The hub is operated as exactly one process
   - Right: anon
   - Request → Response: `{user_id,challenge,proof}` → `{ceremony_id,options}` (registration of a new passkey; continue with `register/finish`, then login).
     A `recovery` ceremony carrying `hub_value` (the proof ceremony of `recovery/begin`) is refused by `register/finish` with `400 ceremony_invalid` before it is consumed (KOR-01, A-14).
-    With `agent` (an account without a passkey, KOR-62): `proof` over the recover text and the new agent becomes the main orchestrator → `{user_id,agent_id}` (`11-agent-access.md` §4, §5.5)
+    With `agent` (KOR-62, ADR-5003): `proof` over the recover text and the new agent becomes a main orchestrator; only on an account without a passkey it replaces the others → `{user_id,agent_id}` (`11-agent-access.md` §4, §5.5)
 - Endpoint: `POST /v1/session/end`
   - Right: user
   - Request → Response: `{}` → `{}`
@@ -359,6 +362,7 @@ The hub is operated as exactly one process
 - Endpoint: `POST /v1/me/recovery/begin`
   - Right: user
   - Request → Response: `{}` → `{ceremony_id,challenge,options}` (ceremony `recovery_rotate`, 300 s, one attempt; `options` as for login; KOR-01); its assertion authorises one recovery-code replacement, one `register/begin {add:true}`, one `POST /v1/me/approval-passkeys/register/begin` (section 4.1b) or one step confirmation (below)
+  - An agent with full access orders a new recovery code with it (ADR-5003 section 8): the user gets `agent_act`, `recovery_new`, and makes the code in their own client; the answer has the same form, but no assertion over its challenge is ever accepted
 - Endpoint: `GET /v1/me/orchestration`
   - Right: user, never the agent of an ordinary session (`403 mode_needs_instruction`)
   - Request → Response: optional `repo` and `number` → `{caller,claim,leads,leads_cut,watched,watched_cut}`: which orchestrator of the user runs the passes, who leads which task or pull request until when, and the watched tasks; with `repo` and `number` only the lead that decides for this pull request (`contracts/changes/ORCHESTRATOR-CLAIM.md`, ADR-2807)
@@ -387,17 +391,23 @@ The hub is operated as exactly one process
   - Right: as for the read
   - Request → Response: `{q, sort?, before?, limit?}` → one page of the read without `total`: the confirmations whose method, route or target holds `q` (§1, contracts/changes/LISTS-VIEWS.md)
 - Endpoint: `POST /v1/me/step-confirmations/{confirmation_id}/confirm`
-  - Right: user, a browser session only (an entry of `agents.scope.EXCEPTIONS`; for an agent with full access a defect to be opened, ADR-4749 section 4, A10)
+  - Right: user; a browser session with `assertion`, an agent with full access with `proof` and only for its own request on a step of `agents.scope.AGENT_PROVEN_STEPS` (else `403 forbidden`, `human_only`; ADR-5003 section 8)
   - Request → Response: `{assertion}` (a fresh assertion over the challenge of `POST /v1/me/recovery/begin`, checked as for `register/begin {add:true}`) → the confirmation with `outcome` `confirmed`; another user's or an unknown one `404 not_found`, a decided or expired one `409 conflict`;
-    for a confirmation with an `act` also `request`, the device request `github.person_act` (§4.10) the person sealed for exactly that act (`400 request_invalid` without it, and with it for another step)
+    for a confirmation with an `act` also `request`, the device request `github.person_act` (§4.10) the person sealed for exactly that act (`400 request_invalid` without it, and with it for another step);
+    or `{proof:{proof_id,signature}}`: the agent's signature over the challenge of the route below; a used, expired or voided one confirms nothing
+- Endpoint: `POST /v1/agent/step-confirmations/{confirmation_id}/proof`
+  - Right: an agent with full access, for its own open request
+  - Request → Response: `{}` → `{proof_id,act,agent,person,target,content,challenge,expires}`: a single-use challenge (ADR-4880, `04-crypto.md`) whose `content` is the SHA-256 over the confirmation, its method, its target and the hash of the exact body;
+    another agent's confirmation `404 not_found`, a decided or expired one `409 conflict`, a step the person alone confirms `403 forbidden` (`human_only`)
 - Endpoint: `POST /v1/me/step-confirmations/{confirmation_id}/decline`
   - Right: user
   - Request → Response: `{}` → the confirmation with `outcome` `declined`; the gate refuses its request `403 forbidden` (`confirmation_declined`) until it expires
-  - Notes: while the feature is on, an active agent of an account with a passkey gets `403 confirmation_required` `{confirmation_id, expires_at}` on a step of `agents.scope.ORCHESTRATOR_EXCEPTIONS` and on a trust entry of `POST /v1/orgs/{org}/log` until the person confirmed exactly that request (method, path with query, SHA-256 of the body), which then passes once within five minutes;
-    the hosted orchestrator also on an entry that makes an admin of an organization (ADR-1528 section 3), whose `fields` then name `makes_admin` and, except for an invitation, the `account`.
-    That is the built state and for an agent with full access a defect to be opened: its own signature takes the place of the person's confirmation (ADR-4749 section 4, groups A to C)
+  - Notes: while the feature is on, an active agent of an account with a passkey gets `403 confirmation_required` `{confirmation_id, expires_at, agent_proof?}` on a step of `agents.scope.ORCHESTRATOR_EXCEPTIONS` until the person confirmed exactly that request (method, path with query, SHA-256 of the body), which then passes once within five minutes;
+    the steps of `agents.scope.FULL_ACCESS_STEPS`, a trust entry and an entry that makes an admin need none: an agent with full access takes them with its own proof (ADR-5003, `11-agent-access.md`).
+    `agent_proof: true` names a step that the agent confirms itself with the proof above; for every other one that is the built state and for an agent with full access a defect to be opened (ADR-4749 section 4, groups B and C)
 - Endpoint: `PUT /v1/me/bundles/{slot}`
   - Right: user
+  - An agent with full access (ADR-5003 section 8): a `passkey:` bundle is staged beside the one in force until the user's client settles it at the next sign-in with that passkey (`staged_ct`); `recovery` only on an account without a passkey (else `403 forbidden`, `human_only`)
   - Request → Response: `{bundle_ct}` → `{}`; slot must be `passkey:<own credential>` or `recovery` (recovery replace requires `{new_recovery_id}` and either `assertion{ceremony_id,credential_id,authenticator_data,client_data_json,signature}` – an active own passkey over a `recovery_rotate` challenge, checked like a login, counter included – or, without it,
     once after a finished recovery whose registration added a passkey, by a browser session signed in with that passkey (else `403 forbidden`); a foreign, used or expired ceremony is `400 ceremony_invalid`, a credential that is no active own passkey `credential_invalid`; audited `auth.recovery {step:"rotate"}`; KOR-01, `04-crypto.md` §5.5)
 - Endpoint: `DELETE /v1/passkeys/{credential_id}`
@@ -599,7 +609,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
 - Endpoint: `POST /v1/orgs/{org}/invites`
   - Right: org:admin
   - Request → Response: `{entry` (log `invite` entry)`,package_ct}` → `{invite_id,seq}` (atomic with the log append);
-    an admin's invitation (`role` `admin`) from an agent paired to a platform session needs the person's step confirmation (§4.1, ADR-1528 section 3): `403 confirmation_required`, and `403 forbidden` with `detail.reason` `human_only` where none is possible
+    an admin's invitation (`role` `admin`) is taken of an agent with full access with its own proof (ADR-5003); an agent that acts as a session gets `403 forbidden` with `detail.reason` `human_only`
     (for the hosted orchestrator a defect to be opened, ADR-4749 section 4, A8)
 - Endpoint: `GET /v1/orgs/{org}/invites`
   - Right: org:admin
@@ -681,7 +691,8 @@ The platform never writes an allowed-signers list: the line of a retired approva
     a batch with a `wg_create` names `session_vm_cpus`, the size of the session VM of every workgroup it creates (`13-work-vm.md` §2; missing, outside 1 to 12 or a size name `400 vm_size_invalid`), a batch without one names none (`400 request_invalid`);
     hub runs L1–L8, W3, E1–E9, the rotation obligation (`rotation_required` if the batch does not contain exactly the rotate set R of `04-crypto.md` §4.7) and, for `device_assign`/`device_assign_org` with `platform_seq`, the platform-access rule (`platform_access_denied` unless `org.platform_access`);
     an added `device_assign_org` (or an added device in an org that uses one) only when every active device member of the org announced `log.org_assign` (`409 peer_outdated`, ADR-075 §5); every entry is the caller's: an own-identity agent's entries are `by` the agent (or its user's `accept` carrying it as the `agent` member), anything else `403 forbidden` (ADR-082);
-    an entry of an agent paired to a platform session that makes an admin (`admit` or `role` with `admin`) needs the person's step confirmation as at `POST /v1/orgs/{org}/invites` (for the hosted orchestrator a defect to be opened, ADR-4749 section 4, A8), one such entry per batch and none beside a `trust` entry (`400 request_invalid`)
+    an entry that makes an admin (`admit` or `role` with `admin`) and a `trust` entry are taken of an agent with full access with its own proof (ADR-5003): the hub audits `agent.proof` (`proof: agent_key`) and tells the person;
+    an agent that acts as a session gets `403 forbidden` with `detail.reason` `human_only` for an entry that makes an admin
 - Endpoint: `GET /v1/wraps`
   - Right: user
   - Request → Response: `?scope=&scope_id=&epoch=` → wraps where recipient = me (an own-identity agent: recipient = the agent, ADR-082)
@@ -1476,7 +1487,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: task:write
   - Request → Response: `{action:"interrupt"|"stop"}` → `{}`; the hint `session.control` may be lost, so neither action depends on it (CONTROL-DELIVERY): `stop` moves a session with a device to `stopping` at once (every reconcile of the device stops it), an `interrupt` of a `working` session stays in the device state (`interrupt_at`) while the turn it was sent to lasts
 - Endpoint: `POST /v1/sessions/{session}/orchestrator`, `GET` the same
-  - Right: owner (the request: browser session of the task owner only; the `GET` also the owner's agent with full access, never the agent of a session)
+  - Right: owner (the task owner's browser session or their agent with full access and its own identity, ADR-5003; never the agent of a session)
   - Request → Response: the session as the user's main orchestrator on DFX hardware (KOR-57, ADR-082 §6): request → `{session_id,device_id,available,reason,requested_at,pairing}`, `409 orchestrator_unavailable`; `11-agent-access.md` §4 and §11
 - Endpoint: `GET /v1/sessions/{session}`
   - Right: task:read

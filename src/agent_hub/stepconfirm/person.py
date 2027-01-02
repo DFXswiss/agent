@@ -7,13 +7,13 @@
   For the web client and for the user's agents alike, each with the agent whose request it is, the step (method and
   route template), its concrete target, the decisive fields of its body (`gate.decisive`: what the person decides, for
   example `allow` or `confirm`) and its times.
-- `confirm` (`POST /v1/me/step-confirmations/{id}/confirm {assertion}`, a browser session only: the route is an entry of
-  `agents.scope.EXCEPTIONS`): the fresh passkey assertion of a `recovery_rotate` ceremony, checked exactly as before a
-  further passkey is added (`agent_hub.auth.passkeys_manage.begin_add`: `recovery_code.take` consumes the caller's open
-  ceremony in a commit of its own, one attempt per challenge, then `recovery_code.verify_assertion` checks it like a
-  sign-in against an active passkey of the caller and keeps its counter); then the open, unexpired confirmation of the
-  caller becomes `confirmed` with the confirming passkey (`proven_by`). A confirmation of another user or an unknown
-  one is `404 not_found`, a decided or expired one `409 conflict`.
+- `confirm` (`POST /v1/me/step-confirmations/{id}/confirm {assertion}`, a browser session only; an agent confirms with
+  its own proof, `confirm_proven`): the fresh passkey assertion of a `recovery_rotate` ceremony, checked exactly as
+  before a further passkey is added (`agent_hub.auth.passkeys_manage.begin_add`: `recovery_code.take` consumes the
+  caller's open ceremony in a commit of its own, one attempt per challenge, then `recovery_code.verify_assertion` checks
+  it like a sign-in against an active passkey of the caller and keeps its counter); then the open, unexpired
+  confirmation of the caller becomes `confirmed` with the confirming passkey (`proven_by`). A confirmation of another
+  user or an unknown one is `404 not_found`, a decided or expired one `409 conflict`.
   For an act of the person on GitHub (`gate.ACT`) the body also carries `request`, the device request the person's
   browser sealed for exactly the shown act; without it, or with one for any other step, it is `400 request_invalid`
   before the ceremony is consumed. The pull request of the act is read anew, so the act meets fresh facts.
@@ -26,12 +26,13 @@ Both decisions are audited as `auth.step_confirmation` (`gate.audit`); the rows 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
 from psycopg.types.json import Jsonb
 
+from agent_hub.auth.keys import Principal
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
@@ -42,6 +43,7 @@ from agent_hub.me.recovery_code import RecoveryAssertion
 from agent_hub.orgs.routes import parse_id
 from agent_hub.personacts import outside
 from agent_hub.requests.store import envelope_too_large
+from agent_hub.stepconfirm import agent
 from agent_hub.stepconfirm.gate import audit
 
 Connection = psycopg.Connection[Any]
@@ -159,6 +161,30 @@ def confirm(
         if envelope is not None:
             _read_anew(connection, user, row, now)
         return _decide(connection, user, row, outcome="confirmed", proven_by=proven_by, now=now, envelope=envelope)
+
+
+def confirm_proven(
+    context: HubContext, principal: Principal, ident: UUID, proof_id: UUID, signature: str
+) -> dict[str, Any]:
+    """`POST /v1/me/step-confirmations/{id}/confirm {proof}`: the agent with full access confirms its own request on a
+    step of `agents.scope.AGENT_PROVEN_STEPS` (`agent_hub.stepconfirm.agent`)."""
+    now, user = context.clock(), cast(UUID, principal.principal_id)
+    agent_id = cast(UUID, principal.attributes["agent_id"])
+    with transaction(context.pool) as connection:
+        method, route = agent.decide(connection, principal, ident, proof_id, signature, now)
+        audit(
+            connection,
+            user=user,
+            confirmation=ident,
+            step="confirmed",
+            method=method,
+            route=route,
+            agent=agent_id,
+            now=now,
+            acting=True,
+        )
+        row = connection.execute(f"SELECT {_COLUMNS} FROM hub.step_confirmation WHERE id = %s", (ident,)).fetchone()
+    return {**_view(tuple(row or ())), "outcome": "confirmed"}
 
 
 def decline(context: HubContext, user: UUID, ident: UUID) -> dict[str, Any]:

@@ -89,9 +89,7 @@ class Registration:
     flags: int
 
 
-def check_client_data(
-    client_data_json: bytes, *, expected_type: str, challenge: bytes, origin: str
-) -> None:
+def check_client_data(client_data_json: bytes, *, expected_type: str, challenge: bytes, origin: str) -> None:
     """Section 4.1, steps 1 to 5, on the exact bytes the browser returned.
 
     Steps 1 and 2 fail with `client_data_invalid`, step 3 with `challenge_mismatch`, steps 4 and 5
@@ -112,36 +110,35 @@ def check_client_data(
         raise PasskeyRefusal(ORIGIN_MISMATCH)
 
 
-def _check_head(authenticator_data: bytes, rp_id: str) -> AuthenticatorData:
-    """Section 4.2 steps 1 to 5; step 1 runs before any byte is read."""
+def _check_head(authenticator_data: bytes, rp_id: str, *, gesture: bool = True) -> AuthenticatorData:
+    """Section 4.2 steps 1 to 5; step 1 runs before any byte is read. Without `gesture` steps 3 and 4 (UP and UV) are
+    left out: the credential belongs to a program, whose data claims no person's touch (ADR-5003)."""
     if len(authenticator_data) < AUTHENTICATOR_DATA_HEAD_BYTES:
         raise PasskeyRefusal(AUTHENTICATOR_DATA_INVALID)
     expected = sha256(rp_id.encode("utf-8"))
     if not hmac.compare_digest(authenticator_data[:RP_ID_HASH_BYTES], expected):
         raise PasskeyRefusal(RP_ID_MISMATCH)
     flags = authenticator_data[FLAGS_OFFSET]
-    if not flags & FLAG_UP:
+    if gesture and not flags & FLAG_UP:
         raise PasskeyRefusal(USER_PRESENCE_MISSING)
-    if not flags & FLAG_UV:
+    if gesture and not flags & FLAG_UV:
         raise PasskeyRefusal(USER_VERIFICATION_MISSING)
     if flags & FLAG_BS and not flags & FLAG_BE:
         raise PasskeyRefusal(AUTHENTICATOR_DATA_INVALID)
-    sign_count = int.from_bytes(
-        authenticator_data[COUNTER_OFFSET:AUTHENTICATOR_DATA_HEAD_BYTES], "big"
-    )
+    sign_count = int.from_bytes(authenticator_data[COUNTER_OFFSET:AUTHENTICATOR_DATA_HEAD_BYTES], "big")
     return AuthenticatorData(flags=flags, sign_count=sign_count)
 
 
-def check_sign_in_authenticator_data(authenticator_data: bytes, rp_id: str) -> AuthenticatorData:
+def check_sign_in_authenticator_data(
+    authenticator_data: bytes, rp_id: str, *, gesture: bool = True
+) -> AuthenticatorData:
     """Section 4.2 steps 1 to 6 for a sign-in (V5 to V9).
 
     Step 6: flag AT not set; without flag ED exactly 37 bytes. With ED the bytes after the first 37
-    are not parsed; the signature covers them.
+    are not parsed; the signature covers them. `gesture` as in `_check_head`.
     """
-    head = _check_head(authenticator_data, rp_id)
-    if head.flags & FLAG_AT or (
-        not head.flags & FLAG_ED and len(authenticator_data) != AUTHENTICATOR_DATA_HEAD_BYTES
-    ):
+    head = _check_head(authenticator_data, rp_id, gesture=gesture)
+    if head.flags & FLAG_AT or (not head.flags & FLAG_ED and len(authenticator_data) != AUTHENTICATOR_DATA_HEAD_BYTES):
         raise PasskeyRefusal(AUTHENTICATOR_DATA_INVALID)
     return head
 
@@ -242,11 +239,13 @@ def verify_registration(
     attestation_object: bytes,
     challenge: bytes,
     relying_party: RelyingParty,
+    gesture: bool = True,
 ) -> Registration:
     """R4 to R13 of section 5.5, in this order, for the decoded fields of the finish body.
 
     `challenge` is the registration's 32-byte challenge. R4 and R5 to R6 are section 4.1 with type
     `webauthn.create`; R8 to R11 are section 4.2 steps 1 to 4; R12 is steps 5 and 7.
+    `gesture` as in `_check_head`.
     """
     check_client_data(
         client_data_json,
@@ -255,11 +254,10 @@ def verify_registration(
         origin=relying_party.origin,
     )
     authenticator_data = _authenticator_data_of(attestation_object)
-    head = _check_head(authenticator_data, relying_party.rp_id)
+    head = _check_head(authenticator_data, relying_party.rp_id, gesture=gesture)
     attested_id, key_item = _attested_credential(authenticator_data, head.flags)
-    if (
-        not CREDENTIAL_ID_MIN_BYTES <= len(attested_id) <= CREDENTIAL_ID_MAX_BYTES
-        or not hmac.compare_digest(attested_id, credential_id)
+    if not CREDENTIAL_ID_MIN_BYTES <= len(attested_id) <= CREDENTIAL_ID_MAX_BYTES or not hmac.compare_digest(
+        attested_id, credential_id
     ):
         raise PasskeyRefusal(CREDENTIAL_INVALID)
     public_key = credential_public_key(key_item)

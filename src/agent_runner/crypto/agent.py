@@ -59,6 +59,10 @@ The agent's own identity (ADR-082 sections 1, 2 and 9.1): the agent is a sub-pri
   `canonical({"access", "agent", "gen", "pub", "user", "v": 3})` with `access` one of `ACCESS` (`full`: the agent may
   do everything its user may; `session`: an agent made from a session keeps the limits of a session). An older
   certificate names no kind (None): it stays valid and proves none.
+- `chained_access`: an agent with full access confirms another agent of its user without the user's identity (ADR-5003):
+  it signs `canonical({"access", "agent", "gen", "pub", "user", "v": 4, "via"})` (`CERT_VERSION_CHAINED`) with its own
+  key, `via` being itself. The certificate counts only with its chain, `[{"cert", "gen", "id", "pub"}]` from the agent
+  the user confirmed to `via`, and ends with any agent of it.
 - `seal_user`/`open_user`: the agent's anchor, the user's **public** identity keys and the certificate sealed like the
   identity (`k` from `r`, AES-GCM inner with AAD = info, HPKE outer), `info = P || "agent-user\0" ||
   canonical({"agent", "user"})`, plaintext exactly `canonical({"cert", "kem", "sig"})` (`header_invalid` otherwise).
@@ -88,8 +92,10 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import itertools
 import re
 import unicodedata
+from typing import Any, cast
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
@@ -133,6 +139,12 @@ CERT_VERSION_REPLACING = 1
 CERT_VERSIONS = (CERT_VERSION, CERT_VERSION_REPLACING)
 """The forms of the certificate that name no kind of access."""
 CERT_VERSION_ACCESS = 3
+CERT_VERSION_CHAINED = 4
+"""The form an agent with full access signs for an agent it confirms itself (ADR-5003): it names the kind of access like
+`CERT_VERSION_ACCESS` and, as `via`, the agent that signs it. It counts only behind the chain of certificates that leads
+from `via` back to the user's own signature (`chained_access`), and no longer than every agent of that chain."""
+MAX_CHAIN = 8
+"""The most agents between the user and a new agent (`check_chain`): it bounds what an entry of a log carries."""
 ACCESS_FULL = "full"
 ACCESS_SESSION = "session"
 ACCESS = (ACCESS_FULL, ACCESS_SESSION)
@@ -147,6 +159,7 @@ _ACT_TARGET_NAME = re.compile(r"[!-~]{1,219}")
 """What follows the organization in `act_target`: a target without the 36 characters of the ID and the slash."""
 SIGNATURE_BYTES = 64
 _PUB_KEYS = frozenset({"kem", "sig"})
+_CHAIN_KEYS = frozenset({"cert", "gen", "id", "pub"})
 _USER_KEYS = frozenset({"cert", "kem", "sig"})
 METHOD_AGENT_SIGNATURE = "agent-signature-v1"
 PROOF_METHODS = (METHOD_AGENT_SIGNATURE,)
@@ -459,15 +472,23 @@ def public_keys(pub: object) -> dict[str, str]:
 
 
 def cert_text(  # noqa: PLR0917 - the fields of one certificate
-    agent_id: str, pub: object, user_id: str, gen: object, version: int = CERT_VERSION, access: object = None
+    agent_id: str,
+    pub: object,
+    user_id: str,
+    gen: object,
+    version: int = CERT_VERSION,
+    access: object = None,
+    via: object = None,
 ) -> bytes:
     """The text of the delegation certificate of `version` (`header_invalid` for malformed IDs, keys or generation
-    or an unknown version). `access` is the kind `CERT_VERSION_ACCESS` names: required there, refused in every other
-    version (`header_invalid`)."""
-    if version == CERT_VERSION_ACCESS:
+    or an unknown version). `access` is the kind `CERT_VERSION_ACCESS` and `CERT_VERSION_CHAINED` name: required there,
+    refused in every other version (`header_invalid`); so is `via`, the agent that signs `CERT_VERSION_CHAINED`."""
+    if version in (CERT_VERSION_ACCESS, CERT_VERSION_CHAINED):
         if access not in ACCESS:
             fail("header_invalid")
     elif version not in CERT_VERSIONS or access is not None:
+        fail("header_invalid")
+    if (via is None) is (version == CERT_VERSION_CHAINED):
         fail("header_invalid")
     certified = {
         **({} if access is None else {"access": access}),
@@ -476,6 +497,7 @@ def cert_text(  # noqa: PLR0917 - the fields of one certificate
         "pub": public_keys(pub),
         "user": fields.uuid(user_id),
         "v": version,
+        **({} if via is None else {"via": fields.uuid(via)}),
     }
     return P + LABEL_AGENT_CERT + canonical(certified)
 
@@ -489,9 +511,11 @@ def sign_cert(
     *,
     version: int = CERT_VERSION,
     access: object = None,
+    via: object = None,
 ) -> str:
-    """The user's b64u signature over `cert_text` (made by the user's client at the confirmation)."""
-    return b64u_encode(ed25519_sign(user_sig, cert_text(agent_id, pub, user_id, gen, version, access)))
+    """The user's b64u signature over `cert_text` (made by the user's client at the confirmation), or with `via` that of
+    the agent that confirms (`CERT_VERSION_CHAINED`, `user_sig` its key)."""
+    return b64u_encode(ed25519_sign(user_sig, cert_text(agent_id, pub, user_id, gen, version, access, via)))
 
 
 def cert_access(
@@ -509,6 +533,65 @@ def cert_access(
         return access
     verify_cert(user_sig_pub, cert, agent_id=agent_id, pub=pub, user_id=user_id, gen=gen)
     return None
+
+
+def check_chain(chain: object) -> list[dict[str, Any]]:
+    """The chain of a certificate of `CERT_VERSION_CHAINED`: 1 to `MAX_CHAIN` agents `{cert, gen, id, pub}`, the one the
+    user confirmed first, the one that signed the certificate last, each once (`header_invalid` otherwise)."""
+    if not isinstance(chain, list) or not 1 <= len(chain) <= MAX_CHAIN:
+        fail("header_invalid")
+    for link in chain:
+        require_keys(link, _CHAIN_KEYS)
+        fields.uuid(link["id"])
+        public_keys(link["pub"])
+        require_int(link["gen"], 1, MAX_GEN)
+        b64u_decode(link["cert"], 64)
+    if len({link["id"] for link in chain}) != len(chain):
+        fail("header_invalid")
+    return cast(list[dict[str, Any]], chain)
+
+
+def chained_access(
+    user_sig_pub: bytes,
+    cert: object,
+    chain: object,
+    *,
+    agent_id: str,
+    pub: object,
+    user_id: str,
+    gen: object,
+    stated: bool = False,
+) -> str | None:
+    """`cert_access` of an agent another agent confirmed (`chain`, `check_chain`; None: the user signed `cert` itself).
+    Every agent of the chain must hold full access: the first by the user's certificate of that kind - or, `stated`, by
+    what the caller knows from the user's own `agent_access` beside an older certificate -, each further one by the
+    signature of the one before it. `signature_invalid` for everything else, `header_invalid` for a malformed chain.
+
+    The chain says who gave the access, not that they still may: the caller refuses an agent once one of its chain is
+    revoked (`agent_hub.log.wraps.revoked_agents`, `agent_hub.agents.store.revoke`)."""
+    named = {"user_id": user_id}
+    if chain is None:
+        return cert_access(user_sig_pub, cert, agent_id=agent_id, pub=pub, gen=gen, **named)
+    links = check_chain(chain)
+    if agent_id in {link["id"] for link in links}:
+        fail("header_invalid")
+    first = links[0]
+    root = cert_access(user_sig_pub, first["cert"], agent_id=first["id"], pub=first["pub"], gen=first["gen"], **named)
+    if root != ACCESS_FULL and not (root is None and stated):
+        fail("signature_invalid")
+    for before, link in itertools.pairwise(links):
+        text = cert_text(link["id"], link["pub"], user_id, link["gen"], CERT_VERSION_CHAINED, ACCESS_FULL, before["id"])
+        ed25519_verify_b64u(b64u_decode(before["pub"]["sig"], RAW_KEY_BYTES), link["cert"], text)
+    last = links[-1]
+    signer = b64u_decode(last["pub"]["sig"], RAW_KEY_BYTES)
+    for access in ACCESS:
+        text = cert_text(agent_id, pub, user_id, gen, CERT_VERSION_CHAINED, access, last["id"])
+        try:
+            ed25519_verify_b64u(signer, cert, text)
+        except CryptoError:
+            continue
+        return access
+    fail("signature_invalid")
 
 
 def cert_version(

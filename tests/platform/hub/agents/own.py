@@ -30,6 +30,39 @@ from tests.platform.hub.orgs.support import Actor, OrgDraft
 Json = dict[str, Any]
 
 
+@dataclass(frozen=True)
+class Confirming:
+    """An agent with full access that confirms others (ADR-5003), and the chain of what it signs: itself last."""
+
+    actor: Actor
+    chain: list[Json]
+
+    def certificate(self, agent: TestAgent, user_id: str, gen: int, access: str = "full") -> str:
+        """The certificate of `agent`, signed by this agent."""
+        return agent_format.sign_cert(
+            self.actor.identity.sig,
+            str(agent.agent_id),
+            agent.identity.public(),
+            user_id,
+            gen,
+            version=agent_format.CERT_VERSION_CHAINED,
+            access=access,
+            via=self.actor.id,
+        )
+
+    def confirms(self, agent: TestAgent, actor: Actor, user_id: str, gen: int) -> Confirming:
+        """`agent` as one this agent confirmed, which may confirm the next one."""
+        link = {"cert": self.certificate(agent, user_id, gen), "gen": gen, "id": actor.id, "pub": actor.pub}
+        return Confirming(actor, [*self.chain, link])
+
+
+def confirming(own: OwnAgent) -> Confirming:
+    """An agent the user confirmed with a certificate of full access, as the first of a chain."""
+    body = own.confirm.body
+    link = {"cert": body["cert"], "gen": body["gen"], "id": own.actor.id, "pub": own.actor.pub}
+    return Confirming(own.actor, [link])
+
+
 def paired(hub: HubHarness) -> TestAgent:
     """An open loopback pairing."""
     agent = new_agent(hub)
@@ -58,24 +91,35 @@ def add_batch(
     slots: Sequence[tuple[str, str, int]] | None = None,
     signer: Any = None,
     alongside: bool = True,
+    access: str | None = None,
+    by: Confirming | None = None,
 ) -> Json:
     """`agent_add` by the user (pending in the draft; `alongside` as every client writes it since ADR-432) and the
-    batch with the agent's wraps."""
+    batch with the agent's wraps; with `access` the entry and its certificate name the kind (ADR-4880). `by` is the
+    user's agent that confirms in place of the user: entry, certificate and wraps are its own (ADR-5003)."""
     hub = draft.world.hub
+    author = user if by is None else by.actor
+    extra: Json = {"alongside": True} if alongside else {}
+    if by is not None:
+        access = access or "full"
+        cert = cert or by.certificate(agent, user.id, gen, access)
+        extra["chain"] = by.chain
+    if access is not None:
+        extra["access"] = access
     draft.add(
         "agent_add",
-        user,
+        author,
         signer=signer,
         subject=str(agent.agent_id),
         user=user.id,
         pub=agent.identity.public(),
         gen=gen,
-        cert=cert or certificate(agent, user.id, user.identity, gen),
-        **({"alongside": True} if alongside else {}),
+        cert=cert or certificate(agent, user.id, user.identity, gen, access=access),
+        **extra,
     )
     recipient = agent_actor(hub, agent)
     wraps = [
-        draft.wrap(user, scope, scope_id, epoch, recipient) for scope, scope_id, epoch in (slots or readable(draft))
+        draft.wrap(author, scope, scope_id, epoch, recipient) for scope, scope_id, epoch in (slots or readable(draft))
     ]
     return {"org": draft.id, "expected_seq": draft.submitted, "entries": draft.pending(), "wraps": wraps}
 
@@ -100,14 +144,17 @@ def confirm_body(
     hub: HubHarness, agent: TestAgent, user: Actor, drafts: Sequence[OrgDraft], *, gen: int = 1, **options: Any
 ) -> Handover:
     """The new-form confirmation of `agent` for `user` with one batch per draft."""
-    batches = [add_batch(draft, user, agent, gen=gen) for draft in drafts]
+    batches = [add_batch(draft, user, agent, gen=gen, access=options.get("access")) for draft in drafts]
     return handover(agent, user.id, user.identity, gen=gen, batches=batches, **options)
 
 
-def own_agent(hub: HubHarness, user: Actor, drafts: Sequence[OrgDraft], *, gen: int = 1) -> OwnAgent:
-    """Pair, confirm and claim an own-identity agent of `user` that is added to every draft's log."""
+def own_agent(
+    hub: HubHarness, user: Actor, drafts: Sequence[OrgDraft], *, gen: int = 1, access: str | None = None
+) -> OwnAgent:
+    """Pair, confirm and claim an own-identity agent of `user` that is added to every draft's log; its certificate
+    names `access`, if given."""
     agent = paired(hub)
-    confirm = confirm_body(hub, agent, user, drafts, gen=gen)
+    confirm = confirm_body(hub, agent, user, drafts, gen=gen, access=access)
     response = gesture_client(hub, user_uuid(user), agent.agent_id).post("/v1/me/agents", json=confirm.body)
     assert response.status_code == 200, response.text
     submitted(*drafts)

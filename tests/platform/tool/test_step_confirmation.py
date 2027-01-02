@@ -1,15 +1,20 @@
 """The agent tool and the person's step confirmation (ADR-1750 gap G1): a `403 confirmation_required` names the next
 step and the confirmation, the tool waits for the person's decision and repeats exactly the same request once, a
-declined step names its reason, and the commands of G1 whose hub route now decides run in a session."""
+declined step names its reason, and the steps the hub takes of an agent with full access (ADR-5003) run in a session."""
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any
+from uuid import UUID
 
 import pytest
 
+from agent_hub.stepconfirm.agent import ask_of
 from agent_platform import hub, relay, revoke, security
 from agent_platform.errors import PlatformError
+from agent_runner.crypto import agent as agent_format
+from agent_runner.crypto.encoding import b64u_encode
 
 IDENT = "0193d5c4-8f00-7000-8000-000000000001"
 EXPIRES = "2026-12-19T17:05:00.000Z"
@@ -158,16 +163,12 @@ class Home:
 
 
 class Revoker(Account):
-    """An agent's account for `agents revoke`: the hub's switch and the user's passkeys, the gated `DELETE` answered or
-    refused like the hub after the person's decision."""
+    """An agent's account for `agents revoke`, with the hub's answer to the `DELETE`."""
 
-    def __init__(self, *, switch: bool, passkeys: int, delete: dict[str, Any] | PlatformError) -> None:
-        super().__init__({"GET /v1/config": {"features": {"step_confirmation": switch}}})
+    def __init__(self, delete: dict[str, Any] | PlatformError) -> None:
+        super().__init__({})
         self.agent_id, self.mode, self.state, self.home = IDENT, "own", object(), Home()
-        self.passkeys, self.delete = passkeys, delete
-
-    def me(self) -> dict[str, Any]:
-        return {"passkeys": [{}] * self.passkeys}
+        self.delete = delete
 
     def call(self, method: str, path: str, body: object | None = None) -> dict[str, Any]:
         if method == "DELETE":
@@ -197,58 +198,94 @@ def recorded_steps(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 @pytest.mark.parametrize("every", [True, False])
-def test_a_revocation_the_person_confirms_writes_nothing_before_the_decision(
+def test_in_a_session_the_hub_decides_the_revocation_of_itself_before_anything_is_written(
     monkeypatch: pytest.MonkeyPatch, every: bool
 ) -> None:
-    """With the switch on and a passkey, the gated `DELETE` goes first: a decline ends the command before any log
-    write, and a confirmed one revokes without this agent writing (its other clients clean up). Before it the logs are
-    only read, once: the answer names every organization whose log still holds the agent (`left`)."""
-    steps = recorded_steps(monkeypatch)
-    declined = Revoker(
-        switch=True, passkeys=1, delete=hub.refused("forbidden", 403, None, {"reason": "confirmation_declined"})
-    )
-    with pytest.raises(PlatformError):
-        revoke.agents_revoke(declined, None if every else IDENT, every)  # type: ignore[arg-type]
-    assert steps == ["logs"]
-    assert [call for call in declined.calls if call[0] not in ("GET", "DELETE")] == []
-    assert declined.home.revoked == []
-    steps.clear()
-    confirmed = Revoker(switch=True, passkeys=1, delete={"revoked": 3})
-    result = revoke.agents_revoke(confirmed, None if every else IDENT, every)  # type: ignore[arg-type]
-    assert steps == ["logs"]
-    assert [call for call in confirmed.calls if call[0] not in ("GET", "DELETE")] == []
-    assert result["this_agent_revoked"] is True
-    assert result["cleanup"] == "other_clients"
-    path = "/v1/me/agents" if every else f"/v1/me/agents/{IDENT}"
-    assert [call for call in confirmed.calls if call[0] == "DELETE"] == [("DELETE", path, None)]
-    assert len(confirmed.home.revoked) == 1
-
-
-def test_without_the_confirmation_a_session_is_refused_the_revocation_of_itself(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """With the switch off, an agent in a session is refused before anything is written (the hub refuses its
-    `DELETE`); outside a session the revocation keeps its order (log writes, then the `DELETE`)."""
+    """The `DELETE` goes first (ADR-5003): the refusal of an agent that acts as a session ends the command before any
+    log write, and the hosted orchestrator is revoked without writing (its user's other clients clean up)."""
     steps = recorded_steps(monkeypatch)
     monkeypatch.setattr(relay, "relay_path", lambda: "/run/relay.sock")
-    for switch, passkeys in ((False, 1), (True, 0)):
-        account = Revoker(switch=switch, passkeys=passkeys, delete={"revoked": 1})
-        with pytest.raises(PlatformError) as caught:
-            revoke.agents_revoke(account, None, True)  # type: ignore[arg-type]
-        assert caught.value.code == "not_in_session"
-        assert relay.SELF_REVOCATION in str(caught.value.to_json()["next"])
-        assert steps == []
-        assert not [call for call in account.calls if call[0] == "DELETE"]
+    session = Revoker(hub.refused("forbidden", 403, None, {"reason": "human_only"}))
+    with pytest.raises(PlatformError) as caught:
+        revoke.agents_revoke(session, None if every else IDENT, every)  # type: ignore[arg-type]
+    assert caught.value.fields["reason"] == "human_only"
+    assert steps == ["logs"]  # read, to name what stays behind
+    assert session.home.revoked == []
+    hosted = Revoker({"revoked": 3})
+    result = revoke.agents_revoke(hosted, None if every else IDENT, every)  # type: ignore[arg-type]
+    assert steps == ["logs", "logs"]
+    assert (result["this_agent_revoked"], result["cleanup"]) == (True, "other_clients")
+    path = "/v1/me/agents" if every else f"/v1/me/agents/{IDENT}"
+    assert hosted.calls == [("DELETE", path, None)]
+    assert len(hosted.home.revoked) == 1
+
+
+def test_on_a_computer_the_agent_leaves_the_organizations_before_it_is_revoked(monkeypatch: pytest.MonkeyPatch) -> None:
+    steps = recorded_steps(monkeypatch)
     monkeypatch.setattr(relay, "relay_path", lambda: None)
-    local = Revoker(switch=False, passkeys=1, delete={"revoked": 1})
+    local = Revoker({"revoked": 1})
     assert revoke.agents_revoke(local, None, True)["this_agent_revoked"] is True  # type: ignore[arg-type]
     assert steps == ["logs", "cleanup", "leave"]
+    assert local.calls == [("DELETE", "/v1/me/agents", None)]
+
+
+def test_a_step_the_agent_may_prove_is_proven_and_repeated(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-5003 section 8: the client signs exactly its own request, asks nobody and sends it once more. The signature
+    covers what the client computed, never what the hub's answer claims."""
+    monkeypatch.setattr("agent_platform.hub.time.sleep", lambda _seconds: pytest.fail("nobody is waited for"))
+    agent, user = agent_format.new_agent(), "0193d5c4-8f00-7000-8000-000000000009"
+    offered = {"confirmation_id": IDENT, "expires_at": EXPIRES, "agent_proof": True}
+    asked = {
+        "proof_id": ROW["agent_id"],
+        "act": "another_act",
+        "agent": user,
+        "challenge": b64u_encode(bytes(32)),
+        "content": b64u_encode(bytes(32)),
+        "expires": EXPIRES,
+        "person": user,
+        "target": "another",
+    }
+    fake = Fake([hub.refused("confirmation_required", 403, None, offered), asked, {"outcome": "confirmed"}, {}])
+    fake.client._made = ("https://agent.test", IDENT, agent, b"")
+    path = "/v1/me/approval-passkeys/AAAA"
+    assert fake.client.call("DELETE", path) == {}
+    assert [(method, where) for method, where, _body in fake.sent] == [
+        ("DELETE", path),
+        ("POST", f"/v1/agent/step-confirmations/{IDENT}/proof"),
+        ("POST", f"/v1/me/step-confirmations/{IDENT}/confirm"),
+        ("DELETE", path),
+    ]
+    sent: Any = fake.sent[2][2]
+    ask = ask_of(UUID(IDENT), "DELETE", path, hashlib.sha256(b"").digest())
+    text = agent_format.act_text(
+        act=ask.act,
+        agent_id=IDENT,
+        challenge=bytes(32),
+        content=ask.content,
+        expires=EXPIRES,
+        person=user,
+        target=ask.target,
+    )
+    agent_format.verify_text(agent.sig_public(), sent["proof"]["signature"], text)
+    assert sent["proof"]["proof_id"] == ROW["agent_id"]
+
+
+def test_an_odd_challenge_signs_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    offered = {"confirmation_id": IDENT, "expires_at": EXPIRES, "agent_proof": True}
+    fake = Fake([hub.refused("confirmation_required", 403, None, offered), {"challenge": "short"}])
+    fake.client._made = ("https://agent.test", IDENT, agent_format.new_agent(), b"")
+    with pytest.raises(PlatformError) as caught:
+        fake.client.call("DELETE", "/v1/me/approval-passkeys/AAAA")
+    assert caught.value.fields["reason"] == "response_invalid"
+    assert len(fake.sent) == 2
 
 
 @pytest.mark.parametrize(
     "argv",
     [
         ["passkey", "remove", "--id=AAAA"],
+        ["passkey", "add-own"],
+        ["recovery", "new"],
         ["agents", "revoke", "--id", IDENT],
         ["credentials", "rotate"],
         ["vault", "confirm", "--id", IDENT],
@@ -262,6 +299,6 @@ def test_the_steps_the_hub_decides_run_in_a_session(argv: list[str]) -> None:
     assert relay.refused_in_session(argv) is False
 
 
-@pytest.mark.parametrize("argv", [["recovery", "new"], ["passkey", "add"], ["vnc", "--task", IDENT]])
+@pytest.mark.parametrize("argv", [["passkey", "add"], ["vnc", "--task", IDENT]])
 def test_the_rest_of_g1_stays_refused_in_a_session(argv: list[str]) -> None:
     assert relay.refused_in_session(argv) is True

@@ -89,7 +89,14 @@ with warnings.catch_warnings():
     from starlette.testclient import TestClient
 
 TEST_POSTGRES = "AGENT_HUB_TEST_POSTGRES"
-CURRENT_RUNNER_FEATURES = ["log.trust", "log.agents_alongside", "log.agent_access", "capacity.move", "log.capacity"]
+CURRENT_RUNNER_FEATURES = [
+    "log.trust",
+    "log.agents_alongside",
+    "log.agent_access",
+    "log.agent_chain",
+    "capacity.move",
+    "log.capacity",
+]
 """What a device of the tests announces unless a test says otherwise: the runner of this release verifies `trust`
 (ADR-082 section 9.1 as amended), agents added `alongside` (ADR-432) and their kind of access (ADR-4880), so an
 organization with devices accepts them, takes part in the moves of ADR-631 (`capacity.move`, ADR-1284 decision 6) and

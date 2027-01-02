@@ -41,6 +41,7 @@
   "dialog.cleaning": "Removing the agent from your organizations …",
   "runs.ownComputer": "Runs on its computer with its own key",
   "held": "Received a copy of your account key when it was connected",
+  "passkeys": "Passkeys of its own, which end with it: {count}",
   "runs.session": "On DFX hardware, in a session of one of your tasks",
   "unconfirmed.title": "Organizations to confirm",
   "unconfirmed.confirm": "Confirm",

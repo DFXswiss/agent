@@ -10,7 +10,9 @@ verifies the signature itself; the gate does that, checks the time window and th
 Besides the interface this module registers the browser-session resolver (HUB-03, `RESOLVERS` at the end): a
 browser signs every request with its session key `session.<32 hex>` (P-256 raw `r‖s`); the resolver finds the
 `browser_session` row - unknown → `key_unknown` (the gate), ended, its passkey removed or its user disabled →
-`401 key_revoked`, expired → `401 session_expired`. HUB-08 registers the device resolver in `device/keys.py`.
+`401 key_revoked`, expired → `401 session_expired`. A session an agent's own passkey signed in
+(`agent_hub.agents.passkeys`, ADR-5003) resolves to that agent, never to the person.
+HUB-08 registers the device resolver in `device/keys.py`.
 """
 
 from __future__ import annotations
@@ -158,8 +160,10 @@ def resolve_session(context: KeyContext, key_id: str) -> ResolvedKey | None:
     """The principal and verifier of a browser session key (02-data-model.md section 2.1 `browser_session`)."""
     with context.pool.connection() as connection:
         row = connection.execute(SESSION_KEY, (key_id,)).fetchone()
-    if row is None:
-        return None
+        if row is None:
+            from agent_hub.agents import passkeys  # noqa: PLC0415 - the agents' modules import this one
+
+            return passkeys.resolve(context, connection, key_id)
     user_id, public_key, expires_at, revoked = row
     if revoked:
         raise HubError("key_revoked")

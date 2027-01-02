@@ -81,7 +81,7 @@ from agent_hub.http.writelog import WRITE_METHODS, error_code, guard_row, settle
 from agent_hub.orchestration.gate import GUARDED
 from agent_hub.orchestration.gate import check as check_lead
 from agent_hub.orchestration.holder import holder_of
-from agent_hub.stepconfirm.gate import BODY_KEY, USED_KEY, Outcome, Step, admit
+from agent_hub.stepconfirm.gate import USED_KEY, Step, admit
 from agent_hub.stepconfirm.gate import raw_path as step_raw_path
 from agent_hub.stream.publish import UNUSABLE, hint
 
@@ -151,9 +151,14 @@ def check_auth(
     (`step_gated`), so an agent paired to a session is not refused its step here."""
     if principal.kind == "agent":
         state = principal.attributes.get("state")
-        in_session = session_paired(principal)
         if not agent_allowed(
-            method, path or "", spec.auth, state, in_session=in_session, confirmed_steps=confirmed_steps
+            method,
+            path or "",
+            spec.auth,
+            state,
+            in_session=session_paired(principal),
+            confirmed_steps=confirmed_steps,
+            full=steps_confirmable(principal),
         ):
             raise HubError("forbidden")
         return
@@ -390,13 +395,12 @@ class HubPipeline:
     ) -> None:
         """The person's step confirmation of an agent's request on a step of the person (`step_gated`), before the
         route runs: admitted once with a confirmed one, else refused (`agent_hub.stepconfirm.gate.admit`). An account
-        without a passkey keeps the gate without the feature (`check_auth` without `confirmed_steps`)."""
+        without a passkey has nobody to ask, so the gate admits its agent with full access, local or hosted alike
+        (`Outcome.NO_PASSKEY`; `step_gated` holds for no other agent), and the route decides."""
         method = str(scope.get("method", "GET"))
         step = Step.of(method, path, step_raw_path(scope), bytes(scope.get("query_string", b"")), body)
         user, agent = cast(UUID, principal.principal_id), cast(UUID, acting_agent(principal))
-        outcome = await asyncio.to_thread(admit, context, user, agent, step, partial(scope.__setitem__, USED_KEY))
-        if outcome is Outcome.NO_PASSKEY:
-            check_auth(spec, principal, signed=True, method=method, path=path)
+        await asyncio.to_thread(admit, context, user, agent, step, partial(scope.__setitem__, USED_KEY))
 
     async def _check_lead(
         self, context: HubContext, scope: Scope, match: RouteMatch, principal: Principal, body: bytes
@@ -423,7 +427,6 @@ class HubPipeline:
             signed = signed_headers(scope)
             self._precheck(context, scope, spec, signed)
             body = await read_body(scope, receive, spec.max_body)
-            scope[BODY_KEY] = body
             principal = await self._authenticate(context, scope, spec, signed, body, path=route_path(match.route))
             scope[PRINCIPAL_KEY] = principal
             check_query(match.route, scope, context.config.features)

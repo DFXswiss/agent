@@ -11,7 +11,7 @@ import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -23,6 +23,7 @@ from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto import invite as invite_format
 from agent_runner.crypto.bundle import RECOVERY_SLOT, seal_bundle
 from agent_runner.crypto.encoding import b64u_decode, b64u_encode
+from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.kdf import kek_from_recovery_code
 from agent_runner.crypto.recovery import format_recovery_code, generate_recovery_code
@@ -161,6 +162,30 @@ def test_recover_checks_the_finish(home: Home, monkeypatch: pytest.MonkeyPatch) 
     assert refusal(lambda: recover(home, begun.code)).fields["reason"] == "response_invalid"
 
 
+@pytest.mark.parametrize("person", [True, False])
+def test_recover_beside_a_passkey_keeps_the_code(home: Home, monkeypatch: pytest.MonkeyPatch, person: bool) -> None:
+    """The code of an account with a passkey stays the person's (ADR-5003); an agent alone gets a new one."""
+    begun = Begun()
+
+    def hub(method: str, path: str, body: Any) -> dict[str, Any]:
+        if path == "/v1/recovery/begin":
+            return begun.answer()
+        return {"user_id": begun.user, "agent_id": body["agent"]["agent_id"]}
+
+    def call(self: Any, method: str, path: str, body: Any = None) -> dict[str, Any]:
+        assert (method, path) == ("GET", "/v1/agent/me")
+        return {"identity": "user", "migrate": person}
+
+    script(monkeypatch, hub)
+    monkeypatch.setattr(account_module.Account, "call", call)
+    monkeypatch.setattr(alone, "recovery_new", lambda account: {"recovery_code": "new"})
+    found = recover(home, begun.code)
+    assert home.load()["agent_id"] == found["agent_id"]
+    assert {key: found[key] for key in found if key.startswith("recovery")} == (
+        {"recovery_code_kept": True} if person else {"recovery_code": "new"}
+    )
+
+
 def test_register_and_recover_never_replace_a_pairing_silently(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-082 section 9.14: a computer that holds a pairing (of any account) keeps it unless `--replace --reason`;
     the refusal comes before anything reaches the hub."""
@@ -225,7 +250,25 @@ class FakeAccount:
     user_id: str = field(default_factory=uuid7)
     agent_id: str = field(default_factory=uuid7)
     identity: Any = field(default_factory=alone.new_identity)
+    """The account's identity (mode "user"); None for an agent with its own identity (mode "own")."""
+    agent: Any = field(default_factory=agent_crypto.new_agent)
+    person: Any = field(default_factory=alone.new_identity)
+    """The user's identity of an agent with its own one: the tool knows its public keys alone."""
+    cert: str = ""
     state: dict[str, Any] = field(default_factory=dict)
+    confirming_chain = account_module.Account.confirming_chain
+    stated_access = account_module.Account.stated_access
+
+    @property
+    def user_pub(self) -> dict[str, str]:
+        return dict((self.identity or self.person).public())
+
+    @property
+    def signer(self) -> Any:
+        return self.identity or self.agent
+
+    def user_sig_public(self) -> bytes:
+        return b64u_decode(self.user_pub["sig"], 32)
 
     def call(self, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         if method == "GET":
@@ -236,7 +279,7 @@ class FakeAccount:
         return self.answer(body)
 
     def user_kem_public(self) -> bytes:
-        return bytes(self.identity.kem_public())
+        return b64u_decode(self.user_pub["kem"], 32)
 
     def me(self) -> dict[str, Any]:
         return {"orgs": [], "passkeys": self.passkeys}
@@ -291,6 +334,9 @@ def test_confirm_refuses_links_that_are_no_remote_pairing_of_this_hub(
         pairing.link(p="not-a-uuid"),
         pairing.link().replace("&h=box", ""),
         pairing.link(a="%E2%80%AE"),
+        pairing.link(v="2"),
+        pairing.link(v="33"),
+        pairing.link(x="1"),
         pairing.link().replace("/connect#", "/connect?x=1#"),
         pairing.link().replace(ORIGIN, "https://elsewhere.example"),
     ):
@@ -298,6 +344,7 @@ def test_confirm_refuses_links_that_are_no_remote_pairing_of_this_hub(
             confirm(account, link, pairing.code())
         assert refused.value.code == "invalid_argument"
     assert refusal(lambda: confirm(account, pairing.link(), "short")).code == "invalid_argument"
+    assert alone.parse_connect_link(pairing.link(v="3"), ORIGIN)["v"] == "3"  # what a tool from ADR-5003 on adds
     assert account.looked == []
 
 
@@ -348,6 +395,58 @@ def test_confirm_needs_the_root_key_and_checks_the_hubs_answer(home: Home, monke
     # an account of an agent alone hands its identity to the successor (ADR-082 section 7)
     assert "bundle_ct" in other.posted[0]
     assert "cert" not in other.posted[0]
+
+
+def own_account(home: Home, pairing: Remote, *, access: str | None = "full", **options: Any) -> FakeAccount:
+    """An agent with its own identity on the account of a person, whose certificate names `access`."""
+    made = FakeAccount(home, identity=None, found=pairing.lookup, passkeys=[{"credential_id": "x"}], **options)
+    made.state["gen"] = 1
+    version = agent_crypto.CERT_VERSION if access is None else agent_crypto.CERT_VERSION_ACCESS
+    made.cert = agent_crypto.sign_cert(
+        made.person.sig, made.agent_id, made.agent.public(), made.user_id, 1, version=version, access=access
+    )
+    return made
+
+
+def test_an_agent_with_full_access_confirms_with_its_own_key(home: Home) -> None:
+    """ADR-5003: on the account of a person the agent signs the certificate itself. It names the agent as the one it
+    comes from, and the chain leads to the person's signature; the identity of the person is nowhere."""
+    pairing = Remote()
+    account = own_account(home, pairing)
+    done = confirm(account, pairing.link(v="4"), pairing.code())
+    assert (done["agent_id"], done["confirmed_by"]) == (pairing.pairing_id, account.agent_id)
+    [posted] = account.posted
+    assert "bundle_ct" not in posted
+    chain = account_module.Account.confirming_chain(cast(Any, account))
+    assert [link["id"] for link in chain] == [account.agent_id]
+    proven: dict[str, Any] = {
+        "agent_id": pairing.pairing_id,
+        "pub": pairing.agent.public(),
+        "user_id": account.user_id,
+        "gen": 1,
+    }
+    person = account.person.sig_public()
+    assert agent_crypto.chained_access(person, posted["cert"], chain, **proven) == "full"
+    with pytest.raises(CryptoError):
+        agent_crypto.cert_access(person, posted["cert"], **proven)
+
+
+@pytest.mark.parametrize("access", [None, "session"])
+def test_an_agent_whose_certificate_does_not_prove_full_access_confirms_none(home: Home, access: str | None) -> None:
+    pairing = Remote()
+    account = own_account(home, pairing, access=access)
+    refused = refusal(lambda: confirm(account, pairing.link(v="4"), pairing.code()))
+    assert (refused.code, refused.fields["reason"]) == ("not_own_account", "access_unproven")
+    assert account.posted == []
+
+
+@pytest.mark.parametrize("form", [{}, {"v": "3"}])
+def test_a_new_agent_whose_tool_reads_no_chain_is_not_confirmed(home: Home, form: dict[str, str]) -> None:
+    pairing = Remote()
+    account = own_account(home, pairing)
+    refused = refusal(lambda: confirm(account, pairing.link(**form), pairing.code()))
+    assert (refused.code, refused.fields["reason"]) == ("pairing_failed", "agent_outdated")
+    assert account.posted == []
 
 
 # --- a lost answer and a failed organization step ---

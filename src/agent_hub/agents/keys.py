@@ -29,14 +29,21 @@ requests write it once).
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import timedelta
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from types import MappingProxyType
+from typing import Any
 from uuid import UUID
+
+import psycopg
 
 from agent_hub.auth.keys import AGENT_PREFIX, KeyContext, KeyResolver, Principal, ResolvedKey, ed25519_verifier
 from agent_hub.profiles.model import ORCHESTRATOR
 
 LAST_USED_SECONDS = 60
+SESSION_ATTRIBUTE = "session_key"
+"""The attribute of an agent that signed the request with a browser session of its own passkey (`agents.passkeys`): the
+key ID of that session."""
 
 
 def key_id_of(agent_id: UUID | str) -> str:
@@ -55,21 +62,35 @@ def touch(context: KeyContext, agent_id: UUID) -> None:
         )
 
 
-def resolve_agent(context: KeyContext, key_id: str) -> ResolvedKey | None:
-    """The principal and verifier of an agent key (module docstring)."""
-    agent_id = UUID(hex=key_id[len(AGENT_PREFIX) :])
-    now = context.clock()
-    with context.pool.connection() as connection:
-        row = connection.execute(
-            "SELECT a.state, a.sig_pub, a.user_id, a.expires_at, u.disabled_at IS NOT NULL, a.own_identity,"
-            " EXISTS (SELECT 1 FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
-            " WHERE s.id = a.session_id AND t.agent_profile->>'name' = %s), a.session_id IS NOT NULL"
-            " FROM hub.agent a LEFT JOIN hub.principal u ON u.id = a.user_id WHERE a.id = %s",
-            (ORCHESTRATOR, agent_id),
-        ).fetchone()
-        if row is None:
-            return None
-        state, sig_pub, user_id, expires_at, disabled, own_identity, orchestrator, in_session = row
+@dataclass(frozen=True)
+class FoundAgent:
+    """An agent as its row stands: its principal, its public key and whether it is revoked (or its user disabled)."""
+
+    principal: Principal
+    sig_pub: bytes
+    revoked: bool
+
+
+def agent_of(
+    connection: psycopg.Connection[Any],
+    agent_id: UUID,
+    key_id: str,
+    now: datetime,
+    *,
+    session_key: str | None = None,
+) -> FoundAgent | None:
+    """The agent `agent_id`, None for an unknown, open or unclaimed one (module docstring); `session_key` names the
+    browser session of its own passkey that signed the request (`agent_hub.agents.passkeys`)."""
+    row = connection.execute(
+        "SELECT a.state, a.sig_pub, a.user_id, a.expires_at, u.disabled_at IS NOT NULL, a.own_identity,"
+        " EXISTS (SELECT 1 FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
+        " WHERE s.id = a.session_id AND t.agent_profile->>'name' = %s), a.session_id IS NOT NULL"
+        " FROM hub.agent a LEFT JOIN hub.principal u ON u.id = a.user_id WHERE a.id = %s",
+        (ORCHESTRATOR, agent_id),
+    ).fetchone()
+    if row is None:
+        return None
+    state, sig_pub, user_id, expires_at, disabled, own_identity, orchestrator, in_session = row
     if state == "open" or (state == "confirmed" and expires_at <= now):
         return None
     principal = Principal(
@@ -84,11 +105,22 @@ def resolve_agent(context: KeyContext, key_id: str) -> ResolvedKey | None:
                 "own_identity": own_identity,
                 "orchestrator": orchestrator,
                 "in_session": in_session,
+                **({} if session_key is None else {SESSION_ATTRIBUTE: session_key}),
             }
         ),
     )
-    refusal = "key_revoked" if state == "revoked" or disabled else None
-    return ResolvedKey(principal=principal, verify=ed25519_verifier(bytes(sig_pub)), refusal=refusal)
+    return FoundAgent(principal=principal, sig_pub=bytes(sig_pub), revoked=state == "revoked" or disabled)
+
+
+def resolve_agent(context: KeyContext, key_id: str) -> ResolvedKey | None:
+    """The principal and verifier of an agent key (module docstring)."""
+    agent_id = UUID(hex=key_id[len(AGENT_PREFIX) :])
+    with context.pool.connection() as connection:
+        found = agent_of(connection, agent_id, key_id, context.clock())
+    if found is None:
+        return None
+    refusal = "key_revoked" if found.revoked else None
+    return ResolvedKey(principal=found.principal, verify=ed25519_verifier(found.sig_pub), refusal=refusal)
 
 
 RESOLVERS: Mapping[str, KeyResolver] = {AGENT_PREFIX: resolve_agent}

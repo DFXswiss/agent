@@ -225,9 +225,8 @@ EXEMPT: Mapping[tuple[str, str], str] = {
     ("DELETE", "/v1/tasks/{task}/pin"): "the user's own list, not the task",
     ("PUT", "/v1/tasks/{task}/watch"): "the user's own notifications, not the task",
     ("DELETE", "/v1/tasks/{task}/watch"): "the user's own notifications, not the task",
-    ("POST", "/v1/sessions/{session}/orchestrator"): "a step of the person (agents.scope.ORCHESTRATOR_EXCEPTIONS)",
-    ("PUT", "/v1/vault/items/{id}/vm/sessions/{session}"): "a step of the person "
-    "(agents.scope.ORCHESTRATOR_EXCEPTIONS)",
+    ("POST", "/v1/sessions/{session}/orchestrator"): "a step of full access (agents.scope.FULL_ACCESS_STEPS)",
+    ("PUT", "/v1/vault/items/{id}/vm/sessions/{session}"): "a step of full access (agents.scope.FULL_ACCESS_STEPS)",
     ("POST", "/v1/orgs/{org}/person-acts"): "a step of the person (agents.scope.ORCHESTRATOR_EXCEPTIONS)",
     ("PUT", "/v1/tasks/{task}/merge-release"): "an admin's setting of when the hub merges, not work on the task",
     (

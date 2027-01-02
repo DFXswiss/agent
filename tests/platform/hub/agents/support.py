@@ -144,7 +144,8 @@ def revoke_after_gate(monkeypatch: pytest.MonkeyPatch) -> list[uuid.UUID]:
         revoked.append(agent_id)
         with storing(context.pool) as connection:
             connection.execute(
-                "UPDATE hub.agent SET state = 'revoked', revoked_at = %s, bundle_ct = NULL WHERE id = %s",
+                "UPDATE hub.agent SET state = 'revoked', revoked_at = %s, bundle_ct = NULL,"
+                " user_ct = NULL WHERE id = %s",
                 (context.clock(), agent_id),
             )
 
@@ -181,12 +182,14 @@ def handover(
     gen: int = 1,
     old: bool = False,
     access: str | None = None,
+    cert: str | None = None,
     batches: list[dict[str, Any]] | None = None,
     cred_wraps: list[dict[str, Any]] | None = None,
 ) -> Handover:
     """The browser's confirmation: the label sealed to the user and the claim hash, and - in the new form (ADR-082
     section 2) - the user's certificate of generation `gen`, the user's anchor sealed to the agent under `r`, the log
-    `batches` and `cred_wraps` (none: a user without organizations); `old`: the old form with the user's identity
+    `batches` and `cred_wraps` (none: a user without organizations); `cert` gives a certificate another agent signed
+    (ADR-5003); `old`: the old form with the user's identity
     sealed to the agent."""
     r = secret or secrets.token_bytes(32)
     agent_text, user_text = str(agent.agent_id), str(user_id)
@@ -201,7 +204,7 @@ def handover(
     if old:
         body["bundle_ct"] = agent_format.seal_identity(agent.identity.kem_public(), r, agent_text, user_text, identity)
     else:
-        cert = certificate(agent, user_text, identity, gen, access=access)
+        cert = cert or certificate(agent, user_text, identity, gen, access=access)
         body.update(
             gen=gen,
             cert=cert,

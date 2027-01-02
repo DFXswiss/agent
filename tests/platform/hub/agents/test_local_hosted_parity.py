@@ -56,25 +56,12 @@ STEP_OFF = Switches("stg")
 """A hub with every feature off: the built behaviour before G1, which the switch keeps exactly."""
 
 GAPS: dict[tuple[str, str], str] = {
-    ("POST", "/v1/me/agents"): G1,
-    ("DELETE", "/v1/me/agents"): G1,
-    ("DELETE", "/v1/me/agents/{agent_id}"): G1,
-    ("DELETE", "/v1/passkeys/{credential_id}"): G1,
     ("POST", "/v1/me/approval-passkeys/register/begin"): G1,
     ("POST", "/v1/me/approval-passkeys/register/finish"): G1,
     ("DELETE", "/v1/me/approval-passkeys/{credential_id}"): G1,
     ("POST", "/v1/workgroups/{wg}/deploy-targets"): G1,
     ("POST", "/v1/deploy-targets/{id}/signatures"): G1,
-    ("PUT", "/v1/me/bundles/{slot}"): G1,
-    ("POST", "/v1/me/credentials/rotate"): G1,
-    ("PUT", "/v1/vault/items/{id}/confirmations/{operation}"): G1,
-    ("PUT", "/v1/vault/items/{id}/vm/sessions/{session}"): G1,
-    ("PUT", "/v1/vault/items/{id}/vm"): G1,
-    ("PUT", "/v1/vault/items/{id}/send"): G1,
-    ("PUT", "/v1/mailboxes/{id}/write"): G1,
-    ("POST", "/v1/sessions/{session}/orchestrator"): G1,
     ("POST", "/v1/orgs/{org}/person-acts"): G1,
-    ("POST", "/v1/agent-pairings/{pairing_id}/orchestrator-handover"): G1,
 }
 """The routes the gate admits for a local agent and refuses the hosted orchestrator while the feature
 `step_confirmation` is off: exactly the gap G1 as it was built, written out here (never read from
@@ -85,7 +72,6 @@ GAPS_BY_SWITCH: dict[str, dict[tuple[str, str], str]] = {"off": GAPS, "on": {}}
 confirmation decides these routes for both sides alike), the built gap G1 while it is off."""
 
 TOOL_GAPS: dict[tuple[str, ...], str] = {
-    ("recovery", "new"): G1,
     ("vnc",): G1,
     ("credentials", "show-kas"): G1,
     ("credentials", "reveal-kas"): G1,
@@ -95,14 +81,13 @@ TOOL_GAPS: dict[tuple[str, ...], str] = {
 }
 """The commands of `relay.SESSION_REFUSED` that are platform actions of the open gap G1. The other commands of G1
 (passkey remove, agents confirm and revoke, credentials rotate, vault confirm, decide, send and vm, mailbox write) run
-in a session since G1 was closed behind the switch: their hub route decides, as for a local agent. `recovery new` draws
-a new code each run and shows it on the agent's terminal, so the person's confirmation of one exact request cannot
-bind it and the person would never see the code; `vnc` opens the viewer on the person's computer (ADR-106).
-The organization's KAS login never reaches a session (ADR-418 as amended on 2026-12-23, the owner's order): `credentials
-show-kas` and `delete-kas` read or remove it, `reveal-kas` shows its password to the person only and `move-kas` opens
-the person's own KAS record with the person's own key; the hub refuses its routes to an agent paired to a session
-(`agent_hub.credentials.orgkas.admit`). Two commands are refused there only in part, in the command itself like
-`agents revoke` of this agent (`relay.ORG_KAS_IN_SESSION`): `credentials set-kas` while both switches `org_kas` and
+in a session since G1 was closed behind the switch: their hub route decides, as for a local agent, and `recovery new`
+orders a code that the person's web client draws (ADR-5003 section 8); `vnc` opens the viewer on the person's computer
+(ADR-106). The organization's KAS login never reaches a session (ADR-418 as amended on 2026-12-23, the owner's order):
+`credentials show-kas` and `delete-kas` read or remove it, `reveal-kas` shows its password to the person only and
+`move-kas` opens the person's own KAS record with the person's own key; the hub refuses its routes to an agent paired to
+a session (`agent_hub.credentials.orgkas.admit`). Two commands are refused there only in part, in the command itself
+like `agents revoke` of this agent (`relay.ORG_KAS_IN_SESSION`): `credentials set-kas` while both switches `org_kas` and
 `org_subscriptions` are on, and `subscriptions org-rotate` of an organization that holds its KAS login.
 The commands that operate a browser are the gap G9: they need a live connection, which a session's relay does not carry
 (ADR-5285); the hub itself refuses the hosted orchestrator nothing there."""
@@ -111,7 +96,7 @@ OUT_OF_SCOPE: dict[tuple[str, ...], str] = {
     ("pair",): "pairing an agent of this computer (ADR-1750 section 2)",
     ("register",): "registering this computer's agent (ADR-1750 section 2)",
     ("recover",): "taking the account to this computer (ADR-1750 section 2)",
-    ("passkey", "add"): "a WebAuthn ceremony of the person's authenticator in the person's browser; no agent adds one",
+    ("passkey", "add"): "opens the settings page in the browser of this computer; `passkey add-own` runs in a session",
     ("host", "on"): "the setup of the laptop bridge on that laptop (ADR-1750 section 2)",
     ("host", "off"): "the setup of the laptop bridge on that laptop (ADR-1750 section 2)",
     ("host", "release"): "the setup of the laptop bridge on that laptop (ADR-1750 section 2)",
@@ -143,9 +128,9 @@ LOCAL_OPTION_CLASSES: dict[tuple[str, ...], dict[str, str]] = {
 }
 """Each option of `relay.LOCAL_OPTIONS`: `local` (this computer's `gh` login or a key file of this computer; the
 platform action itself, connecting with a token on stdin, stays with both) or an open gap. `org catch-up --trust` runs
-in a session since G1 was closed behind the switch: the hub decides the trust entry with the person's confirmation for
-both sides (`agent_hub.orgs.routes.post_log`). The subscription options stay: `--vnc` opens the viewer on the
-person's computer, and the tool refuses `--click` and `--from-kas` to every agent without the user's own identity."""
+in a session: the hub takes the trust entry of both sides alike (`agent_hub.orgs.routes.person_steps`, ADR-5003). The
+subscription options stay: `--vnc` opens the viewer on the person's computer, and the tool refuses `--click` and
+`--from-kas` to every agent without the user's own identity."""
 
 PATH_OPTION_REASON = "a path of this computer; the platform actions with a file reach both sides (ADR-1750 gap G2)"
 
@@ -176,9 +161,9 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
         " not count: a session rule (E-72), a local agent and the hosted orchestrator are their user alike",
     ),
     "agents/routes.py": (
-        1,
-        "a session rule (E-72): the agent of a session does not read whether a session can be made an orchestrator; the"
-        " hosted orchestrator is its user, like a local agent (ADR-4749)",
+        2,
+        "a session rule (E-72): the agent of a session neither reads whether a session can be made an orchestrator nor"
+        " makes one; the hosted orchestrator is its user, like a local agent (ADR-4749, ADR-5003)",
     ),
     "capacity/marks.py": (1, "a session's capacity mark, no admission of an action of the user"),
     "monitorops/notices.py": (1, "the delivery of a monitor notice to the hosted orchestrator's chat, no admission"),
@@ -190,10 +175,9 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
     ),
     "http/pipeline.py": (1, "the gate of `GAPS`"),
     "orgs/routes.py": (
-        2,
-        "the trust entry (`org catch-up --trust`): with the switch on the person's confirmation for both sides, off G1;"
-        " an entry that makes an admin (`admin_gate`, ADR-1528 section 3): the hosted orchestrator with the person's"
-        " confirmation, another session's agent not (E-72)",
+        1,
+        "a session rule (E-72): an entry that makes an admin and the person's `trust` of an organization; the hosted"
+        " orchestrator is its user, like a local agent, and both give their own proof (`person_steps`, ADR-5003)",
     ),
     "hostbridge/routes.py": (5, "out of scope: the person's own laptop bridge (ADR-1750 section 2)"),
     "hostbridge/service.py": (3, "out of scope: the definition of the laptop bridge's check"),
@@ -436,7 +420,7 @@ def test_the_gate_differs_between_the_two_sides_only_by_the_open_gaps(hub: HubHa
         (method, path)
         for method, path, spec in routes(hub)
         if scope.agent_allowed(method, path, spec.auth, scope.ACTIVE)
-        != scope.agent_allowed(method, path, spec.auth, scope.ACTIVE, in_session=True)
+        != scope.agent_allowed(method, path, spec.auth, scope.ACTIVE, in_session=True, full=True)
     }
     assert plain == set(GAPS)
 
@@ -465,7 +449,8 @@ def test_with_the_switch_on_the_step_confirmation_decides_the_same_routes_for_bo
         if passes(STEP_ON, spec, LOCAL, method, path) and not passes(STEP_ON, spec, SESSION, method, path):
             refused_session.add((method, path))
     assert gated_local == gated_hosted == set(GAPS)
-    assert refused_session == set(GAPS)
+    # the steps both sides take on their own proof stay closed to that agent as well (ADR-5003)
+    assert refused_session == set(GAPS) | set(scope.FULL_ACCESS_STEPS)
 
 
 # --- the handlers ----------------------------------------------------------------------------------------------------

@@ -64,6 +64,7 @@ const agentEntry = (name: string): AgentEntry => ({
   remote: false,
   ownIdentity: true,
   heldIdentity: false,
+  passkeys: 0,
   gen: 1,
   revokedReason: null,
   sessionId: null,

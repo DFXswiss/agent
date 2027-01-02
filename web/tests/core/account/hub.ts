@@ -50,6 +50,8 @@ export interface SimUser {
   identity: { kem_pub: string; sig_pub: string } | null;
   recoveryId: string | null;
   bundles: Map<string, string>;
+  /** The bundles an agent staged, per slot (ADR-5003); any write of the slot ends them. */
+  staged?: Map<string, string>;
   credentials: Set<string>;
   prfSeen: Set<string>;
   settings: { model_access: string; model_id: string | null; locale: string; theme?: string };
@@ -231,6 +233,7 @@ export class SimHub {
       return (body, user) => {
         const slot = path.slice('/v1/me/bundles/'.length);
         user!.bundles.set(slot, String((body as Record<string, unknown>).bundle_ct));
+        user!.staged?.delete(slot);
         user!.prfSeen.add(slot.slice('passkey:'.length));
         return {};
       };
@@ -625,6 +628,8 @@ export class SimHub {
     };
     const bundle = user.bundles.get(slot);
     if (bundle !== undefined) answer.bundle_ct = bundle;
+    const staged = user.staged?.get(slot);
+    if (staged !== undefined) answer.staged_ct = staged;
     return answer;
   }
 

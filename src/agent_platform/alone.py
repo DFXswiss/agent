@@ -15,19 +15,22 @@ browser at any step.
 - `recover --hub <url>` (`recover`; the recovery code on stdin): fresh agent keys, `POST /v1/recovery/begin`, the
   recovery slot opened with the code, `POST /v1/recovery/finish` with the new agent and the signatures over the
   recover text. The hub installs the new agent and revokes every other agent of the account - the one flow that still
-  revokes other agents (ADR-432 section 2: the code takes the account over from a lost computer); a passkey account is
-  refused: `not_own_account`. The tool stores the state and replaces the recovery code (`recovery new`): the result
-  carries the new code once (`secret_fields`), the old one no longer works.
+  revokes other agents (ADR-432 section 2: the code takes the account over from a lost computer). The tool stores the
+  state and replaces the recovery code (`recovery new`): the result carries the new code once (`secret_fields`), the old
+  one no longer works. On an account with a passkey nobody is revoked and the code stays (`recovery_code_kept`,
+  ADR-5003 section 6). A code an agent drew for itself opens the standby agent behind it (`standby.take`, section 8):
+  nobody is revoked, and the code stays valid until that agent is.
 - `agents confirm --link <connect link> --code <agent code>` (`confirm`): an orchestrator of an account without a
   passkey confirms a pairing from another computer (`pair --remote` of the new agent) the way the page does it: link
   and hub must agree (fingerprint, mode, nonce), the agent code must match, then it hands the account's identity to
   the new agent (`bundle_ct`, ADR-082 section 7: the new agent holds it as well and can confirm pairings and make
   recovery codes without a person), seals label and handover and `POST /v1/me/agents` adds the new agent next to the
   account's other agents (ADR-432: this agent stays connected and keeps its state; it ends only by an explicit
-  revocation). An account that has a passkey by now would get the new form as a browser builds it
-  (`delegate.delegation`), which the hub refuses from an agent (`not_own_account`). The result names the return code
-  the new agent needs (`pair --wait --return-code`). On an account with a passkey the hub refuses (`not_own_account`):
-  there the person's passkey approval decides (concept idea 34).
+  revocation). An agent with its own identity and full access does the same on the account of a person (ADR-5003): it
+  signs the new agent's certificate with its own key (`delegate.delegation`), the person is told, and the new agent
+  ends with this one. The new agent's tool has to read such a certificate (`v` of the link), else nothing is confirmed
+  (`agent_outdated`). An agent that still holds the identity of a person is refused by the hub (`not_own_account`). The
+  result names the return code the new agent needs (`pair --wait --return-code`).
 
 Secrets never leave as program arguments or in outputs, except the recovery code in its `secret_fields`. Like `pair`,
 `register --own-account` and `recover` refuse on a computer that holds a pairing (`already_paired`) unless `--replace
@@ -38,6 +41,7 @@ unfinished registration without it - and the replaced state goes with the reason
 from __future__ import annotations
 
 import os
+import re
 import secrets as random
 from collections.abc import Mapping
 from typing import Any
@@ -46,7 +50,7 @@ from urllib.parse import unquote, urlsplit
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
-from agent_platform import delegate, refusals
+from agent_platform import delegate, refusals, standby
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError, unanswered
@@ -330,9 +334,12 @@ def recover(
     try:
         begun = anon_request(origin, "POST", "/v1/recovery/begin", {"recovery_id": recovery_id(code)})
     except PlatformError as error:
-        if error.fields.get("hub_error") == "not_found":
-            raise PlatformError("invalid_argument", reason="recovery_code_unknown") from None
-        raise
+        if error.fields.get("hub_error") != "not_found":
+            raise
+        # no code of an identity: the code of a standby agent an agent drew (ADR-5003 section 8), or an unknown one
+        taken = standby.take(home, origin, hub_key, root, code, name, host, reason)
+        refusals.settled(error)
+        return {**taken, "hub": origin, "recovery_code_kept": True}
     user_id, challenge_text = begun.get("user_id"), begun.get("challenge")
     try:
         if not is_uuid7(user_id):
@@ -368,15 +375,18 @@ def recover(
     sealed.store(home, origin, hub_key, root, reason=reason)
     account = Account.open(home)
     try:
-        fresh = recovery_new(account, {})
+        # beside the person's passkeys their code stays as it is (ADR-5003); this agent converts itself to an identity
+        # of its own before its next command (`convert.ensure`)
+        person = account.call("GET", "/v1/agent/me").get("migrate") is True
+        fresh = {"recovery_code_kept": True} if person else recovery_new(account)
     finally:
         account.close()
     return {"agent_id": sealed.agent_id, "user_id": user, "hub": origin, **fresh}
 
 
 def parse_connect_link(text: str, origin: str) -> dict[str, str]:
-    """The five parameters of a remote pairing link `<origin>/connect#p=…&f=…&m=remote&a=…&h=…` of this hub
-    (`invalid_argument` otherwise)."""
+    """The five parameters of a remote pairing link `<origin>/connect#p=…&f=…&m=remote&a=…&h=…` of this hub, and the
+    newest certificate form its tool reads where it names one (`v`, ADR-5003); `invalid_argument` otherwise."""
     parts = urlsplit(text.strip())
     if f"{parts.scheme}://{parts.netloc}" != origin or parts.path != "/connect" or parts.query:
         raise PlatformError("invalid_argument")
@@ -386,7 +396,9 @@ def parse_connect_link(text: str, origin: str) -> dict[str, str]:
         if key in fields:
             raise PlatformError("invalid_argument")
         fields[key] = unquote(value)
-    if set(fields) != {"p", "f", "m", "a", "h"} or fields["m"] != "remote" or not is_uuid7(fields["p"]):
+    if set(fields) - {"v"} != {"p", "f", "m", "a", "h"} or fields["m"] != "remote" or not is_uuid7(fields["p"]):
+        raise PlatformError("invalid_argument")
+    if re.fullmatch(r"[3-9]", fields.get("v", "3"), re.ASCII) is None:
         raise PlatformError("invalid_argument")
     _label(fields["a"], fields["h"])
     return fields
@@ -420,6 +432,8 @@ def confirm(account: Account, *, link: str, code: str) -> dict[str, Any]:
     root = account.platform_root
     if root is None:
         raise PlatformError("state_damaged")
+    if account.identity is None and int(fields.get("v", "0")) < agent_crypto.CERT_VERSION_CHAINED:
+        raise PlatformError("pairing_failed", reason="agent_outdated")
     secret = random.token_bytes(SECRET_BYTES)
     user = account.user_id
     label = {"name": fields["a"], "host": fields["h"]}
@@ -435,8 +449,8 @@ def confirm(account: Account, *, link: str, code: str) -> dict[str, Any]:
     account.home.check_journal()  # before every step at the hub that cannot be undone (ADR-082 section 9.14)
 
     def send() -> dict[str, Any]:
-        if alone:  # the account's identity goes to the successor (ADR-082 section 7)
-            identity = delegate.holder(account)
+        if alone and account.identity is not None:  # its identity goes to the successor (ADR-082 section 7)
+            identity = account.identity
             own = {"bundle_ct": agent_crypto.seal_identity(kem_pub, secret, pairing_id, user, identity)}
         else:
             own = delegate.delegation(account, agent_id=pairing_id, pub=pub, gen=gen, secret=secret)
@@ -491,7 +505,7 @@ def register(tree: Tree) -> None:
         tree.commands,
         "recover",
         _recover,
-        "take an account without a passkey to this computer with its recovery code (stdin)",
+        "connect this computer to an account with a recovery code (stdin)",
         common=False,
         example='agent-platform recover --hub https://agent.dfx.swiss --name "Claude Code" < recovery-code.txt',
         words="wiederherstellen umziehen wiederherstellungscode recovery code restore move computer",
@@ -507,7 +521,7 @@ def register(tree: Tree) -> None:
         group,
         "confirm",
         _confirm,
-        "add the agent of a remote pairing link as a further orchestrator of this account (no passkey)",
+        "add the agent of a remote pairing link as a further orchestrator of this account",
         example='agent-platform agents confirm --link "<connect_link>" --code XXXXX-XXXXX',
         words="weiteren agent bestätigen hinzufügen orchestrator confirm add another agent",
     )

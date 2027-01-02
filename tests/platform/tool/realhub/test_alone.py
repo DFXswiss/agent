@@ -1,8 +1,8 @@
 """An account of an agent alone against the real hub (rule E-27, KOR-62; 11-agent-access.md section 5.5): no person,
 no passkey and no browser in any step. The agent registers through a platform invitation (its private organization)
 and through an org invitation (it joins), works like any member, takes its account to another computer with the
-recovery code, and hands it on to an agent of a remote pairing; an account with a passkey keeps the person's
-approval (concept idea 34)."""
+recovery code, and hands it on to an agent of a remote pairing; the recovery code of an account with a passkey lets a
+further agent in (ADR-5003)."""
 
 from __future__ import annotations
 
@@ -126,15 +126,45 @@ def test_an_agent_alone_registers_works_moves_and_hands_over(real: RealHub, monk
     assert run_ok(third, "recovery", "new")["secret_fields"] == ["recovery_code"]
 
 
-def test_an_account_with_a_passkey_keeps_the_persons_approval(real: RealHub) -> None:
+def test_an_account_with_a_passkey_recovers_to_a_further_agent(real: RealHub, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-5003 (A6): the recovery code lets a new agent in beside the person's passkey and agents, and stays
+    valid. It converted itself with a certificate that names full access, so it connects a further one (A1) without the
+    person connecting it again."""
+    monkeypatch.setattr(remote, "POLL_S", 0.05)
     bot, made = register_alone(real, "Bot", platform_invitation(real))
     give_passkey(real, made["user_id"])
-    _other, started = remote_pairing(real, "other")
-    refused = bot.run("agents", "confirm", "--link", started["connect_link"], "--code", started["code"])[1]
-    assert refused["error"] == "not_own_account"
-    moved = make_tool(real.root / "moved").run("recover", "--hub", real.origin, stdin=made["recovery_code"])[1]
-    assert moved["error"] == "not_own_account"
+    computer = make_tool(real.root / "moved")
+    moved = run_ok(computer, "recover", "--hub", real.origin, stdin=made["recovery_code"])
+    assert (moved["user_id"], moved["recovery_code_kept"], "recovery_code" in moved) == (made["user_id"], True, False)
+    status = run_ok(computer, "status")
+    assert (status["agent_id"], status["identity"]) == (moved["agent_id"], "own")
     assert run_ok(bot, "status")["agent_id"] == made["agent_id"]
+    other, started = remote_pairing(real, "other")
+    done = run_ok(computer, "agents", "confirm", "--link", started["connect_link"], "--code", started["code"])
+    assert done["confirmed_by"] == moved["agent_id"]
+    connected = run_ok(other, "pair", "--wait", "--timeout", "5", "--return-code", done["return_code"])
+    assert (connected["state"], connected["user_id"]) == ("connected", made["user_id"])
+
+
+def test_the_code_an_agent_draws_opens_its_standby_agent_until_the_agent_ends(real: RealHub) -> None:
+    """ADR-5003 section 8 (A6): no person, browser or passkey assertion in any step. The code makes another computer the
+    standby agent, which reads the account's organization; it ends with the agent that drew it, and so does the code."""
+    bot, made = register_alone(real, "Bot", platform_invitation(real))
+    give_passkey(real, made["user_id"])
+    drawn = run_ok(bot, "recovery", "new")
+    assert (drawn["created"], drawn["ordered"], drawn["secret_fields"]) == (True, True, ["recovery_code"])
+    computer = make_tool(real.root / "standby")
+    taken = run_ok(computer, "recover", "--hub", real.origin, stdin=drawn["recovery_code"])
+    assert (taken["agent_id"], taken["recovery_code_kept"]) == (drawn["standby_agent_id"], True)
+    assert (run_ok(computer, "status")["identity"], run_ok(bot, "status")["agent_id"]) == ("own", made["agent_id"])
+    assert made["org_id"] in str(run_ok(computer, "org", "list"))
+    # the person's own code is another one and still works
+    own = run_ok(make_tool(real.root / "person"), "recover", "--hub", real.origin, stdin=made["recovery_code"])
+    assert own["agent_id"] not in (drawn["standby_agent_id"], made["agent_id"])
+    run_ok(bot, "agents", "revoke", "--id", made["agent_id"])
+    assert computer.run("status")[1]["error"] == "agent_revoked"
+    late = make_tool(real.root / "late").run("recover", "--hub", real.origin, stdin=drawn["recovery_code"])[1]
+    assert (late["error"], late["reason"]) == ("invalid_argument", "recovery_code_unknown")
 
 
 def test_a_wrong_code_or_a_foreign_link_confirms_nothing(real: RealHub) -> None:

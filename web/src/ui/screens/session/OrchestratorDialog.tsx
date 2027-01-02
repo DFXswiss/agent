@@ -146,9 +146,9 @@ export default function OrchestratorDialog({
       if (prepared.current === null) {
         const gen = await pairingGen(app.client, found.pairingId);
         const label = sessionLabel(deviceName, t('session.orchestrator.label'));
-        prepared.current = await preparePairing(found, label, app.userId!, identity, app.rootKey, gen);
+        prepared.current = await preparePairing(found, label, app.userId!, identity, app.rootKey, gen, 'session');
       }
-      await confirmPairing({ ...app.tasks, prefs: app.prefs }, prepared.current);
+      prepared.current = await confirmPairing({ ...app.tasks, prefs: app.prefs }, prepared.current);
       await handOver(app.client, prepared.current, found, session, identity, app.rootKey);
     } catch (caught) {
       fail(caught);

@@ -83,7 +83,7 @@ describe('loadAgents', () => {
     const w = await agentWorld(() => ({ agents }));
     const label = await sealLabel(w.identity.kemPublic(), AGENT, USER, { name: 'Claude Code', host: 'Mac' });
     agents = [
-      row(AGENT, label, { own_identity: true, held_identity: false, gen: 3, revoked_reason: null }),
+      row(AGENT, label, { own_identity: true, held_identity: false, gen: 3, revoked_reason: null, passkeys: [{}] }),
       row(OTHER, label, { state: 'revoked', held_identity: true, gen: null, revoked_reason: 'replaced' }),
       row(USER, label),
       row(USER, label, { own_identity: 'yes' }),
@@ -94,6 +94,7 @@ describe('loadAgents', () => {
       row(USER, label, { pub: 'x' }),
       row(USER, label, { pub: { kem: 'k' } }),
       row(USER, label, { cert: 1 }),
+      row(USER, label, { passkeys: 1 }),
       row(USER, label, { pub: { kem: 'k', sig: 's' }, cert: 'c' }),
       row(USER, label, { pub: null, cert: null }),
     ];
@@ -106,6 +107,7 @@ describe('loadAgents', () => {
       [USER, false, false, null, null],
       [USER, false, false, null, null],
     ]);
+    expect(entries.map((e) => e.passkeys)).toEqual([1, 0, 0, 0, 0]);
     expect((await fetchAgentRows(w.client)).map((r) => r.agent_id)).toEqual([AGENT, OTHER, USER, USER, USER]);
   });
 
