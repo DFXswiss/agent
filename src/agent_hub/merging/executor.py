@@ -955,14 +955,18 @@ def _claim_next(
                     f"UPDATE hub.merge_request SET looked_at = %s WHERE id = %s RETURNING {C}", (now, row[ID])
                 ).fetchone()
                 return cast(tuple[Any, ...], looked)
-            if not _still_pending(connection, row, now) and not _unconfirmed_waits(connection, row, now):
+            again = _look_again(connection, row, now)
+            if again is None and _unconfirmed_waits(connection, row, now):
+                again = FACTS_RECHECK_SECONDS
+            if again is None:
                 return _running(connection, row, now)
-            # no fresh facts of its head yet, or no facts that settle a refusal that may hide a merge: only `looked_at`
-            # moves (a bump column - no version, no audit), so it is no longer due and the next request of the base is
-            # taken in the same pass (Review 2 of #2043: a waiting request held back every younger one of its base)
+            # no fresh facts of its head yet, a check that is still missing, or no facts that settle a refusal that may
+            # hide a merge: only `looked_at` moves (a bump column - no version, no audit), so it is no longer due and
+            # the next request of the base is taken in the same pass (Review 2 of #2043: a waiting request held back
+            # every younger one of its base)
             connection.execute(
                 "UPDATE hub.merge_request SET looked_at = %s WHERE id = %s",
-                (now - timedelta(seconds=RECHECK_SECONDS - FACTS_RECHECK_SECONDS), row[ID]),
+                (now - timedelta(seconds=RECHECK_SECONDS - again), row[ID]),
             )
         return True
 
@@ -1024,7 +1028,28 @@ def _facts_moved(
 
 
 def _still_pending(connection: Connection, row: tuple[Any, ...], now: datetime) -> bool:
-    """The request waits for the hub's facts of its head (`policy.FACTS_PENDING`), its wait has not run out
+    """Whether the request goes on waiting for what it went back for, so it is not claimed (`_look_again`)."""
+    return _look_again(connection, row, now) is not None
+
+
+def _check_waits(connection: Connection, row: tuple[Any, ...], found: tuple[Any, ...], now: datetime) -> bool:
+    """A request whose kept facts `found` (`_kept`) are fresh waits for a check that did not come back after the hub's
+    base merge (`basetake.check_waits`), where that rule decides (`mergecheck.covers`). Not once facts built since the
+    request went back say that a check failed: it is claimed for them once, and the assessment refuses it."""
+    if not basetake.applies(row):
+        return False
+    if found[3].get("checks") == "failure" and found[5] > row[UPDATED]:
+        return False
+    return mergecheck.covers(connection, row) is None and basetake.check_waits(connection, row, now)
+
+
+def _look_again(connection: Connection, row: tuple[Any, ...], now: datetime) -> int | None:
+    """After how many seconds a pass looks again at a request that goes on waiting, None for one that is claimed now.
+    One whose facts are fresh and that only waits for a check (`_check_waits`) is due when new facts of its pull request
+    are kept (`requests.facts_kept`, KONZEPT E-105), and after `RECHECK_SECONDS` as the net; every other one after
+    `FACTS_RECHECK_SECONDS`.
+
+    The request waits for the hub's facts of its head (`policy.FACTS_PENDING`), its wait has not run out
     (`FACTS_WAIT_SECONDS`), its authority holds, the reader's row still holds its pinned state, and the kept facts are
     not yet fresh as the assessor judges them or were judged at another head of the base than the hub keeps
     (`_decides`, whenever the build began - Review 2 of #2043: a build begun before the request went back is kept with
@@ -1038,19 +1063,21 @@ def _still_pending(connection: Connection, row: tuple[Any, ...], now: datetime) 
     claimed once that approval may have changed (`_review_moved`); one that waits for facts also waits for those of
     the release itself (`release_gate.unseen`)."""
     if row[REASON] not in WAITS or row[CANCEL]:
-        return False
-    if not _within(connection, row, now):
-        return False
-    if _authority(connection, row, now) is not None:
-        return False
+        return None
+    if not _within(connection, row, now) or _authority(connection, row, now) is not None:
+        return None
     found = _kept(connection, row)
     if found is None or found[0] is not True:
-        return False
+        return None
     fresh = _decides(found, str(row[REPO]), now)
     if row[REASON] == policy.REVIEW_PENDING:
         review = release_review.of_merge(connection, row[ID])
-        return not _review_moved(row, review, found[5] if fresh else None)
-    return not fresh or (row[ORIGIN] == release_text.ORIGIN and release_gate.unseen(connection, row, now))
+        waits = not _review_moved(row, review, found[5] if fresh else None)
+    else:
+        waits = not fresh or (row[ORIGIN] == release_text.ORIGIN and release_gate.unseen(connection, row, now))
+        if not waits and _check_waits(connection, row, found, now):
+            return RECHECK_SECONDS
+    return FACTS_RECHECK_SECONDS if waits else None
 
 
 def _merge_known(connection: Connection, row: tuple[Any, ...]) -> tuple[bool | None, str | None]:
@@ -1822,8 +1849,7 @@ def _based(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], asse
             if ended in BASE_WAITS or ended == policy.FACTS_PENDING:
                 _wait_based(connection, fresh, now, found)
             else:
-                told: dict[str, int | str] | None = None if found.run is None else {"check_run": found.run}
-                ended = _conclude(connection, fresh, "refused", ended, now, told=told)
+                ended = _conclude(connection, fresh, "refused", ended, now, told=basetake.named(found))
     if found is None:
         return _proven(pool, clock, row, ended)  # `merged` where the hub's facts prove it (`PROVEN`)
     _told_wait(found.reason)
@@ -1886,9 +1912,10 @@ def _goes_on(row: tuple[Any, ...], ended: str) -> bool:
 def _wait_based(connection: Connection, row: tuple[Any, ...], now: datetime, found: basetake.Found) -> None:
     """Back to `queued` without an attempt for the base: with the row the request waits for (`waits_for`), and the 30
     minutes for the hub's facts of the head begin anew, since these said nothing against it. `base_since` keeps the
-    begin of a wait that is bounded (`basetake.HELD_SECONDS`). Audited `requeued` when the reason changes, and with the
-    head and the base tip for every ordered base merge (`basetake.said`)."""
-    looked = _looked(found.reason, now)
+    begin of a wait that is bounded (`basetake.HELD_SECONDS`). Audited `requeued` when the reason changes, with the
+    check it waits for (`basetake.named`), and with the head and the base tip for every ordered base merge
+    (`basetake.said`). One that waits for a check is due again as `_look_again` says."""
+    looked = _looked(found.reason, now) if found.check is None else now
     done = _update(
         connection,
         row,
@@ -1896,8 +1923,8 @@ def _wait_based(connection: Connection, row: tuple[Any, ...], now: datetime, fou
         " waits_for = %s, facts_since = %s, base_since = %s",
         (found.reason, now, looked, found.waits_for, now, found.since),
     )
-    told = None if found.call is None else basetake.said(found.call)
-    if done is not None and (told is not None or row[REASON] != found.reason):
+    told = basetake.named(found) if found.call is None else basetake.said(found.call)
+    if done is not None and (found.call is not None or row[REASON] != found.reason):
         requests.audit(connection, done, "requeued", now=now, actor=None, said=told)
 
 

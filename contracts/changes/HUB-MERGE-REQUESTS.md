@@ -124,6 +124,7 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
 - A row after a refusal of GitHub also names `github_status` and `github_cause` (`contracts/audit/pr.merge_request.json`, ADR-1660 section 4); a client that does not know them reads the row as before.
 - A row about the hub's merge of the base into the pull request also names `head_sha`, `base_tip` and `base_round` (ADR-1660 section 4, "The base is taken in"); a client that does not know them reads the row as before.
 - The row of the end `merge_check_red` also names `check_run`, GitHub's ID of the red run (ADR-1660 section 4, "The merge result is checked").
+- A row about a check that did not come back green after the hub's merge of the base, the end `checks_not_green` or the wait before it, also names that check in `missing_check` (ADR-1660 section 4, "The base is taken in").
 - When the 5 pages do not reach the end, the clients say that older transitions are not shown (`history_cut`).
 - A reader the audit refuses (`forbidden`, `not_found`) still sees the request, and the clients say that the person may not read the history; a failed read is said as such, the web client with a retry.
 - Every route the clients call is one the hub registers with #1660 (`tests/platform/test_agent_parity.py`).

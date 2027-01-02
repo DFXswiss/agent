@@ -1,0 +1,8 @@
+{
+  "event": "refused",
+  "origin": "auto_merge",
+  "state": "refused",
+  "reason": "checks_not_green",
+  "attempts": 0,
+  "missing_check": ".github/workflows/test.yaml"
+}

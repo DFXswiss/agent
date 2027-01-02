@@ -474,8 +474,12 @@ What existed before this decision:
   - the check runs of other Apps by App and name, and the commit statuses of other Apps by context.
 
   Left out are runs somebody started by hand, statuses of a person's account or of GitHub Actions, and the platform's own checks, which the kept facts already ask for.
-  Meanwhile the request waits with `facts_pending` and keeps its place; after 30 minutes it ends `refused` with `checks_not_green`, never with a merge; during a freeze that end comes with the first pass after it.
-  That end also comes where the base renamed or removed a check, where its run is skipped on the new head, or where only a label starts it; the next push is compared with nothing.
+  Meanwhile the request waits with `facts_pending`; after 30 minutes it ends `refused` with `checks_not_green`, never with a merge; during a freeze that end comes with the first pass after it.
+  Its audit rows name the missing check (`missing_check`), since GitHub shows every check of the new head green then.
+  The check is asked for before the place, so the 30 minutes run on also when the place ran out meanwhile and a younger request took it.
+  The wait is one `claimed` and one `requeued` row: a pass only looks at the request, when new facts of the pull request are kept ([E-105](../KONZEPT.md#e-105)) and once a minute as the net (`executor._look_again`).
+  It is claimed once the check is there, its time ran out, or facts built since say that a check of the head failed.
+  The end with `checks_not_green` also comes where the base renamed or removed a check, where its run is skipped on the new head, or where only a label starts it; the next push is compared with nothing.
   Compared is what the hub's mirror of GitHub's deliveries holds ([E-93](../KONZEPT.md#e-93)), without a read of GitHub; what it lacks of the head before is not missed.
 - **A person's merge goes first**: a request of a person is never held by any of this.
   It takes the place of every request the hub itself asked for that is `queued`, whatever that one waits for; the hub's ends `cancelled` with `superseded`.

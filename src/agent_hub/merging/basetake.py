@@ -23,7 +23,11 @@ starts, by event and file, and the check runs and statuses of other Apps, by nam
 statuses of a person and the platform's own checks, which the facts already ask for, are left out. Read from the hub's
 mirror of GitHub's deliveries alone, so what the mirror does not hold of the head before is not compared. The request
 waits with `policy.FACTS_PENDING` for `HELD_SECONDS` at most and then ends `NOT_GREEN`, also where the base renamed or
-removed a check, its run was skipped, or only a label starts it: a push begins anew.
+removed a check, its run was skipped, or only a label starts it: a push begins anew. Its audit rows name the check
+(`named`). This is asked before the place, so the time runs on also when the place ran out and another pull request took
+it. A waiting request is not claimed again (`check_waits`): a pass looks at it once new facts of its pull request are
+kept, which every end of a check brings (`requests.facts_kept`), else after `executor.RECHECK_SECONDS`, and claims it
+once the check is there, its time ran out or a check of the head failed.
 
 **Place** (`holds`). A row of `hub.base_take` holds the place of its base for `HELD_SECONDS` at most, and only while its
 pull request is open, no draft and its new head has no failed check and is still the base merge: another push frees it
@@ -81,14 +85,16 @@ executor's next pass while a request waits (`agent_hub.merging.basewait`).
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, LiteralString, cast
 from uuid import UUID
 
 import psycopg
 
+from agent_hub.audit.chain import MAX_DETAIL_TEXT
 from agent_hub.automerge import basestate
 from agent_hub.automerge.rules.checks import ACTIONS_SLUG
 from agent_hub.crypto.ids import uuid7
@@ -351,12 +357,12 @@ _MISSING = (
     " AND s.sha = ANY(%(heads)s::text[]) WHERE right(s.creator_login, 5) = '[bot]'"
     " AND left(lower(s.creator_login), -5) <> ALL(%(known)s::text[]) ORDER BY s.sha, s.context, s.id DESC))"
     " SELECT b.name FROM seen b WHERE b.sha = %(before)s AND b.word = 'success' AND NOT EXISTS (SELECT 1 FROM seen n"
-    " WHERE n.sha = %(head)s AND n.kind = b.kind AND n.name = b.name AND n.word = 'success') LIMIT 1"
+    " WHERE n.sha = %(head)s AND n.kind = b.kind AND n.name = b.name AND n.word = 'success') ORDER BY b.name LIMIT 1"
 )
-"""An automatic check that was green on the head `before` the hub's base merge and is not there again and green on
-`head` (module docstring, "The same checks again"), each by its newest run or status. `known` are the Apps whose checks
-are compared or asked for otherwise: GitHub Actions by its workflow runs and the platform's own. The rows of two commits
-by `gh_workflow_run_head`, `gh_check_run_head` and `gh_status_sha`."""
+"""The first automatic check by name that was green on the head `before` the hub's base merge and is not there again and
+green on `head` (module docstring, "The same checks again"), each by its newest run or status. `known` are the Apps
+whose checks are compared or asked for otherwise: GitHub Actions by its workflow runs and the platform's own. The rows
+of two commits by `gh_workflow_run_head`, `gh_check_run_head` and `gh_status_sha`."""
 _SESSION = (
     "SELECT EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.operation o ON o.task_id = ct.task_id"
     " WHERE ct.repo_id = %s AND ct.number = %s AND (ct.source = 'title' OR ct.role = ANY(%s)) AND o.state = ANY(%s)"
@@ -446,7 +452,8 @@ class Found:
     """What `judge` makes of a request that would merge now: it ends `refused` with `reason` (`ENDS`), or it waits with
     it (`waits_for` the row it waits for, `since` the begin of a wait that ends after `HELD_SECONDS`), and `call`, where
     there is one, is sent once that is committed. `again` is the pull request whose facts are read again then
-    (`reread`). `run` is the red run of a merge result (`mergecheck`)."""
+    (`reread`). `run` is the red run of a merge result (`mergecheck`), `check` the name of the check that did not come
+    back green after the hub's base merge (`_unlisted`)."""
 
     reason: str
     waits_for: UUID | None = None
@@ -454,6 +461,7 @@ class Found:
     since: datetime | None = None
     again: UUID | None = None
     run: int | None = None
+    check: str | None = None
 
 
 Sender = Callable[[Call, Callable[[], None]], str | None]
@@ -473,6 +481,18 @@ def applies(row: tuple[Any, ...]) -> bool:
 def said(call: Call) -> dict[str, int | str]:
     """What the audit row of a base merge names beside the request (`contracts/audit/pr.merge_request.json`)."""
     return {"head_sha": call.head_sha, "base_tip": call.base_tip, "base_round": call.round}
+
+
+def named(found: Found) -> dict[str, int | str] | None:
+    """What the audit row of a wait or an end names beside the request: the red run of the merge result, or the check
+    that is missing, in printable ASCII of at most `MAX_DETAIL_TEXT` characters; None for every other one."""
+    if found.run is not None:
+        return {"check_run": found.run}
+    if found.check is None:
+        return None
+    shown = re.sub(r"[^ -~]", "?", found.check)
+    cut = shown if len(shown) <= MAX_DETAIL_TEXT else shown[: MAX_DETAIL_TEXT - 3] + "..."
+    return {"missing_check": cut}
 
 
 def stale(state: basestate.Known, tip: str | None, tip_at: datetime | None, read: datetime, merged: Any) -> bool:
@@ -562,9 +582,28 @@ def _unlisted(
 ) -> Found | None:
     """The head is the hub's own base merge and a check of the head before it is not there again and green
     (`_MISSING`): it waits for it, for `HELD_SECONDS` at most."""
-    if connection.execute(_MISSING, keys).fetchone() is None:
+    row = connection.execute(_MISSING, keys).fetchone()
+    if row is None:
         return None
-    return _end(connection, pull, NOT_GREEN, now) if _over(since, now) else Found(policy.FACTS_PENDING, since=since)
+    if _over(since, now):
+        return replace(_end(connection, pull, NOT_GREEN, now), check=str(row[0]))
+    return Found(policy.FACTS_PENDING, since=since, check=str(row[0]))
+
+
+def check_waits(connection: Connection, row: tuple[Any, ...], now: datetime) -> bool:
+    """Whether the queued request still waits for a check of the head before the hub's base merge (`_unlisted`) and its
+    time has not run out, so a pass only looks at it. A base that moved meanwhile changes nothing of it: the parents of
+    the head stay the same. False wherever `judge` decides something else first."""
+    found = state_of(connection, row)
+    if found is None or found[9] is None or _over(found[9], now):
+        return False
+    state = basestate.known(found[4])
+    if state is None or not state.verified or (state.behind and found[1] is not True):
+        return False
+    if not _own(connection, found[0], state):
+        return False
+    keys = missing_keys(found[8], state.parents[0], str(row[6]))
+    return connection.execute(_MISSING, keys).fetchone() is not None
 
 
 def _unheld(connection: Connection, row: tuple[Any, ...], found: tuple[Any, ...] | None) -> None:
@@ -596,13 +635,14 @@ def judge(connection: Connection, row: tuple[Any, ...], now: datetime) -> Found 
     count = _own(connection, pull, state)
     if count and not state.verified:
         return _end(connection, pull, UNVERIFIED, now)
-    if covered is not True:  # the hub writes nothing into it, so it needs no place and cannot catch up by itself
-        held = _end(connection, pull, UNWRITABLE, now) if state.behind else None
-    else:
+    held = None
+    if covered is not True and state.behind:  # the hub writes nothing into it, so it cannot catch up by itself
+        held = _end(connection, pull, UNWRITABLE, now)
+    elif count:  # before the place: a place somebody else took meanwhile must not begin this wait anew
+        keys = missing_keys(repo_id, state.parents[0], str(row[6]))
+        held = _unlisted(connection, keys, pull=pull, since=since, now=now)
+    if held is None and covered is True:  # else it needs no place
         held = _before(connection, row, pull, now)
-        if held is None and count:
-            keys = missing_keys(repo_id, state.parents[0], str(row[6]))
-            held = _unlisted(connection, keys, pull=pull, since=since, now=now)
     if held is not None:
         return held
     if not state.behind:

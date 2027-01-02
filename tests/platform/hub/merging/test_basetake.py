@@ -64,6 +64,7 @@ class Pull:
     readable: bool = True
     open: bool = True
     rules: str = "none"
+    red: bool = False
 
 
 class World:
@@ -169,6 +170,8 @@ class World:
         """The reader keeps the facts of the head, read now."""
         found, common = self.pulls[number], self.common(self.pulls[number])
         facts: dict[str, Any] = {"heavy_rows_v2": "success", "fork": found.fork, "rules_files": found.rules}
+        if found.red:
+            facts["checks"] = "failure"
         known = {
             "tip": self.tip,
             "merge_base": self.log[found.seen][0],
@@ -1453,21 +1456,92 @@ def test_the_hubs_base_merge_waits_for_every_check_of_the_head_before(world_: Wo
     assert _ended(world_, ident) == ("queued", policy.FACTS_PENDING)
     assert world_.leads(1)
     _checked(world_, kind, by, word="failure")
+    _news(world_)
     world_.step()
     assert _ended(world_, ident) == ("queued", policy.FACTS_PENDING)
     _checked(world_, kind, by)
+    _news(world_)
     world_.step()
     assert _ended(world_, ident) == ("merged", None)
 
 
+def _news(world: World) -> None:
+    """The reader keeps new facts of pull request 1, as at the end of every check: its waiting request is due."""
+    world.build(1)
+    with world.hub.pool.connection() as connection, connection.transaction():
+        assert requests.facts_kept(connection, UUID(str(world.desk.org)), "dfxswiss/agent", 1)
+
+
+def test_a_wait_for_a_check_is_one_claim_and_one_way_back(world_: World) -> None:
+    """Red before: every look claimed the request and wrote a `claimed` row, about every 10 seconds for 30 minutes."""
+    ident = _base_taken(world_, "workflow", "pull_request")
+    world_.step()
+    assert _ended(world_, ident) == ("queued", policy.FACTS_PENDING)
+    told, assessed = _audits(world_), len(world_.engine.assessed)
+    assert (told[-1]["event"], told[-1]["missing_check"]) == ("requeued", ".github/workflows/test.yaml")
+    for _ in range(8):  # past the net of `RECHECK_SECONDS`
+        world_.step()
+    for _ in range(3):
+        _news(world_)
+        world_.step()
+    assert _audits(world_) == told
+    assert len(world_.engine.assessed) == assessed
+    _checked(world_, "workflow", "pull_request")
+    _news(world_)
+    world_.step(1)  # the event, not the net
+    assert _ended(world_, ident) == ("merged", None)
+
+
+def test_a_red_check_ends_the_wait_for_a_missing_one(world_: World) -> None:
+    ident = _base_taken(world_, "workflow", "pull_request")
+    world_.step()
+    assert _ended(world_, ident) == ("queued", policy.FACTS_PENDING)
+    world_.pulls[1].red = True
+    world_.engine.refuse = ("checks",)
+    world_.hub.clock.advance(1)
+    _news(world_)
+    world_.step(1)
+    assert _ended(world_, ident) == ("refused", "assessment_failed")
+
+
+def test_a_place_another_one_took_does_not_begin_the_wait_for_a_check_anew(world_: World) -> None:
+    """Red before: the request waited for the place of the other one and its 30 minutes began again after it."""
+    world_.open(1, "a.py")
+    world_.open(2, "b.py")
+    world_.push("other.py")
+    _checked(world_, "workflow", "pull_request")
+    world_.request(1)
+    world_.request(2)
+    world_.step()
+    _checked(world_, "workflow", "push", name="first.yaml")
+    world_.step()
+    world_.step(basetake.HELD_SECONDS / 2)
+    ident = world_.request(1)
+    world_.step()
+    assert _ended(world_, ident) == ("queued", policy.FACTS_PENDING)
+    assert [call[0] for call in world_.calls] == [1]
+    world_.step(basetake.HELD_SECONDS / 2)  # the place of 1 ran out, 2 takes it
+    assert [call[0] for call in world_.calls] == [1, 2]
+    for _ in range(3):
+        _news(world_)
+        world_.step()
+        assert _ended(world_, ident) == ("queued", policy.FACTS_PENDING)
+    world_.step(basetake.HELD_SECONDS / 2)
+    assert _ended(world_, ident) == ("refused", basetake.NOT_GREEN)
+    assert world_.writer.calls == []
+
+
 def test_a_check_that_never_comes_back_ends_with_its_reason(world_: World) -> None:
-    """The base may have renamed or removed it: never a merge, and the next one of the base goes on."""
+    """The base may have renamed or removed it: never a merge, the audit names it, and the next one of the base goes
+    on."""
     ident = _base_taken(world_, "workflow", "pull_request")
     _checked(world_, "workflow", "pull_request", word="skipped")
     world_.step()
     assert _ended(world_, ident) == ("queued", policy.FACTS_PENDING)
     world_.step(basetake.HELD_SECONDS)
     assert _ended(world_, ident) == ("refused", basetake.NOT_GREEN)
+    [told] = [row for row in _audits(world_) if row["reason"] == basetake.NOT_GREEN]
+    assert (told["event"], told["missing_check"]) == ("refused", ".github/workflows/test.yaml")
     assert basetake.NOT_GREEN in store.HEAD_REFUSALS
     assert not world_.leads(1)
     assert world_.writer.calls == []
@@ -2419,6 +2493,17 @@ def test_a_base_merge_ends_an_admins_release_of_the_rules_documents(world_: Worl
     again = world_.request(1, "-released")
     world_.step()
     assert _ended(world_, again) == ("merged", None)
+
+
+def test_the_audit_names_what_held_the_request_in_printable_ascii() -> None:
+    def named(check: str) -> object:
+        return basetake.named(basetake.Found(basetake.NOT_GREEN, check=check))
+
+    assert named("Pr\u00fcfung / unit") == {"missing_check": "Pr?fung / unit"}
+    assert named("x" * 256) == {"missing_check": "x" * 256}
+    assert named("x" * 257) == {"missing_check": "x" * 253 + "..."}
+    assert basetake.named(basetake.Found("merge_check_red", run=7)) == {"check_run": 7}
+    assert basetake.named(basetake.Found(basetake.PLACE)) is None
 
 
 def test_the_times_in_the_statements_are_the_constants() -> None:
