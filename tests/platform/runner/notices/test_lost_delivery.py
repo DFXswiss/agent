@@ -1081,6 +1081,114 @@ def _named(monkeypatch: pytest.MonkeyPatch, named: bool) -> None:
     monkeypatch.setattr(delivery, "current_guest", current)
 
 
+async def _acceptance(pool: AsyncConnectionPool[Any], ctx: Any, attempt: str | None) -> None:
+    """The journal reads that the session took `PROMPT`, in a record that names the registration it took, or none."""
+    record = {"state": "prompt_accepted", "prompt_id": PROMPT}
+    if attempt is not None:
+        record["attempt"] = attempt
+    async with pool.connection() as conn, conn.transaction():
+        found = await records.get(conn, MAIN)
+        assert found is not None
+        await credentials_state.observe(None, conn, found, record)
+        page = await _observe(conn, ctx, record)
+    page.committed()
+
+
+@pytest.mark.parametrize(
+    ("rows", "arrives", "accepts", "got"),
+    [
+        (((), (LATE,)), 1, 1, [KEY, LATE]),  # red before: the further row was not reported, so it woke a second time
+        (((LATE,), ()), 0, 0, [KEY, LATE]),
+        (((LATE,), ()), 1, 1, [KEY]),
+        (((), (LATE,)), 1, None, [KEY]),  # the record names no registration: only what both named
+        (((), (LATE,)), 1, 2, [KEY]),  # one this runner did not send
+    ],
+    ids=["a row more", "a row less, never sent", "a row less", "older guest", "unknown registration"],
+)
+def test_the_acceptance_tells_which_registration_s_rows_are_reported(
+    store_dsn: str,
+    rig: Any,
+    hub: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    rows: tuple[tuple[str, ...], tuple[str, ...]],
+    arrives: int,
+    accepts: int | None,
+    got: list[str],
+) -> None:
+    """Two registrations of one order, whose refused rows changed between them. One never reaches the guest, the guest
+    takes the other one, and its answer is lost. The daemon restarts, and the hub lists the order no more: what the
+    session got is reported, no row less and none too many."""
+    _named(monkeypatch, True)
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool, answers=False)
+        rig(Locking(env))
+        found = hub([*(_order(*marks) for marks in rows), []], [{"state": "open"}, TAKEN])
+        await _idle(pool)
+        ctx = _context()
+        for index in range(2):
+            env.failure = None if index == arrives else UNSENT
+            assert await delivery.run_once(ctx) == 1
+        attempts = [*env.attempts, delivery._attempt()]
+        await _acceptance(pool, ctx, None if accepts is None else attempts[accepts])
+        assert await delivery.run_once(_context()) == 0
+        assert _reported(found)[-1] == ("delivered", got)
+        assert await _open(pool) is None
+
+    _run(store_dsn, body)
+
+
+def test_an_acceptance_read_while_the_retry_is_answered_keeps_what_the_session_got(
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The session takes the first registration, whose answer was lost, just before the guest answers the second one,
+    which names a row less, `state_conflict`: that answer knows less than the acceptance and changes nothing."""
+    _named(monkeypatch, True)
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool, answers=False)
+        rig(Locking(env))
+        found = hub([_order(LATE), _order()], [{"state": "open"}, TAKEN])
+        await _idle(pool)
+        ctx = _context()
+        assert await delivery.run_once(ctx) == 1
+        register = env.client
+
+        async def client(row: Any) -> Any:
+            guest = await register(row)
+            take = guest.register_prompt
+
+            async def register_prompt(*args: Any, **values: Any) -> None:
+                await _acceptance(pool, ctx, env.attempts[0])
+                await take(*args, **values)
+
+            guest.register_prompt = register_prompt
+            return guest
+
+        monkeypatch.setattr(env, "client", client)
+        assert await delivery.run_once(ctx) == 1
+        assert env.refused == 1
+        assert _reported(found)[-1] == ("delivered", [KEY, LATE])
+
+    _run(store_dsn, body)
+
+
+def test_what_the_registrations_named_is_kept_in_their_order_and_bounded() -> None:
+    first, second, third = (delivery._attempt() for _ in range(3))
+    sent = acting.sent_with(None, first, [KEY])
+    sent = acting.sent_with(sent, second, [KEY])
+    assert sent == [{"first": first, "last": second, "covers": [KEY]}]  # one entry for the same rows
+    assert acting.sent_with(sent, None, [LATE]) == sent
+    sent = acting.sent_with(sent, third, [LATE])
+    assert [acting.named_by(sent, one) for one in (first, second, third.upper())] == [[KEY], [KEY], [LATE]]
+    assert acting.named_by(None, first) is None
+    for index in range(acting.SENT_ITEMS):
+        sent = acting.sent_with(sent, delivery._attempt(), [(KEY, LATE)[index % 2]])
+    assert len(sent) == acting.SENT_ITEMS
+    assert acting.named_by(sent, first) is None  # pushed out: the list of what all named stays
+
+
 def test_a_new_job_beside_a_refused_list_is_not_handed_twice(
     store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
