@@ -32,6 +32,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
+const { domainToASCII } = require('url');
 
 const NODE_MODULES = '/usr/local/lib/nodejs/lib/node_modules';
 const BROWSERS = '/opt/playwright-browsers';
@@ -319,7 +320,8 @@ function buildSnapshot({ prefix, covered }) {
 const SECRET_INFO = Buffer.from('agent.dfx.swiss/v1/browser-secret\0');
 const SECRET_LIMIT = 4096;
 const MASK = '••••';
-const SHORTER = 'The field takes fewer characters than the value of the vault item has: it was left empty.';
+const SHORTER =
+  'The field takes fewer characters than the value of the vault item has, or replaces some of them: it was left empty.';
 const SPKI_X25519 = Buffer.from('302a300506032b656e032100', 'hex');
 const KEM_SUITE = Buffer.from('4b454d0020', 'hex');
 const HPKE_SUITE = Buffer.from('48504b45002000010002', 'hex');
@@ -437,6 +439,143 @@ function maskSecrets(value, forms) {
     }
   }
   return result;
+}
+
+const SEPARATOR_RE = /[.,:;/()+_'-]/; // what a field puts between the characters of a number or a date
+const DOT_RE = /[\u2022\u25cf\u2219*]/; // what a field shows in place of a character
+
+const STROKES = { '\u00d8': 'O', '\u0141': 'L', '\u0110': 'D', '\u0126': 'H', '\u0166': 'T', '\u00c6': 'AE', '\u0152': 'OE', '\u1e9e': 'SS' };
+
+// what the characters of `string` are compared by: without case, the accents and strokes of letters and the kinds of
+// quotes and dashes; an accent that stands alone is a character of its own. One character as typed may give several
+function compared(string) {
+  const letters = string.normalize('NFKC').normalize('NFD');
+  const plain = letters.replace(/([\p{Script=Latin}\p{Script=Greek}])\p{M}+/gu, '$1');
+  const alone = plain.replace(/ (?=\p{M})/gu, ''); // NFKC puts a space before an accent that stands alone
+  const quotes = alone.replace(/[\u2018-\u201b]/g, "'").replace(/[\u201c-\u201f]/g, '"');
+  const upper = quotes.replace(/[\u2010-\u2015\u2212]/g, '-').toUpperCase();
+  return Array.from(upper.replace(/[\u00d8\u0141\u0110\u0126\u0166\u00c6\u0152\u1e9e]/g, (letter) => STROKES[letter]));
+}
+
+// the characters of `string` as typed, each with what it is and whether it stands between others
+function typedOnes(string) {
+  const ones = Array.from(new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(string), ({ segment }) => {
+    const forms = compared(segment);
+    const gap = forms.length === 1 && SEPARATOR_RE.test(forms[0]) ? 'separator' : 'other';
+    return { forms, length: segment.length, kind: /^\s+$/.test(segment) ? 'space' : gap };
+  });
+  const [from, to] = [ones.findIndex((one) => one.kind === 'other'), ones.findLastIndex((one) => one.kind === 'other')];
+  return ones.map((one, at) => ({ ...one, inner: one.kind !== 'other' && at > from && at < to }));
+}
+
+// whether every character of `value` is in `held` as often, in any order. Spaces may be gone; a separator between others
+// may be another one or a space while there are as many; a dot stands for one character as typed, a space too unless the
+// field shows its gaps. What the field adds makes up for nothing else
+function holdsEach(held, value) {
+  const left = new Map();
+  for (const form of compared(held)) left.set(form, (left.get(form) || 0) + 1);
+  // first what nothing else can stand for: a character of one form before one of several that hold it, a separator at an
+  // end before one between others
+  const order = (a, b) => a.forms.length - b.forms.length || a.inner - b.inner || b.length - a.length;
+  let [lost, separators, spaces, edge] = [0, 0, 0, 0]; // what is missing, in characters as typed
+  for (const one of typedOnes(value).sort(order)) {
+    const needed = new Map();
+    for (const form of one.forms) needed.set(form, (needed.get(form) || 0) + 1);
+    if ([...needed].every(([form, count]) => (left.get(form) || 0) >= count)) {
+      for (const [form, count] of needed) left.set(form, left.get(form) - count);
+    } else if (one.kind === 'space') {
+      if (one.inner) spaces += one.length;
+      else edge += one.length;
+    } else if (one.inner) separators += one.length;
+    else lost += one.length;
+  }
+  if (lost + separators === 0) return true;
+  let dots = 0;
+  for (const [form, count] of left) if (DOT_RE.test(form)) dots += count;
+  if (dots === 0) return lost === 0 && separators <= freeGaps(held, left); // the spaces are only gone
+  return lost + edge + Math.max(0, separators + spaces - freeGaps(held, left)) <= dots;
+}
+
+// how many separators and spaces between the characters of `held` no character of the value was found in; `left` is
+// what is over of `held`. One that was found is taken from anywhere else first
+function freeGaps(held, left) {
+  const inside = new Map();
+  for (const one of typedOnes(held)) if (one.inner) inside.set(one.forms[0], (inside.get(one.forms[0]) || 0) + 1);
+  let free = 0;
+  for (const [form, count] of inside) free += Math.min(count, left.get(form));
+  return free;
+}
+
+// whether every character of `value` but its spaces is in `held` as often, in any order and case: a text shorter than the
+// value is the whole of it in no other way
+function holdsPlainly(held, value) {
+  const plain = (string) => Array.from(string.normalize('NFKC').toUpperCase().replace(/\s+/g, ''));
+  const left = new Map();
+  for (const char of plain(held)) left.set(char, (left.get(char) || 0) + 1);
+  return plain(value).every((char) => {
+    const count = left.get(char) || 0;
+    left.set(char, count - 1);
+    return count > 0;
+  });
+}
+
+// a `(0)` right after the country code of a number (ITU-T E.164: one or two digits as listed, else three), which is not
+// dialled from abroad; anywhere else its zero is a digit of the number
+const SHORT_CODE = '1|7|2[07]|3[0-469]|4[013-9]|5[1-8]|6[0-6]|8[1246]|9[0-58]';
+const CODE = `(?:${SHORT_CODE}|(?!${SHORT_CODE})[2-9]\\d\\d)`;
+const TRUNK_RE = new RegExp(`^([\\s(]*(?:\\+|00)[\\s(]*${CODE}[\\s)./-]*)\\(\\s*0\\s*\\)`);
+const CODE_RE = new RegExp(`^${CODE}`);
+
+// the digits of a number, without a `(0)` right after its country code
+function digitsOf(string) {
+  return string.replace(TRUNK_RE, '$1').replace(/\D/g, '');
+}
+
+// a number that begins with `+` or `00` and a country code: the code, and the digits behind it with and without their
+// first zeros; null for every other one
+function international(string) {
+  const [, sign] = /^[\s(]*(\+|00)/.exec(string) || [];
+  const all = sign ? digitsOf(string).slice(sign === '00' ? 2 : 0) : '';
+  const [code] = CODE_RE.exec(all) || [];
+  return code ? { code, rest: all.slice(code.length), own: all.slice(code.length).replace(/^0+/, '') } : null;
+}
+
+// whether `part` is at least six of `digits` in order, but not all
+function cutOf(part, digits) {
+  if (part.length < 6 || part.length >= digits.length) return false;
+  let at = 0;
+  for (const digit of digits) if (digit === part[at]) at += 1;
+  return at === part.length;
+}
+
+// whether `held` is the whole of `value` in another writing (13-work-vm.md section 13.4a)
+function holdsAll(held, value) {
+  if (held.length < value.length && !holdsPlainly(held, value)) return false;
+  // a phone number: what stands before it in its international form makes up for none of its digits; a code that begins
+  // with three zeros is none
+  const [shown, typed] = [held, value].map((string) => string.normalize('NFKC').replace(/[\u2010-\u2015\u2212]/g, '-'));
+  const number = /^[\s(]*\+?[\d\s./()-]*\d\s*$/.test(typed) && /[1-9]/.test(typed) && !digitsOf(typed).startsWith('000');
+  if (number && /^[\d\s./()+-]+$/.test(shown)) {
+    if (!typed.includes('+') && /\(\d+\)/.test(typed) && digitsOf(shown) === digitsOf(typed)) return true;
+    const [to, from] = [shown, typed].map(international);
+    const digits = digitsOf(typed);
+    const all = digits.replace(/^0+/, '');
+    const national = to && /^0[1-9]/.test(digits);
+    // one zero more in front: a country code when a space or a bracket sets it apart, else the number filled up
+    if (national && digitsOf(shown) === `0${digits}`) return !new RegExp(`^[\\s(]*00[\\s()]*${to.code}[\\s()]`).test(shown);
+    // the prefix that is not dialled from abroad is 06 in Hungary
+    if (national && to.code === '36' && to.own !== '' && `06${to.own}` === digits) return true;
+    // behind a national zero the digits begin with an area code, which the country code is not, also when it looks alike
+    const behind = national ? to.own : digitsOf(shown).replace(/^0+/, '');
+    if (/^[\s(]*(\+|00)/.test(shown) && behind.endsWith(all)) return true;
+    // the same country code, and at most a zero more behind it
+    if (to && from && to.code === from.code && to.own === from.own && to.rest.endsWith(from.rest)) return true;
+    if (to && cutOf(to.own, from ? from.own : all)) return false;
+  }
+  if (holdsEach(held, value)) return true;
+  // a field for e-mail addresses writes their domains in ASCII; a domain has no other ASCII character than these
+  const ascii = value.replace(/(?<=@)(?:[\w.-]|[^\x00-\x7f\s])+/gu, (domain) => domainToASCII(domain) || domain);
+  return ascii !== value && holdsEach(held, ascii);
 }
 
 // runs inside the page: the characters of the field are drawn as dots
@@ -689,7 +828,10 @@ class Browser {
       throw new Error(`The field belongs to ${origin || 'a page without an address'}, not to the vault item's ${secret.origin}.`);
     }
     const room = await field.evaluate((el) => (typeof el.maxLength === 'number' ? el.maxLength : -1));
-    if (room >= 0 && secret.value.length > room) throw new Error(SHORTER);
+    if (room >= 0 && secret.value.length > room) {
+      await field.fill('', { timeout: ACTION_MS }); // also what stood in it before
+      throw new Error(SHORTER);
+    }
     this.learn(secret.value);
     // covered before the value is in it, whatever type the page gives the field later
     this.fields.push({ field, frame });
@@ -712,19 +854,18 @@ class Browser {
     } catch (error) {
       return; // the page moved on by itself
     }
-    if (!held || held === value) return;
-    if (held.length >= 4) this.learn(held);
-    // a field of one line drops breaks, and one for an address the spaces around it: the value is whole without them
-    if (held === value.replace(/[\r\n]+/g, '') || held === value.trim()) return;
-    // fewer characters than the value has: a part of it, however the page writes it
-    if (held.length < 4 || held.length < value.length) {
-      await field.fill('', { timeout: ACTION_MS });
-      throw new Error(SHORTER);
-    }
+    if (held === value) return;
+    const whole = held !== '' && holdsAll(held, value);
+    // a shorter part of few letters would mask every text with them, unless it has every character of the value
+    if (whole || held.length >= Math.min(4, value.length) || (held !== '' && holdsPlainly(held, value))) this.learn(held);
+    if (whole) return;
+    await field.fill('', { timeout: ACTION_MS });
+    throw new Error(SHORTER);
   }
 
-  // a check in the page or in a frame it shows
+  // a check in the page or in a frame it shows; only the frames it shows count for the limit
   async humanCheck(page, ms) {
+    let seen = 0;
     const look = async (frame) => {
       try {
         // the widget of a provider is read from the page around it, which knows whether it was answered
@@ -734,13 +875,13 @@ class Browser {
           const box = (await element.isVisible()) ? await element.boundingBox() : null;
           if (!box || box.width < 16 || box.height < 16) return null;
         }
-        return await frame.evaluate(findHumanCheck);
+        seen += 1;
+        return seen > MAX_FRAMES + 1 ? null : await frame.evaluate(findHumanCheck);
       } catch (error) {
         return null;
       }
     };
-    const frames = page.frames().slice(0, MAX_FRAMES + 1);
-    const found = await Promise.all(frames.map((frame) => within(look(frame), ms).catch(() => null)));
+    const found = await Promise.all(page.frames().map((frame) => within(look(frame), ms).catch(() => null)));
     return found.find(Boolean) || null;
   }
 
@@ -1569,7 +1710,7 @@ async function main(argv) {
   process.exit(2);
 }
 
-module.exports = { maskSecrets, newKeyPair, openSecret, secretForms };
+module.exports = { holdsAll, maskSecrets, newKeyPair, openSecret, secretForms };
 
 if (require.main === module) {
   main(process.argv.slice(2)).catch((error) => {

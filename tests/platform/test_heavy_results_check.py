@@ -1082,10 +1082,11 @@ def test_the_commands_of_a_run_name_its_files_and_tests(
 ) -> None:
     repository.write("tests/test_a b.py", "def test_b(): ...\n")
     repository.save()
+    leave_out = "-p scripts.leave_out --leave-out=tests/test_a.py::TestGroup"  # the next run names it
     expected = {
         ONE: [
-            "pytest -n 4 'tests/test_a b.py' tests/test_a.py",
-            "pytest -m timing 'tests/test_a b.py' tests/test_a.py",
+            f"pytest -n 4 {leave_out} 'tests/test_a b.py' tests/test_a.py",
+            f"pytest -m timing {leave_out} 'tests/test_a b.py' tests/test_a.py",
         ],
         GROUP: ["pytest -n 4 tests/test_a.py::TestGroup", "pytest -m timing tests/test_a.py::TestGroup"],
         UNITS: ["cd web && npx vitest run tests/unit.test.ts"],
@@ -1580,6 +1581,26 @@ def test_a_file_of_a_topic_touches_its_runs(committed: Any, file: str, runs: set
     found = heavy.touched(committed, [file])
     assert set(found.runs) == runs
     assert found.central == ([] if runs else [file])
+
+
+def test_a_change_of_the_hand_off_touches_the_run_that_counts_its_statements(committed: Any) -> None:
+    """These tests reach the hand-off through the webhook route and import nothing of it, so no entry of `code` can name
+    them: they lie in the run of its topic (#4884 added a statement, and no run it touched held them)."""
+    file = "tests/platform/hub/monitoring/test_github_webhooks_kinds_timing.py"
+    counting = {
+        f"{file}::test_the_relay_hands_on_with_the_hook_s_kind_from_its_one_read",
+        f"{file}::test_the_relay_makes_no_hand_off_statement_for_an_app_hook",
+    }
+    source = (ROOT / file).read_text(encoding="utf-8")
+    inventory = heavy.Inventory(ROOT, list(heavy.pytest_tests(source, file)), {})
+    assert counting < {test.name for test in inventory.tests}
+    [touched] = heavy.touched(committed, ["src/agent_hub/pulls/handoff.py"]).runs
+    assert {committed.run_of(name) for name in counting} == {touched}
+    [rest] = {committed.run_of(test.name) for test in inventory.tests if test.name not in counting}
+    [command] = heavy.commands(committed, inventory, rest)
+    assert [word for word in command.split() if word.startswith(file)] == [file]
+    left_out = {word.removeprefix("--leave-out=") for word in command.split() if word.startswith("--leave-out=")}
+    assert left_out == counting
 
 
 def marked(source: str, marker: str) -> Callable[[str], bool]:

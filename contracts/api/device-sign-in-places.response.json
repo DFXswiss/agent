@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-sign-in-places.response.json",
+  "title": "POST /v1/device/sign-in-places response",
+  "description": "Body of a successful response to POST /v1/device/sign-in-places (03-api.md section 6.1): what the hub decided for each reported sign-in. A waiting login whose request is not active any more is left out.",
+  "type": "object",
+  "properties": {
+    "places": {
+      "type": "array",
+      "maxItems": 5000,
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "admitted": {
+            "type": "boolean",
+            "description": "the device runs this sign-in now"
+          },
+          "place": {
+            "description": "its place in the queue while it waits, else null",
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/positive"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expires_at": {
+            "description": "when the request of a login that did not run yet expires now: the wait does not count; null for every other sign-in",
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "admitted",
+          "place",
+          "expires_at"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "places"
+  ],
+  "additionalProperties": false
+}

@@ -79,6 +79,7 @@
   "rule.agent-runner-reads-slow": "Plattformaufrufe einer Session verspätet beantwortet",
   "rule.agent-runner-github-identity-foreign": "GitHub-Schritt nannte das Konto einer anderen Person",
   "rule.agent-runner-outbox-rejected": "Hub lehnt Meldungen des Agent-Runners ab",
+  "rule.agent-runner-outbox-backlog": "Meldungen des Agent-Runners warten auf den Hub",
   "rule.agent-runner-subscription-unmeasurable": "Abo lässt sich nicht messen",
   "rule.agent-runner-workvm-unresponsive": "Arbeits-VM antwortet nicht",
   "rule.agent-runner-vm-memory": "VM hat zu wenig Arbeitsspeicher",

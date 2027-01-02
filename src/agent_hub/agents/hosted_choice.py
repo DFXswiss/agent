@@ -18,10 +18,10 @@ task, the same for both:
 - While none is free, the one released first wins; an unknown release comes after every known one, and one that waits
   for no release (refused, in need of a login) last.
 - A tie favours no program (`access.order_key`), as for a new task.
-- Simultaneous creations see each other as those of new tasks do: one that starts its task holds `choice.CHOICE_LOCK`
-  from the comparison on, and the pinned program keeps the key of the subscription it was chosen for
-  (`Combination.access`, `assigned.WAITING`). The first program is not pinned, so its orchestrator counts from its first
-  order on.
+- Simultaneous creations and placements see each other as those of new tasks do: a creation that starts its task holds
+  the locks of the access decision from the comparison on (`choice._in_turn`), and the pinned program keeps the key of
+  the subscription it was chosen for (`Combination.access`, `assigned.WAITING`). The first program is not pinned, so its
+  orchestrator counts from its first order on.
 
 The owner's own subscriptions, the marked ones and those used for the own sessions (ADR-1882), take no part while an
 organization serves the orchestrator. While no organization has one, it walks its owner's own accesses like every

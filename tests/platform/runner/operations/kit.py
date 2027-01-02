@@ -42,6 +42,8 @@ from ..sessions.kit import ORG, OWNER, TASK, WG, FakeGuest, Kit, kit, session_id
 MODEL = "deepseek/deepseek-v4.1-flash-1017"
 REQUESTED_AT = "2026-11-21T12:00:01.000Z"
 Json = dict[str, Any]
+PULLS_HOME = "fork"
+"""Where the hub knows the head of a new pull request the task did not write in a fork itself."""
 
 
 @dataclass
@@ -115,8 +117,17 @@ class OpsHub:
             if (method, target) == ("POST", "/v1/device/operations"):
                 return self.handle(body)
             if method == "GET" and target.startswith("/v1/device/core-writer/"):
-                # no company account writes here: the acting account goes on as it may
-                return 200, {"writer": None, "reason": "author" if "act=change" in target else "no_writer"}
+                # no company account writes here: the acting account goes on as it may, in its fork. The head of a new
+                # pull request is there when the task wrote it there, else the hub knows it in the repository
+                reason: str = "no_writer"
+                home: str | None = "fork"
+                if "act=change" in target:
+                    reason, home = "author", None
+                elif "fork=1" in target:
+                    reason = "fork"
+                elif "act=pull" in target:
+                    home = PULLS_HOME
+                return 200, {"writer": None, "reason": reason, "home": home}
             return original(method, target, body)
 
         hub.route = route  # type: ignore[method-assign]

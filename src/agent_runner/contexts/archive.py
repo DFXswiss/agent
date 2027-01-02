@@ -33,8 +33,8 @@ the host):
   what changed) - not over the rest of `context.json`, whose `created_at` differs in every export - so an unchanged
   conversation is recognised (review no. 11). Anything else is `ArchiveInvalid` with the tarsafe code or
   `context_invalid`.
-- `compress_chunks(source, emit, piece_bytes)`: gzip (level 6) of the archive, cut into pieces of exactly `piece_bytes`
-  (the last one shorter) that `emit(index, piece)` receives one after the other; memory stays bounded whatever the
+- `compress_chunks(source, emit)`: gzip (level 6) of the archive, cut into pieces of exactly `PIECE_BYTES` (the last
+  one shorter) that `emit(index, piece)` receives one after the other; memory stays bounded whatever the
   size of the archive - a few copies of the compressed bytes of one read (`READ_BYTES`, 1 MiB) and of one piece - and
   every byte is copied a bounded number of times (review no. 8).
 - `Inflater`: the inverse, chunk by chunk into a file, refusing more than `archive_bytes(limits)` of archive - the
@@ -78,13 +78,10 @@ GZIP_LEVEL = 6
 GZIP_WBITS = 31
 READ_BYTES = 1024 * 1024
 PIECE_BYTES = 256 * 1024
-LARGE_PIECE_BYTES = 1024 * 1024
-"""The compressed bytes of one piece, each sealed and sent to the hub as one chunk: the large ones over a link that
-proved fast, else the small ones (`pace.Pace`). The hub takes chunks of up to `crypto.context.CHUNK_BYTES` (2 MiB), and
-receiving one counts towards the 500 ms of its answer (ADR-1191 section 2, ADR-4525): a piece of 1 MiB is 1.4 MB of
-JSON, 112 ms of transfer at 100 Mbit/s and 746 ms at 15 Mbit/s. A smaller piece costs the hub more: each one is a
-request with its own transaction, whatever its size. A restore takes pieces of any size up to that limit, so
-checkpoints of older runners stay readable."""
+"""The compressed bytes of one piece, each sealed and sent to the hub as one chunk. The hub takes chunks of up to
+`crypto.context.CHUNK_BYTES` (2 MiB), but receiving one counts towards the maximum of its answer (ADR-1191 section 2): a
+chunk of 2 MiB is 2.8 MB of JSON, 75 ms of transfer at 300 Mbit/s. A restore takes pieces of any size up to that
+limit, so checkpoints of older runners stay readable."""
 MAX_ENTRIES = 200_000
 BLOCK = 512
 ENTRY_OVERHEAD_BYTES = 3 * BLOCK + 2 * 4096
@@ -539,8 +536,8 @@ class _Tee:
             digest.update(data)
 
 
-def compress_chunks(source: BinaryIO, emit: Callable[[int, bytes], None], piece_bytes: int = PIECE_BYTES) -> int:
-    """gzip `source` and hand it on in pieces of `piece_bytes`; returns the number of pieces (at least one)."""
+def compress_chunks(source: BinaryIO, emit: Callable[[int, bytes], None]) -> int:
+    """gzip `source` and hand it on in pieces of `PIECE_BYTES`; returns the number of pieces (at least one)."""
     compressor = zlib.compressobj(GZIP_LEVEL, zlib.DEFLATED, GZIP_WBITS)
     parts: list[bytes] = []
     size = 0
@@ -552,11 +549,11 @@ def compress_chunks(source: BinaryIO, emit: Callable[[int, bytes], None], piece_
             parts.append(data)
             size += len(data)
         # the last piece is emitted by the caller, so a stream that ends on a piece boundary keeps a full last piece
-        while size > piece_bytes or (size == piece_bytes and not final):
+        while size > PIECE_BYTES or (size == PIECE_BYTES and not final):
             joined = b"".join(parts)
-            emit(index, joined[:piece_bytes])
+            emit(index, joined[:PIECE_BYTES])
             index += 1
-            rest = joined[piece_bytes:]
+            rest = joined[PIECE_BYTES:]
             parts = [rest] if rest else []
             size = len(rest)
 

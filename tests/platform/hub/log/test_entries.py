@@ -16,6 +16,7 @@ from agent_hub.log.vectors import (
     ADMIT_COUNT,
     LogBuilder,
     PlatformBuilder,
+    access_builder,
     admit_builder,
     agents_builder,
     identity,
@@ -30,7 +31,8 @@ Json = dict[str, Any]
 def test_every_entry_of_the_vector_logs_is_well_formed(main: LogBuilder, plat: PlatformBuilder) -> None:
     admitted = admit_builder().entries
     assert len(admitted) == ADMIT_COUNT
-    org_types = {"device_assign_org", "device_unassign_org", "agent_add", "support_grant", "support_revoke", "trust"}
+    org_types = {"device_assign_org", "device_unassign_org", "agent_add", "agent_access"}
+    org_types |= {"support_grant", "support_revoke", "trust"}
     assert {entries.check_log_entry(e)["type"] for e in admitted} == entries.LOG_TYPES - org_types
     assert {entries.check_log_entry(e)["type"] for e in main.entries} == entries.LOG_TYPES - {"admit", *org_types}
     assert "agent_add" in {entries.check_log_entry(e)["type"] for e in agents_builder().entries}
@@ -38,6 +40,7 @@ def test_every_entry_of_the_vector_logs_is_well_formed(main: LogBuilder, plat: P
     assert {"device_assign_org", "device_unassign_org"} <= orgwide
     support = {entries.check_log_entry(e)["type"] for e in support_builder().entries}
     assert {"support_grant", "support_revoke"} <= support
+    assert "agent_access" in {entries.check_log_entry(e)["type"] for e in access_builder().entries}
     trusted = agents_builder()  # the person confirms the org `bot` joined for her (ADR-082 section 9.1 as amended)
     trusted.agent_add("bot6", "bot6", "alice", 2)
     trusted.add("trust", "bot6", subject=pid("alice"))

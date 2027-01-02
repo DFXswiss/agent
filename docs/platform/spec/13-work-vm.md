@@ -437,7 +437,7 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   the VM: release, idle teardown, session end, and the replacement of a VM too small for a job's declaration (§2.1).
 - `workvm_kill`: `signal` `TERM` (default), `INT`, `HUP` or `KILL` to every process of the job.
 - `workvm_status`: `workvm` null or `{workvm_id, state, scope, size, cpus, memory_mib, disk_gib, created_at,
-  last_used_at, started_at?, queue_position?}` and the last 50 jobs `{job_id, command, state, exit_code, started_at,
+  last_used_at, started_at?, queue_position?}` and 50 jobs at most, every running one and the newest others, `{job_id, command, state, exit_code, started_at,
   duration_ms}`.
   While an implicit start of the session's scope is in flight (§7) the VM is reported `starting` - also
   before its row exists, then with the shape of the VM about to start (`created_at` = the moment the start began) -
@@ -1085,6 +1085,10 @@ block drop out quick on ! utunN proto udp from any to any user unknown
 `dns:` Cloudflare's two public resolvers (set per clone), no `param`; the clone gets fresh SSH host keys and
 machine-id at first boot (cloud-init new instance-id).
 ## 7. Capacity, lifetime, restart (temporary VMs, ADR-059 decisions 8 and 11)
+
+> Target of [ADR-5898](../adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (2027-01-02, rule [E-112](../KONZEPT.md#e-112)): a work VM that has done its work is deleted completely, no idle work VM is stopped with a kept disk, and only a work VM its session expressly ordered kept stays, stored centrally and not on a device.
+> This section changes with the pull requests of steps 3, 5 and 6 of ADR-5898 and describes today's state until each of them is merged.
+
 - RAM budget of 05 §3.4 shared: a work VM holds `memory_mib` while `starting|running|deleting`.
   A new work VM is
   admitted by the device admission (05 §3.8: RAM above the host reserve, enough cores really idle - the host's reserve
@@ -1097,6 +1101,12 @@ machine-id at first boot (cloud-init new instance-id).
   On a safe release (ADR-631) the old session withdraws its request and the successor requests a fresh grant.
   A busy session retains its workspace.
   The hub never forwards commands or workspace content to another runner.
+- **A work VM works or is deleted** ([ADR-5782](../adr/5782-a-work-vm-works-or-is-deleted.md), 2027-01-02): the runner never stops a work VM of its own accord to keep its disk.
+  Wherever this document says so - idle, a session that ended or was suspended, a slot or memory given to another VM, an organization without credit -, the runner deletes the VM instead, with that reason and without a look for unsaved work (`WorkVms.retire`).
+  The log line is `runner.workvm deleted workvm_id=<id> … reason=<reason>`.
+  A VM on another device ends with its placement.
+  A stopped VM that still exists - one from before this rule, or one a failure left stopped - is deleted by the next idle pass without a keep time, while the network boundary holds and the volume of the slot homes is in place.
+  What this document says of a stopped VM (its resume, its keep time `decisions.idle.workvm_keep_stopped_s`, the give-back for suspended sessions) holds only for those until that pass, and for the disk of a placement the hub keeps on its target.
 - **Slots** (ADR-059 addendum 4, 05-runner.md §3.7): a slot is held only by a VM that is not stopped.
   An idle VM (no
   call, no call in progress and no running job for `decisions.idle.workvm_s`, default 600) is **stopped**
@@ -1450,6 +1460,7 @@ machine-id at first boot (cloud-init new instance-id).
   A command before that does not run: it fails `unavailable`, mostly because the volume of the VM cannot be opened, and its message says to try again.
   When a placed VM is stopped or deleted while its device gives no word on a job, the job is `lost` and the session hears that it is not known whether it finished, never that it did not finish.
   A placed VM, running or stopped, ends with `session_ended` once the session that requested it has ended, because the hub ends its placement then.
+  This also holds while a job runs in it and another session of the task ends for a move (ADR-093 addendum PR-5764).
   A call whose stream broke asks the hub every 2 s how the placement stands, and ends as soon as the hub says that it ended, else in time for the answer of its tool call; one whose stream holds is left to its own time.
   A `workvm_sync` is not tied to that answer: its export may outlast the answer and the stream's idle time, so it opens a stream again, at most three times for one call.
   While a stream holds it has its own 600 s, which do not count while its files travel on (at most an hour in all, section 12.2d), and it ends as soon as the hub says that the placement ended.
@@ -2285,7 +2296,18 @@ search is not switched on: open a search page with url, like a person."
 - `browser_type` takes `secret` instead of `text`: `{url, value}` sealed to the helper's key with HPKE (04-crypto.md §4.13a).
   The helper reads the origin of `url` itself, types the value only into a field of that origin (a label stands for its field); the record's text is `"••••"`.
   The field itself is covered from then on: in every snapshot it is a field with the value `"••••"`, whatever it holds or its type is, in every picture dots, and no name is read from it.
-  A field that holds fewer characters than the value, other than without its line breaks or the spaces around it, is emptied and the action fails.
+  A field that takes only a part of the value is emptied, also of what stood in it before, and the action fails.
+  It is a part when a character of the value is missing, whatever the field adds and however long it gets.
+  Another writing of the whole value stays and is masked as well; a text shorter than the value only when nothing but spaces or line breaks is missing.
+  These are all there are:
+  - another order or case, Latin and Greek letters without their accents or strokes, other kinds of quotes and dashes, the plain form of a character such as a ligature or a full-width digit;
+  - dots in place of characters, one for each as it was typed, also for a space or a separator unless the field shows as many between its characters;
+  - dropped spaces or line breaks;
+  - a separator (`.,:;/()+_'-`) between other characters replaced by another one or a space, when the field has one between its characters for each that stands for no other, or a dot;
+  - a phone number in its international form (`+` or `00`, also in brackets) that ends with all its digits in order, its first zeros (in Hungary `06`) aside, one with a zero more behind its country code, or one without its brackets and a `(0)` directly after the country code; another first digit that the field drops, such as the 8 of a Russian number, is missing;
+    the country code stands for no area code after a zero, also where the two look alike (`041` and `+41`);
+    one zero more in front fills a number up, unless a space or a bracket then sets a country code apart (`0041 123` for `041 123`);
+  - an e-mail address with its domain in ASCII.
   Everywhere else the helper masks the value, and it refuses a screenshot that would show it.
   One browser takes either `browser_evaluate` or vault values, whichever comes first, and refuses the other one until it is closed and opened again.
   A helper that starts again in the same VM after a vault value was typed begins with an empty profile.

@@ -21,8 +21,9 @@ from tests.platform.hub.contexts.test_core_pull_task import (  # the fixtures by
 )
 from tests.platform.hub.operations.support import Ops
 
-GATE = 2
-"""The statements of the signature gate: the device's key and the nonce."""
+GATE = 1
+"""The statement of the signature gate for a device whose key it knows: the device's key and the nonce together
+(`agent_hub.device.keys.RESOLVE_AND_RECORD`)."""
 COMMANDS = ("BEGIN", "SET TRANSACTION", "COMMIT", "ROLLBACK")
 
 

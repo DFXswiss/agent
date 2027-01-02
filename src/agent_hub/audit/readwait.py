@@ -139,6 +139,10 @@ So do those of the question of a device's CI controller for its check runs (ADR-
 widened in migration `20261231083000_ci_creation`); the route writes no audit row of its own (the record of what it
 decides is `hub.ci_creation` with its history).
 
+So do those of a device's report of its automatic sign-ins (`SIGN_IN_PLACES_ROUTE`, the check widened in migration
+`20270102113500_audit_wait_sign_in_places`); the route writes no audit row of its own (what it decides is
+`hub.sign_in_place`, `agent_hub.requests.places`).
+
 `status` is what `GET /v1/orgs/{org}/audit/verify` tells of these rows (`agent_hub.audit.verification`): how many wait
 and since when, together with the windows of accepted pieces that are over and whose row no sweep has written yet
 (`agent_hub.audit.pieces.unwritten`).
@@ -283,6 +287,9 @@ migrations `20261230061049_audit_wait_list_search` and `20270101103000_audit_wai
 CI_REPORTS_ROUTE = ("POST", "/v1/device/github-mirror/{owner}/{name}/ci-reports")
 """The question of a device's CI controller for its check runs, whose write log rows wait here (ADR-4550,
 `agent_hub.ghmirror.cireports`, migration `20261231083000_ci_creation`)."""
+SIGN_IN_PLACES_ROUTE = ("POST", "/v1/device/sign-in-places")
+"""A device's report of its automatic sign-ins, whose write log rows wait here (05-runner.md section 11.3,
+`agent_hub.requests.places`, migration `20270102113500_audit_wait_sign_in_places`)."""
 ROUTES = (
     ROUTE,
     HEAD_READ_ROUTE,
@@ -306,6 +313,7 @@ ROUTES = (
     PR_INVOLVEMENT_ROUTE,
     *SEARCH_ROUTES,
     CI_REPORTS_ROUTE,
+    SIGN_IN_PLACES_ROUTE,
 )
 """Exactly the write routes whose write log rows wait here, method and route template each (their own rows: `ORDERED`
 and `TARGETED`; the routes of a placed CI check write none)."""
