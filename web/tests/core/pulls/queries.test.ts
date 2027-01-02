@@ -1,6 +1,7 @@
 // The query of a list of linked pull requests (`core/pulls/queries.ts`): what each list asks the hub for, its key in the
 // store, and which lists are read again after a change of a link.
 import { describe, expect, it, vi } from 'vitest';
+import type { PlatformConfig } from '../../../src/core/config/check';
 import { applyFrame } from '../../../src/core/net/frames';
 import { HubError, type RequestOptions } from '../../../src/core/net/signedFetch';
 import { loadLinks, loadQuery, type QueryRead, unlinkPull } from '../../../src/core/pulls/links';
@@ -15,6 +16,7 @@ import {
   watchQuery,
 } from '../../../src/core/pulls/queries';
 import { linkId, listKey, type PullLink } from '../../../src/core/pulls/state';
+import { setConfig } from '../../../src/core/store/slices/config';
 import { createStore } from '../../../src/core/store/store';
 import { taskWorld } from '../tasks/world';
 import { sealedRow } from './rows';
@@ -515,6 +517,347 @@ describe('the lists on the screen', () => {
     expect(list()!.code).toBe('unavailable');
   });
 
+  it('leaves no list loading when its read is ended after the read before it has ended without writing', async () => {
+    // review 1 of DFXswiss/agent#5825: the ended read put back the state it had found, which was the "loading" of a
+    // read that had ended meanwhile, so the list waited for a read that did not exist
+    const { t, context, answers } = await stalling();
+    const row = await sealedRow(t, { task: TASK, ref: { repo: 'acme/app', number: 1 } });
+    const search = linkSearch({ limit: 10 });
+    const list = () => t.store.getState().pulls.lists[queryKey(t.wg, search)];
+    const answer = { items: [row], next_cursor: null, total: 1 };
+    /** The read of the mount is on its way, a frame begins a read that may be ended, the answer of the first one
+     *  arrives and is left out because the second one is newer, then the list leaves the screen. */
+    const sequence = async () => {
+      const asked = answers.length;
+      const mount = loadQuery(context, t.org, t.wg, search, 'fresh');
+      const stop = new AbortController();
+      const frame = loadQuery(context, t.org, t.wg, search, 'again', true, false, stop.signal);
+      await vi.waitFor(() => expect(answers).toHaveLength(asked + 1));
+      answers[asked]!({ items: [], next_cursor: null, total: 0 });
+      await mount;
+      expect(list()!.status).toBe('loading');
+      stop.abort();
+      await frame;
+    };
+    // a list no read ever wrote is gone again, as before anybody asked for it
+    await sequence();
+    expect(list()).toBeUndefined();
+    // a list that was read says so again, with the rows of that read
+    const read = async (body: unknown) => {
+      const asked = answers.length;
+      const reads = loadQuery(context, t.org, t.wg, search);
+      await vi.waitFor(() => expect(answers).toHaveLength(asked + 1));
+      answers[asked]!(body);
+      await reads;
+    };
+    await read(answer);
+    expect(list()).toMatchObject({ status: 'ready', total: 1 });
+    await sequence();
+    expect(list()).toMatchObject({ status: 'ready', code: null, total: 1 });
+    expect(list()!.ids).toHaveLength(1);
+    // and one whose last read failed says that again, with its code
+    await read('no answer of the hub');
+    expect(list()).toMatchObject({ status: 'error', code: 'unavailable' });
+    await sequence();
+    expect(list()).toMatchObject({ status: 'error', code: 'unavailable' });
+    // the next read is the newest one of the list and writes its answer
+    await read(answer);
+    expect(list()).toMatchObject({ status: 'ready', code: null, total: 1 });
+  });
+
+  it('leaves no list loading when two reads of it are ended in the order they began', async () => {
+    const { t, context, signals } = await stalling();
+    const task = '0190f000-0000-7000-8000-000000000100';
+    const list = () => t.store.getState().pulls.lists[listKey(t.wg, task)];
+    // two places on the screen show the list of one task, and a frame reads both again
+    const read = (signal: AbortSignal) => loadLinks(context, t.org, t.wg, task, false, { again: true, signal });
+    const shown = [watchQuery(t.store, t.wg, read, true), watchQuery(t.store, t.wg, read, true)];
+    const frame = rereadShown(t.store, t.wg);
+    await vi.waitFor(() => expect(signals).toHaveLength(2));
+    expect(list()!.status).toBe('loading');
+    // the first one leaves: the read of the second one still runs, so the list is still being read
+    shown[0]!();
+    await vi.waitFor(() => expect(signals[0]!.aborted).toBe(true));
+    expect(signals[1]!.aborted).toBe(false);
+    expect(list()!.status).toBe('loading');
+    // the second one leaves: no read of the list runs any more
+    shown[1]!();
+    await frame;
+    expect(signals[1]!.aborted).toBe(true);
+    await vi.waitFor(() => expect(list()).toBeUndefined());
+  });
+
+  /** A hub that answers every list at once, with one row, and the auto-fix of its pull request; while `leaves` is set,
+   *  the read is ended right after each answer of a list, when only the rows of the answer are still to be opened. */
+  async function opening() {
+    const t = await taskWorld();
+    setConfig(t.store, { features: { auto_fix_conflicts: true } } as unknown as PlatformConfig);
+    const row = await sealedRow(t, { task: TASK, ref: { repo: 'acme/app', number: 1 } });
+    const fixes: string[] = [];
+    const hub = { leaves: true, stop: new AbortController() };
+    const request = (_method: string, target: string): Promise<unknown> => {
+      if (!target.includes('/pr-links?')) {
+        fixes.push(target);
+        return Promise.resolve({ items: [] });
+      }
+      // no request is left to cancel: the hub has answered
+      if (hub.leaves) queueMicrotask(() => hub.stop.abort());
+      return Promise.resolve({ items: [row], next_cursor: null, total: 1 });
+    };
+    return { t, context: { ...t.context, client: { request } }, fixes, hub };
+  }
+
+  it('writes no page of a list and reads no auto-fix when its read is ended while its rows are opened', async () => {
+    // review 2 of DFXswiss/agent#5825: the signal ended only the request, so a read ended after the hub's answer
+    // still wrote its page and began the read of the auto-fix
+    const { t, context, fixes, hub } = await opening();
+    const list = () => t.store.getState().pulls.lists[listKey(t.wg, TASK)];
+    const read = () => loadLinks(context, t.org, t.wg, TASK, false, { autoFix: true, signal: hub.stop.signal });
+    await read();
+    expect(hub.stop.signal.aborted).toBe(true);
+    expect(list()).toBeUndefined();
+    expect(fixes).toHaveLength(0);
+    // the same read, not ended, writes the page and reads the auto-fix of its row
+    hub.leaves = false;
+    hub.stop = new AbortController();
+    await read();
+    expect(list()).toMatchObject({ status: 'ready' });
+    expect(list()!.ids).toHaveLength(1);
+    expect(fixes).toHaveLength(1);
+    // and ended again it leaves the list as that read left it
+    hub.leaves = true;
+    await read();
+    expect(list()).toMatchObject({ status: 'ready' });
+    expect(fixes).toHaveLength(1);
+  });
+
+  it('writes no page of a query and reads no auto-fix when its read is ended while its rows are opened', async () => {
+    const { t, context, fixes, hub } = await opening();
+    const search = linkSearch({ limit: 10 });
+    const list = () => t.store.getState().pulls.lists[queryKey(t.wg, search)];
+    const read = () => loadQuery(context, t.org, t.wg, search, 'first', true, false, hub.stop.signal);
+    await read();
+    expect(hub.stop.signal.aborted).toBe(true);
+    expect(list()).toBeUndefined();
+    expect(fixes).toHaveLength(0);
+    hub.leaves = false;
+    hub.stop = new AbortController();
+    await read();
+    expect(list()).toMatchObject({ status: 'ready', total: 1 });
+    expect(list()!.ids).toHaveLength(1);
+    expect(fixes).toHaveLength(1);
+    hub.leaves = true;
+    await read();
+    expect(list()).toMatchObject({ status: 'ready', total: 1 });
+    expect(fixes).toHaveLength(1);
+  });
+
+  it('reads a list again for the place that stayed when its last read is ended after an answer was left out', async () => {
+    // review 1 of DFXswiss/agent#5877: two places show one list, a frame reads it for each, the answer of the first
+    // read is left out for the second one, and the second place leaves before its answer - the place that stayed
+    // showed what it had shown before the frame until the next one
+    const t = await taskWorld();
+    const row = await sealedRow(t, { task: TASK, ref: { repo: 'acme/app', number: 1 } });
+    const asked: { readonly answer: (body: unknown) => void; readonly signal: AbortSignal | undefined }[] = [];
+    const request = (_method: string, _target: string, options: RequestOptions = {}): Promise<unknown> =>
+      new Promise((resolve, reject) => {
+        const { signal } = options;
+        asked.push({ answer: resolve, signal });
+        signal?.addEventListener('abort', () => reject(signal.reason as Error));
+      });
+    const context = { ...t.context, client: { request } };
+    const search = linkSearch({ limit: 10 });
+    const key = queryKey(t.wg, search);
+    const list = () => t.store.getState().pulls.lists[key];
+    const ends: unknown[] = [];
+    const read = async (signal: AbortSignal) => {
+      const end = await loadQuery(context, t.org, t.wg, search, 'again', true, false, signal);
+      ends.push(end);
+      return end;
+    };
+    const answer = { items: [row], next_cursor: null, total: 1 };
+    const stays = watchQuery(t.store, t.wg, read);
+    const leaves = watchQuery(t.store, t.wg, read);
+    const frame = rereadShown(t.store, t.wg);
+    await vi.waitFor(() => expect(asked).toHaveLength(2));
+    asked[0]!.answer(answer);
+    await vi.waitFor(() => expect(ends).toEqual([{ list: key, end: 'overtaken' }]));
+    expect(list()!.status).toBe('loading');
+    leaves();
+    await frame;
+    expect(asked[1]!.signal!.aborted).toBe(true);
+    // the list is read once more for the place that stayed, with a signal of its own, and shows the hub's answer
+    await vi.waitFor(() => expect(asked).toHaveLength(3));
+    expect(ends[1]).toEqual({ list: key, end: 'unread' });
+    expect(asked[2]!.signal!.aborted).toBe(false);
+    asked[2]!.answer(answer);
+    await vi.waitFor(() => expect(list()).toMatchObject({ status: 'ready', total: 1 }));
+    expect(list()!.ids).toHaveLength(1);
+    // that read is ended like every other when its place leaves, and begins no further one: it says that the list
+    // still shows nothing of the hub's answer, and no place is left whose answer was left out
+    const other = watchQuery(t.store, t.wg, read);
+    const next = rereadShown(t.store, t.wg);
+    await vi.waitFor(() => expect(asked).toHaveLength(5));
+    asked[3]!.answer(answer);
+    await vi.waitFor(() => expect(ends).toHaveLength(4));
+    expect(ends[3]).toEqual({ list: key, end: 'overtaken' });
+    other();
+    await next;
+    await vi.waitFor(() => expect(asked).toHaveLength(6));
+    stays();
+    expect(asked[5]!.signal!.aborted).toBe(true);
+    await vi.waitFor(() => expect(ends).toHaveLength(6));
+    expect(ends.slice(4)).toEqual([
+      { list: key, end: 'unread' },
+      { list: key, end: 'unread' },
+    ]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(asked).toHaveLength(6);
+    expect(list()).toMatchObject({ status: 'ready', total: 1 });
+  });
+
+  /** A hub that answers or fails each read of a list when the test says so and ends one whose signal is aborted, and
+   *  the places that show one list: each read of a place says how it ended (`ends`, in the order the reads ended). */
+  async function asking() {
+    const t = await taskWorld();
+    const row = await sealedRow(t, { task: TASK, ref: { repo: 'acme/app', number: 1 } });
+    const asked: {
+      readonly answer: (body: unknown) => void;
+      readonly fail: (error: Error) => void;
+      readonly signal: AbortSignal | undefined;
+    }[] = [];
+    const request = (_method: string, _target: string, options: RequestOptions = {}): Promise<unknown> =>
+      new Promise((resolve, reject) => {
+        const { signal } = options;
+        asked.push({ answer: resolve, fail: reject, signal });
+        signal?.addEventListener('abort', () => reject(signal.reason as Error));
+      });
+    const context = { ...t.context, client: { request } };
+    const ends: unknown[] = [];
+    /** A place that shows the list `load` reads. */
+    const place = (load: (signal: AbortSignal) => Promise<unknown>) =>
+      watchQuery(t.store, t.wg, async (signal) => {
+        const end = await load(signal);
+        ends.push(end);
+        return end;
+      });
+    return { t, context, asked, ends, place, answer: { items: [row], next_cursor: null, total: 1 } };
+  }
+
+  it('reads a list for every place whose answer was left out, also when the place read first leaves meanwhile', async () => {
+    // review 1 of DFXswiss/agent#5877: three places show one list, two answers are left out, the third place leaves,
+    // and the first one leaves while the list is read again for it - the second one got no read
+    const { t, context, asked, ends, place, answer } = await asking();
+    const search = linkSearch({ limit: 10 });
+    const key = queryKey(t.wg, search);
+    const list = () => t.store.getState().pulls.lists[key];
+    const load = (signal: AbortSignal) => loadQuery(context, t.org, t.wg, search, 'again', true, false, signal);
+    const [first, second, third] = [place(load), place(load), place(load)];
+    const frame = rereadShown(t.store, t.wg);
+    await vi.waitFor(() => expect(asked).toHaveLength(3));
+    asked[0]!.answer(answer);
+    await vi.waitFor(() => expect(ends).toHaveLength(1));
+    asked[1]!.answer(answer);
+    await vi.waitFor(() => expect(ends).toHaveLength(2));
+    expect(ends).toEqual([
+      { list: key, end: 'overtaken' },
+      { list: key, end: 'overtaken' },
+    ]);
+    expect(list()!.status).toBe('loading');
+    third();
+    await frame;
+    // the list is read again for the first place, which leaves before the hub answers
+    await vi.waitFor(() => expect(asked).toHaveLength(4));
+    first();
+    expect(asked[3]!.signal!.aborted).toBe(true);
+    // so it is read for the second one, whose answer was left out as well, and that read writes the list
+    await vi.waitFor(() => expect(asked).toHaveLength(5));
+    expect(ends.slice(2)).toEqual([
+      { list: key, end: 'unread' },
+      { list: key, end: 'unread' },
+    ]);
+    expect(asked[4]!.signal!.aborted).toBe(false);
+    asked[4]!.answer(answer);
+    await vi.waitFor(() => expect(list()).toMatchObject({ status: 'ready', total: 1 }));
+    expect(list()!.ids).toHaveLength(1);
+    // one read for each answer that was left out at most, and none by itself after the list was written
+    await vi.waitFor(() => expect(ends).toHaveLength(5));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(asked).toHaveLength(5);
+    second();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(asked).toHaveLength(5);
+  });
+
+  it('reads a list again for the place that stayed when the read left out had failed instead of answering', async () => {
+    // review 1 of DFXswiss/agent#5877: a failure of a read that a newer one overtook was left out without a word, so
+    // the place that stayed kept what it had shown before when the newer read was ended
+    const { t, context, asked, ends, place, answer } = await asking();
+    const lists = () => t.store.getState().pulls.lists;
+    const search = linkSearch({ limit: 10 });
+    const reads = {
+      [queryKey(t.wg, search)]: (signal: AbortSignal) =>
+        loadQuery(context, t.org, t.wg, search, 'again', true, false, signal),
+      [listKey(t.wg, TASK)]: (signal: AbortSignal) =>
+        loadLinks(context, t.org, t.wg, TASK, false, { again: true, signal }),
+    };
+    for (const [key, load] of Object.entries(reads)) {
+      const from = asked.length;
+      const stays = place(load);
+      const leaves = place(load);
+      const frame = rereadShown(t.store, t.wg);
+      await vi.waitFor(() => expect(asked).toHaveLength(from + 2));
+      const before = ends.length;
+      asked[from]!.fail(new HubError('unavailable', 503));
+      await vi.waitFor(() => expect(ends).toHaveLength(before + 1));
+      // the failure of the read that was overtaken is not written, and the list knows that it was left out
+      expect(ends[before]).toEqual({ list: key, end: 'overtaken' });
+      expect(lists()[key]).toMatchObject({ status: 'loading', code: null });
+      leaves();
+      await frame;
+      expect(asked[from + 1]!.signal!.aborted).toBe(true);
+      await vi.waitFor(() => expect(asked).toHaveLength(from + 3));
+      expect(ends[before + 1]).toEqual({ list: key, end: 'unread' });
+      asked[from + 2]!.answer(answer);
+      await vi.waitFor(() => expect(lists()[key]).toMatchObject({ status: 'ready', code: null }));
+      expect(lists()[key]!.ids).toHaveLength(1);
+      await vi.waitFor(() => expect(ends).toHaveLength(before + 3));
+      stays();
+    }
+  });
+
+  it('reads the list of a task again for the place that stayed when its last read is ended', async () => {
+    // review 1 of DFXswiss/agent#5877: `loadLinks`, the read of the lists of a task line, says by itself how it ended
+    // and had no test of two places on one list
+    const { t, context, asked, ends, place, answer } = await asking();
+    const key = listKey(t.wg, TASK);
+    const list = () => t.store.getState().pulls.lists[key];
+    const load = (signal: AbortSignal) => loadLinks(context, t.org, t.wg, TASK, false, { again: true, signal });
+    const stays = place(load);
+    const leaves = place(load);
+    const frame = rereadShown(t.store, t.wg);
+    await vi.waitFor(() => expect(asked).toHaveLength(2));
+    asked[0]!.answer(answer);
+    await vi.waitFor(() => expect(ends).toEqual([{ list: key, end: 'overtaken' }]));
+    expect(list()!.status).toBe('loading');
+    leaves();
+    await frame;
+    expect(asked[1]!.signal!.aborted).toBe(true);
+    // no list nobody wrote is left behind: it is read once more for the place that stayed, and shows the answer
+    await vi.waitFor(() => expect(asked).toHaveLength(3));
+    expect(ends[1]).toEqual({ list: key, end: 'unread' });
+    expect(asked[2]!.signal!.aborted).toBe(false);
+    asked[2]!.answer(answer);
+    await vi.waitFor(() => expect(list()).toMatchObject({ status: 'ready' }));
+    expect(list()!.ids).toHaveLength(1);
+    await vi.waitFor(() => expect(ends).toHaveLength(3));
+    expect(ends[2]).toBeUndefined();
+    // the read that wrote is ended like every other one when its place leaves, and nothing is read by itself
+    stays();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(asked).toHaveLength(3);
+  });
+
   /** A list on the screen with the link `a`, whose reason the hub stored as `unread`, and the hub's side of it. */
   async function reasons() {
     const t = await taskWorld();
@@ -714,7 +1057,7 @@ describe('the lists on the screen', () => {
     const search = linkSearch({ limit: 1 });
     const list = () => t.store.getState().pulls.lists[queryKey(t.wg, search)]!;
     const read = (mode: QueryRead) => loadQuery(t.context, t.org, t.wg, search, mode);
-    let further: () => Promise<void> = async () => undefined;
+    let further: () => Promise<unknown> = async () => undefined;
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, async (_body, target) => {
       const from = Number(new URLSearchParams(target.split('?')[1]).get('cursor') ?? 0);
       if (from > 0) await further();

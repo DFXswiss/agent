@@ -27,9 +27,9 @@ export function useLinkQuery(org: string, wg: string, query: LinkQuery | null, r
   const items = useStore(select, app.store);
   const fixOn = useStore(autoFixOn, app.store);
   const read = useCallback(
-    async (mode: QueryRead, signal?: AbortSignal) => {
-      if (search !== null) await loadQuery(app.tasks, org, wg, search, mode, rows, asks, signal);
-    },
+    // how the read ended goes back to what asked for it: the lists on the screen read on for it (`watchQuery`)
+    async (mode: QueryRead, signal?: AbortSignal) =>
+      search === null ? undefined : loadQuery(app.tasks, org, wg, search, mode, rows, asks, signal),
     [app, org, wg, search, rows, asks],
   );
   const more = useCallback(() => void read('next'), [read]);

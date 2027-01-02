@@ -101,15 +101,30 @@ export const taskPreview = (task: string): string => linkSearch({ task, limit: 1
 export const queryKey = (wg: string, search: string): string => `${wg} query ${search}`;
 
 /** How a list on the screen is read again. `signal` is aborted once nobody needs the read any more (its list left the
- *  screen, a sign-out): the read hands it to its requests, so the network layer cancels them (`SignedClient.request`). */
-export type ShownRead = (signal: AbortSignal) => Promise<void>;
+ *  screen, a sign-out): the read hands it to its requests, so the network layer cancels them (`SignedClient.request`).
+ *  What it answers is looked at only for a `ReadEnd` (`core/pulls/links.ts` `loadLinks`, `loadQuery`). */
+export type ShownRead = (signal: AbortSignal) => Promise<unknown>;
 
-/** A list on the screen: how it is read again, whether the page changes it by itself (`rereadQueries`), and what ends
- *  each read of it that runs now. */
+/** How a read of the list `list` (its key in the store) ended without writing, where the lists on the screen have to
+ *  know it: `overtaken`, the hub answered it and the answer was left out because a newer read of the list ran;
+ *  `unread`, it was ended as the last read of the list that ran, after such an answer had been left out, so the list
+ *  shows what it showed before although the hub was asked since. */
+export interface ReadEnd {
+  readonly list: string;
+  readonly end: 'overtaken' | 'unread';
+}
+
+const readEnd = (value: unknown): ReadEnd | null =>
+  typeof value === 'object' && value !== null && 'list' in value && 'end' in value ? (value as ReadEnd) : null;
+
+/** A list on the screen: how it is read again, whether the page changes it by itself (`rereadQueries`), what ends each
+ *  read of it that runs now, and the key of its list while the answer of its last read was left out for a newer read
+ *  of that list (`ReadEnd`), else null. */
 interface Shown {
   readonly read: ShownRead;
   readonly own: boolean;
   readonly stops: Set<AbortController>;
+  overtaken: string | null;
 }
 
 /** The lists of one workgroup on the screen of a store. */
@@ -177,7 +192,7 @@ const follow = (store: Store, wg: string, mine: Watched): (() => void) =>
  *  leaves it out. */
 export function watchQuery(store: Store, wg: string, read: ShownRead, own = false): () => void {
   const mine = watchedOf(store, wg);
-  const entry: Shown = { read, own, stops: new Set() };
+  const entry: Shown = { read, own, stops: new Set(), overtaken: null };
   mine.lists.add(entry);
   mine.stop ??= follow(store, wg, mine);
   return () => {
@@ -191,16 +206,53 @@ export function watchQuery(store: Store, wg: string, read: ShownRead, own = fals
 
 /** One read of `entry`, until it has ended or nobody needs it any more (`ended`), whichever comes first: the read that
  *  is not needed hands its place on at once and does not hold it until its request answers, which the signal cancels.
- *  It never rejects: a read keeps its failure in its list, and one that rejects all the same ends only itself. */
-async function readOnce(entry: Shown): Promise<void> {
+ *  It never rejects: a read keeps its failure in its list, and one that rejects all the same ends only itself.
+ *  How the read ended is looked at also after its place went on (`readEnded`): a read that was ended answers later. */
+async function readOnce(store: Store, mine: Watched, entry: Shown): Promise<void> {
   const stop = new AbortController();
   const { signal } = stop;
   entry.stops.add(stop);
+  entry.overtaken = null;
   const left = new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }));
   // a read that throws before its first wait is a rejection like any other
-  const read = (async () => entry.read(signal))().catch(() => undefined);
+  const read = (async () => entry.read(signal))().then(
+    (end) => readEnded(store, mine, entry, readEnd(end)),
+    () => undefined,
+  );
   await Promise.race([read, left]);
   entry.stops.delete(stop);
+}
+
+/** A read of `entry` ended without writing (`ReadEnd`). Several places may show one list: a frame reads it for each,
+ *  the answers of the earlier reads are left out for the last one, and the last place leaves before its answer. Then
+ *  no read of the list runs and the hub's answers were thrown away, so the list is read once more for a place that
+ *  stayed (`readStayed`). When that place leaves during this read, the read ends without writing again, and the list
+ *  is read for the next place whose answer was left out: every such place ends with a read of its own or with a list
+ *  that a read wrote. It cannot go on by itself: a read begins here only for a place whose answer was left out, which
+ *  takes a newer read of the same list that something else began (a frame, a change on the page, a list that came
+ *  onto the screen), and the read takes that mark from its place, so each answer left out is read again for at most
+ *  once. */
+function readEnded(store: Store, mine: Watched, entry: Shown, end: ReadEnd | null): void {
+  if (end === null) return;
+  if (end.end === 'overtaken') entry.overtaken = end.list;
+  else void readStayed(store, mine, end.list);
+}
+
+/** Reads `list` once more for a place on the screen whose answer was left out (`readEnded`), as every read of a list
+ *  on the screen: with a place among the `READS_AT_ONCE`, ended when its list leaves or at a sign-out. The place is
+ *  chosen right before the read begins, so one that left while the read waited is passed over for the next one, and
+ *  nothing is read when none is left or every one was read meanwhile. */
+async function readStayed(store: Store, mine: Watched, list: string): Promise<void> {
+  const generation = store.generation;
+  const later = taken(mine);
+  if (later !== null) await later;
+  try {
+    if (store.generation !== generation) return;
+    const stayed = [...mine.lists].find((shown) => shown.overtaken === list);
+    if (stayed !== undefined) await readOnce(store, mine, stayed);
+  } finally {
+    free(mine);
+  }
 }
 
 /** Reads `entries` of `mine` again, in their order and `READS_AT_ONCE` at the same time (module comment): the bound is
@@ -218,7 +270,7 @@ async function readEach(store: Store, mine: Watched, entries: readonly Shown[], 
       if (later !== null) await later;
       try {
         if (store.generation !== generation) return;
-        if (mine.lists.has(entry)) await readOnce(entry);
+        if (mine.lists.has(entry)) await readOnce(store, mine, entry);
       } finally {
         free(mine);
       }
