@@ -174,6 +174,32 @@ def test_a_dropped_request_without_an_answer_is_made_again(rig: Rig) -> None:
     run(rig, body)
 
 
+@pytest.mark.parametrize("state", ["stopped", "failed"])
+def test_a_dropped_request_of_an_ended_session_is_not_made_again(rig: Rig, state: str) -> None:
+    """The end of the session was its last request: the device adds none by a time of its own (ADR-820), also while the
+    VM runs. Red before: it asked an ended session every hour."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, state="idle")
+        api(ck, rest.BOUND_API)
+        await observe(ck, sid, state=state, at=AT)
+        vm = await ck.pk.vm()
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.vm SET state = 'running' WHERE id = %s", (vm.id,))
+            await conn.execute("UPDATE runner.session SET state = %s WHERE id = %s", (state, sid))
+        ck.guest.fail["export_context"] = GuestRefused("context_export", 403, "forbidden")
+        assert await Checkpointer(ck.contexts).round() == 1  # the request of the end is carried out
+        assert await stored(ck, sid) == ("dropped", None)
+        assert await rest.round(ck.contexts) == 1
+        for _ in range(2):
+            await idle_for(env, sid, int(rest.AGAIN.total_seconds()) + 1)
+            assert await rest.round(ck.contexts) == 0
+            assert await objects_due(ck, vm.id) == []
+        assert await reports(ck) == [("unknown", False)]
+
+    run(rig, body)
+
+
 async def updated(conn: Any, *, private: bool = True, own: bool = False, marks: bool = False) -> None:
     """The store of the runner before, whose verified log calls the organization `private` or not, meets the migrations
     of this update. `own`: on a device of the organization itself, which its enrolment gave the keys. `marks`: that

@@ -2892,8 +2892,8 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   When a terminal left, a new checkpoint is due before the next report.
   The report names as `attaches` how many terminals it covers.
   `workspace` is the newest answer of this rest (`context_session.workspace_state`), also from an export refused for its conversation (section 4.4); a later request without an answer takes none away.
-  A request that was `dropped` without an answer is made again an hour later while the VM exists, for a session that ended only while its VM runs (`store.mark_unanswered`).
-  It is never made again for a session that is or was the main orchestrator (section 17.6).
+  A request of an idle or suspended session that was `dropped` without an answer is made again an hour later while the VM exists (`store.mark_unanswered`).
+  It is never made again for a session that ended, nor for one that is or was the main orchestrator (section 17.6).
   An answer an update took back is asked for again once the corrected report is queued (`context_session.recheck`), by no time.
   Only a hub with `contexts.api` 3 or more gets it; one with 3 gets no `attaches`, and `unknown` instead of `git`.
   No report proves that a terminal may be granted; only the hub's answer to the join does (section 11, `Agent-Terminal-Held`).

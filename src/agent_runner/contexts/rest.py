@@ -10,7 +10,7 @@ audit `session.rest {workspace, terminal, attaches}` once per rest and again whe
   this rest answered it. A checkpoint answers it, and so does a guest that refuses the export for its conversation
   alone (none, no complete turn, over its limit; `checkpoint.WORKSPACE_CAUSES`). A later request without an answer (the
   VM is gone) takes none away. While the first request of the rest is due nothing is sent, and one that was `dropped`
-  without an answer is made again every `AGAIN`. An answer an update took back is asked for again as soon as the report
+  without an answer is made again every `AGAIN`, never for a session that ended. An answer an update took back is asked for again as soon as the report
   `unknown` that corrects it is queued (`recheck`, `store.mark_unanswered`);
 - `terminal`: whether a terminal is attached. `terminal.requests` stores each one before it is granted
   (`store.terminal_attached`), so neither a restart of the daemon nor a full round forgets one. An attached one is

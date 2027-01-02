@@ -195,8 +195,9 @@ The first of these that holds keeps the task open and is the reason of its recor
   An attached terminal is reported at once; after it is gone a new checkpoint comes first, since the person may have changed files.
 - A turn can end normally and its conversation still not be savable: it has no complete turn, or it is over its limit.
   The guest then refuses the export, and names in the refusal whether git holds the workspace, so an empty or clean workspace lets the task close.
-  A later request of the same rest that brings no answer, for example because the VM is gone, takes none away; one that was dropped without any answer is made again every hour while the VM exists, for a session that ended only while its VM runs.
-  A session that is or was the main orchestrator is not asked again.
+  A later request of the same rest that brings no answer, for example because the VM is gone, takes none away; one that was dropped without any answer is made again every hour while the session is idle or suspended and its VM exists.
+  A session that ended is not asked again, nor one that is or was the main orchestrator.
+  Asking ended sessions by the same schedule was not chosen: a device adds no retry of its own ([ADR-820](820-a-device-decides-nothing.md)), and the end of the session was its last request.
 - The hub binds the report to the session's newest transition, so the report of an earlier rest proves nothing.
   That holds only when no report is queued behind the transitions of a later turn.
   So the runner queues each report in a transaction of its own that first locks the row of the session and reads it again; the begin and the end of a turn write the same row in the transaction of their transitions, and the outbox numbers its items in the order of the commits.
@@ -237,10 +238,10 @@ The first of these that holds keeps the task open and is the reason of its recor
   A checkpoint still due for such a session stays due where the verified log of its organization says that it is not private, since only a private organization has an orchestrator: otherwise the next session of the task would lose the conversation.
   It also stays due on a device of an organization itself, where no session can be the orchestrator, and for a session without a mark that ended after the runner began to keep the lasting mark.
   The order of the transactions in the runner's store decides that, not a stored time, because the clock of a device can be set back; the data model lists every kind of session (`runner.orchestrator_session`).
-  A session whose row was written again since the mark came proves no order and keeps its due checkpoint too, but a request dropped before the update is not asked again where the session may have been the orchestrator.
+  A session whose row was written again since the mark came proves no order and keeps its due checkpoint too.
   Everywhere else it ends; the next session continues from the newest one taken before and from the messages of the task.
   A checkpoint taken before the update still goes up, and when the hub dropped its interrupted upload the cached archive is sent again as a new object, without an export.
-  The runner marks a session that is the orchestrator for good (`runner.orchestrator_session`), and the update marks those that may have been one, so every other session that ends is checked while its VM runs.
+  The runner marks a session that is the orchestrator for good (`runner.orchestrator_session`), and the update marks those that may have been one, so every other session still gets the last checkpoint its end asks for.
 - A session without a repository has nothing in git to compare: an empty workspace counts as saved, and files it left count as unsaved.
   Such a task closes when it left none, and names the reason otherwise.
 - A task whose main sessions never worked and never had a terminal has no files and needs no proof.
@@ -287,7 +288,7 @@ For every row a person can close the task at once, and the close by the hub foll
 | `terminal_open` | every later close | the person who closes the terminal, and the check of the device after it; no limit |
 | `files_unsaved` | every later close | a push, or the removal of the files, in a next turn; no limit |
 | `files_unknown`, the report is on its way | every later close | the device, after the checkpoint of the turn's end |
-| `files_unknown`, a dropped checkpoint | every later close | the device, which asks again every hour while the VM exists |
+| `files_unknown`, a dropped checkpoint | every later close | the device, which asks again every hour while the session is idle or suspended and the VM exists; after the end of the session a person |
 | `files_unknown`, a live subagent | every later close | `subagent.stop`, the end of its parent or the runtime limit; a subagent at rest without a limit has none |
 | `files_unknown`, the device cannot say (the cases are below the table) | every later close | the next turn on an updated device; no limit |
 | An open to-do | every rule | the task, woken for it at most twice for one input of a person; then `pulls_unfinished` shows it to people, no limit |

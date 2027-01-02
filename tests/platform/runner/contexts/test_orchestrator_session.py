@@ -44,8 +44,8 @@ async def make_orchestrator(env: Any, sid: str, at: Any) -> None:
 
 @pytest.mark.parametrize(("way", "asked"), [("never", 1), ("forget", 0), ("move", 0)])
 def test_a_request_dropped_before_the_pairing_is_not_made_again(rig: Rig, way: str, asked: int) -> None:
-    """The row of an orchestrator ends with its session (`forget`) or goes over to the next one (`move`). Red before for
-    `move`: the old `dropped` stayed, and an ended session with it is asked again while its VM runs."""
+    """The row of an orchestrator is deleted (`forget`) or goes over to the next one (`move`). The session stays idle
+    here, since an ended one is never asked again anyway: the lasting mark alone must keep it from being asked."""
 
     async def body(env: Any) -> None:
         ck, sid = await prepared(env, state="idle")
@@ -62,7 +62,6 @@ def test_a_request_dropped_before_the_pairing_is_not_made_again(rig: Rig, way: s
         if way != "never":
             await make_orchestrator(env, sid, now)
         async with env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.session SET state = 'stopped' WHERE id = %s", (sid,))
             if way == "forget":
                 await orchestrator_store.forget(conn, sid)
             elif way == "move":
@@ -77,9 +76,9 @@ def test_a_request_dropped_before_the_pairing_is_not_made_again(rig: Rig, way: s
 @pytest.mark.parametrize(("way", "asked"), [("never", 1), ("forget", 0), ("move", 0), ("restored", 0)])
 def test_a_request_dropped_after_the_pairing_ended_is_not_made_again(rig: Rig, way: str, asked: int) -> None:
     """A request listed before the pairing is still being carried out while the pairing ends, and is dropped only then.
-    Red before for `forget` and `move`: nothing said any more that the session was the orchestrator, and the hourly
-    round asked for its conversation. `restored`: an update failed, the runner before went on with the restored store
-    and ended the pairing without a mark; the next update runs the migrations on that store."""
+    The session stays idle, so for `forget` and `move` the lasting mark alone keeps the hourly round from asking for its
+    conversation. `restored`: an update failed, the runner before went on with the restored store and ended the pairing
+    of the stopped session without a mark; the next update runs the migrations on that store, which mark it."""
 
     async def body(env: Any) -> None:
         ck, sid = await prepared(env, state="idle")
@@ -91,13 +90,13 @@ def test_a_request_dropped_after_the_pairing_ended_is_not_made_again(rig: Rig, w
             await make_orchestrator(env, sid, now)
         async with env.pool.connection() as conn:
             await conn.execute("UPDATE runner.vm SET state = 'running' WHERE id = %s", (vm.id,))
-            await conn.execute("UPDATE runner.session SET state = 'stopped' WHERE id = %s", (sid,))
             if way == "forget":
                 await orchestrator_store.forget(conn, sid)
             elif way == "move":
                 parked = orchestrator_store.Pairing(sid, session_id(9), "handed_over")
                 await orchestrator_store.move(conn, parked, session_id(8), now)
             elif way == "restored":  # what the runner before did
+                await conn.execute("UPDATE runner.session SET state = 'stopped' WHERE id = %s", (sid,))
                 await conn.execute("UPDATE runner.context_session SET due_at = NULL WHERE session_id = %s", (sid,))
                 await conn.execute("DELETE FROM runner.orchestrator WHERE session_id = %s", (sid,))
             await store.drop_due(conn, sid, due_seq=due.due_seq, at=now - rest.AGAIN)
@@ -106,6 +105,8 @@ def test_a_request_dropped_after_the_pairing_ended_is_not_made_again(rig: Rig, w
         async with env.pool.connection() as conn:
             assert await store.mark_unanswered(conn, at=now, after=rest.AGAIN) == asked
         assert [row.session_id for row in await objects_due(ck, vm.id)] == [sid] * asked
+        marked = await env.rows("SELECT session_id::text FROM runner.orchestrator_session WHERE session_id = %s", sid)
+        assert marked == ([] if way == "never" else [(sid,)])
 
     run(rig, body)
 

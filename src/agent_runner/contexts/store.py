@@ -234,9 +234,9 @@ async def terminal_attached(conn: AsyncConnection[Any], session_id: str) -> int 
 async def mark_unanswered(conn: AsyncConnection[Any], *, at: datetime, after: timedelta) -> int:
     """A resting main session whose request was `dropped` without an answer about its workspace becomes due again
     `after` that, while its VM exists: a passing fault that outlasted the attempts must not leave its task open for
-    ever (`contexts.rest`). One that ended is asked only while its VM runs, since nothing starts a VM for it and a due
-    request of it would keep the stopped VM from being replaced (`vm_retire.pending`). One that ever was the main
-    orchestrator is never asked, also when its request was dropped after its row was deleted (`_NOT_ORCHESTRATOR`).
+    ever (`contexts.rest`). One that ended (`stopped`, `failed`) is never asked again: its end was its last request, and
+    the device makes no further one by a time of its own. Nor is one that ever was the main orchestrator
+    (`_NOT_ORCHESTRATOR`).
 
     A rest whose answer an update took back (`recheck`, migration `20270101234653_rest_modes_proof`) waits for no time:
     it is checked once its report `unknown` is queued (`rest_reported`), so the hub hears the correction first. An
@@ -245,8 +245,7 @@ async def mark_unanswered(conn: AsyncConnection[Any], *, at: datetime, after: ti
         f"UPDATE runner.context_session c SET due_at = %s, {_NEXT_REQUEST.format(row='c')}, attempts = 0,"
         " next_at = NULL, recheck = false FROM runner.session s JOIN runner.vm v ON v.id = s.vm_id"
         " WHERE s.id = c.session_id AND s.depth = 0 AND c.turn_ended AND c.due_at IS NULL"
-        " AND CASE WHEN s.state IN ('idle', 'suspended') THEN v.state <> 'deleted'"
-        " ELSE s.state IN ('stopped', 'failed') AND v.state = 'running' END"
+        " AND s.state IN ('idle', 'suspended') AND v.state <> 'deleted'"
         " AND c.workspace_state IS NULL AND c.checkpoint_state = 'dropped'"
         " AND CASE WHEN c.recheck THEN c.rest_reported IS NOT NULL OR EXISTS (SELECT 1 FROM runner.session n"
         " WHERE n.task_id = s.task_id AND n.depth = 0 AND (n.created_at, n.id) > (s.created_at, s.id))"

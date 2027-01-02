@@ -1195,9 +1195,8 @@ def test_the_former_orchestrators_migration_treats_each_kind_of_session_as_its_t
     """`20270102052000_former_orchestrators` on a runner that kept the lasting mark already, and on one that gets it
     with the same update (`at_once`: nothing ends in between). Red before: an ordinary session that ended under the
     lasting mark lost its first due checkpoint, first always and then when the clock had been set back, and a former
-    orchestrator whose end was dated after the mark was missed. A request dropped before the update stays one to ask
-    again only where the session cannot have been the orchestrator. Red before: an ended one whose row was written
-    since the mark came was asked every hour."""
+    orchestrator whose end was dated after the mark was missed. The migration changes nothing of a session without a
+    mark, also not the outcome `dropped` of an earlier request."""
     migrate(runner_dsn, _early(tmp_path / "unmarked", "20270102034527_"))
     orgs = {"private": uid(), "open": uid(), "unknown": uid()}
     ids: dict[str, str] = {}
@@ -1234,10 +1233,8 @@ def test_the_former_orchestrators_migration_treats_each_kind_of_session_as_its_t
     found = {str(row[0]): row[1:] for row in rows}
     expected = {}
     for name in ids:
-        depth, state, _after, org, _day, marked = FORMER[name]
-        ends = marked and (not own or name in CERTAIN)
-        possible = depth == 0 and state != "idle" and org != "open" and not own
-        expected[name] = (ends, ends, ends, ends or possible)
+        ends = FORMER[name][-1] and (not own or name in CERTAIN)
+        expected[name] = (ends, ends, ends, ends)
     assert {name: found[session] for name, session in ids.items()} == expected
 
 
