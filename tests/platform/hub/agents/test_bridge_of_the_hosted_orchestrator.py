@@ -16,6 +16,7 @@ import pytest
 from agent_hub.hostbridge import routes, service
 from tests.platform.hub.agents.route_parity_stage import Stage, staged
 
+
 def rows(stage: Stage, query: str, *params: object) -> list[tuple[Any, ...]]:
     with stage.hub.pool.connection() as connection:
         return connection.execute(query, params).fetchall()
