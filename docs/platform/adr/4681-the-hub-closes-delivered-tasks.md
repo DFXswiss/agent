@@ -337,7 +337,7 @@ For every row a person can close the task at once, and the close by the hub foll
 | `files_unsaved` | every later close | a push, or the removal of the files, in a next turn; no limit |
 | `files_unsaved`, `files_unknown` or `terminal_open` of an earlier main session | every close of the hub | its device, a push of its commits by the task, or the deletion of its VM; no limit |
 | `files_unknown`, the report is on its way | every later close | the device, after the checkpoint of the turn's end |
-| `files_unknown`, a dropped checkpoint | every later close | the device, every hour while the session is idle or suspended and the VM exists; after its end an event, a next turn or a person; no limit |
+| `files_unknown`, a dropped checkpoint | every later close | the device, hourly while the session is idle or suspended and its VM exists; else an event or a person; no limit |
 | `files_unknown`, a live subagent | every later close | `subagent.stop`, the end of its parent or the runtime limit; a subagent at rest without a limit has none |
 | `files_unknown`, the device cannot say (the cases are below the table) | every later close | the next turn on an updated device; no limit |
 | An open to-do | every rule | the task, woken for it at most twice for one input of a person; then `pulls_unfinished` shows it to people, no limit |
