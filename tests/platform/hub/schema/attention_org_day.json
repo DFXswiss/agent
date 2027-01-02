@@ -1,0 +1,17 @@
+{
+  "columns": [
+    ["person_id", "uuid"],
+    ["since", "timestamp with time zone"],
+    ["asked_at", "timestamp with time zone"],
+    ["counted", "boolean"]
+  ],
+  "primary_key": ["person_id", "since"],
+  "indexes": ["(since)", "(asked_at) WHERE (NOT counted)"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the starts of a day a person's browsers named, which the job attention.organizations counts and removes",
+      "(KONZEPT E-101, migration 20270102100020_attention_org_done)"
+    ]
+  }
+}

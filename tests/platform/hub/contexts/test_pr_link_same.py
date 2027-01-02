@@ -994,6 +994,9 @@ def test_a_closed_and_reopened_pull_request_registered_again_counts_once(ops: Op
     assert resolve(ops, continuer, 2, aliases=aliases(1)) == (200, {"replayed": False})
     made(ops, 2, 3600)
     assert stored(ops) == [(1, tag(1), None, None), (2, tag(2), 1, tag(1))]
+    # the tags are kept as one pull request, for the tasks that took part (`same._name`)
+    kept_as_one = "SELECT epoch, tag, same_epoch, same_tag FROM hub.pr_same_tag ORDER BY 1"
+    assert ops.desk.rows(kept_as_one) == [(1, tag(1), 1, tag(1)), (2, tag(2), 1, tag(1))]
     page = first_page(ops)
     assert rows(ops) == [(2, second, False)]
     assert (page["counts"]["open"], page["counts"]["stale"]) == (1, 0)

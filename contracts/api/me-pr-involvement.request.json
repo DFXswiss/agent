@@ -32,7 +32,7 @@
     "sort": {
       "type": "string",
       "enum": ["newest", "oldest"],
-      "description": "asks for one page (10 tasks without limit) in this order: newest, the task that took part last first, as without it, or oldest, the same order the other way round; over every task the hub reads for total, which is null when the list has more than it reads (LISTS-TOOK-PART-SORT)"
+      "description": "asks for one page (10 tasks without limit) in this order: newest, the task that took part last first, as without it, or oldest, the same order the other way round; over every task (LISTS-TOOK-PART-SORT)"
     }
   },
   "required": [

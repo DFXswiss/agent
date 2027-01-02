@@ -1196,9 +1196,10 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The other situations (`paused`, `pull`, `todo`, `unknown`, `pending`, `working`) and "Finished today" stand in the open below "More situations" (`overview.more`), each a line with its number and name; none is removed, and what each means stands behind the one i symbol beside "More situations" (`overview.more.info`, C15).
   The other organizations with tasks of the shown situation stand behind one link with their number, "In other organizations ({n})" (`overview.elsewhere`), to the sub-page `/o/:org/situation/organizations` of the same situation (list `home.situation.organizations`), whose every row leads to the same sub-page there.
   The number of that link is the hub's own `total` of `GET /v1/me/attention/organizations`, and the sub-page reads the same route in pages of ten while the reader scrolls (LISTS-ELSEWHERE); the client counts nothing.
-  Both read again at once when the live frame `attention_orgs` arrives and after a reconnect.
-  An organization's name is sealed for the hub, so a search and every order but the hub's read all pages first and say so until the last one is there.
-  That page finds an organization by its name and orders by the hub (`newest`), the most tasks first (`?sort=count`) or the name (`?sort=name`); `?show=person` is the situation "With a person", `?by=person` every open task for the view by person.
+  Both read again at once when the live frame `attention_orgs` arrives and after a reconnect; a frame during a read is one more read right after it, and no timer holds one back.
+  While the hub has not counted yet (`total` null and no row) the page says that it loads, never that there is no such organization.
+  The hub gives two orders, the newest organization first (`newest`) and the most tasks first (`?sort=count`, the hub's `sort=tasks`), each page by page.
+  An organization's name is sealed for the hub, so a search and the order by name (`?sort=name`) read all pages first and say so until the last one is there; `?show=person` is the situation "With a person", `?by=person` every open task for the view by person.
   The switch "By person" leads to `/o/:org/people` (§4.0a).
   For "Needs a decision" the introduction also holds the link "Show all {n} subscriptions that need you" (`home.situation.subscriptions`) to exactly them on the list of the subscriptions (`/subscriptions/all?waiting=1`) with the hub's number, and for an admin beside it the link to those of the organizations (`/subscriptions/orgs`, `home.situation.subscriptions.orgs`).
   For the same tile it holds the link "Production deploys waiting for your approval ({n})" (`home.situation.deploys`) to `/o/:org/deploys`, with the hub's number, while one waits.
@@ -4183,7 +4184,7 @@ A run of the hub between the nights says that it renews values soon too old, and
 - **Who worked on it** (ADR-650, `ui/pulls/Involved.tsx`, `core/pulls/involvement.ts`): in every row, on request,
   the tasks and sessions that took part in the pull request, the ten tasks that took part last
   (`GET /v1/me/pr-involvement?limit=10` with the tag under every epoch the browser holds, rows and links opened and bound
-  like links) and "Show all {n}" with the hub's total to their list page, which reads on with `before`: one row per task with
+  like links) and "Show all {n}" with the hub's total (without a number while no device named the tags as one pull request) to their list page, which reads on with `before`: one row per task with
   its title (the row's own task as "The linked task", its title stands in the row already) and one line naming each
   session that took part (and every main session) with kind, model and roles with their times - "Review 1", "Review 2"
   per reviewing session, "Pushed after a review" - then a person's entries and how many further sessions of the task

@@ -1,0 +1,14 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["epoch", "integer"],
+    ["tag", "text"],
+    ["tasks", "integer"]
+  ],
+  "primary_key": ["wg_id", "epoch", "tag"],
+  "writer": ["SELECT"],
+  "notes": {
+    "columns": ["the number of the rows of pr_same_part per pull request (KONZEPT E-101, migration 20270102100010_pr_same_part)"],
+    "writer": ["only the owner's trigger functions write it"]
+  }
+}

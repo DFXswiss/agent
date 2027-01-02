@@ -17,7 +17,7 @@ from tests.platform.hub.contexts.test_pr_involvement import (  # the fixtures by
     sealed,
 )
 from tests.platform.hub.contexts.test_pr_who import NOTHING, ROUTE, at, hidden_workgroup
-from tests.platform.hub.contexts.test_took_part import across, listed, rows_of
+from tests.platform.hub.contexts.test_took_part import across, listed, name, rows_of
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -45,6 +45,7 @@ def test_the_sessions_that_made_it_stand_beside_every_page(ops: Ops) -> None:  #
     rows_of(ops, second, adopter, minutes=[2], role="adopted", epoch=2)
     rows_of(ops, first, creator, minutes=[1], role="created", epoch=1)
     rows_of(ops, third, pusher, minutes=[9], role="pushed", epoch=1)
+    name(ops, 1, 2)
     asked = (at(ops.scene.wg), at(ops.scene.wg, epoch=2))
     page = across(ops, *asked, limit="1", made="1")
     # the page holds the task that worked on it last, and beside it who made it, the oldest row of all epochs first

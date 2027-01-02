@@ -1,0 +1,20 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["epoch", "integer"],
+    ["tag", "text"],
+    ["same_epoch", "integer"],
+    ["same_tag", "text"]
+  ],
+  "primary_key": ["wg_id", "epoch", "tag"],
+  "indexes": ["(wg_id, same_epoch, same_tag)"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [["pr_same_tag_settle", "A", ["row", "insert", "update"], "pr_same_settle"]],
+  "notes": {
+    "columns": [
+      "the tags devices named as one pull request, each with the one that stands for all (KONZEPT E-101, migration 20270102100010_pr_same_part)"
+    ],
+    "writer": ["a tag once named as the same pull request stays so"],
+    "triggers": ["the tasks of the pull request and their number follow a naming at its commit (same migration)"]
+  }
+}

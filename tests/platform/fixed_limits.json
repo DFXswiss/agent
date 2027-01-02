@@ -321,6 +321,7 @@
    "MAX_OBJECT_CT_BYTES": "size"
   },
   "src/agent_hub/attention/organizations.py": {
+   "DAYS_MAX": "page",
    "DONE_MAX": "time",
    "MARKS_MAX": "page",
    "ORGS_MAX": "page",
@@ -715,6 +716,7 @@
   },
   "src/agent_hub/contexts/same.py": {
    "ALIASES_MAX": "answer",
+   "NAMED_MAX": "answer",
    "PLACES_MAX": "answer"
   },
   "src/agent_hub/contexts/start_failures.py": {
@@ -729,7 +731,6 @@
   "src/agent_hub/contexts/took_part.py": {
    "MADE_MAX": "page",
    "PAGE_MAX": "page",
-   "PARTS_MAX": "page",
    "ROWS_MAX": "page",
    "SESSIONS_MAX": "page"
   },

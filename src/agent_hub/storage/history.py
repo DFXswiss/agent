@@ -1522,6 +1522,16 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the marks of the numbers a change moved, removed by the job attention.organizations with its count; the"
             " changes are in their own tables (20270102011540_attention_org_total)",
         ),
+        "attention_org_day": (
+            "3c",
+            "the starts of a day a person's browsers named, which say when the tasks counted for them begin; the job"
+            " attention.organizations removes them after two days (20270102100020_attention_org_done)",
+        ),
+        "attention_org_done": (
+            "3c",
+            "the tasks closed since such a start per person and organization, counted from task_attention, org_member"
+            " and wg_access by the job attention.organizations (20270102100020_attention_org_done)",
+        ),
         "pr_task_part": (
             "3c",
             "the tasks that took part in a pull request with their newest time, written by the triggers of"
@@ -1530,6 +1540,21 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "pr_part_total": (
             "3c",
             "the number of these tasks per pull request, written by the same triggers (20270102011538_pr_task_part)",
+        ),
+        "pr_same_tag": (
+            "3c",
+            "the tags devices named as one pull request, each with the one that stands for all; every naming of links is"
+            " in the audit (pr.same), and a device names them again with each row (20270102100010_pr_same_part)",
+        ),
+        "pr_same_part": (
+            "3c",
+            "the tasks that took part in such a pull request with their newest time, written by the triggers of"
+            " pr_same_tag and pr_task_part from the two (20270102100010_pr_same_part)",
+        ),
+        "pr_same_total": (
+            "3c",
+            "the number of these tasks per such pull request, written by the same triggers"
+            " (20270102100010_pr_same_part)",
         ),
         "release_total": (
             "3c",

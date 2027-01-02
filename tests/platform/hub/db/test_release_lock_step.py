@@ -54,6 +54,8 @@ PENDING = frozenset(
         "pr_task_part",
         "attention_org_total",
         "support_people_due",
+        "pr_same_part",
+        "attention_org_done",
     }
 )
 """The names of the migrations that release does not have, whose tables the step locks. One that is not there yet is

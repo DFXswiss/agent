@@ -17,17 +17,17 @@ function hub(answer: unknown) {
 
 it('asks for a page of ten and keeps what the hub names', async () => {
   const t = hub({ rows: [{ org_id: OTHER, tasks: 3 }], total: 11, next_before: 'next' });
-  const page = await readOrganizations(t.client, { of: 'open', without: ORG, since: null }, null);
+  const page = await readOrganizations(t.client, { of: 'open', without: ORG, since: null, sort: 'newest' }, null);
   expect(page).toEqual({ rows: [{ org: OTHER, tasks: 3 }], nextBefore: 'next', truncated: false, total: 11 });
-  await readOrganizations(t.client, { of: 'done', without: ORG, since: 0 }, 'next');
+  await readOrganizations(t.client, { of: 'done', without: ORG, since: 0, sort: 'tasks' }, 'next');
   expect(t.targets).toEqual([
     `GET /v1/me/attention/organizations?of=open&without=${ORG}&limit=10`,
-    `GET /v1/me/attention/organizations?of=done&without=${ORG}&limit=10&since=1970-01-01T00%3A00%3A00.000Z&before=next`,
+    `GET /v1/me/attention/organizations?of=done&without=${ORG}&limit=10&since=1970-01-01T00%3A00%3A00.000Z&sort=tasks&before=next`,
   ]);
 });
 
 it('takes the moment without a number, and refuses every other form', async () => {
-  const asked = { of: 'answer', without: ORG, since: null } as const;
+  const asked = { of: 'answer', without: ORG, since: null, sort: 'newest' } as const;
   const read = (answer: unknown) => readOrganizations(hub(answer).client, asked, null);
   expect((await read({ rows: [], total: null, next_before: null })).total).toBeNull();
   for (const answer of [

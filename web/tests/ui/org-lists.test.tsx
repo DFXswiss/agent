@@ -308,26 +308,100 @@ describe('a hub list read page by page', () => {
     expect(result.current).toMatchObject({ rows: ['b1', 'b2'], total: null });
   });
 
-  it('drops the failure of a further page that a newer read of the list overtook', async () => {
-    const first: ListPage<string> = { rows: ['first'], nextBefore: 'second', truncated: false };
-    let fail: (reason: unknown) => void = () => undefined;
-    const read = vi.fn((before: string | null) =>
-      before === null
-        ? Promise.resolve(first)
-        : new Promise<ListPage<string>>((_resolve, reject) => {
-            fail = reject;
-          }),
-    );
+  /** A list whose every read waits for the test: `answer` ends the read `index` with a page or a failure. */
+  function held() {
+    const open: { before: string | null; end: (found: ListPage<string> | HubError) => void }[] = [];
+    const read = (before: string | null) =>
+      new Promise<ListPage<string>>((resolve, reject) => {
+        open.push({ before, end: (found) => (found instanceof HubError ? reject(found) : resolve(found)) });
+      });
     const { result, rerender } = renderHook(({ version }) => usePagedList(read, id, version), {
       initialProps: { version: 0 },
     });
-    await waitFor(() => expect(result.current.rows).toEqual(['first']));
-    act(() => result.current.paging.loadMore());
-    rerender({ version: 1 });
-    await waitFor(() => expect(result.current.answered).toBe(1));
-    await act(async () => fail(new HubError('unavailable', 503)));
-    expect(result.current).toMatchObject({ rows: ['first'], code: null });
-    expect(result.current.paging).toMatchObject({ hasMore: true, failed: false, loading: false });
+    return {
+      result,
+      reread: (version: number) => rerender({ version }),
+      answer: (index: number, found: ListPage<string> | HubError) => act(async () => open[index]!.end(found)),
+      asked: () => open.map(({ before }) => before),
+      more: () => act(() => result.current.paging.loadMore()),
+    };
+  }
+  const page = (row: string, nextBefore: string | null): ListPage<string> => ({
+    rows: [row],
+    nextBefore,
+    truncated: false,
+  });
+
+  it.each([
+    ['answered', page('old', null)],
+    ['failed', new HubError('unavailable', 503)],
+  ])('asks again for a further page that %s after a newer read of the list overtook it', async (_end, late) => {
+    const t = held();
+    await t.answer(0, page('first', 'a'));
+    t.more();
+    t.reread(1);
+    // the re-read answers first and brings a cursor of its own: the page is asked with that one
+    await t.answer(2, page('newest', 'b'));
+    expect(t.asked()).toEqual([null, 'a', null, 'b']);
+    expect(t.result.current.paging).toMatchObject({ hasMore: true, loading: true });
+    await t.answer(1, late);
+    expect(t.result.current).toMatchObject({ rows: ['newest'], code: null });
+    expect(t.result.current.paging).toMatchObject({ failed: false, loading: true });
+    await t.answer(3, page('second', null));
+    expect(t.result.current.rows).toEqual(['newest', 'second']);
+    expect(t.result.current.paging).toMatchObject({ hasMore: false, failed: false, loading: false });
+  });
+
+  it('keeps a further page wanted whose answer comes before that of a newer read', async () => {
+    const t = held();
+    await t.answer(0, page('first', 'a'));
+    t.more();
+    t.reread(1);
+    await t.answer(1, page('old', null));
+    expect(t.result.current.rows).toEqual(['first']);
+    await t.answer(2, page('newest', 'b'));
+    await t.answer(3, page('second', 'c'));
+    expect(t.asked()).toEqual([null, 'a', null, 'b']);
+    expect(t.result.current.rows).toEqual(['newest', 'second']);
+    // the next read covers both pages
+    t.reread(2);
+    await t.answer(4, page('newer', 'd'));
+    await t.answer(5, page('third', 'e'));
+    expect(t.asked().slice(4)).toEqual([null, 'd']);
+    expect(t.result.current.rows).toEqual(['newer', 'third']);
+  });
+
+  it('reads a page wanted during a read only after it, once and with its cursor', async () => {
+    const t = held();
+    // nothing follows yet: there is no page to ask for
+    t.more();
+    await t.answer(0, page('first', 'a'));
+    expect(t.asked()).toEqual([null]);
+    t.reread(1);
+    t.more();
+    t.more();
+    expect(t.asked()).toEqual([null, null]);
+    expect(t.result.current.paging.loading).toBe(true);
+    await t.answer(1, page('newest', 'b'));
+    expect(t.asked()).toEqual([null, null, 'b']);
+    await t.answer(2, page('second', null));
+    expect(t.result.current).toMatchObject({ rows: ['newest', 'second'], code: null });
+  });
+
+  it('gives a wanted page up when the read before it fails or nothing follows any more', async () => {
+    const t = held();
+    await t.answer(0, page('first', 'a'));
+    t.reread(1);
+    t.more();
+    await t.answer(1, new HubError('unavailable', 503));
+    expect(t.result.current).toMatchObject({ rows: ['first'], code: 'unavailable' });
+    expect(t.result.current.paging).toMatchObject({ hasMore: true, failed: false, loading: false });
+    t.reread(2);
+    t.more();
+    await t.answer(2, page('only', null));
+    expect(t.result.current).toMatchObject({ rows: ['only'], code: null });
+    expect(t.result.current.paging).toMatchObject({ hasMore: false, loading: false });
+    expect(t.asked()).toEqual([null, null, null]);
   });
 
   it.each([

@@ -10,12 +10,13 @@ from __future__ import annotations
 import re
 import time
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
 
 from agent_hub.cicontrol import store, waits
-from agent_hub.contexts import ci_runs, took_part, who
+from agent_hub.contexts import ci_runs, same, took_part, who
 from agent_hub.crypto.encoding import format_time
 from agent_hub.http import limits, maximum, timing
 from tests.platform.hub.conftest import HubDatabase, uuid7
@@ -31,7 +32,27 @@ from tests.platform.hub.quiet import quiet
 
 CALLS = 60
 BOUND_MS = maximum.DEFAULT_MS
-TOOK_PART = ("hub.task", "hub.session", "hub.pr_involvement", "hub.pr_task_part", "hub.pr_part_total")
+TOOK_PART = (
+    "hub.task",
+    "hub.session",
+    "hub.pr_involvement",
+    "hub.pr_task_part",
+    "hub.pr_part_total",
+    "hub.pr_same_tag",
+    "hub.pr_same_part",
+    "hub.pr_same_total",
+)
+
+
+def name(ops: Ops, migrated_db: HubDatabase, places: list[tuple[int, str]]) -> None:  # noqa: F811
+    """A device names these places as one pull request: the naming with its commit, which puts their tasks together."""
+    started = time.perf_counter()
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        same.record(connection, UUID(ops.scene.wg), places)
+    took = (time.perf_counter() - started) * 1000
+    print(f"ms {len(places)} places named as one: {took:.1f}")
+    assert took < BOUND_MS
+    quiet(migrated_db, *TOOK_PART)
 
 
 def measure(
@@ -108,8 +129,13 @@ def test_every_page_of_the_tasks_of_a_pull_request_stays_below_the_maximum(
         " ORDER BY max(at) DESC, task_id DESC LIMIT %s",
         (wg, volume.COUNTED_TAG, 2 * took_part.PAGE_MAX),
     ).fetchall()
-    pages = [item["task_id"] for name in ("the largest page", "the next page") for item in found[name]["tasks"]]
+    pages = [item["task_id"] for case in ("the largest page", "the next page") for item in found[case]["tasks"]]
     assert pages == [row[0] for row in exact]
+    name(ops, migrated_db, [(1, volume.COUNTED_TAG), (1, volume.LARGE_TAG)])
+    path = f"{ROUTE}?{both}&limit={took_part.PAGE_MAX}"
+    [one] = measure(ops, monkeypatch, {"two places named as one": path}, "pr-involvement").values()
+    apart = found["two places with more"]
+    assert (one["total"], one["tasks"], one["next_before"]) == (volume.TASKS, apart["tasks"], apart["next_before"])
     # a row that comes into the largest pull request: the statement with its commit, which keeps the stored part
     took = []
     with migrated_db.connect(migrated_db.writer_role, autocommit=True) as writer:
@@ -136,6 +162,7 @@ def test_a_pull_request_of_many_reviews_and_epochs_stays_below_the_maximum(
     source, _session = ops.session()
     volume.took_part(owner, source)
     quiet(migrated_db, *TOOK_PART)
+    name(ops, migrated_db, [(epoch, volume.REVIEWED_TAG) for epoch in range(1, same.PLACES_MAX + 1)])
     wg, limit = ops.scene.wg, took_part.PAGE_MAX
     one = f"/v1/workgroups/{wg}/pr-involvement/1/{volume.REVIEWED_TAG}?limit={limit}"
     every = [f"{wg}.{epoch}.{volume.REVIEWED_TAG}" for epoch in range(1, who.PLACES_POSTED + 1)]

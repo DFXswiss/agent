@@ -9,10 +9,14 @@
   "primary_key": ["wg_id", "epoch", "tag", "task_id"],
   "indexes": ["(wg_id, epoch, tag, at, task_id)"],
   "writer": ["SELECT"],
+  "triggers": [["pr_task_part_same", "A", ["row", "insert", "delete", "update"], "pr_same_keep"]],
   "notes": {
     "columns": [
       "the tasks that took part in a pull request, each with its newest time (KONZEPT E-101, migration 20270102011538_pr_task_part)"
     ],
-    "writer": ["only the owner's trigger function writes it"]
+    "writer": ["only the owner's trigger function writes it"],
+    "triggers": [
+      "the same task of the pull request devices named the tag with follows at the commit (migration 20270102100010_pr_same_part)"
+    ]
   }
 }

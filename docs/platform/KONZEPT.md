@@ -5619,10 +5619,6 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     The picture of a check for humans in a subscription login ([E-39](#e-39), [ADR-100](adr/100-parallel-subscription-logins.md)) reaches the hub only while its login request is active; the relay table `hub.request_picture` holds only the newest one.
     [E-46](#e-46) forbids a recording of either, so their repair needs a way that meets both rules.
     Repaired since 2026-12-29: the open pull requests of the page "Pull Requests" (`open-counts`, `open-all`, `open-list`, `open-history`), whose states, figures and chart the hub stores in the background ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 13).
-    The tasks that took part in a pull request lie stored with their order and number per key epoch of a workgroup (migration `20270102011538_pr_task_part`); a request that names several of these places with tasks still merges their stored rows and counts each task once (`agent_hub.contexts.took_part`).
-    This is an open deviation: the hub cannot see from the tags alone that they are one pull request, but devices and clients already name tags that belong together (`agent_hub.contexts.same`), and no order and number per pull request is stored from that yet.
-    The other organizations with tasks "Finished today" are an open deviation too: they are counted while the hub answers (`of=done` of `GET /v1/me/attention/organizations`, `agent_hub.attention.organizations`), because their day begins at the local midnight of the asking browser, which the hub does not store.
-    The numbers of every other situation are stored (migration `20270102011540_attention_org_total`).
     No complete list of such places exists yet.
     Since #4393 every fact and every figure of the list of a workgroup's linked pull requests is stored ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 14).
   - Schließt: A list of every place that computes or fetches at request time, then one pull request per area

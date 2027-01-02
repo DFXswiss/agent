@@ -1,0 +1,17 @@
+{
+  "columns": [
+    ["person_id", "uuid"],
+    ["since", "timestamp with time zone"],
+    ["org_id", "uuid"],
+    ["tasks", "integer"],
+    ["others", "integer"]
+  ],
+  "primary_key": ["person_id", "since", "org_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the tasks closed since a start of the day per person and organization, counted by the job attention.organizations",
+      "(KONZEPT E-101, migration 20270102100020_attention_org_done)"
+    ]
+  }
+}

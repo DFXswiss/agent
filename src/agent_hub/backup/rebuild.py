@@ -95,6 +95,8 @@ NOT_PROJECTED = frozenset(
     {
         "alert_input",
         "alert_state",
+        "attention_org_day",
+        "attention_org_done",
         "attention_org_due",
         "attention_org_total",
         "audit_count_closed",
@@ -117,6 +119,9 @@ NOT_PROJECTED = frozenset(
         "pr_link_state",
         "pr_link_task_total",
         "pr_part_total",
+        "pr_same_part",
+        "pr_same_tag",
+        "pr_same_total",
         "pr_task_part",
         "release_total",
         "release_total_due",
@@ -172,10 +177,13 @@ triggers as every writer does, and the job `workgroups.list_totals` counts (migr
 Nor are those of the releases `release_total` and their marks `release_total_due`, for the same reason (the job
 `release.totals`, migration `20270101203000_release_total`).
 Nor are the numbers of the organizations `attention_org_total` and their marks `attention_org_due`, for the same reason
-(the job `attention.organizations`, migration `20270102011540_attention_org_total`).
+(the job `attention.organizations`, migration `20270102011540_attention_org_total`), nor the starts of a day a person's
+browsers named `attention_org_day` and their numbers `attention_org_done` (the same job, migration
+`20270102100020_attention_org_done`).
 Nor are the tasks that took part in a pull request `pr_task_part` and their number `pr_part_total`: the triggers of
 `pr_involvement` and `pr_link` keep them as their owner (migration `20270102011538_pr_task_part`), and no rebuilder
-writes the two.
+writes the two. The same holds for the tags devices named as one pull request `pr_same_tag` and the tasks and the number
+of that pull request `pr_same_part` and `pr_same_total` (migration `20270102100010_pr_same_part`).
 The same holds for the counts of the audit `audit_count_open`, `audit_count_closed` and `audit_prefix_count` and their
 cursor `audit_count_cursor` (the job `audit.counts`, migrations `20261226113000_audit_counts` and
 `20261227073011_audit_count_closed`), derived from the append-only `hub.audit` by the owner's functions.

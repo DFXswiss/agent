@@ -1617,6 +1617,61 @@ describe('the one overview of all tasks', () => {
     expect(asked()).toBe(3);
   });
 
+  it('reads the other organizations at once for every frame, one read at a time and none while the tab is hidden', async () => {
+    const t = await world(() => ({}));
+    const working = (org: string, tasks: number) => ({ org_id: org, summary: { ...SUMMARY, open_working: tasks } });
+    const others = ['e8', 'e9'].map((end) => `0190f000-0000-7000-8000-0000000000${end}`);
+    const answers: ((orgs: ReturnType<typeof working>[]) => void)[] = [];
+    serveOrganizations(t, () => new Promise((resolve) => answers.push(resolve)));
+    mount(t, `/o/${t.org}/situation?show=working`);
+    const frame = () => act(async () => applyFrame(t.store, 'attention_orgs', {}, 0));
+    const number = () => screen.queryByTestId('overview.elsewhere')?.dataset.total;
+    await waitFor(() => expect(answers).toHaveLength(1));
+    await act(async () => answers[0]!([working(others[0]!, 1)]));
+    expect(number()).toBe('1');
+    // no clock between them: a frame right after a read is read at once
+    await frame();
+    expect(answers).toHaveLength(2);
+    // the frames during a read wait for its end, then one read covers them all
+    await frame();
+    await frame();
+    expect(answers).toHaveLength(2);
+    await act(async () => answers[1]!([working(others[0]!, 1)]));
+    expect(answers).toHaveLength(3);
+    await act(async () => answers[2]!(others.map((org) => working(org, 1))));
+    expect(number()).toBe('2');
+    expect(answers).toHaveLength(3);
+    // a hidden tab reads once, as soon as it is shown again
+    const visible = vi.spyOn(document, 'visibilityState', 'get');
+    const turned = (state: DocumentVisibilityState) =>
+      act(async () => {
+        visible.mockReturnValue(state);
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+    await turned('hidden');
+    await frame();
+    await frame();
+    expect(answers).toHaveLength(3);
+    await turned('visible');
+    expect(answers).toHaveLength(4);
+    visible.mockRestore();
+  });
+
+  it('waits while the hub has not counted the other organizations, and then says that there is none', async () => {
+    const t = await world(() => ({}));
+    let orgs: [] | null = null;
+    serveOrganizations(t, () => orgs);
+    mount(t, `/o/${t.org}/situation/organizations?show=done`);
+    await waitFor(() => expect(t.client.of('GET /v1/me/attention/organizations')).toHaveLength(1));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.getByTestId('home.elsewhere.loading')).toHaveTextContent(/^Loading/);
+    expect(screen.queryByTestId('home.elsewhere.empty')).toBeNull();
+    orgs = [];
+    act(() => applyFrame(t.store, 'attention_orgs', {}, 0));
+    expect(await screen.findByTestId('home.elsewhere.empty')).toBeInTheDocument();
+    expect(screen.queryByTestId('home.elsewhere.loading')).toBeNull();
+  });
+
   it('asks for the tasks finished since the local midnight, and again after a failed read', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const t = await world(() => ({}));
@@ -1651,12 +1706,21 @@ describe('the one overview of all tasks', () => {
       if (broken) throw new HubError('unavailable', 503);
       return orgs;
     });
-    mount(t, `/o/${t.org}/situation/organizations?show=working&sort=count`);
-    await waitFor(() =>
-      expect(screen.getAllByTestId('overview.elsewhere.org').map((node) => node.dataset.count)).toEqual(
-        Array.from({ length: 12 }, (_, index) => String(12 - index)),
-      ),
-    );
+    const router = mount(t, `/o/${t.org}/situation/organizations?show=working&sort=count`);
+    const most = Array.from({ length: 12 }, (_, index) => String(12 - index));
+    const counts = () => screen.queryAllByTestId('overview.elsewhere.org').map((node) => node.dataset.count);
+    const sorts = () =>
+      t.client.of('GET /v1/me/attention/organizations').map(({ target }) => new URLSearchParams(target).get('sort'));
+    // the most tasks first is the hub's order: ten rows of one page, and no further page before somebody scrolls
+    await waitFor(() => expect(counts()).toEqual(most.slice(0, 10)));
+    expect(sorts()).toEqual(['tasks']);
+    readOn('home.elsewhere.rows');
+    await waitFor(() => expect(counts()).toEqual(most));
+    expect(sorts()).toEqual(['tasks', 'tasks']);
+    // the names are sealed for the hub: the order by name reads the whole list in the hub's first order
+    await act(() => router.navigate(`/o/${t.org}/situation/organizations?show=working&sort=name`));
+    await waitFor(() => expect(counts()).toHaveLength(12));
+    expect(sorts()).toEqual(['tasks', 'tasks', null, null]);
     broken = true;
     act(() => applyFrame(t.store, 'attention_orgs', {}, 0));
     expect(await screen.findByTestId('home.elsewhere.failed', {}, { timeout: 4000 })).toHaveTextContent(
@@ -1718,7 +1782,7 @@ describe('the one overview of all tasks', () => {
     expect(screen.getByTestId('home.elsewhere.back')).toHaveAttribute('href', `/o/${t.org}/people`);
     // the most tasks first, and no organization of a name nobody reads
     fireEvent.change(screen.getByTestId('home.elsewhere.sort'), { target: { value: 'count' } });
-    expect(listed().map(([org]) => org)).toEqual([ids[1], ids[0]]);
+    await waitFor(() => expect(listed().map(([org]) => org)).toEqual([ids[1], ids[0]]));
     fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'no such organization' } });
     await waitFor(() => expect(screen.queryAllByTestId('overview.elsewhere.org')).toHaveLength(0));
   });

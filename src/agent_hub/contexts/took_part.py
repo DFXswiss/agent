@@ -16,11 +16,14 @@ epochs is one entry and counts once, which no sum of the answers of single tags 
   with that time, `hub.pr_part_total` the number of them, both kept by the triggers of the rows and the links at the
   commit of every change. Of one place, or when only one of the named places has tasks, a page is a range of the index
   `pr_task_part_order` in either direction, and `total` the stored number, however large it is.
-- **Several places with tasks** are an open deviation from E-101 (KONZEPT part D): devices and clients already name tags
-  that are one pull request (`agent_hub.contexts.same`), but no order and number per pull request is stored from that
-  yet. The stored parts of these places are merged while the request is answered, in their stored order and at most
-  `PARTS_MAX` of them. With more, `total` is null, never a number, and the list holds the tasks of the parts that were
-  read, the first ones of its order.
+- **Several places with tasks:** devices name the tags that are one pull request (`agent_hub.contexts.same`). Of these
+  `hub.pr_same_part` and `hub.pr_same_total` hold the same as of one place, each task once with its newest time, kept by
+  the triggers of migration `20270102100010_pr_same_part`. They answer when the places with tasks that the request names
+  are exactly those of one such pull request. So whoever holds the keys of some epochs alone gets no number of the
+  others, and a wrong naming changes no answer.
+- **Places nobody named as one** pull request, such as those of several workgroups, have no stored number: `total` is
+  null, and the hub counts nothing. The list is still whole: each page selects, for each place, the stored rows behind
+  the cursor in their stored order, without a row whose task has a newer one under another named place.
 - **Page:** `involved` holds rows of the page's tasks only, oldest first: of each task at most `ROWS_MAX`, those that
   changed or judged the pull request before the mere reads (`read`), newest first, chosen from its `ROWS_READ` newest
   under each place; `truncated` says that rows of these tasks are missing. `sessions` are the `SESSIONS_MAX` oldest of
@@ -60,7 +63,6 @@ Connection = psycopg.Connection[Any]
 Place = involvement.Place
 PAGE_DEFAULT = 10
 PAGE_MAX = 20
-PARTS_MAX = 1000
 ROWS_READ = 100
 ROWS_MAX = 10
 SESSIONS_MAX = 20
@@ -69,28 +71,40 @@ MADE_MAX = 10
 
 _OF_PLACE = "i.wg_id = p.wg_id AND i.epoch = p.epoch AND i.tag = p.tag"
 _TOTALS = (
-    "SELECT i.wg_id, i.epoch, i.tag, i.tasks FROM unnest(%s::uuid[], %s::integer[], %s::text[]) AS p(wg_id, epoch, tag)"
+    "SELECT i.wg_id, i.epoch, i.tag, i.tasks, s.same_epoch, s.same_tag"
+    " FROM unnest(%s::uuid[], %s::integer[], %s::text[]) AS p(wg_id, epoch, tag)"
     f" JOIN hub.pr_part_total i ON {_OF_PLACE}"
+    " LEFT JOIN hub.pr_same_tag s ON s.wg_id = i.wg_id AND s.epoch = i.epoch AND s.tag = i.tag"
 )
-"""The named places that have tasks, each with their stored number."""
+"""The named places that have tasks, each with their stored number and the tag that stands for their pull request."""
+_WHOLE = (
+    "SELECT t.tasks FROM hub.pr_same_total t WHERE t.wg_id = %s AND t.epoch = %s AND t.tag = %s AND %s = ("
+    "SELECT count(*) FROM hub.pr_same_tag s JOIN hub.pr_part_total i ON i.wg_id = s.wg_id AND i.epoch = s.epoch"
+    " AND i.tag = s.tag WHERE s.wg_id = t.wg_id AND s.same_epoch = t.epoch AND s.same_tag = t.tag)"
+)
+"""The stored number of a pull request that has tasks under exactly so many places: those the request names."""
 _PAGE = (
-    "SELECT i.at, i.task_id FROM hub.pr_task_part i WHERE i.wg_id = %s AND i.epoch = %s AND i.tag = %s{behind}"
+    "SELECT i.at, i.task_id FROM hub.{table} i WHERE i.wg_id = %s AND i.epoch = %s AND i.tag = %s{behind}"
     " ORDER BY i.at {way}, i.task_id {way} LIMIT %s"
 )
-"""The stored order of one place from the cursor on (`pr_task_part_order`, read in either direction)."""
-_PARTS = (
-    "SELECT p.wg_id, p.epoch, p.tag, s.task_id, s.at"
-    " FROM unnest(%s::uuid[], %s::integer[], %s::text[]) AS p(wg_id, epoch, tag) CROSS JOIN LATERAL ("
-    f"SELECT i.task_id, i.at FROM hub.pr_task_part i WHERE {_OF_PLACE}"
+"""The stored order of one place or of one pull request from the cursor on (`pr_task_part_order`, `pr_same_part_order`,
+read in either direction)."""
+_APART = (
+    "SELECT s.at, s.task_id FROM unnest(%s::uuid[], %s::integer[], %s::text[]) AS p(wg_id, epoch, tag)"
+    f" CROSS JOIN LATERAL (SELECT i.at, i.task_id FROM hub.pr_task_part i WHERE {_OF_PLACE}{{behind}}"
+    " AND NOT EXISTS (SELECT 1 FROM unnest(%s::uuid[], %s::integer[], %s::text[]) AS q(wg_id, epoch, tag)"
+    " JOIN hub.pr_task_part n ON n.wg_id = q.wg_id AND n.epoch = q.epoch AND n.tag = q.tag AND n.task_id = i.task_id"
+    " WHERE q.wg_id = i.wg_id AND (n.at, n.epoch, n.tag) > (i.at, i.epoch, i.tag) OFFSET 0)"
     " ORDER BY i.at {way}, i.task_id {way} LIMIT %s) s ORDER BY s.at {way}, s.task_id {way} LIMIT %s"
 )
-"""The first stored parts of several places together (module docstring, "Several places with tasks")."""
+"""The stored rows of several places behind the cursor in their stored order, of each task its newest (module docstring,
+"Places nobody named as one"). `OFFSET 0` keeps the look for a newer one a probe of the primary key per row read."""
 _OF_TASKS = (
     "SELECT i.wg_id, i.epoch, i.tag, i.task_id"
     " FROM unnest(%s::uuid[], %s::integer[], %s::text[]) AS p(wg_id, epoch, tag)"
     f" JOIN hub.pr_task_part i ON {_OF_PLACE} AND i.task_id = ANY(%s::uuid[])"
 )
-"""The places each task of the page took part under, also where that part is not among the merged ones."""
+"""The places each task of the page took part under."""
 _ROWS = (
     "WITH candidate AS (SELECT p.wg_id, p.epoch, p.tag, p.task_id, n.id, n.role, n.at"
     " FROM unnest(%s::uuid[], %s::integer[], %s::text[], %s::uuid[]) AS p(wg_id, epoch, tag, task_id)"
@@ -138,7 +152,7 @@ _MADE = (
 @dataclass(frozen=True)
 class Page:
     """One page: the answer of each place that has a link or a task of the page, the page's tasks in their order, the
-    cursor of the next page, the total (None: more than `PARTS_MAX` parts of several places, not counted), the time of
+    cursor of the next page, the total (None: none is stored, places nobody named as one), the time of
     the first review of the pull request (None: no review) and the rows that made it (None: not asked for), each with
     its place."""
 
@@ -222,37 +236,44 @@ def _listed(
     connection: Connection, named: list[Place], page: paging.Window, oldest: bool
 ) -> tuple[list[tuple[datetime, UUID]], bool, int | None, dict[UUID, list[Place]]]:
     """The tasks of the page, each with the time it last took part, whether more follow, the total and the places each
-    took part under (module docstring, "Stored" and "Several places with tasks")."""
-    totals = {
-        (row[0], int(row[1]), str(row[2])): int(row[3])
-        for row in connection.execute(_TOTALS, involvement.columns(named)).fetchall()
-    }
-    way = "ASC" if oldest else "DESC"
-    if len(totals) <= 1:
-        for place, stored in totals.items():
-            behind = "" if page.before is None else f" AND (i.at, i.task_id) {'>' if oldest else '<'} (%s, %s)"
-            query = _PAGE.format(behind=behind, way=way)
-            rows = connection.execute(query, (*place, *(page.before or ()), page.limit + 1)).fetchall()
-            tasks, more = paging.cut([(row[0], row[1]) for row in rows], page.limit)
-            return tasks, more, stored, {task: [place] for _at, task in tasks}
+    took part under (module docstring, "Stored" and the two points after it)."""
+    found = connection.execute(_TOTALS, involvement.columns(named)).fetchall()
+    if not found:
         return [], False, 0, {}
-    parts = connection.execute(
-        _PARTS.format(way=way), (*involvement.columns(list(totals)), PARTS_MAX, PARTS_MAX)
-    ).fetchall()
-    last: dict[UUID, datetime] = {}
-    for _wg, _epoch, _tag, task, at in parts:
-        last[task] = max(at, last.get(task, at))
-    order = sorted(((at, task) for task, at in last.items()), reverse=not oldest)
-    total = len(order) if sum(totals.values()) <= PARTS_MAX else None
-    if page.before is not None:
-        cursor = page.before
-        order = [entry for entry in order if (entry > cursor if oldest else entry < cursor)]
-    tasks, more = paging.cut(order, page.limit)
+    stored: list[Place] = [(row[0], int(row[1]), str(row[2])) for row in found]
+    way = "ASC" if oldest else "DESC"
+    behind = "" if page.before is None else f" AND (i.at, i.task_id) {'>' if oldest else '<'} (%s, %s)"
+    cursor = page.before or ()
+    table, key, total = "pr_task_part", stored[0], int(found[0][3])
+    if len(stored) > 1:
+        table, key, total = "pr_same_part", *_same(connection, found)
+    if total is None:
+        asked = involvement.columns(stored)
+        query = _APART.format(behind=behind, way=way)
+        params: tuple[Any, ...] = (*asked, *cursor, *asked, page.limit + 1, page.limit + 1)
+    else:
+        query = _PAGE.format(table=table, behind=behind, way=way)
+        params = (*key, *cursor, page.limit + 1)
+    rows = connection.execute(query, params).fetchall()
+    tasks, more = paging.cut([(row[0], row[1]) for row in rows], page.limit)
+    if len(stored) == 1:
+        return tasks, more, total, {task: [stored[0]] for _at, task in tasks}
     places: dict[UUID, list[Place]] = {}
-    asked = (*involvement.columns(list(totals)), [task for _at, task in tasks])
-    for wg, epoch, tag, task in connection.execute(_OF_TASKS, asked).fetchall() if tasks else []:
+    of_tasks = (*involvement.columns(stored), [task for _at, task in tasks])
+    for wg, epoch, tag, task in connection.execute(_OF_TASKS, of_tasks).fetchall() if tasks else []:
         places.setdefault(task, []).append((wg, int(epoch), str(tag)))
     return tasks, more, total, places
+
+
+def _same(connection: Connection, found: Sequence[tuple[Any, ...]]) -> tuple[Place, int | None]:
+    """The tag that stands for the places of `_TOTALS` and the stored number of their pull request; no number unless
+    they are all its places with tasks."""
+    wg, _epoch, _tag, _tasks, same_epoch, same_tag = found[0]
+    if same_tag is None or {(row[0], row[4], row[5]) for row in found} != {(wg, same_epoch, same_tag)}:
+        return (wg, 0, ""), None
+    key: Place = (wg, int(same_epoch), str(same_tag))
+    row = connection.execute(_WHOLE, (*key, len(found))).fetchone()
+    return key, None if row is None else int(row[0])
 
 
 def _rows(
