@@ -939,10 +939,19 @@ class Reader:
         ordered = (open_run and last.missed < TRIES) or (old and (open_run or bool(runs) or last.unordered))
         return replace(stored, miscounted=stored.miscounted or ordered)
 
-    def _learn(self, key: Key, head_sha: str, before: Collection[derive.CheckRow]) -> None:
-        """Remember the runs `before` the hub held of the head when a read of it began (`store.head_runs`), once its
-        answer is written over them: what a delivery or the other reader's answer wrote is known here as well."""
-        last = self._last(key, head_sha)
+    @staticmethod
+    def _before(context: Any, repo: store.Repo, number: int) -> tuple[int, tuple[str | None, list[derive.CheckRow]]]:
+        """What a read of the pull request takes from the database before it asks GitHub: the number of the newest move
+        of a base (`agent_hub.pulls.moves`), and the stored head with its runs (`store.head_runs`)."""
+        with transaction(context.pool) as connection:
+            return moves.newest(connection, repo.id), store.head_runs(connection, repo, number)
+
+    def _learn(self, key: Key, pull: Pull, held: str | None, before: Collection[derive.CheckRow]) -> None:
+        """Remember the runs `before` the hub `held` of the head when a read of it began, once the answer `pull` on the
+        same head is written over them: what a delivery or the other reader's answer wrote is known here as well."""
+        if held != pull.head_sha:
+            return
+        last = self._last(key, held)
         unordered = last.unordered or _unordered(last.awaited | last.ended, before)
         self.answers[key] = replace(last, ended=_known(last.ended, before), unordered=unordered)
 
@@ -1500,9 +1509,7 @@ class Reader:
         noted before (`agent_hub.pulls.moves`)."""
         assert self.app is not None
         owner, name = _owner_name(repo)
-        with transaction(context.pool) as connection:
-            seen = moves.newest(connection, repo.id)
-            held, before = store.head_runs(connection, repo, number)
+        seen, held = self._before(context, repo, number)
         pull: Pull | None = None
         comments: list[Comment] = []
         checks: list[Check] = []
@@ -1557,8 +1564,7 @@ class Reader:
             self.overtaken.add(key)
             self.queue.enqueue(key, "reconcile" if by_reconcile else "pull_request")
             return False, False
-        if held == whole.head_sha:  # also for an answer asked again at once: it took the place of these rows
-            self._learn(key, held, before)
+        self._learn(key, whole, *held)  # also for an answer asked again at once: it took the place of these rows
         if written.changed:  # what the read found and no delivery said, such as GitHub's late answer on a conflict
             told.announce([(repo.id, number)])
             asked.pulls([(repo.id, number)])

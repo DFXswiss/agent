@@ -463,8 +463,9 @@ class Model:
 
     def remember(self, found: reader.Reader) -> None:
         """The last full read was one of the reader `found`, which took the stored rows before it asked."""
-        found._learn(KEY, SHA, self.before)
-        found._answer(KEY, answer_of(*self.answered), self.ci, AT)
+        answer = answer_of(*self.answered)
+        found._learn(KEY, answer, SHA, self.before)
+        found._answer(KEY, answer, self.ci, AT)
 
     def miscounted(self) -> bool:
         """Whether develop's rule orders a read (`Stored.miscounted`): no row stands behind the stored CI, as the
