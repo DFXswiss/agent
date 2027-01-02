@@ -282,13 +282,17 @@ class SessionRow:
 class Applied:
     """The outcome of `apply`: whether the state changed and the effects to send after the commit. `taken`: it did not,
     because the hub took this very step before (`taken`) and the session has gone on since. `repeated`: the same while
-    the session is still in the state of the step."""
+    the session is still in the state of the step. `owes`: the task the caller has to derive (`apply`, `later`), None
+    when it is derived. `turn`: the session, when its turn ended with the step (`_turn_ends`), for the caller's
+    derivation (`taskstate.settle_all`, `turns_ended`)."""
 
     changed: bool
     state: str
     effects: Effects = field(default_factory=Effects)
     taken: bool = False
     repeated: bool = False
+    owes: UUID | None = None
+    turn: UUID | None = None
 
 
 TAKEN = (
@@ -463,7 +467,7 @@ def record_all(
     if derive:
         last = {each.task.id: each for each in steps}  # each task with its last step, in the order of their first
         closed = [found.task.id for found in last.values() if found.task.state == CLOSED]
-        turns = frozenset(each.session.id for each in steps if _turn_ends(each))
+        turns = frozenset(each.session.id for each in steps if _turn_ends(each.session, each.state, each.reason))
         for found in last.values():
             if found.task.state != CLOSED:
                 refresh_task(connection, found.task, found.received_at, actor, effects, turns_ended=turns)
@@ -471,10 +475,11 @@ def record_all(
             attention.refresh_all(connection, closed, steps[-1].received_at, effects)
 
 
-def _turn_ends(found: Step) -> bool:
-    """Whether the step is the end of a turn itself: the session worked and is idle now. A turn the platform cut off
-    (`CUT_REASONS`) did not end, and a later step of a resting session, such as its suspension, ends none."""
-    return found.session.state == WORKING and found.state == IDLE and found.reason not in CUT_REASONS
+def _turn_ends(session: SessionRow, state: str, reason: str | None) -> bool:
+    """Whether the step of `session`, its row before, is the end of a turn itself: the session worked and is idle now.
+    A turn the platform cut off (`CUT_REASONS`) did not end, and a later step of a resting session, such as its
+    suspension, ends none."""
+    return session.state == WORKING and state == IDLE and reason not in CUT_REASONS
 
 
 def _rested(steps: Sequence[Step], effects: Effects) -> None:
@@ -590,6 +595,7 @@ def apply(
     move_plan: room.Plan | None = None,
     clock: Clock | None = None,
     ahead: bool = False,
+    later: bool = False,
 ) -> Applied:
     """Apply a reported transition in the caller's transaction (module docstring).
 
@@ -608,6 +614,10 @@ def apply(
     (`prompts.move_plan`), with which the end's carry-over places the next session (`prompts.moved_to`). `clock`: the
     hub's, read under the locks for what follows a failure for want of a model access: which devices are online then
     decides which access serves the next attempt. Without it that is judged at `received_at`. `ahead`: `Step.ahead`.
+    `later`: the caller derives the task in this transaction, with those of its other transitions
+    (`taskstate.settle_all`, `touched`), when `Applied.owes` names it. Nothing that follows a transition may read the
+    derived task before: one that ends the session (its next one starts here), one with a room for a move after the turn
+    and one of a closed task derive it here all the same.
     """
     if state not in STATES:
         raise HubError("request_invalid")
@@ -634,7 +644,9 @@ def apply(
     actor = Actor("device", UUID(str(reported_by))) if reported_by is not None else Actor("hub")
     if result == SAME:
         return _rewait(connection, task, session, checked, wait=wait, at=at, received_at=received_at, actor=actor)
-    applied = Applied(changed=True, state=state)
+    owed = later and state not in FINAL and after_turn is None and task.state != CLOSED
+    turn = session.id if _turn_ends(session, state, checked) else None
+    applied = Applied(changed=True, state=state, owes=task.id if owed else None, turn=turn)
     if cut_prompt is not None:
         prompts.record_cut(connection, session.id, cut_prompt, received_at)
     if state == FAILED:
@@ -661,7 +673,7 @@ def apply(
         actor=actor,
         effects=applied.effects,
         details=details,
-        derive=attempt is None and not lost and plan is None and child is None,
+        derive=not owed and attempt is None and not lost and plan is None and child is None,
         wait=wait,
         ahead=ahead,
     )
