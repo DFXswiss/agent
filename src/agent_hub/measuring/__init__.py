@@ -8,6 +8,8 @@ commit, without a session or a model, and one pull request with the new values.
 - `place`: the VMs on the runner devices; `orders`, `device_state`: what a device reads of them.
 - `publish`: the pull request of a finished run; `rows` carries its lines into the newest lists, `writer` writes at
   GitHub, `text` is the template.
+- `renewal`: the runs of the rows that are about to be too old; `waits` stores the rows that need a person, and
+  `told` says when they may have changed.
 - `jobs`: the jobs that plan, place and publish; `read`: the runs of an organization for its members.
 - `routes`: start, stop, setting and read for people, start and end of a VM for its device.
 """

@@ -1455,9 +1455,8 @@ def write_pull(
     author and creation time would count for the new one (follow-up of #4777, to-do 210). The delivery's payload lacks
     fields only a read gives, so that read is `refused` and read again; a read that began at the same time writes. A
     push of the base leaves `read_at`, so it refuses no read. The class counts with the default branch the repository's
-    row has now, not the one of the pass's start (`repo`). A pull request of a measuring run that is new or changed its
-    state or base stores the rows that need a person anew (`agent_hub.measuring.renewal.moved`); `effects` takes the
-    frame that tells it, sent after the commit."""
+    row has now, not the one of the pass's start (`repo`). `effects` takes what a pull request that is new or
+    changed its state or base tells the measuring runs after the commit (`agent_hub.measuring.told.pull`)."""
     lock_head(connection, repo.id, pull.head_sha)
     locks.lock_heads(connection, repo.id)
     tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=pull.title)
@@ -1577,12 +1576,10 @@ def write_pull(
         mark_unlisted(connection, repo, pull.number, [comment.comment_id for comment, _review in reviewed])
     if context.count_contained and contained.moves_count(before, values, linked=linked is not None):
         contained.queue_repo(connection, repo.id, now)  # after the pull request's row and its links
-    if before is None or (before["state"], before["base"]) != (pull.state, pull.base):
-        from agent_hub.measuring import renewal  # noqa: PLC0415 - the measuring runs import the pulls area
+    if effects is not None and (before is None or (before["state"], before["base"]) != (pull.state, pull.base)):
+        from agent_hub.measuring import told as measuring  # noqa: PLC0415 - the measuring runs import the pulls area
 
-        announced = Effects() if effects is None else effects
-        # last: it holds the row of the setting
-        renewal.moved(connection, repo.org_id, repo.id, pull.number, now, effects=announced)
+        measuring.pull(effects, repo.org_id, repo.id, pull.number)
     answered = before is None or any(before[name] != values[name] for name in _COLUMNS if name not in _BUMPS)
     another_state = before is None or before["state"] != pull.state
     # a title that names a task may tie a link of it to the pull request (`held.TIE`)

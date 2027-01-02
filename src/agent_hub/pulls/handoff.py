@@ -582,9 +582,8 @@ def write_pull(
     merged pull request to a task by its title, queues the count of the repository's release pull requests at its end
     (`agent_hub.records.contained`). `readied` takes the row's `changed_at` before and after a write that only took the
     pull request out of draft (`Read.readied`), `titled` the number of one whose title the write tied to a task
-    (`Reads.moved`). A pull request of a measuring run that is new or changed its state or
-    base stores the rows that need a person anew (`agent_hub.measuring.renewal.moved`); `effects` takes the frame that
-    tells it."""
+    (`Reads.moved`). `effects` takes what a pull request that is new or changed its state or base tells the measuring
+    runs after the commit (`agent_hub.measuring.told.pull`)."""
     lock_head(connection, repo.id, fields["head_sha"])
     tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=fields["title"])
     found = _pulls(connection, repo, "number = %s", (number,))
@@ -615,12 +614,10 @@ def write_pull(
         titled.append(number)
     if count_contained and contained.moves_count(old, fields, linked=linked is not None):
         contained.queue_repo(connection, repo.id, now)  # after the pull request's row and its links
-    if old is None or (old["state"], old["base"]) != (fields["state"], fields["base"]):
-        from agent_hub.measuring import renewal  # noqa: PLC0415 - the measuring runs import the pulls area
+    if effects is not None and (old is None or (old["state"], old["base"]) != (fields["state"], fields["base"])):
+        from agent_hub.measuring import told as measuring  # noqa: PLC0415 - the measuring runs import the pulls area
 
-        announced = Effects() if effects is None else effects
-        # last: it holds the row of the setting
-        renewal.moved(connection, repo.org_id, repo.id, number, now, effects=announced)
+        measuring.pull(effects, repo.org_id, repo.id, number)
     return True
 
 

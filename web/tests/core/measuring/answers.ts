@@ -66,5 +66,6 @@ export const runPage = (runs: readonly Json[], over: Json = {}): Json => ({
     { repo: null, alias: 'api' },
   ],
   setting: SETTING,
+  given_up: { total: 0, rows: [] },
   ...over,
 });

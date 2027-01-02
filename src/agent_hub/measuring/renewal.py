@@ -23,13 +23,10 @@
   waits in an open pull request for its merge, whichever run measured them, as the hub merges none (point 16); those
   that are due while the hub does not hold the lists of develop, because it refused one or could not read them; and
   those whose renewal is under way while its VM is not there for `PATIENT`.
-- `keep` stores these rows as the page shows them (`hub.measuring_setting.given_up`), so that a request only reads them
-  (E-101): in the transaction that ends a run or gives up a VM, reads or refuses a list of develop, follows its head,
-  moves such a pull request, changes the list of repositories or the lead time, and right after the VM such a row waited
-  for is there (`there`). The job keeps only what the passing of time changes, and logs what an event should have stored
-  since the hub last looked (`given_up_at`, E-105).
-- A change of these rows sends the browsers of the organization one content-free frame `pulls` with `measuring` after
-  the commit, by which the open pages read them again.
+- The job `measuring.waits` (`agent_hub.measuring.waits`) stores these rows as the page shows them, right after an event
+  that may change them and for what the passing of time changes, so that a request only reads them (E-101).
+- A start sends the browsers of the organization one content-free frame after its commit, by which the open pages show
+  the run (`told.run`).
 - One pass looks at a repository in one transaction, which holds the lock of its starts (`store.lock`) before it reads
   anything. So two hubs at the same time start one run, and one that ends in between leaves either a planned run with
   its audit row or nothing.
@@ -40,20 +37,18 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
 from uuid import UUID
 
-from psycopg.types.json import Jsonb
-
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.http import maximum
-from agent_hub.measuring import night, plan, publish, rules, settings, store
-from agent_hub.pulls import frames, lists, owner
+from agent_hub.measuring import night, plan, publish, rules, settings, store, told
+from agent_hub.pulls import lists, owner
 from agent_hub.sessions.effects import Effects
 
 LOG = logging.getLogger("agent_hub.measuring")
@@ -108,6 +103,7 @@ _TRIED = (
     " JOIN hub.core_list_row l ON l.repo_id = m.repo_id AND l.list = r.list AND l.entry = r.entry"
     f" AND {_SOUND} AND m.created_at >= {_ENDS} - %(lead)s"
     " WHERE m.org_id = %(org)s AND m.repo_id = %(repo)s AND m.night IS NULL AND m.started_by IS NULL"
+    " AND m.created_at >= %(since)s"
     " AND m.reason IS DISTINCT FROM %(taken)s GROUP BY r.list, r.entry, due_at)"
     " SELECT t.list, t.entry, t.due_at, t.tries, m.state, m.reason, m.ended_at, r.at IS NOT NULL, r.was IS NOT NULL,"
     " j.reason, e.reason, p.state, m.number FROM tried t JOIN hub.measuring_run m ON m.id = t.last"
@@ -116,7 +112,8 @@ _TRIED = (
     " LEFT JOIN hub.core_pull p ON p.repo_id = m.repo_id AND p.number = m.number"
 )
 """The rows this job had runs for within the lead time of their present expiry, with how many and what became of the
-last one. A run that took a row along before (`TOGETHER`) is none of them, nor one from before a newer result."""
+last one. A run that took a row along before (`TOGETHER`) is none of them, nor one from before a newer result. No older
+run than `since` is looked at, so the question does not grow with the runs the hub keeps."""
 _URGENT = (
     f"SELECT coalesce(r.enter_job_id, r.job_id) AS job_id, min({_ENDS}) AS due_at FROM hub.measuring_run m"
     " JOIN hub.measuring_setting s ON s.org_id = m.org_id JOIN hub.measuring_row r ON r.run_id = m.id"
@@ -132,35 +129,23 @@ _UNPLACED = (
     "SELECT r.list, r.entry, CASE WHEN j.ended_at IS NULL THEN %(unplaced)s::text ELSE j.reason END"
     " FROM hub.measuring_run m JOIN hub.measuring_row r ON r.run_id = m.id"
     " JOIN hub.measuring_job j ON j.id = coalesce(r.enter_job_id, r.job_id)"
-    " WHERE m.id = %(run)s AND m.night IS NULL AND m.started_by IS NULL AND j.waits_since <= %(since)s"
-    " AND (j.state = 'waiting' OR (j.state = 'placed' AND NOT EXISTS (SELECT FROM hub.measuring_source v"
-    " WHERE v.job_id = j.id AND v.placement = j.attempts))"
-    " OR (j.reason = ANY(%(ended)s) AND (r.enter_job_id IS NOT NULL OR r.report IS NULL)))"
+    " WHERE m.id = %(run)s AND m.night IS NULL AND m.started_by IS NULL"
+    " AND (r.enter_job_id IS NOT NULL OR r.report IS NULL) AND (j.reason = ANY(%(ended)s)"
+    " OR (j.waits_since <= %(since)s AND (j.state = 'waiting' OR (j.state = 'placed' AND NOT EXISTS"
+    " (SELECT FROM hub.measuring_source v WHERE v.job_id = j.id AND v.placement = j.attempts)))))"
 )
-"""The rows of a renewal under way whose VM is not there although it waited since then, and why. A placement alone is no
-VM: until the device asks for its source (`sources.ask`), it may still give the VM back, as often as it is placed. A VM
-the hub ended for lack of a device is not tried again, so its rows without a result have the reason of that end."""
+"""The rows a renewal under way has still to measure or to enter whose VM is not there although it waited since then,
+and why. A placement alone is no VM: until the device asks for its source (`sources.ask`), it may still give the VM
+back, as often as it is placed. A VM the hub ended for lack of a device is not tried again, so its rows have the reason
+of that end at once, however short it waited after a loss."""
 _SHOWN = (
     "SELECT (given_up->>'total')::int, jsonb_path_query_array(given_up, '$.rows[$begin to $end]',"
     " jsonb_build_object('begin', %(begin)s::int, 'end', %(end)s::int))"
     " FROM hub.measuring_setting WHERE org_id = %(org)s"
 )
 """One page of the stored rows; a place after the last one gives no row."""
-_OURS = "SELECT 1 FROM hub.measuring_run WHERE org_id = %s AND repo_id = %s AND number = %s LIMIT 1"
-"""Whether a pull request is one of a measuring run."""
 _MEASURED = "SELECT list, entry FROM hub.measuring_row WHERE run_id = %s"
 """The rows a run measures, none before its plan."""
-_NAMES_LISTS = (
-    "SELECT 1 FROM hub.measuring_setting WHERE org_id = %s AND jsonb_path_exists(given_up,"
-    " '$.rows[*].reason ? (@ == $unread || @ == $refused)',"
-    " jsonb_build_object('unread', %s::text, 'refused', %s::text))"
-)
-"""Whether a stored row waits for lists the hub does not hold."""
-_NAMES_UNPLACED = (
-    "SELECT 1 FROM hub.measuring_setting WHERE org_id = %s AND jsonb_path_exists(given_up,"
-    " '$.rows[*].reason ? (@ == $unplaced)', jsonb_build_object('unplaced', %s::text))"
-)
-"""Whether a stored row waits for a device that takes its VM."""
 
 
 @dataclass(frozen=True)
@@ -235,10 +220,20 @@ def _due(
 
 
 def tried(
-    connection: store.Connection, org_id: UUID, repo_id: UUID, lead: timedelta, now: datetime
+    connection: store.Connection,
+    org_id: UUID,
+    repo_id: UUID,
+    due: Collection[datetime],
+    lead: timedelta,
+    *,
+    now: datetime,
 ) -> dict[publish.Entry, Tried]:
-    """The rows of a repository that had runs of this job for their present expiry."""
+    """The rows of a repository that had runs of this job for their present expiry, of those that are too old at the
+    times `due` (`_due`): no run for one of them began before the lead time of the first."""
+    if not due:
+        return {}
     asked = {**_asked(now), "org": org_id, "repo": repo_id, "lead": lead, "taken": rules.NIGHT_BEGAN}
+    asked["since"] = min(due) - lead
     found = [Tried(*row) for row in connection.execute(_TRIED, asked).fetchall()]
     return {one.row: one for one in found}
 
@@ -253,11 +248,19 @@ def _unplaced(connection: store.Connection, run_id: UUID | None, now: datetime) 
     return {(name, entry): why for name, entry, why in connection.execute(_UNPLACED, asked).fetchall()}
 
 
-def waiting(connection: store.Connection, org_id: UUID, lead: timedelta, now: datetime) -> list[dict[str, Any]]:
+def waiting(
+    connection: store.Connection,
+    org_id: UUID,
+    lead: timedelta,
+    now: datetime,
+    *,
+    unheld: dict[UUID, tuple[str | None, str | None]] | None = None,
+) -> list[dict[str, Any]]:
     """The rows within the lead time that need a person, as the page shows them, the first that is too old first: those
     whose new result waits for its merge, with the pull request, those the hub starts no further run for, those it
     cannot start one for, because it does not hold the lists of develop (`_unread`), and those whose run waits for a
-    device (`_unplaced`)."""
+    device (`_unplaced`). `unheld` takes the repositories with due rows whose lists it does not hold, each with its name
+    and its alias."""
     found: list[dict[str, Any]] = []
     fresh = now - owner.MAX_AGE
     for repo in plan.repositories(connection, org_id):
@@ -268,117 +271,29 @@ def waiting(connection: store.Connection, org_id: UUID, lead: timedelta, now: da
         rows: dict[publish.Entry, tuple[datetime, int, str, int | None]] = {
             row: (due[row], 0, MERGE, number) for row, number in held.items() if number is not None
         }
-        counted = tried(connection, org_id, repo.id, lead, now)
+        counted = tried(connection, org_id, repo.id, due.values(), lead, now=now)
         for row, one in counted.items():
             if one.spent and one.ended_at is not None and row not in held:
                 rows[row] = (one.due_at, one.tries, one.reason, one.number if one.pull == "open" else None)
         reason, unread = _unread(connection, org_id, repo, lead, now)
+        if reason and unheld is not None:
+            unheld[repo.id] = repo.full_name, repo.alias
         for row in (unread & due.keys()) - held.keys() - rows.keys():
             rows[row] = (due[row], counted[row].tries if row in counted else 0, reason, None)
         unplaced = _unplaced(connection, repo.running, now)
-        # a run measures no row whose open result is new enough, so the wait of its VM says more than that result; and
-        # it is a try, also of a row that was not within the lead time yet when the run began
-        for row in unplaced.keys() & due.keys():
+        waits = unplaced.keys() & due.keys()
+        # the wait says more than an open result that is too old soon as well, for which the run began, but not than one
+        # new enough to renew the row, as of a pull request opened again since then
+        if carries := waits & held.keys():
+            enough = now + lead - owner.MAX_AGE
+            waits -= publish.carried(connection, org_id, repo.id, carries, since=enough, merged=now - TAKEN_OVER).keys()
+        # the run is a try, also of a row that was not within the lead time yet when it began
+        for row in waits:
             rows[row] = (due[row], counted[row].tries if row in counted else 1, unplaced[row], None)
         for (name, entry), (due_at, tries, why, number) in rows.items():
             said = {"list": name, "entry": entry, "due_at": format_time(due_at), "tries": tries, "reason": why}
             found.append({**repo.named, **said, "number": number})
     return sorted(found, key=lambda row: (row["due_at"], row["repo"] or row["alias"], row["list"], row["entry"]))
-
-
-def _missed(kept: Sequence[Any], rows: Sequence[Any], earlier: Sequence[Any]) -> int:
-    """How many rows changed since they were stored for another reason than the time: what is known now already gave
-    another answer when the hub last looked (`earlier`) than the one stored, however long ago that was. A row whose
-    lists are not read begins with the time alone (`plan.LISTS_WITHIN`), as does one whose VM no device took
-    (`PATIENT`), so neither is one of them."""
-    before, after, then = (
-        {(row["repo"], row["alias"], row["list"], row["entry"]): row for row in some} for some in (kept, rows, earlier)
-    )
-    begun = {row for row, said in after.items() if said["reason"] in (plan.LISTS_NOT_READ, rules.NOT_PLACED)}
-    changed = [row for row in (before.keys() | after.keys()) - begun if before.get(row) != after.get(row)]
-    return sum(then.get(row) != before.get(row) for row in changed)
-
-
-def _keep(connection: store.Connection, org_id: UUID, now: datetime, *, passing: bool) -> bool:
-    """`keep` in its savepoint: whether the stored rows changed."""
-    held = connection.execute(
-        "SELECT renew_hours, given_up, given_up_at FROM hub.measuring_setting WHERE org_id = %s FOR NO KEY UPDATE",
-        (org_id,),
-    ).fetchone()
-    if held is None:
-        return False
-    lead, kept, looked = timedelta(hours=held[0]), held[1], held[2]
-    rows = waiting(connection, org_id, lead, now)
-    answer = {"total": len(rows), "rows": rows}
-    if answer == kept:
-        if passing:
-            connection.execute("UPDATE hub.measuring_setting SET given_up_at = %s WHERE org_id = %s", (now, org_id))
-        return False
-    connection.execute(
-        "UPDATE hub.measuring_setting SET given_up = %s, given_up_at = %s WHERE org_id = %s",
-        (Jsonb(answer), now, org_id),
-    )
-    if passing and looked is not None:
-        missed = _missed(kept["rows"], rows, waiting(connection, org_id, lead, looked))
-        if missed:
-            LOG.warning("measuring.renew organization=%s: no event stored %d of the rows that wait", org_id, missed)
-    return bool(kept or rows)  # the pages show no rows and rows never stored alike
-
-
-def keep(
-    connection: store.Connection,
-    org_id: UUID,
-    now: datetime,
-    *,
-    effects: Effects,
-    only: tuple[str, tuple[Any, ...]] | None = None,
-    passing: bool = False,
-) -> None:
-    """Store the rows that need a person as the page shows them; an unchanged answer writes nothing. The caller changed
-    what the answer rests on in the same transaction, and takes no lock of anything else afterwards but that of the
-    audit log: the row of the setting is held first, so that of two events at once the later one sees both.
-
-    `effects` takes one content-free frame when the stored rows changed, by which the open pages read them again; the
-    caller sends it after its commit, and never after a rollback. All of it runs in a savepoint: an error is logged,
-    stores and tells nothing and leaves the caller's own work as it is, and the next pass of the job stores the rows.
-    `only` is a statement that has to find a row first, else there is nothing to do. `passing` is the call of the job:
-    it logs the rows no event stored."""
-    try:
-        with connection.transaction():
-            if only is not None and connection.execute(*only).fetchone() is None:
-                return
-            changed = _keep(connection, org_id, now, passing=passing)
-    except Exception:  # these rows are only shown: what they rest on is written all the same
-        LOG.exception("measuring.renew organization=%s: the rows that wait are not stored", org_id)
-        return
-    if changed:
-        effects.org_frame(org_id, frames.FRAME, {"org_id": str(org_id), "measuring": True})
-
-
-def moved(
-    connection: store.Connection, org_id: UUID, repo_id: UUID, number: int, now: datetime, *, effects: Effects
-) -> None:
-    """A pull request is new to the hub, changed its state or its base: `keep` when it is one of a measuring run."""
-    keep(connection, org_id, now, effects=effects, only=(_OURS, (org_id, repo_id, number)))
-
-
-def seen(connection: store.Connection, org_id: UUID, now: datetime, *, changed: bool, effects: Effects) -> None:
-    """The reader followed the heads of a repository and the IDs of its lists: `keep` when an ID `changed`, or when a
-    stored row waits for lists, which the hub may hold by now."""
-    named = (_NAMES_LISTS, (org_id, plan.LISTS_NOT_READ, plan.LISTS_REFUSED))
-    keep(connection, org_id, now, effects=effects, only=None if changed else named)
-
-
-def there(context: Any, job: UUID) -> None:
-    """The VM of a job is there, ended or was lost, and that is committed (`agent_hub.measuring.signals`): `keep` when a
-    stored row waited for one."""
-    effects = Effects()
-    with transaction(context.pool) as connection:
-        found = connection.execute("SELECT org_id FROM hub.measuring_job WHERE id = %s", (job,)).fetchone()
-        if found is not None:
-            only = (_NAMES_UNPLACED, (found[0], rules.NOT_PLACED))
-            keep(connection, found[0], context.clock(), effects=effects, only=only)
-    effects.flush()
 
 
 def shown(connection: store.Connection, org_id: UUID, begin: int = 0) -> tuple[dict[str, Any], int | None]:
@@ -423,7 +338,7 @@ def _rows(
     renewed = set(
         publish.carried(connection, org_id, repo_id, due, since=now + lead - owner.MAX_AGE, merged=now - TAKEN_OVER)
     )
-    for row, one in tried(connection, org_id, repo_id, lead, now).items():
+    for row, one in tried(connection, org_id, repo_id, due.values(), lead, now=now).items():
         if one.spent or one.ended_at is None or one.ended_at > now - RETRY:
             renewed.add(row)
     rows = due.keys() - renewed
@@ -491,22 +406,20 @@ def _start_due(context: Any, now: datetime) -> int:
     for org_id, repo_id in measured:
         try:
             with transaction(context.pool) as connection:
-                count += _renew(connection, org_id, repo_id, now)
+                begun = _renew(connection, org_id, repo_id, now)
         except Exception:  # the other repositories renew their rows all the same
             LOG.exception("measuring.renew repository=%s: no run started", repo_id)
+            continue
+        if begun:
+            count += 1
+            effects = Effects()
+            told.run(effects, org_id)
+            effects.flush()
     return count
 
 
 def renew_waiting(context: Any) -> int:
-    """The job `measuring.renew`: the number of runs it started; then it keeps the rows that need a person of every
-    organization with a setting, in every environment, as the events do."""
-    now = context.clock()
-    count = _start_due(context, now) if context.config.features.environment == night.ENVIRONMENT else 0
-    with transaction(context.pool) as connection:
-        orgs = connection.execute("SELECT org_id FROM hub.measuring_setting ORDER BY org_id").fetchall()
-    for (org_id,) in orgs:
-        effects = Effects()
-        with transaction(context.pool) as connection:
-            keep(connection, org_id, now, effects=effects, passing=True)
-        effects.flush()
-    return count
+    """The job `measuring.renew`: the number of runs it started."""
+    if context.config.features.environment != night.ENVIRONMENT:
+        return 0
+    return _start_due(context, context.clock())

@@ -12,8 +12,8 @@ repository and night, in every organization that has set the task of its runs.
 - A run under way holds the night back until it ended. One that was stopped by hand does not start again. From `LAST` on
   the night takes over from a run that only renews a few rows (`agent_hub.measuring.renewal`): it ends that run and
   measures its rows with all the others, once its own can start (`plan.ready`); the same transaction writes the audit
-  row `measuring_run.stop` with the reason `night_began` and stores the rows that need a person anew. A run by hand goes
-  on, and so does a renewal whose pull request the hub is writing.
+  row `measuring_run.stop` with the reason `night_began`, and after its commit the rows that need a person are derived
+  anew (`told.run`). A run by hand goes on, and so does a renewal whose pull request the hub is writing.
 - Only the hub of `ENVIRONMENT` has a night, so no repository gets two pull requests.
 - A night that passes without a run is kept with its reason (`agent_hub.measuring.nights`), of every organization that
   lists a measured repository. The job does so at any hour, so a hub that was down for the whole window names it later.
@@ -34,7 +34,7 @@ from zoneinfo import ZoneInfo
 from agent_hub import signals
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.db.pool import transaction
-from agent_hub.measuring import nights, observed, plan, rules, settings, store
+from agent_hub.measuring import nights, observed, plan, rules, settings, store, told
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import hint
 
@@ -123,23 +123,21 @@ def _starts(
     context: Any, measured: Sequence[tuple[UUID, UUID]], day: date, now: datetime
 ) -> tuple[int, list[tuple[UUID, str]]]:
     """Start the night's runs, each in a transaction of its own: their number, and why the others did not begin."""
-    from agent_hub.measuring import renewal  # noqa: PLC0415 - it imports this module
-
     count = 0
     waits: list[tuple[UUID, str]] = []
     for org_id, repo_id in measured:
         reason: str | None
         freed: dict[UUID, list[UUID]] = {}
-        effects = Effects()
         try:
             with transaction(context.pool) as connection:
                 begun, reason = _start(connection, org_id, repo_id, day, now, freed=freed)
-                if freed:  # a row that waited for a VM of the renewal is the night's now
-                    renewal.keep(connection, org_id, now, effects=effects)
                 for run in freed:  # last: it takes the lock of the audit log
                     append_audit(connection, _took_over(org_id, run, now))
-            effects.flush()
             count += begun
+            if begun or freed:  # a row that waited for a VM of the renewal is the night's now
+                effects = Effects()
+                told.run(effects, org_id)
+                effects.flush()
             for run, devices in freed.items():
                 for device in devices:
                     hint(device, "reconcile")

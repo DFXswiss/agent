@@ -10,7 +10,7 @@
   (`agent_hub.measuring.renewal`).
 
 The columns `given_up` and `given_up_at` of the table are no setting: the hub keeps the rows there that need a person,
-and when it last looked at them (`renewal.keep`).
+and when it last looked at them (`agent_hub.measuring.waits`).
 
 A change names only what it sets (`write`): the rest keeps its value, also beside another change at the same time.
 """

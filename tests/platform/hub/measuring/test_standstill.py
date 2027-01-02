@@ -1489,7 +1489,7 @@ def test_the_stop_of_a_run_that_stands_still_reaches_the_page(scene: Moves, fram
     answer = scene.desk.scene.admin.browser.post(path, json={})
     assert answer.status_code == 200, answer.text
     worker.wait()
-    assert marked(scene, frames) == 2
+    assert marked(scene, frames) == 3  # its begin, the stop at once, and its end
 
 
 @pytest.mark.usefixtures("prompt")

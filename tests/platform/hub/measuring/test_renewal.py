@@ -5,6 +5,7 @@ a bounded number of tries, the rows that need a person, and nothing doubled or h
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
@@ -18,8 +19,22 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.http import maximum
-from agent_hub.measuring import jobs, night, place, plan, publish, renewal, rules, settings, sources, store, writer
+from agent_hub.measuring import (
+    jobs,
+    night,
+    place,
+    plan,
+    publish,
+    renewal,
+    rules,
+    settings,
+    sources,
+    store,
+    waits,
+    writer,
+)
 from agent_hub.measuring import signals as measuring_signals
+from agent_hub.measuring import told as events
 from agent_hub.notifications import signals as worker
 from agent_hub.pulls import handoff, lists, owner, reader, sync
 from agent_hub.pulls import store as pulls
@@ -66,8 +81,37 @@ def sent(desk: Desk) -> Iterator[publish_frames.MemoryPublisher]:
     publish_frames.set_publisher(previous)
 
 
+@pytest.fixture(autouse=True)
+def _passes(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The passes of a hub that has just started, and no event of another test."""
+    events.TOLD.take()
+    monkeypatch.setattr(waits, "PASSES", waits.Passes())
+    yield
+    events.TOLD.take()
+
+
+def hub_at(desk: Desk, now: datetime, environment: str = night.ENVIRONMENT) -> Any:
+    config = SimpleNamespace(features=SimpleNamespace(environment=environment))
+    return SimpleNamespace(pool=desk.hub.pool, clock=lambda: now, config=config)
+
+
+def follow(desk: Desk) -> int:
+    """The pass the events since the last one woke, without a sweep: how many organizations it derived."""
+    now = desk.hub.clock()
+    waits.PASSES.swept_at = now
+    return waits.run_job(hub_at(desk, now))
+
+
+def sweep(desk: Desk, now: datetime) -> None:
+    """The pass of every five minutes."""
+    waits.PASSES.swept_at = None
+    waits.run_job(hub_at(desk, now, environment="dev"))  # it stores the rows in every environment
+
+
 def told(desk: Desk, sent: publish_frames.MemoryPublisher) -> int:
-    """How many frames told the organization's browsers since the last look that other rows need a person."""
+    """How many frames told the organization's browsers since the last look to read the measuring runs again, after the
+    pass the events woke."""
+    follow(desk)
     found = [item for item in sent.items() if item.frame == "pulls" and item.data.get("measuring") is True]
     assert all(str(item.audience.id) == desk.scene.org for item in found)
     assert all(item.data == {"org_id": desk.scene.org, "measuring": True} for item in found)
@@ -82,13 +126,15 @@ def taken_over(seed: Seed) -> None:
         seed.run("UPDATE hub.core_list SET blob_sha = %(mark)s WHERE seen_sha = %(seen)s", given)
 
 
-def broken(connection: store.Connection, *_given: Any) -> None:
+def broken(connection: store.Connection, *_given: Any, **_named: Any) -> None:
     connection.execute("SELECT 1 / 0")
 
 
 def renewed(desk: Desk, now: datetime = NOON, environment: str = night.ENVIRONMENT) -> int:
-    config = SimpleNamespace(features=SimpleNamespace(environment=environment))
-    return renewal.renew_waiting(SimpleNamespace(pool=desk.hub.pool, clock=lambda: now, config=config))
+    """A pass of `measuring.renew` and then the sweep of `measuring.waits`."""
+    count = renewal.renew_waiting(hub_at(desk, now, environment))
+    sweep(desk, now)
+    return count
 
 
 def runs(desk: Desk) -> list[Any]:
@@ -161,7 +207,8 @@ def waiting(desk: Desk, now: datetime) -> list[tuple[str, int, str, int | None]]
 
 
 def shown(desk: Desk) -> list[tuple[str, str, int | None]]:
-    """The rows that need a person as the page shows them."""
+    """The rows that need a person as the page shows them, after the pass the events woke."""
+    follow(desk)
     return [(one["entry"], one["reason"], one["number"]) for one in listed(desk)["given_up"]["rows"]]
 
 
@@ -340,7 +387,7 @@ def test_a_try_for_an_earlier_expiry_does_not_count(desk: Desk, seed: Seed, core
     assert (TESTS, ROW) in rows_of(desk)
     fail(seed, due - LEAD + HOUR)
     with transaction(desk.hub.pool) as connection:
-        found = renewal.tried(connection, UUID(desk.scene.org), UUID(core), LEAD, due - HOUR)
+        found = renewal.tried(connection, UUID(desk.scene.org), UUID(core), [due], LEAD, now=due - HOUR)
     assert found[TESTS, ROW].tries == 1
 
 
@@ -475,7 +522,7 @@ def unfinished(seed: Seed, now: datetime) -> None:
 
 
 def test_the_end_of_the_last_run_names_its_row_at_once(desk: Desk, seed: Seed, core: str) -> None:
-    """No pass of the job lies in between, neither here nor in the tests below."""
+    """No sweep lies in between, neither here nor in the tests below."""
     now = tries_failed(desk, seed, 2)
     assert renewed(desk, now - 2 * HOUR) == 1
     unfinished(seed, now)
@@ -489,7 +536,7 @@ def test_a_stop_names_its_row_at_once(desk: Desk, seed: Seed, core: str, sent: p
     sent.clear()
     stop(desk, str(runs(desk)[0][0]))
     assert shown(desk) == [(ROW, "stopped", None)]
-    assert told(desk, sent) == 1
+    assert told(desk, sent) == 2  # the run that ended, and the row
 
 
 def test_a_renewal_no_device_takes_names_its_row_until_its_vm_is_there(
@@ -546,8 +593,40 @@ def test_a_renewal_no_device_takes_names_its_row_until_its_vm_is_there(
         measuring_signals.on_moved(rules.MOVED, {"job_id": taken[-1].job_id})
     assert shown(desk) == []
     assert told(desk, sent) == 1
+    for minutes in (5, 10):
+        assert renewed(desk, now + timedelta(minutes=minutes)) == 0
+    assert "no event brought" not in caplog.text
+
+
+@pytest.mark.parametrize("comes", [True, False])
+def test_a_sweep_before_the_event_of_a_vm_is_no_defect_of_it(
+    desk: Desk,
+    seed: Seed,
+    core: str,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    caplog: pytest.LogCaptureFixture,
+    comes: bool,
+) -> None:
+    """The sweep stores what the VM changed right after its commit, so its event finds no row that waits for a VM."""
+    now = tries_failed(desk, seed, 0)
+    hub = desk.hub.app.state.hub
+    monkeypatch.setattr(worker, "queue", lambda work: work(hub))
+    assert renewed(desk, now - renewal.PATIENT) == 1
+    assert renewed(desk, now) == 0
+    with transaction(desk.hub.pool) as connection:
+        [job] = store.waiting(connection, 50)
+        placed = store.place(connection, job.id, DEVICE, now, SESSION)
+        assert placed is not None
+        claim = UUID(uuid7())
+        assert store.claim(connection, placed, claim, now) == "first"
+        assert sources.ask(connection, placed, claim, now)["state"] == sources.WAITING
+    assert renewed(desk, now) == 0
+    if comes:
+        measuring_signals.on_moved(rules.MOVED, {"job_id": placed.job_id})
+    assert shown(desk) == []
     assert renewed(desk, now + timedelta(minutes=5)) == 0
-    assert "no event stored" not in caplog.text
+    assert ("no event brought 1 of the rows" in caplog.text) != comes
 
 
 def test_a_row_whose_vm_the_hub_gave_up_stays_named_until_the_run_ends(desk: Desk, seed: Seed, core: str) -> None:
@@ -599,6 +678,88 @@ def test_an_old_open_result_hides_no_renewal_that_waits(desk: Desk, seed: Seed, 
     assert waiting(desk, began + renewal.PATIENT) == [(ROW, 1, rules.NOT_PLACED, None)]
 
 
+@pytest.mark.parametrize(("state", "named"), [("open", [(ROW, 0, "to_merge", 7)]), ("merged", [])])
+def test_a_wait_hides_no_pull_request_that_renews_the_row(
+    desk: Desk, seed: Seed, core: str, state: str, named: list[tuple[str, int, str, int | None]]
+) -> None:
+    """The renewal began while it was closed. Opened again, its merge renews the row before the VM does."""
+    assert begun(desk, datetime(2026, 12, 30, 1, 0, tzinfo=UTC)) == 1
+    finish(desk, datetime(2026, 12, 30, 2, 0, tzinfo=UTC))
+    seed.pull(core, 7)
+    seed.run("UPDATE hub.core_pull SET state = 'closed'", {})
+    assert renewed(desk, NOON) == 1
+    now = NOON + renewal.PATIENT
+    assert waiting(desk, now) == [(ROW, 1, rules.NOT_PLACED, None)]
+    merged = now if state == "merged" else None
+    seed.run("UPDATE hub.core_pull SET state = %(state)s, merged_at = %(at)s", {"state": state, "at": merged})
+    assert waiting(desk, now) == named
+
+
+def test_a_row_measured_before_the_loss_of_its_vm_waits_for_none(desk: Desk, seed: Seed, core: str) -> None:
+    """The repeated VM measures its other row alone, whether it waits or is placed."""
+    now = tries_failed(desk, seed, 0)
+    seed.run(AGED, {"at": now - 60 * HOUR, "row": "long"})
+    lost = now - renewal.PATIENT
+    assert renewed(desk, lost) == 1
+    one_vm = "UPDATE hub.measuring_row SET job_id = (SELECT job_id FROM hub.measuring_row WHERE entry = %(row)s)"
+    seed.run(one_vm, {"row": ROW})
+    empty = "UPDATE hub.measuring_job SET state = 'done', ended_at = %(at)s WHERE id NOT IN"
+    seed.run(f"{empty} (SELECT job_id FROM hub.measuring_row)", {"at": lost})
+    named = [("long", 1, rules.NOT_PLACED, None)]
+    with transaction(desk.hub.pool) as connection:
+        [job] = store.waiting(connection, 50)
+        placed = store.place(connection, job.id, DEVICE, lost, SESSION)
+        assert placed is not None
+        assert store.claim(connection, placed, UUID(uuid7()), lost) == "first"
+        report = store.Report(TESTS, ROW, "a line", "pass", None)
+        assert store.lost(connection, placed, "vm_lost", lost, [report])
+    assert waiting(desk, now) == named
+    with transaction(desk.hub.pool) as connection:
+        assert store.place(connection, job.id, DEVICE, now, SESSION) is not None
+    assert waiting(desk, now) == named
+
+
+def test_the_source_of_a_lost_vm_is_none_of_the_next_one(desk: Desk, seed: Seed, core: str) -> None:
+    """The row is named again once its repetition is not there for an hour, until that one asks for its own source."""
+    now = tries_failed(desk, seed, 0)
+    lost = now - renewal.PATIENT
+    assert renewed(desk, lost - renewal.PATIENT) == 1
+    for at in (lost, now):
+        claim = UUID(uuid7())
+        with transaction(desk.hub.pool) as connection:
+            [job] = store.waiting(connection, 50)
+            placed = store.place(connection, job.id, DEVICE, at, SESSION)
+            assert placed is not None
+            assert store.claim(connection, placed, claim, at) == "first"
+        assert waiting(desk, at) == [(ROW, 1, rules.NOT_PLACED, None)]
+        with transaction(desk.hub.pool) as connection:
+            assert sources.ask(connection, placed, claim, at)["state"] == sources.WAITING
+        assert waiting(desk, at) == []
+        if at == lost:
+            with transaction(desk.hub.pool) as connection:
+                assert store.lost(connection, placed, "vm_lost", at)
+
+
+def test_a_vm_past_the_limit_of_its_run_is_named_so_however_short_it_waited(
+    desk: Desk, seed: Seed, core: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its repetition after a loss waits since a moment ago, while another VM of the run goes on."""
+    now = desk.hub.clock()
+    began = now - rules.MEASURED_WITHIN
+    for entry in (ROW, "long"):
+        seed.run(AGED, {"at": began - 60 * HOUR, "row": entry})
+    assert renewed(desk, began) == 1
+    with transaction(desk.hub.pool) as connection:
+        rows = {tuple(store.open_rows(connection, job.id)): job.id for job in store.waiting(connection, 50)}
+        assert store.place(connection, rows[((TESTS, "long"),)], DEVICE, began, SESSION) is not None
+    seed.run("UPDATE hub.measuring_job SET waits_since = %(now)s", {"now": now})
+    seed.run("UPDATE hub.measuring_job SET placed_at = %(now)s WHERE state = 'placed'", {"now": now})
+    assert waiting(desk, now) == []
+    monkeypatch.setattr(place, "_step", lambda *_given: None)
+    assert place.place_waiting(desk.hub.app.state.hub) == 0
+    assert shown(desk) == [(ROW, rules.TOO_LATE, None)]
+
+
 def test_a_run_by_hand_that_waits_names_no_row(desk: Desk, seed: Seed, core: str) -> None:
     now = tries_failed(desk, seed, 0)
     start(desk, CORE)
@@ -617,7 +778,7 @@ def test_the_night_takes_a_row_that_waited_for_a_device_off_the_page(
     sent.clear()
     assert begun(desk, LATE) == 1
     assert shown(desk) == []
-    assert told(desk, sent) == 1
+    assert told(desk, sent) == 2  # the run that began, and the row
 
 
 @pytest.mark.parametrize("written", [True, False])
@@ -642,7 +803,7 @@ def test_the_end_of_the_writing_names_its_row_at_once(
     sent.clear()
     assert publish.publish_waiting(desk.hub.app.state.hub) == 1
     assert shown(desk) == [(ROW, "to_merge", 7) if written else (ROW, "github_commit_unverified", None)]
-    assert told(desk, sent) == 1
+    assert told(desk, sent) == 2  # the run that ended, and the row
 
 
 def by_delivery(
@@ -725,6 +886,7 @@ def test_a_merge_takes_its_rows_off_the_page_at_once(
     finish(desk, now - 2 * HOUR)
     seed.pull(core, 7)
     seed.pull(core, 8)
+    sent.clear()
     assert renewed(desk, now) == 0
     assert shown(desk) == [(ROW, "to_merge", 7)]
     assert told(desk, sent) == 1
@@ -747,6 +909,7 @@ def test_a_pull_request_into_another_base_takes_its_rows_off_the_page_at_once(
     finish(desk, now - 0.5 * HOUR)
     if known:
         write(desk, written, 7, now, state="open")
+    sent.clear()
     assert renewed(desk, now) == 0
     assert shown(desk) == [(ROW, "to_merge", 7)]
     assert told(desk, sent) == 1
@@ -766,7 +929,7 @@ def test_rows_that_cannot_be_stored_leave_the_pull_request_as_it_was_written(
     caplog: pytest.LogCaptureFixture,
     written: Written,
 ) -> None:
-    """Also after an error of the database, which ends a transaction without a savepoint."""
+    """The write is committed before these rows are derived, and the next sweep stores them."""
     now = tries_failed(desk, seed, 0)
     assert renewed(desk, now - 3 * HOUR) == 1
     finish(desk, now - 2 * HOUR)
@@ -776,11 +939,12 @@ def test_rows_that_cannot_be_stored_leave_the_pull_request_as_it_was_written(
     with monkeypatch.context() as patched:
         patched.setattr(renewal, "waiting", broken)
         write(desk, written, 7, now)
+        assert follow(desk) == 1
     assert desk.fleet.rows("SELECT state FROM hub.core_pull WHERE number = 7") == [("merged",)]
     assert "the rows that wait are not stored" in caplog.text
     assert shown(desk) == [(ROW, "to_merge", 7)]
     assert told(desk, sent) == 0
-    assert renewed(desk, now) == 0  # the job corrects it
+    sweep(desk, now)
     assert shown(desk) == []
     assert told(desk, sent) == 1
 
@@ -867,20 +1031,22 @@ def test_a_row_the_run_under_way_measures_waits_for_no_list(desk: Desk, seed: Se
 def test_the_heads_the_reader_follows_name_and_take_off_such_rows(
     desk: Desk, seed: Seed, core: str, sent: publish_frames.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    now = tries_failed(desk, seed, 0)
+    tries_failed(desk, seed, 0)
     seed.run(PUSHED, {})
     sent.clear()
 
     def follows(changed: bool) -> int:
         effects = Effects()
         with transaction(desk.hub.pool) as connection:
-            renewal.seen(connection, UUID(desk.scene.org), now, changed=changed, effects=effects)
+            assert connection.execute("SELECT true").fetchone() == (True,)
+            events.heads(effects, UUID(desk.scene.org), changed=changed)
         effects.flush()
         return told(desk, sent)
 
     with monkeypatch.context() as patched:
         patched.setattr(renewal, "waiting", broken)
         assert follows(False) == 0  # nothing changed and no row waits for a list: nothing is looked at
+    assert waits.PASSES.looks == {}
     assert follows(True) == 1
     assert shown(desk) == [(ROW, plan.LISTS_NOT_READ, None)]
     taken_over(seed)
@@ -910,6 +1076,7 @@ def test_rows_that_cannot_be_stored_leave_the_list_as_it_was_read(
     sent.clear()
     monkeypatch.setattr(renewal, "waiting", broken)
     read_list(desk, monkeypatch, now)
+    assert follow(desk) == 1
     kept = "SELECT at FROM hub.core_list_row WHERE branch = 'develop' AND entry = %s"
     assert desk.fleet.rows(kept, ROW) == [(now,)]
     assert told(desk, sent) == 0
@@ -967,9 +1134,11 @@ def test_another_lead_time_names_other_rows_at_once(
     assert shown(desk) == []
     setting(desk, task, free=None, renew_hours=24)
     assert shown(desk) == [(ROW, "no_room", None)]
-    assert told(desk, sent) == 2
+    assert told(desk, sent) == 4  # the setting and the rows, each time
     setting(desk, task, free=None, renew_hours=23)
-    assert told(desk, sent) == 0  # the same rows
+    assert told(desk, sent) == 1  # the same rows, but another setting
+    setting(desk, task, free=None, renew_hours=23)
+    assert told(desk, sent) == 0
 
 
 def test_a_change_that_is_rolled_back_tells_nothing(
@@ -980,14 +1149,14 @@ def test_a_change_that_is_rolled_back_tells_nothing(
     unfinished(seed, now)
     sent.clear()
     with monkeypatch.context() as patched:
-        patched.setattr(store, "waiting", broken)  # after the rows are stored, in the same transaction
+        patched.setattr(store, "waiting", broken)  # after the run ended, in the same transaction
         with pytest.raises(psycopg.errors.DivisionByZero):
             place.place_waiting(desk.hub.app.state.hub)
     assert shown(desk) == []
     assert told(desk, sent) == 0
     place.place_waiting(desk.hub.app.state.hub)
     assert shown(desk) == [(ROW, "no_room", None)]
-    assert told(desk, sent) == 1
+    assert told(desk, sent) == 2  # the run that ended, and the row
     place.place_waiting(desk.hub.app.state.hub)
     assert told(desk, sent) == 0
 
@@ -997,7 +1166,7 @@ def test_the_job_names_what_no_event_stored(
     desk: Desk, seed: Seed, core: str, caplog: pytest.LogCaptureFixture, pause: timedelta
 ) -> None:
     """What only the passing of time changed is no defect, however long ago the hub last looked."""
-    text = "no event stored 1 of the rows that wait"
+    text = "no event brought 1 of the rows that wait"
     assert begun(desk, datetime(2026, 12, 30, 1, 0, tzinfo=UTC)) == 1
     finish(desk, datetime(2026, 12, 30, 2, 0, tzinfo=UTC))
     seed.pull(core, 7)
@@ -1013,8 +1182,163 @@ def test_the_job_names_what_no_event_stored(
         merged = {"at": now - timedelta(minutes=1)}
         seed.run("UPDATE hub.core_pull SET state = 'merged', merged_at = %(at)s", merged)
         renewed(desk, now)
+        assert text not in caplog.text  # its event may still be on the way
+        renewed(desk, now + timedelta(minutes=5))
     assert shown(desk) == []
-    assert text in caplog.text
+    assert caplog.text.count(text) == 1
+
+
+def test_an_event_on_its_way_is_no_missed_one(
+    desk: Desk, seed: Seed, core: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    now = tries_failed(desk, seed, 0)
+    assert renewed(desk, now - 3 * HOUR) == 1
+    finish(desk, now - 2 * HOUR)
+    seed.pull(core, 7)
+    events.TOLD.tell([events.Event(UUID(desk.scene.org))])  # the test ended the run beside the hub
+    assert renewed(desk, now - HOUR) == 0
+    with caplog.at_level("WARNING", logger="agent_hub.measuring"):
+        write(desk, by_reader, 7, now)
+        late = events.TOLD.take()
+        sweep(desk, now)
+        assert waits.PASSES.finds
+        events.TOLD.tell(late)
+        assert follow(desk) == 1
+        sweep(desk, now + timedelta(minutes=5))
+    assert "no event brought" not in caplog.text
+
+
+def repair_open(desk: Desk, seed: Seed, core: str) -> datetime:
+    """An open pull request of a person repairs the row, and the hub has not read the lists for hours; the time now."""
+    now = tries_failed(desk, seed, 0)
+    repair = {"org_id": seed.org, "repo_id": core, "list": TESTS, "entry": ROW, "number": 9}
+    asked = {"asking_task_id": seed.id(), "operation_id": seed.id(), "assigned_at": seed.now}
+    seed.insert("entry_repair", {**repair, **asked})
+    seed.pull(core, 9)
+    seed.run(PUSHED, {})
+    assert renewed(desk, now - timedelta(minutes=1)) == 0
+    assert shown(desk) == []
+    return now
+
+
+@WRITERS
+def test_the_end_of_a_repair_names_its_row_at_once_while_the_lists_are_unread(
+    desk: Desk, seed: Seed, core: str, sent: publish_frames.MemoryPublisher, written: Written
+) -> None:
+    """No measuring run has anything to do with this pull request."""
+    now = repair_open(desk, seed, core)
+    sent.clear()
+    write(desk, written, 9, now, state="closed")
+    assert shown(desk) == [(ROW, plan.LISTS_NOT_READ, None)]
+    assert told(desk, sent) == 1
+
+
+def test_the_end_of_a_repair_no_event_brought_is_named(
+    desk: Desk, seed: Seed, core: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The row waits for lists that were unread before already, so the time alone did not bring it."""
+    now = repair_open(desk, seed, core)
+    seed.run("UPDATE hub.core_pull SET state = 'closed' WHERE number = 9", {})
+    with caplog.at_level("WARNING", logger="agent_hub.measuring"):
+        sweep(desk, now)
+        assert shown(desk) == [(ROW, plan.LISTS_NOT_READ, None)]
+        sweep(desk, now + timedelta(minutes=5))
+    assert caplog.text.count("no event brought 1 of the rows that wait") == 1
+
+
+def test_lists_a_push_took_away_are_no_missed_event(
+    desk: Desk, seed: Seed, core: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    now = tries_failed(desk, seed, 0)
+    seed.run("UPDATE hub.measuring_setting SET renew_hours = 24", {})
+    sweep(desk, now - HOUR)
+    seed.run(PUSHED, {})
+    with caplog.at_level("WARNING", logger="agent_hub.measuring"):
+        sweep(desk, now)
+        sweep(desk, now + timedelta(minutes=5))
+    assert shown(desk) == [(ROW, plan.LISTS_NOT_READ, None)]
+    assert "no event brought" not in caplog.text
+
+
+@WRITERS
+def test_a_write_of_a_pull_request_waits_for_no_derivation(desk: Desk, seed: Seed, core: str, written: Written) -> None:
+    """While a pass holds its lock and the row of the setting. The write holds the claims of the repository, for which
+    others wait while they hold the audit log: if it waited for the setting, the three could wait for each other."""
+    now = tries_failed(desk, seed, 0)
+    assert renewed(desk, now - 3 * HOUR) == 1
+    finish(desk, now - 2 * HOUR)
+    seed.pull(core, 7)
+    with transaction(desk.hub.pool) as pass_, transaction(desk.hub.pool) as connection:
+        kept = waits.keep(pass_, UUID(desk.scene.org), now, None, sweep=False)
+        assert kept is not None
+        assert kept.changed
+        connection.execute("SELECT pg_catalog.set_config('lock_timeout', '200ms', true)")
+        effects = Effects()
+        written(connection, 7, now, effects)
+        held = connection.execute(
+            "SELECT count(*) FROM pg_locks WHERE pid = pg_backend_pid() AND granted"
+            " AND relation = 'hub.measuring_setting'::regclass"
+        ).fetchone()
+        assert held == (0,)
+    effects.flush()
+    assert shown(desk) == []
+
+
+def test_no_request_derives_the_rows(
+    desk: Desk, seed: Seed, core: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A start, a stop and another setting answer while a pass is at work, and look at no run the hub keeps."""
+    task = listed(desk)["setting"]["task_id"]
+    with monkeypatch.context() as patched, transaction(desk.hub.pool) as pass_:
+        store.lock(pass_, UUID(desk.scene.org))
+        patched.setattr(renewal, "waiting", broken)
+        patched.setattr(publish, "carried", broken)
+        patched.setattr(renewal, "tried", broken)
+        start(desk, CORE)
+        stop(desk, str(runs(desk)[0][0]))
+        setting(desk, task, free=None, renew_hours=4)
+    assert "the rows that wait are not stored" not in caplog.text
+    assert follow(desk) == 1
+
+
+def test_every_start_and_setting_is_told_without_other_rows(
+    desk: Desk, seed: Seed, core: str, sent: publish_frames.MemoryPublisher
+) -> None:
+    """After the commit, and nothing for one that changed nothing."""
+    sweep(desk, NOON)
+    sent.clear()
+    assert renewal.renew_waiting(hub_at(desk, NOON)) == 1
+    assert told(desk, sent) == 1
+    assert renewal.renew_waiting(hub_at(desk, NOON)) == 0
+    assert told(desk, sent) == 0
+    start(desk, CORE)  # joins it
+    assert told(desk, sent) == 0
+    fail(seed, NOON)
+    start(desk, CORE)
+    assert told(desk, sent) == 1
+    fail(seed, NOON)
+    assert begun(desk, datetime(2026, 12, 31, 1, 0, tzinfo=UTC)) == 1
+    assert told(desk, sent) == 1
+
+
+def test_the_results_of_runs_long_ended_are_not_read(desk: Desk, seed: Seed, core: str) -> None:
+    """The index returns those that ended since, whatever number of runs the hub keeps."""
+    now = tries_failed(desk, seed, 0)
+    assert renewed(desk, now - 3 * HOUR) == 1
+    run = finish(desk, now - 2 * HOUR)
+    seed.run(
+        "INSERT INTO hub.measuring_run SELECT (jsonb_populate_record(m, jsonb_build_object('id', gen_random_uuid(),"
+        " 'created_at', m.created_at - g * interval '1 day', 'ended_at', m.ended_at - g * interval '1 day',"
+        " 'number', 1000 + g))).* FROM hub.measuring_run m, generate_series(1, 600) g WHERE m.id = %(run)s",
+        {"run": run},
+    )
+    seed.run("ANALYZE hub.measuring_run", {})
+    with transaction(desk.hub.pool) as connection:
+        since = now - 60 * HOUR
+        asked = (since, [TESTS], [ROW], UUID(core), "develop", UUID(seed.org), UUID(core), since, since, since)
+        plans = connection.execute("EXPLAIN " + publish._CARRIED, asked).fetchall()
+    text = "\n".join(str(line[0]) for line in plans)
+    assert re.search(r"measuring_run_done\b.*\n.*Index Cond: .*ended_at > ", text), text
 
 
 def test_the_page_names_the_rows_given_up_with_the_reason(desk: Desk, seed: Seed) -> None:
@@ -1069,7 +1393,7 @@ def test_a_place_that_is_none_is_refused(desk: Desk, seed: Seed, place: str) -> 
 def test_rows_given_up_that_cannot_be_stored_hold_no_run(
     desk: Desk, seed: Seed, core: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def fails(*_given: Any) -> None:
+    def fails(*_given: Any, **_named: Any) -> None:
         raise RuntimeError("invented")
 
     monkeypatch.setattr(renewal, "waiting", fails)
@@ -1078,11 +1402,9 @@ def test_rows_given_up_that_cannot_be_stored_hold_no_run(
 
 
 def test_a_setting_that_went_meanwhile_stores_nothing(desk: Desk, seed: Seed) -> None:
-    effects = Effects()
     with transaction(desk.hub.pool) as connection:
-        renewal.keep(connection, UUID(uuid7()), NOON, effects=effects)
+        assert waits.keep(connection, UUID(uuid7()), NOON, None, sweep=True) is None
         assert connection.execute("SELECT count(given_up) FROM hub.measuring_setting").fetchone() == (0,)
-    assert effects.frames == []
 
 
 def test_a_row_without_a_result_or_a_red_one_starts_nothing(desk: Desk, seed: Seed, core: str) -> None:
@@ -1181,6 +1503,22 @@ def test_a_restart_in_the_middle_leaves_nothing_half_done(
     assert len(desk.fleet.rows("SELECT 1 FROM hub.audit WHERE action = 'measuring_run.start'")) == 1
 
 
+def test_a_start_whose_lists_moved_is_taken_back_and_tried_again(
+    desk: Desk, seed: Seed, core: str, sent: publish_frames.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The plan says so without an error: neither the run nor its audit row stays, and it costs no try."""
+    sweep(desk, NOON)
+    sent.clear()
+    with monkeypatch.context() as patched:
+        patched.setattr(plan, "plan_run", lambda *_given, **_named: False)
+        assert renewed(desk) == 0
+    audit = "SELECT 1 FROM hub.audit WHERE action = 'measuring_run.start'"
+    assert (runs(desk), desk.fleet.rows(audit), told(desk, sent)) == ([], [], 0)
+    assert renewed(desk) == 1
+    assert [run[3] for run in runs(desk)] == ["measuring"]
+    assert len(desk.fleet.rows(audit)) == 1
+
+
 @pytest.mark.parametrize("environment", ["dev", "stg", "local"])
 def test_only_the_hub_of_the_nights_renews(desk: Desk, seed: Seed, core: str, environment: str) -> None:
     assert renewed(desk, environment=environment) == 0
@@ -1215,6 +1553,8 @@ def test_the_default_lead_time_leaves_a_day_for_the_merge(desk: Desk, seed: Seed
 
 def test_the_hub_looks_every_five_minutes() -> None:
     assert [job.interval_seconds for job in jobs.JOBS if job.name == "measuring.renew"] == [300.0]
+    [job] = [job for job in jobs.JOBS if job.name == events.JOB]
+    assert (job.interval_seconds, job.wakeable) == (300.0, True)
 
 
 def tried(**values: Any) -> renewal.Tried:

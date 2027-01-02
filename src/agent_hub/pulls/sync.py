@@ -542,13 +542,13 @@ def _announce(result: SyncResult) -> None:
     told.announce(result.moved, lists=True)  # a repository that came back has the lists it had
 
 
-def _measured(connection: Any, org_id: UUID | str, result: SyncResult, now: datetime, effects: Effects) -> None:
-    """A changed list changes which repositories are measured, and under which name: store the rows of the measuring
-    runs that need a person anew (`agent_hub.measuring.renewal.keep`), last in the pass that wrote the list."""
-    from agent_hub.measuring import renewal  # noqa: PLC0415 - the measuring runs import the pulls area
+def _measured(org_id: UUID | str, result: SyncResult, effects: Effects) -> None:
+    """A changed list changes which repositories are measured, and under which name: the rows of the measuring
+    runs that need a person are derived anew after the commit (`agent_hub.measuring.told`)."""
+    from agent_hub.measuring import told  # noqa: PLC0415 - the measuring runs import the pulls area
 
     if result.changed:
-        renewal.keep(connection, UUID(str(org_id)), now, effects=effects)
+        told.rows(effects, UUID(str(org_id)))
 
 
 def sync_repos(context: Any) -> SyncResult | None:
@@ -569,7 +569,7 @@ def sync_repos(context: Any) -> SyncResult | None:
             overview_names=_locked_setting(connection, org_id),
         )
         _show(connection, org_id, result)
-        _measured(connection, org_id, result, now, effects)
+        _measured(org_id, result, effects)
     _announce(result)
     effects.flush()
     _written(org_id, result)
@@ -635,7 +635,7 @@ def sync_overview(context: Any) -> SyncResult | None:
             overview_names=names,
         )
         _show(connection, org_id, result)
-        _measured(connection, org_id, result, now, effects)
+        _measured(org_id, result, effects)
     _announce(result)
     effects.flush()
     _written(org_id, result)

@@ -50,7 +50,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.dfx_app.pending import NEWEST, OPEN, OWN, SERVES, SERVING
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.dfx_app.results import BASE
-from agent_hub.measuring import night, rules, store, text, writer
+from agent_hub.measuring import night, rules, store, text, told, writer
 from agent_hub.measuring.rows import Ignored
 from agent_hub.pulls import lists
 from agent_hub.sessions.effects import Effects
@@ -122,9 +122,12 @@ _CARRIED = (
     " FROM hub.measuring_run m JOIN hub.measuring_row r ON r.run_id = m.id AND r.was IS NOT NULL AND r.at > %s"
     f" JOIN unnest(%s::text[], %s::text[]) AS d(list, entry) ON d.list = r.list AND d.entry = r.entry{_DEVELOP}"
     " LEFT JOIN hub.core_pull p ON p.repo_id = m.repo_id AND p.number = m.number"
-    " WHERE m.org_id = %s AND m.repo_id = %s AND m.state = 'done' AND CASE WHEN p.number IS NULL THEN m.ended_at > %s"
+    " WHERE m.org_id = %s AND m.repo_id = %s AND m.state = 'done' AND m.ended_at > %s"
+    " AND CASE WHEN p.number IS NULL THEN m.ended_at > %s"
     " WHEN p.state = 'open' THEN p.base = 'develop' ELSE p.merged_at > %s END"
 )
+"""The results from after a time in the pull requests of the done runs. A run ends after its last result, so only those
+that ended since then are read (index `measuring_run_done`), however many the hub keeps."""
 _ROWS = (
     "SELECT r.list, r.entry, r.verdict, r.milliseconds, r.was, r.becomes, COALESCE(j.state = 'done', false),"
     " CASE WHEN r.report IS NULL THEN (SELECT m.reason FROM hub.measuring_job m WHERE m.id = r.job_id)"
@@ -434,7 +437,7 @@ def carried(
     request the hub does not know yet counts as open while its run ended after `merged`. A line that stays out (`sound`)
     carries nothing."""
     names, rows = [name for name, _entry in entries], [entry for _name, entry in entries]
-    asked = (since, names, rows, repo_id, BASE, org_id, repo_id, merged, merged)
+    asked = (since, names, rows, repo_id, BASE, org_id, repo_id, since, merged, merged)
     found: dict[Entry, int | None] = {}
     for name, entry, was, becomes, verdict, milliseconds, begun, number, *held in connection.execute(_CARRIED, asked):
         if sound(store.Change(name, entry, was, becomes), verdict, milliseconds, _develop(entry, held), begun):
@@ -562,10 +565,7 @@ def _ends(context: Any, run: Run, code: str, now: datetime) -> bool:
 
 
 def publish_waiting(context: Any) -> int:
-    """One pass of the job `measuring.publish` (module docstring); the number of runs that ended. The transaction that
-    ends one stores the rows that need a person anew (`renewal.keep`)."""
-    from agent_hub.measuring import renewal  # noqa: PLC0415 - the renewal asks this module what a pull request carries
-
+    """One pass of the job `measuring.publish` (module docstring); the number of runs that ended."""
     with transaction(context.pool) as connection:
         found = [Run(*row) for row in connection.execute(_RUNS, (rules.PUBLISHING,)).fetchall()]
     count = 0
@@ -584,7 +584,7 @@ def publish_waiting(context: Any) -> int:
                 count += store.published(
                     connection, run.id, written.commit, written.number, now, text=written.text, again=now + AGAIN
                 )
-                renewal.keep(connection, run.org_id, now, effects=effects)
+            told.run(effects, run.org_id)
             effects.flush()
             signals.emit(rules.MOVED, run_id=run.id)
             LOG.info("measuring.publish run=%s pr=%d commit=%s", run.id, written.number, written.commit)
@@ -595,7 +595,7 @@ def publish_waiting(context: Any) -> int:
             with transaction(context.pool) as connection:
                 reason = code if code == writer.NOTHING_CHANGED else _reason(code)
                 count += store.unpublished(connection, run.id, reason, now)
-                renewal.keep(connection, run.org_id, now, effects=effects)
+            told.run(effects, run.org_id)
             effects.flush()
             signals.emit(rules.MOVED, run_id=run.id)
     _refresh_conflicts(context)

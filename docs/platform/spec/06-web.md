@@ -4097,6 +4097,7 @@ The card and the list page read these rows again on the live frame `pulls` with 
 The times are relative, and a click or tap shows the exact one.
 "Show all {n}" with the total of the hub leads to their list page `/o/:org/repos/measuring/given/all`, with the search, the filters repository and kind and the orders too old first and repository, all over the rows read so far; the next ten come while scrolling.
 A run of the hub between the nights says that it renews values soon too old, and the line of the setting names how many hours before that the hub measures a value again.
+Of a hub from before the renewal the page says nothing of this, and the dialog of the setting has no field for it.
 
 ### 5.6 Pull requests and "Fix conflicts" (KOR-48, ADR-084)
 

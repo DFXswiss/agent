@@ -2,7 +2,6 @@
 // how a page read again meets the rows shown.
 import { describe, expect, it } from 'vitest';
 import {
-  BOUNDS,
   extended,
   loadGivenUp,
   loadNights,
@@ -101,8 +100,9 @@ describe('the reads of the measuring runs', () => {
   });
 
   it('reads an answer of a hub from before the nights', async () => {
-    const { read } = await served(runPage([]));
-    expect(await read()).toMatchObject({ nights: [], moreNights: false, givenUp: { total: 0, rows: [] } });
+    const { read } = await served(runPage([], { given_up: undefined }));
+    const none = { total: 0, rows: [] };
+    expect(await read()).toMatchObject({ nights: [], moreNights: false, givenUp: none, renews: false });
   });
 
   it('reads the rows that need a person', async () => {
@@ -232,7 +232,7 @@ describe('the writes of the measuring runs', () => {
       taskId: TASK,
       freePercent: 40,
       // this hub is from before the renewal and names no hours
-      bounds: { device_vms: 1, device_cores: 2, total_vms: 3, total_cores: 16, renew_hours: BOUNDS.renew_hours.first },
+      bounds: { device_vms: 1, device_cores: 2, total_vms: 3, total_cores: 16, renew_hours: null },
     });
     expect(sent).toEqual([{ repo: 'api' }, {}, { task_id: TASK, free_percent: 40, total_vms: 3 }]);
   });
