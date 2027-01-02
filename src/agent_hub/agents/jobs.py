@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import Any
 
 from agent_hub.agents import orchestrator
+from agent_hub.agents.fullaccess import lock_audit
 from agent_hub.agents.keys import key_id_of
 from agent_hub.agents.store import clear_expired_handovers, purge_unclaimed
 from agent_hub.db.pool import transaction
@@ -30,6 +31,7 @@ def purge(context: Any) -> int:
     """Clear expired handovers and delete unclaimed pairings past the retention; the number of rows changed."""
     with transaction(context.pool) as connection:
         now = context.clock()
+        lock_audit(connection)  # before the agents' rows (`agents.fullaccess`, Locks)
         return clear_expired_handovers(connection, now) + purge_unclaimed(connection, now)
 
 

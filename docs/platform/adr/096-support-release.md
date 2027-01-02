@@ -221,6 +221,17 @@ Until the pull request that opens it lands, the code still behaves as described 
   The job `support.tell_access` writes them within seconds (every 5 seconds, `agent_hub.support.jobs`) and removes the row in the same transaction, so each access is told once, also after a crash.
   Who is told stays the same: the admins of the organization when the job writes, and the member that gave the release the access was recorded under, also when that release ended meanwhile.
   Before, one call that was the first access of 1,000 released workgroups wrote their 3,000 notifications itself and took up to 157 ms.
+- **When a change of the roster is told** (amendment of 2027-01-02, [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)): the platform-log append that gives or takes the role changes the person's access in its own transaction, as before, and stores one row in `support_people_due` that names the organizations with an active release.
+  The job `support.tell_people`, woken by the append after its commit (its interval of 5 seconds is only the safety net), tells up to 50 organizations per transaction: it adds the owed rotations of §3 to `org.rotation_pending`, writes the audit rows `support.people` and the notifications, and takes the organizations off the row.
+  It verifies the membership logs before it locks an organization, so no append waits for that.
+  The same transaction sends the frames of the notifications, so they reach the browsers at every hub process with its commit, also when the process stops right after it.
+  While it holds an organization it never waits for the audit lock: held by another, the step is rolled back and done again with the audit lock first, without waiting for an organization.
+  So 1,000 organizations are told within a second, each once, also after a crash.
+  A step that fails is halved down to the organization that fails, which waits for the next pass; one whose row another transaction holds is left out of the step and told alone right after it.
+  Each wake names its row: a row without one of its own is told all the same and logged once as a defect of the event path, also in the first pass of a hub process and when the event of another row arrives meanwhile.
+  What is owed is derived from the roster and the stored wraps when the job comes, and every org append derives it as well.
+  An organization sees the state where it did: `rotation_pending` of `GET /v1/orgs/{org}`, its audit and its admins' notifications.
+  Before, the append did this for every organization itself, so its time grew with their number.
 - **The release dialog** (workgroup settings) says, before the release: what support then sees ("Support sieht alle
   Aufgaben, Gespräche und das Whiteboard dieser Workgroup – auch frühere – sowie technische Kennungen der
   Mitglieder; mit Schreibrecht kann Support in bestehenden Aufgaben schreiben."), the names of the current support
@@ -244,7 +255,8 @@ Until the pull request that opens it lands, the code still behaves as described 
   verify under the latest bound certification.
 - **Concurrency at the hub.**
   A batch reads the roster after locking the org row; a platform-log append that ends a
-  role marks the orgs with a release under their row locks in sorted order.
+  role locks no org row.
+  The job `support.tell_people` comes after that append's commit and adds what is owed under the row locks of the organizations it tells, so it also sees the wraps of a batch that still read the roster from before.
   A first release given concurrently with a
   role end in another org may still store wraps to the leaving person; the hub refuses the person's reads at once and
   `owed` lists the workgroup at that org's next append.

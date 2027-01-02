@@ -19,8 +19,9 @@ sealed anew, as a retry does, or under a newer epoch with the stored tag among i
 role `created`, `adopted` or `resolved_conflicts` (`LINKING`) for a tag no link names yet links it to the session's
 task with the row's body, as the device's link would (`store.new_link`, audited `session.pr_linked`; ADR-608
 amendment of 2026-12-12), so the task has its counts, its badge and its conflict watch with this request. A tag linked
-already - to whichever task - stays as it is, but for one case: the place of an adoption's link is the creator's, so a
-`created` row takes it over in this transaction (`store.take_adopted`). For a core repository (ADR-1137
+already - to whichever task - stays as it is, but for one case: the place of a link that an adoption or a
+`github.merge_base` of another session made is the creator's, so a `created` row takes it over in this transaction
+(`store.take_adopted`), whichever row came first. For a core repository (ADR-1137
 section 6) the row carries `pull {repo, number}` in the clear besides the tag, and the hub writes the pull request's
 task link with the new row (`agent_hub.pulls.tasks.link_operation`): only for a repository it lists; for every
 repository the hub keeps the pull request with the row's tag (`agent_hub.pulls.linked.name`, ADR-1316 D-2: the device's
@@ -115,13 +116,16 @@ ROLES: dict[str, frozenset[str]] = {
     "github.list_reviews": frozenset({"read"}),
 }
 """The roles each operation type may register (module docstring)."""
+INVOLVED_SIGNAL = "link.involved"
+"""The internal signal (`wg_id`, `epoch`, `tag`, `alone`) after a device's new row: its task may be the watching one of
+the link from then on, also of one that ended and owes an obligation (`agent_hub.contexts.signals`). `alone`: 1 when
+the row made or marked no link and named no pull request, so nothing shows on a link of another pull request."""
 LINKING = frozenset({"created", "adopted", "resolved_conflicts"})
 """The roles of `github.create_pull_request` and `github.merge_base` whose new row links a tag nothing links yet to the
 row's task (module docstring, "A device's row"; ADR-608 amendment of 2026-12-12): a pull request a task continues
-without any link is watched like a link, never only on the device."""
-OPENED = frozenset({"created", "adopted"})
-"""The roles of `github.create_pull_request`: an `adopted` row links until the creator's comes, which takes the link
-over. Both take the workgroup's lock of `same` before they read the link, so neither misses the other's."""
+without any link is watched like a link, never only on the device. An `adopted` or `resolved_conflicts` row links until
+the creator's comes, which takes the link over: all of them take the workgroup's lock of `same` before they read the
+link, so neither misses the other's."""
 UNFINISHED = frozenset({"received", "accepted", "executing"})
 """States of an operation whose end has not reached the hub yet: its row is answered `not_found` (retried)."""
 _COLUMNS = "id, task_id, session_id, user_id, role, sealed, at, epoch, tag"
@@ -306,15 +310,16 @@ def register(
         stored is None and role == "created" and _raise(connection, session, operation_id, [(epoch, tag), *aliases])
     )
     if stored is None and not raised:
-        _replay(connection, session, device, operation_id, (epoch, tag, role), aliases=aliases, now=now)
+        row = (epoch, tag, role)
+        _replay(connection, session, device, operation_id, row, aliases=aliases, now=now, effects=effects)
         return True
     # the rows of the pull request's links are locked before the audit lock (the lock order of the link writers,
     # `watch._reread`); under the audit lock only the link this request inserted is marked (`same.join`, the row the
-    # insert holds) or an adoption's link locked here is taken over (`store.take_adopted`), no other link is locked
+    # insert holds) or another session's link locked here is taken over (`store.take_adopted`), no other is locked
     links: same.Recorded | None = None
     if aliases:
         links = same.marked(connection, session.wg_id, [(epoch, tag), *aliases])
-    elif role in OPENED:
+    elif role in LINKING:
         links = same.group(connection, session.wg_id, (epoch, tag))
     # the audit lock before the link: the link of a working role takes its task's lock and the repository's lock
     # (migration `20261214231556_core_pull_claimed`, its lock order), which a close or reopen of the task takes after
@@ -351,7 +356,7 @@ def register(
         device_id=device,
     )
     tags = [(epoch, tag), *aliases]
-    _link(
+    alone = not _link(
         connection,
         session,
         device,
@@ -382,7 +387,7 @@ def register(
         # row without `SKIP LOCKED` and no audit or workgroup lock. After the link's insert as well: that insert may
         # wait for a link of the same tag another transaction inserted and has not committed, which takes the names
         # lock after its own insert - holding the names lock while waiting for that insert would close a cycle with it
-        linked.name(
+        named = linked.name(
             connection,
             link=(session.wg_id, epoch, tag),
             org_id=session.org_id,
@@ -391,6 +396,10 @@ def register(
             by=session.session_id,
             now=now,
         )
+        alone = alone and named != "named"
+    if effects is not None:
+        alone = alone and not task_linked
+        effects.signal(INVOLVED_SIGNAL, wg_id=session.wg_id, epoch=epoch, tag=tag, alone=int(alone))
     return False
 
 
@@ -406,12 +415,13 @@ def _link(
     effects: Effects | None,
     links: same.Recorded | None,
     raised: bool,
-) -> None:
+) -> bool:
     """The link of a new row of `register` under the audit lock: a role in `LINKING` links the tag of the request (the
     first of `tags`, its aliases after it) nothing links yet to the session's task, a `created` one takes over the link
-    of an adoption - its own, which an adoption of the session sealed as adopted, gets the body of this row (`raised`:
-    the row itself was that adoption) -, and with `links` (the pull request's links `same.marked` or `same.group`
-    locked) a new link is marked with their oldest one and each changed mark audited."""
+    of a session that did not create it - its own, sealed as adopted until now, gets the body of this row (`raised`:
+    the row itself was that adoption; `_creation`) -, and with `links` (the pull request's links `same.marked` or
+    `same.group` locked) a new link is marked with their oldest one and each changed mark audited. Whether it may have
+    changed a link: a role in `LINKING`, or a changed mark."""
     key = tags[0]
     inserted = False
     if role in LINKING:
@@ -421,16 +431,46 @@ def _link(
             connection, session, device, epoch=key[0], tag=key[1], sealed=sealed, now=now, effects=effects
         )
         if not inserted and role == "created":
-            taken = store.take_adopted(connection, session, device, tags=tags, sealed=sealed, now=now, effects=effects)
-            if not taken and (raised or store.adopted(connection, session, tags)):
-                store.reseal(
-                    connection, session, device, epoch=key[0], tag=key[1], sealed=sealed, now=now, effects=effects
-                )
+            _creation(
+                connection,
+                session,
+                device,
+                tags if links is None else links.every(tags),
+                sealed=sealed,
+                now=now,
+                effects=effects,
+                raised=raised,
+            )
     if links is not None:
         _joined = same.join(connection, session.wg_id, key, links) if inserted else []
         # one `pr.same` row per link whose mark the request changed in the end (`same.net`)
         changes = same.net(connection, session.wg_id, links, links.held | {key})
         _mark(connection, session, device, changes, now=now)
+        return role in LINKING or bool(changes)
+    return role in LINKING
+
+
+def _creation(
+    connection: Connection,
+    session: store.SessionRow,
+    device: UUID,
+    tags: Sequence[tuple[int, str]],
+    *,
+    sealed: str,
+    now: datetime,
+    effects: Effects | None,
+    raised: bool,
+) -> None:
+    """What a new `created` row does to the link of the first of `tags`, all tags of the pull request the request names
+    or holds (`same.Recorded.every`): see `_link`. Nothing where the row came after the session adopted a newer pull
+    request of the same number, in a repository made anew under the name (`store.created`)."""
+    connection.execute(store.NO_JIT)  # the estimates of the reads below grow with the tags
+    if not store.created(connection, session, tags):
+        return
+    taken = store.take_adopted(connection, session, device, tags=tags, sealed=sealed, now=now, effects=effects)
+    if not taken and (raised or store.adopted(connection, session, tags)):
+        epoch, tag = tags[0]
+        store.reseal(connection, session, device, epoch=epoch, tag=tag, sealed=sealed, now=now, effects=effects)
 
 
 def _raise(
@@ -457,10 +497,12 @@ def _replay(
     *,
     aliases: Sequence[tuple[int, str]],
     now: datetime,
+    effects: Effects | None,
 ) -> None:
     """A replay of the stored row of `operation_id` (`register`): the same session, role and pull request (the epoch and
     tag of `row`, or one of `aliases`: the row keeps the tag it was stored with after a rotation of the key), else
-    `id_conflict`; it writes nothing but the marks of `aliases` that changed (`same.record`)."""
+    `id_conflict`; it writes nothing but the marks of `aliases` that changed (`same.record`), and only
+    then it begins the pass of the links: they have fewer rows and other figures."""
     epoch, tag, role = row
     tags = [(epoch, tag), *aliases]
     found = cast(tuple[Any, ...], _find(connection, operation_id))
@@ -469,6 +511,8 @@ def _replay(
     changes = same.record(connection, session.wg_id, tags) if aliases else []
     if changes:
         _mark(connection, session, device, changes, now=now)
+        if effects is not None:
+            effects.signal(INVOLVED_SIGNAL, wg_id=session.wg_id, epoch=epoch, tag=tag, alone=0)
     else:
         recorder.unchanged()
 

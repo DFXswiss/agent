@@ -316,9 +316,20 @@ RETIRED: LiteralString = (
     _HELD.format(more="") + "c.only_created AND c.state <> 'retired' AND NOT EXISTS"
     " (SELECT 1 FROM hub.covered_pull p WHERE p.org_id = c.org_id AND p.repo_id = c.id AND p.platform"
     " AND p.state = 'open')"
+    " AND NOT EXISTS (SELECT 1 FROM hub.covered_repo o JOIN hub.covered_pull q ON q.org_id = o.org_id"
+    " AND q.repo_id = o.id AND q.platform AND q.state = 'open' WHERE o.org_id = c.org_id"
+    " AND o.github_id = c.github_id AND o.id <> c.id)"
     + _IN_ORDER
     + "UPDATE hub.covered_repo u SET state = 'retired' FROM held WHERE u.id = held.id"
 )
+"""A repository of which the hub keeps only what the platform created, and whose last such pull request ended, is
+retired.
+
+Not while another row of the same repository, by GitHub's ID, still holds an open pull request the platform created:
+GitHub renamed the repository, the job `pulls.covered_repos` added the row of the new name in a transaction of its own
+(`repos.add`) and moves the pull requests to it in a later one (`repos.settle`, `settle_moved`). Between the two, a
+minute where the later one fails, the new row has no pull request yet, and a pass of this job would retire a
+repository whose pull requests are open. A row without GitHub's ID is no such row: it is compared with none."""
 _OWN: LiteralString = (
     "(c.org_id <> %(home)s::uuid AND EXISTS (SELECT 1 FROM hub.credential k JOIN hub.github_app a"
     " ON a.identity_id = k.id WHERE k.owner_id = c.org_id AND k.owner_kind = 'org' AND k.kind = 'github'"

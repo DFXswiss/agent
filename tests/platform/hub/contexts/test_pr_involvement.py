@@ -29,7 +29,7 @@ from tests.platform.hub.agents.support import agent_client
 from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.contexts.support import DEFAULT_AUTO_MERGE, NOT_CONTRACT, WK, Checkpoints, error, link_pass
 from tests.platform.hub.device.support import Fleet
-from tests.platform.hub.lock_waits import LIMIT, STEP, WAITING
+from tests.platform.hub.lock_waits import LIMIT, STEP, look
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
@@ -505,13 +505,14 @@ def test_reports_behind_the_audit_lock_leave_connections_to_the_reads(
     with ThreadPoolExecutor(len(operations)) as callers:
         with ops.hub.pool.connection() as other, other.transaction():
             other.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+            assert look(other) == 0  # the pool opens connections after this look: the later ones have to see them
             answers = [callers.submit(involve, ops, main, operation, "read") for operation in operations]
             until = time.monotonic() + LIMIT
-            while len(asked) < len(operations) or _waits(other) < turns.WRITERS.most:
-                assert time.monotonic() < until, f"{len(asked)} reports asked for a turn, {_waits(other)} wait"
+            while len(asked) < len(operations) or look(other) < turns.WRITERS.most:
+                assert time.monotonic() < until, f"{len(asked)} reports asked for a turn, {look(other)} wait"
                 time.sleep(STEP)
             assert ops.fleet.client(ops.device).get("/v1/device/state").status_code == 200
-            assert _waits(other) == turns.WRITERS.most
+            assert look(other) == turns.WRITERS.most
         assert [answer.result() for answer in answers] == [(200, {"replayed": False})] * len(operations)
 
 
@@ -554,8 +555,3 @@ def test_a_report_cancelled_in_the_queue_still_announces_its_commit(monkeypatch:
 
     asyncio.run(scene())
     assert order == ["work", "answer"]
-
-
-def _waits(connection: Any) -> int:
-    """How many connections of the test's database wait for a lock, read on `connection`."""
-    return int(connection.execute(WAITING).fetchone()[0])

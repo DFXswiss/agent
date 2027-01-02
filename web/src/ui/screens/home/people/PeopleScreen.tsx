@@ -6,7 +6,7 @@
 // first; `?sort=`) and the shared windowed list (`home.people`). Both orders are the browser's, so the page reads the
 // hub's pages one after the other and keeps the hub's order until the last one (`calm/orders.ts`). A row is the row of
 // the start page (`PersonRow`): it opens the person's agents. While the start page of net free is on its introduction
-// leads to the other organizations with open tasks, which the start page's view by person named (`PeopleElsewhere`).
+// leads to the other organizations with open tasks, which the start page's view by person named (`ElsewhereLink`).
 import '../../../../core/i18n/lazy/home';
 import { useCallback, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
@@ -25,7 +25,6 @@ import { useAppEnv } from '../../../shell/context';
 import { useDirectory, useOrgView } from '../../tasks/hooks';
 import { useSituationBack } from '../hooks';
 import { BY_PERSON, ElsewhereLink } from '../Elsewhere';
-import { useAcross } from '../Overview';
 import { PeopleError, PeopleWaiting, PersonRow, type PersonRowProps, usePeople } from './PeopleView';
 import '../../../../core/i18n/lazy/mainagent';
 
@@ -44,13 +43,6 @@ const entryName = (entry: Entry): string => entry.name;
 const byPlace = ofWhole((a: Entry, b: Entry): number => a.place - b.place);
 /** The people with the most open main agents first (the hub's number), equal ones in the page's order. */
 const byAgents = ofWhole((a: Entry, b: Entry): number => b.person.agents - a.person.agents || byPlace(a, b));
-
-/** The way to the other organizations with open tasks (`ElsewhereLink`, with the counters of `useAcross`), where each
- *  stands with the hub's number (`open_total`) as a link to this sub-page there. */
-function PeopleElsewhere({ org }: { readonly org: string }) {
-  const across = useAcross();
-  return <ElsewhereLink org={org} across={across} of={BY_PERSON} />;
-}
 
 function People(props: {
   readonly org: string;
@@ -107,7 +99,7 @@ function People(props: {
       {...((netFree || people.code !== null) && {
         intro: (
           <>
-            {netFree && <PeopleElsewhere org={org} />}
+            {netFree && <ElsewhereLink org={org} of={BY_PERSON} />}
             {/* a failed first read is read again itself, also over rows an earlier visit left (`loadPeople`) */}
             {people.code !== null && <PeopleError org={org} code={people.code} />}
           </>

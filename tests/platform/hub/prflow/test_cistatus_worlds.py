@@ -256,7 +256,7 @@ class World:
         newest = [start for start in self.starts if (start.number, start.head) == (number, sha)][-1:]
         row += [newest[0].at, newest[0].at, list(newest[0].outcomes)] if newest else [None, None, None]
         row += [*self._entry(sha), bool(newest), False, self._noted(sha), None, *self._form(sha)]
-        return [*row, "no_defect", True, None, None, None, None, None]
+        return [*row, "no_defect", True, None, None, None, None, None, False]
 
     def _noted(self, sha: str) -> bool:
         """The kept row names a failure: here only a failed write leaves one."""

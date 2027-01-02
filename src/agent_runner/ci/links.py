@@ -17,11 +17,19 @@ move a link. `HubPulls.find(repo, number, org_id)` reads that link back on any d
    already, `contexts.prlinks`). Every candidate link is read; a link sealed as adopted vetoes the links of the same
    session under older epochs, which were sealed before CI-02 (the runner registers its adopted links once more after
    the update, migration `0070_adopted_pr_links`; the hub replaces the body of the same epoch and tag, a rotated epoch
-   gets a link of its own). It vetoes no link of that session under a newer epoch: an undecided find is registered as
+   gets a link of its own). A link of that session under a newer epoch counts only where the hub has the session's row
+   as the creator (`opened_as` `created`, contracts/changes/PR-LINK-OPENED-AS.md): an undecided find is registered as
    adopted and, once it is decided to be the session's creation, again under the key of that time
-   (`operations.creations`). Nor does it veto the link of another session that created the pull request (after a key
-   rotation the creator's link and an adopter's link lie under different epochs). A link without a body (registered by
-   an older runner) authenticates no task and does not count;
+   (`operations.creations`), while later work on the pull request (`github.merge_base`) makes a link as well. A link
+   whose session only adopted the pull request or worked on it by the hub's rows never counts, whatever its body says;
+   without that answer (an older hub, or no row) it counts unless the session has a link sealed as adopted or, where an
+   older hub answered beside a newer one (a rolling start), another answer says that it did not create it. In the same
+   way `created` of a hub that does not say that it regards GitHub's ID of the pull request (no `opened_as_by_id`)
+   counts only where no answer of one that does names the session; where that alone decides, or an older hub's answer
+   without `opened_as` stands against it, the lookup ends as one the hub did not answer (below) and is asked again
+   until the newer hub answers both links. The adopted mark does not veto the link of another session that created the
+   pull request (after a key rotation the creator's link and an adopter's link lie under different epochs). A link
+   without a body (registered by an older runner) authenticates no task and does not count;
 3. the owner is the workgroup's organization (from the verified logs of `OrgBook.assignments`), the workgroup, the
    task and the session: the session bears the runtime of the checks (D-13), wherever it runs.
 
@@ -29,16 +37,19 @@ move a link. `HubPulls.find(repo, number, org_id)` reads that link back on any d
 `LinkRefused("hub_unavailable")`, so the controller asks again on its next poll instead of refusing the pull request.
 The creating device registers its link a few seconds after the operation, later after a hub outage (with backoff), so
 "no link" is not final at once: the controller asks again on every poll for `ci.bounds.LINK_WAIT_S` after the pull
-request was opened and refuses only then (spec 16 section 18.6). Nothing is kept between lookups: the session that
+request was opened and refuses only then (spec 16 section 18.6). No link is kept between lookups: the session that
 registered a link may seal its body again (an adopted pull request, CI-02), so every lookup reads the links anew; the
-controller asks once per head. Log lines carry IDs and codes only, never the repository.
+controller asks once per head. Only that a newer hub said that a session did not create the pull request is kept for
+`DENIED_S`, so a later lookup that only older hubs answer does not take the session for it. Log lines carry IDs and
+codes only, never the repository.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
-from dataclasses import dataclass
+import time
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
 from typing import Any, Protocol, cast
 
 from agent_runner.ci.area import Owner
@@ -51,11 +62,14 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 TARGET = "/v1/device/pr-links/{wg}/{epoch}/{tag}"
 ASKED_AT_ONCE = 8
 """The links of one lookup asked at the hub at the same time."""
+DENIED_S = 3600.0
+"""How long the answer of a hub that regards GitHub's ID that a session did not create a pull request outweighs that of
+one that does not: longer than a rolling start, and it ends by itself where the hub was set back."""
 
 
 class _Adopted(Exception):
-    """A link sealed as adopted by `session`: no link of that session under this epoch or an older one names a
-    creator."""
+    """A link sealed as adopted by `session`: no link of that session under this epoch or an older one names a creator,
+    and one under a newer epoch only with the session's row as the creator."""
 
     def __init__(self, session: str) -> None:
         super().__init__(session)
@@ -79,6 +93,9 @@ class HubPulls:
     storage_key: bytes
     book: Book
     log: Callable[[str], None]
+    clock: Callable[[], float] = time.monotonic
+    denied: dict[tuple[tuple[str, int], object], float] = field(default_factory=dict)
+    """When a hub that regards GitHub's ID last said of a pull request's session that it did not create it (`_sure`)."""
 
     async def _keys(self, wg: str) -> list[tuple[int, bytes]]:
         async with self.db.connection() as conn:
@@ -126,6 +143,20 @@ class HubPulls:
             raise _Adopted(session)
         return Owner(org, wg, task, session)
 
+    def _sure(self, pull: tuple[str, int], said: Iterable[tuple[object, object, bool]]) -> set[object]:
+        """The sessions a hub that regards GitHub's ID of the pull request spoke of, by the answers of this lookup or as
+        no creator within `DENIED_S` before it (`denied`): what another hub answers alone decides nothing for them."""
+        now = self.clock()
+        self.denied = {key: at for key, at in self.denied.items() if now - at < DENIED_S}
+        answers = [(session, opened_as) for session, opened_as, by_id in said if by_id]
+        creators = {session for session, opened_as in answers if opened_as == "created"}
+        for session, _opened_as in answers:
+            if session in creators:
+                self.denied.pop((pull, session), None)
+            else:
+                self.denied[pull, session] = now
+        return {session for session, _opened_as in answers} | {session for of, session in self.denied if of == pull}
+
     async def find(self, repo: str, number: int, org_id: str | None = None) -> Owner | None:
         """The owner of pull request `number` of `repo` that a session of the workgroup created (module docstring);
         with `org_id` only the workgroups of that organization are asked."""
@@ -144,8 +175,21 @@ class HubPulls:
 
         # together: one after the other, the waits of a slow hub added up past the controller's bound (2026-12-31)
         rows = await asyncio.gather(*(row_of(wg, epoch, tag) for (_org, wg, epoch), _key, tag in asked))
-        owners: list[tuple[int, Owner]] = []
+        owners: list[tuple[int, Owner, bool]] = []
         adopted: dict[str, int] = {}
+        # what the hub's rows say of each session, whichever epoch's link says so: the creator, or anything else
+        said = [
+            (row.get("session_id"), row.get("opened_as"), row.get("opened_as_by_id") is True)
+            for row in rows
+            if row is not None and row.get("opened_as") is not None
+        ]
+        named = {session for session, _opened_as, _by_id in said}
+        # a hub that regards GitHub's ID of the pull request outweighs one that does not say so: that one may take the
+        # creation of an older pull request of the number for this one's
+        sure = self._sure(pull, said)
+        created = {
+            session for session, opened_as, by_id in said if opened_as == "created" and (by_id or session not in sure)
+        }
         for (scope, key, tag), row in zip(asked, rows, strict=True):
             if row is None:
                 continue
@@ -155,11 +199,35 @@ class HubPulls:
                 adopted[mark.session] = max(scope[2], adopted.get(mark.session, 0))
                 continue
             if owner is not None:
-                owners.append((scope[2], owner))
-        # an adopted mark vetoes the links its own session registered before it (one sealed before CI-02 under an older
-        # epoch), never the creation of another session, nor one its session registered after it under a newer epoch
-        # (a find decided to be the session's creation after a rotation of the key)
-        first = next((owner for epoch, owner in owners if epoch > adopted.get(owner.session_id, 0)), None)
+                # nothing said of the link: by a hub that knows the answer (null), or by an older one, whose silence
+                # counts only where no other answer of this lookup names the session
+                silent = row["opened_as"] is None if "opened_as" in row else owner.session_id not in named | sure
+                owners.append((scope[2], owner, silent))
+
+        def creates(epoch: int, owner: Owner, *, silent: bool) -> bool:
+            """Whether the link names its session as the creator. An adopted mark vetoes the links its own session
+            registered before it (one sealed before CI-02 under an older epoch), never the creation of another session;
+            a later one of its session needs the session's row as the creator (a find decided to be the session's
+            creation after a rotation of the key)."""
+            if owner.session_id in created:
+                return epoch > adopted.get(owner.session_id, 0)
+            return silent and owner.session_id not in adopted
+
+        first = next((owner for epoch, owner, silent in owners if creates(epoch, owner, silent=silent)), None)
+        # a creation only such an older hub names, or does not rule out (no `opened_as`), against the answer of a newer
+        # one: the links may be of one pull request, whose creator it is, or of an older one of the number; once the
+        # newer hub answers both, it says which
+        claimed = {session for session, opened_as, _by_id in said if opened_as == "created"}
+        unsaid = {row.get("session_id") for row in rows if row is not None and "opened_as" not in row}
+        contested = ((claimed | unsaid) & sure) - created
+        if (first is None or first.session_id not in created) and any(
+            owner.session_id in contested and epoch > adopted.get(owner.session_id, 0)
+            for epoch, owner, _silent in owners
+        ):
+            self.log("runner.ci pull_link_undecided")
+            raise LinkRefused("hub_unavailable")
         if first is not None:
             self.log(f"runner.ci pull_found source=hub task_id={first.task_id} session_id={first.session_id}")
+        elif owners:
+            self.log(f"runner.ci pull_link_no_creator links={len(owners)}")
         return first

@@ -118,7 +118,7 @@ RECEIVED_LIMIT = timedelta(minutes=10)
 ACCEPTED_LIMIT = timedelta(minutes=30)
 BATCH = 10
 """Operations (bookings) per transaction: every audited writer waits while the job expires them under the audit lock.
-Also the most tasks of a part of the comparison, whose hold `HOLD_SECONDS` bounds."""
+Also the most tasks of a part of the comparison, whose size aims at a hold of `HOLD_SECONDS`, a target and no limit."""
 HELD = 0
 """The passes of this process that ended because the audit lock stayed held (module docstring)."""
 _lock = threading.Lock()
@@ -281,6 +281,11 @@ PAGE = 100
 """The tasks one read of the comparison derives."""
 
 
+def _active(connection: Any, after: UUID | None) -> list[UUID]:
+    """The page of `ACTIVE_SQL` after the task `after`."""
+    return [row[0] for row in connection.execute(ACTIVE_SQL, {"after": after, "page": PAGE}).fetchall()]
+
+
 def _lagging(context: Any, now: datetime) -> dict[UUID, bool]:
     """The tasks whose stored state differs from the derivation (`taskstate.outdated`), read in pages without a
     lock."""
@@ -288,8 +293,7 @@ def _lagging(context: Any, now: datetime) -> dict[UUID, bool]:
     after: UUID | None = None
     while True:
         with context.pool.connection() as connection:
-            rows = connection.execute(ACTIVE_SQL, {"after": after, "page": PAGE}).fetchall()
-            tasks = [row[0] for row in rows]
+            tasks = _active(connection, after)
             if tasks:
                 found.update(outdated(connection, tasks, now))
         if len(tasks) < PAGE:
