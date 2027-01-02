@@ -18,6 +18,8 @@ import httpcore
 import httpx
 import pytest
 
+from agent_hub.errors import error_body
+from agent_hub.health import backup as backup_rule
 from agent_hub.opssources import probe
 from agent_hub.opssources.probe import Answer
 from tests.platform.hub.opssources.conftest import PUBLIC
@@ -174,8 +176,16 @@ def test_another_refusal_of_the_hub_says_nothing_of_the_database(network: Networ
         httpx.Response(502, json={"error": "unavailable"}),
         httpx.Response(503, json={"error": "upstream down"}),
         httpx.Response(503, json={"error": "unavailable", "message": "no upstream"}),
+        httpx.Response(503, json={"error": "unavailable", "detail": "no upstream"}),
+        httpx.Response(503, json={"error": "unavailable", "detail": None}),
+        httpx.Response(503, json={"error": "unavailable", "detail": ["no upstream"]}),
+        httpx.Response(503, json={"error": "unavailable", "detail": {"upstream": "x"}}),
+        httpx.Response(429, json={"error": "rate_limited", "detail": "slow down"}),
         httpx.Response(401, json={"error": "unauthorized"}),
         httpx.Response(404, json={"error": "not_found"}),
+        # the whole contract beside another field: a closed body has none
+        httpx.Response(200, json={**HEALTHY, "error": "unavailable"}),
+        httpx.Response(200, json={**HEALTHY, "detail": {}}),
         # a positive word without the rest of the contract
         httpx.Response(200, json={"ok": True}),
         httpx.Response(200, json={"ok": True, "version": "1.0.0"}),
@@ -193,15 +203,15 @@ def test_another_refusal_of_the_hub_says_nothing_of_the_database(network: Networ
     ],
 )
 def test_an_answer_that_is_not_the_hub_s_is_unreachable(network: Network, answer: httpx.Response) -> None:
-    seen: list[str] = []
+    seen: list[tuple[str, str]] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
-        seen.append(request.headers["host"])
+        seen.append((request.headers["host"], request.url.path))
         return httpx.Response(answer.status_code, headers=answer.headers, content=answer.content)
 
     network(respond)
     assert read() == UNREACHABLE
-    assert set(seen) == {"hub-a.example"}  # a redirect is not followed
+    assert seen == [("hub-a.example", probe.HEALTH_PATH)]  # no redirect is followed and no backup asked for
 
 
 def test_a_good_backup_behind_an_address_that_is_not_the_hub_s_counts_for_nothing(network: Network) -> None:
@@ -383,7 +393,72 @@ def test_the_addresses_of_a_name_come_ipv4_first(monkeypatch: pytest.MonkeyPatch
 
 
 GOOD = ("ok", "green", {"last_success_at": LAST})
+DEGRADED = ("degraded", "yellow", {"last_success_at": LAST})
 EARLIEST, LATEST = "2026-12-30T08:00:00.000Z", "2026-12-31T12:00:00.000Z"
+SECONDS = int(NOW.timestamp())
+
+
+def gauges(**over: int | None) -> dict[str, int]:
+    """The status file of a good backup (`agent_hub.health.backup`), with `over` in place of its gauges, None for an
+    absent one."""
+    times = {f"last_{what}_timestamp_seconds": SECONDS - 3600 for what in ("run", "success", "dump")}
+    space = {"free_bytes": 100, "prunable_bytes": 20, "reserve_bytes": 20, "next_full_bytes": 30, "next_dump_bytes": 5}
+    found: dict[str, int | None] = {"last_run_success": 1, **times, **space, **over}
+    return {backup_rule.PREFIX + name: value for name, value in found.items() if value is not None}
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {},
+        {"next_full_bytes": 50},  # exactly two fit
+        {"next_full_bytes": 51},
+        {"next_full_bytes": 101},  # none fits
+        {"next_full_bytes": 0},
+        {"next_full_bytes": None, "next_dump_bytes": None},
+        {"next_dump_bytes": None},
+        {"next_dump_bytes": None, "next_full_bytes": 60},
+        {"next_dump_bytes": 101},
+        {"free_bytes": None},
+        {"reserve_bytes": None},
+        {"prunable_bytes": None},
+        {"prunable_bytes": None, "next_full_bytes": 60},
+        {"prunable_bytes": None, "next_full_bytes": None},
+        {"prunable_bytes": None, "next_dump_bytes": None},
+        {"prunable_bytes": None, "next_dump_bytes": 90},
+        {"prunable_bytes": None, "reserve_bytes": 101},
+        {"reserve_bytes": 200, "next_full_bytes": None, "next_dump_bytes": None},
+        {"last_dump_timestamp_seconds": None},
+        {"last_dump_timestamp_seconds": 0},
+        {"last_dump_timestamp_seconds": SECONDS- 90 * 86_400},
+        {"last_dump_timestamp_seconds": SECONDS+ 3600},
+        {"last_dump_timestamp_seconds": SECONDS+ 3601},
+        {"last_success_timestamp_seconds": SECONDS- 26 * 3600},
+        {"last_success_timestamp_seconds": SECONDS- 26 * 3600 - 1},
+        {"last_success_timestamp_seconds": SECONDS+ 3600},
+        {"last_success_timestamp_seconds": None},
+        {"last_run_success": 0},
+        {"last_run_success": None},
+    ],
+)
+def test_every_answer_a_hub_gives_about_its_backup_counts_as_it_is(over: dict[str, int | None]) -> None:
+    """The rule of the hub that answers, its error form and JSON between the two: nothing of it is refused here."""
+    state = backup_rule.backup_state(gauges(**over), NOW)
+    body = state.body() if state.healthy else error_body("backup_unhealthy", state.body())
+    found = probe.backup_result(Answer(200 if state.healthy else 503, json.loads(json.dumps(body))), NOW)
+    assert (found.state, found.colour) == (state.status, probe.BACKUP_COLOURS[state.status])
+
+
+@pytest.mark.parametrize("number", ["NaN", "Infinity", "-Infinity", "1e999", "-1", "true", '"3.5"', "[]"])
+def test_a_number_of_backups_that_is_none_is_never_good(network: Network, number: str) -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == probe.HEALTH_PATH:
+            return httpx.Response(200, json=HEALTHY)
+        return httpx.Response(200, text=json.dumps(backup(generations_fit=0)).replace(": 0}", f": {number}}}"))
+
+    network(answer)
+    found = read()
+    assert (found["hub"][:2], found["backup"]) == (("ok", "green"), ("unknown", "grey", {}))
 
 
 @pytest.mark.parametrize(
@@ -395,7 +470,26 @@ EARLIEST, LATEST = "2026-12-30T08:00:00.000Z", "2026-12-31T12:00:00.000Z"
         (Answer(404, {}), ("unknown", "grey", {})),
         (Answer(200, backup()), GOOD),
         (Answer(200, backup(reasons=["space_unknown"], last_dump_at=None, generations_fit=None)), GOOD),
-        (Answer(200, backup("degraded", reasons=["space_low"])), ("degraded", "yellow", {"last_success_at": LAST})),
+        (Answer(200, backup("degraded", reasons=["space_low"], generations_fit=1.9)), DEGRADED),
+        (Answer(200, backup("degraded", reasons=["space_unknown"], generations_fit=None)), DEGRADED),
+        (Answer(200, backup(generations_fit=2)), GOOD),
+        # a closed body has no other field, and a reason stands in it once
+        (Answer(200, backup(error="unavailable")), ("unknown", "grey", {})),
+        (Answer(200, backup(reasons=["space_unknown", "space_unknown"])), ("unknown", "grey", {})),
+        (Answer(404, {"error": "not_found", "detail": "x"}), ("unknown", "grey", {})),
+        (Answer(503, {**unhealthy("failed"), "message": "x"}), ("unknown", "grey", {})),
+        # `ok` while fewer than two further backups fit, or nothing says why their number is not known
+        (Answer(200, backup(generations_fit=0)), ("unknown", "grey", {})),
+        (Answer(200, backup(generations_fit=1.9)), ("unknown", "grey", {})),
+        (Answer(200, backup(generations_fit=10**400)), GOOD),  # however large, a number
+        (Answer(200, backup(generations_fit=None)), ("unknown", "grey", {})),
+        # `degraded` for no reason, or while enough of them fit
+        (Answer(200, backup("degraded", generations_fit=1.9)), ("unknown", "grey", {})),
+        (Answer(200, backup("degraded", reasons=["space_low"])), ("unknown", "grey", {})),
+        # a last dump up to an hour ahead, and a day ahead
+        (Answer(200, backup(last_dump_at=LATEST)), GOOD),
+        (Answer(200, backup(last_dump_at="2026-12-31T12:00:00.001Z")), ("unknown", "grey", {})),
+        (Answer(200, backup(last_dump_at="2027-01-01T11:00:00.000Z")), ("unknown", "grey", {})),
         (Answer(200, backup("unknown")), ("unknown", "grey", {})),
         (Answer(200, backup("new")), ("unknown", "grey", {})),
         (Answer(200, {**backup(), "status": 1}), ("unknown", "grey", {})),
