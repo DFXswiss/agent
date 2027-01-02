@@ -291,7 +291,7 @@ def test_a_read_that_asked_later_counts_also_after_the_failure_of_the_one_before
 
         monkeypatch.setattr(other, "_page", first)
         monkeypatch.setattr(story.reader, "_page", second)
-        return await asyncio.gather(before(), after())
+        return list(await asyncio.gather(before(), after()))
 
     assert asyncio.run(both()) == [0, int(ends is None)]
     retry = lives.RETRY.total_seconds()
