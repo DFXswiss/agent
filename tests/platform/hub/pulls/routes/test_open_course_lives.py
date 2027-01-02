@@ -18,7 +18,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub import github_access
 from agent_hub.db.pool import transaction
-from agent_hub.pulls import course, frames, lives
+from agent_hub.pulls import course, frames, lives, shown
 from agent_hub.pulls.covered import reader as covered_reader
 from agent_hub.pulls.github_app import GitHubAppError, GraphQLAnswer
 from agent_hub.pulls.graphql import AnswerInvalid, lives_repository, parse_lives, with_older
@@ -248,16 +248,39 @@ def test_a_failure_or_a_hold_after_a_failure_that_asked_later_changes_nothing(
     assert (state(story, CORE)[2], len(told)) == ("not_installed", 2)
 
 
+DAY, RETRY = lives.AGAIN.total_seconds(), lives.RETRY.total_seconds()
+
+
 @pytest.mark.parametrize(
-    ("ends", "code"),
-    [(None, None), (covered_reader.Refused("forbidden"), "forbidden"), (GitHubAppError("throttled"), "not_installed")],
-    ids=["answer", "failure", "hold"],
+    ("failed", "ends", "kept", "held", "tells"),
+    [
+        (True, None, (True, DAY, None), (False, False), 2),
+        (True, covered_reader.Refused("forbidden"), (False, RETRY, "forbidden"), (True, False), 2),
+        (True, GitHubAppError("throttled"), (False, RETRY - 5, "not_installed"), (True, True), 2),
+        (False, None, (True, DAY, None), (False, False), 0),
+        (False, covered_reader.Refused("forbidden"), (True, RETRY, "forbidden"), (True, False), 1),
+        (False, GitHubAppError("throttled"), (True, DAY - 5, None), (False, False), 0),
+    ],
+    ids=[
+        "answer after a failure",
+        "failure after a failure",
+        "hold after a failure",
+        "answer after an answer",
+        "failure after an answer",
+        "hold after an answer",
+    ],
 )
-def test_a_read_that_asked_later_counts_also_after_the_failure_of_the_one_before(
-    story: Story, monkeypatch: pytest.MonkeyPatch, ends: Exception | None, code: str | None
+def test_a_read_that_asked_later_counts_after_the_one_before(
+    story: Story,
+    monkeypatch: pytest.MonkeyPatch,
+    failed: bool,
+    ends: Exception | None,
+    kept: tuple[bool, float, str | None],
+    held: tuple[bool, bool],
+    tells: int,
 ) -> None:
-    """The two hubs end in the order they asked: the later answer ends the failure, the later failure replaces it, and
-    the later hold is said beside it."""
+    """The two hubs end in the order they asked: the later answer ends a failure, the later failure is kept, and the
+    later hold is said beside a failure. After an answer no read waits, so nothing is said of a hold."""
     later = {"at": story.desk.hub.clock() + lives.AGAIN, "repo": story.repos[COVERED]}
     story.seed.run("UPDATE hub.pull_life_repo SET due_at = %(at)s WHERE repo_id = %(repo)s", later)
     other, ask = lives.Reader(story.app, story.scope), story.reader._page
@@ -267,10 +290,12 @@ def test_a_read_that_asked_later_counts_also_after_the_failure_of_the_one_before
     async def both() -> list[int]:
         begun, overtaking, ended = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
-        async def first(*_asked: Any) -> Any:
+        async def first(*asked: Any) -> Any:
             begun.set()
             await overtaking.wait()
-            raise covered_reader.Refused("not_installed")
+            if failed:
+                raise covered_reader.Refused("not_installed")
+            return await ask(*asked)
 
         async def second(*asked: Any) -> Any:
             overtaking.set()
@@ -293,13 +318,47 @@ def test_a_read_that_asked_later_counts_also_after_the_failure_of_the_one_before
         monkeypatch.setattr(story.reader, "_page", second)
         return list(await asyncio.gather(before(), after()))
 
-    assert asyncio.run(both()) == [0, int(ends is None)]
-    retry = lives.RETRY.total_seconds()
-    due = {None: lives.AGAIN.total_seconds(), "forbidden": retry, "not_installed": retry - 5}[code]
-    assert state(story, CORE) == (ends is None, due, code)
-    held = "SELECT failed_at IS NOT NULL, held_since IS NOT NULL FROM hub.pull_life_repo WHERE repo_id = %s"
-    assert story.desk.fleet.rows(held, story.repos[CORE]) == [(code is not None, code == "not_installed")]
-    assert len(told) == 2
+    assert asyncio.run(both()) == [int(not failed), int(ends is None)]
+    assert state(story, CORE) == kept
+    since = "SELECT failed_at IS NOT NULL, held_since IS NOT NULL FROM hub.pull_life_repo WHERE repo_id = %s"
+    assert story.desk.fleet.rows(since, story.repos[CORE]) == [held]
+    assert len(told) == tells
+
+
+@pytest.mark.parametrize("known", [True, False], ids=["a failure before", "no failure"])
+@pytest.mark.parametrize(
+    "ends", [covered_reader.Refused("not_installed"), GitHubAppError("throttled")], ids=["failure", "hold"]
+)
+def test_a_repository_due_again_while_a_read_waits_for_the_organization_is_read_at_once(
+    story: Story, monkeypatch: pytest.MonkeyPatch, ends: Exception, known: bool
+) -> None:
+    """The course holds the organization when the read ends and makes the repository due again: later than the read
+    ended, and before its failure or hold can be stored."""
+    if known:
+        story.github.errors[CORE] = "FORBIDDEN"
+        assert story.read() == 1
+        story.github.errors.clear()
+        story.due(CORE)
+    lock, kept = lives.lock, list[Any]()
+    rows = "SELECT * FROM hub.pull_life_repo ORDER BY repo_id"
+
+    async def nothing(_other: lives.Reader) -> None:
+        pass
+
+    def counted(_connection: Any, org_id: UUID) -> None:
+        monkeypatch.setattr(lives, "lock", lock)  # the first try alone
+        story.desk.hub.clock.advance(1)
+        story.due(CORE)
+        kept[:] = story.desk.fleet.rows(rows)
+        raise shown.Contended(str(org_id))
+
+    overtaken(story, monkeypatch, nothing, ends)
+    monkeypatch.setattr(lives, "lock", counted)
+    assert story.read() == 0
+    assert story.desk.fleet.rows(rows) == kept
+    assert state(story, CORE) == (False, 0, "forbidden" if known else None)
+    assert story.read() == 1
+    assert state(story, CORE) == (True, DAY, None)
 
 
 @pytest.mark.parametrize("failed", [True, False], ids=["a later failure", "no failure"])
