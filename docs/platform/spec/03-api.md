@@ -2558,6 +2558,9 @@ terms of the former order of the devices (CPU over its bound, the headroom step,
 
 #### 4.6.3 Follow-up prompts
 
+> Target of [ADR-5806](../adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): a follow-up to an agent whose job is done starts a successor from the archive at the hub, and the branch for a `suspended` session below falls away.
+> This section changes with the pull requests of steps 5, 8 and 9 of ADR-5806 and describes today's state until each of them is merged.
+
 The prompt is routed to the main session.
 Main session `idle` → device delivers it; `suspended` → device
 resumes (`claude --resume`) then delivers (when the session's VM is gone, the runner restores it from its newest
@@ -7888,7 +7891,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     The controller releases exactly their checks, and only for the `wg_id` that bears the head's run.
     Each also has `age_ms`: how long before the answer the hub took it, rounded up: the larger of what the hub's wall clock and a clock nobody sets back say, or `null` for a start its process did not take, as after a restart of the hub, and while the wall clock is behind the start (`agent_hub.cistart.age`).
     By it the controller tells whether the pull request left the head after the start was given, and it ends a start without an age (ADR-4463 point 13).
-    `poll_only` are the other starts the hub refused before ADR-4463, with `rerun`, `outside` and `by_admin` and in no other list: those of pull requests outside the core repositories (`outside`), and those of an admin in a workgroup they hold no grant in (`by_admin`).
+    `poll_only` are the other starts the hub refused before ADR-4463, with `rerun`, `outside` and `by_admin` and in no other list: those of pull requests outside the core repositories (`outside`), and those only the role of the organization let an admin give (`by_admin`): in a workgroup they hold no grant in, or in the one they name while the hub knows no creation, also where they write there.
     A start `outside` is never `by_admin`, whoever gave it, because a controller from before `outside` compares no workgroup of one that is.
     The controller compares the `wg_id` of every start of the list with the bearer, except one the hub says is not `outside` and `by_admin`; it reads no fact at GitHub for any of them, and one from before the list takes none.
     The members' and the hub's own come oldest first each, the members' in turn of the workgroups, at most 20 entries in the six lists together (one line of the runner's socket): the members' first, then in the places that are left the hub's own and the starts of `past_review` and `poll_only`, of which the hub's own keep a half where both want more.
