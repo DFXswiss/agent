@@ -9,6 +9,8 @@ import logging
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
@@ -128,11 +130,23 @@ def test_a_value_beside_a_disturbance_is_left_out(tmp_path: Path, monkeypatch: p
     assert (found["outcome"], found["reason"]) == ("lost", "disturbed")
 
 
+LEFT_RUNNING = "(touch begun; until [ -e over ]; do sleep 0.1; done; touch late) & sleep 30"
+"""A command with a descendant in the background that leaves `late` once the test says that the command is over."""
+
+
+def ended_with_its_descendant(root: Path) -> bool:
+    """Whether the descendant of `LEFT_RUNNING` began and did not outlive the command."""
+    (root / "over").touch()
+    time.sleep(1.0)  # ten times what the descendant would need
+    return (root / "begun").exists() and not (root / "late").exists()
+
+
 def test_the_time_limit_ends_a_command_with_what_it_started(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    root = repository(tmp_path / "repo", long="(sleep 30; touch late) & sleep 30", after="echo 'ran 1 green'")
-    monkeypatch.setenv("AGENT_CI_SECONDS", str(program.RESERVE_S + 1.5))  # below the order's limit
+    root = repository(tmp_path / "repo", long=LEFT_RUNNING, after="echo 'ran 1 green'")
+    monkeypatch.setenv("AGENT_CI_SECONDS", str(program.RESERVE_S + 3.0))  # below the order's limit
     found = program.work(order("test", "long", "after"), root)
     assert found == {"outcome": "lost", "reason": "time_up", "rows": []}
+    assert ended_with_its_descendant(root)
     # also when it was the last row, whatever it printed until then
     root = repository(tmp_path / "last", long="echo 'ran 1 green'; sleep 30")
     assert program.work(order("test", "long"), root) == {"outcome": "lost", "reason": "time_up", "rows": []}
@@ -197,9 +211,32 @@ def test_without_the_command_a_red_run_is_a_result(tmp_path: Path) -> None:
 def test_a_vm_that_does_not_answer_in_time_failed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert program.READY_LIMIT_S <= program.RESERVE_S / 2  # the report keeps its time, also after a run at the limit
     monkeypatch.setattr(program, "READY_LIMIT_S", 3.0)
-    root = asking(tmp_path / "repo", "touch asked; sleep 30", red=RED)
+    root = asking(tmp_path / "repo", LEFT_RUNNING, red=RED)
     assert program.work(order("test", "red"), root) == {"outcome": "lost", "reason": "setup_failed", "rows": []}
-    assert (root / "asked").exists()
+    assert ended_with_its_descendant(root)
+
+
+@pytest.mark.parametrize(
+    ("module", "name", "before"),
+    [(tempfile, "TemporaryFile", 6), (subprocess, "Popen", 3)],  # of the setup and the two rows
+)
+def test_a_vm_that_cannot_start_the_command_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, module: ModuleType, name: str, before: int
+) -> None:
+    """The rows finished before it stay."""
+    root = asking(tmp_path / "repo", "touch asked", green=GREEN, red=RED, after=GREEN)
+    original, calls = getattr(module, name), iter(range(before))
+
+    def failing(*args: Any, **more: Any) -> Any:
+        if next(calls, None) is None:
+            raise OSError(28, "No space left on device")
+        return original(*args, **more)
+
+    monkeypatch.setattr(module, name, failing)
+    found = program.work(order("test", "green", "red", "after"), root)
+    assert found == {"outcome": "lost", "reason": "setup_failed", "rows": [GREEN_ROW]}
+    assert not (root / "asked").exists()
+    assert (root / "ran").read_text(encoding="utf-8") == "prepared\ntest green\ntest red\n"
 
 
 RESULTS = [{"list": "test-results", "line": "ran 1 green"}, {"list": "test-results", "line": "ran 2 red"}]
