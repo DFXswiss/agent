@@ -83,8 +83,8 @@ class Index:
     older_responsible: bool = False
     """A hub before PR-LIST-OPEN: the task rows of `GET /v1/me/pr-involvement` carry no `assignee_id` and `opened`."""
     older_person: bool = False
-    """A hub before PR-STALE-BY-PERSON, or one with its feature off: the answer of a link's person set by hand carries no
-    `person_id`."""
+    """A hub before PR-STALE-BY-PERSON, or one with its feature off: the answer to a link's person set by hand carries
+    no `person_id`."""
     older_list: bool = False
     """A hub before PR-LIST-OPEN: the list refuses the query parameter `state` (`400 request_invalid`)."""
     older_states: bool = False
