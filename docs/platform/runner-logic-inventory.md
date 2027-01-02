@@ -134,6 +134,7 @@ On 2027-01-01 #4917 added the module line of `src/agent_runner/queries/elsewhere
 On 2027-01-01 the module line of `src/agent_runner/contexts/rest.py` (ADR-4681 section 8, which #4681 added without it) was added; it names CT-01 and CT-04, whose entries now say what the module decides about a checkpoint of a session at rest.
 The item SE-65 (the suspension of a child whose refused turn waits, before its own unit's runtime ends, which #4686 added and the inventory had missed) was added with the verdict "stays", and the module lines of `subagents/turns.py` and `subagents/controller.py` name it: 607 items, 1094 module lines, of which 570 name no item.
 The item SE-66 (the hold of the end of a resting child for a move while a job runs for it in a work VM, which #4761 added and the inventory had missed) was added with the verdict "stays", and the module line of `subagents/turns.py` names it: 608 items, 1094 module lines, of which 570 name no item.
+The item SE-66 was extended with the amendment PR-5819 of ADR-088: the look also holds back the stop of a `stopping` child the hub lists with `end_keeps_jobs`, on the hub's order; no item and no module line was added.
 The item SE-67 (until when the answer about a local child whose refused turn waits names the time of its next try, a copy of a bound of the hub in `src/agent_runner/subagents/retries.py`, which #5063 added and the inventory had missed) was added with the verdict "moves" to WP-22.
 Its line numbers refer to 5f99e350, the decision exists on `develop` since 9bf092c5, and the module line names it: 609 items, 1096 module lines, of which 570 name no item.
 On 2027-01-02 two names the guard's lists had held as deciding nothing got the stricter verdict of the item that judges what they decide (ADR-820 section 6), both in code that exists on `develop` at b725ce36.
@@ -1592,7 +1593,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: choose, fallback, threshold
-  - Where: `src/agent_runner/subagents/results.py` `final` (102), `_outputs` (76), `_same_message` (55), `drafts` (44)
+  - Where: `src/agent_runner/subagents/results.py` `final` (138), `_outputs` (104), `_same_message` (79), `drafts` (68)
   - Decides: that the result of an instruction is the newest message of a transcript turn at or above its `turn_floor` and below its `turn_ceiling`, else the child's newest message when the next prompt was accepted, else the newest message at all, joined from the records of that message and cut to 64 KiB; drafts older than the child's creation minus one minute are not read.
   - Package: WP-07
 - ID: CR-04
@@ -3351,7 +3352,7 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: fallback, local-state
-  - Where: `src/agent_runner/sessions/stop.py` `_control_stop` (23), `stop_session` (65), `_stopped` (53)
+  - Where: `src/agent_runner/sessions/stop.py` `_control_stop` (34), `stop_session` (79), `_stopped` (64)
   - Decides: that a session whose VM row is not `running`, or whose guest answers `not_found`, becomes `stopped` at once; that a guest which refuses or cannot be reached leaves it `stopping` until a later round tries again, with no limit of rounds.
   - Package: WP-06
 - ID: AS-03
@@ -4654,12 +4655,14 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: local-state, threshold
-  - Where: `src/agent_runner/subagents/turns.py` `Turns._ends_with`, `JOBS_S`, asked in `rests` and again in `_release`
+  - Where: `src/agent_runner/subagents/turns.py` `Turns._ends_with`, `JOBS_S`, asked in `rests`, again in `_release`, and in `end_ordered` with `_tests_run`
   - Decides: that a resting child is not ended for the move of its VM while a job runs or starts for it or for a session below it: a job of this daemon, any job in a work VM the child's end would delete, or a job below it the hub names (`jobs_below`).
     Once the end began no job starts for these sessions, and the task VM stays after it while a job runs in it.
     After a restart the daemon asks the work VMs for the jobs of the one before (`WorkVms.older_job`), every 5 s until none runs.
     The work VMs are asked for at most 5 s, and no answer in time or an unreadable one counts as a running job, so nothing is ended on a guess.
     Whether the child is ended for the move at all is SE-58, which moves; this item only holds that end back for a fact of the device's own work VMs, as SE-33 does for a main session that leaves the device.
+    Since ADR-088 amendment PR-5819 the same look, with the test runs of the sessions that would go, holds back the stop of a `stopping` child the hub lists with `end_keeps_jobs`.
+    That hold is the hub's order; the device decides neither which end is held nor for how long.
   - Package: -
 - ID: VM-20
   - Risk: low

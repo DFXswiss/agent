@@ -8,6 +8,7 @@ child's instruction is kept for the audit only; the child's reads and connection
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): with the last steps of P7 the prompt of a child, each further instruction and the child's answer are sealed between the parent's guest and the child's guest; the executor on the runner device starts, resumes and ends the child and no longer hands over or reads the prompt (§4a).
 Until then this decision holds as written.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the idle time of a session (`SESSION_IDLE_SECONDS`) is the hub's `idle.session_s`, sent in the device state's `decisions`.
+Amended 2027-01-02 (amendment PR-5819, step 3 of the decision of #5806 that an agent ends with its job): the result text of an instruction is kept with the instruction and stays readable after the child ended, an end the hub orders for a finished child ends no running job, and a child that ended while its VM did not run is stopped in its guest once the VM runs again (§1, End and Result).
 
 - [KONZEPT](../KONZEPT.md): [Idee 26](../KONZEPT.md#k-idee-26), [A1](../KONZEPT.md#a-1), [A5](../KONZEPT.md#a-5), [A10](../KONZEPT.md#a-10), [A14](../KONZEPT.md#a-14), [E-02](../KONZEPT.md#e-02), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -72,6 +73,12 @@ message when one is reached, reporting caps never make monitoring blind), rules 
 - **End** - operation `subagent.stop {session_id}` (same local check) stops the child (`stopped`); the child also
   ends when its parent ends (`stopped`/`failed`: the runner stops its children), when the task is closed (as every
   session), and when the runtime setting (§2) is reached (`failed` `runtime_exceeded`).
+  (Amended 2027-01-02, amendment PR-5819:) the hub may also end a child because its job is done (#5806).
+  Only that end keeps the jobs: the device state names it to the child's device (`end_keeps_jobs` on the `stopping` child), and the device stops the child only once no job runs or starts that its end would end - in a work VM the end deletes, for a session below the child, or as a test run of one of them.
+  Until then the child stays as it is and takes no further instruction.
+  Which end keeps the jobs is the hub's word and never the device's (E-76): `subagent.stop`, a person's stop, the parent's end and the close of the task are carried out at once as before, also when they meet a child whose end is kept.
+  The hub's watchdog still ends a stop that has not ended after ten minutes (`stalled`), so a job is kept for at most that long; lifting that bound needs the device's report of the job and is not part of this amendment.
+  A child that ended while its VM did not run was never stopped in its guest, which kept its user, its directories and its transcript: the device remembers that the stop is owed and carries it out once the VM runs again.
 - **Result** - `get_subagent_result {session_id, wait_seconds?}` answers the newest instruction: `working` with its
   `instruction_id` while that turn runs; `idle`/`suspended` with `final_text`, `finished_at` and `instruction_id` once
   it ended; `stopped` with the last turn's `final_text`; `failed`.
@@ -80,6 +87,10 @@ message when one is reached, reporting caps never make monitoring blind), rules 
   The text is read from the outbox as before (ADR-038), so a turn read an hour or
   more after it ended answers an empty `final_text` (a child on another device, ADR-631 §7, keeps it readable while it
   lives and until an hour after it ended).
+  (Amended 2027-01-02, amendment PR-5819:) the result text is kept with the instruction on the device that answers - the child's device, and for a child on another device its parent's - when the end of the turn is handled, cut to the 64 KiB of the answer and sealed with the key of the child's task.
+  It is the same at any later time, also after the child ended and was removed from its device, and the wipe of the closed task destroys it (ADR-776).
+  Only a turn that ended without a message, or an instruction from before this amendment, is still read from the outbox and may answer an empty `final_text` later.
+  A `failed` child answers no `final_text`, as before: the form of that answer has no such field, and the guests in the field validate the answer against it.
 - **Rights** are the parent's (A1): the instructing human of a child's turn is the acting user of the instruction that
   turn works on - set when the child accepts the instruction's prompt (prompt ID = operation ID), like the turn actor of
   a main session - and it decides the child's reads (ADR-089), its operations' `triggered_by` and its personal

@@ -5169,6 +5169,11 @@ session ID, never the ID; of a verdict `repo`, `number`, `head_sha`, `outcome`, 
 `created_at`), written by the wipe before it deletes the task's rows and read by `agent_runner.reviews.store` next to
 the live `runner.operation` rows) and added columns are listed in
 [`../spec-deviations.md`](../spec-deviations.md#02-data-model).
+Runner migration `20270102123400_subagent_kept_result` (ADR-088 amendment PR-5819) adds two columns.
+`subagent_instruction.final_text` (`text`, nullable) is the result text of the instruction as `get_subagent_result` answers it, cut to 64 KiB and sealed with the key of the child's task (`agent_runner.taskseal.wrap_text`).
+It is written when the end of the instruction's turn is handled and is NULL for a turn without a message and for an older row; it is the only text of a row, and the instruction's prompt is never kept.
+`session.guest_stop_owed` (`boolean`, not null, default false) marks a child session that ended while its VM did not run, until its guest was told of the end once the VM runs again (`05-runner.md` §13).
+The wipe of a closed task deletes both with the rows of its sessions.
 
 ## 5. Guest journal (SQLite, `/var/lib/agent-guest/journal.db`, owner root (the `agent-guest-control` process), 0600; the unprivileged `agent-guest-api` process writes only through `api.sock`)
 

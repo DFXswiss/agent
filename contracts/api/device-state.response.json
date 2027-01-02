@@ -964,6 +964,11 @@
                 "const": true,
                 "description": "ADR-093 addendum PR-5503, only on a suspended child: a job is reported running (jobs of a session_transition) for a session at any depth below it, on any device, that neither ended nor is ending. The end of the child would end that session and its job, so the device does not end it before its outdated VM moves; parent_rests is then absent. Absent: no such job is reported, or an older hub that does not say it"
               },
+              "end_keeps_jobs": {
+                "type": "boolean",
+                "const": true,
+                "description": "ADR-088 amendment PR-5819 (ADR-5806 section 3), only on a stopping child: the hub ended it because its job is done, and that end ends no running job. The device stops the child only once no job runs or starts that its end would end - in a work VM the end deletes, for a session below it, or as a test run of one of them - and leaves it as it is until then (05-runner.md section 13). Absent: every other stop, which is carried out at once, also once the task closed, the parent ends or ended, or a person or the parent stopped the child meanwhile; or an older hub that does not say it"
+              },
               "retry_of": {
                 "$ref": "../common.json#/$defs/uuid",
                 "description": "SUBAGENT-RETRY: this child placed here is the hub's next attempt of a subagent a device refused for lack of capacity or whose start there did not come up (START-CONFIRMED); the first child of the chain, whose session ID the parent's subagent.instruct may name. Absent for every other session"

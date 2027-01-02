@@ -81,12 +81,12 @@ The central model relay ([ADR-538](538-a-runner-is-only-hardware.md) section 3a)
 
 - **An operator switches the relay on.**
   Production runs no relay today ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md)).
-  Switching it on is not limited to test runs: it changes the model access of every session of the platform with a boot key, whose start then fails without a grant ([central-executor.md section 13.8](../runbooks/central-executor.md)).
+  Switching it on is not limited to test runs: it changes the model access of every session of the platform with a boot key, whose start then fails without a grant ([central-executor.md section 13](../runbooks/central-executor.md)).
 - **The hub places the test runs.**
   It does so where the switch `placed_test_runs` of `src/agent_hub/features.json` is on; ADR-1776 section 9 names what has to be shown before it is switched on.
   This decision adds no switch and changes none.
 - **The streams of the providers end as expected.**
-  An operator checks with real streams of every provider that each names its input tokens and ends with `message_stop` ([central-executor.md section 13.8](../runbooks/central-executor.md)): an answer without them uses up the limit of its run.
+  An operator checks with real streams of every provider that each names its input tokens and ends with `message_stop` ([central-executor.md section 13](../runbooks/central-executor.md)): an answer without them uses up the limit of its run.
 - **Hub, runners and work image are of this release**: the hub first, then every platform device and the central executor, then the work image with helper version 10.
 
 Until the relay is on, the hub places the test runs and the release is everywhere, a run that names `model` fails with a sentence that says which part is missing, and every other run is as before.
