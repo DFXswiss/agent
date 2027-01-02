@@ -548,6 +548,7 @@ So is a new `AGENT_RUNNER_*` setting of a runner device that names a credential 
 Each of these is a defect:
 
 - A change runs the browser of a login anywhere but in an ordinary work VM of a runner device, of the kind every task session gets, or lets a login pass over the queue of its device.
+  The link of a login that a person opens in their own browser, as on a device without work VMs, is no browser of a login in this sense and no defect (ADR-538 section 2a).
 - A change adds or extends a separate kind of login VM, or gives logins an image, a size, a proxy or a list of destinations of their own.
 - A change gives logins a capacity bound of their own: a limit of their memory, a limit of how many run at the same time, or a pool or queue beside the one of the work VMs.
   A limit on how often the platform repeats its own login after failures is no such bound and no defect.
@@ -555,6 +556,7 @@ Each of these is a defect:
 - A change adds or extends a login container, on any host.
 - A change brings the login program, the token or the password of the mailbox into the VM, or leaves a token, a mailbox password or a code in a log or in a rest of the VM.
 - A change keeps the VM of a login after the login ended, failed or was cancelled, or hands it to a session or to the warm pool.
+- A change lets a login wait at a check for humans without opening the native screen of its work VM to the person, as the takeover of a session's browser does; or it lets the platform answer, automate or get past such a check, hide that a browser is automated or fake the identity of a browser.
 
 Not a defect: code of the central executor (ADR-538 §1), also where it reuses handlers that live in `src/agent_runner` today, as long as it never runs on a device that provides VMs for the sessions and the work of the platform; fixes of the functions that devices of an organization have under the recorded exception of ADR-538 §6 until D-538-1 (no extension, E-78);
 that exception no longer covers subscriptions (E-95: only the central executor measures and renews them and, among devices, reads an organization's key, except a runner device that serves a login of that organization's subscription, for as long as the login cannot be stored without the key, ADR-538 section 2a);
