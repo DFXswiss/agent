@@ -28,10 +28,10 @@ It rests on searches over every package named below and on reading the code of t
 ### mergepolicy
 
 - `mergepolicy/constraints.py:330` `publish`
-  - Agent: with an identity of its own, its settings event has another author than the user, so the publication is refused `409 conflict` `not_settings_author`.
+  - Agent before: with an identity of its own, its settings event had another author than the user, so the publication was refused `409 conflict` `not_settings_author`.
   - Person: the publication is kept.
-  - Effect: the saved settings of the workgroup show new merge constraints that the hub never applies, and finished pull requests wait with `constraints_unjudged`.
-  - Verdict: `unintended`, repaired by #4743.
+  - Effect before: the saved settings of the workgroup showed new merge constraints that the hub never applied, and finished pull requests waited with `constraints_unjudged`.
+  - Verdict: `unintended`; **repaired** by #4743: the publication is kept for the person's connected agent as well.
 - `mergepolicy/routes.py:52`, `mergepolicy/constraints.py:389` `publish_user`
   - Agent: only an agent that acts as a session is refused `mode_needs_instruction`.
   - Verdict: `not full access`.
@@ -118,7 +118,7 @@ It rests on searches over every package named below and on reading the code of t
   - Person: starts the release review or the security review of a release pull request when they hold a live grant for `main`.
   - Effect: an agent asked to start a review of a release cannot do it, and the person has to click in the web page.
   - Verdict: `kept for the person today, to be opened`, group B (B6); **repaired** at the hub by #4749 in `tasks/service.py` `_check_review`, which refuses only an agent that acts as a session.
-  - What is left: the tool has no command of its own for it yet, only `api POST /v1/tasks`.
+  - The tool's commands, **repaired** by #5506: `release reviews` shows the state and `release review-start` starts a review.
 - `tasks/service.py:595` `_canary_of` (`POST /v1/tasks` with `release_request`)
   - Agent: only an agent that acts as a session is refused; a connected agent creates the canary once the approval of the person exists.
   - Verdict: `not full access`.
@@ -248,10 +248,10 @@ It rests on searches over every package named below and on reading the code of t
 
 ## Unintended restrictions
 
-- `mergepolicy/constraints.py:330` `publish`, repaired by #4743
+- `mergepolicy/constraints.py:330` `publish`, **repaired** by #4743
   - Route: `PUT /v1/workgroups/{wg}/merge-constraints`, also when the command that saves the settings of a workgroup calls it.
-  - Effect: the constraints an agent with an identity of its own saved never apply, and pull requests wait with `constraints_unjudged`.
-  - Repair: resolve the stored author to its person before the comparison, as `tasks/queue.py:259` does, and bring the module's description in line.
+  - Effect before: the constraints an agent with an identity of its own saved never applied, and pull requests waited with `constraints_unjudged`.
+  - Repair: a person also sets the constraints of an event their own connected agent wrote (`_own_agent` reads whose agent it is from `hub.agent`), and the module's description says so.
 
 - Ready in a repository the hub keeps no facts of, group C (C3): `operations/readying.py:754`
   - Operation: `github.update_pull_request` with `draft` false, refused with `ready_rule=not_coordinated`; `github.merge` then answers `merge_unsupported`, because the pull request is still a draft.

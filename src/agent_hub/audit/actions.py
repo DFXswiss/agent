@@ -127,6 +127,8 @@ AUDIT_ACTIONS = frozenset(
         "read.platform.operations",  # ADR-4753: the operations page
         "ops.log_access",  # ADR-4753: whether the log store answers the hub, on change
         "branch.red",  # ADR-4679: a listed branch turned red, for another cause, or green again
+        "branch.repair",  # ADR-4983: a step of the repair the hub orders for a cause of a red branch
+        "org.repair_owner",  # ADR-4983: who owns the tasks the hub creates for it
         "github.quota_wait",  # ADR-1914: every wait for a GitHub quota is a defect
         "github_hook.create",
         "github_hook.retire",
@@ -310,6 +312,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.person_acts",  # ADR-3726
         "read.org.person_act",  # ADR-3819
         "read.org.release_reviews",  # the review buttons of a release (`agent_hub.release.review_page`)
+        "read.me.release_reviews",
         "task.due",
         "read.org.topic.timeline",
         "task.model_consent",
@@ -626,6 +629,8 @@ AUDIT_ACTIONS = frozenset(
         "read.stream.browser",
         "vnc.connect",
         "vnc.close",
+        "browser_operate.connect",
+        "browser_operate.close",
         "terminal.connect",
         "terminal.close",
         "run_stream.connect",

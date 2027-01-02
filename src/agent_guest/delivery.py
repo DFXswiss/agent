@@ -104,7 +104,7 @@ from agent_guest import orchestrator, sessions, tmux, toolsready
 from agent_guest.clock import iso_ms
 from agent_guest.control import ControlContext
 from agent_guest.journal import JournalError
-from agent_guest.prompts import attempt_of, holds_turn, prompt_digest, prompt_record, withdraw, withdraw_stale
+from agent_guest.prompts import attempt_of, drop, prompt_digest, prompt_record, withdraw, withdraw_stale
 from agent_guest.state import Session
 
 TYPED_MAX = 200
@@ -529,22 +529,12 @@ class Delivery:
 
     def _drop(self, session_id: str, prompt_id: str) -> None:
         """The prompt was held for a working session that was suspended meanwhile (a credit or model pause interrupts
-        and suspends it) and is still suspended at the end of the wait: its unused registration is withdrawn without a
-        refusal, so the runner hands it over again with the resume (``agent_runner.prompts.deliver``: a ``typed`` row
-        of a suspended session); a refusal would end the instruction for good. A resume that is still starting is
-        waited for without limit (``_wait_ready``), so this worker types it once the resumed agent is ready. A
-        continuation (a row that holds a turn) is no instruction a resume hands again, and its registration again
-        finds no row (``prompts``): it is refused ``delivery_failed`` instead, so the runner settles it ``held`` and
-        the hub's next listing hands it over anew (Review 1 of #2335 at 820195a, finding 2)."""
+        and suspends it) and is still suspended at the end of the wait: ``prompts.drop``, so the runner hands it over
+        again with the resume. A resume that is still starting is waited for without limit (``_wait_ready``), so this
+        worker types it once the resumed agent is ready."""
         with self._lock:
             self._queued.discard((session_id, prompt_id))
-        at = iso_ms(self.context.journal.clock.now())
-        with self.context.journal.transaction() as db:
-            held = holds_turn(db, session_id, prompt_id)
-            attempt = attempt_of(db, session_id, prompt_id)  # named in its refusal (`prompts`, #2335)
-            if withdraw(db, session_id, prompt_id) and held:
-                body = prompt_record("prompt_refused", prompt_id, at, attempt, "delivery_failed")
-                self.context.journal.insert(db, "session.state", body, session_id)
+        drop(self.context.journal, session_id, prompt_id)
 
     def _settle(self, session_id: str) -> bool:
         """After an ``interrupt`` of the session: wait the rest of ``INTERRUPT_SETTLE_SECONDS`` once; True when it

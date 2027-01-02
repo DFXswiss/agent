@@ -9,6 +9,8 @@ import logging
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
@@ -128,11 +130,23 @@ def test_a_value_beside_a_disturbance_is_left_out(tmp_path: Path, monkeypatch: p
     assert (found["outcome"], found["reason"]) == ("lost", "disturbed")
 
 
+LEFT_RUNNING = "(touch begun; until [ -e over ]; do sleep 0.1; done; touch late) & sleep 30"
+"""A command with a descendant in the background that leaves `late` once the test says that the command is over."""
+
+
+def ended_with_its_descendant(root: Path) -> bool:
+    """Whether the descendant of `LEFT_RUNNING` began and did not outlive the command."""
+    (root / "over").touch()
+    time.sleep(1.0)  # ten times what the descendant would need
+    return (root / "begun").exists() and not (root / "late").exists()
+
+
 def test_the_time_limit_ends_a_command_with_what_it_started(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    root = repository(tmp_path / "repo", long="(sleep 30; touch late) & sleep 30", after="echo 'ran 1 green'")
-    monkeypatch.setenv("AGENT_CI_SECONDS", str(program.RESERVE_S + 1.5))  # below the order's limit
+    root = repository(tmp_path / "repo", long=LEFT_RUNNING, after="echo 'ran 1 green'")
+    monkeypatch.setenv("AGENT_CI_SECONDS", str(program.RESERVE_S + 3.0))  # below the order's limit
     found = program.work(order("test", "long", "after"), root)
     assert found == {"outcome": "lost", "reason": "time_up", "rows": []}
+    assert ended_with_its_descendant(root)
     # also when it was the last row, whatever it printed until then
     root = repository(tmp_path / "last", long="echo 'ran 1 green'; sleep 30")
     assert program.work(order("test", "long"), root) == {"outcome": "lost", "reason": "time_up", "rows": []}
@@ -150,6 +164,79 @@ def test_without_a_prepared_vm_nothing_is_measured(
         (root / ".agent/measuring.json").write_text(definition, encoding="utf-8")
     assert start(tmp_path, root, order("test", "green")) == {"outcome": "lost", "reason": reason, "rows": []}
     assert not (root / "ran").exists()
+
+
+def asking(root: Path, ready: str, **runs: str) -> Path:
+    """A repository whose command `ready` says whether the VM itself still works."""
+    repository(root, **runs)
+    file = root / ".agent/measuring.json"
+    given = json.loads(file.read_text(encoding="utf-8"))
+    file.write_text(json.dumps(given | {"ready": ready}), encoding="utf-8")
+    return root
+
+
+GREEN, RED = "echo 'ran 1 green'", "echo 'ran 2 red'; exit 1"
+GREEN_ROW = {"list": "test-results", "entry": "green", "line": "ran 1 green", "verdict": "pass"}
+RED_ROW = {"list": "test-results", "entry": "red", "line": "ran 2 red", "verdict": "fail"}
+
+
+def test_a_red_run_in_a_vm_that_failed_has_no_result(tmp_path: Path) -> None:
+    root = asking(tmp_path / "repo", "echo asked >> ran; exit 1", green=GREEN, red=RED, after=GREEN)
+    found = start(tmp_path, root, order("test", "green", "red", "after"))
+    assert found == {"outcome": "lost", "reason": "setup_failed", "rows": [GREEN_ROW]}
+    assert (root / "ran").read_text(encoding="utf-8") == "prepared\ntest green\ntest red\nasked\n"
+
+
+def test_a_red_run_in_a_vm_that_works_is_a_result(tmp_path: Path) -> None:
+    root = asking(tmp_path / "repo", "echo asked >> ran", red=RED, green=GREEN)
+    found = start(tmp_path, root, order("test", "red", "green"))
+    assert found == {"outcome": "done", "reason": None, "rows": [RED_ROW, GREEN_ROW]}
+    assert (root / "ran").read_text(encoding="utf-8") == "prepared\ntest red\nasked\ntest green\n"
+
+
+def test_only_a_red_test_run_asks_whether_the_vm_works(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = asking(tmp_path / "repo", "touch asked; exit 1", green=GREEN, slow="echo '1 took ms=500.1'")
+    assert program.work(order("test", "green"), root) == {"outcome": "done", "reason": None, "rows": [GREEN_ROW]}
+    monkeypatch.setattr(program, "own_work", lambda _root: 1.0)
+    found = program.work(order("time", "slow", name="response-times"), root)
+    assert (found["outcome"], [row["verdict"] for row in found["rows"]]) == ("done", ["fail"])
+    assert not (root / "asked").exists()
+
+
+def test_without_the_command_a_red_run_is_a_result(tmp_path: Path) -> None:
+    root = repository(tmp_path / "repo", red=RED)
+    assert start(tmp_path, root, order("test", "red")) == {"outcome": "done", "reason": None, "rows": [RED_ROW]}
+
+
+def test_a_vm_that_does_not_answer_in_time_failed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert program.READY_LIMIT_S <= program.RESERVE_S / 2  # the report keeps its time, also after a run at the limit
+    monkeypatch.setattr(program, "READY_LIMIT_S", 3.0)
+    root = asking(tmp_path / "repo", LEFT_RUNNING, red=RED)
+    assert program.work(order("test", "red"), root) == {"outcome": "lost", "reason": "setup_failed", "rows": []}
+    assert ended_with_its_descendant(root)
+
+
+@pytest.mark.parametrize(
+    ("module", "name", "before"),
+    [(tempfile, "TemporaryFile", 6), (subprocess, "Popen", 3)],  # of the setup and the two rows
+)
+def test_a_vm_that_cannot_start_the_command_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, module: ModuleType, name: str, before: int
+) -> None:
+    """The rows finished before it stay."""
+    root = asking(tmp_path / "repo", "touch asked", green=GREEN, red=RED, after=GREEN)
+    original, calls = getattr(module, name), iter(range(before))
+
+    def failing(*args: Any, **more: Any) -> Any:
+        if next(calls, None) is None:
+            raise OSError(28, "No space left on device")
+        return original(*args, **more)
+
+    monkeypatch.setattr(module, name, failing)
+    found = program.work(order("test", "green", "red", "after"), root)
+    assert found == {"outcome": "lost", "reason": "setup_failed", "rows": [GREEN_ROW]}
+    assert not (root / "asked").exists()
+    assert (root / "ran").read_text(encoding="utf-8") == "prepared\ntest green\ntest red\n"
 
 
 RESULTS = [{"list": "test-results", "line": "ran 1 green"}, {"list": "test-results", "line": "ran 2 red"}]

@@ -124,9 +124,10 @@ Each part that lived in the memory of one process, and its form between two:
   The times are those of the hub's clock; both processes run on one host.
 - **The repositories an installation reaches** come from `hub.installation_reach`, which the hub keeps, so the second process does not list them again.
 - **The changed pull requests** (`pulls.told`, and with it the wake of `pulls.ready`) and the request to decide again (`heads.decide_again`) go over PostgreSQL's `NOTIFY` on the channel `hub_mirror` (`agent_hub.mirror.link`), so an event the reconciliation finds still begins a build at once.
+  A change that names no pull request and only outdates stored views (`pulls.told.outdated`) says so in its message, and the hub wakes `evaluation.decide` alone (#5145).
   The hub's interval stays the safety net for a lost notification, and after each connect the hub looks at everything once.
 - **The repositories of which a listed branch changed** (`agent_hub.pulls.redbranch.told`, [ADR-4679](4679-the-hub-names-a-red-branch-with-its-cause.md)) go over the same channel, so the end of a workflow run or a reconciled branch begins the hub's job `pulls.red_branches` at once.
-  A lost message leaves the branch to that job's sweep of every minute.
+  After a lost connection the hub sweeps every branch at once; a message lost without one leaves the branch to that job's sweep of every minute.
 - **The pull requests whose stored merge level an event may have changed** (`agent_hub.automerge.asked`, [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md)) go over the same channel, so the job `automerge.merge_after` of the hub stores them at once.
 - **The one more read of a repository** whose lost delivery GitHub cannot give any more, or nobody may judge ([ADR-2032](2032-webhook-deliveries-replace-github-reads.md)), is asked for by the ledger's comparison and done by the hub's reader, whose queue lives in the hub's memory.
   The mirror process sends it over the same channel (`pulls.queue.read_repository`); the hub that runs the lanes itself queues it directly, so it is read once in either case.
@@ -159,13 +160,13 @@ The exchanged guards bound the sum: both processes pause at the same reading.
 
 **The connections.**
 
-- The hub: 10 for devices, 10 general, 1 of the live bus, 1 of the duty and at most 8 of the lanes, 30.
+- The hub: 18 for devices (ADR-048, amendment of 2027-01-02), 10 general, 1 of the live bus, 1 of the duty and at most 8 of the lanes, 38.
   The reader's ownership of a read takes one of the general ones while it reads, and the locks of its reconciliations one more while one that an event asked for is under way.
   The general pool does not grow for it: at its limit the reader waits 1 second for that connection and then reads without the lock.
 - The mirror process: at most 8 of the lanes (a job each, the ownership of a read, the locks of the reconciliations under way and the messages) and 1 of the duty, 9, and 18 while two of them run during a release.
 - The relay process of #4674: none.
 
-That is at most 48 of the 97 the database gives (`max_connections` 100, 3 reserved).
+That is at most 56 of the 97 the database gives (`max_connections` 100, 3 reserved).
 While a mirror process runs the lanes, the hub's lane pool rests at one connection.
 
 ## 5. The fold catches up

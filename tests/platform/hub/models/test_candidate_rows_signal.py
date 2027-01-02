@@ -20,7 +20,7 @@ from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.db.pool import transaction
 from agent_hub.models import candidate_rows, jobs
 from agent_hub.orgs.logs import platform_state
-from agent_hub.platform import log as platform_log_module
+from agent_hub.platform import rules as platform_rules
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import verdict
 from tests.platform.hub.models.candidate_support import key_of, owners, seed
@@ -182,9 +182,10 @@ def test_a_failure_of_the_worker_is_logged_and_the_job_repairs_it(
 
 
 def test_the_signal_is_subscribed_by_the_models_area() -> None:
-    from agent_hub.models import signals  # noqa: PLC0415 - the subscribers of the area
+    from agent_hub.models import lists, signals  # noqa: PLC0415 - the subscribers of the area
 
-    assert signals.SUBSCRIBERS[candidate_rows.SIGNAL] == [candidate_rows.on_moved]
+    # the stored model lists the write concerns are computed again as well (ADR-5092)
+    assert signals.SUBSCRIBERS[candidate_rows.SIGNAL] == [candidate_rows.on_moved, lists.on_moved]
 
 
 def test_a_committed_platform_log_append_has_the_platform_lists_built_right_after_the_answer(
@@ -193,7 +194,7 @@ def test_a_committed_platform_log_append_has_the_platform_lists_built_right_afte
     """The route of the platform log (`POST /v1/platform/log`) announces the moved lists after its commit; a refused
     append announces nothing. The scene's devices announce no feature of the platform log; its feature check is not
     what this test is about."""
-    monkeypatch.setattr(platform_log_module, "_require_feature", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(platform_rules, "_require_feature", lambda *_args, **_kwargs: None)
     seed(keys, owners(keys, 1), 2)
     log = PlatformLog()
     log.add("root", pub=b64u_encode(log.root.public_key().public_bytes_raw()))

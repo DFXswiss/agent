@@ -269,7 +269,7 @@ def test_all_items_of_a_pass(watch: Watch) -> None:
     """One item of each kind of the hub's own environment beside the devices; a bare hub measures only itself."""
     bare = replace(watch.hub.config, data_volume_dir=None, backup_status_dir=None, health_subscription_org=None)
     with watch.hub.pool.connection() as connection:
-        found = collect.items(connection, bare, watch.now())
+        found = collect.items(connection, bare, watch.now(), watch.now())
     alone = [item for item in found if item.kind != "device"]
     assert [(item.key, *shown(item)) for item in alone] == [
         ("hub", "ok", GREEN),

@@ -34,6 +34,7 @@ from agent_hub.sessions.derive import RETRY_STARTS_S
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, lock_task, refresh_task, settle_all
 from agent_hub.stream import presence
+from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.tasks import read
 from tests.platform.hub.attention.support import Situation
 from tests.platform.hub.attention.test_task_works import _resting_with_operation, _state
@@ -48,6 +49,7 @@ TASKS = 5
 BATCH = 2
 """The batch the tests set: `TASKS` tasks then take three batches, as more than ten take several of ten."""
 IDLE, WORKING, SILENT = ("idle", None), ("working", None), ("unknown", "device_silent")
+WAITS_FOR_VM = ("pending", "test_vm")
 
 
 def _resting(situation: Situation, count: int = TASKS) -> list[str]:
@@ -232,6 +234,127 @@ def test_a_task_that_is_only_being_woken_follows_the_heartbeat_that_clears_an_of
         assert seen == [[task]]
         assert _state(situation, task) == IDLE  # a wait for the wake is never stored as work
         _finds_nothing(context, caplog)
+
+
+def _stored_after(situation: Situation, task: str, seq: int) -> list[tuple[str, str | None]]:
+    """Every state the hub stored for the task after its transition `seq`, in order."""
+    later = "SELECT state, reason FROM hub.task_transition WHERE task_id = %s AND seq > %s ORDER BY seq"
+    return [tuple(row) for row in situation.desk.rows(later, task, seq)]
+
+
+def _last_transition(situation: Situation, task: str) -> int:
+    ((seq,),) = situation.desk.rows("SELECT max(seq) FROM hub.task_transition WHERE task_id = %s", task)
+    return int(seq)
+
+
+def _pushed(published: MemoryPublisher, task: str) -> list[tuple[str, str | None]]:
+    """The state and the reason of every `task` frame of the task the hub pushed, in order."""
+    frames = [item.data for item in published.items() if item.frame == "task"]
+    return [(frame["state"], frame["state_reason"]) for frame in frames if str(frame["task_id"]) == task]
+
+
+def test_a_resting_task_whose_accepted_test_waits_for_its_vm_is_never_working_when_its_device_returns(
+    situation: Situation,
+    bound: None,
+    published: MemoryPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """KONZEPT E-106 on the event path of the heartbeat (the second review of the pull request that put the
+    announcement back): the main session ended its turn, and its `test.run` is `accepted` and only waits for a VM. A
+    heartbeat that clears an offline time announces the device and the task follows by that event, but a wait is
+    never stored and never pushed as work: the task is `pending` with the cause `test_vm`, before and after the
+    return. The counterpart: once the runner reports that the command runs, the task works, and the same return of
+    the device stores and pushes it as `working`."""
+    task, session = situation.working()
+    situation.hub.clock.advance(1)
+    operation, _answer = situation.ops.decide(session, "test.run")
+    situation.step(session, "idle")
+    assert situation.ops.state(operation) == "accepted"
+    assert _state(situation, task) == WAITS_FOR_VM
+    assert situation.kind(task) == WAITS_FOR_VM
+    hub: HubHarness = situation.hub
+    context = hub.app.state.hub
+    device = situation.scene.device
+    seen = _batches(monkeypatch, session_signals)
+    announced = _announcements(monkeypatch)
+    key = device_key(hub.keys, device, situation.desk.org)
+
+    def away_and_back(socket: Any, expected: tuple[str, str | None]) -> None:
+        """The device row says the device is away, the task is unknown, and the heartbeat brings it back."""
+        _offline_unseen(situation)
+        assert session_signals.follow_device(context, UUID(device.id)) == 1
+        assert _state(situation, task) == SILENT
+        before = _last_transition(situation, task)
+        published.clear()
+        seen.clear()
+        announced.clear()
+        socket.heartbeat()
+        assert wait_for(lambda: _state(situation, task) == expected)
+        notification_signals.wait()
+        assert announced == [(UUID(device.id), True)]
+        assert seen == [[task]]
+        # exactly one state was stored for the return, the one the derivation gives, and no frame pushed another one
+        assert _stored_after(situation, task, before) == [expected]
+        pushed = _pushed(published, task)
+        assert pushed
+        assert set(pushed) == {expected}
+        _finds_nothing(context, caplog)
+
+    with live_hub(hub, free_port(LIVE_PORT_OFFSET)) as live:
+        socket = live.device(key)
+        assert socket.hint()["type"] == "hello"
+        notification_signals.wait()
+        away_and_back(socket, WAITS_FOR_VM)
+        assert situation.kind(task) == WAITS_FOR_VM
+        ((waits,),) = situation.desk.rows("SELECT waits FROM hub.task WHERE id = %s", task)
+        assert [(wait["cause"], wait["operation_id"]) for wait in waits] == [("test_vm", operation)]
+        # the run really runs: the runner's report alone makes the task work
+        statuses = situation.ops.step(operation, "executing", test_vm="running")
+        assert [status for _seq, status, _error in statuses] == ["ok"]
+        assert _state(situation, task) == WORKING
+        assert situation.kind(task) == ("working", "operation")
+        away_and_back(socket, WORKING)
+        assert situation.kind(task) == ("working", "operation")
+
+
+def test_the_comparison_corrects_a_task_whose_signal_is_still_queued_and_the_subscriber_finds_it_settled(
+    situation: Situation, bound: None, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A healthy signal can still wait in the queue of the notification worker when the comparison of the job wins the
+    audit lock: the comparison corrects the task and logs a lag, whose line names both causes and claims no proven
+    loss. The queued work then runs, reads the task and finds nothing left to store."""
+    task, _operation = _resting_with_operation(situation)
+    context = situation.hub.app.state.hub
+    device = UUID(situation.scene.device.id)
+    seen = _batches(monkeypatch, session_signals)
+    gate = threading.Event()
+
+    def busy(_context: Any) -> None:
+        gate.wait(30)
+
+    assert notification_signals.queue(busy)
+    try:
+        _offline_unseen(situation)
+        presence.announce_presence(device, False)  # the signal is emitted and its work waits behind the busy worker
+        assert device in session_signals._pending
+        with caplog.at_level(logging.WARNING, logger="agent_hub.operations"):
+            assert operation_jobs.settle_lagging(context) == 1
+        assert _state(situation, task) == SILENT
+        assert seen == []  # the subscriber has not run yet
+    finally:
+        gate.set()
+    (line,) = _lagging_lines(caplog)
+    assert f"tasks={task}:" in line
+    assert "the signal of the change was still queued or the event path lost it" in line
+    assert "defect" not in line
+    before = _last_transition(situation, task)
+    notification_signals.wait()
+    assert seen == [[task]]
+    assert session_signals._pending == set()
+    assert _stored_after(situation, task, before) == []
+    assert _state(situation, task) == SILENT
+    _finds_nothing(context, caplog)
 
 
 def test_a_heartbeat_clears_an_offline_time_only_for_the_connection_of_the_device(situation: Situation) -> None:
@@ -851,8 +974,8 @@ def test_the_stop_of_a_subagent_and_an_ended_main_session_are_no_refused_last_tu
     situation.step(session, "idle")
     situation.step(child, "idle", "model_overloaded")
     body = _get(situation, task)
-    # the runner's report of the continuation is still expected: the task keeps the reason of the stop (ADR-4686)
-    assert (body["task"]["state"], body["task"]["state_reason"]) == ("idle", "model_overloaded")
+    # the runner's report of the continuation is still expected: the task waits for nothing else (ADR-4759)
+    assert (body["task"]["state"], body["task"]["state_reason"]) == ("pending", "model_retry")
     assert body["main_stop"] is None
     # the main session's own refusal is named, and its end takes it away
     situation.step(session, "working")

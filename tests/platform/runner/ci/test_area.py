@@ -54,7 +54,6 @@ from agent_runner.operations.extensions import OperationFailed
 from agent_runner.orgs.keys import store_scope_key
 from agent_runner.sessions import records as session_records
 from agent_runner.sessions.records import LocalSession
-from agent_runner.store.migrate import migrate
 from agent_runner.workvm import records
 from agent_runner.workvm.billing_vms import work_vms
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
@@ -115,9 +114,8 @@ def head_archive() -> bytes:
 
 
 @pytest.fixture
-def world(runner_dsn: str, tmp_path: Path) -> World:
-    assert migrate(runner_dsn).status == "applied"
-    return World(dsn=runner_dsn, tmp=tmp_path)
+def world(migrated_dsn: str, tmp_path: Path) -> World:
+    return World(dsn=migrated_dsn, tmp=tmp_path)
 
 
 @pytest.fixture
@@ -363,7 +361,10 @@ def test_an_undecided_find_counts_once_the_other_session_is_excluded(world: Worl
                     " VALUES (%s, %s, %s, %s, 'example-org:feature', 'develop', %s)",
                     (posts[repo], uuid7(), OTHER_OWNER.session_id, repo.lower(), START),
                 )
+        told: list[str] = []
+        area.decided = lambda: told.append("told")
         assert await owner(REPO) is None
+        assert told == []
         async with area.db.connection() as conn:
             await creations.end(conn, posts[REPO], "refused")
             await creations.end(conn, posts["example-org/lost"], "sent")
@@ -372,6 +373,7 @@ def test_an_undecided_find_counts_once_the_other_session_is_excluded(world: Worl
         assert await owner(REPO) == OWNER  # settled once, and stays
         assert await owner("example-org/lost") is None
         assert await owner("example-org/theirs") is None
+        assert told == ["told"]  # once, by the question that decided it: the hub learns it at once
 
     _run(world, body)
 

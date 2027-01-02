@@ -959,6 +959,11 @@
                 "const": true,
                 "description": "ADR-093 addendum PR-4761, only on a suspended child: the hub's decision that its parent and every ancestor rest (suspended, ending, ended or unknown to the hub) and that no prompt, no instruction and no continuation of a turn waits for one of them or for the child. The device ends such a child before its outdated VM moves, also when it does not know the parent (05-runner.md section 3.6 step 0). Absent: the parent may instruct the child, or an older hub that does not decide it; the device then judges only a parent it knows itself"
               },
+              "jobs_below": {
+                "type": "boolean",
+                "const": true,
+                "description": "ADR-093 addendum PR-5503, only on a suspended child: a job is reported running (jobs of a session_transition) for a session at any depth below it, on any device, that neither ended nor is ending. The end of the child would end that session and its job, so the device does not end it before its outdated VM moves; parent_rests is then absent. Absent: no such job is reported, or an older hub that does not say it"
+              },
               "retry_of": {
                 "$ref": "../common.json#/$defs/uuid",
                 "description": "SUBAGENT-RETRY: this child placed here is the hub's next attempt of a subagent a device refused for lack of capacity or whose start there did not come up (START-CONFIRMED); the first child of the chain, whose session ID the parent's subagent.instruct may name. Absent for every other session"
@@ -975,7 +980,7 @@
               "jobs": {
                 "type": "boolean",
                 "const": true,
-                "description": "ADR-631 section 5, only with parent_elsewhere: the hub keeps a job of this child reported running (jobs of its session_transition); the device reports again while this differs from its own work VM jobs. Absent: none reported"
+                "description": "ADR-631 section 5, only with parent_elsewhere: the hub keeps a job of this child, or of a session below it on this device, reported running (jobs of its session_transition); the device reports again while this differs from its own work VM jobs. Absent: none reported"
               },
               "access": {
                 "$ref": "../common.json#/$defs/access_order",
@@ -2236,7 +2241,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "contexts interface version: 1 the limits and size with a chunk upload; 2 (ADR-072 addendum 2026-12-12) also session.context_restored with workspace git or git_unsaved and unsaved, stored as context_reason workspace_from_git or workspace_unsaved - a runner names them only to a hub with api 2 or more, else full or partial without unsaved; 3 (ADR-4681 section 8) also the outbox audit session.rest, which a runner sends only to a hub with api 3 or more"
+              "description": "contexts interface version: 1 the limits and size with a chunk upload; 2 (ADR-072 addendum 2026-12-12) also session.context_restored with workspace git or git_unsaved and unsaved, stored as context_reason workspace_from_git or workspace_unsaved - a runner names them only to a hub with api 2 or more, else full or partial without unsaved; 3 (ADR-4681 section 8) also the outbox audit session.rest, which a runner sends only to a hub with api 3 or more; 4 (ADR-4681 section 8) also attaches in session.rest and the header Agent-Terminal-Attach of a terminal tunnel - to a hub with api 3 a runner names no attaches and unknown instead of git"
             },
             "max_object_bytes": {
               "$ref": "../common.json#/$defs/count"
@@ -2578,7 +2583,7 @@
         "ci_checks": {
           "type": "array",
           "maxItems": 1000,
-          "description": "ADR-1316 P11b (agent_hub.cicontrol, only for a runner that announced ci.hub_check): the checks of the hub's own CI queue placed on this device that have not ended - ID, workgroup, cores, state, the hub's cancel, the run of its head, who bears it, the check with its command from the base branch, the head, and GitHub's short-lived download link of the head's code (null until the hub fetched it, and once the device claimed the check); absent otherwise",
+          "description": "ADR-1316 P11b (agent_hub.cicontrol, only for a runner that announced ci.hub_check): the checks of the hub's own CI queue placed on this device that have not ended - ID, workgroup, cores, state, the hub's cancel, the run of its head, who bears it, the check with its command from the base branch, the head, GitHub's short-lived download link of the head's code (null until the hub fetched it, and once the device claimed the check), and in `base` the merge base of the head with its base branch and the link of its code (null as long as `url` is null; absent from a hub before PR-5140); absent otherwise",
           "items": {
             "type": "object",
             "properties": {
@@ -2724,6 +2729,32 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 4096
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "base": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "sha": {
+                        "type": "string",
+                        "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+                      },
+                      "url": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 4096
+                      }
+                    },
+                    "required": [
+                      "sha",
+                      "url"
+                    ],
+                    "additionalProperties": false
                   },
                   {
                     "type": "null"

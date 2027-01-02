@@ -7,7 +7,7 @@ import asyncio
 import contextlib
 import dataclasses
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -30,6 +30,7 @@ from agent_hub.health.backup import (
     LAST_RUN_TIMESTAMP,
     LAST_SUCCESS_TIMESTAMP,
     MAX_STATUS_BYTES,
+    MAX_STATUS_OPENS,
     NEXT_DUMP_BYTES,
     NEXT_FULL_BYTES,
     PRUNABLE_BYTES,
@@ -512,7 +513,7 @@ def test_read_status_read_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
         raise OSError("read failed")
 
     # only the module's view of `os` changes, never the process's `os.read`
-    fake_os = SimpleNamespace(open=os.open, fstat=os.fstat, read=failing_read, close=os.close)
+    fake_os = SimpleNamespace(**{**vars(os), "read": failing_read})
     monkeypatch.setattr(backup, "os", fake_os)
     assert read_status(tmp_path) is None
 
@@ -540,10 +541,30 @@ def test_read_status_closes_every_descriptor(tmp_path: Path, monkeypatch: pytest
     def failing_read(_descriptor: int, _size: int) -> bytes:
         raise OSError("read failed")
 
-    fake_os = SimpleNamespace(open=os.open, fstat=os.fstat, read=failing_read, close=os.close)
+    fake_os = SimpleNamespace(**{**vars(os), "read": failing_read})
     monkeypatch.setattr(backup, "os", fake_os)
     for _ in range(20):
         assert read_status(failing) is None
+    assert open_descriptors() == before
+
+
+@pytest.mark.parametrize("replaced", [MAX_STATUS_OPENS - 1, MAX_STATUS_OPENS])
+def test_read_status_of_a_file_replaced_again_and_again(tmp_path: Path, replaced: int) -> None:
+    """A replaced file is read again, each time with one open descriptor; at the bound nothing is read (`unknown`)."""
+    write_status(tmp_path, gauges())
+    before = open_descriptors()
+    seen: list[int] = []
+
+    def opened() -> None:
+        seen.append(open_descriptors() - before)
+        if len(seen) <= replaced:
+            new = tmp_path / "new"
+            new.write_text(status_text(gauges(free=len(seen))), encoding="utf-8")
+            new.replace(tmp_path / STATUS_FILE)
+
+    found = read_status(tmp_path, opened)
+    assert found == (gauges(free=replaced) if replaced < MAX_STATUS_OPENS else None)
+    assert seen == [1] * MAX_STATUS_OPENS
     assert open_descriptors() == before
 
 
@@ -656,19 +677,21 @@ def test_job_times_the_state_from_the_end_of_its_read(
     clock = MovingClock()
     write_status(tmp_path, gauges())
 
-    def slow(directory: Path) -> dict[str, int] | None:
+    def slow(directory: Path, opened: Callable[[], None]) -> dict[str, int] | None:
+        found = read_status(directory, opened)
         clock.advance(20)
-        return read_status(directory)
+        return found
 
     monkeypatch.setattr(backup, "read_status", slow)
     health_jobs.refresh_backup_state(job_context(tmp_path, clock))
     assert states.served(tmp_path, clock()) == Served(backup_state(gauges(), clock()), 60)
+    assert states.served(tmp_path, clock()).read_at == NOW  # two reads are told apart by when each opened the file
 
 
 def test_job_without_setting_reads_nothing(states: StateStore, monkeypatch: pytest.MonkeyPatch) -> None:
     """Without `AGENT_HUB_BACKUP_STATUS_DIR` the job reads no file and stores nothing."""
 
-    def no_read(directory: Path) -> None:
+    def no_read(*_args: Any) -> None:
         raise AssertionError("read without a setting")
 
     monkeypatch.setattr(backup, "read_status", no_read)
@@ -682,7 +705,7 @@ def test_job_an_error_of_the_read_is_unknown(
     """An exception of the read is the stored state `unknown`; the job itself never fails for it, so the runner
     counts a successful run and goes on."""
 
-    def broken(directory: Path) -> None:
+    def broken(*_args: Any) -> None:
         raise OSError("stalled")
 
     monkeypatch.setattr(backup, "read_status", broken)
@@ -727,7 +750,7 @@ def test_route_reads_only_the_store(tmp_path: Path, states: StateStore, monkeypa
     context: Any = job_context(tmp_path, clock)
     health_jobs.refresh_backup_state(context)
 
-    def hung(directory: Path) -> None:
+    def hung(*_args: Any) -> None:
         raise AssertionError("the route read the file")
 
     async def no_thread(*_args: Any) -> None:

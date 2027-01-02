@@ -82,16 +82,43 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 - A write of the record that keeps the login is no renewal: a new name, a new key of its envelope or a transfer.
   The record keeps the time its login was written beside the time of its last write (`login_at`, `login_kept_version` of `hub.credential`, `agent_hub.credentials.records.LOGIN_AT`).
   A new order for the record the provider refused is no renewal either.
-  A renewal a device stores without naming it as one counts as a write that keeps the login; then a reading or an answered request shows that the login works.
+  A renewal an older runner stores without naming it as one keeps the time of the login too, because the hub cannot tell it from such a write; then a reading or an answered request shows that the login works.
+  It shows that also when the `blocked` limit was made for an earlier version with the same login (`agent_hub.models.limits._SAME_LOGIN`).
+  Where the limit ended with such a write, or stayed under the key of a former owner, its row is never changed again: the newest reading the hub keeps of the record shows it, when it is readable and from after the stop (`agent_hub.models.refused_login._read_at`).
+  The time of a reading is never taken as later than the time the hub received it (`shown_at` of `hub.quota_snapshot` and `hub.subscription_quota`), because the clock of a device may run fast and date a reading from before the refusal after it.
+  Of a reading the hub kept before it kept that time it is not known, so that one shows nothing; the next one does.
+  No fact shows that a login works while any block of the login is confirmed or one is later than the fact: a reading, the end of a block by a reading or an answered request, or the write of the login (`agent_hub.models.limits.doubted`).
+  So a session whose refusal a reading ended is not continued once a newer session confirmed that the provider refuses the login, also after a transfer that took both blocks along as ended ones.
+  A block is confirmed by the time of the login and not by the version, for an own subscription and for one of an organization alike, so a write that keeps the login changes nothing of it.
+  Once one is confirmed, no reading and no answered request ends a later block of that login either (`agent_hub.models.limits._CONFIRMED`).
+  Every block belongs to one record, and only the blocks of a record prove something of its login (`agent_hub.models.limits.OF_RECORD`).
+  The key of an own subscription names its owner, so a block under it names the record it was made for in `identity` of `hub.access_limit`.
+  A block of another record of that owner, one that was marked before or that moved away, confirms nothing of the marked one.
+  When a record changes its access key with a transfer or another use, its newest confirmed block, the end that one followed and its newest end by a reading go along as ended blocks (`agent_hub.models.limits._follow`).
+  So a login the provider really refuses stays refused after a move, and a single refusal ends with the next reading there too.
+  Blocks of own subscriptions from before 2027-01-01 name no record and are not assigned one afterwards, because the hub cannot tell reliably which it was.
+  Such a block holds on, proves nothing, and ends with the next readable reading or with the next stored record, also when it was confirmed before.
+  A login that is really refused then costs one more round until a block that names it is confirmed.
+  After an unnamed renewal of an older runner a confirmed block therefore counts on until a renewal that is named, or a new login.
+  The refused login is the one of the record the session ran on at the stop.
+  For an own subscription or API key that is the record its owner had marked then, also when it was removed or moved since (`agent_hub.models.refused_login.record_of`).
+  What the move did not name, the mark and the kind, is read from the next kept row of the record.
 - The rules that choose an access stay those of `agent_hub.models.access`.
 - The notification worker looks at the waiting tasks after the changes of accesses, so a renewed login continues them without waiting for a job.
-  It looks once for all changes until then, and only after the last of their decisions, because a look before it would read the former orders.
+  It looks after the decisions that waited at the change, because a look before them would read the former orders, and once for all changes until then.
+  Decisions that arrive later never put the look off, however many keep coming; a change behind them gets a look of its own after them.
+  When the job `models.access_pending` leaves the rest of a decision to the worker, it gives the signal of a change again, so a look comes after that rest as well.
   The job `models.refused_logins` (every 300 seconds) is the safety net, and both go round the same tasks page by page (Bounds).
+  Every change makes its first pass itself, whatever the job does at that moment.
+  A change stays noted until the first page of a circle that began after it was looked at without a failure.
 - The hub continues such a session 330 seconds after the stop at the earliest, because the runner tries a renewed login itself within 300 seconds.
 - The person who can renew the login gets one notification `subscription.attention` with the cause `provider_refused`, however many tasks wait for it: the owner of the subscription, or the admins of the organization that owns it.
-- The notification goes out when the hub counts the access as `blocked`, or with the first look of the job 330 seconds after the stop when the login is still the refused one.
-- None is written while one was written since the login became usable last: since it was stored, or since a reading or an answered request ended its block.
+- The notification goes out when the hub counts the refused record as `blocked`, or with the first look of the job 330 seconds after the stop when the login is still the refused one.
+  A block of the record that took its place under the key of its former owner says nothing of it (`agent_hub.models.limits.blocks_record`).
+- None is written while one was written since the login became usable last: since it was stored, or since a reading or an answered request showed that it works.
+  Such a reading also closes the notice of a person who transferred the subscription since, because only its new owner can renew it.
 - Once the login works again its unread notification is marked read, after every change of an access and with the job.
+  It stays open while a later refusal puts in doubt that the login works.
   An open page hears it at once: the same frame that brought the notification comes again with `read_at`, after the commit, and the page takes it out of its count.
   A later refusal of that login gives one new notification, and an unread one of the former login does not hold it back.
 - An access without a subscription record, such as an API key, gives one notification per workgroup to the owner of the task.
@@ -136,6 +163,10 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 - `stop.continues` of the CLI follows the reason of the record, not its category.
 - `diagnose --task` names such a task `task_continues` or `task_needs_person` with the cause and the next step, never `task_running`.
   A refused turn whose record waits for a quota with a known end is `task_continues` with that time: it goes on by itself.
+  So is one whose owner may choose another access before that end (`needs_decision/quota_choice`); a refusal for want of credit never is.
+  While the computer the turn depends on is silent (`hub_next` `unknown`, `pulls_unheard`), nobody knows whether it goes on: `stop.continues` is null, `task wait` does not settle, and `diagnose` answers `task_unknown` or `pulls_unheard`.
+  `diagnose`, `task show` and `task wait` read this from one function (`agent_platform.tasks.provider_stop`), also for a refused turn of a subagent that the task's own row does not name.
+  The class of such a stop is that of the session whose continuation the task waits for; `stop.reason` is null when no session or more than one class comes into question.
 - `get_subagent_result` answers `idle` with the cause and the beginning of the wait for a subagent whose refused turn is still continued.
   The next try it names is the one in force, the end of a hold included, on the same device as on another one; 60 seconds after it none is named.
 - For a subagent on another device the hub names the wait to the parent's device from its own record (`remote_children[].wait`, `agent_hub.sessions.child_wait`).
@@ -166,6 +197,10 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 - The job reads at most 100 tasks per pass from the partial index `task_model_stopped`, and decides each stop in a transaction of its own.
 - A look at the tasks that wait for a login takes 25 tasks per pass, each in transactions of its own, and goes on after a second or behind the decisions queued meanwhile until it saw all of them.
   A change of an access during that adds one more circle, however many changes come.
+  A pass that fails or is stopped moves neither the position nor the note of a change.
+  While a circle is open or a change is noted, the job repeats the failed pass after 1 second, and after twice as long with each further failure in a row, up to its interval.
+  Of two passes from the same page the first one to end moves the position, so a late one neither skips a page of a newer circle nor opens a closed one.
+  While a decision goes on in several pieces, the look waits for at most five more rounds of the queue (`agent_hub.notifications.signals.LAPS_MAX`); then it runs, and once more after the piece that still waits.
   A restart of the hub loses the position alone; the next pass begins anew and writes nothing twice.
 - A session with a refused turn counts for its subscription after a further order for as long as the longest wait of the schedule, 30 minutes, and until 60 seconds after the time its continuation names (`agent_hub.models.assigned`).
 - No step of the two jobs and of their event paths waits long for a lock (`agent_hub.jobs.turns`, [ADR-4716](4716-the-mirror-runs-in-a-process-of-its-own.md) section 7).
@@ -185,8 +220,9 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 - A restarted runner no longer knows which credential was refused, so it tries the one it finds once.
 - The parent's device knows the wait of a subagent on another device as of its last read of the device state; a new time of the next try reaches it with the next read.
 - A turn on another device whose end arrived counts as running until its last outputs settled, at most 30 seconds.
-- The stored state of the task stays `idle` with the class of the refusal while the continuation is due; the record says that it waits.
-  The storage of waits in `task.state` and the record `working/github_wait` belong to the code pull request of E-106.
+- The stored state of the task is `pending` with the reason `model_retry` while the continuation is due and nothing else of the task waits ([ADR-4759](4759-a-wait-has-a-state-of-its-own.md) section 5).
+  Once nothing continues it, the state is `idle` with the class of the refusal; the continuation finds the task in both forms.
+  The record `working/github_wait` belongs to the code pull request of E-106.
 - The record for a silent device of a task without an open pull request (unknown instead of waiting for a person) belongs to the same code pull request.
 - A runner shares an answer only among its own sessions, so each device asks for itself.
 - An access without a key, such as an API key, shares no answer.

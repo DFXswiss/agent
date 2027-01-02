@@ -905,7 +905,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - kind: policy-check, schedule
 - decides: that a child is stopped once its parent ended, and that a suspended child of a resting parent is ended for good when its VM is switched to a new golden (it has no checkpoint and cannot move).
   For a parent without a session row on the device the hub decides whether it rests (`parent_rests` of the device state, ADR-093 addendum PR-4761).
-  A job running in a work VM the child's end would delete keeps the child (ADR-093 addendum PR-5102).
+  A job running in a work VM the child's end would delete keeps the child (ADR-093 addendum PR-5102), and so does one below it on any device (addendum PR-5503).
 - inputs: local session rows of the whole line of ancestors, open prompts and pauses on this device, locks.
 - hub knows today: the outcome (`stopped`); it does not order either end.
 - two devices differ: none in policy; but a subagent is ended because of a maintenance step of the device, which the hub learns only afterwards.
@@ -1011,15 +1011,36 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - risk: low
 
 ### SE-66  When the end of a resting child for a move is held back for a job
-- where: `src/agent_runner/subagents/turns.py` `Turns._jobs`, asked in `rests` and `_release`
-- names: agent_runner.subagents.turns:JOBS_S, agent_runner.subagents.turns:Turns._jobs
+- where: `src/agent_runner/subagents/turns.py` `Turns._ends_with`, asked in `rests` and `_release`, and `Turns._end`; `src/agent_runner/workvm/manager.py` `WorkVms.under_way`, `end_begins`, `_held_for_jobs`
+- names: agent_runner.subagents.turns:JOBS_S, agent_runner.subagents.turns:Turns._ends_with
 - kind: local-state, threshold
-- decides: that a resting child is not ended for the move of its VM while a job runs for it on this device, and that no answer of the work VMs within 5 s, or an unreadable one, counts as a running job.
-- inputs: the jobs of this daemon and the sessions that started them (`WorkVms.job_sessions`), the work VMs the child's end would delete (`WorkVms.ending_with`), their answer to the question for running jobs (`WorkVms.jobs_running`).
-- hub knows today: the jobs the device reports for its sessions; not a job from before a restart of the daemon or one started without waiting, and not which work VMs an end deletes.
+- decides: that a resting child is not ended for the move of its VM while a job runs or starts for it or for a session below it, and that no answer of the work VMs within 5 s, or an unreadable one, counts as a running job.
+  It also decides that no job starts any more for a session whose end for the move has begun, and that the task VM stays after such an end while a job runs in it.
+- inputs:
+  - the sessions below the child on this device (`store.below`), which end with it;
+  - the state of the task's other sessions on this device: one that is `stopping` or has ended does not stay, so the task VM goes with the child (`records.staying_sessions`);
+  - the jobs of this daemon with the session and the VM of each (`WorkVms.runs`), the calls under way that may start one (`WorkVms.job_calls`, `calls`) and the starts and requests in flight (`WorkVms.under_way`);
+  - the work VMs the child's end would delete (`WorkVms.ending_with`) and their answer to the question for running jobs (`WorkVms.jobs_running`);
+  - the hub's word that a job runs below the child on any device (`jobs_below` of the device state, ADR-093 addendum PR-5503).
+- hub knows today: the jobs the device reports for a child whose parent runs elsewhere and for the sessions below that child; not a job from before a restart of the daemon or one started without waiting, and not which work VMs an end deletes.
 - two devices differ: no outcome differs; a child stays only on the device whose work VM runs the job.
 - verdict: stays
 - why: the fact is the state of the device's own work VMs directly before the end, which the hub's word is older than; the device only holds back an end that would destroy running work, and the decision to end the child for the move (SE-58) moves.
+- adr538: none
+- risk: low
+
+### SE-67  Until when the answer about a child whose refused turn waits names the time of its next try
+- where: `src/agent_runner/subagents/retries.py` `STARTS_S` (96), `turn_refused` (269-296)
+- names: agent_runner.subagents.retries:STARTS_S
+- kind: threshold
+- decides: that the answer of `get_subagent_result` about a local child whose refused turn waits names the time of the next try only until 60 s after that time, and none afterwards.
+- inputs: the time of the next try and of a hold behind another session's answer in `runner.turn_retry`, the host clock.
+- hub knows today: the time of the try, which the device reports (`session_wait` with the cause `model_retry`); it applies the same bound itself for a parent on another device (`agent_hub.sessions.child_wait.wait_of` with `derive.RETRY_STARTS_S`).
+  `STARTS_S` copies that value.
+- two devices differ: the copied bound can drift from the hub's, so a parent on the child's device and one on another device are told different things about the same wait.
+- verdict: moves
+- why: the bound is a rule about what a session is told, not a property of the device, and the hub already holds it; the hub should name the wait of a local child as it names the one of a child on another device.
+  The decision exists on `develop` since 9bf092c5 (#5063), and the inventory had missed it.
 - adr538: none
 - risk: low
 

@@ -43,16 +43,32 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    Facts built for another base count as none for the view, also fresh ones a new decision was made on: it stores a view without a time of facts then (#4848), and the decision itself stays as it was.
    With them it holds each check the passed rule of all checks excused (`tree.excused`, read by `decide._EXCUSED`), the number of approvals and, with the flag, the entries of the workgroup's green checks and approvals.
    The request only reads these and compares no age or time for them; the background turns the flag.
-   Every pass of the job begins with an ageing step over all live decisions (`decide.age`): it stores each view whose facts can no longer decide as being read again, and changes neither the verdict nor the blockers.
+   A pass of the job begins with an ageing step over all live decisions (`decide.age`): it stores each view whose facts can no longer decide as being read again, and changes neither the verdict nor the blockers.
    A pass begins when the next stored view reaches 600 s, and within 0.25 s after a change or an unreadable repository outdated kept facts (`decide.outdated`), or right after a pass that still runs.
+   Amended on 2027-01-01 (#5145): a running pass repeats the ageing step between two decisions once the last one is 0.5 s ago, and the wait for the next expiry counts from the last ageing step, so a view that ages during a pass waits for no interval.
+   Amended on 2027-01-01 (#5302): a running pass also repeats the step before its next decision once a stored view reached 600 s since the last one; it asks for that time 0.1 s after a step at the earliest.
+   The 0.25 s before the next pass count from the last step too, so the time the decisions took is no wait on top.
+   Amended on 2027-01-01 (#5355): the next expiry is compared with the clock after the statement that reads it, in the pass and in the wait after it.
+   An expiry that is known stays known for the next pass until the next step, so no pass reads it a second time.
+   Amended on 2027-01-01 (#5374): once the last step is 0.35 s ago, a pass that decided something does not run that statement any more: the step comes first, before the next decision or, after the last one, with a pass that begins at once.
+   Only a pass that decided nothing still runs it then, unless a known expiry has passed, so that a slow step never brings the next one by itself.
+   Amended on 2027-01-01 (#5392): the job knows when each stored view reaches 600 s, and a step no longer ends that knowledge; this replaces the 0.1 s and the 0.35 s above.
+   It reads these times of all views in one statement, before the first step of the process and after a pass, and no longer between two decisions.
+   Whoever stores a view says its time in memory after the commit (`decide.stored`): the job itself, the merge executor and the job `openpulls.step`; no other process stores views, and a database has one hub process.
+   After each look, decision or statement the job compares the times with the clock, and a view that aged meanwhile is looked at before anything else begins; a job that waits begins its pass at the next time.
+   So from the time a view ages, or from its later commit, to its mark it takes at most the greater of 0.25 s and 0.05 s plus the longest single step, plus the look that marks it.
+   That is 0.95 s while a step and a look take at most 0.45 s each, and never the sum of a look, a read, a decision and a wait; `test_no_order_of_events_marks_a_view_a_second_late` holds it over their orders.
+   A pass that only a named pull request begins leaves the step out within 0.25 s of the last one, so a stream of events costs no walk each.
+   A reconciliation wakes the job right after the commit of its first page (`Reader._write_first`), not at its end.
    After a lost wake or a restart the interval of 60 s finds it.
    When a repository can be read again, the step back (`decide._readable`) stores each view of the very same facts as before its mark, 100 per transaction, so all its pages follow within a second; the decisions follow one after the other.
-   It restores only a view whose facts `hubfacts.fresh` accepts again, of the present head and base.
+   It restores only a view whose facts `hubfacts.decidable` accepts again, the decision's own test (#5145), of the present head and base.
    A decision of the pass commits without waiting for the disk (`synchronous_commit` off for its transaction only, #4848), so many of them never add up the waits of a slow one; what a crash of the database loses, the next cycle decides again, and the merge executor's transaction keeps waiting.
    Until then the card may name such facts as current, while every merge still refuses them at once.
    The card always shows the stored time of these facts.
    What the request still puts together from the hub's rows of now, such as the groups, the pull request's own row, the checks, the workgroup's constraints and a link's conditions, is listed in `contracts/changes/HUB-MERGE-REQUESTS.md`.
    An error while the view is built costs only the view (`decide.page_view`): the decision is stored unchanged, the view of before stays as being read again, and the error is logged.
+   Without a view of before for this head and base it stores one without a time of facts, unless the kept facts are known to be of this base (#5145): the card then shows nothing of a decision whose facts may be of the base before.
    A row the hub before wrote has no flag and counts as no view until its next decision, so no migration changes it.
    The hub does not delete (E-66): the writer holds no DELETE, `hub.keep_row()` keeps every overwritten row, and a pass that changes only the times keeps no version.
 2. **The job `evaluation.decide`** (`agent_hub.evaluation.decide`), every 60 s while the switch is on:

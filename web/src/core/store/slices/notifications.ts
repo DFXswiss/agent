@@ -3,10 +3,11 @@
 // unread count of the bell and the live toasts.
 //
 // Unread count (rule E-58: the hub counts, the client shows its number): `GET /v1/me` carries `unread_notifications`,
-// every `notification` frame and the answer of `POST /v1/notifications/read` the hub's `unread` at that moment. The
-// latest of them is shown; it remembers the profile count it arrived with (`base`): as long as the profile reports that
-// same number the later count wins (a profile copy with unchanged count, e.g. after saving the language), a different
-// number from a newer profile replaces it.
+// every `notification` frame and the answer of `POST /v1/notifications/read` the hub's `unread` at that moment and when
+// it was counted (`counted_at`). The one counted last is shown, also when an answer and a frame overtake each other; one
+// without the time counts as the latest. It remembers the profile count it arrived with (`base`): as long as the profile
+// reports that same number the later count wins (a profile copy with unchanged count, e.g. after saving the language), a
+// different number from a newer profile replaces it.
 import { isRecord } from '../../registry';
 import type { FrameHandlers } from '../../net/frames';
 import { type Level, LEVELS } from '../../whiteboards/location';
@@ -63,8 +64,10 @@ export const NOTIFICATION_KINDS = [
   'automation.notice',
   // an open deploy request waits for the person's approval (ADR-849 section 7), once per request and person
   'deploy.attention',
-  // a measuring run of the organization stands still, to the person of its task (ADR-2852), once per standstill
+  // a measuring run of the organization stands still, to the person of its task (ADR-2852), and that is over, to whoever
+  // was told, each once per standstill
   'measuring.standstill',
+  'measuring.standstill_over',
   // the hub cannot merge for a workgroup without the merge rules of its newest settings (ADR-1316 D-7), to the admins
   'workgroup.merge_constraints',
   // a listed branch of a core repository turned red, and it is green again (ADR-4979), each once per red phase
@@ -159,8 +162,9 @@ export interface NotificationList {
 export interface NotificationsState {
   readonly rows: Readonly<Record<string, NotificationRow>>;
   readonly list: NotificationList;
-  /** The adjusted unread count and the profile count it is based on (module comment); null: the profile's. */
-  readonly unread: { readonly count: number; readonly base: number } | null;
+  /** The adjusted unread count, the profile count it is based on and the newest time of a count so far, null before one
+   *  (module comment); null: the profile's. */
+  readonly unread: { readonly count: number; readonly base: number; readonly at: number | null } | null;
   /** Notification IDs of the open toasts, oldest first. */
   readonly toasts: readonly string[];
 }
@@ -219,6 +223,18 @@ export function hubCount(value: unknown): number | null {
   return Number.isSafeInteger(value) && (value as number) >= 0 ? (value as number) : null;
 }
 
+/** An unread count of the hub and when it was counted, null for a hub that does not say when. */
+export interface HubUnread {
+  readonly count: number;
+  readonly at: number | null;
+}
+
+/** `unread` and `counted_at` of a frame or an answer, null without a count. */
+export function hubUnread(body: { readonly unread?: unknown; readonly counted_at?: unknown }): HubUnread | null {
+  const count = hubCount(body.unread);
+  return count === null ? null : { count, at: hubCount(body.counted_at) };
+}
+
 /** `unread_notifications` of the `GET /v1/me` body (0 when absent). */
 export function profileUnread(state: StoreState): number {
   return hubCount(state.me.profile?.unread_notifications) ?? 0;
@@ -231,9 +247,12 @@ export function selectUnread(state: StoreState): number {
   return unread !== null && unread.base === base ? unread.count : base;
 }
 
-/** The hub's newest count; null (no number from the hub) keeps the shown one. */
-function withUnread(state: StoreState, notifications: NotificationsState, count: number | null): NotificationsState {
-  return count === null ? notifications : { ...notifications, unread: { count, base: profileUnread(state) } };
+/** The hub's newest count; null (no number from the hub) and one counted before the shown one keep that. */
+function withUnread(state: StoreState, notifications: NotificationsState, told: HubUnread | null): NotificationsState {
+  if (told === null) return notifications;
+  const newest = notifications.unread?.at ?? null;
+  if (told.at !== null && newest !== null && told.at < newest) return notifications;
+  return { ...notifications, unread: { count: told.count, base: profileUnread(state), at: told.at ?? newest } };
 }
 
 /** Rows newest first (`created_at`, then ID, both descending). */
@@ -266,11 +285,14 @@ export function setListError(store: Store, code: string): void {
  *  updated, and a row the hub marked read by itself (ADR-4686) closes its toast. */
 export function receive(store: Store, data: unknown): void {
   if (!isNotificationRow(data)) return;
-  const { unread, ...row } = data as NotificationRow & { readonly unread?: unknown };
+  const { unread, counted_at, ...row } = data as NotificationRow & {
+    readonly unread?: unknown;
+    readonly counted_at?: unknown;
+  };
   const whole = store.getState();
   store.update('notifications', (state) => {
     const known = Object.hasOwn(state.rows, row.notification_id);
-    const counted = withUnread(whole, state, hubCount(unread));
+    const counted = withUnread(whole, state, hubUnread({ unread, counted_at }));
     const rows = { ...state.rows, [row.notification_id]: row };
     if (row.read_at !== null) {
       return { ...counted, rows, toasts: state.toasts.filter((id) => id !== row.notification_id) };
@@ -291,7 +313,7 @@ export function selectSubscriptionSignal(state: StoreState): string | null {
 }
 
 /** Marks rows read (the hub accepted `POST /v1/notifications/read`); the bell takes the answer's `unread`. */
-export function markRead(store: Store, ids: readonly string[], at: string, unread: number | null): void {
+export function markRead(store: Store, ids: readonly string[], at: string, unread: HubUnread | null): void {
   const whole = store.getState();
   store.update('notifications', (state) => {
     const rows = { ...state.rows };
@@ -301,7 +323,7 @@ export function markRead(store: Store, ids: readonly string[], at: string, unrea
 }
 
 /** Every row read (`{all:true}`); the bell takes the answer's `unread`. */
-export function markAllRead(store: Store, at: string, unread: number | null): void {
+export function markAllRead(store: Store, at: string, unread: HubUnread | null): void {
   const whole = store.getState();
   store.update('notifications', (state) => {
     const rows = Object.fromEntries(

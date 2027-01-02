@@ -25,7 +25,8 @@ statement (`agent_hub.http.timing`).
 - `GET /v1/tasks/{task}` of a task of the second program, the read of one row by `rows.tasks_json`;
 - `PUT /v1/tasks/{task}/fields`, the urgency of a task of the second program changed in turn;
 - `POST /v1/tasks/rank`, `MOVED` tasks moved at once in turn behind and in front of their neighbours (`ranked`), whose
-  answer is the read of their rows by `rows.tasks_json`;
+  answer is the read of their rows by `rows.tasks_json`; `MOVED` is the most one request may name
+  (`agent_hub.boards.ranks.MOVE_MAX`);
 - `POST /v1/tasks` without a named program (the first program, by the column's default) and with the named
   combination of the second program (`tests.platform.hub.tasks.support.CODEX`): the insert of its
   `hub.task_combination` row fires the trigger `task_combination_program` of migration
@@ -96,6 +97,7 @@ from agent_core.record.connection import parse_connection_string
 from agent_hub.app import freeze_start_heap
 from agent_hub.attention import read as attention_read
 from agent_hub.attention.derive import ASSIGNED
+from agent_hub.boards import ranks
 from agent_hub.db.pool import open_pool
 from agent_hub.device import tasks as device_tasks
 from agent_hub.http import limits, maximum, timing
@@ -152,8 +154,9 @@ QUERY_ORDERS = (("created", "desc"), ("due", "asc"))
 key is the time in the resolution of the API, and by a day a task may lack, whose keys put the tasks with one first."""
 QUERY_SHOWN = {"created": "created_at", "due": "due_date"}
 """The field of a task row that shows the value a query orders by."""
-MOVED = 10
-"""The tasks one request of `POST /v1/tasks/rank` moves."""
+MOVED = ranks.MOVE_MAX
+"""The tasks one request of `POST /v1/tasks/rank` moves: the most one request may name, so the largest request has its
+figure as the largest pages of the lists have theirs."""
 STEP_SECONDS = 0.2
 BOUND = maximum.DEFAULT_SECONDS
 SESSION_REQUESTS = 10_000_000

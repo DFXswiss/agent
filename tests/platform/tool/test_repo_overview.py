@@ -264,7 +264,10 @@ def test_the_overview_prints_why_a_branch_is_red_as_the_hub_says_it(tool: Tool, 
     code, shown = tool.run("repo", "overview", "--org", org, "--summary")
     assert code == 0, shown
     branches = shown["repos"][0]["branches"]
+    task = branches[0]["light"]["red"]["causes"][1]["repair"]["task"]
+    assert task.pop("url").endswith(f"/o/{org}/t/{task['id']}")  # ADR-4983: who repairs it, with the way there
     assert branches == answer["repos"][0]["branches"]
+    assert shown["repos"][0]["repair_owner"] == answer["repos"][0]["repair_owner"]
     assert [None if one["light"] is None else one["light"]["state"] for one in branches] == ["red", "green", None]
     assert [cause["pulls"] for cause in branches[0]["light"]["red"]["causes"]] == [[], [7, 8]]
     (asked,) = [request for request in hub.requests if request.path.endswith("/pulls/summary")]

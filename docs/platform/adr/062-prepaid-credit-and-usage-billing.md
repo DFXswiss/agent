@@ -103,14 +103,31 @@ device can therefore neither cause nor avoid a charge.
   A push that holds a combined item therefore names what it needs (`needs`), and an older hub refuses the whole push without a receipt.
   The runner then asks for the hub's position.
   A combined item up to it was charged by the hub that took it, and is not sent in another form.
+  The hub only compares it: the item goes alone with a second one under a number no outbox reaches, so the hub refuses the push and stores nothing of it, also when it was restored from a backup since it named its position.
+  The refusal is `origin_seq_conflict` for another body, else `origin_seq_gap` with the hub's position in the same answer.
   One above it is divided: its first tick goes under its number, and the others follow as new items only once the hub acknowledged the first.
   Both hubs may run for a moment, so a push still under way may store the combined item behind that position.
-  The first tick then meets another body under its number (`origin_seq_conflict`), none of the others was sent, and the item gets its combined body back: `replayed` proves that it was charged.
+  The first tick then meets another body under its number (`origin_seq_conflict`), none of the others was sent, and the item gets its combined body back: the runner asks which body the hub has, as after a power cut.
   The hub deletes the receipt of an item after an hour, except the one at its position, and then answers `replayed` whatever the body.
-  A push therefore ends at a divided item, and after `replayed` for the first tick the runner asks for the position: at the item, the hub has the first tick and the others follow; beyond it, the hub has the combined item and nothing follows.
+  A push therefore ends at a divided item, and the position in the answer `replayed` to the first tick decides: at the item, the hub has the first tick and the others follow; beyond it, the hub has the combined item and nothing follows.
+  A position asked for after that answer proves nothing, because the hub may be restored in between.
   The runner keeps this in the item's row of the outbox, so neither a restart nor a long time without a connection changes anything.
-  Should a power cut take a commit of the store although it was confirmed, nothing is charged twice: a combined item in conflict is first divided again and asked for by its first tick.
-  Only ticks that were written and not yet pushed when such a commit is lost may stay uncharged, as nothing proves which of them the hub has.
+  Should a power cut take the commit of a division although it was confirmed, the ticks are not charged twice: before a combined item in conflict gets another number, the runner asks in turn with its first tick and with itself, each only compared.
+  `replayed` from a hub whose position is the item settles it, because that receipt is always there.
+  Otherwise three answers in a row that agree decide, when at most 10 s lie between the start of each request and the answer to the next, the time a host sleeps included: three conflicts are a foreign item, and a conflict between two `replayed` proves the body that was `replayed`.
+  After three conflicts the same time holds for the hub's position, which the new number follows.
+  For a hub that answers more slowly, 12 agreeing answers in a row decide instead, when no request failed or was refused and none was sent more than 10 s after the answer before.
+  A hub that is restored is taken to be away for longer than that, so a push that was still under way and is stored after the restore cannot make the runner give a charged item a new number.
+  This holds for a restore before the decision: when the hub is restored to before the item only after the item got its new number, and then stores it from such a late push under the old one, it is charged twice.
+  A request held through the restore comes back late instead of failing, so the first answer that comes more than 10 s after the one before, also the one with the hub's position, starts the count anew.
+  The exception is a hub that had already needed more than 10 s for an answer about this item and is restored in just the last of these requests: the item may then be charged twice, because nothing tells the restore from its usual slowness, and without a limit its outbox would stand still.
+  When all three are `replayed`, the receipt was deleted: an item in conflict that was written less than half an hour ago cannot be the one it belonged to, as long as the hub's clock was right, and the conflict is repaired or fatal like any other; an older one stops the outbox for an operator, so nothing is left out or charged twice unseen.
+  The same questions follow when a conflict of several items is narrowed, also by a later process, and a young combined one of them is `replayed` without a receipt.
+  The exception is an older item there, and every item without a conflict the runner knows of: answered `replayed`, it counts as acknowledged, because a receipt may be gone for other reasons, such as an hour without a connection or a hub whose clock was wrong for a while.
+  So an item stays uncharged when the hub has a foreign one under its number, the answer with that conflict was lost and the receipt was deleted before the next push.
+  It also counts as acknowledged when only the item's first tick met a conflict: mostly that is the combined item of a push still under way, but a foreign item there leaves the ticks uncharged, because nothing tells the two apart once the receipt is gone.
+  Ticks that were written and not yet pushed when such a commit is lost may stay uncharged, as nothing proves which of them the hub has.
+  They are never charged twice, and the runner's log names the item.
   An item is written when it covers 120 s, and at the tick that does not continue it (another person, capacity, booking or number of sharers, a session that let go of the VM, a stopped VM, metering switched off).
   The tick that reaches a full UTC hour is an item of its own, so no combined item spans two hours or two days.
   The first interval of a dedicated Mac is written at once, because it starts a workgroup's booking.

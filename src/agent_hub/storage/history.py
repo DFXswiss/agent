@@ -4,12 +4,13 @@ The live tables keep their rows, columns, indexes and readers. What the hub dele
 database trigger into an append-only keep table before it is lost, so the rule holds for every writer: the current
 code, the previous hub code during a rollout and the `ON DELETE CASCADE` children (each child fires its own trigger).
 No API answers with a row of a keep table and nothing puts one back: a removed passkey, credential, agent or link stays
-unusable. The hub reads `hub.row_history` for four things, the first three through an index:
+unusable. The hub reads `hub.row_history` for five things, the first four through an index:
 
 - whether a credential record was removed or replaced before (`agent_hub.subscriptions.outcomes`, `.need` and
   `agent_hub.credentials.records`), and the owner of a removed one for the rows that go with it (`hub.keep_row()`);
 - the replaced decisions of the last days (`agent_hub.evaluation.replay`);
 - the use a subscription had at the time of a request reported later (`agent_hub.subscriptions.shared.own_times`);
+- when the firing period of an alert ended that another takes the place of (`agent_hub.alerts.evaluate.store`);
 - the operator's measurement and cleanup of the keep tables themselves (`agent_hub.storage.measure`, `.classes`).
 
 - `HISTORY` (pattern H, migration `20261210092540_row_history`): small and medium tables. The trigger
@@ -534,7 +535,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         # each period in which an alert rule or one of its series fired (ADR-4754), kept with its end: the old `since`
-        # is its begin, the time of the history row its end, and the period that runs is the live row. The other states
+        # is its begin, the time of the history row its end, never before the begin (migration
+        # `20270101172500_alert_period_end`), and the period that runs is the live row. The other states
         # say less than their rule's input and are computed again. The rows are the platform's alone and name devices by
         # their ID, so they go into no export
         "alert_state": (
@@ -571,8 +573,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the time the hub last looked and the claim of a pass, move alone; the short-lived download link of a check is
         # never kept
         "ci_controller": (Kept(HUB, ("id",), bumped=("heard_at", "seen_at")),),
-        "ci_head": (Kept(ORG, ("id",), bumped=("post_after",)),),
-        "ci_check": (Kept(ORG, ("id",), excluded=("url",), bumped=("url", "url_at")),),
+        "ci_head": (Kept(ORG, ("id",), bumped=("post_after", "base_sha")),),
+        # and neither is that of the merge base, whose commit stands on the head (20270101124500_ci_check_base)
+        "ci_check": (Kept(ORG, ("id",), excluded=("url", "base_url"), bumped=("url", "url_at", "base_url")),),
         # the check runs of those heads (20261230184500_hub_ci_report): a creation only sent again is no new version
         "ci_report": (Kept(ORG, ("id",), bumped=("asked_at", "failure")),),
         # the creations of a device's CI controller without an answer (20261231083000_ci_creation): every attempt and
@@ -982,6 +985,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "core_branch_head": (Kept(ORG, ("branch_id", "head_sha")),),
         "core_branch_red": (Kept(ORG, ("id",)),),
         "core_branch_red_cause": (Kept(ORG, ("id",)),),
+        # the repairs the hub orders for them (ADR-4983, 20270101035000_core_branch_repair): only a changed state is
+        # written
+        "core_branch_repair": (Kept(ORG, ("id",)),),
+        "core_branch_repair_order": (Kept(ORG, ("id",)),),
+        "core_branch_repair_owner": (Kept(ORG, ("repo_id",)),),
         # the notices of a red phase (ADR-4979, 20270101040000_core_branch_notice)
         "core_branch_notice": (Kept(ORG, ("red_id", "side")),),
         # the row for every organization has none and is kept as `none`
@@ -1098,6 +1106,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the check run that shows a dispatched run (ADR-3794, 20261228095911_core_run_check): a change of only its
         # retry keeps nothing
         "core_run_check": (Kept(ORG, ("repo_id", "run_id"), bumped=("posted_at", "tries", "next_at", "failure")),),
+        # the newest move of a branch (ADR-3826, 20261231205000_core_base_move): a count and its time, which no earlier
+        # one explains
+        "core_base_move": (Kept(ORG, ("repo_id", "name"), bumped=("moved", "moved_at")),),
         # the stages of a merged core pull request (TASK-GLANCE, 20261214173809_core_pull_stages): the job
         # `glance.stages` overwrites the current row; a re-check that changes only its time and the branch head it saw
         # keeps nothing; `core_pull_revert` is append-only
@@ -1433,6 +1444,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per model with its name in the catalog of the configuration, written by the job models.names"
             " (20261229060700_model_name)",
         ),
+        "org_model_list": (
+            "3c",
+            "the model list of an organization for each of its members, computed from the model catalog, the settings,"
+            " the records of model access, their readings and limits by the job models.lists"
+            " (20270101113202_org_model_list)",
+        ),
         "task_figure": (
             "3c",
             "one row per task with the sums of its sessions' usage_counter, metric_total, metric_rollup and"
@@ -1474,10 +1491,26 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " wg_merge_constraints from the two (20261231214800_merge_constraints_state); what the admins were told is"
             " in notification, what was taken up again in merge_request",
         ),
+        "community_reader": (
+            "3c",
+            "the community figures of each reader, written by the triggers of community_member and community_message"
+            " from the two (20270101140428_community_reader)",
+        ),
         "list_total_due": (
             "3c",
             "the marks of the totals a change moved, removed by the job workgroups.list_totals with its count; the"
             " changes are in their own tables (20261229204500_list_totals)",
+        ),
+        "release_total": (
+            "3c",
+            "the totals of the reviews and of the grants of each release per person, counted from org_member,"
+            " core_repo, core_pull, core_pull_facts, wg, wg_access and merge_grant by the job release.totals"
+            " (20270101203000_release_total)",
+        ),
+        "release_total_due": (
+            "3c",
+            "the marks of the totals of the releases a change moved, removed by the job release.totals with its"
+            " count; the changes are in their own tables (20270101203000_release_total)",
         ),
         "session_figure_delta": (
             "3c",
@@ -1560,6 +1593,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "which repositories of the overview setting have a current count, replaced as core_pull_shown"
             " (20261229140500_pull_figures); the setting is in core_pull_overview, the read in core_repo",
+        ),
+        "core_repo_worked": (
+            "3c",
+            "when a pass last worked out every open pull request of a core repository, only moved forward"
+            " (20270101172000_core_repo_worked); derived from core_pull and core_pull_shown",
         ),
         "core_pull_figure": (
             "3c",
@@ -1812,6 +1850,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row, up to which transition the job notifications.wake_steps looked for the ends of subagents nobody"
             " told, only moved forward (20270101012500_step_wake_ends, ADR-4685); not exported, so a restored hub looks"
             " back an hour",
+        ),
+        "device_ping_turn": (
+            "cursor",
+            "one row per device whose page of pings once left some out: which of them its last part shows now"
+            " (20270101180000_device_ping_turn, ADR-4685 section 4), replaced by the next turn; not exported, so a"
+            " restored hub begins a round",
         ),
         "metric_rollup_cursor": ("seeded", "one row, how far the rollup looked; restore replaces the seeded row"),
         "prompt_steps_by_time": ("seeded", "one row of the migration; restore replaces the seeded row"),

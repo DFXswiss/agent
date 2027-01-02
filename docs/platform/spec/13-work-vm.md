@@ -1109,7 +1109,7 @@ machine-id at first boot (cloud-init new instance-id).
   `idle` (a stopped VM after `decisions.idle.workvm_keep_stopped_s`, default 86400, or the oldest stopped
   VM when the measured disk room is short for a waiting request, one that held nothing unsaved first), `session_ended`
   (scope `session`: its session reached a final state or `stopped`; scope `task`: no session of the task is in an
-  active state any more), `task_closed` (the device state names the session's task closed, `task_closed: true`: the
+  active state any more, and after an end for a move of the workgroup VM no job runs in it, 05-runner.md §3.6 step 0), `task_closed` (the device state names the session's task closed, `task_closed: true`: the
   reconcile step `workvm` deletes every VM of the task at once, KOR-43; when the stop hint ends the task's session
   first, its VMs go with the session, `task_closed` when the runner already knew the task closed, else `session_ended`), `failed` (start failure, unhealthy helper),
   `restart` (the runner started and found a run, browser or login VM, the start of a new VM or a deletion the restart cut off, or a VM
@@ -2215,7 +2215,7 @@ Node with the image's Playwright; the runner runs it over Lima's SSH as `sudo /u
 
 `/usr/local/bin/workvm-vnc` (Python, ADR-106 §2; packages `xvfb`, `x11vnc`): `start` reads a one-time password
 (8 letters or digits) on stdin and serves the display `:99` with `x11vnc` on the VM's loopback port 5900 for exactly
-that password (`{"ok":true}`; transient unit `workvm-vnc`, a running server is replaced); `connect` joins stdin and
+that password (`{"ok":true}`; transient unit `workvm-vnc`, a running server is replaced; the clipboard goes only from the viewer to the screen, ADR-106 §4c); `connect` joins stdin and
 stdout with that port (one long-lived process per viewer, the runner carries the bytes through the hub's tunnel);
 `stop` ends the server and removes the password file below `/run/workvm-vnc` (0700); `selftest` checks the packages.
 
@@ -2269,6 +2269,27 @@ A failed action is `ok:false` with `error` (not a tool error).
 `decisions.browser.search_url` (a URL template with `{q}`; empty = off, the default; ADR-820): while it is off the
 answer is `ok:false` with "Automated
 search is not switched on: open a search page with url, like a person."
+
+### 13.4a A person's tool operates the browser (`browser.operate`, ADR-5285)
+- Root `{session}`, `workvm/requests.py`.
+  The session must run on the device and its task belong to the user, else `failed no_session`; a session placed there a moment ago is awaited up to 60 s.
+- The device answers `{step: "operate", key}`, joins `GET /v1/device/vnc/{request}` and reads messages (`vnc/messages.py`): four bytes of length, one JSON object of at most 4 MiB, then the bytes it announces.
+- A step is `{tool, arguments, files?: [{name, bytes}]}`.
+  `tool` is a tool of §13.4 or one of:
+  - `open` `{url?, idle_seconds?: 60–3600}`: like `browser.open`, recorded `implicit: true`; the answer also has the answer of the page that is open then (of the navigation to `url`, else of a snapshot) and `session_vm`, the device's state of the VM the session itself runs in;
+  - `close` `{}`: like `browser.close`;
+  - `key` `{}`: the public key of the browser's helper; `unavailable` when the browser was started again for it, since its page is gone.
+- The answer is `{ok: true, result, file?: {name, bytes}}` or `{ok: false, error: {code, message}}`.
+  `result` is the answer of §13.4 with `idle_seconds`, `closes_at` and `human_check` (`widget`, `page` or null).
+- `browser_type` takes `secret` instead of `text`: `{url, value}` sealed to the helper's key with HPKE (04-crypto.md §4.13a).
+  The helper reads the origin of `url` itself, types the value only into a field of that origin (a label stands for its field), masks it in every later answer and refuses a screenshot that would show it; the record's text is `"••••"`.
+  One browser takes either `browser_evaluate` or vault values, whichever comes first, and refuses the other one until it is closed and opened again.
+  A helper that starts again in the same VM after a vault value was typed begins with an empty profile.
+- The files of `browser_upload` follow the step, at most 100 MiB together; a download or a screenshot follows its answer.
+  Nothing of them reaches the session's workspace.
+- An action without an open browser is `not_found`; it opens none.
+- The conversation ends `closed` (the tool left), `idle` (120 s without a step or a byte of its files), `timeout`, `unpaired`, `broken` or `unreachable`.
+  Nothing of a step is logged; the log lines `runner.operate offered|closed|failed` name the session, the request and the reason.
 
 ### 13.5 Events
 - `browser.action` (scope `wg`, author the device, right `device_assigned_wg_session`, header `session` and `task`

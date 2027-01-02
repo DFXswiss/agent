@@ -12,14 +12,18 @@
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "triggers": [
-    ["wg_list_totals_new", "A", ["row", "insert"], "list_total_mark"]
+    ["wg_list_totals_new", "A", ["row", "insert"], "list_total_mark"],
+    ["wg_release_total", "A", ["row", "update"], "release_total_mark"],
+    ["wg_release_total_gone", "A", ["row", "delete"], "release_total_mark"],
+    ["wg_release_total_new", "A", ["row", "insert"], "release_total_mark"]
   ],
   "notes": {
     "columns": [
       "`session_vm_cpus`: the cores of the workgroup's session VM (ADR-1085 D5, migration 20261214082227_session_vm_cpus)"
     ],
     "triggers": [
-      "the totals a change moves wait for the job workgroups.list_totals (migration 20261229204500_list_totals)"
+      "the totals a change moves wait for the job workgroups.list_totals (migration 20261229204500_list_totals)",
+      "the totals of the releases a change moves wait for the job release.totals (migration 20270101203000_release_total)"
     ]
   }
 }

@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.cicontrol import PLAN_JOB, STATUSES_JOB, checkruns, jobs, lead, statuses, store, texts
+from agent_hub.cicontrol import LINKS_JOB, PLAN_JOB, STATUSES_JOB, checkruns, jobs, lead, statuses, store, texts
 from agent_hub.ciplace import jobs as places
 from agent_hub.ghmirror import cireports
 from agent_hub.measuring.writer import NotWritten
@@ -211,6 +211,7 @@ def test_checks_that_began_while_a_pass_wrote_that_they_wait_are_shown_running(
 
     jobs.plan(scene.context)
     places.run(scene.context)
+    scene.bases()
     jobs.links(scene.context)
     with monkeypatch.context() as patch:
         patch.setattr(statuses, "_every_due", read)
@@ -354,7 +355,7 @@ def test_a_plan_that_changed_something_wakes_the_reports(scene: Scene, monkeypat
     assert woken == [STATUSES_JOB]
     jobs.plan(scene.context)
     assert woken == [STATUSES_JOB]
-    assert {job.name for job in jobs.JOBS if job.wakeable} == {PLAN_JOB, STATUSES_JOB}
+    assert {job.name for job in jobs.JOBS if job.wakeable} == {LINKS_JOB, PLAN_JOB, STATUSES_JOB}
 
 
 # -- one head's failure ------------------------------------------------------------------------------------------------
@@ -697,6 +698,21 @@ def test_another_result_never_stands_for_the_one_that_was_lost(scene: Scene, the
     scene.whole(SETTLED_S)
     scene.write()
     assert scene.github.named("agent/checks")[-1].id > other.id
+    assert scene.github.last("agent/checks") == ("failure", "failed in 1m01s: 3 passed")
+
+
+@pytest.mark.parametrize("newer", ["success", None])
+def test_an_older_result_that_fits_is_not_taken_under_a_newer_one(scene: Scene, newer: str | None) -> None:
+    """A device's controller left a failure and a newer check run. Red on the old state: the older one was taken for the
+    lost failure, so the newer one stayed the newest of the name for good."""
+    del scene.github.runs[lost_failure(scene).id]  # that one never reached GitHub
+    scene.left("agent/checks", ident=9000, conclusion="failure")
+    scene.left("agent/checks", ident=9001, conclusion=newer)
+    scene.write(AGAIN_S)
+    assert scene.desk.rows("SELECT count(*) FROM hub.ci_report WHERE check_run_id >= 9000")[0][0] == 0
+    scene.whole(SETTLED_S)
+    scene.write()
+    assert scene.github.named("agent/checks")[-1].id > 9001
     assert scene.github.last("agent/checks") == ("failure", "failed in 1m01s: 3 passed")
 
 

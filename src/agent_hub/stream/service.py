@@ -23,9 +23,15 @@ reaches it. All registries live on the event loop; publishers and the bus thread
 - A `close_keys` frame (`agent_hub.stream.publish.CLOSE_KEYS`, from any process) ends the user's streams opened with
   one of its keys (a revoked agent, an ended browser session; KOR-24) and the screens held with one of them (ADR-106
   section 3b, `agent_hub.vnc.relay`); it is never sent to a browser.
+- An `org_models_named` frame (`agent_hub.stream.publish.LISTS_NAMED`) is for the hub processes themselves: one that
+  runs no job of the stored model lists names what a committed write concerns, and each process that receives it hands
+  the data to the area that computes those rows (`publish.TAKERS`, `agent_hub.models.listnames`, ADR-5092); it is
+  never sent to a browser and never delivered in the process that published it.
 - The streams of placed VMs and runs (`agent_hub.stream.backlog`): a device socket handles the frames of its streams and
   its heartbeats side by side, the admissions of all sockets are judged together, and their audit rows are written by
   one task. None of the two takes a thread or a connection of the device calls.
+- Every stored connection of a device is announced, and every stored end, whatever cuts the socket short: a shutdown, a
+  failed accept or a cancel, however often (`_uncut`).
 - `close_all()` (shutdown): every stream gets `resync {hub_restart}` and ends, every device socket is closed with
   1012; new streams are refused with `503 unavailable` and new sockets with 1012 from then on. The command `agent-hub`
   calls it before uvicorn waits for open connections (`close_streams`), so the hub stops promptly with open streams.
@@ -42,7 +48,8 @@ import functools
 import logging
 import math
 import threading
-from collections.abc import AsyncIterator, Callable, Collection, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Coroutine, Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime, timedelta
 from functools import partial
 from typing import Any, NamedTuple, TypeVar, cast
@@ -68,17 +75,20 @@ from agent_hub.http.context import HubContext
 from agent_hub.http.limits import MAX_STREAMS_PER_USER
 from agent_hub.jobs import wake as wake_job
 from agent_hub.jobs.turns import bound
+from agent_hub.push.store import counted
 from agent_hub.relay import paths as relay_paths
 from agent_hub.runplace import store as runplace_store
 from agent_hub.runplace import stream as runstream
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import browser, presence
 from agent_hub.stream.backlog import Asked, Backlog, Rows
-from agent_hub.stream.bus import RELAY_JOB, Bus, BusMessage, Connect, encode
+from agent_hub.stream.bus import NO_INSTANCE, RELAY_JOB, Bus, BusMessage, Connect, encode
 from agent_hub.stream.publish import (
     BROWSER_LIVE_REF,
     CLOSE_KEYS,
+    LISTS_NAMED,
     LIVE,
+    TAKERS,
     UNCONSUMED,
     UNUSABLE,
     Audience,
@@ -109,6 +119,9 @@ writes a closed stream starts, which outlive the stream's request."""
 KEYS_OWNER = "live.keys"
 """The owner of the lookups of the keys after a gap (`task live.keys`, `StreamService._check_keys`)."""
 KEYS_RETRY_SECONDS = 1.0
+RECOUNT_SECONDS = 1.0
+"""The longest the listener waits for a connection to count a person's unread notifications
+(`StreamService._recounted`): every other frame of the process waits behind it."""
 ENDS_OWNER = "live.ends"
 """The owner of the admissions of the ends of a stream (`task live.ends`, `StreamService._judged`)."""
 ROWS_OWNER = "live.audit"
@@ -201,6 +214,8 @@ class StreamService:
         self.relay = None if origin is None else relay_paths.Paths(origin, context.config.signer().sign)
         """The way through the relay process (`agent_hub.relay.paths`); None without its address."""
         self._connected: dict[UUID, datetime] = {}
+        self._turns: dict[UUID, asyncio.Lock] = {}
+        """One lock per device: a write of its presence and the announcement of it are one turn (`_came`, `_left`)."""
         self._orgs: frozenset[UUID] = frozenset()
         self.browser_watchers: dict[UUID, set[BrowserStream]] = {}
         """The local streams watching each session's browser (event-loop thread)."""
@@ -212,7 +227,7 @@ class StreamService:
         self._lease_lock = asyncio.Lock()
         self._swept = browser.Swept()
         """Where this process's next sweep of the leases and frames starts (`agent_hub.stream.browser.sweep`)."""
-        self._tasks: set[asyncio.Task[None]] = set()
+        self._tasks: set[asyncio.Task[Any]] = set()
         self._ends = Asked(ENDS_OWNER, self._judged)
         """The ends that wait for their admission, of all device sockets (`_admitted_peer`)."""
         self._rows = Rows(ROWS_OWNER, self._write_rows)
@@ -264,7 +279,8 @@ class StreamService:
         if self._renewer is not None:
             self._renewer.cancel()
             await asyncio.gather(self._renewer, return_exceptions=True)
-        await asyncio.gather(*self._tasks, return_exceptions=True)
+        while self._tasks:  # also what a connection starts that ends meanwhile; waiting cancels none of them (`_uncut`)
+            await asyncio.wait(self._tasks)
         if self._beats and (late := (await asyncio.wait(self._beats, timeout=FLUSH_SECONDS))[1]):
             LOG.error("live service: the last heartbeats of %d sockets are not recorded", len(late))
         await self._rows.flushed(FLUSH_SECONDS)
@@ -338,6 +354,8 @@ class StreamService:
         if item.audience.kind != "device" and item.frame in EVENT_FRAMES:
             return  # events reach every process through hub_events (agent_hub.stream.bus)
         self.bus.send(encode(self.instance, item))
+        if item.frame == LISTS_NAMED:
+            return  # for the other hub processes alone: this one has no job for it (`agent_hub.models.listnames`)
         if item.frame == BROWSER_LIVE_REF:
             self._read_live(item)  # the publisher's worker thread (agent_hub.stream.routes)
             return
@@ -382,13 +400,36 @@ class StreamService:
             places[scope] = Place(place.first, seq)
 
     def _on_message(self, message: BusMessage) -> None:
+        if message.item.frame == LISTS_NAMED:
+            # a write of a process without the jobs of the stored model lists: the jobs here compute what it names
+            taker = TAKERS.get(LISTS_NAMED)
+            if taker is not None and not message.oversized:
+                taker(message.item.data)
+            return
         if not message.oversized and message.item.frame == BROWSER_LIVE_REF:
             self._read_live(message.item)
             return
         if message.oversized:
             self._call(self._deliver_resync, message.item)
+        elif message.instance == NO_INSTANCE and message.item.frame == "notification":
+            self._call(self._deliver, self._recounted(message.item))
         else:
             self._call(self._deliver, message.item)
+
+    def _recounted(self, item: Published) -> Published:
+        """A notification its own transaction sent (`agent_hub.stream.bus.tell`), with the person's unread count as it
+        is now and when it was counted: the transaction counted before its commit, without a row or a marking that
+        committed beside it. Read only where a stream of the person is open. One that cannot be read, or for which no
+        connection is free within `RECOUNT_SECONDS`, leaves the count of the transaction."""
+        if item.audience.id not in self.by_user:
+            return item
+        try:
+            with self.context.pool.connection(timeout=RECOUNT_SECONDS) as connection:
+                count, at = counted(connection, item.audience.id)
+        except Exception:
+            LOG.error("live bus: the unread count of a notification could not be read", exc_info=True)
+            return item
+        return replace(item, data={**item.data, "unread": count, "counted_at": at})
 
     def _on_gap(self) -> None:
         self._places.clear()
@@ -697,52 +738,69 @@ class StreamService:
         if self.closing:
             await websocket.close(RESTART)
             return
-        window = self.context.config.device_online_seconds
         now = self._connect_time(device_id)
-        adopted = Effects()
-        was_online = await asyncio.to_thread(
-            self._transaction,
-            presence.connect,
-            device_id,
-            self.instance,
-            now,
-            window,
-            features=features,
-            name=name,
-            host=host,
-            effects=adopted,
-            runner=runner,
-        )
-        if was_online is None:  # no longer usable (changed since the gate resolved the key)
-            self._end_relayed(device_id)
-            await websocket.close(POLICY)
-            return
-        # what the orders of a runner that starts to obey announce (the `session` frame of a wait, ADR-818 section 7)
-        adopted.flush()
-        if self.is_closing():  # the hub began to shut down during the write
-            await websocket.close(RESTART)
-            await asyncio.to_thread(self._transaction, presence.disconnect, device_id, self.instance, now, now)
-            return
-        await websocket.accept()
-        self_pull = SELF_PULL in features
-        socket = DeviceSocket(
-            device_id, websocket, now, buffer=self.hint_buffer, self_pull=self_pull, clock=self._arrival
-        )
-        socket.run_relay = RUN_RELAY in features
-        previous = self.devices.get(device_id)
-        self.devices[device_id] = socket
-        socket.offer("hello", {"hub_time": format_time(now)})
-        if previous is not None:
-            previous.close(POLICY)
+        connect = partial(presence.connect, features=features, name=name, host=host, runner=runner)
         try:
+            if not await self._uncut(self._came(device_id, now, connect)):
+                self._end_relayed(device_id)
+                await websocket.close(POLICY)
+                return
+            if self.is_closing():  # the hub began to shut down during the write
+                await websocket.close(RESTART)
+                return
+            await websocket.accept()
+            previous = self.devices.get(device_id)
+            if previous is not None and previous.connected_at > now:  # a newer connection was accepted first
+                await websocket.close(POLICY)
+                return
+            self_pull = SELF_PULL in features
+            socket = DeviceSocket(
+                device_id, websocket, now, buffer=self.hint_buffer, self_pull=self_pull, clock=self._arrival
+            )
+            socket.run_relay = RUN_RELAY in features
+            self.devices[device_id] = socket
+            socket.offer("hello", {"hub_time": format_time(now)})
+            if previous is not None:
+                previous.close(POLICY)
+            try:
+                await self._serve(socket, self.context.config.device_online_seconds)
+            finally:
+                if self.devices.get(device_id) is socket:
+                    del self.devices[device_id]
+        finally:  # also after a cancel during `_came`: its turn came first, so its row is there to end
+            await self._uncut(self._left(device_id, now))
+
+    def _uncut(self, work: Coroutine[Any, Any, T]) -> asyncio.Future[T]:
+        """`work` in a task of its own, which goes on to its end however often its caller is cancelled; `end_channels`
+        waits for it."""
+        task = asyncio.create_task(work)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return asyncio.shield(task)
+
+    async def _came(self, device_id: UUID, now: datetime, connect: Callable[..., bool | None]) -> bool:
+        """Store the connection of `now` and announce it; False when the device may no longer be used (changed since the
+        gate resolved the key). The device's turn holds the write and its announcement together, so the connections of a
+        device are announced in the order of their commits, and each connect before its end (`_left`)."""
+        adopted = Effects()
+        async with self._turns.setdefault(device_id, asyncio.Lock()):
+            window = self.context.config.device_online_seconds
+            was_online = await asyncio.to_thread(
+                self._transaction, connect, device_id, self.instance, now, window, effects=adopted
+            )
+            if was_online is None:
+                return False
+            # what the orders of a runner that starts to obey announce: the `session` frame of a wait (ADR-818 §7)
+            adopted.flush()
             if was_online:  # the connection took the place of another one and may name another runner or host
                 await asyncio.to_thread(presence.announce_renewed, device_id)
             else:
                 await asyncio.to_thread(presence.announce_presence, device_id, True)
-            await self._serve(socket, window)
-        finally:
-            if self.devices.get(device_id) is socket:
-                del self.devices[device_id]
+            return True
+
+    async def _left(self, device_id: UUID, now: datetime) -> None:
+        """End the connection of `now` and announce it; neither when its row is not there, was taken over or ended."""
+        async with self._turns.setdefault(device_id, asyncio.Lock()):
             offline = await asyncio.to_thread(
                 self._transaction, presence.disconnect, device_id, self.instance, now, self.context.clock()
             )

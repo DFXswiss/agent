@@ -18,10 +18,14 @@ the new set; for a repository the hub knows already that is the next pass. The s
 is not read yet, for a reader whose workgroups nobody counted before, and when the job itself stands still. The pull
 requests the platform created in any other repository count at every time as they do in the total (`lives.CREATED`,
 ADR-4675), so such a repository changes no set. Where the read of a past that is not known yet failed, the answer says
-since when (`failed_since`), and the page shows it.
+since when (`failed_since`), and the page shows it; beside a line it says so of any repository the line counts.
 
-**The last point** is the page's stored total of the same filter, read in the same state of the database, so the line
-always ends at the number the page shows and follows an event as fast as that number.
+**The last point** is the page's stored total of the same filter at the time it was last checked
+(`shown.Counted.settled_at`, also while a repository is behind), read in the same state of the database, so the line
+always ends at the number the page shows and follows an event as fast as that number. The job counts a slot only once
+the page's total is of that slot or later, so no point is newer than the total. Until it counted the slot of the total
+the answer is `building`, so none is missing before the total either; the pass that moved the total into another slot
+wakes it (`agent_hub.coordinator.nextstore.run_job`).
 
 **When it counts.** A pass counts when the slot, the repositories, one of their reads (`Head.reads`), the reaches, or a
 counted pull request or its owner (`owners`) changed, and when something changed about a task (`ask`): its pull requests
@@ -29,14 +33,18 @@ may all have ended, and no figure of the page names those. An event begins each 
 each change of what the page counts and of who reads what (`frames.counted`), the signal `task.links`
 (`agent_hub.pulls.signals`), and each read of a repository's past (`lives`), which this job asks for in turn as soon as
 it lacks one or a reopening needs GitHub's exact time. The pass every `PASS_SECONDS` and the count every `COUNT_SECONDS`
-are the safety net; a line that only the latter finds changed is logged as a lost event. Two hubs of a deployment never
-count one organization at once (`lock`): the second tries again after `AGAIN_SECONDS`."""
+are the safety net. Each event names its organization and its source (`frames.tell`, `ask`). A pass says which sources
+the change it found comes from (`Built.causes`), also where a new slot began with it, and logs each as a lost event once
+`TELL_SECONDS` went by without an event of that source, whatever another one told meanwhile: a pass can see a commit
+before its event arrives. While two hubs of a deployment run, an event of the other one is not heard here. They never
+count one organization at once (`lives.lock`): the second tries again after `AGAIN_SECONDS`."""
 
 from __future__ import annotations
 
 import hashlib
 import logging
 import threading
+import time
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
@@ -60,27 +68,20 @@ PASS_SECONDS = 5.0
 COUNT_SECONDS = 60
 AGAIN_SECONDS = 0.2
 """The wait before the next pass where another hub, or the reader of GitHub, held what this one needed."""
+TELL_SECONDS = 10.0
+"""How long the event of a change may take after a pass found it (`_judge`): a pass of the job that stores what the page
+counts, `coordinator.next_steps`, and a wait behind another one."""
 A_DAY = 86_400 // SLOT_SECONDS
 SLOTS = max(DAYS) * A_DAY
 """The points of a stored line: those of the longest window."""
-LATE = 2 * SLOT
-"""A course that ends longer than this before the page's total was not counted on: the job stands still."""
+TASK = "task"
+"""The source of an event about a task (`ask`), beside those of `frames.tell`."""
+SOURCES = (frames.PAGE, frames.READ, TASK)
 PAGE, WRITE, REMOVE = 100, 25, 500
 """The lines one statement compares, writes and removes, so that none of them is long (ADR-1191)."""
 READY, BUILDING, NONE = "ready", "building", "none"
 """The states of an answer: its points are the course, the hub is still working it out, or the page counts no
 repository."""
-
-LOCK: LiteralString = (
-    "SELECT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('pull_course:' || %s::uuid, 0))"
-)
-
-
-def lock(connection: Connection, org_id: UUID) -> None:
-    """Hold the course of the organization until the transaction ends; `shown.Contended` where another hub holds it."""
-    row = connection.execute(LOCK, (org_id,)).fetchone()
-    if row is None or not row[0]:
-        raise shown.Contended(str(org_id))
 
 
 # ----------------------------------------------------------------------------------------------------------- the count
@@ -192,6 +193,12 @@ def _reaches(connection: Connection, org_id: UUID, wgs: Sequence[UUID]) -> set[f
     return {frozenset(), *(frozenset(row[0]) for row in rows)}
 
 
+def _same_access(connection: Connection, org_id: UUID, before: Head) -> bool:
+    """Whether the members read the workgroups of the stored course as they did then. It asks for those workgroups, not
+    for the present ones: one that left the window with its last pull request changes the reaches by the time alone."""
+    return {persons.reach_of(wgs) for wgs in _reaches(connection, org_id, before.wgs)} == set(before.reaches)
+
+
 def _keep_lines(connection: Connection, org_id: UUID, wanted: Mapping[Line, Sequence[int]], now: datetime) -> int:
     """Write each line that changed, and remove each that is no longer wanted or is 0 throughout, so the table holds the
     present lines alone, however often an access changes. How many changed or went."""
@@ -244,6 +251,15 @@ def _reads(read: Mapping[UUID, datetime]) -> UUID:
     return UUID(bytes=hashlib.sha256(text.encode()).digest()[:16])
 
 
+class Seen(NamedTuple):
+    """Whose the pull requests were when a pass of this process last counted them."""
+
+    bars: Owners
+    """Those of the page's bars (`owners`)."""
+    ended: Mapping[lives.Key, lives.Whose]
+    """Those that had ended, which no figure of the page names: only an event about their task tells of another one."""
+
+
 class Built(NamedTuple):
     """What a pass did for one organization."""
 
@@ -251,14 +267,31 @@ class Built(NamedTuple):
     """A page shows something else now."""
     asks: bool = False
     """GitHub is to be asked for the past of a repository now: it is not known yet, or a reopening needs it."""
-    lost: bool = False
-    """Only the count every `COUNT_SECONDS` found a changed line, so no event told of it."""
+    causes: frozenset[str] = frozenset()
+    """The sources (`SOURCES`) of what changed the lines beside the time, of each of which an event tells (`_judge`).
+    One that opened and ended between two passes has none: no figure of the page ever named it."""
+    ended: Mapping[lives.Key, lives.Whose] | None = None
+    """`Seen.ended` for the next pass, None where this one counted nothing."""
 
 
-def build(connection: Connection, org_id: UUID, now: datetime, *, other: bool = False) -> Built:
-    """Count the course of the organization where a pass has to (module docstring; `other`: a counted pull request, an
-    owner or a task changed), in the caller's transaction of REPEATABLE READ."""
-    lock(connection, org_id)
+def _others(before: Mapping[lives.Key, lives.Whose], now: Mapping[lives.Key, lives.Whose]) -> bool:
+    """Whether a pull request that had ended before and has now is another one's. Another task of one GitHub alone
+    names came with the read."""
+    return any(key in now and now[key][0] == task and now[key][1] != owner for key, (task, owner) in before.items())
+
+
+def build(
+    connection: Connection,
+    org_id: UUID,
+    now: datetime,
+    *,
+    owed: bool = False,
+    bars: Owners | None = None,
+    seen: Seen | None = None,
+) -> Built:
+    """Count the course of the organization where a pass has to (module docstring; `owed`: something about a task
+    changed; `bars`: whose the counted pull requests are now), in the caller's transaction of REPEATABLE READ that holds
+    `lives.lock`. Without what the last pass of this process saw (`seen`) it counts once and names no cause."""
     page = shown.counted(connection, org_id)
     if not page.known:
         return Built(False)
@@ -266,10 +299,12 @@ def build(connection: Connection, org_id: UUID, now: datetime, *, other: bool = 
     read = lives.note(connection, org_id, repos.keys(), now)
     if len(read) < len(repos):
         return Built(connection.execute(UNREADY, (org_id,)).fetchone() is not None, asks=True)
-    before, counts, ends, reads = head(connection, org_id), persons.reach_of(repos), slot_of(now), _reads(read)
-    same = before is not None and before.ready and not other
+    before, counts, reads = head(connection, org_id), persons.reach_of(repos), _reads(read)
+    ends = slot_of(min(now, page.settled_at or now))  # never newer than the total (module docstring, "The last point")
+    moved = seen is None or seen.bars != bars
+    same = before is not None and before.ready and not owed and not moved
     if before is not None and same and (before.repos, before.ends_at, before.reads) == (counts, ends, reads):
-        same = {persons.reach_of(wgs) for wgs in _reaches(connection, org_id, before.wgs)} == set(before.reaches)
+        same = _same_access(connection, org_id, before)
         if same and now - before.built_at < timedelta(seconds=COUNT_SECONDS):
             return Built(False)
     else:
@@ -284,41 +319,78 @@ def build(connection: Connection, org_id: UUID, now: datetime, *, other: bool = 
     connection.execute(KEEP, (org_id, counts, wgs, known, ends, now, reads))
     says = (counts, wgs, known, ends, True)
     shows = changed or before is None or says != (*before[:4], before.ready)
-    return Built(shows, asks=past.asks, lost=same and changed)
+    causes: set[str] = set()
+    if seen is not None and before is not None and before.ready and changed:
+        if moved or before.repos != counts or not _same_access(connection, org_id, before):
+            causes.add(frames.PAGE)
+        if before.repos == counts and before.reads != reads:
+            causes.add(frames.READ)
+        if _others(seen.ended, past.ended):
+            causes.add(TASK)
+    return Built(shows, asks=past.asks, causes=frozenset(causes), ended=past.ended)
 
 
-_OWNERS: dict[UUID, Owners] = {}
-"""The owners the last pass of this process saw, by organization; only the job's one running pass uses it. A new process
-knows none and counts once."""
+_SEEN: dict[UUID, Seen] = {}
+"""What the last pass of this process saw, by organization; only the job's one running pass uses it. A new process knows
+nothing and counts once."""
 _OWED: set[UUID] = set()
 """The organizations of the asked tasks (`ask`) that no pass counted yet; only the job's one running pass uses it."""
+_HEARD: dict[tuple[UUID, str], float] = {}
+"""The organizations and sources (`SOURCES`) of the events no pass counted since, each with the first time; only the one
+running pass uses it, as `_UNTOLD`."""
+_UNTOLD: dict[tuple[UUID, str], float] = {}
+"""The organizations and sources of the changes a pass found before an event of that source told of them, each with the
+time of that pass."""
 _LOCK = threading.Lock()
-_ASKED: set[UUID] = set()
-"""The tasks asked for since the last pass began."""
-ORGS_OF: LiteralString = "SELECT DISTINCT t.org_id FROM hub.task t WHERE t.id = ANY(%s)"
+_ASKED: dict[UUID, float] = {}
+"""The tasks asked for since the last pass began, each with the first time."""
+ORGS_OF: LiteralString = "SELECT t.org_id, t.id FROM hub.task t WHERE t.id = ANY(%s)"
 
 
 def ask(task_id: UUID) -> None:
     """Something changed about the task, for example its person: count the course of its organization now. On any
     thread, after the commit of the change; one lost with a restart is no loss, since a new process counts once."""
     with _LOCK:
-        _ASKED.add(task_id)
+        _ASKED.setdefault(task_id, time.monotonic())
     wake(frames.COURSE)
+
+
+def _hear(org_id: UUID, source: str, at: float) -> None:
+    _HEARD[org_id, source] = min(at, _HEARD.get((org_id, source), at))
+
+
+def _judge(org_id: UUID, causes: Collection[str]) -> None:
+    """After a count of the organization, per source: log the change of an earlier pass whose event did not come within
+    `TELL_SECONDS` as lost, and keep one of this pass (`causes`) that no event told of yet."""
+    now = time.monotonic()
+    for source in SOURCES:
+        key = org_id, source
+        heard, since = _HEARD.pop(key, None), _UNTOLD.pop(key, None)
+        if since is not None and (now if heard is None else heard) > since + TELL_SECONDS:
+            LOG.warning("event lost: the course of organization %s changed without an event of %s", org_id, source)
+        elif since is not None and heard is None:
+            _UNTOLD[key] = since
+        if source in causes and heard is None:
+            _UNTOLD.setdefault(key, now)
 
 
 def _orgs(context: Any) -> list[UUID]:
     """Every organization with a page; those of the asked tasks are owed a count from here on."""
+    for (org_id, source), at in frames.take().items():
+        _hear(org_id, source, at)
     with _LOCK:
-        asked = set(_ASKED)
+        asked = dict(_ASKED)
         _ASKED.clear()
     try:
         with transaction(context.pool) as connection:
             orgs = [row[0] for row in connection.execute(shown.COUNTED_ORGS).fetchall()]
             if asked:
-                _OWED.update(row[0] for row in connection.execute(ORGS_OF, (sorted(asked),)).fetchall())
+                for org_id, task_id in connection.execute(ORGS_OF, (sorted(asked),)).fetchall():
+                    _OWED.add(org_id)
+                    _hear(org_id, TASK, asked[task_id])
     except Exception:
         with _LOCK:
-            _ASKED.update(asked)
+            _ASKED.update(asked | _ASKED)
         raise
     _OWED.intersection_update(orgs)
     return orgs
@@ -333,21 +405,22 @@ def run_job(context: Any) -> int:
         try:
             with transaction(context.pool) as connection:
                 connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                lives.lock(connection, org_id)
                 connection.execute(overview.NO_JIT)
-                present = owners(connection, org_id)
-                other = org_id in _OWED or _OWNERS.get(org_id) != present
-                found = build(connection, org_id, context.clock(), other=other)
-        except (shown.Contended, psycopg.errors.SerializationFailure):
+                present, seen = owners(connection, org_id), _SEEN.get(org_id)
+                owed = org_id in _OWED
+                found = build(connection, org_id, context.clock(), owed=owed, bars=present, seen=seen)
+        except (*lives.HELD_BY_OTHER, psycopg.errors.SerializationFailure):
             held = True  # another hub counts it, or the reader of GitHub stored a past meanwhile
             continue
         except Exception:
             LOG.exception("pulls.course: the pass of organization %s failed", org_id)
             continue
-        _OWNERS[org_id] = present
+        _judge(org_id, found.causes)
+        if found.ended is not None:
+            _SEEN[org_id] = Seen(present, found.ended)
         _OWED.discard(org_id)
         asks = asks or found.asks
-        if found.lost:
-            LOG.warning("event lost: the course of organization %s changed without an event", org_id)
         if found.shows:
             changed.append(org_id)
     if asks:
@@ -374,18 +447,20 @@ def course(
 ) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/pulls/open-history` with `form=3` (module docstring): `who` is a person's ID or
     one of `persons.GROUPS`, None for everybody. One point per slot of the window and the page's total as the last one;
-    no point while the state is not `READY`. While it is `BUILDING`, `failed_since` says since when the read of a past
-    the course waits for fails, and `held_since` since when the budget of GitHub holds one."""
+    no point while the state is not `READY`. `failed_since` says since when the read of GitHub fails and `held_since`
+    since when its budget holds it: while it is `BUILDING` for a past the course waits for, beside a line for any
+    repository it counts, whose newest answer is older then."""
     counted = shown.counted(connection, org_id)
     points = _points(connection, org_id, user, counted, who=who, days=days, aged=older or shown.ALL)
     state = NONE if not counted.known else BUILDING if points is None else READY
-    waits = lives.waits(connection, lives.whole(counted)) if state == BUILDING else lives.Waits()
+    repos = lives.whole(counted)
+    waits = lives.Waits() if state == NONE else lives.waits(connection, repos, known=state == READY)
     return {
         "slot_seconds": SLOT_SECONDS,
         "days": days,
         "counts": {"wg": None, "person": who, "age": older},
         "state": state,
-        "counted_at": overview.time_of(counted.counted_at),
+        "counted_at": overview.time_of(counted.settled_at),
         "failed_since": overview.time_of(waits.failed_since),
         "held_since": overview.time_of(waits.held_since),
         "points": points or [],
@@ -395,13 +470,14 @@ def course(
 def _points(
     connection: Connection, org_id: UUID, user: UUID, counted: shown.Counted, *, who: str | None, days: int, aged: str
 ) -> list[dict[str, Any]] | None:
-    """The points of the answer; None while the hub has no course of what the page counts now."""
-    stored = head(connection, org_id)
-    if not counted.known or stored is None or not stored.ready or counted.counted_at is None:
+    """The points of the answer; None while the hub has no course of what the page counts now, up to the slot of the
+    total."""
+    stored, last = head(connection, org_id), counted.settled_at
+    if not counted.known or stored is None or not stored.ready or last is None:
         return None
     repos = persons.reach_of(lives.whole(counted))
     line = _line(connection, org_id, user, stored, who)
-    if stored.repos != repos or line is None or stored.ends_at < slot_of(counted.counted_at) - LATE:
+    if stored.repos != repos or line is None or stored.ends_at != slot_of(last):
         return None
     scope = shown.WHOLE if who is None else overview.whose(connection, org_id, user, who)
     figures = persons.read(connection, org_id, scope, aged)
@@ -411,7 +487,6 @@ def _points(
     asked = {"org": org_id, "reach": line[0], "who": line[1], "age": aged, "first": SLOTS - size + 1}
     row = connection.execute(POINTS, asked).fetchone()
     values = [0] * size if row is None or not row[0] else row[0]
-    last = max(counted.counted_at, stored.ends_at)
     times = [stored.ends_at - (size - 1 - index) * SLOT for index in range(size)]
     points = [{"at": format_time(at), "open": value} for at, value in zip(times, values, strict=True) if at < last]
     points.append({"at": format_time(last), "open": figures.get((shown.ALL, shown.OPEN, ""), 0)})

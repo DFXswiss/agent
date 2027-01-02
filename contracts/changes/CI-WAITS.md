@@ -21,7 +21,7 @@ Until now their reasons stood in the database alone.
 - `enums/ui-views.json`: the list page `/o/:org/t/:task/ci/waiting` is reported as `other`, like the other sub-pages of the task page.
 
 ## The reasons of a device
-- `offline`, `paused` (closed for new work), `outside` (not open to VMs of the workgroup), `organization` (assigned through the organization only), `version` (runner too old), `credit` (was not available to the organization), `refused` (had refused a VM shortly before: that of this check, or another one, after which it takes none until it reports again), `feature` (does not run the hub's checks).
+- `offline`, `paused` (closed for new work), `outside` (not open to VMs of the workgroup), `organization` (assigned through the organization only), `version` (runner too old), `credit` (not available to the organization), `refused` (had not taken a VM shortly before: it refused the VM of this check or of a session, or was lost before it took the check), `feature` (does not run the hub's checks).
 - What its room lacks: `size` (offers no VM of this size), `cpu`, `memory`, `disk`.
 
 ## Compatibility

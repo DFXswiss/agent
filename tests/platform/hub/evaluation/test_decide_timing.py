@@ -6,10 +6,11 @@ request may need, so each one is bounded like a request's (ADR-1191 section 3). 
 numbered below the `OPEN` open ones (the read of the open ones must not walk them), the kept facts and a live decision
 of every open one, and `ENDED_LIVE` live decisions of closed pull requests that the job ends `decide.ENDED_BATCH` at a
 time. The plans of the two bounded statements must use the partial indexes `core_pull_open_number` and
-`core_pull_decision_live`. Measured: the read of the open pull requests from the start and from the middle, the read of
-one pull request by its key, of the view its page shows and of the checks this view excuses, the write of its decision
-(a changed verdict, so its history row is written too), the read of the reviews of an ended one with its kept view, the
-mark of this view and the end of the ended decisions - every call, never an average.
+`core_pull_decision_live`. Measured: the read of the open pull requests from the start and from the middle, the setting
+each decision's transaction begins with (`decide._DERIVED`), the read of one pull request by its key, of the view its
+page shows and of the checks this view excuses, the write of its decision (a changed verdict, so its history row is
+written too), the read of the reviews of an ended one with its kept view, the mark of this view and the end of the
+ended decisions - every call, never an average.
 The reads of the switch `records_decide` join the organization's freeze and its revision by its key (ADR-2363)
 and are measured without a freeze row, frozen and thawed.
 The write of the switch off is the one from before; with the switch on, the guarded write, which compares the inputs it
@@ -270,6 +271,16 @@ def _writes(
     assert set(written) == {0}
 
 
+def _derived(writer: psycopg.Connection[Any]) -> None:
+    """The setting the transaction of each decision of the pass begins with (`decide._DERIVED`)."""
+
+    def begin() -> None:
+        with writer.transaction():
+            assert writer.execute(decide._DERIVED).fetchone() == ("off",)
+
+    _each_call("no wait for the disk", begin)
+
+
 def _reviews_of_an_ended_one(writer: psycopg.Connection[Any], repo: UUID) -> None:
     """The read of the largest view and the review columns of a pull request that ended (`decide.review_after_end`)."""
     writer.execute(decide._MARK, (LARGEST, repo, CLOSED))
@@ -340,7 +351,7 @@ def test_every_statement_of_the_ageing_step_stays_within_the_maximum(
     assert "core_pull_decision_live" in _plan(writer, decide._AGED, keys(now))
     assert aged(now) == []
     _each_call("aged, none", lambda: aged(now))
-    assert next_built() == (now,)
+    assert next_built() == ([now],)
     _each_call("next expiry", next_built)
     found = aged(late)
     assert [row[1] for row in found] == list(range(CLOSED + 1, CLOSED + 1 + decide.AGED_BATCH))
@@ -359,7 +370,7 @@ def test_every_statement_of_the_ageing_step_stays_within_the_maximum(
     quiet(migrated_db, *SEEDED)
     assert aged(late, 0) == []
     _each_call("aged, all marked", lambda: aged(late, 0))
-    assert next_built() == (None,)
+    assert next_built() == ([],)
     _each_call("next expiry, all marked", next_built)
     owner.execute(  # each view is one of the head of its own pull request
         "UPDATE hub.core_pull_decision SET repo_revision = 1,"
@@ -387,6 +398,7 @@ def test_every_statement_of_the_decision_job_stays_within_the_maximum(
     middle = CLOSED + OPEN // 2
     _each_call("open", lambda: writer.execute(decide._OPEN, (*decide.FIRST, decide.BATCH)).fetchall())
     _each_call("open after", lambda: writer.execute(decide._OPEN, (repo, middle, decide.BATCH)).fetchall())
+    _derived(writer)
     found = writer.execute(decide._ROW, (repo, middle)).fetchone()
     assert found is not None
     assert found[18] == "open"

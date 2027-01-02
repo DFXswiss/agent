@@ -550,10 +550,12 @@ def listed(tool: Tool, hub: HubFake, account: User) -> str:
         (conflict("not_settings_author"), "not_settings_author", PUBLISH),
         (conflict("settings_stale"), "settings_stale", PUBLISH),
         (conflict("constraints_mismatch"), "constraints_mismatch", SAVE_AGAIN),
+        (conflict("constraints_not_of_event"), "constraints_not_of_event", PUBLISH),
+        (conflict("settings_event_unbound"), "settings_event_unbound", SAVE_AGAIN),
         ((404, {"error": "not_found"}), "not_found", PUBLISH),
         ((409, {"error": "conflict", "detail": {"reason": "A text, no code"}}), "conflict", PUBLISH),
     ],
-    ids=["not-author", "stale", "mismatch", "no-route", "no-code"],
+    ids=["not-author", "stale", "mismatch", "not-of-event", "unbound", "no-route", "no-code"],
 )
 def test_a_refused_publication_fails_every_command_that_saves(
     tool: Tool,
@@ -572,6 +574,30 @@ def test_a_refused_publication_fails_every_command_that_saves(
     assert (code, failed["ok"], failed["error"], failed["reason"]) == (1, False, "constraints_unpublished", reason)
     assert step in failed["next"]
     assert "merges nothing for this workgroup" in " ".join(failed["next"].split())
+    if ("constraints_unpublished", reason) in NEXT_FOR_REASON:
+        # the repair a refusal of the hub names is one the person's connected agent does as well, and the text says so
+        assert "connected agent with full access" in failed["next"]
+        assert "alike" in failed["next"]
+    text = " ".join(failed["next"].split())
+    if reason == "settings_stale":
+        # the hub takes a publication only from whoever made the save: the text names the step of everybody else too
+        assert "The person who made the newest save, or their connected agent with full access, runs" in text
+        assert "Everybody else with write access to the workgroup" in text
+        assert SAVE_AGAIN in text
+        # no publication settles a dispute: there the author saves again too
+        assert "While `merge_constraints` is `disputed`, the hub takes no publication for that save" in text
+        assert "then the person who made it saves the settings once more as well." in text
+    elif reason == "not_settings_author":
+        # the author's publication is refused too for a save that names no constraints: the text names the fresh save
+        assert "unless the hub answers that with `settings_event_unbound`" in text
+        assert "only a fresh save, yours or theirs, publishes any" in text
+    elif reason == "constraints_not_of_event":
+        # the same command sends the same constraints again, so the text names what changes the answer
+        assert "update `agent-platform` first" in text
+        assert SAVE_AGAIN in text
+    elif ("constraints_unpublished", reason) not in NEXT_FOR_REASON:
+        assert "When the save is somebody else's, save the settings once more as your own instead" in text
+        assert SAVE_AGAIN in text
     # the settings event is stored, once, and the failure names it; the hub's decision is not asked for again
     stored = settings_events(hub, listed)
     assert len(stored) == before + 1
@@ -962,10 +988,13 @@ def test_kept_constraints_other_than_the_saved_ones_are_contested(tool: Tool, hu
     assert sent_constraints(hub, wg) == [own]  # the save's own publication: the read of equal ones sends none
     row = kept_constraints(hub).rows[wg]
     row["protected_branches"] = ["release/*", "main"]
-    found = tool.run("wg", "settings", "--wg", wg)[1]["merge_constraints"]
+    code, shown = tool.run("wg", "settings", "--wg", wg)
+    found = shown["merge_constraints"]
     assert (found["state"], found["scope_seq"], found["newest_seq"]) == ("disputed", saved["seq"], saved["seq"])
     assert SAVE_AGAIN in found["next"]
     assert (sent_constraints(hub, wg), row["disputed"]) == ([own, own], True)
+    # the dispute is the effect the read wanted: the hub's answer to its publication is no part left undone
+    assert (code, shown["ok"], "refused" in shown) == (0, True, False), shown
     code, failed = tool.run("repos", "disallow", "--wg", wg, "--repo", "acme/none")
     assert (code, failed["reason"], failed["changed"]) == (1, "constraints_mismatch", False)
     # the next save ends the dispute; a change of nothing finds a difference as well
@@ -977,6 +1006,41 @@ def test_kept_constraints_other_than_the_saved_ones_are_contested(tool: Tool, hu
     assert tool.run("wg", "settings", "--wg", wg, "--pr-draft-default", "true")[0] == 0
     code, unchanged = tool.run("repos", "disallow", "--wg", wg, "--repo", "acme/none")
     assert (code, unchanged["merge_constraints"]["state"]) == (0, "current"), unchanged
+
+
+@pytest.mark.parametrize("last", ["constraints_mismatch", "not_settings_author"])
+def test_a_contest_repeated_after_a_failure_that_passes_counts_once(
+    tool: Tool, hub: HubFake, account: User, waits: list[float], last: str
+) -> None:
+    """The publication of a contest that first meets a busy hub is sent again, and only the answer to the repetition
+    stands for it: the dispute it reaches is a success, and a refusal is named once."""
+    wg = default_wg(hub, account)
+    assert tool.run("wg", "settings", "--wg", wg, "--protected-branch", "main")[0] == 0
+    kept_constraints(hub).rows[wg]["protected_branches"] = ["release/*"]
+    refuse(hub, wg, (503, {"error": "unavailable"}), conflict(last))
+    code, shown = tool.run("wg", "settings", "--wg", wg)
+    assert len(waits) == 1
+    if last == "constraints_mismatch":
+        assert (code, shown["ok"], "refused" in shown) == (0, True, False), shown
+        assert shown["merge_constraints"]["state"] == "disputed"
+    else:
+        assert (code, shown["error"]) == (1, "partly_refused"), shown
+        assert [(item["step"], item["reason"]) for item in shown["refused"]] == [("contest_merge_constraints", last)]
+
+
+def test_a_contest_that_fails_in_every_attempt_is_named_once_with_the_last_failure(
+    tool: Tool, hub: HubFake, account: User, waits: list[float]
+) -> None:
+    wg = default_wg(hub, account)
+    assert tool.run("wg", "settings", "--wg", wg, "--protected-branch", "main")[0] == 0
+    kept_constraints(hub).rows[wg]["protected_branches"] = ["release/*"]
+    refuse(hub, wg, (503, {"error": "unavailable"}), (502, {"error": "unavailable"}))
+    code, shown = tool.run("wg", "settings", "--wg", wg)
+    assert (code, shown["error"], len(waits)) == (1, "partly_refused", wgsettings.PUBLISH_RETRIES), shown
+    [named] = shown["refused"]
+    assert (named["step"], named["status"]) == ("contest_merge_constraints", 502)
+    found = shown["merge_constraints"]
+    assert (found["state"], found["reason"]) == (None, "constraints_differ")
 
 
 def test_a_difference_that_is_not_contested_is_never_shown_as_current(

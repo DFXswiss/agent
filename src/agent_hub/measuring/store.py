@@ -26,6 +26,7 @@ import psycopg
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.measuring import rules
+from agent_hub.notifications.rules import standstill_over_rule, tell_rows
 from agent_hub.pulls.derive import storable
 from agent_hub.pulls.frames import FRAME
 from agent_hub.stream.bus import tell
@@ -49,6 +50,8 @@ _STOOD = "RETURNING org_id, ended_at IS NOT NULL AND num_nonnulls(stands_since, 
 """The organization of a run an update wrote, and whether the run ended by it with a standstill on its page."""
 _LATE = "(r.created_at <= CASE WHEN j.kind = %(enter)s THEN %(entered)s ELSE %(measured)s END)"
 """Whether the run `r` of the job `j` is past its last limit (`_limits`): such a job is ended and never placed."""
+_FIRST = "(text_base IS NOT NULL OR text_again_at IS NULL)"
+"""Whether GitHub takes the text of the run's commit for the first time (`told`)."""
 NONE_URGENT: tuple[str, Mapping[str, Any]] = (
     "SELECT NULL::uuid AS job_id, NULL::timestamptz AS due_at WHERE false",
     {},
@@ -88,12 +91,15 @@ class Report:
 
 @dataclass(frozen=True)
 class Change:
-    """A line of a list as the measured commit has it (`was`) and as the repository's script wrote it (`becomes`)."""
+    """A line of a list as the measured commit has it (`was`) and as the repository's script wrote it (`becomes`).
+    `good` is what the line the list gets has to be by the maximum it has there, None where the VM reported the value
+    itself (`agent_hub.measuring.publish.changes`); the hub does not store it."""
 
     list: str
     entry: str
     was: str
     becomes: str
+    good: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -213,7 +219,7 @@ def stop(connection: Connection, run_id: UUID, person: UUID, now: datetime, *, o
         f"UPDATE hub.measuring_run SET state = %s, stopped_by = %s, ended_at = %s WHERE id = %s {_STOOD}",
         (rules.STOPPED, person, now, run_id),
     )
-    _ended_still(connection, done)
+    _ended_still(connection, done, run_id, now)
     return devices
 
 
@@ -475,7 +481,7 @@ def published(
         f" open_text = %s, text_again_at = %s WHERE id = %s AND state = 'publishing' {_STOOD}",
         (rules.DONE, commit_sha, number, now, commit_sha, text, again, run_id),
     )
-    _ended_still(connection, done)
+    _ended_still(connection, done, run_id, now)
     return done.rowcount == 1
 
 
@@ -497,14 +503,15 @@ def told(connection: Connection, run_id: UUID, commit_sha: str, now: datetime, a
     """GitHub took the text of this commit of the run. The first time it is kept, to be sent once more from `again` on:
     a pass that was overtaken may have an older text under way, which GitHub would keep when it arrives last. Once that
     time came and it was sent again, nothing is open any more; before that, a second pass with the same text changes
-    nothing."""
+    nothing. It is the first time while `text_base` is kept, also beside a time an earlier commit left
+    (`dfx_app.pending.OPEN`)."""
     connection.execute(
         "UPDATE hub.measuring_run SET text_base = NULL,"
-        " text_sha = CASE WHEN text_again_at IS NULL THEN text_sha END,"
-        " open_text = CASE WHEN text_again_at IS NULL THEN open_text END,"
-        " text_again_at = CASE WHEN text_again_at IS NULL THEN %s::timestamptz END"
+        f" text_sha = CASE WHEN {_FIRST} THEN text_sha END,"
+        f" open_text = CASE WHEN {_FIRST} THEN open_text END,"
+        f" text_again_at = CASE WHEN {_FIRST} THEN %s::timestamptz END"
         " WHERE id = %s AND commit_sha = %s AND text_sha = commit_sha"
-        " AND (text_again_at IS NULL OR text_again_at <= %s)",
+        f" AND ({_FIRST} OR text_again_at <= %s)",
         (again, run_id, commit_sha, now),
     )
 
@@ -517,7 +524,7 @@ def unpublished(connection: Connection, run_id: UUID, reason: str, now: datetime
         f" {_STOOD}",
         (rules.FAILED, reason, now, run_id),
     )
-    _ended_still(connection, failed)
+    _ended_still(connection, failed, run_id, now)
     return failed.rowcount == 1
 
 
@@ -631,7 +638,7 @@ def _set(connection: Connection, run_id: UUID, state: str, reason: str | None, n
         f"UPDATE hub.measuring_run SET state = %s, reason = %s, ended_at = %s WHERE id = %s {_STOOD}",
         (state, reason, now if state == rules.FAILED else None, run_id),
     )
-    _ended_still(connection, done)
+    _ended_still(connection, done, run_id, now)
 
 
 def page_changed(connection: Connection, org_id: UUID) -> None:
@@ -640,11 +647,13 @@ def page_changed(connection: Connection, org_id: UUID) -> None:
     tell(connection, Published(Audience("org", org_id), FRAME, {"org_id": str(org_id), "measuring": True}))
 
 
-def _ended_still(connection: Connection, done: psycopg.Cursor[Any]) -> None:
-    """Tell the page of a run that ended while it stood still (`_STOOD`): its standstill ended with it."""
+def _ended_still(connection: Connection, done: psycopg.Cursor[Any], run_id: UUID, now: datetime) -> None:
+    """Tell the page of a run that ended while it stood still (`_STOOD`), and whoever was told of its standstill, which
+    ended with it."""
     found = done.fetchone()
     if found is not None and found[1]:
         page_changed(connection, found[0])
+        tell_rows(connection, standstill_over_rule(connection, run_id, now))
 
 
 def _insert_jobs(connection: Connection, org_id: UUID, run_id: UUID, jobs: Sequence[Planned], now: datetime) -> None:

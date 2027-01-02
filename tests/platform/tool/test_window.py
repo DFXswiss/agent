@@ -687,11 +687,15 @@ def test_a_tmux_client_that_failed_in_the_vm_connects_again(tmp_path: Path, monk
     assert window.FAILED in mac.text()  # said as what it is, not as a broken connection
 
 
+@pytest.mark.parametrize(
+    ("failure", "said"), [("no_terminal", window.NO_TERMINAL), ("flow_unavailable", window.HUB_BEHIND)]
+)
 def test_a_refused_attach_reads_the_task_again_and_attaches_to_its_next_session(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str, said: str
 ) -> None:
-    """The device refuses the old session (`no_terminal`, its pane ended) while the hub still lists it: the window
-    reads the task again and attaches to the next main session instead of asking for the old one for ever."""
+    """The device refuses the old session (`no_terminal`, its pane ended) while the hub still lists it, or every one
+    while the hub is of an older release (`flow_unavailable`, ADR-4681 section 8): the window says why, reads the task
+    again and attaches to the next main session instead of asking for the old one for ever."""
     task = uuid7()
     old = answer_of(task, "working")
     new = answer_of(task, "working")
@@ -705,7 +709,7 @@ def test_a_refused_attach_reads_the_task_again_and_attaches_to_its_next_session(
             raise found
         return dict(found)
 
-    refused = PlatformError("device_request_failed", failure="no_terminal")
+    refused = PlatformError("device_request_failed", failure=failure)
     person = Person([], [refused, refused, 0])
     person.install(monkeypatch)
     monkeypatch.setattr(tasks, "task_answer", answer)
@@ -713,7 +717,7 @@ def test_a_refused_attach_reads_the_task_again_and_attaches_to_its_next_session(
     local = mac.make()
     local.attach = person.attach
     assert window.window_open(signed_in_stub(), local, task)["opened"] == "attached"
-    assert window.NO_TERMINAL.format(task=task) in mac.text()  # said in words, not as an error code
+    assert said.format(task=task) in mac.text()  # said in words, not as an error code
     assert "refused it: device_request_failed" not in mac.text()
     assert [session for session, _slot, _target, _ssh in person.attached] == [
         "0193a000-0000-7000-8000-0000000000e1",

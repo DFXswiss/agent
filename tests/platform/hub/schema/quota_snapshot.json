@@ -8,14 +8,16 @@
     ["fetched_at", "timestamp with time zone"],
     ["device_id", "uuid"],
     ["whole_at", "timestamp with time zone"],
-    ["mark", "text"]
+    ["mark", "text"],
+    ["shown_at", "timestamp with time zone"]
   ],
   "primary_key": ["owner_id", "window"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "columns": [
       "whole_at: the newest complete reading of the owner (migration 20261229114500_quota_whole_at)",
-      "mark: the state the rows were written with (migration 20261229131500_quota_mark)"
+      "mark: the state the rows were written with (migration 20261229131500_quota_mark)",
+      "shown_at: when a reading last showed that the login works, by the hub's clock (migration 20270101183042_quota_shown_at)"
     ]
   }
 }

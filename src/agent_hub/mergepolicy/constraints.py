@@ -11,6 +11,12 @@ the workgroup key, which the hub never holds. The hub keeps a copy in the clear 
   state names it (`hub.wg_merge_constraints_state.newest_seq`, `newest_ts`, `newest_id`; migration
   `20270101120000_merge_constraints_selected_event`), and every statement here reads it from there (`NEWEST`,
   `SELECTED`), so the hub never keeps or applies the constraints of another event than the one every member reads.
+  The trigger of the kept row holds the stored state to that for every write of the row, also one of the hub code of
+  the release before or of a restore (migration `20270101170500_merge_constraints_kept_follow_selected`): kept
+  constraints of another event than the selected one make the workgroup `stale` at once and leave the selected event
+  as it is, so its admins are told and its constraints are published again; while no event is selected only the
+  constraints of no event (`scope_seq` 0) are `current`. The check reads the same (`SELECTED`): without a selected
+  event it takes only kept constraints of `scope_seq` 0.
 - **Publish** (`publish`): a person with `wg:write` who holds the workgroup key, never a session, publishes the
   constraints of the settings they saved, with the `scope_seq` and the ID of the settings event they mirror
   (`PUT /v1/workgroups/{wg}/merge-constraints`, the web client and `agent-platform wg settings` after every save, both
@@ -31,11 +37,13 @@ the workgroup key, which the hub never holds. The hub keeps a copy in the clear 
     constraints, in the form of the publication, in the signed header field `ref` (`mc1:` and the SHA-256 of their
     canonical JSON, 04-crypto.md section 1), which the hub verified with the event and stores in the clear
     (`hub.event.ref`). The hub sets the row of such an event only for a publication with exactly that digest; any
-    other one sets nothing and is `409 conflict` `constraints_mismatch`. An event without the digest is one of a client
-    from before it: a person's own one is set as the person publishes it. An agent's one is not taken any more
+    other one sets nothing, disputes nothing and is `409 conflict` `constraints_not_of_event`: the author, or their
+    agent, publishes the constraints of the saved settings. An event without the digest is one of a client from
+    before it: a person's own one is set as the person publishes it. An agent's one is not taken any more
     (`409 client_outdated` at `POST /v1/events`, `agent_hub.events.store` check 6b, so the event selected before and
-    its kept row stay); one stored before sets nothing (`not_settings_author`) - the person saves the settings again
-    with a current client, and a row kept for such an event before stays as it is;
+    its kept row stay); one stored before sets nothing (`settings_event_unbound`) - the person, or their agent with
+    full access, saves the settings again with a current client, and a row kept for such an event before stays as
+    it is;
   - the same rule holds at any later time, without a new settings event: the author, or their agent, publishes the
     newest event again to repair a publication that was lost or refused;
   - the same constraints again change nothing; other constraints for the same event, from anyone, dispute the row
@@ -135,6 +143,13 @@ MAX_PATTERNS = 100
 STALE = "settings_stale"
 MISMATCH = "constraints_mismatch"
 NOT_AUTHOR = "not_settings_author"
+NOT_OF_EVENT = "constraints_not_of_event"
+"""A publication with other constraints than the digest its settings event names: nothing is kept and nothing is
+disputed, and the publication with the constraints of the saved settings is taken (`MISMATCH` is a dispute, which
+only a new settings event ends)."""
+UNBOUND = "settings_event_unbound"
+"""A publication for an agent's settings event that names no digest of its constraints: nobody sets its row, whoever
+asks, and the settings saved again by a current client are published (`NOT_AUTHOR` is the event of somebody else)."""
 CRITERIA = "merge_criteria"
 PROTECTED = "branch_protected"
 VERDICTS = "merge_verdicts_unread"
@@ -162,9 +177,14 @@ NEWEST = (
 )
 """The selected settings event of a workgroup scope, its author and its signed `ref`: the one the stored state names
 (`SELECTED`), by two primary keys."""
-SELECTED = "(SELECT s.newest_seq FROM hub.wg_merge_constraints_state s WHERE s.wg_id = {wg})"
-"""The `scope_seq` of the settings event a workgroup's clients select (module docstring, "Selected"), NULL without a
-stored state: the primary key of `hub.wg_merge_constraints_state`."""
+SELECTED = (
+    "(SELECT CASE WHEN s.newest_id IS NULL THEN 0 ELSE s.newest_seq END FROM hub.wg_merge_constraints_state s"
+    " WHERE s.wg_id = {wg})"
+)
+"""The `scope_seq` of the settings event a workgroup's clients select (module docstring, "Selected"): 0 while the
+stored state names no selected event, whatever number it holds, and NULL without a stored state. So the check and
+`JUDGED` take kept constraints of an event with a number only for exactly the selected event. The primary key of
+`hub.wg_merge_constraints_state`."""
 OWN_AGENT = (
     "SELECT 1 FROM hub.agent a WHERE a.id = %s AND a.user_id = %s AND (a.session_id IS NULL OR EXISTS (SELECT 1"
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
@@ -452,11 +472,11 @@ def publish(
         raise HubError("conflict", detail={"reason": NOT_AUTHOR})
     if found.bound is None:
         if found.author_kind == "agent":
-            # an agent's event that names no digest of its constraints sets nothing: the person saves again
-            raise HubError("conflict", detail={"reason": NOT_AUTHOR})
+            # an agent's event that names no digest of its constraints sets nothing: the settings are saved again
+            raise HubError("conflict", detail={"reason": UNBOUND})
     elif found.bound != reference(constraints):
-        # not the constraints the event was signed with: nothing is set for it
-        raise HubError("conflict", detail={"reason": MISMATCH})
+        # not the constraints the event was signed with: nothing is set for it, and nothing is disputed
+        raise HubError("conflict", detail={"reason": NOT_OF_EVENT})
     # the audit lock before the row of the stored state, which the write below takes (its trigger): a transaction that
     # takes a settings event holds the audit lock when its own trigger asks for that row, so the other order would close
     # a circle

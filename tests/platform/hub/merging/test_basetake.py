@@ -19,7 +19,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.automerge import basestate
+from agent_hub.automerge import basestate, store
 from agent_hub.automerge.rules import checks as check_rules
 from agent_hub.coordinator import noted
 from agent_hub.crypto.ids import uuid7
@@ -512,6 +512,28 @@ def test_what_changes_while_the_token_is_minted_is_never_sent(
     assert (world_.calls, world_.writer.calls) == ([], [])
 
 
+@pytest.mark.parametrize(
+    ("change", "answer", "own"),
+    [(None, None, True), (_pushed, None, False), (None, basetake.MOVED, False)],
+    ids=["the hub's base merge", "a push before the send", "a push GitHub saw first"],
+)
+def test_auto_merge_tells_the_hubs_base_merge_from_every_other_moved_head(
+    world_: World, change: Callable[[World], None] | None, answer: str | None, *, own: bool
+) -> None:
+    """ADR-1660 section 4, "No model turn": each request ends `stale_head`, and the rows the executor leaves say whether
+    the hub itself moved the head (`automerge.store._BASE_TAKEN`)."""
+    ident = _behind(world_, "a.py")
+    world_.answer = lambda: answer
+    if change is not None:
+        world_.minting = lambda: change(world_)
+    world_.step()
+    world_.minting = lambda: None
+    world_.step(build=False)
+    assert _ended(world_, ident) == ("refused", "stale_head")
+    taken = world_.desk.rows(f"SELECT {store._BASE_TAKEN} FROM hub.merge_request m WHERE m.id = %s", ident)
+    assert taken == [(own,)]
+
+
 def test_a_request_cancelled_while_the_token_is_minted_is_never_sent(world_: World) -> None:
     ident = _behind(world_, "a.py")
     world_.minting = lambda: world_.desk.execute(
@@ -562,7 +584,7 @@ def test_a_cancel_and_the_proof_after_the_second_check_end_merged_in_that_pass(
 ) -> None:
     """Review 2 of #4997: after an attempt, the cancel and the hub's facts of the merge both come after the second check
     passed, before `executor._based` takes the row lock. The same pass ends the request `merged` with the commit of the
-    facts, without a read or a write at GitHub after that. Red where `_based` gives its settlement back without
+    facts, without a write at GitHub after that. Red where `_based` gives its settlement back without
     `executor._proven`: the request stays `running` with the reason of its wait."""
     ident = _behind(world_, "a.py")
     running(world_.checkpoints, ident, timedelta(seconds=-1))  # its worker stopped: one attempt
@@ -1874,6 +1896,20 @@ def test_a_request_the_process_before_puts_back_during_a_deploy_is_found(
     now[0] += basewait.OVERLAP_SECONDS
     _unasked(monkeypatch)
     world_.step()
+
+
+def test_a_wait_told_while_a_pass_reads_the_database_is_kept(woken: list[str]) -> None:
+    """Follow-up of #5251: the pass read that nothing waits just before the commit of a cancel, which told its wait
+    before the pass learned the answer. An event still begins a pass. Red before: the answer erased that wait."""
+    basewait.waits()
+    assert basewait.asks()
+    basewait.waits()
+    basewait.learn(False)
+    assert basewait.moved()
+    assert basewait.asks()
+    basewait.learn(False)  # nothing was told since this pass asked
+    assert not basewait.moved()
+    assert woken == [basewait.EXECUTE_JOB]
 
 
 def test_a_new_process_asks_for_the_waits_of_the_one_before_it_a_few_times(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -106,6 +106,9 @@ def test_a_session_reaches_a_person_there_and_back(ops: Ops, bound: None, publis
     assert sorted(_pinged(ops, session)) == sorted(
         [("whiteboard.entry", "task", ref), ("whiteboard.entry", "task", task)]
     )
+    # only the close is the end of the step, by which the page of the device counts it as a wake
+    ended = "SELECT ref, step_ended_at = created_at FROM hub.session_ping WHERE session_id = %s"
+    assert dict(ops.desk.rows(ended, session)) == {ref: None, task: True}
     assert {note["ref"] for note in _notes(scene.writer, "task.reply")} == {ref, "completed"}
 
 

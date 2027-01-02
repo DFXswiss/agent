@@ -1107,6 +1107,11 @@ agent-platform test log <run_id> --session <session_id> --output run.log        
 agent-platform browser list --session <session_id>            # its browser sessions (or --task <task_id>), newest first
 agent-platform browser show --session <session_id> [--browser <browser_id>] [--limit 20]   # the action record
 agent-platform browser frames --session <session_id> --output live [--kbps 1000] [--seconds 60]   # watch live
+agent-platform browser open --url https://example.com         # a sandbox browser you operate yourself: no prompt, no model
+agent-platform browser click --session <session_id> --target e12   # every other step: below, "A browser you operate yourself"
+agent-platform browser run --session <session_id> < steps.json     # several steps in one call
+agent-platform browser handover --session <session_id>        # a check for humans: your user does it, then you go on
+agent-platform browser close --session <session_id>           # at the end
 ```
 
 **Retiring a device** (ADR-1006, platform operators, only while the hub has `device_retirement` switched on; else
@@ -1286,7 +1291,7 @@ record (the reason as `reason`) with its `since_kind`, `overview`, `situation` a
 Why a task stands still and what comes next (`task show` and `task wait`): `agent_reason` is the reason, and `agent_since` the time that reason began.
 `stands_since` is since when nothing of the task has worked (null while something works), `wait_until` when the task goes on by itself where that is known, and `hub_next` what the hub does next.
 `hub_next` is `works` (an agent works), `continues` (the task waits and goes on by itself), `person` (a person has the next step), `merges` (the hub merges the pull request) or `watches_pull` (the task rests and the hub follows its open pull request).
-It is `nothing` when the hub starts nothing by itself (write to the task), `unknown` when the device it depends on is silent or carries out a test the hub cannot see, and null for a closed task and from an older hub.
+It is `nothing` when the hub starts nothing by itself (write to the task; it may still close a task whose result is delivered), `unknown` when the device it depends on is silent or carries out a test the hub cannot see, and null for a closed task and from an older hub.
 `agent-platform diagnose --task` names a resting task by the same `hub_next`: `task_idle` for `nothing`, else `task_continues`, `task_needs_person`, `task_merges`, `task_watches_pull` or `task_unknown`.
 No session asks a new question; one asked before that rule stays open until a person answers it, also while the agent works on in a turn the platform started (a subagent finished): `agent_state` stays `question`.
 While the task no longer works and waits for that answer (`next_action` `answer` or `approve`), `task wait` returns at once, without waiting for the final message of the turn.
@@ -1297,7 +1302,9 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - `task.state` says whether the task works: `scheduling` (it waits for a device), `starting`, `working`, `pending`, `unknown`, `idle`, `failed` or `closed`.
 - `working` holds only while something demonstrably runs: a turn of any session of the task, or a machine that carries out an operation of it, such as a test run whose VM runs it.
 - `pending` means that nothing of the task runs now and that it goes on by itself: `task.state_reason` names the cause of the oldest wait (for example `queued`, `starting`, `test_vm`, `checks` or `github_wait`) and `task.state_at` its beginning.
-  A task whose refused turn the platform continues stays `idle` with the class of the stop as its reason: its wait is listed in `task.waits` with the cause `model_retry`, and its record is `blocked/model_retry`.
+  The reason `model_retry` means that the task waits for nothing but the continuation of a turn the model provider refused: its record is `blocked/model_retry`, and `stop` names the class of the refusal.
+  That class is the one of the session the `model_retry` entry of `task.waits` names, never the one of another session of the task.
+  `stop.reason` is null where the answer does not show the stop of that session, or where such entries name sessions of different classes.
 - `unknown` with the reason `device_silent` means that the device which carries the work does not answer: nobody knows whether the task still runs.
   With the reason `test_unreported` the runner of a test is of an older version and does not report whether the test runs or still waits for its VM.
 - `task.waits` lists every part that waits or is unknown, the oldest first, also while another part of the task works.
@@ -1315,11 +1322,15 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - A task that works for its subagents has `agent_state` `working` with `agent_reason` `subagents`, one that works for an operation `operation`.
 - `stop` is null, or `{reason, at, retry_at, continues}` when the model provider refused the request.
 - `stop.reason` is `model_rate_limit` (a rate limit, HTTP 429), `model_overloaded`, `model_server_error`, `model_authentication_failed` or `model_billing_error` on an `idle` task or on one that is `pending` for the continuation, and `model_access_unavailable` on a `failed` task whose session got no model access at its start.
+  It is null when the task itself names no class and it is not clear which one holds: no session names one, or the sessions in question name different ones.
 - `stop.at` is the time the hub received the stop that still holds, also after a pause and a resume of the session without a turn.
+  For a stop of a subagent that the task itself does not name it is the `since` of the attention record, or the task's `state_at` when the record has none.
 - `stop.continues` true with `stop.retry_at` says that the platform continues the turn by itself at that time (`agent_state` `paused`, `agent_reason` `model_retry`).
 - The same holds while another state stands in front of the continuation, such as a wait for quota or an operation that waits for a person: `agent_state` and `agent_reason` then name that state, and `stop.retry_at` still names the time of the continuation.
+- It holds as well for a refused turn whose session waits for quota with a known end (`agent_reason` `quota_wait`, or `quota_choice` while the owner may choose another access before it): `stop.retry_at` is then that end, except after a refusal for want of credit.
 - `stop.continues` true without `stop.retry_at` says that the platform itself still waits for GitHub in front of the stop (`agent_state` `waits`, `agent_reason` `github_wait`) and goes on by itself.
-- `stop.continues` false says that nothing continues it at a known time: the task waits for a person (`agent_state` `question` with `agent_reason` `model_refused`, `failed` with `model_access_missing`) or for quota with no continuation due, and a new prompt starts the next turn.
+- `stop.continues` false says that nothing continues it at a known time: the task waits for a person (`agent_state` `question` with `agent_reason` `model_refused`, `failed` with `model_access_missing`) or for quota without a known end, and a new prompt starts the next turn.
+- `stop.continues` null says that nobody knows whether the turn goes on, because the computer it depends on does not answer: `stop.retry_at` is null too, `task wait` goes on, and `diagnose --task` answers `task_unknown` or `pulls_unheard`.
 - `model_access_missing` on an `idle` task says that a subagent of it waits since `since` for a model access that does not exist: it goes on by itself once a login or a key is stored that serves it.
 - A task that waits for its next try after a refusal never counts as working: its attention record is `blocked/model_retry` with `since`, the beginning of the wait.
 - The platform continues a turn ended by a rate limit, an overload or a server error after about 10 seconds, 3 minutes, 10 minutes and then every 15 minutes, each time spread over as long again (the first over a minute), so stopped sessions do not start together.
@@ -1503,11 +1514,12 @@ No extra step of a person is needed because the one who asks is an agent: the hu
 
 **Rules documents** (ADR-4767): every file in a repository's top-level directory `rules/` and its root files `CONTRIBUTING.md`, `REVIEW.md` and `AGENTS.md`.
 A pull request changes them alone or not at all: one that mixes them with other files is never merged by the hub (`rules_mixed`); split it.
-One that changes only them waits (`rules_release`) until an admin of that repository on GitHub releases exactly it at exactly its head.
+One that changes only them waits (`rules_release`) until an admin of that repository releases exactly it at exactly its head.
+An admin is here who is an admin, on the platform, of the organization the repository belongs to (its own GitHub installation reaches it), without any GitHub account, or whose connected GitHub account is an admin of the repository.
 `pr release-rules` passes that release on for your user, whose right the hub checks itself; run it only when your user explicitly releases this one pull request, never on a standing order, a merge order or a release of another pull request or task.
 Show your user what it changes first, and name the head they saw with `--head`; a later push, also one that only takes the base in, needs a new release.
 For this head it also lifts `not_admin` and `not_eligible`, as a merge order does, and nothing else: the hub merges the pull request once its reviews, checks and every other condition hold.
-The answer is `released`, or `blocked` with the reason (`right_missing`: GitHub does not name your user an admin there; `stale_head`: the head moved).
+The answer is `released`, or `blocked` with the reason (`account_unknown` or `right_missing`: your user is no such admin; `stale_head`: the head moved).
 An agent acting as a session is refused (`mode_needs_instruction`).
 
 ```
@@ -1651,6 +1663,18 @@ A change counts with the next re-run.
 ```sh
 agent-platform repo release-branches show --org <org_id>             # the list, who set it and when
 agent-platform repo release-branches set --org <org_id> --branch main --branch staging   # org admins; the whole list, --branch per name; --none for an empty one
+```
+
+**The repair of a red branch** (ADR-4983) is ordered by the hub itself, one per cause and at most three attempts.
+`repo overview` names it as `repair` of each cause: its `state` and `reason`, `since`, `attempt`, and the `task`, `run_id` or `pull` that works on it.
+`ordered` with the reason `waits_for_start` means that its session still waits for a device; that uses up no attempt.
+`measuring` with the reason `waits_for_merge` means that the new results stand in the open pull request `pull`, which a person merges; after an hour a task gets the order.
+`waiting` and `person` say why nobody works on it.
+The tasks the hub creates belong to the owner an admin set for the repository, else to the one behind the newest pull request in question, else to the one behind the newest merged pull request of a task.
+With `no_owner` there is none of them: then an admin names themself.
+
+```sh
+agent-platform repo repair-owner set --org <org_id> --repo <owner/name> --wg <wg_id>   # org admins, only for themselves; --none takes it back
 ```
 
 **Whose pull requests the hub merges at once** (ADR-695, addendum of 2026-12-28) is a setting of the organization as well: one row per person, which counts only while that person is an active admin.
@@ -1893,6 +1917,61 @@ its picture fields); `--limit N` keeps the newest N. `browser frames --output DI
 writes each new picture as `live-<seq>.jpg`; pictures come only while someone watches and only when the page changes.
 `ended` says why it stopped (`deadline`, `interrupted`, `stream_closed`); `no_open_browser` means there is nothing to
 watch.
+
+**A browser you operate yourself** (ADR-5285).
+`browser open` starts a sandbox with a browser and answers its `session_id`; no prompt is sent and no model works in it.
+Every command names that session, and answers the page after it: `page_url`, `title`, `snapshot` with a ref per element, and `closes_at`.
+Each step starts the idle time again (600 s, or `--idle` 60 to 3600), so the browser stays open while you work.
+`browser open --session <session_id>` opens the browser of a session that exists.
+
+One command per step:
+
+```sh
+agent-platform browser navigate --session <session_id> --url https://example.com   # or --history back|forward|reload
+agent-platform browser snapshot --session <session_id>                         # the page as it is now
+agent-platform browser click --session <session_id> --at 640 400               # a point, when no element fits
+agent-platform browser hover --session <session_id> --target e12
+agent-platform browser type --session <session_id> --target "#user" --text ada [--submit]
+agent-platform browser type --session <session_id> --target e12 --item <item_id>
+agent-platform browser select --session <session_id> --target e12 --value CH
+agent-platform browser press --session <session_id> --key Enter
+agent-platform browser scroll --session <session_id> --dy 600                  # or --target: into view
+agent-platform browser wait --session <session_id> --text Welcome              # or --gone, --url, --ms
+agent-platform browser screenshot --session <session_id> --output page.png [--full-page]
+agent-platform browser tabs --session <session_id> --action list               # new, select or close with --index, --url
+agent-platform browser upload --session <session_id> --target e12 --file report.pdf
+agent-platform browser download --session <session_id> --target e12 --output report.pdf
+agent-platform browser evaluate --session <session_id> --expression document.title
+agent-platform browser dialog --session <session_id> --action accept           # how the next dialogs are answered
+```
+
+Give the steps of a form in one call:
+
+```sh
+agent-platform browser run --session <session_id> --file cv.pdf --output shots <<'EOF'
+[{"do": "type", "target": "#user", "text": "ada"},
+ {"do": "type", "target": "#password", "item": "<item_id>"},
+ {"do": "type", "target": "#confirm", "item": "<item_id>"},
+ {"do": "upload", "target": "#cv", "files": ["cv.pdf"]},
+ {"do": "screenshot", "output": "form.png"},
+ {"do": "click", "target": "text=Register"}]
+EOF
+```
+
+The names are those of the commands; all steps are checked first, and the first that fails ends the run with `step` and `steps`.
+A step names a file by its plain name: `--file` says which files it may read and `--output` the directory it writes to.
+
+A password never passes through you: `vault add --kind login --generate --url https://example.com` makes one and prints only its `item_id`, and `browser type --item <item_id>` types it, only on the site of that `url`.
+`--field username` types another field of the item.
+A browser takes either `evaluate` or vault items, whichever comes first; for the other one run `browser close` and `browser open`.
+
+When the page shows a check for humans, the answer has `human_check` and `human_note`.
+Never try to solve one: run `browser handover --session <session_id>`.
+The browser opens on your user's screen; tell them what to do there and to close the viewer when they are done.
+The command then returns with the page as it is, and you go on in the same browser.
+It ends after 15 minutes at the latest; run it again when your user needs longer.
+
+A failure is `browser_failed` with a `reason` and its `next` step.
 
 **The to-do list of a task** (docs/platform/pull-request-records.md; only while the hub has `task_todos` switched on,
 else `hub_refused` `task_todos_off` and nothing is sent).
@@ -2378,6 +2457,7 @@ section "Agent vault" on the page Connections)
 ```sh
 agent-platform vault list --wg <wg_id>                           # a workgroup's collection; --org <org_id>; neither: yours
 printf '%s' "$FIELDS_JSON" | agent-platform vault add --kind api_key --name tracker --wg <wg_id>
+agent-platform vault add --kind login --name shop --generate --username me@example.com --url https://example.com   # makes the password, prints only item_id
 printf '%s' "$FIELDS_JSON" | agent-platform vault rotate --id <item_id>    # new values; name and purpose stay
 printf '%s' "$FIELDS_JSON" | agent-platform vault rotate --id <item_id> --merge  # only these fields; the rest stays
 agent-platform vault policy --id <item_id> --wg <wg_id> --tool web_request # who may use it; what is not given stays
@@ -2878,6 +2958,7 @@ agent-platform subscriptions check --request <request_id> --relay   # give the a
 agent-platform subscriptions add --name "Ada" --automatic --vnc   # a check for humans opens its screen in your user's VNC viewer by itself
 agent-platform vnc --task <task_id>   # your user is needed: opens the open platform browser in the native viewer on this computer, connected (Screen Sharing on macOS, else vncviewer); or --login <request_id>, --mac <session_id>
 agent-platform vnc --session <session_id>   # the same for the open platform browser of one session
+agent-platform vnc --session <session_id> --trace vnc-trace.jsonl   # only when the viewer loses the screen: type, size and time of every message, never its content
 printf '%s' "$PASSWORD" | agent-platform subscriptions mailbox --id <subscription_id> --mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin
 agent-platform subscriptions mailbox --id <subscription_id> --check   # or --clear: the single mailbox is used again
 printf '%s' "$KAS_PASSWORD" | agent-platform credentials set-kas --login w0000000   # once: the KAS login of the mail provider
@@ -2938,6 +3019,8 @@ agent-platform release keys                                      # your approval
 agent-platform release request --wg <wg_id> --pull <n>           # the release's newest proposal, checked, and the hub's approvals
 agent-platform release overview --wg <wg_id> --pull <n>          # what the release brings, its open checks, the one reason that locks it and whether you may except them
 agent-platform release rollout --wg <wg_id> --pull <n>           # the ordered release's rollout steps as the target signed them
+agent-platform release reviews --pull <n>                        # the release review and the security review of the release pull request: state, can_start, the workgroups a start goes to; --repo <owner>/<name>, --org <org_id>
+agent-platform release review-start --pull <n> --type release_review   # start that review (or security_review) as a task with the fixed order; --wg <wg_id>, --head <sha>
 agent-platform deploy targets --wg=<wg>                          # deploy targets: fingerprints, reader line, people to ask
 agent-platform deploy target-add --wg=<wg> --label=<label> --repository=<owner/name> --target=<gate target> --device-sig="<ssh-ed25519 line>" --device-kem=<b64u> --check
 agent-platform deploy target-ask --wg=<wg> --id=<target> --ask=<person>   # or --nobody; at the version read
@@ -2954,7 +3037,7 @@ agent-platform platform fleet                                    # every device 
 agent-platform platform fleet-series --range 24h [--device <id>] # the platform's load and work per step (platform admins)
 agent-platform platform fleet-series --range 7d --device <id>    # one device's CPU, memory, disk and load per step
 agent-platform platform alerts                                   # every alert rule with its state (platform admins)
-agent-platform platform operations [--order kind]                # the state of every item in operation (platform admins)
+agent-platform platform operations [--order kind] [--search <text>]   # the state of every item in operation (platform admins)
 agent-platform platform source add --kind hub_env --name hub-env-a --origin https://hub-a.example  # register a hub environment; its report token is shown once (operators); --no-log-store for one without a log store
 agent-platform platform source add --kind live_tests --name live-a --interval-seconds 300  # register live tests with how often they run; a missing run is seen after three intervals (operators)
 agent-platform platform source list                              # every operations source with its newest results, never a token (admins)
@@ -3029,6 +3112,7 @@ A step the hub's background pass has not computed, also one before the oldest me
 It also names the hub time the answer was built for (`built_at`) and whether it is `outdated` (built more than 5 s before the read, as after a pause in reading); while it is outdated, or the hub has not stored an answer yet (`unavailable` with `retry_after`), the command reads again after a second, at most five times, and then prints the last answer with its `outdated` (or the refusal).
 `platform operations` (ADR-4753) gives the state of every item in operation as the hub stored it: per item its `kind`, `name`, `state`, `colour` (`green`, `yellow`, `red`, `grey`), `measured_at` and `stale_at`, the worst first or with `--order kind` by kind, and in `summary` the number of items per colour (null while the hub holds no current count).
 An item whose measurement is missing or too old is `grey`, never `green`; its `state` is then the last known one.
+The hub sends at most 500 items and says with `truncated` that it has more; `--search <text>` finds an item among all of them: by a part of its name, the number beside equal names, the device or a label of an alert, or the exact code of its `kind`, `state` or alert rule, while `summary` stays that of all items.
 A registered operations source (`hub_env`, `live_tests`) is one item with the state of its worst result, which `value.result` names; `platform source list` gives every result.
 A firing alert (`alert`) is one item with its rule in `ref` and its beginning in `value.since`; the item `alerts` says that none fires (`ok`), that this is not known (`unknown`) or how many of the rules the hub measures have no data and were not judged (`not_judged`), with the number of rules the hub does not measure itself in `value.elsewhere`, and `platform alerts` gives every rule.
 `platform alerts` gives every alert rule of the platform with the state the hub evaluated last (`firing`, `pending`, `no_data` or `ok`), the most urgent first.

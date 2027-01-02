@@ -14,7 +14,8 @@ sequential scan.
 The rows of the response times alone judge the figures (ADR-3753). The volume: `RUNNING` tasks with a running operation
 of a resting session on one device, `LAGGING` of them stored `idle` against the derivation; `RESTING` further resting
 tasks without one, the sessions of `WOKEN` of them on the device and being woken for the end of a step; `HISTORY` ended
-sessions that were once placed on the same device; `ROWS` ended operations; `PINGS` pings that are over.
+sessions that were once placed on the same device; `ROWS` ended operations; `PINGS` pings that are over; for the last
+figure `OPEN` open waits of one task (`_with_open_waits`).
 
 The statements read the running operations by the partial index `operation_task_running`, the read of a device
 also the open wakes (the partial index `session_ping_due`): the search never walks the resting tasks of the hub,
@@ -62,6 +63,9 @@ HISTORY = 50_000
 """Ended sessions once placed on the measured device, which the read of the device must never walk."""
 ROWS = 200_000
 """Ended operations of the task of that history."""
+OPEN = 1_000
+"""Waits for a mail of one task, all requested after the operation by which it works: its state is decided from every
+open operation, so the derivation reads them all."""
 WOKEN = 200
 """Further resting tasks whose session on the measured device is being woken for the end of a step (ADR-4685)."""
 PINGS = 200_000
@@ -114,6 +118,13 @@ _RUNNING = (
     " SELECT md5('run-' || n)::uuid, md5('task-' || n)::uuid, md5('main-' || n)::uuid, %(org)s, %(wg)s, %(device)s,"
     " %(owner)s, 'github.comment', 'executing',"
     " %(now)s - make_interval(secs => n), %(now)s - make_interval(secs => n) FROM generate_series(1, %(running)s) AS n"
+)
+_OPEN = (
+    "INSERT INTO hub.operation (id, task_id, session_id, org_id, wg_id, device_id, actor_id, type, state, created_at,"
+    " decided_at)"
+    " SELECT md5('open-' || n)::uuid, s.task_id, s.id, s.org_id, s.wg_id, s.device_id,"
+    " s.owner_id, 'mail.find', 'executing', %(now)s, %(now)s FROM hub.session s, generate_series(1, %(open)s) AS n"
+    " WHERE s.id = md5('main-1')::uuid"
 )
 _HISTORY = (
     "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
@@ -185,6 +196,21 @@ def seeded(migrated_db: HubDatabase) -> tuple[UUID, UUID]:
     return found
 
 
+def _with_open_waits(database: HubDatabase) -> UUID:
+    """The first task after `OPEN` waits were added to it: only once every other figure is taken, because their number
+    would change the plans of the statements that start from the running operations of the whole hub."""
+    setup = statement_budget.fixture_setup("open waits")
+    with setup, database.admin(autocommit=False) as admin, admin.transaction():
+        admin.execute("SET LOCAL session_replication_role = replica")
+        admin.execute(_OPEN, {"open": OPEN, "now": FIXED_NOW})
+    quiet(database, "hub.operation")
+    with database.admin() as admin:
+        found = admin.execute("SELECT md5('task-1')::uuid").fetchone()
+    assert found is not None
+    task: UUID = found[0]
+    return task
+
+
 def _slowest(call: Callable[[], object]) -> float:
     """The slowest of `TRIES` calls, each measured on its own (ADR-1191 section 2: every single call, no percentile)."""
     slowest = 0.0
@@ -237,7 +263,7 @@ def _hold(pool: Pool, batch: list[UUID]) -> float:
 
 @pytest.mark.timing
 def test_the_statements_that_follow_a_device_and_a_batch_under_the_audit_lock_at_volume(
-    hub_pool: Pool, seeded: tuple[UUID, UUID]
+    hub_pool: Pool, migrated_db: HubDatabase, seeded: tuple[UUID, UUID]
 ) -> None:
     device, other = seeded
     lagging: dict[str, float] = {}
@@ -256,6 +282,8 @@ def test_the_statements_that_follow_a_device_and_a_batch_under_the_audit_lock_at
             assert "operation_task_running" in plan, plan  # it starts from the running operations
             # and the read of a device from the open wakes, never from the pings of the hub's history
             assert name == "ACTIVE_SQL" or "session_ping_due" in plan, plan
+            # the waits and the skipped meanings of resting tasks by their own index, never from every live session
+            assert name != "ACTIVE_SQL" or "session_unsettled" in plan, plan
             # never from the sessions the device ever had; a device without a session has none to walk, and there the
             # planner may read the empty range of `session_device` first
             assert name.endswith("(no session)") or "session_device " not in plan, plan
@@ -286,6 +314,9 @@ def test_the_statements_that_follow_a_device_and_a_batch_under_the_audit_lock_at
         assert _lagging(hub_pool) == []
         assert connection.execute(stored).fetchall() == [(RUNNING,)]
         lagging["the derivation of a page, nothing lags"] = _slowest(partial(_outdated, connection, page))
+        busiest = _with_open_waits(migrated_db)
+        assert _outdated(connection, [busiest]) == [busiest]  # its waits are not stored yet
+        lagging["the derivation of a task with 1,000 open waits"] = _slowest(partial(_outdated, connection, [busiest]))
     # the rows `WORK taskstate.…` take the slowest figure each; no test judges them
     for name, seconds in lagging.items():
         figure(LAGGING_WORK, seconds, name)

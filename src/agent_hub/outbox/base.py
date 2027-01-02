@@ -42,7 +42,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AuditHeld, try_audit_lock
+from agent_hub.audit.chain import AuditHeld, try_audit_lock, wait_audit_lock
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device import row as device_rows
@@ -53,7 +53,7 @@ from agent_hub.events.store import StoredEvent
 from agent_hub.sessions.effects import Effects
 
 if TYPE_CHECKING:
-    from agent_hub.billing.charges import Known
+    from agent_hub.billing.charges import Known, TokenReads
     from agent_hub.clock import Clock
     from agent_hub.consumption.prices import Market
     from agent_hub.http.readlog import ReadLog
@@ -63,6 +63,14 @@ Write = Callable[["PushContext", list[Any]], None]
 """A writer of rows the items of a push left for its end (`ItemContext.together`)."""
 PLATFORM_KIND = "platform"
 """The `kind` of a platform device in `hub.device`."""
+CLAIM = (
+    "SELECT id FROM unnest(%s::text[]) AS id"
+    " WHERE NOT pg_try_advisory_xact_lock(hashtextextended('hub.workvm:' || id, 0))"
+)
+"""Try to lock each of the work VM IDs for the transaction, without waiting; returns the IDs another push holds now.
+A push takes the lock of every work VM it may claim before its first item (`agent_hub.outbox.process.claim_workvms`),
+and a `metrics` item that of one it finds open only at its own read (`agent_hub.outbox.handlers_metrics.hold`). A key
+two IDs share only makes one of their pushes end early or drop that work VM's samples."""
 
 
 class EventsFirst(Exception):
@@ -80,14 +88,22 @@ class AuditFirst(Exception):
 
 class SavepointsFirst(Exception):
     """A part that runs its items without a savepoint each (`PushContext.bare`) met an item that is refused for its
-    content: what the item wrote before its refusal cannot be undone alone. The caller rolls the part back and runs it
-    again with a savepoint per item (`process(..., bare=False)`), which rejects exactly that item."""
+    content and may have written: what it wrote before its refusal cannot be undone alone. The caller rolls the part
+    back and runs it again with a savepoint per item (`process(..., bare=False)`), which rejects exactly that item. An
+    item that only read is refused in its place instead (`agent_hub.outbox.process`, rule 3)."""
 
 
 class TurnFirst(Exception):
     """A push without a turn (`process(..., turn=False)`) has a refused item, whose audit row needs the audit lock, and
     another transaction holds that lock. Waiting here would hold a worker thread and a connection, so the part is rolled
     back, and the push gives both back and goes on with that part in its turn (`agent_hub.outbox.copies`)."""
+
+
+class PartsSpent(Exception):
+    """A push that has run its parts with events or the audit lock (`agent_hub.outbox.process.PARTS`) met a part that
+    is not quiet after all (`process(..., spent=True)`): it holds an event or an item that may take the audit lock, or
+    one of its items is refused, whose audit row needs that lock. The caller rolls the part back and ends the push at
+    the part before, as at the limit: the runner pushes the rest, whose first part this one is then."""
 
 
 @dataclass
@@ -124,6 +140,8 @@ class PushContext:
     charging: Known | None = None
     """What the charges of the push's `quiet` `runtime` items need (`agent_hub.billing.charges`), read once per push on
     a platform device whose VMs are charged; None on every other device."""
+    tokens: TokenReads | None = None
+    """What the charges of the part's `usage` items read (`agent_hub.billing.charges`); None until the first of them."""
     quiet: set[int] = field(default_factory=set)
     """The `origin_seq`s of the items whose chain runs no statement of its own (`agent_hub.outbox.runtime`)."""
     batches: dict[Write, list[Any]] = field(default_factory=dict)
@@ -140,20 +158,44 @@ class PushContext:
     ahead: bool = False
     """The push brings the steps of a start before older items of its device (`agent_hub.outbox.ahead`)."""
     audited: bool = False
-    """Whether the part surely holds the audit lock: taken before its first item (`agent_hub.outbox.process`, rules 2a
-    and 2c) or without waiting, behind a shared row (`behind_shared_row`) or for the audit row of a refused item
-    (`before_refusal`)."""
+    """Whether the part surely holds the audit lock: taken before its first item when it runs again with the lock
+    first (`agent_hub.outbox.process`, rule 2c), before its first item that may need it in a part with events and
+    reports (rule 2a, `before_report`), or without waiting, behind a shared row (`behind_shared_row`) or for the audit
+    row of a refused item (`before_refusal`)."""
+    claimed: frozenset[str] = frozenset()
+    """The work VM IDs whose lock the part took before its first item (`agent_hub.outbox.process.claim_workvms`): a
+    `metrics` item takes the lock of every other work VM it may claim itself, before it writes
+    (`agent_hub.outbox.handlers_metrics.hold`)."""
     shared: bool = False
     """Whether the part may hold a row that pushes of other devices write as well (`took_shared_row`)."""
+    reports: bool = False
+    """Whether the part holds events and items that take locks behind the audit lock (`agent_hub.outbox.process`,
+    `REPORTS`, rule 2a): it takes that lock before the first item that may need it (`before_report`)."""
     bare: bool = False
     """Whether the part runs its items without a savepoint each (`agent_hub.outbox.process`, rule 3): a savepoint costs
     two statements per item while the part holds the audit lock the pushes of all devices wait for, and it is needed
-    only for an item that is refused, which ends such a part (`SavepointsFirst`)."""
+    only for an item that is refused after it may have written, which ends such a part (`SavepointsFirst`)."""
     turn: bool = True
     """Whether the part may wait for the audit lock: its push has its turn (`agent_hub.audit.turns`). One without takes
     the lock only without waiting (`before_refusal`)."""
+    spent: bool = False
+    """Whether the push has run its parts with events or the audit lock (`agent_hub.outbox.process.PARTS`): this part
+    is stored only if it stays quiet, so where it would take the audit lock it ends instead (`PartsSpent`)."""
     _device_row: DeviceRow | None = None
     _device_read: bool = False
+
+    def before_report(self) -> None:
+        """What comes next may need the audit lock in a part with events that takes it for its `REPORTS` (`reports`):
+        the part takes it here, waiting, unless it has it. So the measurements ahead of the first such item - `metrics`,
+        `job_memory`, `usage`, the `runtime` of a VM - run before the lock, which the whole hub waits for: they hold
+        nothing but rows of the pushing device, which no holder of the audit lock waits for (`_free`), so the order of
+        the locks stays organization rows, audit lock, rows of the reports, scope heads. The rows of a work VM are the
+        pushing device's only while no other device may claim the ID: a `metrics` item writes them behind the lock of
+        the work VM, taken without waiting, unless its own stored samples settle the owner
+        (`agent_hub.outbox.handlers_metrics.hold`), so no push of another device ever waits for them."""
+        if self.reports and not self.audited:
+            wait_audit_lock(self.connection)
+            self.audited = True
 
     def took_shared_row(self) -> None:
         """A handler wrote a row that pushes of other devices write as well, before the end of the push: a part that
@@ -174,14 +216,20 @@ class PushContext:
 
     def before_refusal(self) -> None:
         """What comes next waits for the audit lock for the audit row of a refused item, which nothing announced before
-        the push began: a push without a turn takes the lock here without waiting, or ends the part (`TurnFirst`)."""
+        the push began: a push without a turn takes the lock here without waiting, or ends the part (`TurnFirst`). A
+        push that has `spent` its parts with the audit lock ends the part instead (`PartsSpent`)."""
+        if self.spent:
+            raise PartsSpent
         if not self.turn:
             self._lock_at_once(TurnFirst)
 
     def _lock_at_once(self, otherwise: type[AuditFirst | TurnFirst]) -> None:
-        """The audit lock without waiting, unless the part has it; `otherwise` while another transaction holds it."""
+        """The audit lock without waiting, unless the part has it; `otherwise` while another transaction holds it, and
+        `PartsSpent` before the try in a push that has `spent` its parts with the audit lock."""
         if self.audited:
             return
+        if self.spent:
+            raise PartsSpent
         try:
             try_audit_lock(self.connection)
         except AuditHeld as held:
@@ -257,6 +305,9 @@ class ItemContext:
     taken: bool = False
     """The hub took what the item reports before, in another push: the step of a start that came ahead of the queue
     (`agent_hub.outbox.ahead`). It changed nothing now."""
+    unwritten: bool = False
+    """The handler only read so far: a refusal (`HubError`) raised now leaves nothing to undo
+    (`agent_hub.outbox.process`, rule 3). A handler sets it for its checks and clears it before its first write."""
 
     @property
     def status(self) -> str:

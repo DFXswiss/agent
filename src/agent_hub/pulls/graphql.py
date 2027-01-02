@@ -37,7 +37,7 @@ import hashlib
 import json
 import re
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
@@ -59,6 +59,7 @@ REVIEW_DECISIONS = frozenset({"APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"
 """The values of `hub.core_pull.review_decision`; another one GitHub may add is left out (it is shown only)."""
 _SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 _WORD = re.compile(r"[a-z_]{1,32}")
+_BIG_INT = re.compile(r"[1-9][0-9]{0,18}")
 GHOST = "ghost"
 """GitHub's name for a deleted account (an author or merger GitHub answers as null)."""
 BOT_SUFFIX = "[bot]"
@@ -87,7 +88,7 @@ PULL_QUERY = (
     pullRequest(number: $number) {"""
     + _LIST_FIELDS
     + """
-      id baseRefOid merged mergedAt closedAt changedFiles
+      id baseRefOid merged mergedAt closedAt changedFiles fullDatabaseId
       mergedBy { __typename login }
       allComments: comments(first: 100, after: $comments) @include(if: $withComments) {
         pageInfo { hasNextPage endCursor }
@@ -872,15 +873,29 @@ class Pull:
     """GitHub's node ID of the pull request (`id`), kept in `hub.core_pull.node_id` for the hub's own Ready write
     (`agent_hub.prflow.ready`, WP-29b): the writer reads no node ID of its own (E-93). None when GitHub's answer names
     none in GitHub's form (an older answer, a test's)."""
+    github_id: int | None = None
+    """GitHub's database ID of the pull request (`fullDatabaseId`, which a delivery names `id`), kept in
+    `hub.core_pull.github_id`: the one a task's creation or adoption reports (`hub.core_pull_task.pull_id`), so a
+    release of the task holds for no other pull request of the number (`automerge.mergerules.TASK_RELEASE`). None when
+    the answer names none."""
 
 
 NODE_ID_RE = re.compile(r"[A-Za-z0-9_=+/-]{1,128}")
 """The form of a node ID as GitHub answers it (the CHECK of `hub.core_pull.node_id`)."""
 
 
-def _node_id(node: Any) -> str | None:
-    found = node.get("id") if isinstance(node, Mapping) else None
+def node_id_in(node: Any, name: str) -> str | None:
+    """The node ID GitHub's object `node` names as `name`; None without one in GitHub's form."""
+    found = node.get(name) if isinstance(node, Mapping) else None
     return found if isinstance(found, str) and NODE_ID_RE.fullmatch(found) else None
+
+
+def _full_id(node: Any) -> int | None:
+    """GitHub's `fullDatabaseId`, GraphQL's `BigInt` as a decimal text; None without one a `bigint` column keeps."""
+    found = node.get("fullDatabaseId") if isinstance(node, Mapping) else None
+    if not isinstance(found, str) or _BIG_INT.fullmatch(found) is None:
+        return None
+    return int(found) if int(found) <= GITHUB_ID_MAX else None
 
 
 def _state(node: Any) -> str:
@@ -964,7 +979,8 @@ def parse_pull(node: Any, *, comments: bool = True, contexts: bool = True) -> Pu
         checks=checks,
         checks_cursor=checks_cursor,
         changed_files=_count(node, "changedFiles"),
-        node_id=_node_id(node),
+        node_id=node_id_in(node, "id"),
+        github_id=_full_id(node),
     )
 
 
@@ -977,6 +993,7 @@ LIVES_QUERY = """query Lives($owner: String!, $name: String!, $cursor: String) {
       nodes {
         number title state createdAt updatedAt closedAt
         timelineItems(last: 100, itemTypes: [CLOSED_EVENT, MERGED_EVENT, REOPENED_EVENT]) {
+          pageInfo { hasPreviousPage startCursor }
           nodes {
             __typename
             ... on ClosedEvent { createdAt }
@@ -988,46 +1005,95 @@ LIVES_QUERY = """query Lives($owner: String!, $name: String!, $cursor: String) {
     }
   }
 }"""
+LIFE_QUERY = """query Life($owner: String!, $name: String!, $number: Int!, $cursor: String!) {
+  rateLimit { remaining resetAt }
+  repository(owner: $owner, name: $name) {
+    databaseId
+    pullRequest(number: $number) {
+      timelineItems(last: 100, before: $cursor, itemTypes: [CLOSED_EVENT, MERGED_EVENT, REOPENED_EVENT]) {
+        pageInfo { hasPreviousPage startCursor }
+        nodes {
+          __typename
+          ... on ClosedEvent { createdAt }
+          ... on MergedEvent { createdAt }
+          ... on ReopenedEvent { createdAt }
+        }
+      }
+    }
+  }
+}"""
+"""The events of one pull request before the ones `LIVES_QUERY` or this query answered (`Life.older`)."""
 REOPENED = "ReopenedEvent"
+
+
+Events = tuple[tuple[datetime, str], ...]
+"""The times and GitHub's types of events that closed, merged or reopened a pull request."""
 
 
 @dataclass(frozen=True)
 class Life:
-    """When GitHub had a pull request open: `opened` its creation and each reopening, `closed` the end of each of these
-    times, one fewer while it is open."""
+    """A pull request with the events GitHub answered of it so far."""
 
     number: int
     title: str
     created_at: datetime
     updated_at: datetime
-    opened: tuple[datetime, ...]
-    closed: tuple[datetime, ...]
+    ended_at: datetime | None
+    """`closedAt` of one that is not open."""
+    events: Events
+    older: str | None
+    """The cursor of the events before these (`LIFE_QUERY`), None when there are none."""
+
+    def reaches(self, since: datetime) -> bool:
+        """Whether no event since `since` is missing: GitHub answers 100 at a time, the newest first."""
+        return self.older is None or min((at for at, _kind in self.events), default=since) < since
+
+    @property
+    def spans(self) -> tuple[tuple[datetime, ...], tuple[datetime, ...]]:
+        """When it was open: its creation and each reopening, and the end of each of these times, one fewer while it is
+        open. Its present state decides over events that contradict it: an open one was not closed last, and one that is
+        not open ended at `ended_at`, the time the hub's own row has as well, whatever its last event says."""
+        opened, closed = [self.created_at], list[datetime]()
+        for at, kind in sorted(self.events, key=lambda event: event[0]):
+            running = len(opened) > len(closed)
+            if kind == REOPENED and not running:
+                opened.append(at)
+            elif kind != REOPENED and running:
+                closed.append(max(at, opened[-1]))
+        del closed[len(opened) - 1 :]
+        if self.ended_at is not None:
+            closed.append(max(self.ended_at, opened[-1]))
+        return tuple(opened), tuple(closed)
+
+
+def _events(node: Any) -> tuple[Events, str | None]:
+    """The events of one answer and the cursor of the ones before them."""
+    items = _get(node, "timelineItems")
+    info = _get(items, "pageInfo")
+    older = _text(info, "startCursor") if _bool(info, "hasPreviousPage") else None
+    return tuple((_time(item, "createdAt"), _text(item, "__typename")) for item in _list(items, "nodes")), older
 
 
 def _life(node: Any) -> Life:
-    """The times of one pull request from its events. Its present state decides over events that contradict it (GitHub
-    answers only the newest 100): an open one was not closed last, and one that is not open ended at `closedAt`, the
-    time the hub's own row has as well, whatever its last event says."""
-    created, is_open = _time(node, "createdAt"), _text(node, "state") == "OPEN"
-    events = [(_time(item, "createdAt"), _text(item, "__typename")) for item in _list(node, "timelineItems", "nodes")]
-    opened, closed = [created], list[datetime]()
-    for at, kind in sorted(events, key=lambda event: event[0]):
-        running = len(opened) > len(closed)
-        if kind == REOPENED and not running:
-            opened.append(at)
-        elif kind != REOPENED and running:
-            closed.append(max(at, opened[-1]))
-    del closed[len(opened) - 1 :]
-    if not is_open:
-        closed.append(max(_time(node, "closedAt"), opened[-1]))
+    events, older = _events(node)
     return Life(
         number=_id(node, "number", top=NUMBER_MAX),
         title=_text(node, "title")[:MAX_TITLE_CHARS],
-        created_at=created,
+        created_at=_time(node, "createdAt"),
         updated_at=_time(node, "updatedAt"),
-        opened=tuple(opened),
-        closed=tuple(closed),
+        ended_at=None if _text(node, "state") == "OPEN" else _time(node, "closedAt"),
+        events=events,
+        older=older,
     )
+
+
+def with_older(life: Life, answer: GraphQLAnswer) -> Life:
+    """`life` with the events of an answer of `LIFE_QUERY` before its own."""
+    node = pull_of(answer)
+    if node is None:
+        raise AnswerInvalid("pullRequest")
+    events, older = _events(node)
+    return replace(life, events=events + life.events, older=older)
 
 
 def parse_lives(answer: GraphQLAnswer) -> tuple[tuple[Life, ...], str | None]:

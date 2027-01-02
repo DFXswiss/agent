@@ -257,7 +257,8 @@ def test_the_command_again_with_its_id_answers_the_task_it_created(tool: Tool, o
 
 
 def test_the_second_send_without_a_default_mode_keeps_the_events(tool: Tool, on: HubFake, account: User) -> None:
-    """`tasks._posted`: the hub refuses a mode only a default named, and the same body goes once more without it."""
+    """`tasks._posted`: the hub refuses a mode only a default named, and the same body goes once more without it; the
+    answer names the mode it left out."""
     on.features = {"work_management": True, todos.FEATURE: True, "task_handling": True}
     assert tool.run("org", "task-handling", "--set", "default_modes=coordinator")[0] == 0
     wg = default_wg(on, account)
@@ -271,7 +272,7 @@ def test_the_second_send_without_a_default_mode_keeps_the_events(tool: Tool, on:
 
     on.hooks[CREATE] = refused
     code, created = tool.run("task", "create", "--wg", wg, "--text", "Fix it", *_options(TEXTS))
-    assert code == 0, created
+    assert (code, [item["step"] for item in created["refused"]]) == (1, ["mode"]), created  # the mode it left out
     first, second = _bodies(on)
     assert "coordinator" in first.get("modes", [])
     assert first["todos"] == second["todos"]
