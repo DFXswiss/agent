@@ -121,7 +121,9 @@ _STATE = (
 
 def candidates(connection: Connection, limit: int, now: datetime, after: UUID = store.FIRST) -> dict[UUID, bool]:
     """At most `limit` tasks from the one after `after` on, by task ID (`_CANDIDATES`), each with whether a time or a
-    row of it changed: False for one only the hourly look names (`delivered.SLOT`)."""
+    row of it changed: False for one only the hourly look names (`delivered.SLOT`). The caller holds a transaction:
+    compiling took most of this search too (`delivered.NO_JIT`)."""
+    connection.execute(delivered.NO_JIT)
     params = {
         "after": after,
         "limit": limit,

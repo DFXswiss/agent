@@ -27,6 +27,7 @@ from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.contexts import jobs
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db.pool import transaction
 from agent_hub.earlystop import jobs as early_jobs
 from agent_hub.earlystop import rule
 from agent_hub.earlystop import store as early_store
@@ -431,6 +432,14 @@ def test_an_unchanged_task_is_looked_at_once_an_hour(ops: Ops) -> None:
         assert delivered.candidates(connection, ops.hub.clock()) == {UUID(task): True}
     _wait(ops, delivered.RECENT.total_seconds())
     assert _looks(ops, task) == 1
+
+
+def test_the_search_runs_without_compilation(ops: Ops) -> None:
+    """Compiling took nearly all of its time at a few thousand open tasks (`delivered.NO_JIT`)."""
+    with transaction(ops.hub.pool) as connection:
+        connection.execute("SET LOCAL jit = on")
+        delivered.candidates(connection, ops.hub.clock())
+        assert connection.execute("SHOW jit").fetchone() == ("off",)
 
 
 def test_a_task_that_rested_while_the_hub_was_down_closes_within_the_hour(ops: Ops) -> None:
