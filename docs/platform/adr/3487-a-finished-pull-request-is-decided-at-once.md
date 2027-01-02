@@ -98,13 +98,33 @@ DFXswiss/agent#3449 was finished on 2026-12-27 and still waited 4 minutes and 4 
 6. **A dropped Ready names its reason in the log**: `ready not recorded … reason=…` and `automerge.hub_decide ready dropped … reason=…`.
    The log is the place, because the decision is rolled back together with its audit rows.
    A hub process writes `ready not recorded` again for a pull request only when its head or the reason changed.
+7. **The hub's own Ready and the merge are one step** (added on 2027-01-02, `agent_hub.automerge.ownready`).
+   The cause was DFXswiss/backend#7637: 2 minutes and 46 seconds from the Ready to the readable facts, and 8 minutes and 25 seconds to the merge order.
+   - GitHub's answer to the Ready names the head, that it is no draft any more, and the merge state.
+     So the job that wrote the Ready knows everything that point 1 asks GitHub for, and asks nothing.
+   - Right after it recorded the Ready, and in one transaction, it takes the row out of draft and keeps the facts for the new time.
+     Then it decides the pull request at once, which hands the merge to the executor and wakes it.
+   - The facts are kept only while the row still has the head of the answer and the time the facts knew, or the one the delivery of this Ready alone moved it to.
+     Nobody may hold the draft, every fact was read, no approval counts, and the head is neither a fork's nor a release's.
+     The facts are at most `REBUILD_S` old, the ledger knows no lost delivery of a check, and the merge commit they were built with has no check of its own.
+   - The merge state must be `clean`, or `unstable` where the build of the draft found nothing but the hub's own statuses open (`own_open`).
+   - Any doubt leaves the Ready to point 1, as before; the log names it (`automerge.own_ready … facts not kept reason=…`).
+   - The memory of the draft's build is not asked, so a restart between the build and the Ready costs nothing.
+     What it proves beside the draft, the rules and the tip of the base, holds for these facts as for those of a pull request that never was a draft, until their next build.
+   - No condition of the merge changes: the decision is the one of every build, and the executor asks its last checks right before its write.
+8. **A write that says nothing of the facts does not make them old** (added on 2027-01-02, `agent_hub.pulls.still`).
+   Two writes after a Ready move `changed_at` and change no fact: the delivery of a Ready the row already shows, and a read that finds the merge state not computed yet, with the read after it that has it again.
+   In the transaction of such a write, facts that knew the row right before it know it right after it.
+   This holds only for a mergeable head out of draft whose last merge state stays current.
+   The second case was the cause at #7637 as far as the code shows it: the read after the Ready aged the facts that point 1 had kept or was about to keep.
 
 ## Consequences
 
 - No condition of a merge changes.
 - A green check needs no new trigger: its delivery already begins `pulls.ready`, and the decision and the step now follow that build.
 - `agent/light-checks` stays outside of this: it is the hub's own display (a check run since ADR-3794), made from the checks whose deliveries begin the build.
-- A Ready costs usually four reads in place of a build: the pull request, and the check runs, statuses and workflow runs of its merge commit.
+- The hub's own Ready costs no read at all (point 7).
+- Any other Ready costs usually four reads in place of a build: the pull request, and the check runs, statuses and workflow runs of its merge commit.
   The hub's own rows prove those three only about 65 seconds after the Ready.
   Another merge commit adds the same three, a merge state `unstable` the checks of the head, and a merge state GitHub still computes up to three reads.
 - A draft someone approved, or one built right after a push to its base or the default branch, is built whole after its Ready.
@@ -118,7 +138,8 @@ DFXswiss/agent#3449 was finished on 2026-12-27 and still waited 4 minutes and 4 
   They ask GitHub nothing, and two at once would only take the audit lock from each other.
   The coordinator's step after them runs in its own job, so its wait for the global audit lock holds no build.
 - The passes of `coordinator.sweep` and `coordinator.step` record their time, their tasks and their pull requests (`coordinator.passes`), so a trial of the mode can read whether a pass stays below a minute.
-- Known case: when the reader's queued read after a Ready finds the merge state not computed yet, it sets `mergeable_pending_since`, which moves `changed_at`, so the kept facts are old again and cost one whole build; a later pull request repairs it.
+- Repaired on 2027-01-02 (point 8): when the reader's queued read after a Ready found the merge state not computed yet, it set `mergeable_pending_since`, which moved `changed_at`, so the kept facts were old again and cost one whole build.
+- Known case: the facts of a draft still grow old by such a read before its Ready, which costs one build there.
 - The database does not change, and no request of the API runs any of this.
 
 ## Alternatives
@@ -128,4 +149,5 @@ DFXswiss/agent#3449 was finished on 2026-12-27 and still waited 4 minutes and 4 
 - Renew the facts as an unchanged build (ADR-2939, "Requests of a build", point 7): rejected, because the mirror proves itself complete only about 65 seconds after a change.
 - Wake the coordinator's whole sweep for each check: rejected, because it decides up to 500 tasks for one changed pull request.
 - Take the step inside the build (the first form of point 5): replaced, because one push to the base decided every pull request of a task once per pull request, inside the few workers that build the facts.
+- Leave `mergeable_pending_since` out of the trigger that moves `changed_at`: rejected, because a merge state that stays unknown must still age the facts of a head that is not known to be mergeable, and the trigger cannot tell the two apart by the column alone.
 - Take null for "mergeable": rejected, because a merge would then be ordered on a fact nobody read.

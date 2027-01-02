@@ -21,7 +21,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.automerge import check_details, holds, hubfacts, rulesrelease
+from agent_hub.automerge import check_details, holds, hubfacts, readied, rulesrelease
 from agent_hub.automerge.rules import checks
 from agent_hub.automerge.store import PROTECTED_PATHS
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
@@ -331,6 +331,7 @@ def same(found: World) -> None:
         hubfacts.GITHUB_MERGE,
         holds.AFTER_PULLS,
         rulesrelease.RULES_FILES,
+        readied.OWN_OPEN,  # what the hub's own Ready reads GitHub's merge state with (ADR-3487)
     }
     assert set(hub) - own <= set(device), sorted(set(hub) - set(device))
     assert hub[hubfacts.READY_HOLD]["state"] in ("none", "held", "unavailable")

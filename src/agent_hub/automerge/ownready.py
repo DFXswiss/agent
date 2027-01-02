@@ -140,5 +140,5 @@ def follow(
         wake(requests.EXECUTE_JOB)
     handed = hubdecide.decide_finished(pool, clock, pulls=[key], patient=True)
     hubdecide.name_waits(pool, clock, [key], patient=True, passed=True)
-    LOG.info("automerge.own_ready %s#%d facts kept handed=%d", full_name, key[1], handed)
+    LOG.info("automerge.own_ready %s#%d facts kept handed=%s", full_name, key[1], handed)
     return True

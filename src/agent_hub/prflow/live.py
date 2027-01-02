@@ -615,12 +615,19 @@ class Marked(str):
         return found
 
 
+def _carried_out(answer: object) -> Mapping[str, Any] | None:
+    """What GitHub answers for a Ready it carried out; null, so None, for one it refused. An error beside it is of a
+    field of the answer alone: GitHub then leaves the pull request out of it."""
+    data = answer.get("data") if isinstance(answer, Mapping) else None
+    marked = data.get("markPullRequestReadyForReview") if isinstance(data, Mapping) else None
+    return marked if isinstance(marked, Mapping) else None
+
+
 def _answered_head(answer: object) -> Marked | None:
     """The head of `markPullRequestReadyForReview`'s answer (`pullRequest.headRefOid`) with its merge state; None when
     the answer names no head in form (the hub then falls back to the reader, `readying.revert`)."""
-    data = answer.get("data") if isinstance(answer, Mapping) else None
-    marked = data.get("markPullRequestReadyForReview") if isinstance(data, Mapping) else None
-    pull = marked.get("pullRequest") if isinstance(marked, Mapping) else None
+    marked = _carried_out(answer)
+    pull = None if marked is None else marked.get("pullRequest")
     head = pull.get("headRefOid") if isinstance(pull, Mapping) else None
     if not isinstance(pull, Mapping) or not isinstance(head, str) or not _HEAD.fullmatch(head):
         return None
@@ -717,11 +724,11 @@ class GitHubWriter:
         if not isinstance(node, str) or _NODE_ID.fullmatch(node) is None:
             raise WriteRefused("no_node_id")
         answer = self._ok("POST", "/graphql", {"query": query, "variables": {"id": node}})
-        marked = _answered_head(answer) if write.kind == "ready" else None
-        # an answer that names the head marked it; only what it was asked besides may have failed then (`Marked`)
-        if isinstance(answer, Mapping) and answer.get("errors") and marked is None:
+        ready = write.kind == "ready"
+        # a Ready GitHub carried out is never refused for a field it could not answer: without its head it is unclear
+        if isinstance(answer, Mapping) and answer.get("errors") and not (ready and _carried_out(answer) is not None):
             raise WriteRefused("graphql_error")
-        return marked
+        return _answered_head(answer) if ready else None
 
     def _posted(self, write: Write, verb: str) -> None:
         self._each((f"/repos/{write.repo}/actions/runs/{ident}/{verb}", None) for ident in write.runs)

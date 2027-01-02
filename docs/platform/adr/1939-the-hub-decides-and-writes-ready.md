@@ -89,8 +89,10 @@ Amended by #2801: the hub's start registers one (`prflow.ready_writer.register`)
 GitHub's `markPullRequestReadyForReview` takes no expected head, so a push between the job's revalidation and its
 write marks the newer, unreviewed head ready (against ADR-1298).
 The Ready is therefore answered with the head GitHub marked (`prflow.live._READY` asks
-`pullRequest { headRefOid isDraft }`: the write's own answer, no read of GitHub of its own, E-93), and
+`pullRequest { headRefOid isDraft mergeable mergeStateStatus }`: the write's own answer, no read of GitHub of its own, E-93), and
 `prflow.live.GitHubWriter` returns it.
+Amended on 2027-01-02: the same answer names the merge state, so a Ready of exactly the decided head goes on to its merge in the same pass ([ADR-3487](3487-a-finished-pull-request-is-decided-at-once.md) point 7).
+A Ready GitHub carried out but whose pull request it could not answer is unclear and never refused.
 When that head is another one than the intent's, the job records, in the transaction of the Ready's outcome, one
 `draft_hold` intent of the mode `hub` for the answered head, keyed per Ready (`prflow.ready.compensation`, the
 attempt `revert:<key of the Ready>`), so it is recorded once - for every pull request the hub readied, whether or not
