@@ -522,7 +522,19 @@ function holdsPlainly(held, value) {
 // a `(0)` right after the country code of a number (ITU-T E.164: one or two digits as listed, else three), which is not
 // dialled from abroad; anywhere else its zero is a digit of the number
 const SHORT_CODE = '1|7|2[07]|3[0-469]|4[013-9]|5[1-8]|6[0-6]|8[1246]|9[0-58]';
-const TRUNK_RE = new RegExp(`^(\\s*(?:\\+|00)\\s*(?:${SHORT_CODE}|(?!${SHORT_CODE})[2-9]\\d\\d)\\s*)\\(0\\)`);
+const CODE = `(?:${SHORT_CODE}|(?!${SHORT_CODE})[2-9]\\d\\d)`;
+const TRUNK_RE = new RegExp(`^(\\s*(?:\\+|00)\\s*${CODE}\\s*)\\(0\\)`);
+const CODE_RE = new RegExp(`^${CODE}`);
+
+// whether the number `held`, written with a country code, is a cut `digits`: behind the code stand at least six of
+// them in order, but not all. Any other text with a sign or two zeros is no phone number of it
+function cutBehindCode(held, digits) {
+  const rest = held.replace(CODE_RE, '');
+  if (rest === held || rest.length < 6 || rest.length >= digits.length) return false;
+  let at = 0;
+  for (const digit of digits) if (digit === rest[at]) at += 1;
+  return at === rest.length;
+}
 
 // whether `held` is the whole of `value` in another writing (13-work-vm.md section 13.4a)
 function holdsAll(held, value) {
@@ -530,16 +542,16 @@ function holdsAll(held, value) {
   // a phone number: what stands before it in its international form makes up for none of its digits; a code that begins
   // with three zeros is none
   const digits = (string) => string.replace(TRUNK_RE, '$1').replace(/\D/g, '');
-  const number = /^[\s(]*\+?[\d\s./()-]*\d\s*$/.test(value) && /[1-9]/.test(value) && !digits(value).startsWith('000');
-  if (number && /^[\d\s./()+-]+$/.test(held)) {
-    const abroad = value.includes('+');
-    if (!abroad && /\(\d+\)/.test(value) && digits(held) === digits(value)) return true;
-    if (/^[\s(]*(\+|00)/.test(held)) {
-      if (digits(held).replace(/^0+/, '').endsWith(digits(value).replace(/^0+/, ''))) return true;
-      // two zeros with no more digits than the value, or a date, are another order of it and no country code
-      const more = held.replace(/\D/g, '').length > value.replace(/\D/g, '').length;
-      const date = /^\s*\d\d([ ./-])\d\d\1\d\d\s*$/.test(held);
-      if (!abroad && (held.includes('+') || (more && !date))) return false;
+  const [shown, typed] = [held, value].map((string) => string.replace(/[\u2010-\u2015\u2212]/g, '-'));
+  const number = /^[\s(]*\+?[\d\s./()-]*\d\s*$/.test(typed) && /[1-9]/.test(typed) && !digits(typed).startsWith('000');
+  if (number && /^[\d\s./()+-]+$/.test(shown)) {
+    const abroad = typed.includes('+');
+    if (!abroad && /\(\d+\)/.test(typed) && digits(shown) === digits(typed)) return true;
+    const [, sign] = /^[\s(]*(\+|00)/.exec(shown) || [];
+    if (sign) {
+      const all = digits(typed).replace(/^0+/, '');
+      if (digits(shown).replace(/^0+/, '').endsWith(all)) return true;
+      if (!abroad && cutBehindCode(digits(shown).slice(sign === '00' ? 2 : 0), all)) return false;
     }
   }
   if (holdsEach(held, value)) return true;
@@ -827,8 +839,8 @@ class Browser {
     }
     if (held === value) return;
     const whole = held !== '' && holdsAll(held, value);
-    // a shorter part of few letters would mask every text with them
-    if (whole || held.length >= Math.min(4, value.length)) this.learn(held);
+    // a shorter part of few letters would mask every text with them, unless it has every character of the value
+    if (whole || held.length >= Math.min(4, value.length) || (held !== '' && holdsPlainly(held, value))) this.learn(held);
     if (whole) return;
     await field.fill('', { timeout: ACTION_MS });
     throw new Error(SHORTER);

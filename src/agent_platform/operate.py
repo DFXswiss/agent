@@ -403,16 +403,18 @@ class Talk:
 Conversation = Callable[[Talk], Awaitable[dict[str, Any]]]
 
 
-def _offer(account: Account, prepared: dict[str, Any], deadline: float, options: Options) -> dict[str, Any]:
-    """The device's offer of the conversation, or how the request ended instead; no read starts at or after `deadline`
-    of the clock."""
+def _offer(
+    account: Account, prepared: dict[str, Any], deadline: float, options: Options, end: float = math.inf
+) -> dict[str, Any]:
+    """The device's offer of the conversation, or how the request ended instead. It is asked for a last time when
+    `deadline` of the clock is over, but no read starts at or after `end`."""
     found: dict[str, Any] = {"step": "waiting"}
-    while options.clock() < deadline:
+    while options.clock() < end:
         view = read(account, prepared)
         found = progress(view)
-        if found["step"] != "waiting" or view["state"] in ENDED:
+        if found["step"] != "waiting" or view["state"] in ENDED or options.clock() >= deadline:
             break
-        options.sleep(max(0.0, min(options.poll, deadline - options.clock())))
+        options.sleep(max(0.0, min(options.poll, end - options.clock())))
     return found
 
 
@@ -461,7 +463,7 @@ def converse(
     target = _device(account, session, session_row(account, session)["session"], in_time)
     in_time()
     prepared = submit(account, target, OPERATE_KIND, {"session": session}, slot=uuid7())
-    found = _offer(account, prepared, min(end, opts.clock() + OFFER_SECONDS), opts)
+    found = _offer(account, prepared, opts.clock() + OFFER_SECONDS, opts, end)
     if found["step"] != "operate":
         cause = str(found.get("code") or found.get("reason") or "timeout")
         raise PlatformError("browser_failed", reason="not_offered", failure=cause, request_id=prepared["id"])
@@ -491,7 +493,7 @@ def converse(
         raise PlatformError(
             "browser_failed",
             reason="conversation_ended",
-            failure=_why(account, prepared, min(end, opts.clock() + REASON_SECONDS), opts),
+            failure=_why(account, prepared, opts.clock() + REASON_SECONDS, opts, end),
             request_id=prepared["id"],
             may_have_run=sent,
             **({"hub_status": error.status} if isinstance(error, Unjoined) else {}),
@@ -506,10 +508,10 @@ async def _leave(channel: Channel) -> None:
         return
 
 
-def _why(account: Account, prepared: dict[str, Any], deadline: float, options: Options) -> str:
-    """The device's own word for the end of a conversation that broke off, `unreachable` without one before `deadline`
-    of the clock; no read starts at or after it."""
-    while options.clock() < deadline:
+def _why(account: Account, prepared: dict[str, Any], deadline: float, options: Options, end: float = math.inf) -> str:
+    """The device's own word for the end of a conversation that broke off, `unreachable` without one; asked for like
+    `_offer`."""
+    while options.clock() < end:
         try:
             found = progress(read(account, prepared))
         except PlatformError as error:
@@ -517,7 +519,9 @@ def _why(account: Account, prepared: dict[str, Any], deadline: float, options: O
             return "unreachable"
         if found["step"] in ("done", "failed"):
             return str(found.get("reason") or found.get("code"))
-        options.sleep(max(0.0, min(options.poll, deadline - options.clock())))
+        if options.clock() >= deadline:
+            break
+        options.sleep(max(0.0, min(options.poll, end - options.clock())))
     return "unreachable"
 
 

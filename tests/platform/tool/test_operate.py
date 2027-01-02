@@ -27,7 +27,8 @@ from agent_platform.wsclient import HandshakeFailed
 from agent_runner.crypto import hpke
 from agent_runner.crypto.encoding import b64u_decode, b64u_encode
 from agent_runner.crypto.ids import uuid7
-from agent_runner.crypto.keys import x25519_public_raw
+from agent_runner.crypto.keys import Identity, x25519_public_raw
+from agent_runner.sync import http
 from agent_runner.vnc.messages import Channel, ChannelEnded
 from agent_runner.vnc.tunnel import DEVICE, SocketClosed, Tunnel, new_key
 
@@ -841,6 +842,7 @@ def test_no_request_of_opening_starts_once_the_time_is_over(
 
     monkeypatch.setattr(operate, "_in_time", in_time)
     monkeypatch.setattr(upkeep, "around", lambda _account, work: work())
+    monkeypatch.setattr("agent_platform.account.PAGE", 1)  # every log has further pages
 
     def request(client: AgentClient, method: str, path: str, body: object | None) -> Any:
         sent.append((now[0], method, path))
@@ -853,7 +855,7 @@ def test_no_request_of_opening_starts_once_the_time_is_over(
     device.answers = [_opened()]
     assert tool.run("browser", "open", *argv)[0] == 0
     needed = len(sent)
-    assert needed > 5
+    assert [path for _at, _method, path in sent if "/log?after=" in path]
     for seconds in range(1, needed):
         now[0] = 0.0
         sent.clear()
@@ -893,6 +895,33 @@ def test_the_wait_for_the_limit_of_the_key_ends_with_the_time(monkeypatch: pytes
     assert (asked, slept) == ([0.0, 30.0], [])
 
 
+@pytest.mark.parametrize(("late", "attempts"), [(False, 2), (True, 1)])
+def test_a_request_is_repeated_on_a_new_connection_only_in_time(
+    monkeypatch: pytest.MonkeyPatch, *, late: bool, attempts: int
+) -> None:
+    """The first attempt met a connection the hub had closed, and took the time that was left."""
+    sent = list[str]()
+
+    async def stale(_client: Any, _method: str, target: str, *_: Any) -> Any:
+        sent.append(target)
+        raise http._StaleConnection("hub_unreachable", reused=True, cause="ReadError", sent=True)
+
+    def in_time(_wait: float) -> None:
+        if late and sent:
+            raise PlatformError("browser_failed")
+
+    monkeypatch.setattr(http.HubClient, "_send", stale)
+    client = AgentClient("https://hub.test", uuid7(), Identity.generate(), bytes(Identity.generate().sig_public()))
+    client.before_request = in_time
+    try:
+        with pytest.raises(PlatformError) as failed:
+            client.call("POST", "/v1/tasks", {})
+    finally:
+        client.close()
+    assert failed.value.code == ("hub_timeout" if late else "hub_unreachable")
+    assert sent == ["/v1/tasks"] * attempts
+
+
 @pytest.mark.parametrize(("clock", "sent"), [(2.0, 1), (3.0, 0)])
 def test_the_step_that_opens_is_sent_only_in_time(monkeypatch: pytest.MonkeyPatch, clock: float, sent: int) -> None:
     talk: Any = AsyncMock()
@@ -928,12 +957,30 @@ def test_nothing_is_read_once_the_time_is_over(
     monkeypatch.setattr(operate, "progress", lambda _: {"step": "waiting"})
     options = Options(clock=lambda: now[0], sleep=sleep, poll=1.0)
     account: Any = None
-    assert operate._offer(account, {}, seconds, options) == {"step": "waiting"}
+    assert operate._offer(account, {}, 10.0, options, seconds) == {"step": "waiting"}
     assert (asked, now) == (read_at, [seconds])
     now[0] = 0.0
     asked.clear()
-    assert operate._why(account, {}, seconds, options) == "unreachable"
+    assert operate._why(account, {}, 10.0, options, seconds) == "unreachable"
     assert (asked, now) == (read_at, [seconds])
+
+
+def test_a_command_without_a_time_asks_a_last_time_when_its_wait_is_over(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = [0.0]
+
+    def sleep(length: float) -> None:
+        now[0] += length
+
+    def progress(_: Any) -> dict[str, Any]:
+        return {"step": "waiting"} if now[0] < 5.0 else {"step": "failed", "reason": "idle"}
+
+    monkeypatch.setattr(operate, "read", lambda *_: {"state": "sent"})
+    monkeypatch.setattr(operate, "progress", progress)
+    options = Options(clock=lambda: now[0], sleep=sleep, poll=1.0)
+    account: Any = None
+    assert operate._offer(account, {}, 5.0, options)["step"] == "failed"
+    now[0] = 0.0
+    assert operate._why(account, {}, 4.5, options) == "idle"
 
 
 def test_the_browser_of_a_session_opens_and_closes_without_its_task(
