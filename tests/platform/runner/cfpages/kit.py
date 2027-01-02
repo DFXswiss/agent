@@ -91,18 +91,24 @@ class WorkVmsDouble:
     error: str | None = None
     error_name: str | None = None
     packed: list[str] = field(default_factory=list)
+    vms: list[str] = field(default_factory=lambda: ["wvm-0000000a"])
+    """The VM the session works in at each pack (the last one repeats)."""
 
     @property
     def deps(self) -> Any:
         return type("Deps", (), {"scratch": self.scratch})()
 
-    async def pack_into(self, _session: Any, root: str, out: Path) -> None:
+    async def pack_into(self, _session: Any, root: str, out: Path, *, of: str | None = None) -> str:
+        vm = self.vms[min(len(self.packed), len(self.vms) - 1)]
         self.packed.append(root)
+        if of not in (None, vm):
+            raise WorkVmError("workvm_not_running")
         if self.error is not None:
             raise WorkVmError(self.error, self.error_name)
         if root not in self.dirs:
             raise WorkVmError("workvm_sync_failed")
         pack(out, self.dirs[root], excluded=self.excluded.get(root))
+        return vm
 
 
 ENDINGS = (

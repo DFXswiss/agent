@@ -21,12 +21,13 @@ that the placement ended.
   once whether the command ran, did not run or may have run (`manager.CommandLost`). The target reads what a call
   carries, so vault items and SSH keys go only to a target that is an own device of the organization (`own_target`,
   rule E-62).
-- **Stop** (`stop`): what stops a session's or task's VM of this device - idle, a paused session, no credit - stops this
-  one as well: the hub holds the placement `stopped`, and the target keeps the disk for its keep time. The next call
-  starts it again (`resume`) on that device or says why not, never on another one and never with a new disk. The
-  record goes `running`, `stopping`, `stopped`, `starting`, each written before the hub is asked, so after a crash the
-  pass tells the hub to stop what stands between two of them. A hub that knows no stop keeps no disk: the stop ends
-  the VM, as every stop did before. A test run's or browser's VM is never stopped, as on this device.
+- **Stop** (`stop`): a VM that is not needed is not stopped, it ends with its placement (`WorkVms.retire`, ADR-5782). A
+  stop ends only a start that failed or nobody waits for: the hub holds the placement `stopped`, and the target keeps
+  the disk until the next round of the pass ends the placement. A call before that starts the VM again (`resume`) on
+  that device or says why not, never on another one and never with a new disk. The record goes `running`, `stopping`,
+  `stopped`, `starting`, each written before the hub is asked, so after a crash the pass tells the hub to stop what
+  stands between two of them. A hub that knows no stop keeps no disk: the stop ends the VM, as every stop did before.
+  A test run's or browser's VM is never stopped, as on this device.
 - **Attempts** (`_act`): every resume is an attempt the hub names (`resumed_at`), kept in the record. A stop and a
   resume name the newest one this device knows; one that names an older attempt changes nothing at the hub, however
   late it arrives, and its answer names the newer one, with which it is asked once more. A resume without an answer
@@ -40,8 +41,8 @@ that the placement ended.
   placement this device holds (`_report`), one call per device: the hub ends a running placement this device no longer
   knows, after a crash before its record was written or after the loss of its store, and answers how the others stand.
   Only a device that announces `work.placed` reports. Then it finds the placed VMs of the record again after a restart
-  and ends a VM whose placement ended, a stopped one as well (its keep time passed, for example). A VM that runs here
-  and whose target reported it stopped, after a restart there, is stopped here too (`_follow_stop`). It asks the hub by
+  and ends a VM whose placement ended. It also ends the placement of a VM that is stopped (`_kept`), and of one that
+  runs here and whose target reported it stopped, after a restart there (`_stopped_there`). It asks the hub by
   itself (the poll of the closed ticket) only about a placement the answer left out, or whose VM changed since the
   report (`_word`, ADR-1191).
 
@@ -769,9 +770,10 @@ class PlacedSource:
 
     async def _kept(self, vms: WorkVms, workvm_id: str) -> bool:
         """The turn of a VM that is stopped, or whose stop or resume was cut off: True when it ended. A stopped one ends
-        with the session it was made for, as a running one does (`_over`): the hub ends its placement then and names it
-        no more. Else one the hub names `stopped`, or gives no word on, stays; everything else is told to stop again,
-        which also ends a resume nobody waits for any more and answers how a placement ended."""
+        with its placement, as the idle pass deletes one of this device (ADR-5782): no disk is kept there, whatever the
+        hub's keep time says. It stays only while a call starts it again, unless the session it was made for ended.
+        One whose stop or resume was cut off is told to stop first, which also ends a resume nobody waits for any more
+        and answers how a placement ended; the next round ends it."""
         async with vms.vm_lock(workvm_id):
             current = await records.get(self.db, workvm_id)
             if current is None or not (current.state in ("stopping", STOPPED) or vms._resumed(current)):
@@ -779,9 +781,9 @@ class PlacedSource:
             if current.state == STOPPED:
                 if not await records.session_live(self.db, current.requested_by):
                     return await vms._remove(current, reason="session_ended")
-                standing = await self._word(vms, current)
-                if standing is None or standing[0] == STOPPED:
-                    return False
+                if vms.resuming[workvm_id] or workvm_id in vms.resumes.running:
+                    return False  # a call waits for this lock to start it again
+                return await vms._remove(current, reason="idle")
             if vms._resumed(current):
                 self.unheard.add(current.id)  # the daemon ended within the resume: whether the hub has it is unknown
             await vms.keep_placed(current, reason="failed")
@@ -804,20 +806,18 @@ class PlacedSource:
         standing = await self._word(vms, vm)
         state = self._end_of(standing)
         if state is None:
-            if standing is not None and standing[0] == STOPPED:
-                await self._follow_stop(vms, vm)
-            return None
+            stopped = standing is not None and standing[0] == STOPPED
+            return "failed" if stopped and await self._stopped_there(vm) else None
         self.over[str(vm.remote_placement)] = state
         self._silent(vms, vm, state)
         return "failed"
 
-    async def _follow_stop(self, vms: WorkVms, vm: WorkVm) -> None:
-        """The hub holds the placement of the running VM `stopped`: its target had stopped the VM and restarted, and
-        serves no call of before. The VM stops here as well, so the next call resumes it. Not one that this device
-        stopped itself while the hub answered, resumed since or not."""
+    async def _stopped_there(self, vm: WorkVm) -> bool:
+        """Whether the hub's word `stopped` on the placement of the running VM still holds: its target had stopped the
+        VM and restarted, and serves no call of before, so the VM ends with its placement (ADR-5782) and the next call
+        gets a new one. Not when this device stopped it itself while the hub answered, resumed since or not."""
         current = await records.get(self.db, vm.id)
-        if current is not None and current.state == RUNNING and current.remote_resumed_at == vm.remote_resumed_at:
-            await vms.stop(vm, reason="failed")
+        return current is not None and (current.state, current.remote_resumed_at) == (RUNNING, vm.remote_resumed_at)
 
     def _silent(self, vms: WorkVms, vm: WorkVm, state: str) -> None:
         """The placement ended: nobody answers there, so the browser and the test run of the VM do not ask it either."""

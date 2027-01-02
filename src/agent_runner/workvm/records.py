@@ -157,6 +157,32 @@ async def for_session(db: Any, *, task_id: str, session_id: str) -> WorkVm | Non
     return own if own is not None else await for_scope(db, task_id=task_id, session_id=None)
 
 
+async def keeps_own_scope(db: Any, session_id: str) -> bool:
+    """Whether the session works in the scope of its own session VM although that VM may be gone: its newest own VM is
+    live, or it ended by itself, not because the session gave it back (`released`, `leave_own_scope`). A start that
+    failed or was cut off before its VM ran does not count; a VM of the warm pool nobody used yet does."""
+    rows = await _rows(
+        db,
+        "SELECT state <> 'deleted' OR delete_reason IS DISTINCT FROM 'released' AS kept FROM runner.workvm"
+        " WHERE scope = 'session' AND session_id = %s"
+        " AND (state <> 'deleted' OR last_used_at > created_at OR delete_reason NOT IN ('failed', 'restart'))"
+        " ORDER BY created_at DESC, id LIMIT 1",
+        (session_id,),
+    )
+    return bool(rows and rows[0]["kept"])
+
+
+async def leave_own_scope(db: Any, session_id: str) -> None:
+    """The session chose the task VM: its own VMs that ended count as `released` from now on (`keeps_own_scope`), also
+    after a restart. The log line of each deletion keeps why it ended."""
+    await _rows(
+        db,
+        "UPDATE runner.workvm SET delete_reason = 'released' WHERE scope = 'session' AND session_id = %s"
+        " AND state = 'deleted' AND delete_reason IS DISTINCT FROM 'released' RETURNING id",
+        (session_id,),
+    )
+
+
 async def live(db: Any, *states: str) -> list[WorkVm]:
     """The work VMs on this device not deleted (only the given states when any), oldest first."""
     return await _not_deleted(db, HERE, states)
@@ -308,19 +334,6 @@ async def unmark(db: Any, vm: WorkVm) -> bool:
             )
             changed = cursor.rowcount
     return changed > 0
-
-
-async def restore(db: Any, vm: WorkVm, reason: str | None, *, held: bool = False) -> None:
-    """Take the mark `deleting` off a VM that stays after all: it gets back its state of `vm` and the teardown `reason`
-    its row had before the mark. `unmark` may have taken that reason off just before the mark, or found the row
-    `deleting` and left it, so by its rule the reason comes back only while no session that stays may use the VM, read
-    under the session's lock in the same transaction. `held`: an end for a move holds the VM (`WorkVms.end_marks`), so
-    the reason comes back whoever stays."""
-    async with staying(db, vm.task_id, session_id=vm.session_id) as (conn, found):
-        await conn.execute(
-            "UPDATE runner.workvm SET state = %s, delete_reason = %s WHERE id = %s AND state = 'deleting'",
-            (vm.state, reason if held or not found else None, vm.id),
-        )
 
 
 async def update(db: Any, workvm_id: str, *, expect: Sequence[str] | None = None, **fields: Any) -> WorkVm | None:

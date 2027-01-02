@@ -31,7 +31,7 @@ from agent_runner.vm import diskfit
 from agent_runner.vm.lima import Asked, Instance, LimaError, LimaNotFound, end_starts
 from agent_runner.workvm import browser_helper, jobs, records, sync, unsaved
 from agent_runner.workvm.jobs import ShellResult
-from agent_runner.workvm.manager import OWNED_SCOPES, Deps, GuestGrant, GuestState, Settings, WorkVms
+from agent_runner.workvm.manager import OWNED_SCOPES, Deps, GuestGrant, GuestState, Look, Settings, WorkVms
 from agent_runner.workvm.records import WorkVm
 
 TASK = "0193000a-0000-7000-8000-0000000000a1"
@@ -152,6 +152,26 @@ def request(vms: WorkVms, params: dict[str, Any]) -> PrecheckRequest:
     return PrecheckRequest(
         context=SimpleNamespace(pool=vms.deps.db), operation=op, session=session(), settings=settings, params=params
     )
+
+
+def before_the_last_look(vms: WorkVms, event: Callable[[], Coroutine[Any, Any, None]]) -> Callable[[], None]:
+    """`event` happens once in a deletion that stays away from a VM in use (`WorkVms._delete`): under the VM's lock,
+    once its jobs were asked and right before the last look at its use; the answer undoes the wrapping."""
+    used_since, looks = vms._used_since, 0
+
+    async def watched(vm: WorkVm, look: Look) -> bool:
+        nonlocal looks
+        looks += 1
+        if looks == 2:
+            await event()
+        return await used_since(vm, look)
+
+    def undo() -> None:
+        assert looks >= 2  # the event happened
+        vms._used_since = used_since  # type: ignore[method-assign]
+
+    vms._used_since = watched  # type: ignore[method-assign]
+    return undo
 
 
 class FakeLima:

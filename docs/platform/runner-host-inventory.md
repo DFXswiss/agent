@@ -559,7 +559,7 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - Covered by, no kept disk is lost by a restart or a refused report: pull request #3629, without effect while the switch `work_vm_anywhere` is off ([contracts/changes/ML-18-KEPT-OVER-RESTART.md](../../contracts/changes/ML-18-KEPT-OVER-RESTART.md))
     - after a restart the target stops a placed VM with its disk and lets the hub decide (`WorkVms._adopt`, `PlacedTarget._left`); one it had stopped itself it reports `stopped`
     - a refused report ends a resume or a running placement only as `not_found` (`PlacedTarget._report`)
-    - the source stops a VM on its side whose placement the hub names `stopped` (`PlacedSource._follow_stop`), with the raise files `runner_raises/PR-3629.json` of the kind `rule` (E-89)
+    - the source ends a VM on its side whose placement the hub names `stopped`, and the placement with it (`PlacedSource._over`, ADR-5782), with the raise files `runner_raises/PR-3629.json` of the kind `rule` (E-89)
     - of a job a placed VM's device gave no word on, the session hears that it is not known whether it finished (`WorkVms._settle_runs`)
   - Covered by, the hub decides the end of a kept disk: pull request #3644, without effect while the switch `work_vm_anywhere` is off ([contracts/changes/ML-18-END-DECIDED-AT-HUB.md](../../contracts/changes/ML-18-END-DECIDED-AT-HUB.md))
     - the target asks for the end (`ending`) before it deletes the disk of a VM the hub may count as running, and the hub decides it under the lock of a stop and a resume (`agent_hub/workplace/store.py` `report`)
