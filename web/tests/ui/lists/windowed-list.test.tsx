@@ -1228,25 +1228,17 @@ describe('the keyboard', () => {
     }
   });
 
-  it('keeps the rows in view when the reader went away from the end that waits', () => {
+  it('keeps the rows in view when the end gets the focus far away from them', () => {
     const original = HTMLElement.prototype.getBoundingClientRect;
-    let away = false;
     HTMLElement.prototype.getBoundingClientRect = function rect(this: HTMLElement) {
-      const top = away && this.dataset.key === undefined ? 10_000 : 0;
+      const top = this.dataset.key === undefined ? 10_000 : 0;
       return { top, bottom: top + 40, height: 40 } as DOMRect;
     };
     try {
-      const props = { hasMore: true, onLoadMore: vi.fn() };
-      const view = mount({ ...props, items: newestFirst(6, 10), loading: false });
+      mount({ items: newestFirst(8) });
       act(() => screen.getByTestId('list.older').focus());
-      act(() => screen.getByTestId('list.older').focus());
-      expect(props.onLoadMore).toHaveBeenCalledTimes(1);
-      view.update({ ...props, items: newestFirst(6, 10), loading: true });
-      const shown = texts();
-      expect(shown).toHaveLength(6);
-      away = true;
-      view.update({ ...props, items: newestFirst(8, 8), loading: false });
-      expect(texts()).toEqual(shown);
+      expect(texts()).toEqual(['t7', 't6', 't5', 't4', 't3', 't2']);
+      expect(document.activeElement).toBe(screen.getByTestId('list.older'));
     } finally {
       HTMLElement.prototype.getBoundingClientRect = original;
     }

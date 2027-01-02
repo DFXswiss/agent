@@ -454,7 +454,15 @@ describe('the numbers of the reads of a store', () => {
     t.store.reset();
     // added by hand, as after linking it: no number stands for it
     listPage(t.store, key, [link], null, true);
-    listPage(t.store, key, [{ ...link, createdAt: 'newer' } as unknown as PullLink], null, true, { counts: null, stalePeople: null }, 1);
+    listPage(
+      t.store,
+      key,
+      [{ ...link, createdAt: 'newer' } as unknown as PullLink],
+      null,
+      true,
+      { counts: null, stalePeople: null },
+      1,
+    );
     expect(t.store.getState().pulls.links[id!]).toMatchObject({ createdAt: 'newer' });
   });
 

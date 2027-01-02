@@ -430,31 +430,36 @@ describe('task tab CI', () => {
     expect(screen.getAllByTestId('ci.run.replaced')).toHaveLength(1);
   });
 
-  it('takes no run behind the pages of one task for another task whose own cannot be read', async () => {
+  it('takes no run behind the pages from before another order once their new read fails', async () => {
     const { t } = await logWorld();
-    const other = '0190f000-0000-7000-8000-000000000002';
     const run = (n: number) => `0190f000-0000-7000-8000-00000000e1${String(n).padStart(2, '0')}`;
+    // the last run, behind the first page, replaced the first one
     const all = Array.from({ length: 12 }, (_, n) =>
-      entry(t, body({ number: n + 1, sha: n.toString(16).padStart(40, '0'), state: 'passed' }), run(n)),
+      entry(t, body({ number: n === 11 ? 1 : n + 1, sha: n.toString(16).padStart(40, '0'), state: 'passed' }), run(n)),
     );
     t.context.ingest.mockImplementation(async (_org, _scope, items, each) => {
       for (const item of items) each?.(all.find((found) => found.scopeSeq === item.scope_seq)!);
     });
-    const { router } = show(t, '/ci?sort=oldest', (target) => hubRuns(t, target, all));
-    putTasks(t.store, [taskRow(t), taskRow(t, { task_id: other })]);
-    await waitFor(() => expect(screen.getAllByTestId('ci.run')).toHaveLength(10));
-    await waitFor(() => expect(t.client.of(RUNS).some((call) => call.target.includes('events=1&'))).toBe(true));
-    const behind: string[] = [];
-    t.client.on(`GET /v1/tasks/${other}/ci-runs`, (_body, target) => {
-      if (!target.includes('events=1&')) return hubRuns(t, target, all);
-      behind.push(target);
-      throw new HubError('unavailable', 503);
+    let fails = false;
+    let failed = 0;
+    const { router } = show(t, '/ci?sort=oldest', (target) => {
+      if (fails && target.includes('events=1&')) {
+        failed += 1;
+        throw new HubError('unavailable', 503);
+      }
+      return hubRuns(t, target, all);
     });
-    await act(() => router.navigate(`/o/${t.org}/t/${other}/ci?sort=oldest`));
-    await waitFor(() => expect(behind).toHaveLength(1));
-    await act(async () => undefined);
-    expect(screen.queryByTestId('ci.failed')).toBeNull();
+    const first = () => screen.getAllByTestId('ci.run')[0]!.dataset.run;
+    expect(await screen.findByTestId('ci.run.replaced')).toBeVisible();
+    expect(first()).toBe(run(0));
+    await act(() => router.navigate(`/o/${t.org}/t/${TASK}/ci`));
+    await waitFor(() => expect(first()).toBe(run(11)));
+    fails = true;
+    await act(() => router.navigate(`/o/${t.org}/t/${TASK}/ci?sort=oldest`));
+    await waitFor(() => expect(failed).toBe(1));
+    await waitFor(() => expect(first()).toBe(run(0)));
     expect(screen.queryByTestId('ci.run.replaced')).toBeNull();
+    expect(screen.queryByTestId('ci.failed')).toBeNull();
   });
 
   it.each(['fails', 'is overtaken'])(
