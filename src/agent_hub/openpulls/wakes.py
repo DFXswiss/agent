@@ -71,10 +71,11 @@ and the attention record is `blocked/pulls_unheard` since that time: whether the
 silence begins with the latest of the first notice it did not take since it last took one (`untaken_since`, over every
 head: a head somebody else moves does not make the device less silent), the end of the session's own wait, the end of
 its last turn (`turn_ended`) and the last time the pull request was opened again (`reopened`): while it is closed, its
-notice is not on offer. It is recorded only once the notice of the present head was on offer for
-`store.GUARD_AFTER`, so a device that is back takes that one first; where waits kept the notice back (`offer`), the
-times between them count together (`Known.free`). It ends once the session works again or the notice was handed; a
-device that is silent again after such a turn is recorded again. The record shows only an order of the present head.
+notice is not on offer; and never before the hub stopped leading the pull request (`store._lead_ended`). It is
+recorded only once the notice of the present head was on offer for `store.GUARD_AFTER`, so a device that is back takes
+that one first; where waits kept the notice back (`offer`), the times between them count together (`Known.free`). It
+ends once the session works again or the notice was handed; a device that is silent again after such a turn is recorded
+again. The record shows only an order of the present head.
 
 This module imports nothing of the guard, since the attention record reads `limited` and `silent`.
 """
