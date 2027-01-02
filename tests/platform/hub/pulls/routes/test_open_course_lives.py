@@ -435,7 +435,7 @@ def test_an_answer_ends_an_older_failure_whose_next_try_came_due_meanwhile(
 
 
 @pytest.mark.parametrize("failed", [True, False], ids=["a later failure", "no failure"])
-@pytest.mark.parametrize("taken",[True, False], ids=["another repository took the name", "counts again"])
+@pytest.mark.parametrize("taken", [True, False], ids=["another repository took the name", "counts again"])
 def test_an_answer_from_before_the_repository_became_due_again_delays_no_read(
     story: Story, monkeypatch: pytest.MonkeyPatch, taken: bool, failed: bool
 ) -> None:
