@@ -433,6 +433,8 @@ def test_the_order_within_a_session_is_kept() -> None:
     assert leading("prompt_delivering", "failed") == ["prompt_delivering", "failed"]
     assert leading("sandbox_ready", "stopping", "stopped") == ["sandbox_ready"]
     assert leading("idle", "failed") == []
+    assert leading("resuming") == leading("resuming", "working", "idle") == []  # a resume keeps its place
+    assert leading(*STEPS, "suspended", "resuming") == [*STEPS]
     assert leading("agent_starting", "sandbox_ready", "working") == ["agent_starting"]  # never out of order
     assert leading("sandbox_ready", resync=True) == []
 
