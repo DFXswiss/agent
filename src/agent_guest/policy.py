@@ -40,6 +40,13 @@ segment below the workspace: ``.claude`` and ``.git`` anywhere (also as the last
 
 The functions run in the control process (root): the API process (user ``platform``) cannot look into the session
 directories (0700), so it could not see a symlink there.
+
+A restored session's program names its session directory by another text than the directory has on disk
+(``agent_guest.shown``, ADR-072 amendment of 2027-01-02). ``Policy(..., shown=<the workspace as the program names it>)``
+walks a path as the unit's mounts show it: whenever ``resolve`` reaches the shown session directory - by the program's
+text, by the target of a link or by climbing to it with ``..`` - it goes on in the directory on disk before it looks at
+the next component. So every rule above judges the place the path means inside the unit, and no file of the session
+that directory belongs to on this disk takes part in a decision. Without ``shown`` nothing is mapped.
 """
 
 from __future__ import annotations
@@ -52,6 +59,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from agent_guest import questions
+from agent_guest.shown import on_disk
 
 HARNESS_DIR = "/run/agent-guest/harness"
 STOP_ERRORS = frozenset(
@@ -186,7 +194,8 @@ def deny_reason(reason_id: str, tool_name: str = "") -> str:
 
 @dataclass(frozen=True)
 class Decision:
-    """Outcome of one PreToolUse check; ``path`` is the resolved path (journal only, never audited)."""
+    """Outcome of one PreToolUse check; ``path`` is the resolved path on disk (journal only, as the program names it
+    (``shown.seen_path``), never audited)."""
 
     decision: Literal["allow", "deny"]
     rule: int
@@ -219,8 +228,19 @@ def lexical(path: str) -> str:
 Lstat = Callable[[str], os.stat_result]
 
 
-def resolve(path: str, lstat: Lstat = os.lstat, readlink: Callable[[str], str] = os.readlink) -> str:
-    """Physical resolution of the absolute ``path`` (symlinks followed); a missing tail is appended as text."""
+def _as_it_is(path: str) -> str:
+    return path
+
+
+def resolve(
+    path: str,
+    lstat: Lstat = os.lstat,
+    readlink: Callable[[str], str] = os.readlink,
+    mounted: Callable[[str], str] = _as_it_is,
+) -> str:
+    """Physical resolution of the absolute ``path`` (symlinks followed); a missing tail is appended as text.
+    ``mounted`` names the directory that stands at each resolved prefix, asked before the prefix is looked at: like a
+    mount, it replaces what lies there on disk."""
     stack = list(reversed(path.split("/")))
     resolved = ""
     links = 0
@@ -233,7 +253,7 @@ def resolve(path: str, lstat: Lstat = os.lstat, readlink: Callable[[str], str] =
             resolved = resolved.rpartition("/")[0]
             missing = False
             continue
-        candidate = f"{resolved}/{part}"
+        candidate = mounted(f"{resolved}/{part}")
         if missing:
             resolved = candidate
             continue
@@ -297,7 +317,8 @@ def _hard_linked(path: str, lstat: Lstat) -> bool:
 
 class Policy:
     """The rules for one session: its workspace, its harness file and whether it may write files (resolver injectable
-    for tests)."""
+    for tests). ``shown``: the workspace as the session's program names it, when that is another text than
+    ``workspace`` (module docstring)."""
 
     def __init__(
         self,
@@ -307,15 +328,27 @@ class Policy:
         readlink: Callable[[str], str] = os.readlink,
         *,
         writes: bool = True,
+        shown: str | None = None,
     ) -> None:
         self.workspace = workspace
         self.harness = harness
         self.writes = writes
         self._lstat = lstat
         self._readlink = readlink
+        # the session directories: the one on disk and the one the program names (the same without `shown`)
+        self._disk = workspace.rpartition("/")[0]
+        self._seen = self._disk if shown is None else shown.rpartition("/")[0]
+
+    def _lexical(self, path: str) -> str:
+        """``lexical(path)`` as the control process finds it (``shown.on_disk``)."""
+        return on_disk(lexical(path), self._seen, self._disk)
+
+    def _mounted(self, path: str) -> str:
+        """The unit's mounts: at the shown session directory stands the one on disk."""
+        return self._disk if path == self._seen else path
 
     def _resolve(self, path: str) -> str:
-        return resolve(path, self._lstat, self._readlink)
+        return resolve(path, self._lstat, self._readlink, self._mounted)
 
     def evaluate(
         self, tool_name: str, tool_input: Mapping[str, object], *, main: bool = False, web_search: bool = False
@@ -347,8 +380,8 @@ class Policy:
             if not isinstance(value, str) or not value or "\x00" in value or value.startswith("~") or padded(value):
                 raise Unresolvable("path")
             joined = value if value.startswith("/") else f"{self.workspace}/{value}"
-            physical = self._resolve(joined)
-            candidates = (lexical(joined), physical, self._resolve(lexical(joined)))
+            physical, flat = self._resolve(joined), self._lexical(joined)
+            candidates = (flat, physical, self._resolve(flat))
             first = first or physical
             denied = self._check(tool_name, candidates, root, harness)
             if denied is not None:
