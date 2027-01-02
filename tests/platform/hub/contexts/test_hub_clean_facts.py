@@ -167,7 +167,7 @@ def test_a_merge_of_result_rows_alone_waits_for_no_review_facts(checkpoints: Che
     """A pull request whose whole change is result rows of test runs gets no review (CONTRIBUTING.md, "A merge never
     waives Review 2 or any fix"): the merge the hub booked waits for no device's review facts once the kept facts of
     exactly the merged head say so, and the job closes its task. Without the fact, with the facts of another head, or
-    with a review that names a defect, it waits as before.
+    with a review of the merged head that names a defect, it waits as before.
 
     Red on the old state: the link waited for reviews that nobody gives."""
     task, session, _repo = _booked(checkpoints, core_org)
@@ -180,7 +180,8 @@ def test_a_merge_of_result_rows_alone_waits_for_no_review_facts(checkpoints: Che
         assert _waits(checkpoints, task), (facts, head)
     _kept_facts(checkpoints, '{"rows_only": true}')
     assert not _waits(checkpoints, task)
-    desk.execute(f"UPDATE hub.core_pull SET {UNCLEAR['review_2_with_defects']} WHERE number = %s", NUMBER)
+    found = "review2_count = 1, review2_result = 'defects', review2_on_head = true"  # a defect of the merged head
+    desk.execute(f"UPDATE hub.core_pull SET {found} WHERE number = %s", NUMBER)
     assert _waits(checkpoints, task)
     desk.execute(f"UPDATE hub.core_pull SET {none} WHERE number = %s", NUMBER)
     settle(checkpoints, task, session)
