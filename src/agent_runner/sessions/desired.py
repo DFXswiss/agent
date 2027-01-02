@@ -73,7 +73,7 @@ class Desired:
     its sessions. Every entry of the hub names it, and the registration answer of a child names it as
     `child_vm_cpus`; None only for a session the hub does not list whose size the hub named nowhere (no
     `child_vm_cpus`, no listed entry of its workgroup, `workgroup_cpus`): `ensure_vm` then gives it only its own or its
-    parent's VM and starts no new VM (`vm_start_failed` `vm_size_invalid`) - never one of the pool's size."""
+    parent's VM and starts no new VM (`vm_start_failed` `vm_size_invalid`) - never one of a guessed size."""
     resume_from: str | None = None
     vm_id_pref: str | None = None
     vm_dedicated: bool = False
@@ -279,8 +279,8 @@ def parse(item: object) -> Desired:
 
 def vm_size_choice(desired: Desired) -> dict[str, Any]:
     """The size arguments of `ensure_vm` for the session: the cores of a new VM (`cpus`, the hub's `vm_cpus`), or
-    `size_named` False when the hub named no size for it (`Desired.vm_cpus` None): no new VM then, never one of the
-    pool's size (Review 2 of #1085)."""
+    `size_named` False when the hub named no size for it (`Desired.vm_cpus` None): no new VM then, never one of a
+    guessed size (Review 2 of #1085)."""
     return {"size_named": False} if desired.vm_cpus is None else {"cpus": desired.vm_cpus}
 
 

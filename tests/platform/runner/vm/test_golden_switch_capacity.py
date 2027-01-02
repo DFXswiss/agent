@@ -23,7 +23,7 @@ Footprint = tuple[int, int, int]
 async def footprint(manager: VmManager) -> Footprint:
     """What the device has running and promised: the running VM rows, the memory promised to the VM rows that hold a
     slot (`Capacity.promised_mib`) and the nominal disk of every VM row that may still grow (neither deleted nor
-    stopped, `records.disks`, as `Pool.disk_room_gib` counts it before what the VMs wrote)."""
+    stopped, `records.disks`, as `Slots.disk_room_mib` counts it before what the VMs wrote)."""
     running = await records.live(manager.env.db, "running")
     capacity = await manager.capacity()
     disks = await records.disks(manager.env.db)

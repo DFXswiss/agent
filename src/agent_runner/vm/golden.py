@@ -982,8 +982,8 @@ class Builder:
         prefix) as the `ready` golden; older `ready` rows become `retired`. The tag must be the `cache_tag` of the
         local tree (`golden_stale` otherwise), so the recorded versions and digest are the cache's.
 
-        The instance is never copied, changed or deleted by this store (`retire` deletes only own instances): the
-        pool clones from it like from an own golden (`Lima.clone`). Re-adopting the same cache refreshes its row.
+        The instance is never copied, changed or deleted by this store (`retire` deletes only own instances): a
+        VM is cloned from it like from an own golden (`Lima.clone`). Re-adopting the same cache refreshes its row.
         """
         self.lima.check_version()
         instance = self.lima.shared(lima_name)

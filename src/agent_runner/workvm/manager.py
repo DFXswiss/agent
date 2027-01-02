@@ -4600,10 +4600,11 @@ class WorkVms:
         """Delete the clone bases of a slot without a VM, so an ended VM leaves nothing in its slot's Lima home: a
         device keeps the exported disk of the work image once and no copy of it per slot.
 
-        A base stays while a row or pool entry other than `ended` (the VM being deleted) names the slot: its disk figure
-        deducts what it shares with the base (`service.disk_measured_of`). A start inserts its row or entry before it
-        clones and clones under the same lock, so its base is never deleted between the two. Best effort: a failure is
-        logged (`base_delete_failed`) and the sweep tries again (`_delete_orphans`); in self mode no slot has a base."""
+        A base stays while a row or the entry of a reserve VM an earlier daemon left, other than `ended` (the VM being
+        deleted), names the slot: its disk figure deducts what it shares with the base (`service.disk_measured_of`). A
+        start inserts its row before it clones and clones under the same lock, so its base is never deleted between the
+        two. Best effort: a failure is logged (`base_delete_failed`) and the sweep tries again (`_delete_orphans`); in
+        self mode no slot has a base."""
         async with self._base_lock(slot):
             held = {vm.lima_name for vm in await records.live(self.deps.db) if vm.slot == slot}
             held |= {entry.lima_name for entry in await records.pool(self.deps.db) if entry.slot == slot}
@@ -5501,10 +5502,11 @@ class WorkVms:
 
     async def sweep(self) -> int:
         """Delete again the VMs whose deletion failed (rows left `deleting` and not being deleted now), and every own
-        `wvm-` instance of a slot that has neither a live row nor a pool entry; returns the number deleted. Nothing
-        while the volume of the slot homes is away (`volume_away`). The rows go only after one fresh look at it per
-        pass, taken before the first row and outside its lock (`volume_gone`; a row is held, and the rest of the pass
-        with it, once a look found the volume away since the pass began), the orphans after a look of their own."""
+        `wvm-` instance of a slot that has neither a live row nor a reserve entry (`records.Pooled`); returns the number
+        deleted. Nothing while the volume of the slot homes is away (`volume_away`). The rows go only after one fresh
+        look at it per pass, taken before the first row and outside its lock (`volume_gone`; a row is held, and the rest
+        of the pass with it, once a look found the volume away since the pass began), the orphans after a look of their
+        own."""
         if await self.volume_away():
             return 0
         swept: list[str] = []
@@ -6241,13 +6243,13 @@ class WorkVms:
         """No VM runs when the boundary no longer holds (spec 13 section 6.4; `Deps.boundary_holds`: a watcher missing
         only for a short time keeps them, HOT-57): every live VM is ended at once, all side by side. The VM of a session
         stays stopped with its disk (`_cut`) and starts again on the next call once the boundary holds
-        (`_boundary_back`); a pool entry, a VM of `OWNED_SCOPES`, a new VM that never ran, and a VM of a slot this
-        daemon cannot act as (`_beyond`, but none of a placement: `_left_to_the_hub`) are deleted. The time a stopped VM
-        is kept (`idle_pass`) does not run meanwhile, since no session can use it: `stopped_at` moves along. Every other
-        work VM that runs on the device - one whose row or pool entry could not be read or taken, one whose deletion
-        failed, one without a row - ends by what Lima lists (`_guard_rest`). Returns the IDs of the VMs it ended. Once
-        begun, the ending goes on to its end also when the guard is cancelled (`_to_the_end`, the daemon stops), and
-        its tasks end last there (`TEARDOWN`): no VM is left running without the boundary."""
+        (`_boundary_back`); a reserve VM an earlier daemon left, a VM of `OWNED_SCOPES`, a new VM that never ran, and a
+        VM of a slot this daemon cannot act as (`_beyond`, but none of a placement: `_left_to_the_hub`) are deleted. The
+        time a stopped VM is kept (`idle_pass`) does not run meanwhile, since no session can use it: `stopped_at` moves
+        along. Every other work VM that runs on the device - one whose row or reserve entry could not be read or taken,
+        one whose deletion failed, one without a row - ends by what Lima lists (`_guard_rest`). Returns the IDs of the
+        VMs it ended. Once begun, the ending goes on to its end also when the guard is cancelled (`_to_the_end`, the
+        daemon stops), and its tasks end last there (`TEARDOWN`): no VM is left running without the boundary."""
         if self.deps.settings.slots == 0 or await self._boundary_holds():
             return []
         stopped: list[str] = []
@@ -6268,9 +6270,9 @@ class WorkVms:
     async def _guard_all(self, stopped: list[str], removed: list[str]) -> None:
         """The ending of `guard_pass`, side by side. First every start of a work VM asked for so far is ended
         (`lima.end_starts`), whatever the store or Lima name of it, so none comes up later; one asked for from now on
-        looks at the boundary itself (`started_since`). The pool entries are taken out before the live rows are read: an
-        assignment turns an entry into a row in one transaction, so a VM assigned meanwhile is in one of the two. When
-        one of the two reads fails or does not answer in time (`_in_time`), the VMs the other one named end all the
+        looks at the boundary itself (`started_since`). The entries of reserve VMs an earlier daemon left are taken out
+        first (`_take_pool`), then the live rows are read; nothing turns such an entry into a row any more. When one of
+        the two reads fails or does not answer in time (`_in_time`), the VMs the other one named end all the
         same, the rest by what Lima lists (`_guard_rest`), then the failure goes on. A read of the live rows that is
         only slow goes on beside that, and the VMs it names then end as well (`_guard_late`): Lima may not have listed
         them. The endings are teardowns by name: the stop of the daemon gives them their time (`lifecycle`)."""
@@ -6331,7 +6333,7 @@ class WorkVms:
         waits for the end (`_halt_ahead`), and one started since the guard began stays (`_since`). Cut off by the stop
         of the daemon, the slot's listing and ends are handed over as one call (`_end_rest`, `lima.drain`).
 
-        `read` False: not every live row and pool entry is known, so any of these may be the VM of a session. Each
+        `read` False: not every live row and reserve entry is known, so any of these may be the VM of a session. Each
         writes its page cache first (`_flush`), and a slot Lima cannot list is asked again every `END_AGAIN_SECONDS`,
         for `HELD_SECONDS`: nothing else names its VMs."""
 
@@ -6403,7 +6405,7 @@ class WorkVms:
     def _cut_off(self, left: dict[str, WorkVm | Pooled], lima_name: str) -> None:
         """The ending of a VM of `left` was cancelled with the daemon: end its processes without waiting for it
         (`lima.cut_off`, which the end of the daemon waits for). Its disk stays, its row is settled by the
-        reconciliation at the next start of the daemon and a taken pool entry's instance deleted by the sweep. One
+        reconciliation at the next start of the daemon and a taken reserve entry's instance deleted by the sweep. One
         started since the guard began stays (`_since`). Nothing is awaited here, so no cancel comes before it."""
         item = left.pop(lima_name, None)
         if item is None or self._beyond(item) or self._since(lima_name):
@@ -6426,8 +6428,8 @@ class WorkVms:
             taken.append(entry)
 
     async def _guard_entry(self, entry: Pooled) -> None:
-        """End an entry the guard took out of the pool: deleted, or when Lima refuses that, at least stopped, and the
-        sweep deletes it. Lima alone is asked, so a store that hangs since does not hold the round."""
+        """End a reserve VM whose entry the guard took out: deleted, or when Lima refuses that, at least stopped, and
+        the sweep deletes it. Lima alone is asked, so a store that hangs since does not hold the round."""
         if not await self._delete_instance(entry, bases=False):
             await blocking(self.deps.lima_for(entry.slot).halt, entry.lima_name)
 
@@ -7079,7 +7081,7 @@ class WorkVms:
         return note(error)
 
     async def _step(self, step: str, subject: str, work: Awaitable[Any]) -> bool:
-        """One step of a pass for one VM, pool entry or instance (HOT-59): an unexpected failure is logged with its
+        """One step of a pass for one VM, reserve entry or instance (HOT-59): an unexpected failure is logged with its
         place (`runner.workvm step_failed step=<pass> <subject> error= at=`, `failplace.describe`) and the pass goes
         on with the next one, so no single VM or instance ends the daemon task. Each failure is counted
         (`step_failures`): a series of them is the alarm `agent-runner-workvm-steps-failing`. False when it failed."""
@@ -7092,7 +7094,7 @@ class WorkVms:
         return True
 
     async def _delete_orphans(self, step: str) -> int:
-        """Delete every own `wvm-` instance of a slot that has neither a live row nor a pool entry; one failure is
+        """Delete every own `wvm-` instance of a slot that has neither a live row nor a reserve entry; one failure is
         logged and the next instance follows. Returns the number deleted.
 
         The slots are listed first and the names read after: a start inserts its row with its random
@@ -7107,12 +7109,12 @@ class WorkVms:
 
         In the same listing the clone base of every work image `image build` retired (`image.base_suffix`, HOT-60) is
         deleted - `base_deleted` / `base_delete_failed` (tried again in the next pass), never counted as an orphan -
-        unless a live row or pool entry still names that image, and under the slot's base lock (`_base_lock`): a start
-        that inserted its row since has cloned by then, or finds no base and makes a new one (`_clone`). A base is
+        unless a live row or reserve entry still names that image, and under the slot's base lock (`_base_lock`): a
+        start that inserted its row since has cloned by then, or finds no base and makes a new one (`_clone`). A base is
         decided on a retired image, not on an absent row, so it needs no look at the volume: an instance the listing
-        named is deleted, and one the volume took out of sight is not listed. A listed slot without a row or pool entry
-        that still has a base (a deletion that failed or was cut off) loses it as well (`_end_bases`, which looks at
-        the rows again under the slot's base lock)."""
+        named is deleted, and one the volume took out of sight is not listed. A listed slot without a row or reserve
+        entry that still has a base (a deletion that failed or was cut off) loses it as well (`_end_bases`, which looks
+        at the rows again under the slot's base lock)."""
         evidence = self.evidence()
         listed: list[tuple[int, Lima, list[Instance]]] = []
         refused: list[LimaError] = []

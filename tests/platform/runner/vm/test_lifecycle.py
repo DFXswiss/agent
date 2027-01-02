@@ -293,8 +293,8 @@ def test_newer_golden_replaces_a_stopped_vm(harness: Harness) -> None:
 
 
 def golden_just_ready(harness: Harness) -> tuple[Any, Any]:
-    """Release 44 (2026-12-02 02:02 UTC): a new golden just became ready, the pool is empty, stopped VMs of two
-    workgroups still have the old golden."""
+    """Release 44 (2026-12-02 02:02 UTC): a new golden just became ready, stopped VMs of two workgroups still
+    have the old golden."""
     harness.add_golden()
     first = stop_vm_of(harness)
     other = stop_vm_of(harness, wg=WG_B)
@@ -326,7 +326,7 @@ def test_a_start_after_a_golden_build_waits_for_a_passing_refusal(harness: Harne
 
     async def body(manager: VmManager) -> Any:
         slept = short_disk(manager, 3)
-        # what a start takes of the clone's disk of 60 GiB (ADR-2928), never the pool's size
+        # what a start takes of the clone's disk of 60 GiB (ADR-2928), never all of it
         need = diskfit.start_gib(vm_size.disk_gib(SETTINGS.cpus)) * 1024
         return await manager.ensure_vm(ORG, WG_A), slept, need
 

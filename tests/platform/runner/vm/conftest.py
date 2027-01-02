@@ -326,7 +326,7 @@ def store_dsn(migrated_dsn: str) -> str:
     return migrated_dsn
 
 
-# -- VM-02: pool, lifecycle and tasks against fake Lima VMs with real guest control processes ---------------------
+# -- VM-02: clones, lifecycle and tasks against fake Lima VMs with real guest control processes -------------------
 
 
 @pytest.fixture

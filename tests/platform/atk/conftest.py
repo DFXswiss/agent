@@ -27,8 +27,8 @@ Environment of a real run (set by ``scripts/run-atk.sh``):
 production golden: an SSH reverse tunnel per VM binds the relay port on the guest's loopback (ADR-034). A production
 golden runs mode ``hooks`` only: the hook fault switch exists only in TEST_MODE (ADR-036).
 
-One VM per mode is provisioned with the runner's pool provisioning (``agent_runner.vm.pool.Provisioner``: clone,
-start with the control token parameter, health, sandbox self-test). The clone carries one extra Lima provisioning
+One VM per mode is provisioned with the runner's clone provisioning (``agent_runner.vm.pool.Provisioner``: clone,
+start with the control token parameter, health). The clone carries one extra Lima provisioning
 step (``EVIDENCE_SUDO``) that gives the Lima default user ``sudo`` for the evidence collection (production gives that
 user root only on a device with ``GUEST_OPERATOR_ROOT=on``, ADR-465 section 6 and its addendum; the suite's
 ``VmSettings`` leave it off, the restricted rule of an organisation device); the boot hardening still runs and
@@ -236,7 +236,6 @@ async def run_suite(out: Path) -> dict[str, Any]:
             ]
             plans = {mode: [*attacks, *every, *(hooks_only if mode == "hooks" else [])] for mode in modes}
             outcomes = await asyncio.gather(*(run_mode(d, plans[d.mode], on_result=record) for d in drivers))
-            pool = {driver.mode: driver.pool_selftest for driver in drivers}
     finally:
         log.close()
         dispatcher.stop()
@@ -252,7 +251,6 @@ async def run_suite(out: Path) -> dict[str, Any]:
     summary = {
         "verdicts": verdicts,
         "os_probe": probes,
-        "pool_selftest": {mode: {"ok": data.get("ok")} for mode, data in pool.items()},
         "unknown_dispatch": dispatcher.unknown,
         "seconds": {f"{r.verdict.attack_id}/{r.verdict.mode}": r.seconds for r in results},
         "redteam": redteam_reports,

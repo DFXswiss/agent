@@ -16,8 +16,8 @@ Facts:
 
 `working` counts the sessions on the VM that work now, `resting` the idle and suspended ones, `children` the subagents
 among them (any state but ended). `uncordon` answers `state=replace` while a requested replacement keeps the VM closed.
-Refused like `vm replace` (`cli_replace.operator_vm`): `vm_id_invalid`, `vm_not_replaceable` (unknown, deleted, a pool
-VM, a VM made for one task), `store_unavailable`.
+Refused like `vm replace` (`cli_replace.operator_vm`): `vm_id_invalid`, `vm_not_replaceable` (unknown, deleted, a VM
+made for one task), `store_unavailable`.
 """
 
 from __future__ import annotations

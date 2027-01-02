@@ -417,7 +417,8 @@ async def named(db: Any, placement: str, state: str, attempt: str, until: dateti
 
 
 async def used_slots(db: Any) -> set[int]:
-    """Slots held now: by a work VM that is not stopped (`SLOT_STATES`) and by pool entries (migration 0042)."""
+    """Slots held now: by a work VM that is not stopped (`SLOT_STATES`) and by the reserve VMs an earlier daemon left
+    (`Pooled`, migration 0042)."""
     rows = await _rows(
         db,
         f"SELECT slot FROM runner.workvm WHERE state = ANY(%s) AND {HERE} UNION SELECT slot FROM runner.workvm_pool",
@@ -427,7 +428,7 @@ async def used_slots(db: Any) -> set[int]:
 
 
 async def vm_slots(db: Any) -> set[int]:
-    """Slots held by a work VM that is not stopped (without pool entries)."""
+    """Slots held by a work VM that is not stopped (without the reserve VMs of `Pooled`)."""
     rows = await _rows(db, f"SELECT slot FROM runner.workvm WHERE state = ANY(%s) AND {HERE}", (list(SLOT_STATES),))
     return {int(row["slot"]) for row in rows}
 
@@ -468,7 +469,7 @@ async def disks(db: Any) -> list[dict[str, Any]]:
 
 
 async def memory_in_use(db: Any) -> int:
-    """MiB held by work VMs (states of `MEMORY_STATES`) and by pool entries."""
+    """MiB held by work VMs (states of `MEMORY_STATES`) and by the reserve VMs an earlier daemon left (`Pooled`)."""
     rows = await _rows(
         db,
         f"SELECT (SELECT coalesce(sum(memory_mib), 0) FROM runner.workvm WHERE state = ANY(%s) AND {HERE})"
@@ -497,13 +498,14 @@ POOL_COLUMNS = "lima_name, slot, image, memory_mib, state, created_at, disk_gib"
 
 
 def memory_keys(live: Sequence[WorkVm], pooled: Sequence[Pooled]) -> frozenset[str]:
-    """The keys of the work VMs that hold their memory (`live`, states of `MEMORY_STATES`) and of the pool entries
-    (their Lima names): a settling entry of the device's admission counts only for them (`vm.capacity.Usage.keys`)."""
+    """The keys of the work VMs that hold their memory (`live`, states of `MEMORY_STATES`) and of the reserve VMs
+    an earlier daemon left (their Lima names): a settling entry of the device's admission counts only for them
+    (`vm.capacity.Usage.keys`)."""
     return frozenset(vm.id for vm in live) | frozenset(entry.lima_name for entry in pooled)
 
 
 async def pool(db: Any) -> list[Pooled]:
-    """Every pool entry, oldest first."""
+    """Every reserve VM an earlier daemon left, oldest first."""
     rows = await _rows(db, f"SELECT {POOL_COLUMNS} FROM runner.workvm_pool ORDER BY created_at, lima_name")
     return [Pooled(**row) for row in rows]
 

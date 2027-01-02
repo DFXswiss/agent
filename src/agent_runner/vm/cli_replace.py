@@ -1,11 +1,11 @@
 """`agent-runner vm replace VM_ID` (HOT-38): an operator replaces one workgroup VM on purpose.
 
 The command stores the request in the runner store (`runner.vm_replace_request`; a request already there gets the new
-time) and returns; the daemon's pool task carries it out within a minute (`VmManager.replace_pass`) with the rules of
-the switch to the newest golden: its idle sessions are paused, the final checkpoints are taken at the stop, then the old
-VM is deleted. A VM with paused main sessions gets a fresh VM of the newest golden first, left stopped until one of
-them resumes there; a VM without paused sessions gets none (`vm.golden_retired`): the workgroup's next session start
-makes its VM (ADR-093 addendum of 2026-12-22). Never while a session on the VM works - the
+time) and returns; the daemon's task `vm-upkeep` carries it out within a minute (`VmManager.replace_pass`) with the
+rules of the switch to the newest golden: its idle sessions are paused, the final checkpoints are taken at the stop,
+then the old VM is deleted. A VM with paused main sessions gets a fresh VM of the newest golden first, left stopped
+until one of them resumes there; a VM without paused sessions gets none (`vm.golden_retired`): the workgroup's next
+session start makes its VM (ADR-093 addendum of 2026-12-22). Never while a session on the VM works - the
 request then waits for the next pass - and never for a session that holds the VM for another reason (a child session
 that works or whose parent works, an incomplete checkpoint). The main sessions continue from their checkpoints on the
 new VM at their next prompt, which restarts it; a suspended child whose parent rests is ended at the last step, the way
