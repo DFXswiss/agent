@@ -1011,12 +1011,13 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - risk: low
 
 ### SE-66  When the end of a resting child for a move is held back for a job
-- where: `src/agent_runner/subagents/turns.py` `Turns._ends_with`, asked in `rests` and `_release`, and `Turns._end`; `src/agent_runner/workvm/manager.py` `WorkVms.under_way`, `end_begins`, `_held_for_jobs`, `_settle_unsure`, `_forget_ended`, `older_job`, `OLDER_AGAIN_SECONDS`
+- where: `src/agent_runner/subagents/turns.py` `Turns._ends_with`, asked in `rests` and `_release`, and `Turns._end`; `src/agent_runner/workvm/manager.py` `WorkVms.under_way`, `end_begins`, `end_marks`, `_held_for_jobs`, `_settle_unsure`, `_forget_ended`, `older_job`, `_runs_unknown`, `_leaves_out`, `_busy`, `OLDER_AGAIN_SECONDS`
 - names: agent_runner.subagents.turns:JOBS_S, agent_runner.subagents.turns:Turns._ends_with, agent_runner.workvm.manager:OLDER_AGAIN_SECONDS, agent_runner.workvm.manager:WorkVms.older_job
 - kind: local-state, threshold
 - decides: that a resting child is not ended for the move of its VM while a job runs or starts for it or for a session below it, and that no answer of the work VMs within 5 s, or an unreadable one, counts as a running job.
   It also decides that no job starts any more for a session whose end for the move has begun, and that the task VM stays after such an end while a job runs in it.
   After a restart of the daemon it asks the work VMs every 5 s for the jobs of the daemon before, for the report to the hub (ADR-093 addendum PR-5608).
+  A job list that may leave a running job out counts as one, and the rows of the work VMs keep the hold over a restart (addendum PR-5764).
 - inputs:
   - the sessions below the child on this device (`store.below`), which end with it;
   - the state of the task's other sessions on this device: one that is `stopping` or has ended does not stay, so the task VM goes with the child (`records.staying`, which locks the row of the session that stays);
