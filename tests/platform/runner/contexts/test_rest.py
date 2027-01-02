@@ -178,11 +178,11 @@ async def updated(conn: Any, *, private: bool = True, own: bool = False, marks: 
     """The store of the runner before, whose verified log calls the organization `private` or not, meets the migrations
     of this update. `own`: on a device of the organization itself, which its enrolment gave the keys. `marks`: that
     runner kept the lasting mark of an orchestrator already, since before the session ended; else the mark comes with
-    the same update."""
-    await conn.execute(
-        "UPDATE runner.schema_version SET applied_at = %s::timestamptz WHERE version = 20270102034527",
-        ("-infinity" if marks else "infinity",),
-    )
+    the same update. The migration reads the order of the transactions, so each step is one of its own."""
+    await conn.commit()
+    if not marks:
+        await conn.execute("UPDATE runner.schema_version SET applied_at = now() WHERE version = 20270102034527")
+        await conn.commit()
     if own:
         await conn.execute("UPDATE runner.scope_key SET source = 'package'")
     await conn.execute("DELETE FROM runner.orchestrator_session")
