@@ -1804,6 +1804,96 @@ def test_a_first_save_just_before_the_first_preparation_rewrites_no_row(
     }
 
 
+def test_a_fresh_empty_repository_turns_no_provisional_row_at_a_first_save(
+    desk: Desk, seed: Seed, saved: list[tuple[str, float]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5545 at a211c2b: a fresh core repository without an open pull request needs no proof and counts at
+    once. A first save before the passes' note proves the others must not take that as a known count: it would flip
+    every row the pages flagged out, and the settlement with the note flip them in again, the rewrite of every row
+    before the counts (CONTRIBUTING E-105). It keeps the organization without a known count, and the last step of the
+    preparation settles every repository with its note, flipping no row."""
+    del saved
+    _app, _docs, pulls, rows = pageless(desk, seed)
+    seed.repo("example-org/empty", read_at=seed.now, reconciled_at=seed.now)
+    seed.run(
+        "UPDATE hub.core_repo_worked SET worked_at = '2000-01-01T00:00:00+00:00' WHERE org_id = %(org)s",
+        {"org": seed.org},
+    )
+    hub, org = desk.hub.app.state.hub, org_id_of(desk)
+    flips: list[bool] = []
+    flip = pulls_shown._flip
+
+    def flipping(connection: Any, statement: Any, asked: Any) -> bool:
+        flips.append(flip(connection, statement, asked))
+        return flips[-1]
+
+    monkeypatch.setattr(pulls_shown, "_flip", flipping)
+    put(desk, ["example-org/app", "example-org/docs", "example-org/empty"], counted=False)
+    assert nextstore.settle_saved(hub) == 1
+    known = "SELECT count(*) FROM hub.core_pull_counted WHERE org_id = %s AND known"
+    assert (desk.fleet.rows(known, seed.org), desk.fleet.rows(COUNTED_ROWS, seed.org)) == ([(0,)], [(4,)])
+    nextstore._precounted(hub, org, pulls, rows, hub.clock() + timedelta(seconds=1))
+    assert not any(flips)
+    assert plain(get(desk, counts_path(desk))) == {
+        "repos": [
+            {"repo": "example-org/app", "open": 3},
+            {"repo": "example-org/docs", "open": 1},
+            {"repo": "example-org/empty", "open": 0},
+        ],
+        "total": 4,
+        "uncounted": 0,
+    }
+
+
+def test_the_steps_stop_once_a_hub_of_the_release_before_settled_between_them(
+    desk: Desk, seed: Seed, saved: list[tuple[str, float]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5545 at a211c2b: a hub of the release before knows no preparation and settles between two steps;
+    from then on the organization has a known count and its rows follow that settlement. The next step flips no row -
+    it would count a row of a repository without a current count while the page shows the figures - and is the last:
+    it notes, and settles with the note."""
+    del saved
+    app, docs, pulls, rows = pageless(desk, seed)
+    seed.run("UPDATE hub.core_pull_shown SET counted = false WHERE org_id = %(org)s", {"org": seed.org})
+    seed.run(  # only app proven by an earlier pass
+        "UPDATE hub.core_repo_worked SET worked_at = '2000-01-01T00:00:00+00:00' WHERE repo_id = %(repo)s",
+        {"repo": docs},
+    )
+    monkeypatch.setattr(pulls_shown, "WRITE", 1)
+    hub, org = desk.hub.app.state.hub, org_id_of(desk)
+    put(desk, ["example-org/app", "example-org/docs"], counted=False)
+    nextstore.SAVED.take()
+    docs_counted = "SELECT count(*) FILTER (WHERE counted) FROM hub.core_pull_shown WHERE repo_id = %s"
+    precount = pulls_shown.precount
+    events: list[str] = []
+
+    def stepping(connection: Any, org_id: UUID, prepared: Any, at: Any) -> Any:
+        found = precount(connection, org_id, prepared, at)
+        events.append("step")
+        if "settled" in events:
+            assert found is None  # the last step
+            assert connection.execute(docs_counted, (docs,)).fetchall() == [(0,)]  # no row of docs counted
+        return found
+
+    written = nextstore._written
+
+    def writing(context: Any, orgs: Any, work: Any, **kwargs: Any) -> Any:
+        found = written(context, orgs, work, **kwargs)
+        if events == ["step"]:  # after the step out: the hub of the release before, which asks for no preparation
+            events.append("settled")
+            written(context, orgs, lambda c: pulls_shown.settle(c, org, hub.clock(), worked=(), prepared=True))
+            assert desk.fleet.rows(docs_counted, docs) == [(0,)]
+            assert desk.fleet.rows(COUNTED_ROWS, seed.org) == [(3,)]  # app's rows, by that settlement
+        return found
+
+    monkeypatch.setattr(pulls_shown, "precount", stepping)
+    monkeypatch.setattr(nextstore, "_written", writing)
+    nextstore._precounted(hub, org, pulls, rows, hub.clock() + timedelta(seconds=1))
+    assert events == ["step", "settled", "step"]
+    assert sorted(desk.fleet.rows(SHOWN_ROWS, seed.org)) == sorted([(app, True)] * 3 + [(docs, True)])
+    assert plain(get(desk, counts_path(desk)))["total"] == 4  # settled with the note of the last step
+
+
 def test_no_settlement_runs_while_a_hub_prepares_the_rows(
     desk: Desk, seed: Seed, saved: list[tuple[str, float]]
 ) -> None:

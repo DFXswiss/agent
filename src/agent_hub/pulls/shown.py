@@ -877,7 +877,14 @@ def precount(connection: Connection, org_id: UUID, prepared: Prepared, at: Curso
     A first save during the steps stops none of them: no settlement runs while they last (`settle` without `prepared`
     is `Contended`, `UNPREPARED`), so the steps go on to the end of their sweep and the caller settles the organization
     in the transaction of the last step, with its note (Review 2 of #5545 at 6c2198b: a step that took the save for the
-    end noted rows it had not prepared, and a settlement before it found no note and flipped the prepared rows back)."""
+    end noted rows it had not prepared, and a settlement before it found no note and flipped the prepared rows back).
+
+    A step whose organization has a known count by now (`KNOWN`) flips nothing and is the last: a hub of the release
+    before, which knows no preparation, settled it between two steps, and from then on the rows follow that settlement,
+    not what `precounting` read before it, so no step counts a row of a repository without a current count while the
+    page shows the figures (Review 2 of #5545 at a211c2b). The caller's last step then notes and settles as always."""
+    if connection.execute(KNOWN, ([org_id],)).fetchone() is not None:
+        return None
     phase, after = at
     flip, repos = (_out, prepared.kept) if phase == 0 else (_in, prepared.whole)
     asked = {"org": org_id, "repos": list(repos), "created": [], "after": after, "limit": WRITE}
@@ -1129,6 +1136,33 @@ def _whole(connection: Connection, repo: UUID, worked: Collection[UUID]) -> bool
         after = rows[-1][0]
 
 
+OPENED_IN: LiteralString = (
+    "SELECT EXISTS (SELECT 1 FROM hub.core_pull p WHERE p.repo_id = ANY(%s::uuid[]) AND p.state = 'open')"
+)
+"""Whether any of the repositories has an open pull request, by the partial index `core_pull_open_number`."""
+PROVISIONAL: LiteralString = (
+    "SELECT EXISTS (SELECT 1 FROM hub.core_pull_shown s WHERE s.org_id = %s AND s.counted"
+    " AND s.repo_id <> ALL(%s::uuid[]))"
+)
+"""Whether the organization has a counted core row of a repository other than these."""
+
+
+def _opened(connection: Connection, repos: Sequence[str]) -> bool:
+    row = connection.execute(OPENED_IN, (list(repos),)).fetchone()
+    return row is not None and bool(row[0])
+
+
+def _provisional(connection: Connection, org_id: UUID, repos: Sequence[str]) -> bool:
+    """Whether a core row of a repository outside `repos` still carries the flag the pages of a pass gave it while the
+    organization had no known count (`store`, `LIKELY`). A settlement whose only current repositories have no open pull
+    request - a fresh, empty one, which needs no proof - keeps the organization without a known count then: it would
+    flip every such row out only for the next settlement with the passes' note to flip them in again, and the first
+    save's counts would wait for that rewrite (Review 2 of #5545 at a211c2b, CONTRIBUTING E-105). Asked only for such a
+    settlement."""
+    row = connection.execute(PROVISIONAL, (org_id, list(repos))).fetchone()
+    return row is not None and bool(row[0])
+
+
 def _flip(connection: Connection, statement: LiteralString, asked: Mapping[str, Any]) -> bool:
     """Run `_out` or `_in` over all of its rows, `WRITE` of them per statement; whether there was one."""
     after, found = UUID(int=0), 0
@@ -1224,9 +1258,12 @@ def settle(
         repos.append({**one, **more, **said})
     counted_now = [repo["id"] for repo in repos if repo["current"] and "only_created" not in repo]
     mine = [repo for _name, repo, _only in own]
-    known = bool(counted_now or mine)
+    core_now = [repo["id"] for repo in repos if repo["current"] and "covered" not in repo]
+    empty_only = bool(counted_now) and len(core_now) == len(counted_now) and not _opened(connection, core_now)
+    known = bool(mine) or (bool(counted_now) and not (empty_only and _provisional(connection, org_id, counted_now)))
     # without a known count the core rows keep the flag the pages give them (`store`, `LIKELY`): nothing shows them, and
-    # a settlement that took it back would turn every row against the next page (Review 2 of #5545 at 4bb34f7)
+    # a settlement that took it back would turn every row against the next page (Review 2 of #5545 at 4bb34f7); a count
+    # of only repositories without an open pull request is none while rows of others are flagged (`_provisional`)
     moved = [
         _flip(connection, flip(source), {"org": org_id, "repos": of, "created": mine})
         for source in SOURCES
