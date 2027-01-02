@@ -4466,7 +4466,7 @@ They open the page of everything behind the repository's red branches (target ki
 A `ref` with a name of another form is answered as null, has no detail and opens the organization's home.
 Their preference `branches`, which `branch.expiring` shares, holds whether work management is on or not; `GET /v1/me` answers it and `PUT /v1/me/settings` takes it only while it is on, as every key of `work_notifications`.
 
-The kind `branch.expiring` (ADR-2852, to the organization's admins, once per repository and episode) has the `ref` `<repository>:<until>:<rows>:<first>:<reasons>:<owner>/<name>` and the detail `{repo, rows, due_at, reasons}`: how many rows of its develop are soon too old and not renewed in time, when the first one is, and why (`not_measured` for a repository the hub does not measure).
+The kind `branch.expiring` (ADR-2852, to the organization's admins, once per repository and episode) has the `ref` `<repository>:<until>:<rows>:<first>:<reasons>:<owner>/<name>` and the detail `{repo, rows, due_at, reasons}`: how many rows of its develop are soon too old and not renewed in time, when the first one is, and why (`not_measured` for a repository the hub does not measure, `ignore_ends` for a row that is red for its result and whose ignore ends).
 It opens the page of the organization's measuring runs (target kind `measuring` `{org}`) and is not pushed; a `ref` with a name of another form is answered as null and has no detail.
 
 Detail, target and unread count (rule E-58: computed once, by the hub, `agent_hub.notifications.view`): every

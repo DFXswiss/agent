@@ -2,7 +2,8 @@
 (`agent_hub.measuring.night.start_waiting`), names the nights without one (`agent_hub.measuring.nights`) and notices a
 run that stands still (`agent_hub.measuring.standstill.watch`),
 `measuring.renew` starts a run of the rows that are about to be too old (`agent_hub.measuring.renewal.renew_waiting`)
-and tells the admins of those nobody renews in time (`agent_hub.measuring.expiry.warn_waiting`),
+and tells the admins of those nobody renews in time (`agent_hub.measuring.expiry.warn_waiting`; what an event changes
+about them the admins hear at once, `agent_hub.measuring.signals`, so the job brings what the time alone changes),
 `measuring.plan` plans the VMs of every started run (`agent_hub.measuring.plan.plan_waiting`), `measuring.place` places
 them on devices, watches them and moves the runs on (`agent_hub.measuring.place.place_waiting`), `measuring.source`
 fetches the download links of the VMs that wait for their source (`agent_hub.measuring.sources.fetch_waiting`), and

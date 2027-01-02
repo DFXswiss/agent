@@ -5,6 +5,12 @@
   (`agent_hub.measuring.standstill.moved`), right after the answer: the device's request sends the signal and no more,
   and a failure of the work is logged there and reaches neither the request nor its transaction. After what happened to
   the VM of a job it also takes the rows off the page that waited for it (`agent_hub.measuring.renewal.there`).
+- `measuring.rows` (`rules.ROWS`; `org_id`): an event changed what the renewal of the rows rests on: a list of develop
+  was read or refused, a pull request of a run moved, a run ended, or the lead time is another one.
+
+After either the same worker tells the admins of the rows that nothing renews in time any more
+(`agent_hub.measuring.expiry.warn_waiting`), so a warning that begins with an event does not wait for the next pass of
+the job (KONZEPT E-105). It is queued last, so of a burst of events one look follows, and always one after the last.
 """
 
 from __future__ import annotations
@@ -13,8 +19,13 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from agent_hub import signals
-from agent_hub.measuring import renewal, rules, standstill
+from agent_hub.measuring import expiry, renewal, rules, standstill
 from agent_hub.notifications import signals as worker
+
+
+def warn(context: Any) -> None:
+    """The look after an event; one function, by which `queue_last` knows that it waits already."""
+    expiry.warn_waiting(context)
 
 
 def on_moved(_name: str, ids: Mapping[str, Any]) -> None:
@@ -22,6 +33,11 @@ def on_moved(_name: str, ids: Mapping[str, Any]) -> None:
     if job is not None:
         worker.queue(lambda context: renewal.there(context, job))
     worker.queue(lambda context: standstill.moved(context, run=run, job=job))
+    worker.queue_last(warn)
 
 
-SUBSCRIBERS: Mapping[str, Sequence[signals.Subscriber]] = {rules.MOVED: [on_moved]}
+def on_rows(_name: str, _ids: Mapping[str, Any]) -> None:
+    worker.queue_last(warn)
+
+
+SUBSCRIBERS: Mapping[str, Sequence[signals.Subscriber]] = {rules.MOVED: [on_moved], rules.ROWS: [on_rows]}

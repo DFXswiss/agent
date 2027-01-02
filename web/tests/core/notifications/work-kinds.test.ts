@@ -312,8 +312,8 @@ describe('the notification kinds of the hub in the web client', () => {
       const said = i18n.t(`${key}.reasons`, { repo: 'acme/app', rows: '3', time: '21:40', fields: 'x' });
       expect(said).toBe(
         locale === 'en'
-          ? 'Rows of develop of acme/app are not renewed in time: 3, the first one is too old from 21:40 on – cause: x'
-          : 'Zeilen von develop in acme/app werden nicht rechtzeitig erneuert: 3, die erste ist ab 21:40 zu alt – Ursache: x',
+          ? 'Rows of develop of acme/app are not renewed in time: 3, the first one turns develop red from 21:40 on – cause: x'
+          : 'Zeilen von develop in acme/app werden nicht rechtzeitig erneuert: 3, die erste macht develop ab 21:40 rot – Ursache: x',
       );
     }
   });

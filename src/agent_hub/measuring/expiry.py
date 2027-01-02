@@ -15,10 +15,17 @@ old"): the job `measuring.renew` tells the admins of the organization once it ha
   waits for a device or ended without a result renews nothing (`NO_RESULT`), nor does a next try or a night to come. An
   open pull request that renews the row, or that is named to repair it (`hub.entry_repair`), is a reason as well: it
   has had its time until then, and the hub merges none (`TO_MERGE`).
-- **Once**: a notice counts all such rows that are too old within `renewal.TOGETHER` after the warning time, and its
-  `ref` keeps that moment (`agent_hub.pulls.notification_kinds`). While one of the rows up to it is neither renewed nor
-  too old, the same episode goes on and nothing is told again. The rows of a notice follow from the lists, so an
-  episode ends by itself and needs no column. Once a row is too old the branch is red, which `branch.red` tells.
+- **An ignored row** that is red for another reason than its age - a failed run, a time over its maximum, one nobody
+  measured or the hub cannot read - turns develop red once its ignore ends, and no renewal is for it
+  (`renewal.unignored_rows`). It counts like the others, by the end of its ignore, with the reason `IGNORE_ENDS`.
+- **Once**: a notice counts all such rows that are due within `renewal.TOGETHER` after the warning time, and its `ref`
+  keeps that moment (`agent_hub.pulls.notification_kinds`). While one of the rows up to it is neither renewed nor too
+  old, the same episode goes on and none of them is told again; a row due after that moment is told when its own warning
+  time begins, in a notice that counts only such rows. The rows of a notice follow from the lists, so an episode ends
+  by itself and needs no column. Once a row is too old the branch is red, which `branch.red` tells.
+- **At once** (KONZEPT E-105): what begins with an event - a VM that ended or was lost, a run that ended, a list of
+  develop read or refused, a pull request of a run that moved, another lead time - is told right after its commit, on
+  the notification worker (`agent_hub.measuring.signals`). Only what the time alone begins waits for the job.
 - **By one hub at a time**: each repository has a transaction of its own under the lock of its starts (`store.lock`),
   which writes the rows and sends the frames with its commit (`rules.tell_rows`). So no second hub and no restart tells
   an episode twice. An error holds up its own repository alone.
@@ -168,6 +175,22 @@ def _reasons(
     return found
 
 
+def _unignored(
+    connection: store.Connection, read: Read, ending: dict[publish.Entry, tuple[datetime, bool]], now: datetime
+) -> dict[publish.Entry, str | None]:
+    """The reason of each row that is red once its ignore ends (`renewal.unignored_rows`), none for one whose new
+    result was merged a moment ago. A run brings such a row no certain end, so none holds the warning back."""
+    if not ending:
+        return {}
+    since, merged = now - owner.MAX_AGE, now - renewal.TAKEN_OVER
+    held = publish.carried(connection, read.org_id, read.id, ending, since=since, merged=merged)
+    return {
+        row: kinds.TO_MERGE if repaired or row in held else kinds.IGNORE_ENDS
+        for row, (_ends, repaired) in ending.items()
+        if row not in held or held[row] is not None
+    }
+
+
 def _told_until(connection: store.Connection, repo_id: UUID) -> datetime | None:
     """Up to when the rows of the newest notice of the repository are too old, None without one."""
     found = connection.execute(_NEWEST, (kinds.BRANCH_EXPIRING, f"{repo_id}:")).fetchone()
@@ -187,14 +210,22 @@ def _warn(connection: store.Connection, read: Read, now: datetime) -> bool:
         for row, due_at in renewal.due_rows(connection, read.id, until, now, repaired=True).items()
         if due_at > now and row[0] in read.lists
     }
-    if all(due_at > soon for due_at in due.values()):
+    ending = {
+        row: found
+        for row, found in renewal.unignored_rows(connection, read.id, until, now).items()
+        if row[0] in read.lists
+    }
+    ends = {**due, **{row: ends_at for row, (ends_at, _repaired) in ending.items()}}
+    if all(ends_at > soon for ends_at in ends.values()):
         return False
-    waiting = _reasons(connection, read, due, repo=repo, setting=setting, now=now)
-    reasons = {row: why for row, why in waiting.items() if why is not None}
-    if all(due[row] > soon for row in reasons):
-        return False
+    waiting = _reasons(connection, read, due, repo=repo, setting=setting, now=now) if due else {}
+    waiting |= _unignored(connection, read, ending, now)
     told = _told_until(connection, read.id)
-    if told is not None and any(due[row] <= told for row in waiting):
+    if told is not None and any(ends[row] <= told for row in waiting):
+        # the episode goes on: what its notice named is told, what comes after that moment is not
+        waiting = {row: why for row, why in waiting.items() if ends[row] > told}
+    reasons = {row: why for row, why in waiting.items() if why is not None}
+    if all(ends[row] > soon for row in reasons):
         return False
     admins = [row[0] for row in connection.execute(_ADMINS, (read.org_id,)).fetchall()]
     people = sorted(set(admins) - preferences.switched_off(connection, admins, kinds.PREFERENCE))
@@ -204,7 +235,7 @@ def _warn(connection: store.Connection, read: Read, now: datetime) -> bool:
         read.id,
         until,
         rows=len(reasons),
-        first=min(due[row] for row in reasons),
+        first=min(ends[row] for row in reasons),
         reasons=set(reasons.values()),
         name=read.name,
     )
@@ -216,7 +247,8 @@ def _warn(connection: store.Connection, read: Read, now: datetime) -> bool:
 
 
 def warn_waiting(context: Any) -> int:
-    """The last step of the job `measuring.renew`: the number of repositories whose admins it told."""
+    """The last step of the job `measuring.renew`, and the look after an event (`agent_hub.measuring.signals`): the
+    number of repositories whose admins it told."""
     if context.config.features.environment != night.ENVIRONMENT:
         return 0
     now = context.clock()

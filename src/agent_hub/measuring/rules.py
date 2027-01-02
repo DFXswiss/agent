@@ -51,6 +51,9 @@ lost within `SILENT`, and a device gives a VM it did not start back after `NOT_S
 organization runs after the other, something moves its runs more often than this, however long they take."""
 MOVED = "measuring.moved"
 """The signal that something moved a run or ended it, sent after the commit (`agent_hub.measuring.signals`)."""
+ROWS = "measuring.rows"
+"""The signal that an event changed what the renewal of the rows of an organization rests on, sent after the commit
+(`agent_hub.measuring.renewal.keep`)."""
 NO_ROOM = timedelta(hours=12)
 """A job that waited this long ends `unfinished` once no device started a VM of its organization within the same time.
 While others start it only waits for its turn within the bounds (`settings.Bounds`)."""

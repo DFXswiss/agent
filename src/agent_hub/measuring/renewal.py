@@ -101,6 +101,15 @@ _DUE = (
     " JOIN hub.core_pull p ON p.repo_id = q.repo_id AND p.number = q.number AND p.state = 'open'"
     " WHERE q.repo_id = l.repo_id AND q.list = l.list AND q.entry = l.entry)) ORDER BY due_at, l.list, l.entry"
 )
+_UNIGNORED = (
+    "SELECT l.list, l.entry, l.ignored_until, EXISTS (SELECT FROM hub.entry_repair q JOIN hub.core_pull p"
+    " ON p.repo_id = q.repo_id AND p.number = q.number AND p.state = 'open' WHERE q.repo_id = l.repo_id"
+    " AND q.list = l.list AND q.entry = l.entry) FROM hub.core_list_row l WHERE l.repo_id = %(repo)s"
+    " AND l.branch = 'develop' AND l.gone_at IS NULL AND NOT l.ignored_unreadable AND l.ignored_until > %(now)s"
+    f" AND l.ignored_until <= least(%(until)s, %(now)s + %(ahead)s) AND ({_SOUND}) IS NOT TRUE"
+)
+"""The rows a valid ignore alone keeps from turning develop red, by when it ends: red for their result, over their
+maximum, never measured or not readable, which no renewal is for (`_SOUND`)."""
 _TRIED = (
     f"WITH tried AS (SELECT r.list, r.entry, {_ENDS} AS due_at, count(*) AS tries,"
     " (array_agg(m.id ORDER BY m.created_at DESC, m.id DESC))[1] AS last"
@@ -234,6 +243,16 @@ def due_rows(
     return {(name, entry): due_at for name, entry, due_at in connection.execute(_DUE, asked).fetchall()}
 
 
+def unignored_rows(
+    connection: store.Connection, repo_id: UUID, until: datetime, now: datetime
+) -> dict[publish.Entry, tuple[datetime, bool]]:
+    """The rows whose ignore ends by `until` and which are red then for another reason than their age (`_UNIGNORED`):
+    when it ends, and whether an open pull request is named to repair the row."""
+    asked = {**_asked(now), "repo": repo_id, "until": until}
+    rows = connection.execute(_UNIGNORED, asked).fetchall()
+    return {(name, entry): (ends, repaired) for name, entry, ends, repaired in rows}
+
+
 def tried(
     connection: store.Connection, org_id: UUID, repo_id: UUID, lead: timedelta, now: datetime
 ) -> dict[publish.Entry, Tried]:
@@ -342,7 +361,9 @@ def keep(
     caller sends it after its commit, and never after a rollback. All of it runs in a savepoint: an error is logged,
     stores and tells nothing and leaves the caller's own work as it is, and the next pass of the job stores the rows.
     `only` is a statement that has to find a row first, else there is nothing to do. `passing` is the call of the job:
-    it logs the rows no event stored."""
+    it logs the rows no event stored. Every other call also takes the signal `rules.ROWS`, by which the admins hear at
+    once of a row that nothing renews in time any more (`agent_hub.measuring.expiry`): also without a setting, and also
+    when the rows could not be stored."""
     try:
         with connection.transaction():
             if only is not None and connection.execute(*only).fetchone() is None:
@@ -350,7 +371,9 @@ def keep(
             changed = _keep(connection, org_id, now, passing=passing)
     except Exception:  # these rows are only shown: what they rest on is written all the same
         LOG.exception("measuring.renew organization=%s: the rows that wait are not stored", org_id)
-        return
+        changed = False
+    if not passing:
+        effects.signal(rules.ROWS, org_id=org_id)
     if changed:
         effects.org_frame(org_id, frames.FRAME, {"org_id": str(org_id), "measuring": True})
 

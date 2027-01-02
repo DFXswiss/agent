@@ -18,10 +18,11 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.measuring import expiry, jobs, night, renewal, repositories, rules, store
 from agent_hub.pulls import owner
+from agent_hub.sessions.effects import Effects
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
-from tests.platform.hub.measuring.support import Heard
+from tests.platform.hub.measuring.support import Heard, prompted
 from tests.platform.hub.measuring.test_lost_timing import _JOBS, _ROWS, _RUNS, JOBS, NIGHTS, ROWS
 from tests.platform.hub.measuring.test_night import begun
 from tests.platform.hub.measuring.test_renewal import (
@@ -131,6 +132,83 @@ def test_one_notice_names_every_row_and_the_first_end(desk: Desk, seed: Seed, co
     assert warned(desk, SOON) == 1
     assert warned(desk, SOON + 5 * MINUTE) == 0
     assert notices(desk) == [(CORE, 4, "2026-12-31T00:20:48.000Z", ["no_task"])]
+
+
+def test_a_row_after_the_last_moment_of_a_notice_is_told_in_its_own_time(desk: Desk, seed: Seed, core: str) -> None:
+    """The first row is nobody's until it is too old, 6 hours before the second one: that one is told 12 hours ahead all
+    the same, and alone, as the first one was told."""
+    seed.run(UNSET, {})
+    seed.run(AGED, {"at": RUN + 6 * HOUR + MINUTE, "row": "long"})
+    assert warned(desk, SOON) == 1
+    assert warned(desk, SOON + 6 * HOUR) == 0
+    assert warned(desk, SOON + 6 * HOUR + MINUTE) == 1
+    assert warned(desk, SOON + 6 * HOUR + 2 * MINUTE) == 0
+    assert [notice[1:3] for notice in notices(desk)] == [
+        (1, "2026-12-31T00:20:48.000Z"),
+        (1, "2026-12-31T06:21:48.000Z"),
+    ]
+
+
+def ignored(seed: Seed, entry: str, change: str) -> None:
+    """The row is red by `change`, ignored until `RED`, and every other one is fresh."""
+    seed.run(AGED, {"at": RUN + 2 * DAY, "row": ROW})
+    statement = f"UPDATE hub.core_list_row SET {change}, ignored_until = %(until)s"
+    seed.run(statement + " WHERE entry = %(row)s AND branch = 'develop'", {"until": RED, "row": entry})
+
+
+@pytest.mark.parametrize(
+    ("entry", "change"),
+    [("long", "result = 'fail'"), ("never", "state = 'never'"), ("GET /a", "duration = 100000")],
+)
+def test_the_end_of_the_ignore_of_a_red_row_is_told(
+    desk: Desk, seed: Seed, core: str, entry: str, change: str
+) -> None:
+    """A failed run, a test nobody ran and a time over its maximum: no renewal is for them, and develop is red then."""
+    ignored(seed, entry, change)
+    assert warned(desk, SOON - timedelta(seconds=1)) == 0
+    assert warned(desk, SOON) == 1
+    assert warned(desk, SOON + 5 * MINUTE) == 0
+    assert notices(desk) == [(CORE, 1, "2026-12-31T00:20:48.000Z", ["ignore_ends"])]
+
+
+def test_an_ignored_red_row_under_repair_waits_for_its_merge(desk: Desk, seed: Seed, core: str) -> None:
+    ignored(seed, "long", "result = 'fail'")
+    repair = {"org_id": seed.org, "repo_id": core, "list": TESTS, "entry": "long", "number": 9}
+    seed.insert(
+        "entry_repair", {**repair, "asking_task_id": seed.id(), "operation_id": seed.id(), "assigned_at": seed.now}
+    )
+    seed.pull(core, 9)
+    assert warned(desk, SOON) == 1
+    assert reasons(desk) == [["to_merge"]]
+
+
+def test_a_red_row_without_a_valid_ignore_is_no_warning(desk: Desk, seed: Seed, core: str) -> None:
+    """Develop is red by it already, which `branch.red` tells."""
+    ignored(seed, "long", "result = 'fail', ignored_unreadable = true")
+    assert warned(desk, SOON) == 0
+
+
+def test_the_end_of_a_renewal_is_told_at_once(desk: Desk, seed: Seed, core: str) -> None:
+    """Not with the next pass of the job (KONZEPT E-105): the request that stops the run sends the signal."""
+    assert renewed(desk) == 1
+    begin(desk, NOON)
+    now = NOON + MINUTE
+    assert warned(desk, now) == 0
+    with prompted(context(desk, now)):
+        stopped(desk, seed)
+    assert reasons(desk) == [["stopped"]]
+
+
+def test_an_event_of_the_lists_is_told_at_once_without_a_setting(desk: Desk, seed: Seed, core: str) -> None:
+    """What the reader and every other event call; the pass of the job looks itself and sends nothing."""
+    seed.run(UNSET, {})
+    for passing in (True, False):
+        effects = Effects()
+        with prompted(context(desk, SOON)):
+            with transaction(desk.hub.pool) as connection:
+                renewal.keep(connection, UUID(desk.scene.org), SOON, effects=effects, passing=passing)
+            effects.flush()
+        assert reasons(desk) == ([] if passing else [["no_task"]])
 
 
 @pytest.mark.parametrize("measures", [False, True])

@@ -119,6 +119,7 @@ function branchMessage(row: NotificationRow, names: Names, fallback: Names): Mes
 
 /** Why a row is not renewed in time (`agent_hub.pulls.notification_kinds.REASONS`). */
 export const EXPIRING_REASONS: readonly string[] = [
+  'ignore_ends',
   'not_measured',
   'no_task',
   'to_merge',
@@ -133,7 +134,7 @@ export const EXPIRING_REASONS: readonly string[] = [
   'not_started',
 ];
 
-/** The sentence of `branch.expiring` (ADR-2852): repository, number of rows, when the first one is too old and why, or
+/** The sentence of `branch.expiring` (ADR-2852): repository, number of rows, when the first one turns it red and why, or
  *  the plain one with the organization when the hub sent none or a reason this client cannot name. */
 function expiringMessage(row: NotificationRow, names: Names, fallback: Names): Message {
   const key = 'notifications.text.branch.expiring';

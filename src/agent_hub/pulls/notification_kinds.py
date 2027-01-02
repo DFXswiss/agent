@@ -47,8 +47,9 @@ NO_TASK, TO_MERGE, TRIES_SPENT, STOPPED = "no_task", "to_merge", "tries_spent", 
 NO_DEVICE, STANDS_STILL = "no_device", "stands_still"
 LISTS_REFUSED, LISTS_NOT_READ = "lists_refused", "lists_not_read"
 RUN_UNDER_WAY, NOT_STARTED = "run_under_way", "not_started"
-NOT_MEASURED, NO_RESULT = "not_measured", "no_result"
+NOT_MEASURED, NO_RESULT, IGNORE_ENDS = "not_measured", "no_result", "ignore_ends"
 REASONS = (
+    IGNORE_ENDS,
     NOT_MEASURED,
     NO_TASK,
     TO_MERGE,
@@ -62,8 +63,8 @@ REASONS = (
     RUN_UNDER_WAY,
     NOT_STARTED,
 )
-"""Why a row is not renewed in time, in the order a notice names them: the hub does not measure the repository; no task
-is set for the measuring runs; the open pull request that renews the row is not merged; the tries are used up; a person
+"""Why a row is not renewed in time, in the order a notice names them: the ignore of a row that is red for its result
+ends; the hub does not measure the repository; no task is set for the measuring runs; the open pull request that renews the row is not merged; the tries are used up; a person
 stopped the run; no device took its VM; the run stands still; the run for the row has brought no result yet; the hub
 refused a list of develop, or has not read it; a run under way does not renew the row; no run could be started."""
 

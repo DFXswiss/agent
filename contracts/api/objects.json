@@ -3792,6 +3792,7 @@
               "items": {
                 "type": "string",
                 "enum": [
+                  "ignore_ends",
                   "not_measured",
                   "no_task",
                   "to_merge",
@@ -3807,7 +3808,7 @@
                 ]
               },
               "minItems": 1,
-              "maxItems": 12,
+              "maxItems": 13,
               "uniqueItems": true
             }
           },
