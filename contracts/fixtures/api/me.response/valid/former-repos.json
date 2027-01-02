@@ -29,12 +29,14 @@
           "repo": "example-org/front-service",
           "present": "example-org/service",
           "renamed_at": "2027-01-01T12:00:00.000Z",
+          "held_from": "2026-12-20T08:30:00.000Z",
           "taken_at": null
         },
         {
           "repo": "example-org/old",
           "present": "example-org/new",
           "renamed_at": "2026-12-01T12:00:00.000Z",
+          "held_from": null,
           "taken_at": "2026-12-20T08:30:00.000Z"
         }
       ]

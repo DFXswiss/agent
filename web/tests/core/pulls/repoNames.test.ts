@@ -22,6 +22,14 @@ function renamed(t: TaskWorld, takenAt: string | null = null) {
   setProfile(t.store, { orgs: [{ org_id: t.org, former_repos: [row, { repo: 1 }, null] }] });
 }
 
+/** `org/before` was the name of `org/first` until `EARLIER`, then of `org/second` until `LATER`, and is of a third one
+ *  since. */
+function threeHolders(t: TaskWorld) {
+  const first = { repo: 'org/before', present: 'org/first', held_from: null, taken_at: EARLIER };
+  const second = { repo: 'org/before', present: 'org/second', held_from: EARLIER, taken_at: LATER };
+  setProfile(t.store, { orgs: [{ org_id: t.org, former_repos: [second, first] }] });
+}
+
 /** A hub that holds one link made under the old name. */
 async function oldLink(t: TaskWorld) {
   const link = await sealedRow(t, { task: TASK, ref: OLD });
@@ -45,7 +53,8 @@ async function oldLink(t: TaskWorld) {
 describe('the names of a repository', () => {
   it('are the given one alone without a rename or with a hub that names none', async () => {
     const t = await taskWorld();
-    expect(repoSpans(t.store, t.org, 'Org/After')).toEqual([{ repo: 'Org/After', since: null, until: null }]);
+    const always = [{ since: null, until: null }];
+    expect(repoSpans(t.store, t.org, 'Org/After')).toEqual([{ repo: 'Org/After', periods: always }]);
     setProfile(t.store, { orgs: [{ org_id: t.org }] });
     expect(presentRepo(t.store, t.org, 'Org/Before')).toBe('Org/Before');
   });
@@ -63,10 +72,37 @@ describe('the names of a repository', () => {
     renamed(t, LATER);
     const [other] = repoSpans(t.store, t.org, 'Org/Before');
     const [, before] = repoSpans(t.store, t.org, 'Org/After');
-    expect(other).toEqual({ repo: 'Org/Before', since: LATER, until: null });
-    expect(before).toEqual({ repo: 'org/before', since: null, until: LATER });
+    expect(other).toEqual({ repo: 'Org/Before', periods: [{ since: LATER, until: null }] });
+    expect(before).toEqual({ repo: 'org/before', periods: [{ since: null, until: LATER }] });
     expect([spanHolds(other!, LATER), spanHolds(before!, LATER)]).toEqual([true, false]);
     expect([spanHolds(other!, EARLIER), spanHolds(before!, EARLIER)]).toEqual([false, true]);
+  });
+
+  it('hold for each of three repositories that had one name only while it had it', async () => {
+    const t = await taskWorld();
+    threeHolders(t);
+    const holders = ['Org/First', 'Org/Second', 'Org/Before'];
+    const of = (at: string) =>
+      holders.filter((repo) =>
+        repoSpans(t.store, t.org, repo).some((span) => span.repo.toLowerCase() === 'org/before' && spanHolds(span, at)),
+      );
+    expect(['2026-10-01T00:00:00.000Z', EARLIER, LATER].map(of)).toEqual([['Org/First'], ['Org/Second'], ['Org/Before']]);
+  });
+
+  it('name a repository that has its former name again once, with both times it had it', async () => {
+    const t = await taskWorld();
+    const row = { repo: 'org/before', present: 'org/before', held_from: null, taken_at: EARLIER };
+    const other = { repo: 'org/before', present: 'org/other', held_from: EARLIER, taken_at: LATER };
+    setProfile(t.store, { orgs: [{ org_id: t.org, former_repos: [other, row] }] });
+    expect(repoSpans(t.store, t.org, 'Org/Before')).toEqual([
+      {
+        repo: 'Org/Before',
+        periods: [
+          { since: LATER, until: null },
+          { since: null, until: EARLIER },
+        ],
+      },
+    ]);
   });
 });
 
@@ -100,6 +136,15 @@ describe('a link made before the rename', () => {
     await oldLink(t);
     expect((await findPull(t.context, NEW, [t.org])).hits).toEqual([]);
     expect((await findPull(t.context, OLD, [t.org])).hits).toHaveLength(1);
+  });
+
+  it('belongs to the one of three repositories that had the name when it was made', async () => {
+    const t = await taskWorld();
+    threeHolders(t);
+    await oldLink(t);
+    expect(EARLIER < LINKED_AT && LINKED_AT < LATER).toBe(true);
+    const hits = async (repo: string) => (await findPull(t.context, { repo, number: 7 }, [t.org])).hits.length;
+    expect([await hits('Org/First'), await hits('Org/Second'), await hits('Org/Before')]).toEqual([0, 1, 0]);
   });
 
   it('is found workgroup by workgroup in a hub without the one read', async () => {

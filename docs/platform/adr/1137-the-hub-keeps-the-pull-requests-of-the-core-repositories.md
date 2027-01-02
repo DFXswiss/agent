@@ -86,8 +86,14 @@ Amended on 2027-01-01 (pull request #5380): **a repository is its GitHub ID, and
 - A name of a versioned list or of a constant in the code means the repository that had the name first, and every rule, right and layout given by such a name follows that repository (`agent_hub.repo_names`): the release approval (ADR-1821), the layout of the feature switches (ADR-1276), the light checks and the lists.
 - One rule keeps the pinned name: the visual baseline carry (ADR-1525) is the guard's text copied unchanged (`agent_hub.automerge.rules.visual_copy`), so it names its adopter by the name in that text and carries nothing for a renamed adopter until a reviewed change of the text names the new one.
 - GitHub's kept answer on the reach of an installation follows a rename with both of its lists, the repositories it reaches and those of them it may only read.
-- Where the hub does not know since when another repository has the old name, no merge grant, merge order or other order moves with the rename, and an admin gives the renamed repository its own.
-- The tag of a pull request is computed by the clients from the repository's name, so `GET /v1/me` names the former names and a client looks under each of them (`contracts/changes/RENAMED-REPOS.md`).
+- Where the hub does not know since when another repository has the old name, every merge grant, merge order and other order of that name is held: it applies to neither of the two repositories, and an admin gives each its own.
+- Where a rule of the new name counts already, the one of the old name is held too, so it applies to no repository that gets the old name later.
+- A held row keeps everything it says and has a name only the hub gives (`<former name>.held-<GitHub ID>-<time>.git`), because GitHub gives no repository a name that ends in `.git`. The hub deletes none of them.
+- Each entry of a versioned list means a repository of its own by GitHub's ID, so after two repositories swapped their names each keeps the entry written for it.
+- The names of a rename are the writing transaction's own until its commit, and only then those of the process.
+- The comparison of the lists follows two swapped names as well: one of the two has a name of the hub's own (`<former name>.moving-<GitHub ID>-<time>.git`) until its new one is free.
+- The tag of a pull request is computed by the clients from the repository's name, so `GET /v1/me` names the former names with the time each repository had them, and a client looks under each of them for that time alone (`contracts/changes/RENAMED-REPOS.md`).
+- `hub.repo_former_name` has one row per time a repository had a name (`held_from`). Its migration `20270101213700` was changed in place, because no branch a deployment uses had it yet.
 - Rows nobody changes after they were written (`hub.merge_operation`, `hub.pull_record`) keep the name of their time.
 
 ### 2. Who reads GitHub: the hub, with a read-only GitHub App of its own

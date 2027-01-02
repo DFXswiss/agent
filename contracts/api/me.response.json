@@ -86,6 +86,17 @@
                 "renamed_at": {
                   "$ref": "../common.json#/$defs/time"
                 },
+                "held_from": {
+                  "description": "Since when the repository had the former name, null where the hub knows none that had it before: until then the name means the one before.",
+                  "anyOf": [
+                    {
+                      "$ref": "../common.json#/$defs/time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "taken_at": {
                   "description": "Since when another repository has the former name, null while none has: from then on the name means that one.",
                   "anyOf": [
@@ -102,6 +113,7 @@
                 "repo",
                 "present",
                 "renamed_at",
+                "held_from",
                 "taken_at"
               ],
               "additionalProperties": false

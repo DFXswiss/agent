@@ -3340,11 +3340,13 @@ The backup exports none of them: a restored hub projects its audit again.
     Every change is kept in `row_history` (trigger `covered_repo_history`, E-66), except one of `read_at`, `reconciled_at`, `interval_seconds` or `due_at` alone.
     Exported with its organization.
 - Table: `repo_former_name` **(new, [ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md))**
-  - Columns: `org_id`, `full_name` (a former `owner/name` in lower case), `github_id`, `present_name` (the name the repository has now), `renamed_at`, `first_renamed_at`, `taken_at` NULL, `source` (`event`, `comparison` or `list`).
+  - Columns: `org_id`, `full_name` (a former `owner/name` in lower case), `github_id`, `held_from`, `present_name` (the name the repository has now), `renamed_at`, `first_renamed_at`, `taken_at` NULL, `source` (`event`, `comparison` or `list`).
     The writer has the grants SELECT, INSERT, UPDATE.
-  - Keys: PK (`org_id`, `full_name`, `github_id`)
-  - Notes: one row per former name of a repository GitHub renamed, by GitHub's ID (hub migration `20270101213700_repo_former_name`), written by `agent_hub.pulls.renames` in the transaction that moves the stored names of the organization to the present one.
+  - Keys: PK (`org_id`, `full_name`, `github_id`, `held_from`)
+  - Notes: one row per former name of a repository GitHub renamed and time the repository had it, by GitHub's ID (hub migration `20270101213700_repo_former_name`), written by `agent_hub.pulls.renames` in the transaction that moves the stored names of the organization to the present one.
+    `held_from` is when the repository before it no longer had the name, and the epoch where the hub knows none before it.
     `taken_at` is when the hub learned that another repository has the former name; from then on the name means that one alone.
+    A row of another table that may apply to no repository any more (an order of an unknown one, a rule another one replaced) has a `repo` only the hub gives, `<former name>.held-<github_id>-<time>.git`, which no repository on GitHub can have.
     `first_renamed_at` is when the repository left the name for the first time; of several that had one name, a versioned list means the one with the earliest.
     Never deleted; every change is kept in `row_history` (trigger `repo_former_name_history`, E-66).
     Exported with its organization.

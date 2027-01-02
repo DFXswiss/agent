@@ -254,9 +254,10 @@ def load_me(context: HubContext, user_id: uuid.UUID, first: int | None = None) -
                         "repo": repo,
                         "present": present,
                         "renamed_at": format_time(datetime.fromisoformat(renamed)),
+                        "held_from": None if since is None else format_time(datetime.fromisoformat(since)),
                         "taken_at": None if taken is None else format_time(datetime.fromisoformat(taken)),
                     }
-                    for repo, present, renamed, taken in repos
+                    for repo, present, renamed, since, taken in repos
                 ],
             }
             for org_id, role, private, default_wg, head_seq, head_hash, name, former, repos in orgs

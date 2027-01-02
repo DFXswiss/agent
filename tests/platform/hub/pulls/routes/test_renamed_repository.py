@@ -74,13 +74,28 @@ def test_me_names_the_former_names_with_the_time_another_repository_took_one(des
     seed.repo(OLD, github_id=IDENT)
     now = desk.hub.clock()
     rename(desk)
-    named = {"repo": OLD, "present": NEW, "taken_at": None}
+    named = {"repo": OLD, "present": NEW, "renamed_at": format_time(now), "held_from": None, "taken_at": None}
     assert former(desk, desk.scene.reader) == [named]
     with transaction(desk.hub.pool) as connection:
         taken = {"now": now + timedelta(days=1), "name": OLD, "id": IDENT + 1, "org": None}
         connection.execute(renames.TAKEN, taken)
     at = format_time(now + timedelta(days=1))
     assert former(desk, desk.scene.reader) == [{**named, "taken_at": at}]
+
+
+def test_me_names_each_repository_that_had_one_name_for_its_own_time(desk: Desk) -> None:
+    """The time of the second one begins when it took the name of the first one and ends when a third one took it."""
+    now, org = desk.hub.clock(), UUID(str(desk.scene.org))
+    days = [now + timedelta(days=day) for day in range(4)]
+    with transaction(desk.hub.pool) as connection:
+        for ident, new, left, taken in ((IDENT, NEW, 0, 1), (IDENT + 1, "example-org/second", 2, 3)):
+            assert renames.apply(connection, renames.Moved(org, ident, OLD, new), days[left], renames.EVENT)
+            connection.execute(renames.TAKEN, {"now": days[taken], "name": OLD, "id": ident + 1, "org": org})
+    found = [(row["present"], row["held_from"], row["taken_at"]) for row in former(desk, desk.scene.admin)]
+    assert found == [
+        ("example-org/second", format_time(days[1]), format_time(days[3])),
+        (NEW, None, format_time(days[1])),
+    ]
 
 
 def test_a_repository_the_hub_does_not_read_is_named_to_an_admin_alone(desk: Desk) -> None:

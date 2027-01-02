@@ -19,6 +19,7 @@ from psycopg import pq
 from psycopg_pool import ConnectionPool, PoolTimeout
 
 from agent_core.record.connection import ConnectionString
+from agent_hub import repo_names
 from agent_hub.db import holders
 from agent_hub.db.opener import Lane, Opener, ServedConnection
 from agent_hub.db.statements import keep_statements
@@ -501,6 +502,7 @@ def _open(
 
 @contextmanager
 def transaction(pool: ConnectionPool[psycopg.Connection[Any]]) -> Iterator[psycopg.Connection[Any]]:
-    """A pooled connection inside one transaction: committed on normal exit, rolled back on an exception."""
-    with pool.connection() as connection, connection.transaction():
+    """A pooled connection inside one transaction: committed on normal exit, rolled back on an exception. The names of
+    renamed repositories it reads are the process's own only after the commit (`agent_hub.repo_names.until_commit`)."""
+    with repo_names.until_commit(), pool.connection() as connection, connection.transaction():
         yield connection

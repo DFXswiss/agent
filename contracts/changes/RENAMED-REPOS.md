@@ -7,8 +7,10 @@ No feature switch.
 ## Added
 
 - Contract: `api/me.response.json`
-  - Added: the optional field `former_repos` of every entry of `orgs`: `[{repo, present, renamed_at, taken_at}]`, at most 200, the newest rename first, names in lower case.
+  - Added: the optional field `former_repos` of every entry of `orgs`: `[{repo, present, renamed_at, held_from, taken_at}]`, at most 200, the newest rename first, names in lower case.
+  - `held_from` is the time since which the repository had the former name, null where the hub knows none that had it before; until then the name means the repository before it.
   - `taken_at` is the time since which another repository has the former name, null while none has; from then on the name means the other repository.
+  - A repository that had a name twice, with another one between, has one entry per time; one that has the name again is named with `repo` equal to `present` for its time before.
   - A repository the hub does not read is named to an admin only.
   - Additive: an older hub leaves the field out, and a client then looks under the given name alone; an older client reads past it.
 

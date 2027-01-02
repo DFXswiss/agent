@@ -341,8 +341,9 @@ The hub is operated as exactly one process
   - Right: user
   - Request → Response: → `{user_id,identity:{kem_pub,sig_pub},settings,orgs:[{org_id,role,private,default_wg,log_head:{seq,hash},unique_name,former_names,former_repos}],platform_roles,unread_notifications,passkeys:[{credential_id,created_at,last_used_at,prf_seen}],cred_holders:{epoch,devices},access_decisions:{pending,oldest_requested_at,failed,children:{pending,oldest_requested_at}}}`
   - `orgs[].unique_name`: the name links carry in place of the organization's ID, null without one; `orgs[].former_names`: every other name it ever had, the one first used last first ([ADR-2813](../adr/2813-unique-name-of-an-organization.md)); both are always there.
-  - `orgs[].former_repos`: the former names of the organization's repositories that GitHub renamed, `[{repo,present,renamed_at,taken_at}]` in lower case, the newest rename first, at most 200 (`agent_hub.pulls.renames`).
-    A client looks for the links of a pull request under every name of its repository; a name another repository took (`taken_at`) means that one from then on.
+  - `orgs[].former_repos`: the former names of the organization's repositories that GitHub renamed, `[{repo,present,renamed_at,held_from,taken_at}]` in lower case, the newest rename first, at most 200 (`agent_hub.pulls.renames`).
+    A client looks for the links of a pull request under every name of its repository, each for the time the repository had it: from `held_from` (null: the hub knows none that had the name before) until another one took it (`taken_at`, null: none did).
+    A name a repository has again is among them for its time before another one had it.
     A repository the hub does not read is named to an admin only.
     This is the only answer that resolves a name, and only for the caller's own organizations: a client looks the first segment after `/o/` up here, and a name it does not find is an unknown organization, whether another one has it or nobody.
   - `cred_holders`: the devices holding a wrap of the user's current `CK` epoch (KOR-04).

@@ -2,9 +2,9 @@
 `orgs[].former_repos`; contracts/changes/RENAMED-REPOS.md).
 
 The tag of a pull request is computed from the name of its repository, so a link made before a rename is found under the
-former name alone. `spans` gives every name to look under with the time it holds for: a former name that another
-repository took later names the renamed one until then, and the other one from then on, so the two are never mixed. An
-older hub sends no former names: then a repository has the given name alone.
+former name alone. `spans` gives every name to look under with the time it holds for: a former name names the renamed
+repository from when the one before it no longer had it until another one took it, so the repositories that had one name
+after each other are never mixed. An older hub sends no former names: then a repository has the given name alone.
 """
 
 from __future__ import annotations
@@ -13,6 +13,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
+Period = tuple[str | None, str | None]
+"""From the first time on and before the second one (None: no bound)."""
+
 
 @dataclass(frozen=True)
 class Former:
@@ -20,16 +23,16 @@ class Former:
 
     repo: str
     present: str
+    held_from: str | None
     taken_at: str | None
 
 
 @dataclass(frozen=True)
 class Span:
-    """A name to look under, and the time a row under it must be of (None: no bound)."""
+    """A name to look under, and the times a row under it must be of one of."""
 
     repo: str
-    since: str | None = None
-    until: str | None = None
+    periods: tuple[Period, ...] = ((None, None),)
     present: str | None = None
     """The name the repository has now where `repo` is a former one."""
 
@@ -42,7 +45,7 @@ class Span:
         """Whether a row of the time `at` is of the repository. The hub writes every time in one form, so the texts
         compare as the times do."""
         time = str(at)
-        return (self.since is None or time >= self.since) and (self.until is None or time < self.until)
+        return any((since is None or time >= since) and (until is None or time < until) for since, until in self.periods)
 
 
 def parsed(listed: object) -> tuple[Former, ...]:
@@ -50,9 +53,11 @@ def parsed(listed: object) -> tuple[Former, ...]:
     found: list[Former] = []
     for item in listed if isinstance(listed, list) else []:
         row: dict[str, Any] = item if isinstance(item, dict) else {}
-        repo, present, taken = row.get("repo"), row.get("present"), row.get("taken_at")
-        if isinstance(repo, str) and isinstance(present, str) and (taken is None or isinstance(taken, str)):
-            found.append(Former(repo.lower(), present.lower(), taken))
+        repo, present, since, taken = (row.get(key) for key in ("repo", "present", "held_from", "taken_at"))
+        if not isinstance(repo, str) or not isinstance(present, str):
+            continue
+        if (since is None or isinstance(since, str)) and (taken is None or isinstance(taken, str)):
+            found.append(Former(repo.lower(), present.lower(), since, taken))
     return tuple(found)
 
 
@@ -63,8 +68,14 @@ def present(former: Sequence[Former], repo: str) -> str:
 
 
 def spans(former: Sequence[Former], repo: str) -> tuple[Span, ...]:
-    """The names to look under for the repository `repo`, its present one first."""
+    """The names to look under for the repository `repo`, its present one first, each once with every time it had it."""
     name = present(former, repo)
     lower = name.lower()
     since = max((row.taken_at for row in former if row.repo == lower and row.taken_at is not None), default=None)
-    return Span(name, since), *(Span(row.repo, None, row.taken_at, name) for row in former if row.present == lower)
+    periods: dict[str, list[Period]] = {lower: [(since, None)]}
+    for row in former:
+        if row.present == lower:
+            periods.setdefault(row.repo, []).append((row.held_from, row.taken_at))
+    return tuple(
+        Span(name, tuple(times)) if had == lower else Span(had, tuple(times), name) for had, times in periods.items()
+    )

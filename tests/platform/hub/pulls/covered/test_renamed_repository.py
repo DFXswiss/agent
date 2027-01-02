@@ -5,8 +5,10 @@ finds it, and a repository that takes the old name gets nothing of it."""
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -17,8 +19,9 @@ import pytest
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import Repo
 from agent_hub import repo_names
+from agent_hub.merging import grants
 from agent_hub.pulls import renames
-from agent_hub.webhooks import relay
+from agent_hub.webhooks import relay, store
 from tests.platform.hub.pulls.covered.support import HOME, ORG, OTHER_ORG, World, fact
 
 OLD, NEW, LATER = "example-org/before", "example-org/after", "example-org/later"
@@ -266,18 +269,133 @@ def test_a_push_to_another_repository_of_the_name_is_no_move_of_the_listed_one(l
         assert found == (moves,)
 
 
+def held(world: World, table: str, name: str = OLD) -> list[str]:
+    """The names only the hub gives that rows of `table` which left `name` are held under."""
+    rows = world.writer.execute(f"SELECT repo FROM hub.{table} WHERE repo LIKE %s ORDER BY 1", (name + ".held-%",))
+    return [row[0] for row in rows.fetchall()]
+
+
+def covers(world: World, name: str) -> bool:
+    """Whether the grant of `listed` lets its person ask for a merge into the repository that has the name now."""
+    asked = {"person": PERSON, "repo": name, "base": "develop", "now": world.clock()}
+    return grants.covering(world.writer, UUID(ORG), **asked) is not None
+
+
+def order(world: World, name: str) -> None:
+    """A merge order for the repository and a lead of a pull request of it."""
+    now = world.clock()
+    world.writer.execute(
+        "INSERT INTO hub.auto_merge_order (id, org_id, wg_id, person_id, repo, base, until, set_by, set_at)"
+        " VALUES (%s, %s, %s, %s, %s, 'develop', NULL, %s, %s)",
+        (uuid4(), ORG, ORG, PERSON, name, PERSON, now),
+    )
+    world.writer.execute(
+        "INSERT INTO hub.orchestrator_lead (user_id, target, repo, number, holder_name, since, until, way)"
+        " VALUES (%s, %s, %s, 7, 'hosted', %s, %s, 'set')",
+        (PERSON, f"{name}#7", name, now, now + timedelta(days=1)),
+    )
+
+
 def test_the_comparison_finds_a_rename_and_the_taken_name_at_once(listed: World) -> None:
+    """Nothing says since when the name is taken: a grant and an order may be of either repository, so they are held
+    and apply to neither, while rules and links are of the listed one."""
+    order(listed, OLD)
     before = settings(listed, OLD)
+    assert covers(listed, OLD)
     listed.clock.advance(600)
     says(listed, HOME, NEW, OLD, **{NEW: IDENT, OLD: OTHER_IDENT})
     listed.pass_()
-    # nothing says since when the name is taken, so no grant and no order moves; rules and links are of the listed one
+    assert (covers(listed, OLD), covers(listed, NEW)) == (False, False)
     orders = {table.name for table in renames.TABLES if table.orders}
     found, left = settings(listed, NEW), settings(listed, OLD)
     for table in SETTINGS:
-        assert (found[table], left[table]) == (([], before[table]) if table in orders else (before[table], []))
+        assert (found[table], left[table]) == ([] if table in orders else before[table], [])
+    # each is kept as it was, open and under a name no repository of GitHub can have
+    for table in ("merge_grant", "auto_merge_order", "orchestrator_lead"):
+        [name] = held(listed, table)
+        assert name.startswith(f"{OLD}.held-{IDENT}-")
+        assert name.endswith(".git")
+        if table in SETTINGS:
+            assert settings(listed, name)[table] == before[table]
     assert former(listed) == [(OLD, IDENT, NEW, True, "comparison")]
     assert repo_names.present(OLD) == OLD
+
+
+def test_the_grant_of_a_renamed_repository_covers_it_and_not_the_one_that_takes_the_name(listed: World) -> None:
+    told(listed, "renamed", NEW, before=OLD)
+    assert covers(listed, NEW)
+    listed.clock.advance(600)
+    told(listed, "created", OLD, ident=OTHER_IDENT)
+    assert (covers(listed, OLD), covers(listed, NEW)) == (False, True)
+
+
+def test_two_listed_repositories_that_swap_their_names_keep_what_is_their_own(listed: World) -> None:
+    """The three deliveries of a swap in their order: the rows of each repository and its entry of a versioned list
+    follow GitHub's ID at every step."""
+    between, other = "example-org/between", NEW
+    listed.core(HOME, OLD, other)
+    listed.writer.execute("UPDATE hub.core_repo SET github_id = %s WHERE full_name = %s", (OTHER_IDENT, other))
+    before, rows = settings(listed, OLD), {IDENT: row_of(listed, OLD), OTHER_IDENT: row_of(listed, other)}
+    policies = {OLD: "of the first", other: "of the second"}
+    steps = (  # the new name, the one before, whose it is, and the names of both repositories after it
+        (between, OLD, IDENT, between, other),
+        (OLD, other, OTHER_IDENT, between, OLD),
+        (other, between, IDENT, other, OLD),
+    )
+    for name, was, ident, first, second in steps:
+        listed.clock.advance(600)
+        told(listed, "renamed", name, before=was, ident=ident)
+        assert {row[1]: (row[0], row[2]) for row in core(listed) if row[0] != HOME} == {
+            IDENT: (first, rows[IDENT]),
+            OTHER_IDENT: (second, rows[OTHER_IDENT]),
+        }
+        assert settings(listed, first) == before
+        assert not any(settings(listed, second).values())
+        assert (covers(listed, first), covers(listed, second)) == (True, False)
+        assert repo_names.entry(policies, first) == "of the first"
+        assert repo_names.entry(policies, second) == "of the second"
+        assert (repo_names.listed(OLD, policies), repo_names.listed(other, policies)) == (first, second)
+
+
+def test_the_comparison_follows_two_names_that_were_swapped(listed: World) -> None:
+    listed.core(HOME, OLD, NEW)
+    listed.writer.execute("UPDATE hub.core_repo SET github_id = %s WHERE full_name = %s", (OTHER_IDENT, NEW))
+    before, rows = settings(listed, OLD), {IDENT: row_of(listed, OLD), OTHER_IDENT: row_of(listed, NEW)}
+    listed.clock.advance(600)
+    says(listed, HOME, NEW, OLD, **{NEW: IDENT, OLD: OTHER_IDENT})
+    listed.pass_()
+    assert {row[1]: (row[0], row[2]) for row in core(listed) if row[0] != HOME} == {
+        IDENT: (NEW, rows[IDENT]),
+        OTHER_IDENT: (OLD, rows[OTHER_IDENT]),
+    }
+    assert settings(listed, NEW)["core_merge_rule"] == before["core_merge_rule"]
+    assert settings(listed, OLD)["core_merge_rule"] == []
+    assert (covers(listed, OLD), covers(listed, NEW)) == (False, False)  # nothing says when the names changed
+
+
+def test_a_step_that_is_rolled_back_tells_the_process_none_of_its_names(
+    listed: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The step fails after it wrote the rename: a writer beside it, and everyone after it, knows the old name alone."""
+    seen: list[tuple[str, str]] = []
+
+    def failing(*_args: Any, **_kwargs: Any) -> None:
+        with ThreadPoolExecutor(1) as beside:
+            seen.append((repo_names.present(OLD), beside.submit(repo_names.present, OLD).result()))
+        raise ValueError("invented")
+
+    before = settings(listed, OLD)
+    monkeypatch.setattr(store, "advance", failing)
+    with contextlib.suppress(Exception):
+        told(listed, "renamed", NEW, before=OLD)
+    assert seen[0] == (NEW, OLD)
+    assert (repo_names.present(OLD), repo_names.renamed(NEW)) == (OLD, False)
+    assert settings(listed, OLD) == before
+    assert former(listed) == []
+    monkeypatch.undo()
+    relay.drain(listed.context)  # the same delivery again, which is committed now
+    assert repo_names.present(OLD) == NEW
+    assert settings(listed, NEW) == before
 
 
 def taken(world: World, since: datetime | None) -> None:
@@ -369,7 +487,14 @@ def test_a_rename_changes_nothing_of_another_organization_or_owner(listed: World
     assert former(listed) == [(OLD, IDENT, NEW, False, "event")]
 
 
-def test_a_setting_an_admin_made_under_the_new_name_counts_and_the_older_row_stays(listed: World) -> None:
+RULE_OF = (
+    "SELECT mr.merge_after FROM hub.core_repo r LEFT JOIN hub.core_merge_rule mr ON mr.org_id = r.org_id"
+    " AND mr.repo = lower(r.full_name) AND mr.base = 'develop' WHERE r.github_id = %s AND r.unlisted_at IS NULL"
+)
+"""The merge rule of a listed repository, joined as `agent_hub.automerge.hubdecide` does."""
+
+
+def test_a_rule_another_one_replaced_applies_to_no_repository_that_gets_the_name_later(listed: World) -> None:
     listed.writer.execute(
         "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, set_by, set_at)"
         " VALUES (%s, %s, 'develop', 'review2', 'all', %s, %s)",
@@ -377,7 +502,15 @@ def test_a_setting_an_admin_made_under_the_new_name_counts_and_the_older_row_sta
     )
     told(listed, "renamed", NEW, before=OLD)
     rows = listed.writer.execute("SELECT repo, merge_after, pulls FROM hub.core_merge_rule ORDER BY 1").fetchall()
-    assert rows == [(NEW, "review2", "all"), (OLD, "review1", "admins")]
+    [aside] = held(listed, "core_merge_rule")
+    assert rows == [(NEW, "review2", "all"), (aside, "review1", "admins")]  # kept as it was, and live nowhere
+    listed.clock.advance(600)
+    told(listed, "created", OLD, ident=OTHER_IDENT)
+    listed.writer.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, github_id, listed_at) VALUES (%s, %s, %s, %s, %s)",
+        (uuid4(), ORG, OLD, OTHER_IDENT, listed.clock()),
+    )
+    assert [listed.one(RULE_OF, ident) for ident in (IDENT, OTHER_IDENT)] == [("review2",), (None,)]
 
 
 def test_a_failure_of_the_rename_leaves_the_delivery_handed_on(listed: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -402,9 +535,12 @@ def test_a_repository_github_names_without_an_answer_time_is_compared_only_befor
 def test_every_table_the_rename_moves_has_its_columns(world: World) -> None:
     """Each statement runs on the schema, and no table of the hub with a repository's name is left unnamed."""
     now: datetime = world.clock()
-    asked = {"org": UUID(ORG), "old": OLD, "new": NEW, "taken": None, "now": now, "id": IDENT}
+    aside = renames.aside(OLD, IDENT, now, "held")
+    asked = {"org": UUID(ORG), "old": OLD, "new": NEW, "held": aside, "taken": None, "now": now, "id": IDENT}
     for table in renames.TABLES:
         world.writer.execute(renames._moving(table), asked)
+        world.writer.execute(renames._holding(table), asked)
+    world.writer.execute(renames.LEADS_HELD, asked)
     named = {
         row[0]
         for row in world.writer.execute(

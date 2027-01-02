@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from agent_platform import reponames
+
 from .conftest import Tool
 from .fakes.pulls import device_involvement, device_link, index
 from .hubfake import HubFake, User
@@ -94,6 +96,36 @@ def test_a_repository_that_took_the_old_name_has_its_own_links(
     assert named(tool, NEW)["others"] == []
     assert named(tool, OLD)["task"]["task_id"] == other
     assert named(tool, OLD)["others"] == []
+
+
+def test_three_repositories_that_had_one_name_have_their_own_links_of_one_number(
+    tool: Tool, hub: HubFake, account: User, github: GitHub
+) -> None:
+    _org, wg, _device = assign_device(tool, hub, account)
+    tasks = [new_task(tool, wg, f"Of the repository {name}") for name in ("first", "second", "third")]
+    linked(hub, account, tasks[0], OLD, number=1)
+    for task, minute in ((tasks[1], 7), (tasks[2], 12)):
+        session = f"01a2d308-0000-7000-8000-{minute:012d}"
+        device_involvement(hub, account, task, OLD, "created", session=session, at=at(minute))
+    hub.former_repos = (
+        {"repo": "octo/before", "present": "octo/second", "held_from": at(5), "taken_at": at(10)},
+        {"repo": "octo/before", "present": "octo/first", "held_from": None, "taken_at": at(5)},
+    )
+    for name, task in zip(("Octo/First", "Octo/Second", "Octo/Before"), tasks, strict=True):
+        found = named(tool, (name, 7))
+        assert (found["task"]["task_id"], found["others"]) == (task, [])
+
+
+def test_a_name_a_repository_has_again_is_looked_under_once_for_both_times() -> None:
+    former = reponames.parsed(
+        [
+            {"repo": "octo/before", "present": "octo/other", "held_from": at(5), "taken_at": at(10)},
+            {"repo": "octo/before", "present": "octo/before", "held_from": None, "taken_at": at(5)},
+        ]
+    )
+    (span,) = reponames.spans(former, "Octo/Before")
+    assert [span.holds(at(minute)) for minute in (1, 7, 12)] == [True, False, True]
+    assert span.shown("Octo/Before") == "Octo/Before"
 
 
 def test_the_overview_of_a_repository_by_either_name(tool: Tool, hub: HubFake, account: User) -> None:
