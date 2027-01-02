@@ -376,6 +376,7 @@ def test_modes_that_an_older_guest_cannot_take_hold_the_switch_of_its_vm(rig: Ri
         assert any(f"checkpoint_uncounted session_id={sid} repos=1 reason=size" in line for line in ck.lines)
         state = await checkpoint_state(ck, sid)
         worked = {"turns": 1, "known": True, "due": False, "here": True, "archive_sha256": "a" * 64, "cached": True}
+        worked["orchestrator"] = False
         assert state == "git_unsaved"
         assert store._hold({**worked, "checkpoint_state": state}) == "workspace_incomplete"
         assert await workspace_state(ck, sid) == "git_unsaved"
