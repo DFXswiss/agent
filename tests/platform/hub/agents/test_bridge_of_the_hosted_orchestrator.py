@@ -3,8 +3,8 @@
 The hosted orchestrator is the person's agent with full access: it switches the person's bridge and releases it to a
 workgroup as the person does through the agent on the laptop. Each act is decided once more after its rows are locked,
 audited `agent.proof` with the agent and the person, and told to the person. A revoked agent, another user's agent and
-the agent of an ordinary session change nothing. The bridge itself serves on a computer of the person: the orchestrator
-takes and answers none of its requests.
+the agent of an ordinary session change nothing. Serving the bridge from the orchestrator is open work, not yet opened
+(ADR-4749 section 4, D4): it takes and answers none of the bridge's requests today.
 """
 
 from __future__ import annotations
@@ -101,8 +101,8 @@ def test_the_agent_on_the_persons_computer_writes_no_proof() -> None:
 
 
 def test_the_hosted_orchestrator_serves_no_bridge() -> None:
-    """A bridge serves on a computer of the person, and the guest of a session is none: the orchestrator takes and
-    answers no request of the laptop, also while the bridge is on."""
+    """Today's state of the open work D4 (ADR-4749 section 4): the orchestrator takes and answers no request of the
+    laptop, also while the bridge is on. The pull request that builds serving replaces this test."""
     with staged("writer", "hosted") as stage:
         client = stage.actor.browser
         assert client.put("/v1/me/host", json={"enabled": True}).status_code == 200

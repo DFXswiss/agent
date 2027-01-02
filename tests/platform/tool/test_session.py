@@ -418,7 +418,7 @@ def test_pair_session_options_and_session_mode(orch: Tool, hub: HubFake, tool: T
         ["subscriptions", "check", "--cli=10,20"],
         ["subscriptions", "mailbox", "--from-kas"],
         ["subscriptions", "mailbox", "--from-k"],
-        # the laptop's gate is a file of that laptop (ADR-5429 opened `on`, `off` and `release`, which the hub holds)
+        # the laptop's gate from a session is open work, ADR-4749 D4 (ADR-5429 opened `on`, `off` and `release`)
         ["host", "confirm", "off"],
         ["host", "allow", "--task", "t", "--category", "exec"],
         ["host", "revoke"],

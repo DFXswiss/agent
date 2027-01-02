@@ -1,5 +1,6 @@
 """The laptop bridge from a session (ADR-5429): the person's hosted orchestrator sets the switch and the release of its
-person's bridge at the hub with the commands its person uses, and serves no bridge itself."""
+person's bridge at the hub with the commands its person uses. Serving a bridge and setting its gate from a session are
+open work, not yet opened (ADR-4749 section 4, D4)."""
 
 from __future__ import annotations
 
@@ -26,8 +27,8 @@ def guest(tmp_path: Path) -> Home:
 
 
 def test_host_off_in_a_session_is_the_switch_at_the_hub_alone(guest: Home, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The guest of a session is no laptop of the person: nothing of a bridge is stopped or marked there, and the one
-    request is the switch. On the person's laptop the command still stops the bridge of that laptop first."""
+    """No bridge is served in a session yet, so nothing of one is stopped or marked there, and the one request is the
+    switch. On the person's laptop the command still stops the bridge of that laptop first."""
     closing: list[Any] = []
     monkeypatch.setattr(hostchrome, "close_all", lambda *args, **options: closing.append(args))
     account: Any = FakeAccount(guest, {("PUT", "/v1/me/host"): view(False)})
@@ -57,8 +58,8 @@ def test_host_release_in_a_session_is_the_release_at_the_hub(guest: Home, off: b
 
 def test_host_on_in_a_session_is_the_switch_at_the_hub_and_serves_nothing(guest: Home) -> None:
     """ADR-5429: the hosted orchestrator switches its person's bridge on as the person does from another computer.
-    The one request is the switch: no poll is sent, so the session's guest never serves a bridge, and the options of
-    serving are refused there."""
+    The one request is the switch: no poll is sent, and the options of serving are refused there until serving from a
+    session is built (open work, ADR-4749 section 4, D4)."""
     account: Any = FakeAccount(guest, {("PUT", "/v1/me/host"): view(True)})
     context: Any = SimpleNamespace(environ=RELAY)
     with relay.session_mode(RELAY):
@@ -73,7 +74,8 @@ def test_host_on_in_a_session_is_the_switch_at_the_hub_and_serves_nothing(guest:
 
 @pytest.mark.parametrize("argv", [["host", "confirm", "off"], ["host", "allow"], ["host", "revoke"]], ids=" ".join)
 def test_a_session_sets_no_gate_of_the_laptop(argv: list[str]) -> None:
-    """The gate is a file on the person's computer (ADR-4749 section 6): no request of the hub changes it."""
+    """Today's state of the open work D4 (ADR-4749 section 4): the commands of the gate are not yet carried from a
+    session; the switch and the release are."""
     assert relay.refused_in_session(argv) is True
     assert relay.refused_in_session(["host", "on"]) is False
     assert relay.refused_in_session(["host", "off"]) is False

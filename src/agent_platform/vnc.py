@@ -7,8 +7,8 @@ will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss 
 1. The agent of a person opens the screen for its user (ADR-106 section 3b, the owner's decision of 2026-12-27): after
    the command the screen stands in front of the person, connected. The person does nothing before that. The tool signs
    as itself; the device and the hub admit the request of an active agent of the user for that user's own targets only,
-   and the tunnel only to the agent that sent the request. An agent paired to a platform session opens none: it runs on
-   no computer of the person.
+   and the tunnel only to the agent that sent the request. An agent paired to a platform session opens none yet: for
+   the hosted orchestrator that is open work (ADR-4749 section 4, D3).
 2. The target: `--login` the `claude.login` request whose check for humans waits (its device), `--session` the
    session whose platform browser is open (the session's device), `--task` the newest open platform browser of the
    task's sessions, `--mac` the dedicated Mac a session works on (the session's device, ADR-325 section 4).

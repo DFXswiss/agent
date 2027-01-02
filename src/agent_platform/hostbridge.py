@@ -952,8 +952,8 @@ def _request_ok(request: Mapping[str, Any]) -> bool:
 
 def _on(account: Account, args: Any, context: Context) -> dict[str, Any]:
     """`host on`: switch the bridge on and serve it on this computer. In a session (the person's hosted orchestrator,
-    ADR-5429) only the switch at the hub, as the person sets it from another computer: the session's guest is no
-    computer of the person and serves nothing, so the options of serving are `invalid_argument` there."""
+    ADR-5429) the switch at the hub, as the person sets it from another computer. Serving from a session is open work
+    (ADR-4749 section 4, D4), so the options of serving are `invalid_argument` there for now."""
     if relay_path() is not None:
         if args.once or args.respect_off:
             raise PlatformError("invalid_argument", reason="serving")
@@ -971,8 +971,8 @@ def close_browser(home: Home, environ: Mapping[str, str], user_home: Path) -> No
 
 def _off(account: Account, args: Any, context: Context) -> dict[str, Any]:
     """`host off`: stop the bridge of this laptop and switch it off at the hub. In a session (the person's hosted
-    orchestrator, ADR-5429) only the switch at the hub: the session's guest is no laptop of the person, so it has no
-    bridge to stop; the laptop's bridge stops itself when its next poll finds the switch off."""
+    orchestrator, ADR-5429) the switch at the hub: no bridge is served there yet (ADR-4749 section 4, D4), and the
+    laptop's bridge stops itself when its next poll finds the switch off."""
     if relay_path() is None:
         home = account.home
         home.ensure_dir()

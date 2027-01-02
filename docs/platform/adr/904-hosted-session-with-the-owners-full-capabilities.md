@@ -546,7 +546,7 @@ that lists the row, or the question the row names); **no** – not possible, wit
   hosted session, `hub.agent.session_id`) is refused (`personal_agent_only`), so no session can switch the bridge on
   again, release it or answer in place of the laptop.
   Amended by [ADR-5429](5429-screens-and-the-laptop-bridge-for-an-agent-with-full-access.md) section 4: the owner's
-  hosted orchestrator with full access switches and releases like the owner; the poll and the answer stay as said here.
+  hosted orchestrator with full access switches and releases like the owner; the poll and the answer are open work for it (ADR-4749 section 4, D4).
   Deviation: the menu bar switch is not built - this repository has
   no macOS app build (the agent tool is a Python package), so a menu bar app would be an unsigned, untested binary
   outside every gate; its job, switching at once, is `agent-platform host off` and `host on`, which a launcher's menu

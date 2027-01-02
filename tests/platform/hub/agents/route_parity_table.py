@@ -210,7 +210,7 @@ KEPT: tuple[Kept, ...] = (
         "D4",
         "laptop_bridge",
         ("POST /v1/me/host/answer", "POST /v1/me/host/poll"),
-        "`personal_agent_only`: the bridge serves on a computer of the person; the switch and the release are open",
+        "`personal_agent_only`: serving from the orchestrator is open work; the switch and the release are open",
         FORBIDDEN,
         ("hosted",),
         at=("POST /v1/me/host/poll",),  # a request that was not taken has nothing to answer

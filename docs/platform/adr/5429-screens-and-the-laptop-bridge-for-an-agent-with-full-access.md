@@ -6,7 +6,7 @@ Status: Accepted (opens steps of [ADR-4749](4749-a-full-access-agent-is-never-re
 - Deviates from DESIGN.md: no
 - Summary: The agent to which its person gave full access takes the pass to a screen, joins a screen its person opened, and switches and releases the laptop bridge from the hosted orchestrator.
   Each act is checked inside its transaction, recorded as the agent's own act and told to the person.
-  A bridge keeps serving on a computer of the person only.
+  Opening a screen from the hosted orchestrator, and serving the bridge and setting its gate from there, are open work that a following pull request builds.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -52,21 +52,21 @@ The hosted orchestrator of a person could neither switch the laptop bridge nor r
 1. `PUT /v1/me/host` and `PUT /v1/workgroups/{wg}/host` answer the person's hosted orchestrator after the check of point 1 (`host_switch`, `host_release`).
    The agent on the person's computer writes as before and leaves no proof row: it acts with the person's identity.
 2. In the session of the hosted orchestrator the tool runs `host on`, `host off`, `host release` and `host status`.
-   `host on` and `host off` there change the hub's switch only, as the person's tool on another computer does for a bridge that runs elsewhere; nothing is served, marked or closed in the guest.
+   `host on` and `host off` there change the hub's switch, as the person's tool on another computer does for a bridge that runs elsewhere.
+   Serving from the session is not part of this pull request (section 5), so the options of serving are `invalid_argument` there for now.
 
-### 5. The two kinds of agent
+### 5. The two kinds of agent, and the open work
 
 1. **The agent on a computer of the person** does everything of screens and the bridge there as the person does, with the tool's commands and without a question on a terminal or in a browser.
    It opens a screen (`agent-platform vnc`, ADR-106 section 3b), serves the bridge (`host on`) and sets that computer's gate (`host confirm`, `allow`, `revoke`).
    Nothing of this was kept from it; the tests of section "Tests" show each.
-2. **The hosted orchestrator** has the same rights and no computer of the person.
-   Where the bridge serves and where its gate lies is a fact outside the platform's decision ([ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 6).
-   A command that arrives over a bridge runs in the account that serves it, so a bridge served in a session's guest would reach the guest and not the person's computer.
-   Every act on the bridge the hub holds is open to it (point 4).
-3. **Opening a screen from the hosted orchestrator (D3)** is not built here and stays listed in ADR-4749 section 4.
-   It lacks no right but a way: the relay of a session carries single requests and no WebSocket, and the guest has no viewer.
-   Until both exist the agent could ask for a screen and not use it, which opens nothing.
-   The screens it needs for its own work it reaches without VNC today: the platform browser of a session by its operations, and the check of a login with `subscriptions check --relay`.
+2. **The hosted orchestrator** has the same rights.
+   This pull request opens to it the pass, the join at the hub and the device, the switch, the release and the view (sections 2 to 4).
+3. **Open work, not yet opened, built by a following pull request** ([ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4, D3 and D4):
+   - opening and using a screen from the hosted orchestrator (D3): the relay of a session carries single requests and no WebSocket yet, and the guest has no viewer yet;
+   - serving the laptop bridge from the hosted orchestrator, `POST /v1/me/host/poll` and `POST /v1/me/host/answer` (D4);
+   - setting the gate of a bridge from the hosted orchestrator, `host confirm`, `host allow` and `host revoke` (D4).
+4. Neither is a rule that the step stays closed: the rule of ADR-4749 has no exception, and a step counts as opened only when the agent carries it out end to end.
 
 ## Who does not gain
 
@@ -83,4 +83,4 @@ The hosted orchestrator of a person could neither switch the laptop bridge nor r
 - `tests/platform/hub/agents/test_bridge_of_the_hosted_orchestrator.py`: the switch and the release, the refusals, and a revocation during the act.
 - `tests/platform/tool/test_hostbridge_in_session.py`: the commands in the session of the hosted orchestrator.
 - The agent on the person's computer: `tests/platform/tool/test_vnc.py` opens and bridges a screen; `tests/platform/tool/test_hostbridge.py` serves the bridge (`test_the_bridge_serves_until_it_is_switched_off`, `test_an_allowed_command_is_answered_sealed`) and sets the gate (`test_the_commands`, `test_the_gate_decides_on_the_laptop`).
-- `tests/platform/hub/agents/route_parity_table.py`: the rows of the steps that stay.
+- `tests/platform/hub/agents/route_parity_table.py`: the rows of the steps that are open work (D3, D4).

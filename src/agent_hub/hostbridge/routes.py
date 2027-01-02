@@ -26,9 +26,9 @@ four writes therefore refuse it (`403 forbidden` with `personal_agent_only`; ADR
 The hosted orchestrator is the person's agent with full access, so it sets what its person sets: the switch and the
 release (ADR-5429). The handler decides once more after the rows of the act are locked
 (`agent_hub.agents.ownact.acted`): an orchestrator revoked meanwhile changes nothing, the act is audited `agent.proof`
-with the agent and the person, and the person is told after the commit. The bridge itself serves on a computer of the
-person and nowhere else: taking a request and answering it (`poll`, `answer`) admit only the user's personal agent - one
-paired to no session - (`service.require_personal`), because the guest of a session is no computer of the person.
+with the agent and the person, and the person is told after the commit. Taking a request and answering it (`poll`,
+`answer`) admit the user's personal agent - one paired to no session - (`service.require_personal`); serving from the
+hosted orchestrator is open work, not yet opened (ADR-4749 section 4, D4).
 
 The waits run on the event loop with short transactions in worker threads; no transaction is held while waiting.
 """
