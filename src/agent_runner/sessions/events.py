@@ -19,7 +19,8 @@
   A failure with `model_not_allowed` (ADR-791: served across provider families - at a renewal, a start or a resume)
   marks the session `model_crossed`. The failure keeps its reason and, for a start refused for capacity, the refused
   resource (`details.capacity`) with the session (`failure_reason`, `failure_detail`): a parent's
-  `get_subagent_result` names them (`subagents.retries`).
+  `get_subagent_result` names them (`subagents.retries`). To a hub that reads it (`reported_refusal`) the transition of
+  a start whose VM the device could not hold carries the figures (`refusal`, `vm.refused`).
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.sessions import failure, records
 from agent_runner.sessions.records import LocalSession, Outbox
 from agent_runner.sync.outbox import event_draft
+from agent_runner.vm import refused
 
 CROSSED_REASON = "model_not_allowed"
 """A session served across provider families (ADR-791): its failure marks it (`runner.session.model_crossed`), so no
@@ -80,10 +82,14 @@ async def fail(
     fields: Mapping[str, object] | None = None,
     details: Mapping[str, object] | None = None,
     report_restore: bool = False,
+    refusal: Mapping[str, str | int] | None = None,
 ) -> LocalSession | None:
     """`failed` with `reason` plus its `session.status` event; None when the session had already ended.
-    `report_restore` (`reports_restore`): the hub reads `restored_object` of the transition."""
+    `report_restore` (`reports_restore`): the hub reads `restored_object` of the transition. `refusal`
+    (`reported_refusal`): the figures of the refused VM, named with the reason of such a refusal only."""
     extra: dict[str, object] = {}
+    if refusal is not None and reason == refused.REASON:
+        extra["refusal"] = dict(refusal)
     if reason == CROSSED_REASON:
         fields = {**(fields or {}), "model_crossed": True}
     # a failure decided at the session's model is no failed start from its checkpoint (`failure.model_step`)
@@ -117,3 +123,8 @@ def reports_restore(env: Any) -> bool:
     `restore_reports: true` does (`agent_hub.contexts.start_failures`); an older hub would refuse the field."""
     desired = getattr(env, "desired", None)
     return isinstance(desired, Mapping) and desired.get("restore_reports") is True
+
+
+def reported_refusal(env: Any, refusal: Mapping[str, str | int] | None) -> Mapping[str, str | int] | None:
+    """The refusal of a VM for the failed transition (`fail`), None for a hub that does not read it (`vm.refused`)."""
+    return refusal if refused.reported(getattr(env, "desired", None)) else None

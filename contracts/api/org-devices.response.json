@@ -145,6 +145,10 @@
           "start_failures": {
             "$ref": "../common.json#/$defs/device_start_failures"
           },
+          "vm_refusal": {
+            "$ref": "../common.json#/$defs/device_vm_refusal",
+            "description": "absent while the hub stored no refused VM start of the device, and from an older hub"
+          },
           "operations_waiting": {
             "$ref": "../common.json#/$defs/device_operations_waiting"
           }
@@ -189,6 +193,7 @@
               "retired": {},
               "runner_version": {},
               "start_failures": {},
+              "vm_refusal": {},
               "operations_waiting": {}
             },
             "additionalProperties": false
@@ -215,6 +220,7 @@
               "retired": {},
               "runner_version": {},
               "start_failures": {},
+              "vm_refusal": {},
               "operations_waiting": {}
             },
             "additionalProperties": false

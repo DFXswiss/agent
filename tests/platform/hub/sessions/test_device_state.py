@@ -249,6 +249,7 @@ def test_children_and_unassigned_workgroups(world: World, fleet: Fleet) -> None:
             "delivered_prompt_event_ids": {},
             "prompt_queue": {"via_agent": [], "withdrawn": []},
             "restore_reports": True,
+            "refusal_reports": True,
         }
         # ADR-1824: the device state carries the switch `warm_vm_pool` of the hub's environment, off and on
         for switches, warm in (

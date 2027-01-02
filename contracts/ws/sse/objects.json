@@ -742,6 +742,9 @@
           "$ref": "#/$defs/frame_device_waiting"
         },
         {
+          "$ref": "#/$defs/frame_device_refusal"
+        },
+        {
           "$ref": "#/$defs/frame_org_models"
         }
       ]
@@ -806,6 +809,40 @@
         },
         "data": {
           "$ref": "#/$defs/data_device_waiting"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "data_device_refusal": {
+      "type": "object",
+      "description": "a device refused the start of a VM, or its figures changed since (contracts/changes/VM-REFUSAL.md): the newest refusal the device lists show from now on; of a list and a frame the one with the newer `refused_at` counts, of the same refusal the one that names `changed_at`",
+      "properties": {
+        "device_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "vm_refusal": {
+          "$ref": "../../common.json#/$defs/device_vm_refusal"
+        }
+      },
+      "required": [
+        "device_id",
+        "vm_refusal"
+      ],
+      "additionalProperties": false
+    },
+    "frame_device_refusal": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "device_refusal"
+        },
+        "data": {
+          "$ref": "#/$defs/data_device_refusal"
         }
       },
       "required": [

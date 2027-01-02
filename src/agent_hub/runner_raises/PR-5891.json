@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner names no figures with a refused VM start and no disk_container_starting_mib; the hub sends it nothing until its next heartbeat"}

@@ -2044,6 +2044,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "device_enrollment": ("kept", "never deleted; certified_at is set once"),
         "context_start_failure": ("kept", "never deleted"),
+        "vm_refusal": (
+            "kept",
+            "never deleted (no DELETE grant); changed_at is set once, when the device's figures changed since"
+            " (20270102101500_vm_refusal, scheduler/refusals.py)",
+        ),
         "community_epoch": ("kept", "never deleted or changed"),
         "community_wrap": ("kept", "never deleted or changed"),
         "community_reject": ("kept", "never deleted or changed"),

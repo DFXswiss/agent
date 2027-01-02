@@ -3,7 +3,7 @@
 The scene has two org devices assigned to the workgroup, `device` (the parent's) and `other_device`. Their capacity
 and VM start queue decide where a child starts (always, the former switch `AGENT_HUB_CAPACITY_MOVE` is gone, ADR-1284):
 `short` makes a device short (its capacity warning on with a work start waiting longer than a minute), `room` gives
-it the free RAM of `children` children (`agent_hub.operations.placement.CHILD_MIB` each). Every device state and hint
+it the free RAM of `children` children (`support.CHILD_NEED` each). Every device state and hint
 is checked against the contracts by the test clients.
 """
 
@@ -49,7 +49,7 @@ from agent_runner.subagents import remote as runner_remote
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.lock_waits import until_waiting
-from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.support import CHILD_NEED, Ops
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import item
 from tests.platform.hub.sessions.test_routing_indexes import _nodes, _own_indexes, _reads
@@ -69,8 +69,8 @@ def _capacity(ops: Ops, device: Actor, *, children: float, low: bool = False) ->
     capacity: dict[str, int] = {
         **CAPACITY,
         "vm_memory_budget_mib": LOW_BUDGET if low else BUDGET,
-        "memory_free_mib": int(children * placement.CHILD_MIB),
-        "memory_measured_free_mib": int(children * placement.CHILD_MIB),
+        "memory_free_mib": int(children * CHILD_NEED),
+        "memory_measured_free_mib": int(children * CHILD_NEED),
     }
     ops.desk.set_capacity(device, capacity)
 
@@ -166,8 +166,8 @@ def _strained(ops: Ops, device: Actor, *, queued: int, children: float = 3) -> N
         {
             **CAPACITY,
             "vm_memory_budget_mib": BUDGET,
-            "memory_free_mib": int(children * placement.CHILD_MIB),
-            "memory_measured_free_mib": int(children * placement.CHILD_MIB),
+            "memory_free_mib": int(children * CHILD_NEED),
+            "memory_measured_free_mib": int(children * CHILD_NEED),
             "vms_queued": queued,
             "memory_queued_mib": queued * 1024,
         },
@@ -928,7 +928,7 @@ def test_short_and_room_are_the_terms_of_the_really_free_ram(ops: Ops) -> None:
     warning. The load score is part of neither: it decides who is eligible and the order
     (`agent_hub.capacity.room.eligible`)."""
     budget = {**CAPACITY, "vm_memory_budget_mib": BUDGET}
-    fits = {**budget, "memory_free_mib": BUDGET, "memory_measured_free_mib": 2 * placement.CHILD_MIB}
+    fits = {**budget, "memory_free_mib": BUDGET, "memory_measured_free_mib": 2 * CHILD_NEED}
     warned = {**budget, "memory_free_mib": 1024, "memory_measured_free_mib": 1024}
     other = ops.scene.other_device
     now = ops.hub.clock()
@@ -952,7 +952,7 @@ def test_short_and_room_are_the_terms_of_the_really_free_ram(ops: Ops) -> None:
     with ops.hub.pool.connection() as connection:
         assert placement.room(connection, candidate(fits), now) is True
         assert placement.room(connection, candidate(warned), now) is False
-        tight = {**fits, "memory_measured_free_mib": placement.CHILD_MIB - 1}
+        tight = {**fits, "memory_measured_free_mib": CHILD_NEED - 1}
         assert placement.room(connection, candidate(tight), now) is False
 
 
@@ -981,7 +981,7 @@ def test_the_bookings_of_a_childs_candidates_are_read_at_once(ops: Ops, setting:
     the outcome and its order are those of `capacity_room.booked_mib` per candidate, and a move booked on the scene's
     other device still leaves it no room."""
     budget = {**CAPACITY, "vm_memory_budget_mib": BUDGET}
-    fits = Capacity.of({**budget, "memory_free_mib": 2 * placement.CHILD_MIB})
+    fits = Capacity.of({**budget, "memory_free_mib": 2 * CHILD_NEED})
     warned = Capacity.of({**budget, "memory_free_mib": 1024})
     other = ops.scene.other_device
     _moving_task, moving_session = ops.session()
@@ -991,7 +991,7 @@ def test_the_bookings_of_a_childs_candidates_are_read_at_once(ops: Ops, setting:
         " release_need_mib = %s WHERE id = %s",
         other.id,
         ops.hub.clock(),
-        2 * placement.CHILD_MIB,
+        2 * CHILD_NEED,
         moving_session,
     )
     many = [Candidate(other.id, True, fits), Candidate(ops.device.id, True, fits)] + [
@@ -1010,9 +1010,7 @@ def test_the_bookings_of_a_childs_candidates_are_read_at_once(ops: Ops, setting:
         each = [
             item
             for item in many
-            if capacity_room.has_room(
-                item, placement.CHILD_MIB, capacity_room.booked_mib(connection, item.device_id, now)
-            )
+            if capacity_room.has_room(item, CHILD_NEED, capacity_room.booked_mib(connection, item.device_id, now))
         ]
     found = [item.device_id for item in chosen]
     assert found == [item.device_id for item in each]
@@ -1036,7 +1034,7 @@ def test_the_bookings_of_a_childs_candidates_are_read_at_once(ops: Ops, setting:
             " release_need_mib = %s WHERE id = %s",
             other.id,
             now,
-            placement.CHILD_MIB,
+            CHILD_NEED,
             session,
         )
     moving, again = sent(lambda connection: placement.with_room(connection, many, now))
@@ -1061,11 +1059,11 @@ def test_a_move_booked_on_a_device_leaves_a_child_no_room_there(ops: Ops) -> Non
         " release_need_mib = %s WHERE id = %s",
         now,
         other.id,
-        placement.CHILD_MIB,
+        CHILD_NEED,
         moving_session,
     )
     with ops.hub.pool.connection() as connection:
-        assert capacity_room.booked_mib(connection, other.id, now) == placement.CHILD_MIB
+        assert capacity_room.booked_mib(connection, other.id, now) == CHILD_NEED
     first = ops.decide(parent, SUBAGENT)[1]
     assert (first.get("child_elsewhere"), _device_of(ops, first["child_session_id"])) == (None, ops.device.id)
     ops.desk.execute("UPDATE hub.session SET release_closed_at = %s WHERE id = %s", now, moving_session)
@@ -1073,8 +1071,8 @@ def test_a_move_booked_on_a_device_leaves_a_child_no_room_there(ops: Ops) -> Non
     second = ops.decide(parent, SUBAGENT)[1]
     assert (second.get("child_elsewhere"), _device_of(ops, second["child_session_id"])) == (True, other.id)
     with ops.hub.pool.connection() as connection:
-        assert capacity_room.unstarted_mib(connection, other.id, now) == placement.CHILD_MIB
-        assert capacity_room.booked_mib(connection, other.id, now) == placement.CHILD_MIB  # the child, once
+        assert capacity_room.unstarted_mib(connection, other.id, now) == CHILD_NEED
+        assert capacity_room.booked_mib(connection, other.id, now) == CHILD_NEED  # the child, once
 
 
 def test_children_spread_as_their_bookings_fill_the_devices(ops: Ops) -> None:
@@ -1091,7 +1089,7 @@ def test_children_spread_as_their_bookings_fill_the_devices(ops: Ops) -> None:
     second = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     assert (_device_of(ops, first), _device_of(ops, second)) == (other.id, ops.device.id)
     with ops.hub.pool.connection() as connection:
-        assert placement.booked_mib(connection, other.id) == placement.CHILD_MIB
+        assert placement.booked_mib(connection, other.id) == CHILD_NEED
     # its device starts it and reports its VM, but no capacity report newer than that: two more placements in that
     # window still find it booked
     ops.scene.sessions[first] = (task, ops.desk.wg)
@@ -1113,8 +1111,8 @@ def test_children_spread_as_their_bookings_fill_the_devices(ops: Ops) -> None:
         {
             **CAPACITY,
             "vm_memory_budget_mib": BUDGET,
-            "memory_free_mib": int(1.5 * placement.CHILD_MIB),
-            "memory_measured_free_mib": int(1.5 * placement.CHILD_MIB),
+            "memory_free_mib": int(1.5 * CHILD_NEED),
+            "memory_measured_free_mib": int(1.5 * CHILD_NEED),
         },
     )
     ops.desk.execute("UPDATE hub.device SET updated_at = %s WHERE id = %s", ops.hub.clock(), other.id)
@@ -1447,7 +1445,7 @@ def test_a_child_its_device_never_started_releases_its_booking_and_is_listed_fai
     _task, parent, _request, child = _remote_child(ops)
     other = ops.scene.other_device
     with ops.hub.pool.connection() as connection:
-        assert placement.booked_mib(connection, other.id) == placement.CHILD_MIB
+        assert placement.booked_mib(connection, other.id) == CHILD_NEED
     seq = ops.outbox.position(other) + 1
     assert ops.outbox.statuses(ops.outbox.transition(seq, child, "failed", "agent_start_failed"), device=other) == [
         (seq, "ok", None)
@@ -1660,8 +1658,8 @@ def test_the_booking_hook_counts_every_child_on_its_device_until_it_shows(ops: O
     local = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     assert _device_of(ops, local) == ops.device.id
     with ops.hub.pool.connection() as connection:
-        assert placement.booked_mib(connection, ops.scene.other_device.id) == placement.CHILD_MIB
-        assert placement.booked_mib(connection, ops.device.id) == placement.CHILD_MIB
+        assert placement.booked_mib(connection, ops.scene.other_device.id) == CHILD_NEED
+        assert placement.booked_mib(connection, ops.device.id) == CHILD_NEED
         assert remote.elsewhere(connection, child) is True
         assert remote.elsewhere(connection, local) is False
         assert remote.elsewhere(connection, new_id()) is False
@@ -1672,9 +1670,9 @@ def test_the_booking_hook_counts_every_child_on_its_device_until_it_shows(ops: O
         ops.outbox.transition(seq, local, "vm_assigning"), ops.outbox.transition(seq + 1, local, "vm_ready")
     ) == [(seq, "ok", None), (seq + 1, "ok", None)]
     with ops.hub.pool.connection() as connection:
-        assert placement.booked_mib(connection, ops.device.id) == placement.CHILD_MIB
+        assert placement.booked_mib(connection, ops.device.id) == CHILD_NEED
     ops.hub.clock.advance(1)
-    ops.desk.online(ops.device, {**CAPACITY, "vm_memory_budget_mib": BUDGET, "memory_free_mib": placement.CHILD_MIB})
+    ops.desk.online(ops.device, {**CAPACITY, "vm_memory_budget_mib": BUDGET, "memory_free_mib": CHILD_NEED})
     ops.desk.execute("UPDATE hub.session SET state = 'stopped', ended_at = now() WHERE id = %s", child)
     with ops.hub.pool.connection() as connection:
         assert placement.booked_mib(connection, ops.device.id) == 0
@@ -1698,8 +1696,8 @@ def test_many_requests_in_a_row_share_the_vm_the_first_one_waits_for(ops: Ops) -
     ops.unawaited()
     assert _device_of(ops, ops.decide(parent, SUBAGENT)[1]["child_session_id"]) == other.id
     with ops.hub.pool.connection() as connection:
-        assert placement.booked_mib(connection, ops.device.id) == placement.CHILD_MIB
-        assert placement.booked_mib(connection, other.id) == placement.CHILD_MIB
+        assert placement.booked_mib(connection, ops.device.id) == CHILD_NEED
+        assert placement.booked_mib(connection, other.id) == CHILD_NEED
 
 
 # --- the parent's device kept on the child (hub migration 20261224133000_session_parent_device_kept) -----------------
@@ -1900,11 +1898,11 @@ def test_a_move_booked_on_a_device_leaves_a_child_no_room_there_switch_off(ops: 
         " release_need_mib = %s WHERE id = %s",
         now,
         other.id,
-        placement.CHILD_MIB,
+        CHILD_NEED,
         moving_session,
     )
     with ops.hub.pool.connection() as connection:
-        assert capacity_room.booked_mib(connection, other.id, now) == placement.CHILD_MIB
+        assert capacity_room.booked_mib(connection, other.id, now) == CHILD_NEED
     first = ops.decide(parent, SUBAGENT)[1]
     assert (first.get("child_elsewhere"), _device_of(ops, first["child_session_id"])) == (None, ops.device.id)
     ops.desk.execute("UPDATE hub.session SET release_closed_at = %s WHERE id = %s", now, moving_session)
@@ -1912,8 +1910,8 @@ def test_a_move_booked_on_a_device_leaves_a_child_no_room_there_switch_off(ops: 
     second = ops.decide(parent, SUBAGENT)[1]
     assert (second.get("child_elsewhere"), _device_of(ops, second["child_session_id"])) == (True, other.id)
     with ops.hub.pool.connection() as connection:
-        assert capacity_room.unstarted_mib(connection, other.id, now) == placement.CHILD_MIB
-        assert capacity_room.booked_mib(connection, other.id, now) == placement.CHILD_MIB  # the child, once
+        assert capacity_room.unstarted_mib(connection, other.id, now) == CHILD_NEED
+        assert capacity_room.booked_mib(connection, other.id, now) == CHILD_NEED  # the child, once
 
 
 # --- the switch `child_anywhere` off: the statements and decisions of before it -------------------------------------
@@ -2783,7 +2781,7 @@ def test_children_spread_as_their_bookings_fill_the_devices_switch_off(ops: Ops)
     second = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     assert (_device_of(ops, first), _device_of(ops, second)) == (other.id, ops.device.id)
     with ops.hub.pool.connection() as connection:
-        assert placement.booked_mib(connection, other.id) == placement.CHILD_MIB
+        assert placement.booked_mib(connection, other.id) == CHILD_NEED
     # its device starts it and reports its VM, but no capacity report newer than that: two more placements in that
     # window still find it booked
     ops.scene.sessions[first] = (task, ops.desk.wg)
@@ -2805,8 +2803,8 @@ def test_children_spread_as_their_bookings_fill_the_devices_switch_off(ops: Ops)
         {
             **CAPACITY,
             "vm_memory_budget_mib": BUDGET,
-            "memory_free_mib": int(1.5 * placement.CHILD_MIB),
-            "memory_measured_free_mib": int(1.5 * placement.CHILD_MIB),
+            "memory_free_mib": int(1.5 * CHILD_NEED),
+            "memory_measured_free_mib": int(1.5 * CHILD_NEED),
         },
     )
     ops.desk.execute("UPDATE hub.device SET updated_at = %s WHERE id = %s", ops.hub.clock(), other.id)

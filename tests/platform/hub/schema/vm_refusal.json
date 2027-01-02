@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["session_id", "uuid"],
+    ["device_id", "uuid"],
+    ["resource", "text"],
+    ["need_mib", "bigint"],
+    ["free_mib", "bigint"],
+    ["reported_mib", "bigint"],
+    ["refused_at", "timestamp with time zone"],
+    ["changed_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the VM starts a device refused (ADR-5880, migration 20270102101500_vm_refusal)"
+    ]
+  }
+}

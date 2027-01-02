@@ -108,7 +108,7 @@ def test_capacity_changes_the_reason_and_then_places(desk: Desk, published: Memo
     signals.emit("device.capacity", device_id=UUID(desk.scene.device.id))
     scheduler_signals.wait()
     assert desk.rows("SELECT count(*) FROM hub.task_transition WHERE task_id = %s", task) == transitions
-    desk.set_capacity(desk.scene.device, {**full, "memory_measured_free_mib": 8192})
+    desk.set_capacity(desk.scene.device, {**full, "memory_measured_free_mib": 8400})
     signals.emit("device.capacity", device_id=UUID(desk.scene.device.id))
     scheduler_signals.wait()
     assert desk.session(session)["device_id"] == desk.scene.device.id
@@ -470,12 +470,12 @@ def test_placements_are_booked_on_the_candidates(desk: Desk) -> None:
         "vm_memory_budget_mib": 8192,
         "vm_memory_used_mib": 0,
         "pool_ready": 0,
-        "memory_measured_free_mib": 8192,
+        "memory_measured_free_mib": 8400,
     }
     found = in_turn(desk, None, CODEX, None, CODEX)
     sessions = [session for _task, session in found]
     low, high = desk.scene.other_device, desk.scene.device
-    for device, free, measured in ((low, 8192, (10, 20)), (high, 0, (60, 20))):
+    for device, free, measured in ((low, 8400, (10, 20)), (high, 0, (60, 20))):
         desk.online(device, {**one, "memory_measured_free_mib": free}, load=measured)
         runs_both(desk, device)
     assert reschedule.reschedule(desk.hub.app.state.hub, [UUID(desk.wg)]) == 2

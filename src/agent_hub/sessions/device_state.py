@@ -1,6 +1,6 @@
 """The sections `vm_class`, `default_cpus`, `session_vm_order`, `test_rule`, `question_rule`, `warm_pool`,
 `run_vm_lifetime`,
-`sessions`, `pending_prompts`, `delivered_prompt_event_ids`, `prompt_queue` and `restore_reports` of
+`sessions`, `pending_prompts`, `delivered_prompt_event_ids`, `prompt_queue`, `restore_reports` and `refusal_reports` of
 `GET /v1/device/state`
 (03-api.md section 6.1, ADR-027 section 4: `<area>/device_state.py:SECTION`).
 
@@ -173,6 +173,8 @@
   `triggered_by` and `session.prompt_withdrawn`.
 - `restore_reports: true`, always sent: this hub reads `restored_object` of a failed `session_transition`
   (`agent_hub.contexts.start_failures`).
+- `refusal_reports: true`, always sent: this hub reads `refusal` of a failed `session_transition` and the counter
+  `disk_container_starting_mib` of a heartbeat (`agent_hub.scheduler.refusals`, contracts/changes/VM-REFUSAL.md).
 - per child whose parent runs on another device (ADR-631 section 7, `agent_hub.operations.remote.placed`):
   `parent_elsewhere: true`, while some are open `child_prompts`, its instructions the device has neither accepted nor
   refused yet while their operation is `accepted` or `executing` (never a `subagent.stop`, at most `LIST_MAX`), and
@@ -215,7 +217,7 @@ from agent_hub.features import WARM_VM_POOL
 from agent_hub.models import access
 from agent_hub.operations import remote, resting
 from agent_hub.placement import density
-from agent_hub.scheduler import load, settings
+from agent_hub.scheduler import load, refusals, settings
 from agent_hub.sessions import (
     controls,
     prompts,
@@ -744,6 +746,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             "withdrawn": [event for event in ids if event in withdrawn],
         },
         start_failures.RESTORE_REPORTS: True,
+        refusals.REPORTS: True,
         TRANSITION_RESETS: True,
         STARTS_AHEAD: True,
         START_STEPS_AHEAD: True,
@@ -774,6 +777,7 @@ SECTION = Section(
         "delivered_prompt_event_ids",
         "prompt_queue",
         start_failures.RESTORE_REPORTS,
+        refusals.REPORTS,
         TRANSITION_RESETS,
         STARTS_AHEAD,
         START_STEPS_AHEAD,

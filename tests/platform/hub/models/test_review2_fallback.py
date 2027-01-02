@@ -25,7 +25,6 @@ from agent_hub.automerge.rules import review as hub_review
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER
 from agent_hub.http import timing
 from agent_hub.models import limits
-from agent_hub.operations import placement
 from agent_hub.pulls import a38_reviews
 from agent_hub.pulls import store as pulls_store
 from agent_hub.scheduler import jobs
@@ -47,6 +46,7 @@ from tests.platform.hub.models.test_review_child import (
     _review,
     _second,
 )
+from tests.platform.hub.operations.support import CHILD_NEED
 from tests.platform.hub.orgs.support import new_id
 
 REASONS = review2_fallback.DECIDED
@@ -167,7 +167,7 @@ def _away(keys: Keys, state: str) -> None:
     elif state == "offline":
         _desk(keys).offline(keys.issuer)
     else:
-        _desk(keys).set_capacity(keys.issuer, {**ROOM, "memory_free_mib": placement.CHILD_MIB // 2})
+        _desk(keys).set_capacity(keys.issuer, {**ROOM, "memory_free_mib": CHILD_NEED // 2})
 
 
 @pytest.mark.parametrize(

@@ -1,0 +1,36 @@
+{
+  "devices": [
+    {
+      "device_id": "01a265c4-0000-7000-8000-000000000000",
+      "kind": "org",
+      "state": "active",
+      "online": true,
+      "last_seen_at": "2027-01-02T10:15:00.000Z",
+      "agent_version": "0.1.0",
+      "capacity": {
+        "vm_memory_budget_mib": 65536,
+        "vm_memory_used_mib": 0,
+        "pool_ready": 1
+      },
+      "capacity_low": false,
+      "capacity_reasons": [],
+      "memory_use": {
+        "used_mib": 0,
+        "budget_mib": 65536,
+        "share": 0.0,
+        "short": false,
+        "low_below_mib": 6553.6
+      },
+      "load": null,
+      "assigned_wgs": [],
+      "vm_refusal": {
+        "session_id": "01930028-0000-7000-8000-000000000028",
+        "resource": "memory",
+        "need_mib": 8400,
+        "free_mib": 8192,
+        "refused_at": "2027-01-02T10:15:00.000Z",
+        "changed_at": null
+      }
+    }
+  ]
+}

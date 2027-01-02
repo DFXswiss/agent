@@ -416,7 +416,7 @@ def test_a_refusing_device_with_a_vm_of_the_workgroup(desk: Desk, vm: str, estim
         assert full == Placement(device.id, estimate)
     else:
         assert isinstance(full, NoPlacement)
-        assert full.detail.startswith(f"not_eligible={device.id}:full(memory need_mib=8192 free_mib=")
+        assert full.detail.startswith(f"not_eligible={device.id}:full(memory need_mib=8400 free_mib=")
     heartbeat(desk, device, CAPACITY)
     assert decide(desk) == Placement(device.id, estimate)
 

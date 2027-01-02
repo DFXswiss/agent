@@ -928,6 +928,75 @@
       ],
       "additionalProperties": false
     },
+    "vm_refusal_reported": {
+      "type": "object",
+      "description": "ADR-5880 section 2, VM-REFUSAL.md: what a device measured when it refused the order to make or start a VM for which memory or disk is short. resource: what was short (memory: the free RAM; disk: the free disk less the reserve and the VMs being started); need_mib: what the VM needs of it, its host share included; free_mib: what the device had free for it. It says nothing about the session.",
+      "properties": {
+        "resource": {
+          "type": "string",
+          "enum": [
+            "memory",
+            "disk"
+          ]
+        },
+        "need_mib": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "free_mib": {
+          "$ref": "#/$defs/count"
+        }
+      },
+      "required": [
+        "resource",
+        "need_mib",
+        "free_mib"
+      ],
+      "additionalProperties": false
+    },
+    "device_vm_refusal": {
+      "type": "object",
+      "description": "ADR-5880 section 2, VM-REFUSAL.md: the newest start of a VM the device refused, as the hub stored it (the figures of vm_refusal_reported) with the hub's time of the refusal; changed_at: when the figure the hub judges the device by changed since, null while it has not - the hub then orders no VM of that need or more there. It names no session.",
+      "properties": {
+        "resource": {
+          "type": "string",
+          "enum": [
+            "memory",
+            "disk"
+          ]
+        },
+        "need_mib": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "free_mib": {
+          "$ref": "#/$defs/count"
+        },
+        "refused_at": {
+          "$ref": "#/$defs/time"
+        },
+        "changed_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "resource",
+        "need_mib",
+        "free_mib",
+        "refused_at",
+        "changed_at"
+      ],
+      "additionalProperties": false
+    },
     "device_feature_difference": {
       "type": "object",
       "description": "Rule E-78: the features by which a runner device of the platform differs from the common ones, those more than half of the compared devices announced (header Agent-Features; compared are the listed active platform devices that connected at least once): extra it announced and they are not common, missing are common and it did not announce them. At least one of the two holds a feature. Judged by the hub (agent_hub.device.parity); it changes no placement.",
@@ -1731,6 +1800,10 @@
           "$ref": "#/$defs/count",
           "description": "the size of the APFS container of the VM storage, measured (statfs of the volume), rounded down (FREE-FIGURE.md): the whole the hub relates the disk share of a device's free figure to; reported with disk_container_free_mib"
         },
+        "disk_container_starting_mib": {
+          "$ref": "#/$defs/count",
+          "description": "the disk the VMs the device was starting at its measurement are charged in the container, which disk_container_free_mib does not show yet (VM-REFUSAL.md); only to a hub whose device state names refusal_reports"
+        },
         "disk_work_free_mib": {
           "$ref": "#/$defs/count",
           "description": "the free space of the work volume while it has a limit of its own (a legacy APFS quota), measured, rounded down (DISK-MEASURED.md); absent otherwise"
@@ -1806,6 +1879,7 @@
             "disk_container_free_mib": {},
             "disk_container_growth_mib": {},
             "disk_container_size_mib": {},
+            "disk_container_starting_mib": {},
             "disk_work_free_mib": {},
             "disk_work_growth_mib": {},
             "vm_pool_cpus": {},
@@ -1856,6 +1930,7 @@
               "disk_container_free_mib",
               "disk_container_growth_mib",
               "disk_container_size_mib",
+              "disk_container_starting_mib",
               "disk_work_free_mib",
               "disk_work_growth_mib",
               "vm_pool_cpus",

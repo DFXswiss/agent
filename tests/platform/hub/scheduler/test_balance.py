@@ -133,7 +133,7 @@ class World:
             vms=vms,
             refused=any(device == host.device_id for device, _wg in self.refused),
             load=Load(score=self.stored[host.device_id], measured_at=NOW),
-            session_memory_mib=VM_MIB,
+            session_memory_mib=8192,  # with its host share `VM_MIB`
         )
 
     def accepts(self, host: Host, wg: str) -> bool:

@@ -30,7 +30,6 @@ from agent_hub.db.pool import transaction
 from agent_hub.failover import sweep, watchdog
 from agent_hub.http import timing
 from agent_hub.monitoring.read import STALE_SECONDS
-from agent_hub.operations import placement
 from agent_hub.outbox import handlers_session
 from agent_hub.outbox.base import PushContext
 from agent_hub.outbox.bodies import RawItem, SessionTransitionBody
@@ -43,7 +42,7 @@ from agent_hub.stream import presence
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import hub_environ
 from tests.platform.hub.device.support import Fleet, org_device_scene
-from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.support import CHILD_NEED, Ops
 from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.outbox.support import Outbox, item
 from tests.platform.hub.placement.test_placement import operator_choice
@@ -2632,8 +2631,8 @@ def test_a_child_placed_on_a_device_and_not_yet_started_books_its_room(moves: Mo
     moves.make_short()
     child = _remote_child(moves, task, session, "idle")
     with moves.desk.hub.pool.connection() as connection:
-        assert room.unstarted_mib(connection, moves.room.id, moves.now()) == placement.CHILD_MIB
-        assert room.booked_mib(connection, moves.room.id, moves.now()) == placement.CHILD_MIB
+        assert room.unstarted_mib(connection, moves.room.id, moves.now()) == CHILD_NEED
+        assert room.booked_mib(connection, moves.room.id, moves.now()) == CHILD_NEED
     assert moves.run() == 0
     assert moves.mark(session).requested_at is None
     moves.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", child)

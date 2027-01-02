@@ -36,7 +36,6 @@ from agent_hub.device.features import (
 )
 from agent_hub.loki import service as loki_service
 from agent_hub.models import access as access_module
-from agent_hub.operations import placement
 from agent_hub.scheduler import load
 from agent_hub.sessions import child_retry
 from agent_runner.github import a38_models, approval_policy, review2_decision, review_rule
@@ -44,6 +43,7 @@ from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.images.occupancy_switch import counts_the_occupancy
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_pinned import CODEX_LOGIN, _desk, _obeying, _order, _pinned, _pooled, _put, _record
+from tests.platform.hub.operations.support import CHILD_NEED
 from tests.platform.hub.orgs.support import new_id
 
 ASTRA, FABLE, CODEX = "gpt-6.3-astra", "claude-fable-5-2", "codex-app-server"
@@ -60,7 +60,7 @@ def _accepted(monkeypatch: pytest.MonkeyPatch, *, accepted: bool) -> None:
     monkeypatch.setattr(hub_policy, "gates_take_decision", lambda: True)
 
 
-ROOM = {**CAPACITY, "vm_memory_budget_mib": 65536, "memory_free_mib": 3 * placement.CHILD_MIB}
+ROOM = {**CAPACITY, "vm_memory_budget_mib": 65536, "memory_free_mib": 3 * CHILD_NEED}
 """The capacity of a device with room for a child (`placement.room`)."""
 
 
@@ -413,7 +413,7 @@ def _refused_review_child(
     later = (SUBAGENT_BESIDE,) if beside else ()
     _features(keys, keys.device, MODEL_ACCESS_ORDER, SUBAGENT_RETRY, CODEX_RUNTIME, *later)
     _features(keys, other, MODEL_ACCESS_ORDER, SUBAGENT_RETRY, *([CODEX_RUNTIME] if runs else []))
-    room = {**CAPACITY, "vm_memory_budget_mib": 65536, "memory_free_mib": 3 * placement.CHILD_MIB}
+    room = {**CAPACITY, "vm_memory_budget_mib": 65536, "memory_free_mib": 3 * CHILD_NEED}
     desk.online(other, room)
     desk.set_capacity(other, room)
     assert keys.rows("SELECT device_id::text FROM hub.session WHERE id = %s", child) == [(keys.device.id,)]
@@ -605,7 +605,7 @@ def test_a_review_child_of_a_task_that_read_production_logs_gets_its_attempt(
     desk, other = _desk(keys), keys.issuer
     _features(keys, keys.device, MODEL_ACCESS_ORDER, SUBAGENT_RETRY, CODEX_RUNTIME)
     _features(keys, other, MODEL_ACCESS_ORDER, SUBAGENT_RETRY, CODEX_RUNTIME)
-    room = {**CAPACITY, "vm_memory_budget_mib": 65536, "memory_free_mib": 3 * placement.CHILD_MIB}
+    room = {**CAPACITY, "vm_memory_budget_mib": 65536, "memory_free_mib": 3 * CHILD_NEED}
     desk.online(other, room)
     now = desk.hub.clock()
     desk.execute(

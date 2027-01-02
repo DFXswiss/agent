@@ -83,7 +83,7 @@ from agent_hub.clock import Clock
 from agent_hub.contexts import start_failures
 from agent_hub.errors import HubError
 from agent_hub.models.families import FAMILIES
-from agent_hub.scheduler import delivery, load
+from agent_hub.scheduler import delivery, load, refusals
 from agent_hub.sessions import (
     child_retry,
     child_wait,
@@ -582,6 +582,14 @@ def _refused(session: SessionRow, state: str, result: str, *, ahead: bool) -> bo
     return result == REFUSED or (ahead and state == FAILED and result == ALLOWED and session.state not in STARTUP)
 
 
+def _refused_start(
+    connection: Connection, session_id: UUID, refused: refusals.Refused | None, now: datetime, applied: Applied
+) -> None:
+    """Store what a device reported with a start it refused (ADR-5880), and show it to the open pages."""
+    for org, data in refusals.record(connection, session_id, refused, now):
+        applied.effects.org_frame(org, refusals.FRAME, data)
+
+
 def apply(
     connection: Connection,
     session_id: UUID | str,
@@ -598,6 +606,7 @@ def apply(
     wait: tuple[datetime | None, bool] = NO_WAIT,
     resync: bool = False,
     restored_object: str | None = None,
+    refusal: refusals.Refused | None = None,
     cut_prompt: str | None = None,
     after_turn: rebalance.AfterTurn | None = None,
     move_plan: room.Plan | None = None,
@@ -612,6 +621,8 @@ def apply(
     `(wait_until, dfx_choice)` (KOR-50). `resync` marks the runner's full current state after a refused transition
     (HOT-44): it is taken from every state that has not begun to end (`derive.resync_step`).
     `restored_object`: the checkpoint a failed start had restored (`agent_hub.contexts.start_failures`).
+    `refusal`: what the device measured when it refused the start's VM (`agent_hub.scheduler.refusals`), stored before
+    the next attempt is placed, so that attempt is not sent into the same refusal.
     `cut_prompt`: the `stopping` and the `stopped` with `device_short` of a session whose waiting turn the device cut
     name the turn's prompt (ADR-631 section 6 step 3); it is recorded before the transition is handled
     (`prompts.record_cut`), so the next session repeats the cut turn also when the device's answer `cutting` came after
@@ -661,6 +672,7 @@ def apply(
     if state == FAILED:
         # before the failure is stored and the next attempt exists: the checkpoint this failed start had restored
         start_failures.record(connection, session.id, checked, restored_object, received_at)
+        _refused_start(connection, session.id, refusal if checked == refusals.REASON else None, received_at, applied)
     now = received_at if clock is None or checked not in model_kinds.REASONS else max(received_at, clock())
     attempt, attempt_reason, (lost, author), plan = (
         _next(connection, task, session, checked, now) if state == FAILED else (None, "", (False, None), None)

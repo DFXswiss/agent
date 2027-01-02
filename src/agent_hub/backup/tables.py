@@ -867,6 +867,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("context_chunk_removed", REMOVED_CONTEXT_CHUNK_ROWS, append_only=True),
     # failed starts from a checkpoint (`agent_hub.contexts.start_failures`): no foreign key, by their task
     TableRule("context_start_failure", TASK_ROWS),
+    # the VM starts a device refused (ADR-5880, `agent_hub.scheduler.refusals`): no foreign key, by their session
+    TableRule("vm_refusal", SESSION_ROWS),
     TableRule("pr_link", WG_ROWS),
     # the pull request of a tag in the clear and the hub's own read of it (ADR-1316 D-2)
     TableRule("pr_link_pull", WG_ROWS),

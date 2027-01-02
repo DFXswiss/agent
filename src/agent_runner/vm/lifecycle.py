@@ -230,6 +230,7 @@ from agent_runner.vm.pool import (
     warm_pool_state,
 )
 from agent_runner.vm.records import GoldenRef, VmRow
+from agent_runner.vm.refused import CONTAINER_STARTING, VmRefused, reported
 from agent_runner.vm.room import HOLD_S, Room, held_resumes
 
 UNHEALTHY_LIMIT = 3
@@ -260,7 +261,7 @@ a request of another kind. Memory is not among them: its refusal comes only afte
 back. The CPU refuses no session's VM (ADR-819 section 8)."""
 
 
-class LastingRefusal(RunnerError):
+class LastingRefusal(VmRefused):
     """A refusal `disk` by the measured disk room (`Pool.disk_room_mib`, ADR-2928): unlike a full volume after a golden
     build it does not pass within a minute - only a VM that is deleted gives space back -, so a session start is
     refused at once (2026-12-15: a subagent waited `SLOT_WAIT_S` for it and then failed). The hub places the next
@@ -614,6 +615,8 @@ class VmManager:
         for provider in registry.capacity_reports():
             report.update(await provider(env.db))  # the areas' own counters (ADR-325: the dedicated Macs)
         report.update(await env.figures())  # the work VMs' disk figures (WORK-DISK.md), measured only
+        if not reported(env.desired()):
+            report.pop(CONTAINER_STARTING, None)  # a hub from before the counter refuses it (VM-REFUSAL.md)
         return report
 
     def _golden_awaited(self) -> bool:
@@ -1959,23 +1962,22 @@ class VmManager:
         capacity = await self.env.capacity(max(self.pool.filling + self.reserved - 1, 0))
         # without a measurement the promise of the VMs that gave way is gone with them: nothing to read again
         if capacity.measured and not capacity.fits(need, now=True):
-            self._refuse(wg_id, "memory", **self._numbers(capacity, need))
+            self._refuse(wg_id, "memory", capacity.room_now_mib, self._numbers(capacity, need, own=1))
 
     async def active(self) -> int:
         """Workgroup VMs that hold a slot (a pool entry is not active: it is speculative)."""
         return len(await records.live(self.env.db, "assigning", "running", "stopping"))
 
-    def _refuse(self, wg_id: str | None, reason: str, **numbers: float | int | str) -> NoReturn:
-        """Refuse a slot with `capacity_exhausted` and the reason, and log the numbers the refusal was decided with
-        (`vm.slot_refused`; Release 44: three starts were refused with 337 GiB really free and no line said why)."""
+    def _refuse(
+        self, wg_id: str | None, reason: str, free_mib: int, numbers: Mapping[str, int], *, lasting: bool = False
+    ) -> NoReturn:
+        """Refuse a slot with `capacity_exhausted`, the resource `reason`, what the VM needs (`need_mib` of `numbers`)
+        and what was measured free for it (`free_mib`), which the hub gets with the failed start (`vm.refused`), and log
+        the numbers the refusal was decided with (`vm.slot_refused`; Release 44: three starts were refused with 337 GiB
+        really free and no line said why). `lasting`: a refusal that does not pass on its own within a minute although
+        its reason is `PASSING`, the disk room (`LastingRefusal`, not waited for by `ensure_vm`)."""
         self._log_refusal(wg_id, reason, numbers)
-        raise RunnerError("capacity_exhausted", reason)
-
-    def _refuse_lasting(self, wg_id: str | None, reason: str, **numbers: float | int | str) -> NoReturn:
-        """`_refuse` for a refusal that does not pass on its own within a minute although its reason is `PASSING`: the
-        disk booking (`LastingRefusal`, not waited for by `ensure_vm`)."""
-        self._log_refusal(wg_id, reason, numbers)
-        raise LastingRefusal("capacity_exhausted", reason)
+        raise (LastingRefusal if lasting else VmRefused)(reason, numbers["need_mib"], free_mib)
 
     def _log_refusal(self, wg_id: str | None, reason: str, numbers: Mapping[str, float | int | str]) -> None:
         """The line `vm.slot_refused` with the numbers a refusal was decided with."""
@@ -1998,26 +2000,28 @@ class VmManager:
         # the clone's or the restart's (`disk_gib`, a larger golden's included), never the pool's size: a 1-core clone
         # of 15 GiB fits the last 15 GiB however large the pool VMs are; a slot without a new disk needs none (#1855)
         if disk_gib and disk is not None and disk < disk_gib * 1024:
-            self._refuse(wg_id, "disk", disk_free_mib=disk, need_mib=disk_gib * 1024)
+            self._refuse(wg_id, "disk", disk, {"disk_free_mib": disk, "need_mib": disk_gib * 1024})
         if disk_gib:
             room = await self.pool.disk_room_mib()
             if room is not None and room < disk_gib * 1024:
-                self._refuse_lasting(wg_id, "disk", disk_room_mib=room, need_mib=disk_gib * 1024)
+                numbers = {"disk_room_mib": room, "need_mib": disk_gib * 1024}
+                self._refuse(wg_id, "disk", room, numbers, lasting=True)
         capacity = await self.capacity()
         numbers = self._numbers(capacity, need)
         # fewest active first: waiting requests of another kind that go first keep the RAM they need
         demand = Demand(SESSION, need)
         ahead = await env.admission.ahead_mib(demand, env.admission.hold(SESSION))
         if ahead and capacity.room_now_mib - ahead < demand.memory_mib:
-            self._refuse(wg_id, "turn", ahead_mib=ahead, **numbers)
+            self._refuse(wg_id, "turn", capacity.room_now_mib - ahead, {"ahead_mib": ahead, **numbers})
         # the real host decides, no count of slots (ADR-364): the VM fits into the measured room
         if capacity.fits(demand.memory_mib):
             # idle work VMs hold the room: they give way (outside the lock)
             return None if capacity.fits(demand.memory_mib, now=True) else YIELDING
         return SHORT
 
-    def _numbers(self, capacity: Capacity, need: int) -> dict[str, float | int | str]:
-        """The numbers a slot is decided with, for the log line of a refusal (`vm.slot_refused`)."""
+    def _numbers(self, capacity: Capacity, need: int, *, own: int = 0) -> dict[str, int]:
+        """The numbers a slot is decided with, for the log line of a refusal (`vm.slot_refused`); `own` is 1 once the
+        refused VM holds its reservation itself (`_slot`), which `capacity` was read without."""
         return {
             "need_mib": need,
             "room_mib": capacity.room_mib,
@@ -2025,7 +2029,7 @@ class VmManager:
             "used_mib": capacity.used_mib,
             "promised_mib": capacity.promised_mib,
             "budget_mib": capacity.budget_mib,
-            "in_flight": self.pool.filling + self.reserved,
+            "in_flight": max(self.pool.filling + self.reserved - own, 0),
         }
 
     async def _make_room(self, short: str, wg_id: str | None, memory_mib: int, *, evict: bool) -> None:
@@ -2048,9 +2052,13 @@ class VmManager:
         if released >= memory_mib:
             env.log("vm.slot_from_work_vms", {"released_mib": released})
             return
-        numbers = self._numbers(await self.capacity(), need)
+        # measured without the reservation this VM holds already, as the check that led here and the hub's
+        room = await env.capacity(max(self.pool.filling + self.reserved - 1, 0))
+        if room.fits(need, now=True):
+            return  # the host has the room by now: nobody is stopped for it
+        numbers = {"released_mib": released, **self._numbers(room, need, own=1)}
         if not evict:
-            self._refuse(wg_id, "memory", released_mib=released, **numbers)
+            self._refuse(wg_id, "memory", room.room_now_mib, numbers)
         victim = lru_victim(
             await records.usage(env.db), exclude_wg=wg_id, now=env.now(), idle_seconds=env.settings.vm_idle_seconds
         )
@@ -2064,7 +2072,7 @@ class VmManager:
                         await self._stop(current)
                     return
         # the host is really full: nothing idle gave room back (ADR-364)
-        self._refuse(wg_id, "memory", released_mib=released, **numbers)
+        self._refuse(wg_id, "memory", room.room_now_mib, numbers)
 
     # -- stop and delete ---------------------------------------------------------------------------------------
 

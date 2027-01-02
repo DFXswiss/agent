@@ -79,6 +79,7 @@ from agent_hub.push.store import counted
 from agent_hub.relay import paths as relay_paths
 from agent_hub.runplace import store as runplace_store
 from agent_hub.runplace import stream as runstream
+from agent_hub.scheduler import refusals
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import browser, presence
 from agent_hub.stream.backlog import Asked, Backlog, Rows
@@ -1017,6 +1018,8 @@ class StreamService:
                 await asyncio.to_thread(presence.announce_presence, socket.device_id, True)
             if result.capacity_changed:
                 await asyncio.to_thread(presence.announce_capacity, socket.device_id)
+            if result.refused:
+                await asyncio.to_thread(refusals.announce, result.refused)
             return result.current
 
         async def handle(frame: Any) -> None:

@@ -1088,13 +1088,15 @@ def test_a_grant_reserves_the_clone_base_its_vm_really_takes(scene: Moves) -> No
     client = scene.fleet.client(scene.short)
     assert client.post(PATH, json=sized(first, 1, 1)).json() == {"state": "grant"}
     assert ticket(scene, first) == [(UUID(scene.short.id), None, 50 * GIB, False)]
-    assert _reserved(scene) == diskroom.Reserved(work_mib=diskroom.START_MIB, work_memory_mib=2048)
+    memory = diskroom.footprint_mib(2048)
+    assert _reserved(scene) == diskroom.Reserved(work_mib=diskroom.START_MIB, work_memory_mib=memory)
     # the renewal keeps the stored grant; the close keeps its grant time, so it still counts before a new measurement
     scene.desk.hub.clock.advance(5)
     assert client.post(PATH, json=sized(first, 1, 1)).json() == {"state": "grant"}
     assert client.post(PATH, json=sized(first, 1, 1, action="close")).json() == {"state": "closed"}
     assert ticket(scene, first) == [(None, None, 50 * GIB, True)]
-    assert _reserved(scene) == diskroom.Reserved(work_mib=diskroom.START_MIB, work_memory_mib=2048)
+    memory = diskroom.footprint_mib(2048)
+    assert _reserved(scene) == diskroom.Reserved(work_mib=diskroom.START_MIB, work_memory_mib=memory)
     # an equivalent local start on the same figures: 20 - 16 = 4 GiB of room, it waits for the disk
     assert waits(client.post(PATH, json=sized(second, 2, 1)).json()) == ("waiting", "disk")
     assert ticket(scene, second) == [(None, "disk", 15 * GIB, False)]
@@ -1119,7 +1121,7 @@ def test_a_grant_stores_the_class_disk_unless_the_base_is_larger(scene: Moves, b
     assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "grant"}
     assert ticket(scene, session) == [(UUID(scene.short.id), None, stored * GIB, False)]
     charged = diskroom.start_mib(stored * GIB)
-    assert _reserved(scene) == diskroom.Reserved(work_mib=charged, work_memory_mib=2048)
+    assert _reserved(scene) == diskroom.Reserved(work_mib=charged, work_memory_mib=diskroom.footprint_mib(2048))
 
 
 def test_a_legacy_work_volume_is_charged_the_clone_base_too(scene: Moves) -> None:

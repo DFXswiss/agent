@@ -171,6 +171,10 @@
             "restored_object": {
               "$ref": "../common.json#/$defs/uuid",
               "description": "the checkpoint this failed start had restored, before the restored agent ran (reason sandbox_failed or agent_start_failed); only to a hub whose device state sends restore_reports (agent_hub.contexts.start_failures)"
+            },
+            "refusal": {
+              "$ref": "../common.json#/$defs/vm_refusal_reported",
+              "description": "what the device measured when it refused this session's VM (reason capacity_exhausted); only to a hub whose device state sends refusal_reports (agent_hub.scheduler.refusals)"
             }
           },
           "required": [

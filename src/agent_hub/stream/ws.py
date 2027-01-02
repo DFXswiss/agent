@@ -91,6 +91,7 @@ OPTIONAL_CAPACITY_KEYS = frozenset(
         "disk_container_free_mib",
         "disk_container_growth_mib",
         "disk_container_size_mib",
+        "disk_container_starting_mib",
         "disk_work_free_mib",
         "disk_work_growth_mib",
         "vm_pool_cpus",
@@ -101,7 +102,8 @@ OPTIONAL_CAPACITY_KEYS = frozenset(
 """Counters and settings a runner may add to its capacity (ADR-075 section 2; the dedicated Macs of ADR-325; the
 inputs of the capacity warning, contracts/changes/CAPACITY-STATE.md; the load measurement of ADR-819,
 contracts/changes/E-71.md; the disk figures of a work start, contracts/changes/WORK-DISK.md; the container's size of
-the free figure, contracts/changes/FREE-FIGURE.md)."""
+the free figure, contracts/changes/FREE-FIGURE.md; the disk of the VMs being started, which a runner sends only to a hub
+whose device state names `refusal_reports`, contracts/changes/VM-REFUSAL.md)."""
 DROPPED_CAPACITY_KEYS = frozenset(
     {
         "cpu_load_pct",

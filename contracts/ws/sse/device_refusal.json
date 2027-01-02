@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/ws/sse/device_refusal.json",
+  "title": "stream frame device_refusal",
+  "description": "Data of the stream frame device_refusal of GET /v1/stream (03-api.md section 5): the newest VM start a device refused, as the hub stored it or its end, to the organizations that list the device.",
+  "$ref": "objects.json#/$defs/data_device_refusal"
+}

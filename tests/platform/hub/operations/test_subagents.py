@@ -14,12 +14,11 @@ import pytest
 
 from agent_hub.config import SubagentLimits
 from agent_hub.operations import limits, placement
-from agent_hub.operations.placement import CHILD_MIB
 from agent_hub.scheduler import occupancy
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.device.support import CAPACITY
-from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.support import CHILD_NEED, Ops
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import frames, hints
 
@@ -189,7 +188,7 @@ def _defaults() -> dict[str, int]:
 
 def _room(ops: Ops, children: float) -> None:
     """The requesting device reports the free RAM of `children` children; the scene's other device has none."""
-    ops.desk.set_capacity(ops.device, {**CAPACITY, "memory_free_mib": int(children * CHILD_MIB)})
+    ops.desk.set_capacity(ops.device, {**CAPACITY, "memory_free_mib": int(children * CHILD_NEED)})
 
 
 def test_the_default_settings_are_generous(ops: Ops, settings: Settings) -> None:

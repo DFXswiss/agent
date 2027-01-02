@@ -39,7 +39,6 @@ from agent_hub.http import maximum, timing
 from agent_hub.loki import service as loki_service
 from agent_hub.models import access
 from agent_hub.notifications import signals as notifications
-from agent_hub.operations import placement
 from agent_hub.scheduler import settings
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase, real_decisions
@@ -58,6 +57,7 @@ from tests.platform.hub.models.test_program_limits_timing import (
     _plan,
     clone,
 )
+from tests.platform.hub.operations.support import CHILD_NEED
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.quiet import quiet
 
@@ -76,8 +76,8 @@ LOG_QUERIES = 50_000
 RUNTIME = "agent.codex-app-server"
 ROOM = {
     **CAPACITY,
-    "vm_memory_budget_mib": 128 * placement.CHILD_MIB,
-    "memory_free_mib": 128 * placement.CHILD_MIB,
+    "vm_memory_budget_mib": 128 * CHILD_NEED,
+    "memory_free_mib": 128 * CHILD_NEED,
 }
 """The capacity of the other device: room for every child the tests place there (`placement.room` books each one)."""
 

@@ -32,6 +32,7 @@ import { RowMenu, type RowMenuItem } from '../../calm/RowMenu';
 import { OperationsWaiting } from './OperationsWaiting';
 import { RunnerBelow } from './RunnerBelow';
 import { StartFailing } from './StartFailing';
+import { VmRefused } from './VmRefused';
 import { StateLabel } from '../../calm/StateLabel';
 import { TimeSentence } from '../../calm/TimeSentence';
 import type { Tone } from '../../calm/tone';
@@ -261,6 +262,8 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
           {hub !== null && <RunnerBelow version={hub.runner_version} testId="devices.item.runner-below" />}
           {/* rule E-78 point 6: the device's starts keep failing, the hub places no new session there (`StartFailing.tsx`) */}
           {hub !== null && <StartFailing failures={hub.start_failures} testId="devices.item.start-failing" />}
+          {/* ADR-5880: it refused the start of a VM, and its figures have not changed since (`VmRefused.tsx`) */}
+          {hub !== null && <VmRefused device={row.id} refusal={hub.vm_refusal} testId="devices.item.vm-refused" />}
           {hub !== null && (
             <OperationsWaiting
               device={row.id}

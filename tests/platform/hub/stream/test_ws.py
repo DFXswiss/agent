@@ -14,9 +14,10 @@ import pytest
 from websockets.exceptions import InvalidStatus
 
 from agent_hub.device import features
+from agent_hub.scheduler import refusals
 from agent_hub.stream import presence
 from agent_hub.stream.bus import decode, encode
-from agent_hub.stream.publish import UNCONSUMED, Audience, Published, hint, publish
+from agent_hub.stream.publish import LIVE, UNCONSUMED, Audience, MemoryPublisher, Published, hint, publish
 from agent_hub.stream.ws import FrameInvalid, parse_heartbeat, read_heartbeat
 from agent_runner.sync.ws import FEATURES_HEADER
 from tests.platform.hub.conftest import HubHarness, contracts_registry
@@ -241,6 +242,37 @@ def test_missing_heartbeats_close_the_socket(hub: HubHarness, emitted: Emitted) 
         assert client.close_code(timeout=5) == 1008
         assert wait_for(lambda: _presence(hub, device) == [])  # type: ignore[arg-type]
         assert wait_for(lambda: ("device.presence", {"device_id": device, "online": 0}) in emitted)
+
+
+def test_a_heartbeat_that_ends_a_refused_vm_start_tells_the_open_pages(
+    scene: Scene, hub: HubHarness, live: LiveHub
+) -> None:
+    """ADR-5880, KONZEPT E-105: the figures that end a refusal reach the browsers of the organization as the frame
+    `device_refusal` at once, and the next heartbeat with the same figures sends none."""
+    client = live.device(device_key(hub.keys, scene.device, scene.org))
+    assert client.hint() == HELLO
+    with hub.pool.connection() as connection:
+        connection.execute(
+            "INSERT INTO hub.vm_refusal (session_id, device_id, resource, need_mib, free_mib, reported_mib, refused_at)"
+            " VALUES (%s, %s, 'memory', 8400, 900, 1000000, %s)",
+            (new_id(), scene.device.id, hub.clock()),
+        )
+    seen = MemoryPublisher()
+    LIVE.attach(seen)
+    try:
+        client.heartbeat()
+        assert wait_for(lambda: any(item.frame == refusals.FRAME for item in seen.items()))
+        client.heartbeat()
+        client.heartbeat({**CAPACITY, "pool_ready": 3})
+        stored = "SELECT capacity ->> 'pool_ready' FROM hub.device WHERE id = %s"
+        assert wait_for(lambda: _rows(hub, stored, scene.device.id) == [("3",)])
+    finally:
+        LIVE.detach(seen)
+    [sent] = [item for item in seen.items() if item.frame == refusals.FRAME]
+    assert sent.audience == Audience("org", uuid.UUID(scene.org))
+    contracts_registry().validate("ws/sse/device_refusal.json", sent.data)
+    assert sent.data["device_id"] == scene.device.id
+    assert sent.data["vm_refusal"]["changed_at"] is not None
 
 
 def test_a_heartbeat_stores_the_states_it_names(hub: HubHarness, live: LiveHub) -> None:

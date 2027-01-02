@@ -19,6 +19,7 @@ from agent_hub.device.features import CAPACITY_MOVE, SUBAGENT_BESIDE
 from agent_hub.operations import placement
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Candidate
+from tests.platform.hub.operations.support import CHILD_NEED
 from tests.platform.hub.scheduler.test_strain import MINI, NOW, STUDIO, ULTRA, device, m5_ultra, m6_mini, studio
 
 
@@ -65,9 +66,7 @@ def placed(monkeypatch: pytest.MonkeyPatch, anywhere: bool) -> Any:
     monkeypatch.setattr(
         placement,
         "with_room",
-        lambda _connection, items, _now: [
-            item for item in items if capacity_room.has_room(item, placement.CHILD_MIB, 0)
-        ],
+        lambda _connection, items, _now: [item for item in items if capacity_room.has_room(item, CHILD_NEED, 0)],
     )
     monkeypatch.setattr(load, "runtime_of", lambda *_args: None)
     # the scene's candidates are the workgroup's devices: another one with `capacity.move` lets a child wait (the task

@@ -86,7 +86,7 @@ from agent_runner.queries import refetch
 from agent_runner.sessions import bootkey, failure, harness, lifetime, profiles, pull_repos, records
 from agent_runner.sessions.desired import Desired, program_fields, vm_choice, vm_program, vm_size_choice
 from agent_runner.sessions.env import SessionEnv
-from agent_runner.sessions.events import fail, reports_restore
+from agent_runner.sessions.events import fail, reported_refusal, reports_restore
 from agent_runner.sessions.extensions import InitialPrompt
 from agent_runner.sessions.stop import stop_guest
 from agent_runner.subagents import guest_features
@@ -95,6 +95,7 @@ from agent_runner.sync.confirm import CONFIRMED
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.lifecycle import Bond
 from agent_runner.vm.records import VmRow
+from agent_runner.vm.refused import refusal_of
 
 HEALTH_TIMEOUT_S = 5.0
 VM_BUDGET_S = {"running": 0.1, "pool": 0.1, "restart": 6.0, "clone": 6.0}
@@ -262,12 +263,19 @@ class Ended(Exception):
 
 
 class StartFailed(Exception):
-    """A start step failed with `reason` (a session failure reason); `details` say why (`sessions.failure`)."""
+    """A start step failed with `reason` (a session failure reason); `details` say why (`sessions.failure`), `refusal`
+    names the figures of a VM the device could not hold (`vm.refused`)."""
 
-    def __init__(self, reason: str, details: Mapping[str, object] | None = None) -> None:
+    def __init__(
+        self,
+        reason: str,
+        details: Mapping[str, object] | None = None,
+        refusal: Mapping[str, str | int] | None = None,
+    ) -> None:
         super().__init__(reason)
         self.reason = reason
         self.details = details
+        self.refusal = refusal
 
 
 def boot_key(answer: Mapping[str, Any]) -> str | None:
@@ -395,7 +403,13 @@ class Starter:
         if current is None or current.state in records.FINAL or current.state == "stopping":
             raise Ended
 
-    async def _fail(self, session_id: str, reason: str, details: Mapping[str, object] | None = None) -> None:
+    async def _fail(
+        self,
+        session_id: str,
+        reason: str,
+        details: Mapping[str, object] | None = None,
+        refusal: Mapping[str, str | int] | None = None,
+    ) -> None:
         self.timers.pop(session_id, None)
         self.env.line(f"start_failed session_id={session_id} reason={reason}{failure.log_text(details)}")
         try:
@@ -408,6 +422,7 @@ class Starter:
                     at=self.env.at(),
                     details=details,
                     report_restore=reports_restore(self.env),
+                    refusal=reported_refusal(self.env, refusal),
                 )
         except Exception as exc:
             # store unavailable: the session stays in its start state; the next daemon run ends it (device_shutdown)
@@ -654,7 +669,7 @@ class Starter:
             self.env.line(f"start_error session_id={sid} error={type(exc).__name__}")
         if guest_made:
             await self._stop_guest(sid)
-        await self._fail(sid, reason, details)
+        await self._fail(sid, reason, details, exc.refusal if isinstance(exc, StartFailed) else None)
         return StartReport(session_id=sid, started=False, reason=reason, path=timer.path, timer=timer)
 
     async def _set(self, session_id: str, **fields: object) -> None:
@@ -706,7 +721,7 @@ class Starter:
             )
         except RunnerError as exc:
             reason = exc.code if exc.code in VM_REASONS else "vm_start_failed"
-            raise StartFailed(reason, failure.vm_details(reason, exc.name)) from None
+            raise StartFailed(reason, failure.vm_details(reason, exc.name), refusal_of(exc)) from None
         except PoolTimeout:
             raise  # a busy store: the start takes the steps up again (`STORE_ATTEMPTS`)
         except Exception as exc:

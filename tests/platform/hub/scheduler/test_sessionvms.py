@@ -129,7 +129,7 @@ def test_the_programs_never_share_a_vm(desk: Desk, there: dict[str, Any] | None,
     assert (joined(desk, device, own), joined(desk, device, asked)) == (vm, None)
     refused = decide(desk, asked)
     assert isinstance(refused, NoPlacement)
-    assert "full(memory need_mib=8192 free_mib=4096)" in refused.detail
+    assert "full(memory need_mib=8400 free_mib=4096)" in refused.detail
     report(desk, device, ROOMY)
     decision = decide(desk, asked)
     assert isinstance(decision, Placement)
@@ -188,7 +188,7 @@ def test_the_device_with_the_running_vm_comes_before_a_new_vm_on_an_idle_one(des
 @pytest.mark.parametrize(
     ("lack", "short"),
     [
-        ({"memory_measured_free_mib": 8191}, "memory need_mib=8192"),
+        ({"memory_measured_free_mib": 8399}, "memory need_mib=8400"),
         ({"disk_container_free_mib": 1024, "disk_container_size_mib": 926 * 1024}, "disk need_mib="),
     ],
 )
@@ -388,7 +388,7 @@ def test_sessions_placed_together_wait_for_one_new_vm_per_program(desk: Desk) ->
     report(desk, device, ROOMY)
     for _ in range(7):
         desk.started()
-    assert [ram for _wg, _disk, ram in reserved(desk, device).pending] == [8192]
+    assert [ram for _wg, _disk, ram in reserved(desk, device).pending] == [8400]
     decision = decide(desk, CODEX_PROGRAM)
     assert isinstance(decision, Placement)
     assert " new_vm=yes " in decision.detail
@@ -397,19 +397,19 @@ def test_sessions_placed_together_wait_for_one_new_vm_per_program(desk: Desk) ->
     assert isinstance(decision, Placement)
     assert " new_vm=yes " in decision.detail
     desk.started()
-    assert [ram for _wg, _disk, ram in reserved(desk, device).pending] == [2 * 8192]
+    assert [ram for _wg, _disk, ram in reserved(desk, device).pending] == [2 * 8400]
     desk.started(program=CODEX)
-    assert sorted(ram for _wg, _disk, ram in reserved(desk, device).pending) == [8192, 2 * 8192]
+    assert sorted(ram for _wg, _disk, ram in reserved(desk, device).pending) == [8400, 2 * 8400]
 
 
 def test_a_vm_is_awaited_only_until_the_runner_stops_waiting_for_it(desk: Desk) -> None:
     device = desk.scene.device
     desk.offline(desk.scene.other_device)
-    report(desk, device, {**ROOMY, "memory_free_mib": 8192, "memory_measured_free_mib": 8192})
+    report(desk, device, {**ROOMY, "memory_free_mib": 8400, "memory_measured_free_mib": 8400})
     _task, session = desk.started()
     assert isinstance(decide(desk), Placement)
     desk.hub.clock.advance(sessionvms.AWAIT.total_seconds())
-    report(desk, device, {**ROOMY, "memory_free_mib": 8192, "memory_measured_free_mib": 8192})
+    report(desk, device, {**ROOMY, "memory_free_mib": 8400, "memory_measured_free_mib": 8400})
     assert isinstance(decide(desk), NoPlacement)  # its VM stays reserved, and no second one fits beside it
     assert reserved(desk, device).pending != ()
     assert named(desk, session) is None
@@ -419,7 +419,7 @@ def test_a_session_that_joins_a_vm_on_its_way_does_not_keep_it_awaited(desk: Des
     """2026-12-30: each new session renewed the wait for a VM that never came, so sessions gathered on a full device
     while another one was free. The wait counts from the oldest one; then the free device gets the next session."""
     device, other = desk.scene.device, desk.scene.other_device
-    one = {**ROOMY, "memory_free_mib": 8192, "memory_measured_free_mib": 8192}
+    one = {**ROOMY, "memory_free_mib": 8400, "memory_measured_free_mib": 8400}
     desk.offline(other)
     report(desk, device, one)
     desk.started()

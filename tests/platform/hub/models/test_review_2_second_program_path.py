@@ -35,7 +35,6 @@ from typing import Any
 
 import pytest
 
-from agent_hub.operations import placement
 from agent_runner.github import a38_models
 from agent_runner.model import ordered, orders
 from agent_runner.operations import checks
@@ -52,11 +51,12 @@ from tests.platform.hub.models.test_review_child import (
     _main,
     _record_of,
 )
+from tests.platform.hub.operations.support import CHILD_NEED
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.runner.operations.test_checks import request as check_request
 
 SUBAGENT = "subagent.request"
-ROOM = {**CAPACITY, "vm_memory_budget_mib": 65536, "memory_free_mib": 3 * placement.CHILD_MIB}
+ROOM = {**CAPACITY, "vm_memory_budget_mib": 65536, "memory_free_mib": 3 * CHILD_NEED}
 """The capacity of a device with room for a child (`placement.room`), as the scene of `test_review_child` gives it."""
 
 

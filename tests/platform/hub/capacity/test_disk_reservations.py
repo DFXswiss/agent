@@ -27,8 +27,9 @@ from tests.platform.hub.tasks.support import Desk
 
 GIB = 1024
 START = diskroom.START_MIB
-SESSION_RAM = 8 * GIB
-"""The RAM of the session VM of 4 cores of the workgroup on these devices."""
+HOST = diskroom.VM_HOST_MIB
+SESSION_RAM = 8 * GIB + HOST
+"""The RAM of the session VM of 4 cores of the workgroup on these devices with its host share (ADR-5880)."""
 
 
 @pytest.fixture
@@ -83,8 +84,8 @@ def test_grants_and_new_session_vms_count_once_until_the_device_measures_them(sc
     scene.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", vm, session)  # the runner named it
     # the VM of 30 GiB and the session VM of 20 GiB are charged with their start, the one of 15 GiB whole
     found = reserved(scene)
-    assert (found.work_mib, found.work_memory_mib) == (15 * GIB + START, 2 * 2048)
-    assert (found.session_mib, found.session_memory_mib) == (START, vm_ram(scene, vm))
+    assert (found.work_mib, found.work_memory_mib) == (15 * GIB + START, 2 * (2048 + HOST))
+    assert (found.session_mib, found.session_memory_mib) == (START, vm_ram(scene, vm) + HOST)
     assert (found.pending, found.restarts) == ((), ())
 
     # the next heartbeat measures them: its changed capacity moves `updated_at`, and nothing counts twice
@@ -191,9 +192,9 @@ def test_a_restarted_vm_reserves_its_start_for_the_fixed_time(scene: Moves) -> N
         vm,
     )
     scene.desk.execute("UPDATE hub.session SET vm_id = %s, placed_at = %s WHERE id = %s", vm, scene.now(), session)
-    held = ((vm, START, 8192),)
+    held = ((vm, START, SESSION_RAM),)
     found = reserved(scene)
-    assert (found.restarts, found.container_mib, found.memory_mib) == (held, START, 8192)
+    assert (found.restarts, found.container_mib, found.memory_mib) == (held, START, SESSION_RAM)
     scene.desk.hub.clock.advance(diskroom.PENDING_SECONDS + 1)
     assert reserved(scene).restarts == ()
     # resumed now: a transition of the session, whose placement is long ago
@@ -206,20 +207,20 @@ def test_the_pending_session_vm_has_the_size_of_the_device_s_class() -> None:
     assert diskroom._pending(["wg:4:1:0"], "M6", 65536) == (("wg", START, SESSION_RAM),)
     assert diskroom._pending(["b:1:1:1", "a:4:2:0"], "M6", 65536) == (
         ("a", START, SESSION_RAM),
-        ("b", 15 * GIB, 2 * GIB),
+        ("b", 15 * GIB, 2 * GIB + HOST),
     )
     # more sessions of a workgroup and program than one new VM takes at once wait for a second one (ADR-3028)
-    full = sessionroom.burst(4, SESSION_RAM)
+    full = sessionroom.burst(4, 8 * GIB)
     assert diskroom._pending([f"wg:4:{full}:0"], "M6", 65536) == (("wg", START, SESSION_RAM),)
     assert diskroom._pending([f"wg:4:{full + 1}:0"], "M6", 65536) == (("wg", 2 * START, 2 * SESSION_RAM),)
     assert diskroom._pending(["wg:4:1:1"], None, 65536) == ()  # a device without a class takes no placement
     # only the children's part is booked as well
-    assert diskroom._booked(["b:1:1:1", "a:4:2:0"], "M6", 65536) == 2 * GIB
+    assert diskroom._booked(["b:1:1:1", "a:4:2:0"], "M6", 65536) == 2 * GIB + HOST
     assert diskroom._booked(["wg:4:9:1"], "M6", 65536) == SESSION_RAM
     assert diskroom._booked(["wg:4:1:1"], None, 65536) == 0
-    assert diskroom.new_vms_mib(1, 4, None, None) == diskroom.CHILD_VM_MIB  # no class: the size is not known
-    assert diskroom._restarts(["vm-0a1b2c3d:20:4096"]) == (("vm-0a1b2c3d", START, 4096),)
-    assert diskroom._restarts(["vm-0a1b2c3d:15:4096"]) == (("vm-0a1b2c3d", 15 * GIB, 4096),)
+    assert diskroom.new_vms_mib(1, 4, None, None) == diskroom.CHILD_VM_MIB + HOST  # no class: the size is not known
+    assert diskroom._restarts(["vm-0a1b2c3d:20:4096"]) == (("vm-0a1b2c3d", START, 4096 + HOST),)
+    assert diskroom._restarts(["vm-0a1b2c3d:15:4096"]) == (("vm-0a1b2c3d", 15 * GIB, 4096 + HOST),)
 
 
 def test_every_promise_counts_in_both_sums() -> None:
@@ -421,8 +422,8 @@ def test_a_whole_fleet_is_reserved_per_device_by_a_plan_postgresql_never_compile
         device: diskroom.Reserved(
             work_mib=(1 + place % 3) * 15 * GIB + 10 * GIB,
             session_mib=12 * GIB,
-            work_memory_mib=(1 + place % 3) * 2048 + 1024,
-            session_memory_mib=8192,
+            work_memory_mib=(1 + place % 3) * (2048 + HOST) + 1024 + HOST,
+            session_memory_mib=SESSION_RAM,
         )
         for place, device in enumerate(fleet, start=1)
     }

@@ -119,6 +119,10 @@
           "data": "ws/sse/device_waiting.json"
         },
         {
+          "type": "device_refusal",
+          "data": "ws/sse/device_refusal.json"
+        },
+        {
           "type": "org_models",
           "data": "ws/sse/org_models.json"
         }

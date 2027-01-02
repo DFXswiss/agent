@@ -133,7 +133,8 @@ class Figures:
     hub relates the disk share of the device's free figure to (ADR-2020 D-2020-15)."""
     container_starting_mib: int = 0
     """What the VMs being started are charged in the container (`start_gib` each): the free space does not show them
-    yet. Of the device's own check only (`room_mib`), never reported: the hub knows what it granted."""
+    yet. Of the device's own check (`room_mib`), and reported so that the hub counts the same starts
+    (contracts/changes/VM-REFUSAL.md)."""
     work_starting_mib: int = 0
     """The part of it on the work volume."""
     written_mib: Mapping[str, int] = field(default_factory=dict, compare=False)
@@ -149,11 +150,12 @@ class Figures:
         return min(rooms)
 
     def heartbeat(self) -> dict[str, int]:
-        """The heartbeat's capacity keys (contracts/changes/DISK-MEASURED.md, FREE-FIGURE.md); the container's size
-        while it was read, the work volume's only while it has a limit of its own."""
+        """The heartbeat's capacity keys (contracts/changes/DISK-MEASURED.md, FREE-FIGURE.md, VM-REFUSAL.md); the
+        container's size while it was read, the work volume's only while it has a limit of its own."""
         found = {
             "disk_container_free_mib": self.container_free_mib,
             "disk_container_growth_mib": self.container_growth_mib,
+            "disk_container_starting_mib": self.container_starting_mib,
         }
         if self.container_size_mib is not None:
             found["disk_container_size_mib"] = self.container_size_mib

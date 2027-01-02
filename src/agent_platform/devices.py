@@ -14,7 +14,7 @@
   serves, whether it joined this one by itself, its sessions and VMs) and `runner_version` (KONZEPT E-89: the running
   and the expected runner version, `below_minimum_version` for a device the hub gives no work) and `start_failures`
   (rule E-78 point 6: the starts that failed there in the hub's window, `failing` when they take it out of the
-  placement), and a device the log
+  placement) and `vm_refusal` (ADR-5880: the newest VM start it refused, with its figures), and a device the log
   does not know is not shown. For an admin a
   device without a label gets "<host name> · <hardware>" (or the one known) as its label once, without a question
   (`label_unnamed`, `named`); a label that exists is never replaced. A device
@@ -155,6 +155,7 @@ def _hub_row(row: dict[str, Any]) -> dict[str, Any]:
     serves = row.get("serves")
     version = row.get("runner_version")
     failures = row.get("start_failures")
+    refusal = row.get("vm_refusal")
     return {
         **{key: row.get(key) for key in HUB_FIELDS},
         **({} if hint is None else {"name_hint": hint}),
@@ -168,6 +169,9 @@ def _hub_row(row: dict[str, Any]) -> dict[str, Any]:
         # rule E-78 point 6, task 01a29cae: the starts that failed there and whether the hub takes the device out of
         # the placement for them (`failing`; the hub judges it, an older hub does not send it)
         **({"start_failures": failures} if isinstance(failures, dict) else {}),
+        # ADR-5880 section 2: the newest VM start it refused with the figures it measured; `changed_at` null: the hub
+        # orders no such VM there (the hub sends none while it knows none)
+        **({"vm_refusal": refusal} if isinstance(refusal, dict) else {}),
     }
 
 

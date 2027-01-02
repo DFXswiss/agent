@@ -81,6 +81,7 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "task_modes": lambda: OMIT,
     "monitor": lambda: OMIT,  # ADR-940: always provided by the monitor area (`agent_hub.monitor`)
     "restore_reports": lambda: OMIT,  # always provided by the sessions area (`agent_hub.contexts.start_failures`)
+    "refusal_reports": lambda: OMIT,  # ADR-5880: always provided by the sessions area (`agent_hub.scheduler.refusals`)
     "platform_join": lambda: OMIT,  # ADR-471: the organizations a platform device may still join
     "contexts": lambda: OMIT,  # ADR-111: the object limits; `size` of a chunk upload is accepted
     "central": lambda: OMIT,  # ADR-538 step P1: always provided by the central area (`agent_hub.central`)

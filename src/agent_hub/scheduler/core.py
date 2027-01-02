@@ -48,9 +48,12 @@ that fails one point is no candidate, whatever its score:
    - *CPU* (`Candidate.cpu_short`): the device's cores times the share its fresh load measurement leaves free hold the
      VM's cores;
    - *RAM* (`Candidate.memory_short`): the measured free RAM beyond the host's reserve, less the RAM of the work VMs
-     waiting in the device's queue and of everything the hub promised there since the measurement, holds the VM's RAM;
+     waiting in the device's queue and of everything the hub promised there since the measurement, holds the VM's RAM
+     and its host share (`diskroom.footprint_mib`, what the device's own check asks for, ADR-5880 section 4);
    - *disk* (`Candidate.disk_short`, `agent_hub.scheduler.diskroom`): the measured free space less the reserve and less
-     every promise holds what a new VM takes at its start.
+     every promise and the VMs the device was starting holds what a new VM takes at its start;
+   - *no standing refusal* (`refusals.holds`): the device refused no VM of this need or a smaller one while the figure
+     it was judged by has not changed since (ADR-5880 section 2).
    No number decides: no slot, no pool VM, no session and no VM is counted, no promise of RAM or disk already in a
    measurement is weighed again, and no worst case is assumed. A figure the device does not report is not judged and
    never guessed. The countdown estimate (`Candidate.estimate_ms`) is 2500 ms in a running VM, 6500 ms in a stopped
@@ -62,7 +65,8 @@ that fails one point is no candidate, whatever its score:
    delivers late (point 9) offers nothing to join while another one is there;
 6. **not refused since its last report** (`Candidate.refused`, KOR-14, ADR-049, ADR-2928): a device that refused a
    session of any workgroup for lack of capacity is no candidate until its next heartbeat; then it is judged from its
-   report like every other device. There is no last resort: when no device is eligible the session waits.
+   report like every other device, and by its refusals that still stand (point 5). There is no last resort: when no
+   device is eligible the session waits.
 7. **room for the session's work while another device has it** (ADR-819 section 5 point 8, ADR-910, the owner's
    decision of 2026-12-10; only for a new session, `choose`): a device that is *strained* (`Capacity.strain`) - RAM is
    asked for by work VMs that wait in its queue (`queue`, `memory_queued_mib`), its really free RAM is short (`memory`),
@@ -144,7 +148,7 @@ from uuid import UUID
 
 from agent_hub.agents.combinations import CLAUDE_CODE
 from agent_hub.device.runner_version import BELOW_MINIMUM_VERSION
-from agent_hub.scheduler import counters, diskroom, occupancy, sessionroom
+from agent_hub.scheduler import counters, diskroom, occupancy, refusals, sessionroom
 from agent_hub.scheduler.delivery import BEHIND_SECONDS, DELAYED_THRESHOLD
 from agent_hub.scheduler.health import FAILING_THRESHOLD
 from agent_hub.vm_size import SIZES, SOLD, disk_gib
@@ -225,6 +229,7 @@ OPTIONAL_KEYS = (
     "disk_container_free_mib",
     "disk_container_growth_mib",
     "disk_container_size_mib",
+    "disk_container_starting_mib",
     "disk_work_free_mib",
     "disk_work_growth_mib",
     "vm_pool_cpus",
@@ -619,6 +624,9 @@ class Candidate:
     refused: bool = False
     """The device refused a session of any workgroup with `capacity_exhausted` and has not reported since: no
     candidate until its next heartbeat (ADR-819 section 5, point 7, ADR-2928)."""
+    standing: tuple[refusals.Refused, ...] = ()
+    """The refused VM starts of the device whose figures have not changed since (`agent_hub.scheduler.refusals`): it
+    gets no new VM of their need or more."""
     keys: bool = True
     """False for a device assigned only through the organization that lacks a wrap it needs (workgroup, org or owner
     credential key)."""
@@ -685,6 +693,27 @@ class Candidate:
             return ""
         return f"cpu need={cpus} free={free_pct // LOAD_FULL_PCT}.{free_pct % LOAD_FULL_PCT:02d}"
 
+    @property
+    def memory_need_mib(self) -> int:
+        """The RAM one new session VM takes on the device: its memory and its host share (`diskroom.footprint_mib`); 0
+        when its size is unknown."""
+        return diskroom.footprint_mib(self.session_memory_mib) if self.session_memory_mib else 0
+
+    @property
+    def disk_need_mib(self) -> int:
+        """The disk one new session VM is charged at its start (`diskroom.start_mib`)."""
+        return diskroom.start_mib(self.session_disk_mib or NEW_VM_DISK_MIB)
+
+    def start_short(self) -> str:
+        """What keeps a new session VM off the device, as `Fit.short` names it: its CPU, its RAM, its disk, or a refusal
+        of such a VM that still stands (`refusals.holds`); empty when it holds the VM."""
+        return (
+            self.cpu_short(self.session_cpus)
+            or self.memory_short(self.memory_need_mib)
+            or self.disk_short()
+            or refusals.holds(self.standing, self.memory_need_mib, self.disk_need_mib)
+        )
+
     def memory_short(self, need_mib: int) -> str:
         """The RAM the device lacks for a VM of `need_mib`, as `Fit.short` names it; empty when the measured free RAM
         less the queue (`Capacity.host_free_mib`) and less every promise since the measurement
@@ -700,7 +729,7 @@ class Candidate:
         empty when it fits: the container's room less every reservation (`diskroom.session_room_mib`), for an older
         runner its free disk less the reserve and them. Incomplete figures never fit, nor figures the reservation was
         not judged against (`diskroom.REFUSED`, `free_mib=unknown`); a device that reports no disk always does."""
-        need = diskroom.start_mib(self.session_disk_mib or NEW_VM_DISK_MIB)
+        need = self.disk_need_mib
         room = diskroom.session_room_mib(self.capacity.optional, self.reserved)
         if isinstance(room, diskroom.Refusal):
             return f"disk need_mib={need} free_mib=unknown"
@@ -725,7 +754,7 @@ class Candidate:
             return Fit(1, False, reuse=REUSE_JOIN)
         if self.awaited():
             return Fit(3, False, reuse=REUSE_AWAIT)
-        short = self.cpu_short(self.session_cpus) or self.memory_short(self.session_memory_mib) or self.disk_short()
+        short = self.start_short()
         if short:
             last = best_vm(self.vms, self.program, first=self.pinned_vm, outdated=True)
             return Fit(0, False, short) if last is None else Fit(1, False, reuse=REUSE_LAST)

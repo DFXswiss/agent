@@ -17,14 +17,14 @@ import pytest
 
 from agent_hub.agents.combinations import CODEX, RUNTIME_FEATURES
 from agent_hub.device.features import MODEL_ACCESS_ORDER, SUBAGENT_RETRY
-from agent_hub.operations import children, placement
+from agent_hub.operations import children
 from agent_hub.scheduler import jobs, load, settings
 from agent_hub.sessions import child_retry
 from agent_hub.sessions.child_retry import RECONCILE_HINT as RECONCILE
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.device.support import CAPACITY
-from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.support import CHILD_NEED, Ops
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.outbox.support import item
 from tests.platform.hub.tasks.support import hints
@@ -34,10 +34,10 @@ BUDGET = 65536
 
 
 def _room(ops: Ops, device: Actor, children: float) -> None:
-    """The device reports the free RAM of `children` children (`agent_hub.operations.placement.CHILD_MIB` each)."""
+    """The device reports the free RAM of `children` children (`support.CHILD_NEED` each)."""
     ops.desk.set_capacity(
         device,
-        {**CAPACITY, "vm_memory_budget_mib": BUDGET, "memory_free_mib": int(children * placement.CHILD_MIB)},
+        {**CAPACITY, "vm_memory_budget_mib": BUDGET, "memory_free_mib": int(children * CHILD_NEED)},
     )
 
 

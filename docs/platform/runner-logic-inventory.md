@@ -7028,6 +7028,8 @@ covers that.
   - Items: VM-33
 - Module: `src/agent_runner/vm/records.py`
   - Items: VM-05, VM-06, VM-09, VM-15, VM-16, VM-22, VM-24, VM-27, VM-30
+- Module: `src/agent_runner/vm/refused.py`
+  - Items: none - carries the figures of a refused VM start to the hub; the refusal itself is VM-05 (ADR-5880)
 - Module: `src/agent_runner/vm/room.py`
   - Items: VM-12, VM-13
 - Module: `src/agent_runner/vm/tasks.py`

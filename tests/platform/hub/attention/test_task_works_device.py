@@ -390,7 +390,7 @@ def test_a_heartbeat_clears_an_offline_time_only_for_the_connection_of_the_devic
         return found.current, found.revoked, found.returned
 
     names = [field.name for field in fields(presence.Heartbeat)]
-    assert names == ["current", "revoked", "capacity_changed", "returned"]
+    assert names == ["current", "revoked", "capacity_changed", "returned", "refused"]
     assert outcome(beat()) == (True, False, False)
     _offline_unseen(situation)
     assert outcome(beat()) == (True, False, True)

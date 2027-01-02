@@ -1303,6 +1303,8 @@ vm_image_build: operations | id:uuid kind:code source_commit:code task_id:uuid c
   size_bytes:number created_at:time placed_at:time ended_at:time checked_at:time ordinal:number disk_mib:number
   started_at:time memory_mib:number refused:uuids refused_at:times
 vm_image_executor: operations | executor_id:uuid verified_at:time
+vm_refusal: placement | session_id:uuid device_id:uuid resource:code need_mib:number free_mib:number
+  reported_mib:number refused_at:time changed_at:time
 wg_agent_default: tasks | wg_id:uuid org_id:uuid agent_program:code provider_family:code access_kind:code model_id:word
   set_by:uuid set_at:time
 wg_hub_leads: modes | wg_id:uuid org_id:uuid enabled:flag set_by:uuid set_at:time

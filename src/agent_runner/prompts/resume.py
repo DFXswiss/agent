@@ -103,7 +103,7 @@ from agent_runner.sessions.desired import (
     workgroup_cpus,
 )
 from agent_runner.sessions.env import SessionEnv
-from agent_runner.sessions.events import fail, reports_restore
+from agent_runner.sessions.events import fail, reported_refusal, reports_restore
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sessions.start import (
     OrderPending,
@@ -120,6 +120,7 @@ from agent_runner.sync.outbox import order_lock
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.lifecycle import Bond
 from agent_runner.vm.records import VmRow
+from agent_runner.vm.refused import refusal_of
 
 Amend = Callable[[LocalSession, dict[str, Any]], Awaitable[None]]
 """Completes the `POST /v1/sessions` request of a resumed child session (module docstring)."""
@@ -610,7 +611,7 @@ class Resumer:
         self.attempts.pop(sid, None)
         # an unanswered claim (ADR-775 section 3) is never reported: used up, the session has no access
         reason = access.UNAVAILABLE if exc.reason == access.CLAIM_UNANSWERED else exc.reason
-        return await self._fail(sid, reason, exc.details)
+        return await self._fail(sid, reason, exc.details, exc.refusal)
 
     async def _place(self, session: LocalSession, desired: Desired) -> VmRow:
         """Step 2: the VM the session resumes on (module docstring); `vm_full` when it must wait for room. The VMs whose
@@ -634,7 +635,7 @@ class Resumer:
             )
         except RunnerError as exc:
             reason = exc.code if exc.code in VM_REASONS else "vm_start_failed"
-            raise StartFailed(reason, failure.vm_details(reason, exc.name)) from None
+            raise StartFailed(reason, failure.vm_details(reason, exc.name), refusal_of(exc)) from None
         await self.starter._holds_change(desired, row.id)
         return row
 
@@ -771,12 +772,25 @@ class Resumer:
             raise StartFailed("sandbox_failed")
         return boot_key(answer)
 
-    async def _fail(self, session_id: str, reason: str, details: Mapping[str, object] | None = None) -> str:
+    async def _fail(
+        self,
+        session_id: str,
+        reason: str,
+        details: Mapping[str, object] | None = None,
+        refusal: Mapping[str, str | int] | None = None,
+    ) -> str:
         env = self.env
         env.line(f"resume_failed session_id={session_id} reason={reason}{failure.log_text(details)}")
         async with env.transaction() as conn:
             await fail(
-                conn, env.outbox, session_id, reason, at=env.at(), details=details, report_restore=reports_restore(env)
+                conn,
+                env.outbox,
+                session_id,
+                reason,
+                at=env.at(),
+                details=details,
+                report_restore=reports_restore(env),
+                refusal=reported_refusal(env, refusal),
             )
         with contextlib.suppress(Exception):
             await stop_guest(env, session_id)

@@ -31,6 +31,7 @@ from agent_hub import vm_size
 from agent_hub.auth.fields import ModelId, Strict, Uuid7
 from agent_hub.crypto.encoding import MAX_SAFE_INTEGER, is_b64u
 from agent_hub.errors import HubError
+from agent_hub.scheduler.refusals import Refused
 
 MAX_ITEMS = 500
 MAX_INT4 = 2**31 - 1
@@ -293,6 +294,19 @@ def _absent_not_null(model: BaseModel, names: tuple[str, ...]) -> None:
         raise ValueError("an optional field is null")
 
 
+class RefusalBody(Strict):
+    """`refusal` of a failed transition (ADR-5880 section 2): the resource the device lacked for the VM, what the VM
+    needs and what the device measured; nothing about the session beyond the transition that carries it."""
+
+    resource: Literal["memory", "disk"]
+    need_mib: Positive
+    free_mib: Count
+
+    def refused(self) -> Refused:
+        """The refusal as the hub stores it."""
+        return Refused(self.resource, self.need_mib, self.free_mib)
+
+
 class SessionTransitionBody(Strict):
     """`session_transition`; the reason per state is checked by `agent_hub.sessions.transitions.apply`."""
 
@@ -329,6 +343,9 @@ class SessionTransitionBody(Strict):
     """HOT-44: the runner's full current state of the session after the hub refused one of its transitions."""
     restored_object: Uuid7 | None = None
     """The checkpoint a failed start had restored (`agent_hub.contexts.start_failures`); only with `failed`."""
+    refusal: RefusalBody | None = None
+    """What the device measured when it refused the session's VM (`agent_hub.scheduler.refusals`); only with `failed`
+    and `capacity_exhausted`, and only to a hub whose device state names `refusal_reports`."""
     jobs: bool | None = None
     """ADR-631 section 5: a child placed for a parent on another device has a job running in one of its work VMs
     (`agent_hub.operations.remote.jobs`); absent: unchanged."""
@@ -349,9 +366,12 @@ class SessionTransitionBody(Strict):
                 "dfx_choice",
                 "resync",
                 "restored_object",
+                "refusal",
                 "jobs",
             ),
         )
+        if self.refusal is not None and (self.state, self.reason) != ("failed", "capacity_exhausted"):
+            raise ValueError("only a start refused for capacity names a refusal")
         if self.state == "failed" and {"wait_until", "dfx_choice"} & self.model_fields_set:
             raise ValueError("a failed session does not wait")
         if self.state != "failed" and "restored_object" in self.model_fields_set:

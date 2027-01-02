@@ -1957,6 +1957,11 @@
           "const": true,
           "description": "this hub reads restored_object of a failed session_transition (the checkpoint a failed start had restored, agent_hub.contexts.start_failures); a runner sends that field only to a hub that sends this one"
         },
+        "refusal_reports": {
+          "type": "boolean",
+          "const": true,
+          "description": "this hub reads refusal of a failed session_transition (what the device measured when it refused the session's VM) and the heartbeat's counter disk_container_starting_mib (contracts/changes/VM-REFUSAL.md, agent_hub.scheduler.refusals); a runner sends both only to a hub that sends this one"
+        },
         "transition_resets": {
           "type": "boolean",
           "const": true,

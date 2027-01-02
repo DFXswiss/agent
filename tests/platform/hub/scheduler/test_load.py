@@ -81,7 +81,7 @@ def test_the_session_goes_to_the_device_with_the_lowest_stored_score(
     # the first session's new VM is promised the idle device's free RAM: no room for another one there, so it is named
     assert placed_lines(caplog)[-1].endswith(
         f"score=72 new_vm=yes pinned=no candidates={busy.id}:72"
-        f" occupied={busy.id}:0/1 not_eligible={idle.id}:full(memory need_mib=8192 free_mib=808)"
+        f" occupied={busy.id}:0/1 not_eligible={idle.id}:full(memory need_mib=8400 free_mib=600)"
     )
 
 

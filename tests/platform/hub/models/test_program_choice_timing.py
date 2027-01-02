@@ -22,7 +22,6 @@ import pytest
 
 from agent_hub.device.features import OWN_RECORDS
 from agent_hub.models import access
-from agent_hub.operations import placement
 from agent_hub.scheduler import settings
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
@@ -53,6 +52,7 @@ from tests.platform.hub.models.test_program_choice import (
 )
 from tests.platform.hub.models.test_review_child import _features
 from tests.platform.hub.models.test_review_child_org import _holds_key
+from tests.platform.hub.operations.support import CHILD_NEED
 from tests.platform.hub.operations.test_task_capture import _body
 from tests.platform.hub.operations.test_task_todos import _repo
 from tests.platform.hub.quiet import quiet
@@ -65,7 +65,7 @@ ROOM = {
     "vm_memory_budget_mib": 1 << 20,
     "vm_slots_total": 8 * TRIES,
     "vm_slots_free": 8 * TRIES,
-    "memory_free_mib": int(4 * TRIES * placement.CHILD_MIB),
+    "memory_free_mib": int(4 * TRIES * CHILD_NEED),
 }
 """Room for every session of a series on the scene's device, the only one online."""
 Free = dict[str, tuple[str, float]]

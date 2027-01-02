@@ -51,7 +51,9 @@ F = "01900000-0000-7000-8000-00000000000f"
 ROOT = Path(__file__).resolve().parents[4]
 SESSION_RAM = 8192
 """The RAM of the session VM every candidate of this file is asked for; `host_free=0` is a device without room."""
-NO_RAM = "full(memory need_mib=8192 free_mib=0)"
+SESSION_NEED = SESSION_RAM + 208
+"""What the device must have free for it: its RAM and its host share (`diskroom.footprint_mib`)."""
+NO_RAM = "full(memory need_mib=8400 free_mib=0)"
 NOW = datetime(2026, 12, 8, 12, 0, 0, tzinfo=UTC)
 """The hub's clock of every decision of this file."""
 
@@ -541,8 +543,8 @@ ROOM: list[tuple[str, Candidate, int, bool, int | None]] = [
     ("a VM in another state", dev(A, vm="other"), 3, True, 8000),
     ("a VM in another state with a warm pool", dev(A, pool=1, vm="other"), 3, True, 3000),
     ("no VM", dev(A), 3, True, 8000),
-    ("exactly the free RAM of the session VM", dev(A, host_free=8192), 3, True, 8000),
-    ("one MiB less", dev(A, host_free=8191), 0, False, None),
+    ("exactly the free RAM of the session VM", dev(A, host_free=SESSION_NEED), 3, True, 8000),
+    ("one MiB less", dev(A, host_free=SESSION_NEED - 1), 0, False, None),
     ("a ready pool VM saves no RAM", dev(A, host_free=0, pool=1), 0, False, None),
     ("a ready pool VM", dev(A, pool=1), 3, True, 3000),
     ("exactly the free disk of a start and the reserve", dev(A, disk=16384 + 20480), 3, True, 8000),
@@ -597,14 +599,14 @@ def test_every_session_between_two_measurements_goes_to_the_same_device() -> Non
 def test_what_bounds_a_burst_is_the_free_ram_not_the_order_or_a_count() -> None:
     """A device whose free RAM less what the hub promised there holds no further VM is no candidate: the burst goes on
     at the next lowest score."""
-    devices = {A: dev(A, load=38, host_free=99999), C: dev(C, load=12, host_free=3 * SESSION_RAM + 1)}
+    devices = {A: dev(A, load=38, host_free=99999), C: dev(C, load=12, host_free=3 * SESSION_NEED + 1)}
     placed = []
     for _ in range(5):
         decision = pick(list(devices.values()))
         assert isinstance(decision, Placement)
         placed.append(decision.device_id)
         there = devices[decision.device_id]
-        promised = diskroom.Reserved(session_memory_mib=there.reserved.memory_mib + SESSION_RAM)
+        promised = diskroom.Reserved(session_memory_mib=there.reserved.memory_mib + SESSION_NEED)
         devices[decision.device_id] = replace(there, reserved=promised)
     assert placed == [C, C, C, A, A]
 
