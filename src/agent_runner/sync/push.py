@@ -110,8 +110,9 @@ Answer handling:
   not go before it (`others`, `outbox._follow_aside`). Every other keeps its number, also when the hub is restored to a
   position in the range: then the items go again from there. With no item left, and a position of the hub that came in
   time (`SERIES_S`), the range is closed and the outbox stops, in one commit. `outbox.step_range` alone decides
-  all of it. Nothing behind the range is sent before, so a hub that is not beyond it has no item under a second number,
-  whatever commits the store lost. The table of all states stands in 05-runner.md section 2.3. When the item
+  all of it. Nothing behind the range is sent before, but for the steps of a start (`start_ahead`), which the hub
+  stores under no number: so a hub that is not beyond it has no item under a second number, whatever commits the
+  store lost. The table of all states stands in 05-runner.md section 2.3. When the item
   asked for met no conflict, only its receipt is gone, as after any hour without a connection: it
   counts as acknowledged, whatever its age. That holds also when its first measurement met one, which mostly is the
   combined item of a late push; a foreign item there cannot be told from it any more, and the item then stays uncharged.

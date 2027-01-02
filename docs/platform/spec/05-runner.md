@@ -700,8 +700,8 @@ Steps (each idempotent):
   The order of the kinds the hub adds up (`runtime`, `usage` and `run_usage`, `outbox.COUNTED`) does not count, since each names all it is charged by: they keep their numbers unless they are foreign themselves.
   The exception is the `runtime` of a Mac, whose first item starts a booking or its minimum time: with a foreign one move the later ones of Macs the hub does not have.
   Nothing behind the range is sent before one commit closes it, drops the position and sets the marker.
-  The hub's position that closes it must come within 10 s as well; a later one is asked for again (`position_late`), because the hub may have been restored since to before the end of the range.
   The steps of a start that go ahead of the outbox (ADR-048) are the exception, `vm_assigning` and `vm_ready` as well as the later ones, so a start never waits for the range: they carry no running time, and the hub stores them under no number.
+  The hub's position that closes the range must come within 10 s as well; a later one is asked for again (`position_late`), because the hub may have been restored since to before the end of the range.
   So a hub that is not beyond the stored position has no item under a second number, whatever commits the store lost, and once the operator cleared the marker this conflict changes no number any more.
   All states of an item while a range is open or was just closed; each row is one commit, and a runner that ends after it goes on with the row that fits what the store has:
 

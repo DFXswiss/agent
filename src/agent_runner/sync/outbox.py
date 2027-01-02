@@ -576,8 +576,8 @@ async def step_range(
     - the hub is beyond the end of the range: nothing behind the range was sent yet, so the store lost what it knew
       later, also which number an item got. Every item up to `hub_last` counts as acknowledged, and none gets another
       number. The range is closed.
-    - else with `foreign`: that item gets a number behind the range (`_set_aside`), and so do the later ones the hub does
-      not have and that must not go before it (`_follow_aside`). The range stays open.
+    - else with `foreign`: that item gets a number behind the range (`_set_aside`), and so do the later ones the hub
+      does not have and that must not go before it (`_follow_aside`). The range stays open.
     - the hub is before the end: it was restored. The items go again from there, each under its own number but for those
       that must not go before one that moved, and a number without an item gets one that says so, a bounded part of them
       at a time (`_refill`). The range stays open.
