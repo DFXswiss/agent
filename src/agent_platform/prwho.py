@@ -299,7 +299,7 @@ def register(tree: Tree) -> None:
     sub = tree.command(
         group,
         "who",
-        _run,
+        Account.keeping(_run),
         "who made a pull request: the person, the task and the session that created it and who else took part, in"
         " every workgroup you read (one read; for a pull request made outside the platform its GitHub author)",
         example="agent-platform pr who https://github.com/<owner>/<name>/pull/<n>",
@@ -311,7 +311,7 @@ def register(tree: Tree) -> None:
     sub = tree.command(
         group,
         "responsible",
-        _responsible,
+        Account.keeping(_responsible),
         "the task responsible for a pull request (the one that created it, else the linked one) with its number,"
         " title and link, and the responsible person (the task's assignee, else who opened it), from the platform's"
         " index in one read; every other task that took part below it",

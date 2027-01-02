@@ -1234,7 +1234,7 @@ def register(tree: Tree) -> None:
     sub = tree.command(
         group,
         "list",
-        _list,
+        Account.keeping(_list),
         "the open pull requests linked to the tasks of a workgroup, a task or an org, with the state the hub keeps"
         " (--all lists the ended ones too, --unknown those the hub knows no state of, --obligations the merged"
         " ones whose reviews or fixes are still owed)",
@@ -1273,7 +1273,7 @@ def register(tree: Tree) -> None:
     sub = tree.command(
         group,
         "show",
-        _show,
+        Account.keeping(_show),
         "a pull request: every task and session that worked on it with their roles, and its state as the hub keeps it"
         " (with the hub's reader and what it could not read)",
         example="agent-platform pr show https://github.com/<owner>/<name>/pull/<n>",

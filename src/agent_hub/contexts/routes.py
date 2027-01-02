@@ -623,7 +623,7 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
         effects.flush()
         for result in counted:
             metrics.count(result)  # after the commit (agent_hub.automerge.metrics)
-        hubdecide.wake_writers(counted)
+        hubdecide.wake_writers(counted, acted)
         for pull, events in acted:
             hubdecide.note_end(pull, events)
 
