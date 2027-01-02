@@ -798,31 +798,45 @@ def test_a_commit_is_judged_by_its_own_files(repository: Repository, tmp_path_fa
 
 
 IN_PROCESSES = """
-import importlib.util, sys
+import importlib.util, os, struct, sys
 spec = importlib.util.spec_from_file_location("check", sys.argv[1])
 check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check)
 started, real = [], check.heavy.started
 check.heavy.started = lambda *args: started.append(args) or real(*args)
+def half(pipe, answer):
+    os.write(pipe.fileno(), struct.pack("!i", 1000) + b"half")
+    os._exit(1)
+if "HALF_AN_ANSWER" in os.environ:
+    check.heavy.Connection.send = half
 code = check.main(sys.argv[3:], processes=int(sys.argv[2]))
 print("started", len(started), file=sys.stderr)
 sys.exit(code)
 """
-"""The check with a number of processes, and how many it started. It runs as a program of its own: a test run has
-threads, and a copy of a process with threads may hang."""
+"""The check with a number of processes, and how many it started; with `HALF_AN_ANSWER` each of them ends while it sends
+its answer. It runs as a program of its own: a test run has threads, and a copy of a process with threads may hang."""
 
 
 @pytest.mark.parametrize(
-    ("file", "source", "code"),
+    ("file", "source", "code", "half"),
     [
-        ("tests/test_a.py", FILES["tests/test_a.py"], 0),
-        ("tests/many/test_120.py", "def test_(:\n", 1),
-        ("tests/many/test_121.py", "from shared import TestB\nclass TestB(TestB):\n    def test_two(self): ...\n", 2),
+        ("tests/test_a.py", FILES["tests/test_a.py"], 0, False),
+        ("tests/test_a.py", FILES["tests/test_a.py"], 0, True),
+        ("tests/many/test_120.py", "def test_(:\n", 1, False),
+        (
+            "tests/many/test_121.py",
+            "from shared import TestB\nclass TestB(TestB):\n    def test_two(self): ...\n",
+            2,
+            False,
+        ),
     ],
-    ids=["all-readable", "a-file-not-readable", "a-process-that-breaks"],
+    ids=["all-readable", "processes-that-break-within-their-answer", "a-file-not-readable", "a-process-that-breaks"],
 )
-def test_several_processes_give_the_verdict_of_one(repository: Repository, file: str, source: str, code: int) -> None:
+def test_several_processes_give_the_verdict_of_one(
+    repository: Repository, file: str, source: str, code: int, half: bool
+) -> None:
     """Release #4093: one process alone read the tests for 8 s of the 32 s the release gate has."""
+    env = {**os.environ, **({"HALF_AN_ANSWER": "1"} if half else {})}
     for number in range(heavy.MANY):
         repository.write(f"tests/many/test_{number}.py", f"def test_{number}(): ...\n")
     repository.write(file, source)
@@ -835,7 +849,7 @@ def test_several_processes_give_the_verdict_of_one(repository: Repository, file:
     for processes in (1, 3):
         target = repository.out / f"{processes}.json"
         call = [sys.executable, "-I", "-c", IN_PROCESSES, str(SCRIPT), str(processes), *options, "--json", str(target)]
-        done = subprocess.run(call, check=False, capture_output=True, text=True, timeout=60)
+        done = subprocess.run(call, check=False, capture_output=True, text=True, timeout=60, env=env)
         assert done.returncode == code, done.stderr
         assert done.stderr == f"started {processes - 1}\n"
         verdicts.append({**json.loads(target.read_text(encoding="utf-8")), "now": ""})
@@ -1436,8 +1450,9 @@ def misplaced(root: Path, definition: Any) -> list[str]:
     importers: dict[str, dict[str, str]] = {source: {} for source in (*entries, *bare)}
     """By source file, the first test file of each run that imports it."""
     for test in sorted(imports):
+        holding = heavy.runs_of_file(definition, test)
         for source in imports[test]:
-            for name in heavy.runs_of_file(definition, test):
+            for name in holding:
                 importers[source].setdefault(name, test)
     for source, listed in entries.items():
         wrong += [f"{source}: {test} does not import it" for test in listed if source not in imports.get(test, ())]

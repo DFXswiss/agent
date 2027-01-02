@@ -53,6 +53,7 @@ import csv
 import functools
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -122,8 +123,9 @@ def holds_nothing(row: Any, reason: str | None, now: datetime) -> bool:
     return until is not None or (reason is None and not wrong)
 
 
-def of_heavy(root: Path, now: datetime) -> Judged:
-    rows, definition, inventory = heavy.read(root)
+def of_heavy(root: Path, now: datetime, processes: int = 1) -> Judged:
+    """`processes` read the tests, which takes nearly all of the time."""
+    rows, definition, inventory = heavy.read(root, processes)
     verdict = heavy.judge(rows, definition, inventory, now)
     age = timedelta(hours=definition.max_age_hours)
     soon = [
@@ -305,7 +307,9 @@ def unjudged(context: str, error: Exception) -> tuple[dict[str, str], str]:
     return entry(context, "error", f"Not judged: {why}", "error"), f"# {context}: not judged\n\n{why}\n"
 
 
-def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | None = None) -> int:
+def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | None = None, processes: int = 1) -> int:
+    """`processes` read the tests; only the script itself asks for several, since a copy of a process with threads may
+    hang."""
     parser = argparse.ArgumentParser(description="Judge the two lists of the release gate before the release.")
     parser.add_argument("--hold", choices=("all", "own"), required=True, help="which reasons fail the call")
     parser.add_argument("--base", help=f"what `own` compares with, else {due.BASE}, or {due.BUNDLE_BASE} without it")
@@ -321,8 +325,9 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
     brought: list[tuple[str, str]] = []
     for context, read, before in LISTS:
         apart = ONLY_A_RUN if args.rows and context == HEAVY else frozenset()
+        several = functools.partial(read, processes=processes) if read is of_heavy else read
         try:
-            found, report, left = result(read(root, now), root, base, before, apart)
+            found, report, left = result(several(root, now), root, base, before, apart)
             brought += left
         except UNJUDGED as error:
             found, report = unjudged(context, error)
@@ -343,4 +348,4 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(processes=os.cpu_count() or 1))

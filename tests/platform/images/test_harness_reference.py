@@ -14,7 +14,7 @@ import itertools
 import json
 import re
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any, NamedTuple
 
 import pytest
@@ -82,6 +82,15 @@ COMBINATIONS = [
     for count in range(len(harness.RULE_SWITCHES) + 1)
     for on in itertools.combinations(sorted(harness.RULE_SWITCHES), count)
 ]
+
+
+@pytest.fixture(scope="module", autouse=True)
+def selected_once() -> Iterator[None]:
+    """`harness.selected` depends on its arguments alone, and the tests of this file ask it for the same parts of the
+    rules for every start and every combination of the switches: each is worked out once (20 s of one core before)."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(harness, "selected", functools.cache(harness.selected))
+        yield
 
 
 @pytest.fixture(scope="module")

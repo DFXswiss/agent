@@ -67,6 +67,7 @@ import subprocess
 import sys
 import sysconfig
 import tomllib
+from functools import cache
 from importlib.util import find_spec
 from pathlib import Path
 from types import ModuleType
@@ -198,8 +199,9 @@ def _shards() -> ModuleType:
     return module
 
 
+@cache
 def _shard_seconds(table: Path) -> dict[str, float]:
-    """The measured seconds per test file of the shard table `table`."""
+    """The measured seconds per test file of the shard table `table`, a folder of many files that one run reads once."""
     return cast(dict[str, float], _shards().load_seconds(table))
 
 
@@ -235,7 +237,8 @@ def command(suite: str, tests: list[str]) -> list[str]:
             "-p",
             "no:cacheprovider",
             # No listed test times a statement of a hub, for which tests/platform/heap.py collects the whole heap before
-            # every test: 48 s of worker time over the 24,377 tests of the list
+            # every test: 48 s of worker time over the 24,377 tests of the list. Without it tests/platform/conftest.py
+            # freezes the heap once, after the collection of the tests
             "-p",
             "no:heap",
             "-n",

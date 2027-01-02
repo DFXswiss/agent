@@ -167,8 +167,10 @@ def raised_codes() -> dict[str, list[str]]:
     return found
 
 
+@cache
 def register_rows() -> dict[str, list[str]]:
-    """`code -> cells` of the register table (Where, Class, Why, Handling, Started by)."""
+    """`code -> cells` of the register table (Where, Class, Why, Handling, Started by). One test per row reads it and
+    none changes it."""
     rows: dict[str, list[str]] = {}
     text = REGISTER.read_text(encoding="utf-8")
     for entry in doc_rows.entries(text[text.index(REGISTER_HEADING) :], REGISTER_HEADERS[0], REGISTER_HEADERS[1:]):

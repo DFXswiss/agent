@@ -63,8 +63,8 @@ def _named(tree: ast.Module) -> Iterator[str]:
         yield from (name for target in targets for name in _names(target) if NAME_RE.search(name))
 
 
-def _sliced(tree: ast.Module) -> Iterator[str]:
-    for node in ast.walk(tree):
+def _sliced(nodes: list[ast.AST]) -> Iterator[str]:
+    for node in nodes:
         if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Slice):
             upper = node.slice.upper
             if (
@@ -76,8 +76,8 @@ def _sliced(tree: ast.Module) -> Iterator[str]:
                 yield ast.unparse(node)
 
 
-def _sql(tree: ast.Module) -> Iterator[str]:
-    for node in ast.walk(tree):
+def _sql(nodes: list[ast.AST]) -> Iterator[str]:
+    for node in nodes:
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             yield from (match.group(0) for match in SQL_LIMIT_RE.finditer(node.value))
 
@@ -89,7 +89,8 @@ def code_places(root: Path = ROOT) -> dict[str, dict[str, set[str]]]:
         for path in sorted((root / "src" / package).rglob("*.py")):
             relative = path.relative_to(root).as_posix()
             tree = ast.parse(path.read_text(encoding="utf-8"))
-            for kind, places in (("constants", _named(tree)), ("slices", _sliced(tree)), ("sql", _sql(tree))):
+            nodes = list(ast.walk(tree))
+            for kind, places in (("constants", _named(tree)), ("slices", _sliced(nodes)), ("sql", _sql(nodes))):
                 for place in places:
                     found[kind].setdefault(relative, set()).add(place)
     return found

@@ -105,6 +105,19 @@ def test_the_run_sums_its_workers_and_names_the_longest_collection() -> None:
     ]
 
 
+@pytest.mark.parametrize(("blocked", "platform"), [(True, True), (False, True), (True, False)])
+def test_a_run_without_the_plugin_freezes_what_the_collection_loaded(blocked: bool, platform: bool) -> None:
+    """The light check runs without the plugin (`-p no:heap`): its heap is frozen once, before the first test. Every
+    other run keeps its own way, and the legacy run its heap."""
+    loaded = Node()
+    config = SimpleNamespace(
+        inipath=platform_conftest.PLATFORM_INI if platform else Path("pytest.ini"),
+        pluginmanager=SimpleNamespace(is_blocked=lambda name: blocked and name == heap.PLUGIN),
+    )
+    platform_conftest.pytest_collection_finish(cast(pytest.Session, SimpleNamespace(config=config)))
+    assert walked(loaded) == (not (blocked and platform))
+
+
 PROBE = textwrap.dedent(
     """
     import gc

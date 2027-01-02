@@ -31,6 +31,11 @@ def fresh_chains() -> None:
     before and after every test, and these tests read no chain - they compare a body model with a contract schema."""
 
 
+@pytest.fixture(autouse=True)
+def fresh_state() -> None:
+    """Replaces the fixture of `tests/platform/hub/tasks/conftest.py` for the same reason: no hub runs in this file."""
+
+
 def _body(state: str, reason: str | None, **fields: Any) -> dict[str, Any]:
     body: dict[str, Any] = {"session_id": SESSION, "state": state, "reason": reason, "at": AT}
     body.update({name: value for name, value in fields.items() if value != ABSENT})
