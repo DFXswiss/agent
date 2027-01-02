@@ -16,6 +16,17 @@
     ["form", "text"],
     ["check_run_id", "bigint"]
   ],
+  "sizes": [
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["state", 7, "check: one of 4 values"],
+    ["description", 560, "check: char_length <= 140 characters"],
+    ["target_url", 1024, "check: octet_length <= 1024"],
+    ["failure", 64, "check: pattern of at most 64 characters"],
+    ["form", 9, "check: one of 2 values"]
+  ],
+  "unsized": [
+    "workflows"
+  ],
   "primary_key": ["repo_id", "head_sha"],
   "indexes": [
     "(posted_at) WHERE ((state = 'pending'::text) AND (run_id IS NOT NULL))"

@@ -7,6 +7,10 @@
     ["kind", "text"],
     ["gone_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["path", 1024, "check: octet_length <= 1024"],
+    ["kind", 7, "check: one of 4 values"]
+  ],
   "primary_key": ["repo_id", "path", "line"],
   "closed": [
     ["kind", ["skip", "todo", "fixme", "failing"]]

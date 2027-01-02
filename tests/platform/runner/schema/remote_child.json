@@ -1,0 +1,20 @@
+{
+  "columns": [
+    ["session_id", "uuid"],
+    ["parent_id", "uuid"],
+    ["task_id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["operation_id", "uuid"],
+    ["created_at", "timestamp with time zone"],
+    ["state", "text"],
+    ["ended_at", "timestamp with time zone"],
+    ["retry_of", "uuid"],
+    ["end_ping", "uuid"],
+    ["stop_asked", "boolean"],
+    ["end_release", "boolean"]
+  ],
+  "unsized": [
+    "state"
+  ]
+}

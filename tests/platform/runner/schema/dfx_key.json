@@ -1,0 +1,13 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["key_ref", "text"],
+    ["issuer_device_id", "uuid"],
+    ["envelope", "text"],
+    ["accepted_at", "timestamp with time zone"]
+  ],
+  "sizes": [
+    ["key_ref", 128, "check: pattern of at most 128 characters"],
+    ["envelope", 32768, "check: length <= 8192 characters"]
+  ]
+}

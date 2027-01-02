@@ -9,6 +9,15 @@
     ["set_at", "timestamp with time zone"],
     ["default_modes", "ARRAY"]
   ],
+  "sizes": [
+    ["orchestrator_model", 512, "check: char_length <= 128 characters"],
+    ["executor_model", 512, "check: char_length <= 128 characters"],
+    ["session_model", 512, "check: char_length <= 128 characters"],
+    ["default_handling", 12, "check: one of 3 values"]
+  ],
+  "unsized": [
+    "default_modes"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [

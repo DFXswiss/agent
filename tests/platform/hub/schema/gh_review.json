@@ -15,6 +15,14 @@
     ["source", "text"],
     ["edited", "boolean"]
   ],
+  "sizes": [
+    ["owner", 39, "check: pattern of at most 39 characters"],
+    ["author_login", 100, "check: octet_length <= 100"],
+    ["state", 32, "check: pattern of at most 32 characters"],
+    ["commit_id", 64, "check: pattern of at most 64 characters"],
+    ["fact_digest", 32, "check: octet_length = 32"],
+    ["source", 8, "check: one of 3 values"]
+  ],
   "primary_key": ["id", "owner"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {

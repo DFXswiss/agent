@@ -5,6 +5,11 @@
     ["name", "text"],
     ["count", "bigint"]
   ],
+  "sizes": [
+    ["figure", 10, "check: one of 3 values"],
+    ["label", 32, "check: pattern of at most 32 characters"],
+    ["name", 129, "check: pattern of at most 129 characters"]
+  ],
   "primary_key": ["figure", "label", "name"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

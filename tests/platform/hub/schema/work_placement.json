@@ -21,6 +21,11 @@
     ["resumed_at", "timestamp with time zone"],
     ["scope", "text"]
   ],
+  "sizes": [
+    ["state", 9, "check: one of 8 values"],
+    ["reason", 256, "check: char_length <= 64 characters"],
+    ["scope", 7, "check: one of 4 values"]
+  ],
   "indexes": [
     "(work_start) WHERE (state = ANY (ARRAY['placed'::text, 'accepted'::text, 'running'::text, 'stopped'::text]))",
     "(work_start, created_at)",

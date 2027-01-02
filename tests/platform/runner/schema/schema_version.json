@@ -1,0 +1,12 @@
+{
+  "columns": [
+    ["version", "bigint"],
+    ["name", "text"],
+    ["checksum", "text"],
+    ["applied_at", "timestamp with time zone"]
+  ],
+  "unsized": [
+    "name",
+    "checksum"
+  ]
+}

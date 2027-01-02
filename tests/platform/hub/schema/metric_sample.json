@@ -51,6 +51,18 @@
     ["guest_task_avail_bytes", "bigint"],
     ["guest_task_inodes_free", "bigint"]
   ],
+  "sizes": [
+    ["entity_kind", 7, "check: one of 4 values"],
+    ["mem_state", 5, "check: one of 3 values"],
+    ["cpu_probe", 11, "check: one of 2 values"],
+    ["disk_host_probe", 13, "check: one of 4 values (NOT VALID: rows older than the check are not judged)"],
+    ["disk_guest_probe", 15, "check: one of 6 values (NOT VALID: rows older than the check are not judged)"]
+  ],
+  "unsized": [
+    "entity_id",
+    "state",
+    "mem_alarms"
+  ],
   "primary_key": ["entity_kind", "entity_id", "ts"],
   "archive_indexes": [
     "(device_id)"

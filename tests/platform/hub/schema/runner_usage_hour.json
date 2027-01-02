@@ -6,6 +6,9 @@
     ["kind", "text"],
     ["core_seconds", "numeric"]
   ],
+  "sizes": [
+    ["kind", 8, "check: one of 4 values (NOT VALID: rows older than the check are not judged)"]
+  ],
   "primary_key": ["wg_id", "ts", "owner_id", "kind"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

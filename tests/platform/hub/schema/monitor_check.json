@@ -8,6 +8,10 @@
     ["set_by_session", "uuid"],
     ["set_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["sealed", 393216, "check: octet_length <= 393216"],
+    ["sha256", 64, "check: pattern of at most 64 characters"]
+  ],
   "primary_key": ["task_id", "version"],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,

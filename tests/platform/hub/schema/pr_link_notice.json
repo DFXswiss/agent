@@ -8,6 +8,13 @@
     ["sealed", "text"],
     ["created_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["conflict_key", 172, "check: length = 43 characters"],
+    ["sealed", 96000, "check: length <= 24000 characters"]
+  ],
+  "unsized": [
+    "tag"
+  ],
   "primary_key": ["wg_id", "epoch", "tag"],
   "indexes": [
     "(task_id)"

@@ -12,6 +12,14 @@
     ["reason", "text"],
     ["at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["event", 9, "check: one of 5 values"],
+    ["key", 64, "check: pattern of at most 64 characters"],
+    ["reason", 11, "check: one of 3 values"]
+  ],
+  "unsized": [
+    "heads"
+  ],
   "closed": [
     ["event", ["woken", "delivered", "escalated", "cleared", "resolved"]]
   ],

@@ -6,6 +6,9 @@
     ["orgs", "jsonb"],
     ["set_at", "timestamp with time zone"]
   ],
+  "unsized": [
+    "orgs"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "columns": [

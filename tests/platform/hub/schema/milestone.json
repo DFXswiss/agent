@@ -16,6 +16,9 @@
     ["updated_at", "timestamp with time zone"],
     ["updated_by", "uuid"]
   ],
+  "sizes": [
+    ["target_zone", 256, "check: char_length <= 64 characters"]
+  ],
   "indexes": [
     "(org_id, due_at, id) WHERE ((reached_at IS NULL) AND (cancelled_at IS NULL))",
     "(org_id, updated_at DESC, id DESC) WHERE ((reached_at IS NOT NULL) OR (cancelled_at IS NOT NULL))",

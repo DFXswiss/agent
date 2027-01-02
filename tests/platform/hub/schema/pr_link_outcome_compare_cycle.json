@@ -4,6 +4,9 @@
     ["started_at", "timestamp with time zone"],
     ["completed_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["job", 28, "check: one value"]
+  ],
   "primary_key": ["job"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

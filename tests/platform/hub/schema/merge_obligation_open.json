@@ -5,6 +5,9 @@
     ["epoch", "integer"],
     ["tag", "text"]
   ],
+  "unsized": [
+    "tag"
+  ],
   "primary_key": ["obligation_id", "epoch", "tag"],
   "indexes": [
     "(wg_id, epoch, tag)"

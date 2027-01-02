@@ -1,0 +1,23 @@
+{
+  "columns": [
+    ["session_id", "uuid"],
+    ["dir", "text"],
+    ["commit_sha", "text"],
+    ["repo", "text"],
+    ["branch", "text"],
+    ["files", "bytea"],
+    ["pushed", "boolean"],
+    ["updated_at", "timestamp with time zone"],
+    ["executable", "bytea"]
+  ],
+  "sizes": [
+    ["commit_sha", 64, "check: pattern of at most 64 characters"],
+    ["files", null, "none: the file list of a work tree; the schema has no CHECK on its size"],
+    ["executable", null, "none: the executable marks of a work tree; the schema has no CHECK on their size"]
+  ],
+  "unsized": [
+    "dir",
+    "repo",
+    "branch"
+  ]
+}

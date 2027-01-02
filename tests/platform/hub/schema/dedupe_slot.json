@@ -6,6 +6,9 @@
     ["operation_id", "uuid"],
     ["expires_at", "timestamp with time zone"]
   ],
+  "unsized": [
+    "tag"
+  ],
   "primary_key": ["wg_id", "epoch", "tag"],
   "indexes": [
     "(wg_id, epoch, tag)"

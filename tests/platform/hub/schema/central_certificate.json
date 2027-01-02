@@ -5,6 +5,9 @@
     ["sig", "bytea"],
     ["created_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["sig", 64, "check: octet_length = 64"]
+  ],
   "primary_key": ["device_id", "seq"],
   "writer": ["SELECT", "INSERT"],
   "notes": {

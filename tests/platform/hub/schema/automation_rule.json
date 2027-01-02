@@ -17,6 +17,15 @@
     ["archived_at", "timestamp with time zone"],
     ["since_seq", "bigint"]
   ],
+  "sizes": [
+    ["trigger", 14, "check: one of 7 values"],
+    ["trigger_field", 63, "check: pattern of at most 63 characters"],
+    ["state", 8, "check: one of 3 values"]
+  ],
+  "unsized": [
+    "condition",
+    "actions"
+  ],
   "primary_key": ["id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

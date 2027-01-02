@@ -1,0 +1,11 @@
+{
+  "columns": [
+    ["session_id", "uuid"],
+    ["org_id", "uuid"],
+    ["interrupted", "boolean"],
+    ["paused_at", "timestamp with time zone"],
+    ["resumed_at", "timestamp with time zone"],
+    ["actor_id", "uuid"],
+    ["actor_typed", "boolean"]
+  ]
+}

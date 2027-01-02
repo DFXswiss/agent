@@ -1,0 +1,38 @@
+{
+  "columns": [
+    ["id", "text"],
+    ["name", "text"],
+    ["host", "text"],
+    ["ssh_port", "integer"],
+    ["serial", "text"],
+    ["model", "text"],
+    ["chip", "text"],
+    ["cpus", "integer"],
+    ["memory_gib", "integer"],
+    ["disk_gib", "integer"],
+    ["erase_method", "text"],
+    ["ecid", "text"],
+    ["state", "text"],
+    ["state_since", "timestamp with time zone"],
+    ["host_key", "text"],
+    ["generation", "text"],
+    ["problem", "text"],
+    ["added_at", "timestamp with time zone"]
+  ],
+  "sizes": [
+    ["id", 11, "check: pattern of at most 11 characters"],
+    ["name", 32, "check: pattern of at most 32 characters"],
+    ["erase_method", 7, "check: one of 2 values"],
+    ["ecid", 18, "check: pattern of at most 18 characters"],
+    ["state", 8, "check: one of 6 values"]
+  ],
+  "unsized": [
+    "host",
+    "serial",
+    "model",
+    "chip",
+    "host_key",
+    "generation",
+    "problem"
+  ]
+}

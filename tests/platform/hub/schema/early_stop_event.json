@@ -17,6 +17,11 @@
     ["at", "timestamp with time zone"],
     ["turn", "bigint"]
   ],
+  "sizes": [
+    ["event", 9, "check: one of 4 values"],
+    ["cause", 9, "check: one of 3 values"],
+    ["reason", 64, "check: pattern of at most 64 characters"]
+  ],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
   "append_only_sample": {

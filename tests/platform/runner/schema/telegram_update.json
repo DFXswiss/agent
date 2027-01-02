@@ -1,0 +1,21 @@
+{
+  "columns": [
+    ["owner_id", "uuid"],
+    ["update_id", "bigint"],
+    ["state", "text"],
+    ["attempts", "integer"],
+    ["event_id", "uuid"],
+    ["unknown", "boolean"],
+    ["owed", "text"],
+    ["updated_at", "timestamp with time zone"],
+    ["kept_at", "timestamp with time zone"],
+    ["told", "ARRAY"]
+  ],
+  "sizes": [
+    ["state", 10, "check: one of 6 values"],
+    ["owed", 11, "check: one of 2 values"]
+  ],
+  "unsized": [
+    "told"
+  ]
+}

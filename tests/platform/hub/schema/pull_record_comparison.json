@@ -15,6 +15,15 @@
     ["at", "timestamp with time zone"],
     ["kept_base", "text"]
   ],
+  "sizes": [
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["reviewed_head", 64, "check: pattern of at most 64 characters"],
+    ["proof", 5, "check: one of 2 values"],
+    ["reason", 12, "check: one of 7 values"],
+    ["old_base", 64, "check: pattern of at most 64 characters"],
+    ["new_base", 64, "check: pattern of at most 64 characters"],
+    ["kept_base", 64, "check: pattern of at most 64 characters"]
+  ],
   "primary_key": ["record_id", "head_sha"],
   "unique": [
     "repo_id, number, head_sha, run",

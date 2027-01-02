@@ -9,6 +9,10 @@
     ["record_version", "integer"],
     ["written_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["sealed", 1984, "check: length = 496 characters"],
+    ["reason", 7, "check: one of 3 values"]
+  ],
   "primary_key": ["record_id", "org_id"],
   "closed": [
     ["reason", ["written", "login", "absent"]]

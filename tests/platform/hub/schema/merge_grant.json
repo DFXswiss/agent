@@ -13,6 +13,10 @@
     ["revoked_by", "uuid"],
     ["revoked_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["repo", 201, "check: pattern of at most 201 characters"],
+    ["base", 255, "check: pattern of at most 255 characters"]
+  ],
   "indexes": [
     "(wg_id, set_at DESC, id DESC) WHERE (revoked_at IS NOT NULL)"
   ],

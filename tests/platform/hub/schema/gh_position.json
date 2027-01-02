@@ -16,6 +16,13 @@
     ["cleared_attempt", "integer"],
     ["cleared_owner", "text"]
   ],
+  "sizes": [
+    ["name", 14, "check: one of 3 values"],
+    ["clear_table", 16, "check: one of 10 values"]
+  ],
+  "unsized": [
+    "cleared_owner"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [

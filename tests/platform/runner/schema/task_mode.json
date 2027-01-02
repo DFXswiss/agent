@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["task_id", "uuid"],
+    ["mode", "text"],
+    ["version", "integer"],
+    ["chosen_by", "uuid"],
+    ["way", "text"],
+    ["changed_at", "timestamp with time zone"],
+    ["driver", "jsonb"],
+    ["turns", "jsonb"]
+  ],
+  "unsized": [
+    "mode",
+    "way",
+    "driver",
+    "turns"
+  ]
+}

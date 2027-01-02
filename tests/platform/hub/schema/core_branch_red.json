@@ -10,6 +10,13 @@
     ["green_sha", "text"],
     ["checks_total", "integer"]
   ],
+  "sizes": [
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["green_sha", 64, "check: pattern of at most 64 characters"]
+  ],
+  "unsized": [
+    "checks"
+  ],
   "plaintext_allowed": [
     "branch_id"
   ],

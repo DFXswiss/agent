@@ -22,6 +22,16 @@
     ["task_id", "uuid"],
     ["watcher_id", "uuid"]
   ],
+  "sizes": [
+    ["state", 7, "check: one of 3 values"],
+    ["reason", 12, "check: one of 6 values"],
+    ["kept", 8, "check: one of 4 values"],
+    ["auto", 7, "check: one of 3 values"]
+  ],
+  "unsized": [
+    "tag",
+    "shown"
+  ],
   "primary_key": ["wg_id", "epoch", "tag"],
   "indexes": [
     "(wg_id, state, opened_at DESC, epoch DESC, tag COLLATE \"C\" DESC) WHERE (counted AND (state <> 'ended'::text))",

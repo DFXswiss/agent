@@ -1,0 +1,16 @@
+{
+  "columns": [
+    ["session_id", "uuid"],
+    ["message_id", "text"],
+    ["final", "boolean"],
+    ["answers", "integer"],
+    ["pulls", "text"],
+    ["updated_at", "timestamp with time zone"],
+    ["turn_start", "timestamp with time zone"],
+    ["confirmed", "boolean"]
+  ],
+  "unsized": [
+    "message_id",
+    "pulls"
+  ]
+}

@@ -12,6 +12,10 @@
     ["checked", "bigint"],
     ["clean", "boolean"]
   ],
+  "sizes": [
+    ["branch", 1020, "check: char_length <= 255 characters"],
+    ["sha", 64, "check: pattern of at most 64 characters"]
+  ],
   "primary_key": ["id"],
   "indexes": [
     "(repo_id, id DESC) INCLUDE (branch, sha, line)",

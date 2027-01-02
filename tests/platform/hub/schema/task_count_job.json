@@ -14,6 +14,9 @@
     ["fold_run", "integer"],
     ["round_xmax", "bigint"]
   ],
+  "sizes": [
+    ["error", 64, "check: pattern of at most 64 characters"]
+  ],
   "defaults": [
     ["by_stale", "false"]
   ],

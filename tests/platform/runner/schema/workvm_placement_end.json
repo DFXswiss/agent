@@ -1,0 +1,10 @@
+{
+  "columns": [
+    ["placement", "uuid"],
+    ["reason", "text"],
+    ["given_up_at", "timestamp with time zone"]
+  ],
+  "unsized": [
+    "reason"
+  ]
+}

@@ -16,6 +16,15 @@
     ["package_ct", "bytea"],
     ["pk_inv", "bytea"]
   ],
+  "sizes": [
+    ["scope", 8, "check: one of 2 values"],
+    ["kind", 6, "check: one of 2 values"],
+    ["pk_inv", 32, "check: octet_length = 32"]
+  ],
+  "unsized": [
+    "id",
+    "package_ct"
+  ],
   "unique": [
     "registered_user"
   ],

@@ -20,6 +20,16 @@
     ["waiting", "text"],
     ["by_hub", "boolean"]
   ],
+  "sizes": [
+    ["repo", 140, "check: pattern of at most 140 characters"],
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["state", 12, "check: one of 6 values (NOT VALID: rows older than the check are not judged)"],
+    ["reason", 17, "check: one of 4 values (NOT VALID: rows older than the check are not judged)"],
+    ["waiting", 18, "check: one of 2 values (NOT VALID: rows older than the check are not judged)"]
+  ],
+  "unsized": [
+    "checks"
+  ],
   "plaintext_allowed": [
     "repo"
   ],

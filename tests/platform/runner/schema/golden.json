@@ -1,0 +1,25 @@
+{
+  "columns": [
+    ["version", "text"],
+    ["lima_name", "text"],
+    ["claude_version", "text"],
+    ["guest_version", "text"],
+    ["image_digest", "text"],
+    ["built_at", "timestamp with time zone"],
+    ["state", "text"],
+    ["guest_changes", "ARRAY"],
+    ["program_versions", "jsonb"]
+  ],
+  "sizes": [
+    ["state", 8, "check: one of 3 values"]
+  ],
+  "unsized": [
+    "version",
+    "lima_name",
+    "claude_version",
+    "guest_version",
+    "image_digest",
+    "guest_changes",
+    "program_versions"
+  ]
+}

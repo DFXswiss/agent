@@ -25,6 +25,17 @@
     ["refused", "ARRAY"],
     ["refused_at", "ARRAY"]
   ],
+  "sizes": [
+    ["kind", 6, "check: one of 2 values"],
+    ["source_commit", 40, "check: pattern of at most 40 characters"],
+    ["state", 10, "check: one of 7 values"],
+    ["reason", 32, "check: pattern of at most 32 characters"],
+    ["sha256", 64, "check: pattern of at most 64 characters"],
+    ["refused", 88, "check: at most 4 elements of 16 bytes"]
+  ],
+  "unsized": [
+    "refused_at"
+  ],
   "indexes": [
     "(checked_at NULLS FIRST, created_at, id) WHERE (state = 'waiting'::text)",
     "(kind, id) WHERE (state = 'waiting'::text)",

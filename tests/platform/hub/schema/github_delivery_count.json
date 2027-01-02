@@ -5,6 +5,10 @@
     ["reason", "text"],
     ["count", "bigint"]
   ],
+  "sizes": [
+    ["outcome", 15, "check: one of 4 values"],
+    ["reason", 64, "check: pattern of at most 64 characters (NOT VALID: rows older than the check are not judged)"]
+  ],
   "primary_key": ["day", "outcome", "reason"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

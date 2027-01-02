@@ -7,6 +7,12 @@
     ["sig", "bytea"],
     ["created_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["sig", 64, "check: octet_length = 64"]
+  ],
+  "unsized": [
+    "wrap"
+  ],
   "primary_key": ["epoch", "device_id"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
 }

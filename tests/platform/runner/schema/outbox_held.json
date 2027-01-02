@@ -1,0 +1,24 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["scope", "text"],
+    ["scope_id", "uuid"],
+    ["item_kind", "text"],
+    ["event_id", "uuid"],
+    ["body_ct", "bytea"],
+    ["sealed", "jsonb"],
+    ["min_epoch", "integer"],
+    ["created_at", "timestamp with time zone"],
+    ["held_at", "timestamp with time zone"],
+    ["task_tag", "bytea"]
+  ],
+  "sizes": [
+    ["scope", 3, "check: one of 2 values"],
+    ["item_kind", 20, "check: one of 2 values"],
+    ["body_ct", null, "none: the sealed body of a held item; the schema has no CHECK on its size"],
+    ["sealed", null, "none: the sealed form of a held item; the schema has no CHECK on its size"]
+  ],
+  "unsized": [
+    "task_tag"
+  ]
+}

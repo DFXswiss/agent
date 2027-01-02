@@ -8,6 +8,13 @@
     ["amount", "ARRAY"],
     ["unpriced", "bigint"]
   ],
+  "sizes": [
+    ["quantity", 216, "check: at most 24 elements of 8 bytes"],
+    ["amount", 216, "check: at most 24 elements of 8 bytes"]
+  ],
+  "unsized": [
+    "source"
+  ],
   "primary_key": ["org_id", "day", "source", "spread"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

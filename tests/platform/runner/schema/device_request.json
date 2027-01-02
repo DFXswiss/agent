@@ -1,0 +1,14 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["kind", "text"],
+    ["user_id", "uuid"],
+    ["state", "text"],
+    ["updated_at", "timestamp with time zone"],
+    ["last_seq", "integer"]
+  ],
+  "unsized": [
+    "kind",
+    "state"
+  ]
+}

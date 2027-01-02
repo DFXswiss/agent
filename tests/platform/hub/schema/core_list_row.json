@@ -15,6 +15,15 @@
     ["gone_at", "timestamp with time zone"],
     ["maximum", "double precision"]
   ],
+  "sizes": [
+    ["entry", 1024, "check: octet_length <= 1024"],
+    ["state", 10, "check: one of 3 values"],
+    ["result", 4, "check: one of 2 values"]
+  ],
+  "unsized": [
+    "branch",
+    "list"
+  ],
   "primary_key": ["repo_id", "branch", "list", "entry"],
   "closed": [
     ["state", ["run", "never", "unreadable"]],

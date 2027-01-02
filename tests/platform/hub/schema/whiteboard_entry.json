@@ -13,6 +13,9 @@
     ["deleted", "boolean"],
     ["notify", "boolean"]
   ],
+  "sizes": [
+    ["level", 9, "check: one of 3 values"]
+  ],
   "closed": [
     ["level", ["org", "workgroup", "task"]]
   ],

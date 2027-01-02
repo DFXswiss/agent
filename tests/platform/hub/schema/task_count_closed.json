@@ -7,6 +7,11 @@
     ["urgency", "text"],
     ["tasks", "bigint"]
   ],
+  "unsized": [
+    "state",
+    "status",
+    "urgency"
+  ],
   "primary_key": ["wg_id", "slot", "state", "status", "urgency"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

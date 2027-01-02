@@ -9,6 +9,10 @@
     ["closed_at", "timestamp with time zone"],
     ["left_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["waits", 14, "check: one of 7 values"],
+    ["reason", 14, "check: one of 7 values"]
+  ],
   "indexes": [
     "(repo_id, night)",
     "(repo_id) WHERE (closed_at IS NULL)",

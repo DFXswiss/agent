@@ -16,6 +16,12 @@
     ["last_at", "timestamp with time zone"],
     ["net_tx_last", "bigint"]
   ],
+  "sizes": [
+    ["entity_kind", 7, "check: one of 2 values"]
+  ],
+  "unsized": [
+    "entity_id"
+  ],
   "primary_key": ["entity_kind", "entity_id"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {

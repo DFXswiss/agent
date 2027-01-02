@@ -1,0 +1,14 @@
+{
+  "columns": [
+    ["workvm_id", "text"],
+    ["session_id", "uuid"],
+    ["root", "text"],
+    ["manifest", "jsonb"],
+    ["updated_at", "timestamp with time zone"]
+  ],
+  "unsized": [
+    "workvm_id",
+    "root",
+    "manifest"
+  ]
+}

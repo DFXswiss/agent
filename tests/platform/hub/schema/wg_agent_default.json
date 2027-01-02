@@ -9,6 +9,14 @@
     ["set_by", "uuid"],
     ["set_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["model_id", 128, "check: pattern of at most 128 characters"]
+  ],
+  "unsized": [
+    "agent_program",
+    "provider_family",
+    "access_kind"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [

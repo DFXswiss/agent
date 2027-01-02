@@ -11,6 +11,12 @@
     ["boot_sig", "bytea"],
     ["at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["step", 9, "check: one of 3 values"],
+    ["kind", 11, "check: one of 5 values"],
+    ["boot_key", 32, "check: octet_length = 32"],
+    ["boot_sig", 64, "check: octet_length = 64"]
+  ],
   "primary_key": ["id"],
   "writer": ["SELECT", "INSERT"],
   "notes": {

@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["session_id", "uuid"],
+    ["message_id", "text"],
+    ["chat_id", "bigint"],
+    ["state", "text"],
+    ["parts_sent", "integer"],
+    ["attempts", "integer"],
+    ["next_at", "timestamp with time zone"],
+    ["updated_at", "timestamp with time zone"]
+  ],
+  "sizes": [
+    ["state", 7, "check: one of 4 values"]
+  ],
+  "unsized": [
+    "message_id"
+  ]
+}

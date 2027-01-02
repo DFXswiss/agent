@@ -8,6 +8,9 @@
     ["position", "integer"],
     ["hidden_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["issue_type", 7, "check: one of 6 values"]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "triggers": [
     ["topic_type_list_version", "O", ["row", "insert", "update"], "topic_type_list_version"]

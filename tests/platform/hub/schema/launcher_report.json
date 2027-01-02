@@ -13,6 +13,17 @@
     ["evidence", "jsonb"],
     ["evidence_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["version", 14, "check: pattern of at most 14 characters"]
+  ],
+  "unsized": [
+    "instances",
+    "images",
+    "capacity",
+    "health",
+    "running",
+    "evidence"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "writer": [

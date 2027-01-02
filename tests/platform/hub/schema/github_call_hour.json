@@ -8,6 +8,13 @@
     ["outcome", "text"],
     ["calls", "bigint"]
   ],
+  "sizes": [
+    ["identity", 36, "check: pattern of at most 36 characters"],
+    ["resource", 32, "check: pattern of at most 32 characters"],
+    ["kind", 64, "check: pattern of at most 64 characters"],
+    ["endpoint", 208, "check: pattern of at most 208 characters"],
+    ["outcome", 12, "check: one of 6 values"]
+  ],
   "primary_key": ["identity", "resource", "hour", "kind", "endpoint", "outcome"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

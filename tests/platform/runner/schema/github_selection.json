@@ -1,0 +1,8 @@
+{
+  "columns": [
+    ["session_id", "uuid"],
+    ["task_id", "uuid"],
+    ["github_identity", "uuid"],
+    ["task_github_identity", "uuid"]
+  ]
+}

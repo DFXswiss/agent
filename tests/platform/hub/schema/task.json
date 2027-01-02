@@ -49,6 +49,25 @@
     ["agent_program", "text"],
     ["waits", "jsonb"]
   ],
+  "sizes": [
+    ["state", 10, "check: one of 8 values (NOT VALID: rows older than the check are not judged)"],
+    ["placement_vm_id", 11, "check: pattern of at most 11 characters"],
+    ["status", 10, "check: one of 3 values"],
+    ["urgency", 6, "check: one of 4 values"],
+    ["completed_by", 6, "check: one of 3 values"],
+    ["model_id", 128, "check: pattern of at most 128 characters"],
+    ["handling", 12, "check: one of 3 values"],
+    ["issue_type", 7, "check: one of 6 values"],
+    ["color", 6, "check: one of 8 values"],
+    ["rank", 40, "check: pattern of at most 40 characters"]
+  ],
+  "unsized": [
+    "state_reason",
+    "agent_profile",
+    "analysis",
+    "agent_program",
+    "waits"
+  ],
   "unique": [
     "org_id, number"
   ],

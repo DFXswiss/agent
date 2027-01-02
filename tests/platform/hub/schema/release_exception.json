@@ -13,6 +13,13 @@
     ["rules_read_at", "timestamp with time zone"],
     ["at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["head", 40, "check: pattern of at most 40 characters"],
+    ["role", 5, "check: one value"]
+  ],
+  "unsized": [
+    "checks"
+  ],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
   "append_only_sample": {

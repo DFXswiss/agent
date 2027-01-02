@@ -5,6 +5,9 @@
     ["tag", "text"],
     ["tasks", "integer"]
   ],
+  "unsized": [
+    "tag"
+  ],
   "primary_key": ["wg_id", "epoch", "tag"],
   "writer": ["SELECT"],
   "notes": {

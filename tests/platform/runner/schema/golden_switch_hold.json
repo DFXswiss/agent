@@ -1,0 +1,16 @@
+{
+  "columns": [
+    ["vm_id", "text"],
+    ["reason", "text"],
+    ["session_key", "text"],
+    ["since", "timestamp with time zone"],
+    ["reported_at", "timestamp with time zone"]
+  ],
+  "sizes": [
+    ["vm_id", 11, "check: pattern of at most 11 characters"]
+  ],
+  "unsized": [
+    "reason",
+    "session_key"
+  ]
+}

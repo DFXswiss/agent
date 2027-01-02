@@ -10,6 +10,12 @@
     ["epoch", "integer"],
     ["sealed", "text"]
   ],
+  "sizes": [
+    ["delivery_id", 64, "check: octet_length <= 64"],
+    ["event", 64, "check: pattern of at most 64 characters (NOT VALID: rows older than the check are not judged)"],
+    ["action", 32, "check: pattern of at most 32 characters"],
+    ["sealed", 1024, "check: octet_length <= 1024"]
+  ],
   "writer": ["SELECT", "INSERT"],
   "notes": {
     "columns": [

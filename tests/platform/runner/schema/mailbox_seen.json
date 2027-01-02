@@ -1,0 +1,7 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["owner_id", "uuid"],
+    ["version", "integer"]
+  ]
+}

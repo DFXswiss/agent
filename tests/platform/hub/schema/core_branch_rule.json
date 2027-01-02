@@ -12,6 +12,16 @@
     ["lists_after_checks", "boolean"],
     ["set_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["repo", 140, "check: pattern of at most 140 characters"],
+    ["tests_check", 255, "check: octet_length <= 255"],
+    ["times_check", 255, "check: octet_length <= 255"]
+  ],
+  "unsized": [
+    "list_branches",
+    "carriers",
+    "ignored_checks"
+  ],
   "primary_key": ["id"],
   "indexes": ["(repo, org_id) NULLS NOT DISTINCT"],
   "plaintext_allowed": [

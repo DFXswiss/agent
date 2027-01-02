@@ -10,6 +10,9 @@
     ["ended_by", "uuid"],
     ["ended_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["owner", 39, "check: pattern of at most 39 characters"]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [

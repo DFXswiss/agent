@@ -1,0 +1,10 @@
+{
+  "columns": [
+    ["session_id", "uuid"],
+    ["item", "jsonb"],
+    ["first_wall", "double precision"]
+  ],
+  "unsized": [
+    "item"
+  ]
+}

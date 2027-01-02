@@ -4,6 +4,9 @@
     ["vm_id", "text"],
     ["sessions", "integer"]
   ],
+  "unsized": [
+    "vm_id"
+  ],
   "primary_key": ["wg_id", "vm_id"],
   "writer": ["SELECT"],
   "owner_written": true,

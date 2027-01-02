@@ -5,6 +5,9 @@
     ["received_at", "timestamp with time zone"],
     ["budgets", "jsonb"]
   ],
+  "unsized": [
+    "budgets"
+  ],
   "primary_key": ["id"],
   "writer": ["SELECT", "INSERT", "DELETE"],
   "triggers": [

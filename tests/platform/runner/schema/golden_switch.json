@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["old_vm_id", "text"],
+    ["new_vm_id", "text"],
+    ["golden_version", "text"],
+    ["switched_at", "timestamp with time zone"]
+  ],
+  "sizes": [
+    ["old_vm_id", 11, "check: pattern of at most 11 characters"],
+    ["new_vm_id", 11, "check: pattern of at most 11 characters"]
+  ],
+  "unsized": [
+    "golden_version"
+  ]
+}

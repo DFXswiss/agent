@@ -47,6 +47,28 @@
     ["hold_moved_at", "timestamp with time zone"],
     ["by_person", "boolean"]
   ],
+  "sizes": [
+    ["repo", 140, "check: pattern of at most 140 characters"],
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["state", 12, "check: one of 4 values"],
+    ["ready_head", 64, "check: pattern of at most 64 characters"],
+    ["ready_outcome", 64, "check: pattern of at most 64 characters"],
+    ["light_head", 64, "check: pattern of at most 64 characters"],
+    ["light_outcome", 64, "check: pattern of at most 64 characters"],
+    ["merge_head", 64, "check: pattern of at most 64 characters"],
+    ["merge_base", 1020, "check: char_length <= 255 characters"],
+    ["merge_failure", 64, "check: pattern of at most 64 characters"],
+    ["merge_asked", 64, "check: pattern of at most 64 characters"],
+    ["hold_by", 6, "check: one of 2 values"],
+    ["merge_by", 6, "check: one of 2 values"],
+    ["refused_by", 6, "check: one of 2 values"]
+  ],
+  "unsized": [
+    "facts",
+    "merge_facts",
+    "head_observed",
+    "hold"
+  ],
   "unique": [
     "org_id, repo, number"
   ],

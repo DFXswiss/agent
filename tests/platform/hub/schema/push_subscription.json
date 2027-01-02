@@ -11,6 +11,13 @@
     ["updated_at", "timestamp with time zone"],
     ["last_used_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["endpoint", 2048, "check: octet_length <= 2048"],
+    ["service", 9, "check: one of 4 values"],
+    ["p256dh", 65, "check: octet_length = 65"],
+    ["auth", 16, "check: octet_length = 16"],
+    ["lang", 2, "check: one of 2 values"]
+  ],
   "unique": [
     "endpoint"
   ],

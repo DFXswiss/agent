@@ -7,6 +7,10 @@
     ["computed_at", "timestamp with time zone"],
     ["access_keys", "jsonb"]
   ],
+  "unsized": [
+    "listed",
+    "access_keys"
+  ],
   "primary_key": ["org_id", "user_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

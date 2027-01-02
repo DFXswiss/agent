@@ -11,6 +11,10 @@
     ["due_at", "timestamp with time zone"],
     ["kinds", "jsonb"]
   ],
+  "unsized": [
+    "raised_ids",
+    "kinds"
+  ],
   "indexes": [
     "(owner_id) WHERE (done_at IS NULL)"
   ],

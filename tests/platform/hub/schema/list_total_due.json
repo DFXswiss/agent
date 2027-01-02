@@ -4,6 +4,9 @@
     ["list", "text"],
     ["scope_id", "uuid"]
   ],
+  "sizes": [
+    ["list", 17, "check: one of 3 values"]
+  ],
   "indexes": ["(list, scope_id)"],
   "closed": [
     ["list", ["outdated_vms", "device_candidates", "org_devices"]]

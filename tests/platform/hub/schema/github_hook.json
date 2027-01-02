@@ -9,6 +9,11 @@
     ["kind", "text"],
     ["app_id", "bigint"]
   ],
+  "sizes": [
+    ["owner", 39, "check: pattern of at most 39 characters"],
+    ["secret", 32, "check: octet_length = 32"],
+    ["kind", 5, "check: one of 2 values"]
+  ],
   "plaintext_allowed": [
     "secret"
   ],

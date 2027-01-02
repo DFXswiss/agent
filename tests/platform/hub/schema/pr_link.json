@@ -15,6 +15,14 @@
     ["same_epoch", "integer"],
     ["same_tag", "text"]
   ],
+  "sizes": [
+    ["sealed", 1516, "check: length = 379 characters"],
+    ["outcome", 6, "check: one of 2 values"]
+  ],
+  "unsized": [
+    "tag",
+    "same_tag"
+  ],
   "primary_key": ["wg_id", "epoch", "tag"],
   "indexes": [
     "(wg_id, created_at DESC, epoch DESC, tag COLLATE \"C\" DESC)",

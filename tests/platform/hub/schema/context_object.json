@@ -19,6 +19,15 @@
     ["kind", "text"],
     ["released_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["state", 9, "check: one of 2 values"],
+    ["kind", 9, "check: one of 3 values"]
+  ],
+  "unsized": [
+    "digest",
+    "manifest_text",
+    "sig"
+  ],
   "indexes": [
     "(org_id) WHERE ((kind = 'workspace'::text) AND (released_at IS NULL))"
   ],

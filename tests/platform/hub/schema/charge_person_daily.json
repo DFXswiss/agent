@@ -7,6 +7,9 @@
     ["amount_micro_usd", "bigint"],
     ["quantity", "bigint"]
   ],
+  "sizes": [
+    ["kind", 7, "check: one of 2 values"]
+  ],
   "primary_key": ["org_id", "day", "user_id", "kind"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {

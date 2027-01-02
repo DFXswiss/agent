@@ -11,6 +11,11 @@ beside those its flags and the row history derive (`triggers`). `notes` keeps, p
 entry. A pull request that adds a table adds one file, and one that changes a table
 changes that table's file, so two pull requests never write the same line unless they change the same table.
 
+A table also declares what its columns that can hold large data hold (KONZEPT E-111, ADR-5855,
+`tests/platform/column_sizes.py`): `sizes` names the largest value of a column in bytes with what enforces it,
+`unsized` the columns nobody examined yet, and `rows` the fixed number of rows of a table that has one. An archive
+`<table>_removed` holds the rows of its table, so it declares what its table declares.
+
 The file name is the table's name, so no table can be listed twice. A file is read strictly (`read_table`): an unknown
 key, a value of another form or a flag written as `false` fails at import, before any test runs. The archives
 `<table>_removed` of the archived tables are derived, not listed: their columns are the order and time of removal and
@@ -28,6 +33,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from tests.platform import column_sizes
+
 DIRECTORY = Path(__file__).resolve().parent / "schema"
 NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 """The form of a table's name, which is its file's name."""
@@ -39,7 +46,11 @@ LISTS = ("primary_key", "unique", "indexes", "plaintext_allowed", "handed", "arc
 """The keys holding a list of texts."""
 PAIRS = ("checks", "defaults")
 """The keys holding a list of `[text, text]`."""
-KEYS = frozenset({"columns", "writer", "closed", "notes", "append_only_sample", "triggers", *FLAGS, *LISTS, *PAIRS})
+SIZES = ("sizes", "unsized", "rows")
+"""The keys of what the columns that can hold large data declare (`tests/platform/column_sizes.py`)."""
+KEYS = frozenset(
+    {"columns", "writer", "closed", "notes", "append_only_sample", "triggers", *FLAGS, *LISTS, *PAIRS, *SIZES}
+)
 SAMPLE_FORMS = ("uuid", "time", "date", "bytes", "jsonb")
 """The values of `append_only_sample` JSON has no literal for, each an object of one key (`SampleForm`): `{"uuid":
 "new"}` a fresh UUID, `{"time": "now"}` the test's fixed time, `{"date": "today"}` its day, `{"bytes": "<hex>"}` those
@@ -81,6 +92,12 @@ class Table:
     """The [AO] table's one valid row, column by column in the order of the file, in the forms of `SAMPLE_FORMS`."""
     triggers: tuple[Trigger, ...] = ()
     """Its triggers beside those its flags and the row history derive."""
+    sizes: tuple[tuple[str, int | None, str], ...] = ()
+    """The largest value in bytes of its columns that can hold large data, each with what enforces it."""
+    unsized: tuple[str, ...] = ()
+    """Its columns that can hold large data and that nobody examined yet."""
+    rows: int | None = None
+    """The fixed number of rows it holds at most, where it has one."""
 
 
 @dataclass(frozen=True)
@@ -174,7 +191,7 @@ def _check_form(file: str, data: Mapping[str, Any]) -> None:
     nothing else."""
     empty = sorted(
         key
-        for key in (*LISTS, *PAIRS, "closed", "notes", "append_only_sample", "triggers")
+        for key in (*LISTS, *PAIRS, *SIZES, "closed", "notes", "append_only_sample", "triggers")
         if key in data and not data[key]
     )
     if empty:
@@ -243,6 +260,12 @@ def read_table(path: Path) -> Table:
     ):
         raise TableFileError(f"{path.name} notes: per key of this file, a list of texts")
     lists = {key: _texts(data[key], f"{path.name} {key}") if key in data else () for key in LISTS}
+    try:
+        sizes = column_sizes.sizes(data["sizes"], f"{path.name} sizes") if "sizes" in data else ()
+        unsized = column_sizes.unsized(data["unsized"], f"{path.name} unsized") if "unsized" in data else ()
+        rows = column_sizes.rows(data["rows"], f"{path.name} rows") if "rows" in data else None
+    except column_sizes.FormError as error:
+        raise TableFileError(str(error)) from None
     pairs = {key: _pairs(data[key], f"{path.name} {key}") if key in data else () for key in PAIRS}
     return Table(
         name,
@@ -263,6 +286,9 @@ def read_table(path: Path) -> Table:
         if "append_only_sample" in data
         else {},
         triggers=_triggers(data["triggers"], f"{path.name} triggers", name) if "triggers" in data else (),
+        sizes=sizes,
+        unsized=unsized,
+        rows=rows,
     )
 
 

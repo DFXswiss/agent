@@ -1,0 +1,6 @@
+{
+  "columns": [
+    ["session_id", "uuid"],
+    ["bound_at", "timestamp with time zone"]
+  ]
+}

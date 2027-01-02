@@ -5,6 +5,9 @@
     ["run_key", "bytea"],
     ["reported_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["run_key", 32, "check: octet_length = 32"]
+  ],
   "writer": ["SELECT", "INSERT"],
   "notes": {
     "columns": [

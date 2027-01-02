@@ -5,5 +5,8 @@
     ["snapshot", "jsonb"],
     ["received_at", "timestamp with time zone"]
   ],
+  "unsized": [
+    "snapshot"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
 }

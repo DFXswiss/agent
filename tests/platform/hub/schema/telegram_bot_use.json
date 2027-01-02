@@ -12,6 +12,9 @@
     ["claimed", "boolean"],
     ["removed_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["state", 13, "check: one of 6 values"]
+  ],
   "unique": [
     "owner_id) WHERE (removed_at IS NULL",
     "credential_id) WHERE (removed_at IS NULL"

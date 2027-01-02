@@ -9,6 +9,11 @@
     ["created_at", "timestamp with time zone"],
     ["archived_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["level", 8, "check: one of 3 values"],
+    ["icon", 13, "check: one of 16 values"],
+    ["color", 6, "check: one of 8 values"]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [

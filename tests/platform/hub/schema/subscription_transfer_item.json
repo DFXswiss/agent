@@ -11,6 +11,11 @@
     ["done_seq", "integer"],
     ["further_kind", "text"]
   ],
+  "sizes": [
+    ["state", 7, "check: one of 3 values"],
+    ["reason", 256, "check: char_length <= 64 characters"],
+    ["further_kind", 19, "check: one of 2 values"]
+  ],
   "primary_key": ["transfer_id", "credential_id"],
   "unique": [
     "credential_id, done_seq) WHERE (state = 'done'::text"

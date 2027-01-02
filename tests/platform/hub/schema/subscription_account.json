@@ -6,6 +6,10 @@
     ["seen_at", "timestamp with time zone"],
     ["source", "text"]
   ],
+  "sizes": [
+    ["account_ref", 64, "check: pattern of at most 64 characters"],
+    ["source", 8, "check: one of 2 values"]
+  ],
   "indexes": [
     "(account_ref)",
     "(owner_id)"

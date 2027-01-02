@@ -1,0 +1,12 @@
+{
+  "columns": [
+    ["request_id", "uuid"],
+    ["org_id", "uuid"],
+    ["device_id", "uuid"],
+    ["key_ref", "text"],
+    ["issued_at", "timestamp with time zone"]
+  ],
+  "sizes": [
+    ["key_ref", 128, "check: pattern of at most 128 characters"]
+  ]
+}

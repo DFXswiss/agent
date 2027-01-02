@@ -1,0 +1,21 @@
+{
+  "columns": [
+    ["operation_id", "uuid"],
+    ["session_id", "uuid"],
+    ["type", "text"],
+    ["result", "bytea"],
+    ["gitstate", "bytea"],
+    ["device_id", "uuid"],
+    ["boot_key", "text"],
+    ["due", "boolean"],
+    ["kept_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"],
+    ["version", "bigint"]
+  ],
+  "sizes": [
+    ["type", 512, "check: char_length <= 128 characters"],
+    ["result", null, "none: a kept copy of a result; the schema has no CHECK on its size"],
+    ["gitstate", null, "none: a kept copy of a git state; the schema has no CHECK on its size"],
+    ["boot_key", 43, "check: pattern of at most 43 characters"]
+  ]
+}

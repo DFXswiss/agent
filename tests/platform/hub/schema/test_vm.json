@@ -8,6 +8,10 @@
     ["first_seen_at", "timestamp with time zone"],
     ["recorded_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["vm_id", 252, "check: char_length <= 63 characters"],
+    ["purpose", 8, "check: one of 2 values"]
+  ],
   "primary_key": ["vm_id", "session_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

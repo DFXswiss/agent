@@ -5,6 +5,9 @@
     ["task_id", "uuid"],
     ["amount", "ARRAY"]
   ],
+  "sizes": [
+    ["amount", 1176, "check: at most 144 elements of 8 bytes"]
+  ],
   "primary_key": ["org_id", "day", "task_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

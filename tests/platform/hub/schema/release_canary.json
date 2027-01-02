@@ -22,6 +22,19 @@
     ["created_at", "timestamp with time zone"],
     ["updated_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["state", 7, "check: one of 4 values"],
+    ["reason", 40, "check: pattern of at most 40 characters"],
+    ["commit_sha", 40, "check: pattern of at most 40 characters"],
+    ["base_sha", 40, "check: pattern of at most 40 characters"],
+    ["head_sha", 40, "check: pattern of at most 40 characters"],
+    ["seen_sha", 40, "check: pattern of at most 40 characters"],
+    ["seen_signature", 40, "check: pattern of at most 40 characters"],
+    ["read_error", 64, "check: pattern of at most 64 characters"]
+  ],
+  "unsized": [
+    "seen_parents"
+  ],
   "primary_key": ["task_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

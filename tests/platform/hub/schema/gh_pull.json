@@ -32,6 +32,26 @@
     ["source", "text"],
     ["owner", "text"]
   ],
+  "sizes": [
+    ["state", 6, "check: one of 2 values"],
+    ["author_login", 100, "check: octet_length <= 100"],
+    ["head_ref", 255, "check: octet_length <= 255"],
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["base_ref", 255, "check: octet_length <= 255"],
+    ["base_sha", 64, "check: pattern of at most 64 characters"],
+    ["merged_by", 100, "check: octet_length <= 100"],
+    ["merge_sha", 64, "check: pattern of at most 64 characters"],
+    ["declared_class", 17, "check: one of 4 values"],
+    ["text_digest", 32, "check: octet_length = 32"],
+    ["fact_digest", 32, "check: octet_length = 32"],
+    ["source", 8, "check: one of 3 values"],
+    ["owner", 39, "check: pattern of at most 39 characters"]
+  ],
+  "unsized": [
+    "label_ids",
+    "labels",
+    "declared_switches"
+  ],
   "primary_key": ["id", "owner"],
   "unique": ["repository_id, number, owner"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],

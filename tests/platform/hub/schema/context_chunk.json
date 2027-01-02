@@ -5,6 +5,12 @@
     ["ct", "bytea"],
     ["sha256", "bytea"]
   ],
+  "sizes": [
+    ["ct", null, "none: a sealed piece of a context object; the schema has no CHECK on its size"]
+  ],
+  "unsized": [
+    "sha256"
+  ],
   "primary_key": ["object_id", "chunk_index"],
   "archive_indexes": [
     "(object_id)"

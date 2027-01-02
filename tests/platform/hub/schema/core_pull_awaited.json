@@ -8,6 +8,12 @@
     ["unordered", "boolean"],
     ["at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["head_sha", 64, "check: pattern of at most 64 characters"]
+  ],
+  "unsized": [
+    "runs"
+  ],
   "primary_key": ["repo_id", "number"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

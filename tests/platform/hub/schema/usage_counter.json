@@ -14,6 +14,12 @@
     ["last_provider", "text"],
     ["updated_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["cost_basis", 23, "check: one of 3 values"]
+  ],
+  "unsized": [
+    "last_provider"
+  ],
   "closed": [
     ["cost_basis", ["provider", "list_price", "subscription_equivalent"]]
   ],

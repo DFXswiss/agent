@@ -15,6 +15,10 @@
     ["turn_ended_at", "timestamp with time zone"],
     ["turn_end_reason", "text"]
   ],
+  "sizes": [
+    ["kind", 8, "check: one of 2 values"],
+    ["turn_end_reason", 13, "check: one of 2 values"]
+  ],
   "indexes": [
     "(task_id, ordered_at DESC, id DESC)",
     "(task_id, ordered_at) WHERE ((delivered_at IS NULL) AND (cancelled_at IS NULL))"

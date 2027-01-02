@@ -8,6 +8,12 @@
     ["general", "ARRAY"],
     ["fable", "ARRAY"]
   ],
+  "unsized": [
+    "label",
+    "starts",
+    "general",
+    "fable"
+  ],
   "primary_key": ["device_id", "label", "read"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {

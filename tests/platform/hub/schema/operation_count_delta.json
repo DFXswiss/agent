@@ -8,6 +8,11 @@
     ["error_code", "text"],
     ["operations", "bigint"]
   ],
+  "unsized": [
+    "type",
+    "state",
+    "error_code"
+  ],
   "indexes": [
     "(wg_id, hour)"
   ],

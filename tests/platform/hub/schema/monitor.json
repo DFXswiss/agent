@@ -30,6 +30,13 @@
     ["down_restart", "text"],
     ["down_ok_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["state", 8, "check: one of 4 values"],
+    ["reason", 8, "check: one of 5 values"],
+    ["last_error_code", 64, "check: pattern of at most 64 characters"],
+    ["asked_end_reason", 13, "check: one of 2 values"],
+    ["down_restart", 7, "check: one of 2 values"]
+  ],
   "indexes": [
     "(wg_id, updated_at DESC, task_id DESC)"
   ],

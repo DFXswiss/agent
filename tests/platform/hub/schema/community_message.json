@@ -13,6 +13,14 @@
     ["deleted_as", "text"],
     ["deleted_by", "uuid"]
   ],
+  "sizes": [
+    ["sig", 64, "check: octet_length = 64"],
+    ["deleted_as", 9, "check: one of 2 values"]
+  ],
+  "unsized": [
+    "header",
+    "ct"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "triggers": [
     ["community_message_reader", "A", ["insert"], "community_reader_posted"],

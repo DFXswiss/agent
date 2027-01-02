@@ -17,6 +17,17 @@
     ["light_since", "timestamp with time zone"],
     ["delivered_pushes", "bigint"]
   ],
+  "sizes": [
+    ["name", 255, "check: octet_length <= 255"],
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["ci", 7, "check: one of 4 values"],
+    ["pushed_sha", 64, "check: pattern of at most 64 characters"],
+    ["light_state", 5, "check: one of 2 values"]
+  ],
+  "unsized": [
+    "ci_counts",
+    "lists_sha"
+  ],
   "plaintext_allowed": [
     "repo_id"
   ],

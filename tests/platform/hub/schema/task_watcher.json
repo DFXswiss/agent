@@ -9,6 +9,9 @@
     ["ended_at", "timestamp with time zone"],
     ["ended_by", "uuid"]
   ],
+  "sizes": [
+    ["source", 8, "check: one of 5 values"]
+  ],
   "unique": [
     "task_id, user_id) WHERE (ended_at IS NULL"
   ],

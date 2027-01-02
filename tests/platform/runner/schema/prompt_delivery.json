@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["event_id", "uuid"],
+    ["session_id", "uuid"],
+    ["state", "text"],
+    ["updated_at", "timestamp with time zone"],
+    ["task_id", "uuid"],
+    ["scope_seq", "bigint"],
+    ["channel", "text"],
+    ["attempts", "integer"],
+    ["via_agent", "boolean"],
+    ["ended_at", "timestamp with time zone"]
+  ],
+  "sizes": [
+    ["state", 10, "check: one of 7 values"],
+    ["channel", 6, "check: one of 2 values"]
+  ]
+}

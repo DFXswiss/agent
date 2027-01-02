@@ -12,6 +12,12 @@
     ["ordered_at", "timestamp with time zone"],
     ["updated_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["commit_sha", 40, "check: pattern of at most 40 characters"],
+    ["state", 7, "check: one of 4 values"],
+    ["reason", 64, "check: pattern of at most 64 characters"],
+    ["runner_sha", 40, "check: pattern of at most 40 characters"]
+  ],
   "primary_key": ["release_id", "device_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

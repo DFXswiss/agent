@@ -7,6 +7,11 @@
     ["outside", "jsonb"],
     ["changed_at", "timestamp with time zone"]
   ],
+  "unsized": [
+    "wgs",
+    "work",
+    "outside"
+  ],
   "primary_key": ["pull_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

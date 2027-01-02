@@ -5,6 +5,9 @@
     ["folded_to", "timestamp with time zone"],
     ["fill_to", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["source", 18, "check: one of 2 values"]
+  ],
   "primary_key": ["source"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

@@ -9,6 +9,9 @@
     ["executor_seq", "bigint"],
     ["routed_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["type", 256, "check: length <= 64 characters"]
+  ],
   "primary_key": ["id"],
   "writer": ["SELECT", "INSERT"],
   "notes": {

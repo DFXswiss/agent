@@ -8,6 +8,9 @@
     ["created_by", "uuid"],
     ["created_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["kind", 10, "check: one of 3 values"]
+  ],
   "indexes": [
     "(LEAST(from_task_id, to_task_id), GREATEST(from_task_id, to_task_id), kind)",
     "(from_task_id)",

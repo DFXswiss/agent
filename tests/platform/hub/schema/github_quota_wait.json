@@ -8,6 +8,13 @@
     ["first_at", "timestamp with time zone"],
     ["last_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["resource", 32, "check: pattern of at most 32 characters"],
+    ["lane", 10, "check: one of 4 values"]
+  ],
+  "unsized": [
+    "identity"
+  ],
   "primary_key": ["identity", "resource", "lane"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

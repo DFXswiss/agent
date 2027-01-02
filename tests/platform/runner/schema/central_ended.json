@@ -1,0 +1,11 @@
+{
+  "columns": [
+    ["operation_id", "uuid"],
+    ["session_id", "uuid"],
+    ["error_code", "text"],
+    ["ended_at", "timestamp with time zone"]
+  ],
+  "sizes": [
+    ["error_code", 64, "check: pattern of at most 64 characters"]
+  ]
+}

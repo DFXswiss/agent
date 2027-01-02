@@ -7,6 +7,9 @@
     ["event", "text"],
     ["event_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["event", 8, "check: one of 4 values"]
+  ],
   "primary_key": ["user_id", "task_id"],
   "indexes": [
     "(task_id, user_id) WHERE (ended_at IS NULL)",

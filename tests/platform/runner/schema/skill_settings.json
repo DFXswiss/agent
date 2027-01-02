@@ -1,0 +1,14 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["target_id", "uuid"],
+    ["event_id", "uuid"],
+    ["scope_seq", "bigint"],
+    ["author_sig", "text"],
+    ["sealed", "jsonb"]
+  ],
+  "unsized": [
+    "author_sig",
+    "sealed"
+  ]
+}

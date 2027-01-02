@@ -1,0 +1,13 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["began", "text"],
+    ["gone_version", "integer"],
+    ["gone_ts", "text"],
+    ["changed_at", "timestamp with time zone"]
+  ],
+  "unsized": [
+    "began",
+    "gone_ts"
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "columns": [
+    ["session_id", "uuid"],
+    ["reasons", "jsonb"],
+    ["pending", "jsonb"],
+    ["updated_at", "timestamp with time zone"]
+  ],
+  "unsized": [
+    "reasons",
+    "pending"
+  ]
+}

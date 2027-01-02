@@ -6,6 +6,9 @@
     ["tier", "text"],
     ["set_by", "uuid"]
   ],
+  "sizes": [
+    ["tier", 24, "check: one of 14 values"]
+  ],
   "primary_key": ["org_id", "credential_id", "set_at"],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,

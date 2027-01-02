@@ -10,6 +10,10 @@
     ["task_id", "uuid"],
     ["stored_at", "timestamp with time zone"]
   ],
+  "unsized": [
+    "opened",
+    "closed"
+  ],
   "primary_key": ["repo_id", "number"],
   "indexes": ["(repo_id, ended_at)"],
   "plaintext_allowed": [

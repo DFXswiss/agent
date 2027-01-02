@@ -6,6 +6,9 @@
     ["failed_at", "timestamp with time zone"],
     ["device_id", "uuid"]
   ],
+  "sizes": [
+    ["cause", 14, "check: one of 8 values"]
+  ],
   "closed": [
     [
       "cause",

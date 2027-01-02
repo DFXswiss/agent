@@ -15,6 +15,15 @@
     ["received_at", "timestamp with time zone"],
     ["disk", "jsonb"]
   ],
+  "sizes": [
+    ["job_id", 14, "check: pattern of at most 14 characters"],
+    ["run_id", 15, "check: pattern of at most 15 characters"],
+    ["workvm_id", 12, "check: pattern of at most 12 characters"],
+    ["samples", null, "none: the memory samples of a job run; the CHECK names only its JSON type"]
+  ],
+  "unsized": [
+    "disk"
+  ],
   "primary_key": ["device_id", "job_id"],
   "indexes": [
     "(job_id)",

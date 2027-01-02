@@ -7,6 +7,10 @@
     ["confirmed_at", "timestamp with time zone"],
     ["replaced_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["resource", 32, "check: pattern of at most 32 characters"],
+    ["digest", 32, "check: octet_length = 32"]
+  ],
   "primary_key": ["resource", "generation"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {

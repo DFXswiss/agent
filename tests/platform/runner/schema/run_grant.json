@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["grant_id", "uuid"],
+    ["placement_id", "uuid"],
+    ["run_key", "text"],
+    ["token_digest", "bytea"],
+    ["used_tokens", "bigint"],
+    ["issued_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"]
+  ],
+  "sizes": [
+    ["run_key", 43, "check: pattern of at most 43 characters"],
+    ["token_digest", 32, "check: octet_length = 32"]
+  ]
+}

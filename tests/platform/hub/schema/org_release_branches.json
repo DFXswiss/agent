@@ -5,6 +5,9 @@
     ["set_by", "uuid"],
     ["set_at", "timestamp with time zone"]
   ],
+  "unsized": [
+    "branches"
+  ],
   "primary_key": ["org_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

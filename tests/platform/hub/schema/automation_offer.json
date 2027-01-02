@@ -12,6 +12,9 @@
     ["answered_by", "uuid"],
     ["answered_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["state", 9, "check: one of 4 values"]
+  ],
   "primary_key": ["id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

@@ -13,6 +13,15 @@
     ["source_read_at", "timestamp with time zone"],
     ["proven_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["base_ref", 255, "check: octet_length <= 255"],
+    ["merge_sha", 64, "check: pattern of at most 64 characters"],
+    ["failure", 32, "check: pattern of at most 32 characters"]
+  ],
+  "unsized": [
+    "facts"
+  ],
   "primary_key": ["repo_id", "number"],
   "plaintext_allowed": [
     "repo_id"

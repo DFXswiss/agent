@@ -13,6 +13,9 @@
     ["given_up", "jsonb"],
     ["given_up_at", "timestamp with time zone"]
   ],
+  "unsized": [
+    "given_up"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [

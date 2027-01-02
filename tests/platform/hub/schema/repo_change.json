@@ -11,5 +11,14 @@
     ["from_value", "text"],
     ["to_value", "text"]
   ],
+  "sizes": [
+    ["kind", 6, "check: one of 5 values"],
+    ["ref", 7, "check: one of 3 values"]
+  ],
+  "unsized": [
+    "tag",
+    "from_value",
+    "to_value"
+  ],
   "writer": ["SELECT", "INSERT"]
 }

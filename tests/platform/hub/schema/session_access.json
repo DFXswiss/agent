@@ -12,6 +12,15 @@
     ["placed_at", "timestamp with time zone"],
     ["crossed", "boolean"]
   ],
+  "sizes": [
+    ["kind", 12, "check: one of 3 values"],
+    ["source", 6, "check: one of 3 values"],
+    ["key", 512, "check: char_length <= 128 characters"]
+  ],
+  "unsized": [
+    "wait",
+    "cause"
+  ],
   "indexes": [
     "(key, COALESCE(placed_at, decided_at)) WHERE ((key IS NOT NULL) AND applied)",
     "(session_id) WHERE (kind IS NULL)"

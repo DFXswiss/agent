@@ -1,0 +1,31 @@
+{
+  "columns": [
+    ["browser_id", "text"],
+    ["operation_id", "uuid"],
+    ["session_id", "uuid"],
+    ["task_id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["workvm_id", "text"],
+    ["state", "text"],
+    ["seq", "bigint"],
+    ["frame_seq", "bigint"],
+    ["idle_seconds", "integer"],
+    ["url", "text"],
+    ["ready_ms", "integer"],
+    ["implicit", "boolean"],
+    ["opened_at", "timestamp with time zone"],
+    ["last_call_at", "timestamp with time zone"],
+    ["closed_at", "timestamp with time zone"],
+    ["close_reason", "text"]
+  ],
+  "sizes": [
+    ["browser_id", 15, "check: pattern of at most 15 characters"],
+    ["state", 6, "check: one of 2 values"],
+    ["close_reason", 16, "check: one of 5 values"]
+  ],
+  "unsized": [
+    "workvm_id",
+    "url"
+  ]
+}

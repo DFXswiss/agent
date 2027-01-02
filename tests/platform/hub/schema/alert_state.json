@@ -11,6 +11,14 @@
     ["evaluated_at", "timestamp with time zone"],
     ["stale_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["rule", 256, "check: length <= 64 characters"],
+    ["state", 7, "check: one of 4 values"],
+    ["reason", 256, "check: length <= 64 characters"]
+  ],
+  "unsized": [
+    "labels"
+  ],
   "primary_key": ["rule", "labels"],
   "indexes": ["(rank, rule, labels) WHERE listed"],
   "writer": ["SELECT", "INSERT", "UPDATE"],

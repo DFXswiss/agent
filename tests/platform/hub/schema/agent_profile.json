@@ -9,6 +9,14 @@
     ["updated_by", "uuid"],
     ["updated_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["scope", 3, "check: one of 2 values"],
+    ["name", 40, "check: pattern of at most 40 characters"],
+    ["reads", 9, "check: one of 3 values"]
+  ],
+  "unsized": [
+    "operations"
+  ],
   "primary_key": ["scope", "scope_id", "name"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {

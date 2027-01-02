@@ -6,5 +6,9 @@
     ["created_at", "timestamp with time zone"],
     ["certified_at", "timestamp with time zone"]
   ],
+  "unsized": [
+    "invite_id",
+    "request"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
 }

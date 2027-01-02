@@ -21,6 +21,15 @@
     ["refused_at", "timestamp with time zone"],
     ["ask_total", "integer"]
   ],
+  "sizes": [
+    ["device_sig", 80, "check: pattern of at most 80 characters"],
+    ["device_kem", 32, "check: octet_length = 32"],
+    ["reader_kem", 32, "check: octet_length = 32"],
+    ["ask", 344, "check: at most 20 elements of 16 bytes"],
+    ["header_text", 4096, "check: octet_length <= 4096"],
+    ["ct", 4096, "check: octet_length <= 4096"],
+    ["sig", 64, "check: octet_length = 64"]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "triggers": [
     ["deploy_target_ask_total", "O", ["row", "before", "insert", "update"], "deploy_target_ask_total"]

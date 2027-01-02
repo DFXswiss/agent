@@ -1,0 +1,19 @@
+{
+  "columns": [
+    ["scope", "text"],
+    ["scope_id", "uuid"],
+    ["epoch", "integer"],
+    ["key_ct", "bytea"],
+    ["source", "text"],
+    ["created_at", "timestamp with time zone"],
+    ["wrapped_by", "uuid"],
+    ["wrapper_seq", "bigint"]
+  ],
+  "sizes": [
+    ["scope", 8, "check: one of 4 values"],
+    ["source", 12, "check: one of 4 values"]
+  ],
+  "unsized": [
+    "key_ct"
+  ]
+}

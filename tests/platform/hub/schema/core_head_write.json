@@ -12,6 +12,15 @@
     ["at", "timestamp with time zone"],
     ["base_sha", "text"]
   ],
+  "sizes": [
+    ["branch", 1020, "check: char_length <= 255 characters (NOT VALID: rows older than the check are not judged)"],
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["before_sha", 64, "check: pattern of at most 64 characters"],
+    ["base_sha", 64, "check: pattern of at most 64 characters"]
+  ],
+  "unsized": [
+    "boundaries"
+  ],
   "primary_key": ["operation_id"],
   "indexes": [
     "(repo_id, branch, at) INCLUDE (task_id)",

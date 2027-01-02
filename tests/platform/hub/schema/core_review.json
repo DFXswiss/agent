@@ -17,6 +17,12 @@
     ["blocks_merge", "boolean"],
     ["record_id", "uuid"]
   ],
+  "sizes": [
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["result", 9, "check: one of 3 values"],
+    ["author", 100, "check: octet_length <= 100"],
+    ["model", 128, "check: pattern of at most 128 characters"]
+  ],
   "indexes": [
     "(record_id) WHERE (record_id IS NOT NULL)"
   ],

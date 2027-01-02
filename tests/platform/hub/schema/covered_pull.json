@@ -37,6 +37,24 @@
     ["platform", "boolean"],
     ["generation", "bigint"]
   ],
+  "sizes": [
+    ["title", 1200, "check: char_length <= 300 characters"],
+    ["author", 100, "check: octet_length <= 100"],
+    ["state", 6, "check: one of 3 values"],
+    ["base", 255, "check: octet_length <= 255"],
+    ["head", 255, "check: octet_length <= 255"],
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["mergeable", 8, "check: one of 2 values"],
+    ["ci", 7, "check: one of 4 values"],
+    ["rollup", 32, "check: pattern of at most 32 characters"],
+    ["review1_result", 9, "check: one of 3 values"],
+    ["review1_head_sha", 64, "check: pattern of at most 64 characters"],
+    ["review2_result", 9, "check: one of 3 values"],
+    ["review2_head_sha", 64, "check: pattern of at most 64 characters"]
+  ],
+  "unsized": [
+    "labels"
+  ],
   "unique": [
     "repo_id, number"
   ],

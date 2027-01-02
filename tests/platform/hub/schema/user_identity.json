@@ -8,6 +8,14 @@
     ["id_sig", "bytea"],
     ["id_invite_seq", "integer"]
   ],
+  "sizes": [
+    ["kem_pub", 32, "check: octet_length = 32"],
+    ["sig_pub", 32, "check: octet_length = 32"],
+    ["id_sig", 64, "check: octet_length = 64"]
+  ],
+  "unsized": [
+    "recovery_id"
+  ],
   "unique": [
     "recovery_id"
   ],

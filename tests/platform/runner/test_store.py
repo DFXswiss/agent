@@ -71,6 +71,7 @@ from agent_runner.store.migrate import (
 )
 from agent_runner.store.migration_files import NUMBER_DIGITS, version_text
 from agent_runner.store.pool import open_pool
+from tests.platform import column_sizes
 
 TABLES = {
     "scope_key": ["scope", "scope_id", "epoch", "key_ct", "source", "created_at", "wrapped_by", "wrapper_seq"],
@@ -958,6 +959,25 @@ def test_mig01_every_table_and_column(runner_dsn: str) -> None:
     for table, column in rows:
         found.setdefault(table, []).append(column)
     assert found == TABLES
+
+
+def test_mig01_the_table_files_name_every_column_with_its_type(runner_dsn: str) -> None:
+    """`tests/platform/runner/schema/<table>.json` (KONZEPT E-111, ADR-5855): the static guard
+    `tests/platform/test_column_sizes.py` judges every column of a type that can hold large data, and it knows the
+    types from these files, so they equal the migrated schema."""
+    migrate(runner_dsn)
+    with psycopg.connect(runner_dsn) as conn:
+        rows = conn.execute(
+            "SELECT table_name, column_name, data_type FROM information_schema.columns WHERE table_schema = 'runner' "
+            "ORDER BY table_name, ordinal_position"
+        ).fetchall()
+    found: dict[str, list[tuple[str, str]]] = {}
+    for table, column, data_type in rows:
+        found.setdefault(table, []).append((column, data_type))
+    files = {name: list(table.columns) for name, table in column_sizes.read_runner_tables().items()}
+    assert sorted(files) == sorted(found)
+    for name, columns in found.items():
+        assert files[name] == columns, f"tests/platform/runner/schema/{name}.json"
 
 
 def test_the_wrapper_migration_drops_platform_keys_without_a_wrapper(runner_dsn: str, tmp_path: Path) -> None:

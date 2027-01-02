@@ -9,6 +9,15 @@
     ["urgency", "text"],
     ["tasks", "bigint"]
   ],
+  "sizes": [
+    ["dim", 8, "check: one of 4 values"]
+  ],
+  "unsized": [
+    "value",
+    "state",
+    "status",
+    "urgency"
+  ],
   "primary_key": ["wg_id", "dim", "value", "slot", "state", "status", "urgency"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

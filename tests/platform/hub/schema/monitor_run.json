@@ -18,6 +18,12 @@
     ["result_sealed", "bytea"],
     ["state_sealed", "bytea"]
   ],
+  "sizes": [
+    ["state", 7, "check: one of 4 values"],
+    ["error_code", 64, "check: pattern of at most 64 characters"],
+    ["result_sealed", 1048576, "check: octet_length <= 1048576"],
+    ["state_sealed", 393216, "check: octet_length <= 393216"]
+  ],
   "indexes": [
     "(task_id, ordered_at DESC, id DESC)",
     "(device_id, ordered_at) WHERE (state = 'ordered'::text)",

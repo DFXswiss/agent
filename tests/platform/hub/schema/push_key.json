@@ -5,6 +5,10 @@
     ["public_key", "bytea"],
     ["created_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["private_key", 32, "check: octet_length = 32"],
+    ["public_key", 65, "check: octet_length = 65"]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "columns": [

@@ -1,0 +1,10 @@
+{
+  "columns": [
+    ["id", "smallint"],
+    ["section", "jsonb"],
+    ["received_at", "timestamp with time zone"]
+  ],
+  "unsized": [
+    "section"
+  ]
+}

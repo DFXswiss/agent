@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["renewed_version", "integer"],
+    ["refused_version", "integer"],
+    ["refused_at", "timestamp with time zone"],
+    ["renewed_at", "timestamp with time zone"],
+    ["failed_version", "integer"],
+    ["failed_blocker", "text"],
+    ["retry_at", "timestamp with time zone"]
+  ],
+  "sizes": [
+    ["failed_blocker", 160, "check: char_length <= 40 characters"]
+  ]
+}

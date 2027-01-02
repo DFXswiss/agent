@@ -89,6 +89,7 @@
     "tests/platform/test_ci_token_apart.py",
     "tests/platform/test_ci_workflow_table.py",
     "tests/platform/test_ci_workflows.py",
+    "tests/platform/test_column_sizes.py",
     "tests/platform/test_contracts_version.py",
     "tests/platform/test_coverage_config.py",
     "tests/platform/test_derived_files.py",

@@ -12,6 +12,10 @@
     ["outcome", "text"],
     ["closed_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["kind", 9, "check: one of 4 values"],
+    ["outcome", 9, "check: one of 3 values"]
+  ],
   "primary_key": ["session_id", "seq"],
   "closed": [
     ["kind", ["requested", "answered", "cut", "closed"]],

@@ -8,6 +8,11 @@
     ["state", "jsonb"],
     ["fable_state", "jsonb"]
   ],
+  "unsized": [
+    "reading",
+    "state",
+    "fable_state"
+  ],
   "primary_key": ["credential_id", "bucket"],
   "indexes": [
     "(owner_id, bucket)",

@@ -11,6 +11,14 @@
     ["check_name", "text"],
     ["head_sha", "text"]
   ],
+  "sizes": [
+    ["vm_id", 252, "check: char_length <= 63 characters"],
+    ["role", 7, "check: one of 6 values"],
+    ["image", 400, "check: char_length <= 100 characters"],
+    ["check_id", 60, "check: char_length = 15 characters"],
+    ["check_name", 160, "check: char_length <= 40 characters"],
+    ["head_sha", 256, "check: char_length <= 64 characters"]
+  ],
   "primary_key": ["vm_id", "session_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

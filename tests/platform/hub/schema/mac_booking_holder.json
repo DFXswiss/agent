@@ -12,5 +12,8 @@
     ["reason", "text"],
     ["release_operation_id", "uuid"]
   ],
+  "sizes": [
+    ["reason", 14, "check: one of 6 values (NOT VALID: rows older than the check are not judged)"]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"]
 }

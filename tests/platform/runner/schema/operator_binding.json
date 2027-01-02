@@ -1,0 +1,10 @@
+{
+  "columns": [
+    ["session_id", "uuid"],
+    ["file_name", "text"],
+    ["bound_at", "timestamp with time zone"]
+  ],
+  "sizes": [
+    ["file_name", 64, "check: pattern of at most 64 characters"]
+  ]
+}

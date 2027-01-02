@@ -11,6 +11,14 @@
     ["value", "integer"],
     ["stored_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["age", 3, "check: one of 4 values"],
+    ["kind", 7, "check: one of 3 values"],
+    ["name", 7, "check: one of 5 values"]
+  ],
+  "unsized": [
+    "key"
+  ],
   "primary_key": ["id"],
   "indexes": ["(org_id, wg_id, person_id, age, kind, name, key) NULLS NOT DISTINCT"],
   "closed": [

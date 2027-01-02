@@ -8,5 +8,8 @@
     ["delivered_at", "timestamp with time zone"],
     ["delivered_by", "uuid"]
   ],
+  "sizes": [
+    ["event", 9, "check: one of 6 values"]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"]
 }

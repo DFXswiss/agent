@@ -10,6 +10,10 @@
     ["written_at", "timestamp with time zone"],
     ["record_version", "integer"]
   ],
+  "sizes": [
+    ["sealed", 1984, "check: length = 496 characters"],
+    ["reason", 7, "check: one of 3 values"]
+  ],
   "indexes": [
     "(record_id, org_id, id DESC)"
   ],

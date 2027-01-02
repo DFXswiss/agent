@@ -15,6 +15,14 @@
     ["reason", "text"],
     ["ended_by", "text"]
   ],
+  "sizes": [
+    ["access_key", 512, "check: char_length <= 128 characters"],
+    ["kind", 14, "check: one of 5 values"],
+    ["model", 512, "check: char_length <= 128 characters"],
+    ["identity", 512, "check: char_length <= 128 characters"],
+    ["reason", 32, "check: pattern of at most 32 characters"],
+    ["ended_by", 7, "check: one of 3 values"]
+  ],
   "indexes": [
     "(access_key, at)",
     "(org_id, created_at)",

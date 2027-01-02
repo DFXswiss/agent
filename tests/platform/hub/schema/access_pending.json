@@ -13,6 +13,12 @@
     ["attempts", "integer"],
     ["retry_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["occasion", 10, "check: one of 5 values"],
+    ["subject", 512, "check: octet_length <= 512"],
+    ["trigger", 40, "check: pattern of at most 40 characters"],
+    ["kind", 40, "check: pattern of at most 40 characters"]
+  ],
   "primary_key": ["occasion", "subject", "trigger"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

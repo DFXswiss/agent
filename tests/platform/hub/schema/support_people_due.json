@@ -6,6 +6,11 @@
     ["org_ids", "ARRAY"],
     ["at", "timestamp with time zone"]
   ],
+  "unsized": [
+    "joined_ids",
+    "left_ids",
+    "org_ids"
+  ],
   "primary_key": ["id"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {

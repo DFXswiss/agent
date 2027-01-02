@@ -14,6 +14,13 @@
     ["acted_at", "timestamp with time zone"],
     ["voided_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["act", 64, "check: pattern of at most 64 characters"],
+    ["target", 256, "check: octet_length <= 256"],
+    ["content_sha256", 32, "check: octet_length = 32"],
+    ["challenge", 32, "check: octet_length = 32"],
+    ["signature", 86, "check: octet_length = 86"]
+  ],
   "plaintext_allowed": ["content_sha256"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

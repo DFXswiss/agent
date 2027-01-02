@@ -7,6 +7,9 @@
     ["ended_at", "timestamp with time zone"],
     ["ended_by", "uuid"]
   ],
+  "sizes": [
+    ["login", 1020, "check: length <= 255 characters"]
+  ],
   "primary_key": ["pull_id"],
   "plaintext_allowed": [
     "login"

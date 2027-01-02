@@ -9,6 +9,10 @@
     ["seen_at", "timestamp with time zone"],
     ["received_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["identity", 36, "check: pattern of at most 36 characters"],
+    ["resource", 32, "check: pattern of at most 32 characters"]
+  ],
   "primary_key": ["identity", "resource", "device_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

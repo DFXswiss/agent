@@ -5,6 +5,9 @@
     ["name", "text"],
     ["changed_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["name", 256, "check: char_length <= 64 characters"]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "columns": [

@@ -4,6 +4,9 @@
     ["on", "boolean"],
     ["seq", "integer"]
   ],
+  "sizes": [
+    ["name", 21, "check: one of 2 values"]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "columns": [

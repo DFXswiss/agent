@@ -15,6 +15,13 @@
     ["published_at", "timestamp with time zone"],
     ["disputed_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["verdict_profile", 40, "check: pattern of at most 40 characters"],
+    ["published_kind", 4, "check: one value"]
+  ],
+  "unsized": [
+    "protected_branches"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "triggers": [
     ["wg_merge_constraints_state", "O", ["row", "insert", "update"], "wg_merge_constraints_state_kept"]

@@ -1,0 +1,12 @@
+{
+  "columns": [
+    ["run_id", "text"],
+    ["task_id", "uuid"],
+    ["bytes", "bigint"],
+    ["kept_at", "timestamp with time zone"],
+    ["kept_until", "timestamp with time zone"]
+  ],
+  "sizes": [
+    ["run_id", 15, "check: pattern of at most 15 characters"]
+  ]
+}

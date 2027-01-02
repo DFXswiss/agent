@@ -6,6 +6,9 @@
     ["max_tokens", "bigint"],
     ["created_at", "timestamp with time zone"]
   ],
+  "unsized": [
+    "models"
+  ],
   "writer": ["SELECT", "INSERT"],
   "notes": {
     "columns": [

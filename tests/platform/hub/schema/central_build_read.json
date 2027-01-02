@@ -11,5 +11,10 @@
     ["quota_reset", "timestamp with time zone"],
     ["at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["head", 40, "check: pattern of at most 40 characters"],
+    ["failure", 64, "check: pattern of at most 64 characters"],
+    ["failure_text", 800, "check: length <= 200 characters"]
+  ],
   "writer": ["SELECT", "INSERT"]
 }

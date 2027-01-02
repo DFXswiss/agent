@@ -14,6 +14,11 @@
     ["release_cause", "text"],
     ["release_percent", "real"]
   ],
+  "sizes": [
+    ["urgency", 6, "check: one of 3 values"],
+    ["variant", 7, "check: one of 3 values"],
+    ["release_cause", 10, "check: one of 8 values"]
+  ],
   "unique": [
     "session_id) WHERE (released_at IS NULL"
   ],

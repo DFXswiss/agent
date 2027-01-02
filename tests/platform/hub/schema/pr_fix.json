@@ -23,6 +23,15 @@
     ["checked_at", "timestamp with time zone"],
     ["settled_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["head_sha", 40, "check: pattern of at most 40 characters"],
+    ["base_sha", 40, "check: pattern of at most 40 characters"],
+    ["base_ref", 1020, "check: length <= 255 characters"],
+    ["state", 10, "check: one of 7 values"],
+    ["reason", 17, "check: one of 9 values"],
+    ["text", 32000, "check: length <= 8000 characters"],
+    ["error_code", 64, "check: pattern of at most 64 characters"]
+  ],
   "indexes": [
     "(pull_id, head_sha, base_sha) WHERE ((cleared_at IS NULL) AND (state <> 'blocked'::text))",
     "(pull_id, ordered_at DESC)",

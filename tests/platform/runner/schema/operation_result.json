@@ -1,0 +1,17 @@
+{
+  "columns": [
+    ["operation_id", "uuid"],
+    ["event_id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["author_sig", "text"],
+    ["sealed", "jsonb"],
+    ["received_at", "timestamp with time zone"]
+  ],
+  "sizes": [
+    ["sealed", null, "none: the local copy of a sealed event; the schema has no CHECK on its size"]
+  ],
+  "unsized": [
+    "author_sig"
+  ]
+}

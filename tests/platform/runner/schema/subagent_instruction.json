@@ -1,0 +1,22 @@
+{
+  "columns": [
+    ["operation_id", "uuid"],
+    ["child_session_id", "uuid"],
+    ["parent_session_id", "uuid"],
+    ["actor_id", "uuid"],
+    ["created_at", "timestamp with time zone"],
+    ["delivered_at", "timestamp with time zone"],
+    ["accepted_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"],
+    ["turn_floor", "integer"],
+    ["turn_ceiling", "integer"],
+    ["ceiling_message", "text"],
+    ["result_message", "text"],
+    ["requested_model", "text"]
+  ],
+  "unsized": [
+    "ceiling_message",
+    "result_message",
+    "requested_model"
+  ]
+}

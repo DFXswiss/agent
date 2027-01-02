@@ -13,6 +13,13 @@
     ["assignee_id", "uuid"],
     ["topic_id", "uuid"]
   ],
+  "unsized": [
+    "state",
+    "status",
+    "urgency",
+    "category",
+    "reason"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [

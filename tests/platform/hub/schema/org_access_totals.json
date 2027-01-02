@@ -16,6 +16,9 @@
     ["run_after", "uuid"],
     ["run_counts", "jsonb"]
   ],
+  "unsized": [
+    "run_counts"
+  ],
   "primary_key": ["org_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

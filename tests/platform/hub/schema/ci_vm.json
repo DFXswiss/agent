@@ -4,6 +4,9 @@
     ["session_id", "uuid"],
     ["recorded_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["vm_id", 252, "check: char_length <= 63 characters"]
+  ],
   "primary_key": ["vm_id", "session_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

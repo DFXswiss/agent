@@ -5,6 +5,9 @@
     ["set_by", "uuid"],
     ["set_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["name", 40, "check: pattern of at most 40 characters"]
+  ],
   "primary_key": ["name"],
   "unique": [
     "name, org_id"

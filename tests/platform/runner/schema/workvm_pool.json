@@ -1,0 +1,19 @@
+{
+  "columns": [
+    ["lima_name", "text"],
+    ["slot", "integer"],
+    ["image", "text"],
+    ["memory_mib", "integer"],
+    ["state", "text"],
+    ["created_at", "timestamp with time zone"],
+    ["ready_at", "timestamp with time zone"],
+    ["disk_gib", "integer"]
+  ],
+  "sizes": [
+    ["state", 8, "check: one of 2 values"]
+  ],
+  "unsized": [
+    "lima_name",
+    "image"
+  ]
+}

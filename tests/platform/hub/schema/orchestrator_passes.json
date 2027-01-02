@@ -14,6 +14,15 @@
     ["last_at", "timestamp with time zone"],
     ["last_session", "uuid"]
   ],
+  "sizes": [
+    ["cause", 8, "check: one of 2 values"],
+    ["last_cause", 8, "check: one of 2 values"]
+  ],
+  "unsized": [
+    "event_tasks",
+    "event_kinds",
+    "led_tasks"
+  ],
   "unique": [
     "pass_id) WHERE (pass_id IS NOT NULL",
     "last_pass) WHERE (last_pass IS NOT NULL"

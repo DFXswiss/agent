@@ -8,6 +8,13 @@
     ["updated_at", "timestamp with time zone"],
     ["updated_by", "uuid"]
   ],
+  "sizes": [
+    ["device_kind", 8, "check: one of 2 values"],
+    ["field", 65, "check: pattern of at most 65 characters"]
+  ],
+  "unsized": [
+    "value"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [

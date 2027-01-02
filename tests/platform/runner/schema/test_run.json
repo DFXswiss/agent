@@ -1,0 +1,38 @@
+{
+  "columns": [
+    ["run_id", "text"],
+    ["operation_id", "uuid"],
+    ["session_id", "uuid"],
+    ["task_id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["workvm_id", "text"],
+    ["kind", "text"],
+    ["command", "text"],
+    ["cwd", "text"],
+    ["size", "text"],
+    ["timeout_seconds", "integer"],
+    ["digest", "text"],
+    ["state", "text"],
+    ["started_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"],
+    ["result", "jsonb"],
+    ["resources", "jsonb"],
+    ["cpus", "integer"],
+    ["placement_id", "uuid"]
+  ],
+  "sizes": [
+    ["run_id", 15, "check: pattern of at most 15 characters"],
+    ["state", 9, "check: one of 6 values"]
+  ],
+  "unsized": [
+    "workvm_id",
+    "kind",
+    "command",
+    "cwd",
+    "size",
+    "digest",
+    "result",
+    "resources"
+  ]
+}

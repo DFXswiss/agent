@@ -1,0 +1,43 @@
+{
+  "columns": [
+    ["session_id", "uuid"],
+    ["task_id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["due_at", "timestamp with time zone"],
+    ["archive_sha256", "text"],
+    ["last_at", "timestamp with time zone"],
+    ["attempts", "integer"],
+    ["next_at", "timestamp with time zone"],
+    ["restored_object_id", "uuid"],
+    ["restore_audit", "jsonb"],
+    ["restore_started", "boolean"],
+    ["restore_failed", "boolean"],
+    ["checkpoint_state", "text"],
+    ["impossible_reason", "text"],
+    ["impossible_turns", "integer"],
+    ["impossible_vm_id", "text"],
+    ["checkpoint_refs", "jsonb"],
+    ["archive_state", "text"],
+    ["turn_ended", "boolean"],
+    ["due_seq", "bigint"],
+    ["rest_reported", "text"],
+    ["workspace_state", "text"],
+    ["terminal_attaches", "integer"],
+    ["terminal_open", "boolean"],
+    ["recheck", "boolean"]
+  ],
+  "sizes": [
+    ["archive_sha256", 64, "check: pattern of at most 64 characters"],
+    ["checkpoint_state", 11, "check: one of 9 values"],
+    ["archive_state", 11, "check: one of 6 values"]
+  ],
+  "unsized": [
+    "restore_audit",
+    "impossible_reason",
+    "impossible_vm_id",
+    "checkpoint_refs",
+    "rest_reported",
+    "workspace_state"
+  ]
+}

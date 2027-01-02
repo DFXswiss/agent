@@ -1,0 +1,25 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["box_id", "text"],
+    ["mac_id", "text"],
+    ["method", "text"],
+    ["started_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"],
+    ["outcome", "text"],
+    ["mdm_command", "text"],
+    ["mdm_sent_at", "timestamp with time zone"],
+    ["package_command", "text"],
+    ["confirmed_at", "timestamp with time zone"]
+  ],
+  "sizes": [
+    ["method", 7, "check: one of 2 values"],
+    ["outcome", 6, "check: one of 2 values"]
+  ],
+  "unsized": [
+    "box_id",
+    "mac_id",
+    "mdm_command",
+    "package_command"
+  ]
+}

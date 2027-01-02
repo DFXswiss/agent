@@ -15,6 +15,12 @@
     ["reason", "text"],
     ["removed_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["reason", 15, "check: one value"]
+  ],
+  "unsized": [
+    "kind"
+  ],
   "primary_key": ["scope_id", "scope_seq"],
   "writer": ["SELECT"],
   "append_only": true,

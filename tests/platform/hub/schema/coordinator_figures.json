@@ -14,6 +14,14 @@
     ["computed_at", "timestamp with time zone"],
     ["figures", "jsonb"]
   ],
+  "sizes": [
+    ["question", 64, "check: pattern of at most 64 characters"],
+    ["state", 8, "check: one of 3 values"]
+  ],
+  "unsized": [
+    "tasks",
+    "figures"
+  ],
   "unique": [
     "wg_id, question"
   ],

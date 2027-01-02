@@ -68,6 +68,26 @@ def test_tables_and_columns_equal_the_specification(owner: psycopg.Connection[An
         assert actual[table] == columns, table
 
 
+def test_a_size_a_check_enforces_names_a_column_with_a_check(owner: psycopg.Connection[Any]) -> None:
+    """KONZEPT E-111, ADR-5855: a table file that gives a CHECK as the reason of a column's largest value (`sizes`,
+    `check: ...`) names a column a CHECK constraint of the migrated schema covers. The static guard
+    `tests/platform/test_column_sizes.py` trusts that reason; what the CHECK says is for the review."""
+    rows = owner.execute(
+        "SELECT c.relname, a.attname FROM pg_constraint k"
+        " JOIN pg_class c ON c.oid = k.conrelid JOIN pg_namespace n ON n.oid = c.relnamespace"
+        " JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = ANY (k.conkey)"
+        " WHERE n.nspname = 'hub' AND k.contype = 'c'"
+    ).fetchall()
+    checked = {(str(table), str(column)) for table, column in rows}
+    declared = {
+        (name, column)
+        for name, table in schema_tables.TABLES.items()
+        for column, _number, reason in table.sizes
+        if reason.startswith("check: ")
+    }
+    assert sorted(declared - checked) == []
+
+
 def test_the_one_view_reads_two_tables_of_its_columns(owner: psycopg.Connection[Any]) -> None:
     """`hub.audit_count` (migration 20261227073011_audit_count_closed): both tables have its columns and only the owner
     writes them."""

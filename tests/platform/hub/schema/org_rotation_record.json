@@ -13,6 +13,13 @@
     ["author_key", "bytea"],
     ["created_at", "timestamp with time zone"]
   ],
+  "unsized": [
+    "kind",
+    "header_text",
+    "ct",
+    "sig",
+    "author_key"
+  ],
   "primary_key": ["org_id", "user_id", "rotation_id", "credential_id"],
   "writer": ["SELECT", "INSERT", "DELETE"],
   "notes": {

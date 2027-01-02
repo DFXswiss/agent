@@ -6,6 +6,9 @@
     ["task_id", "uuid"],
     ["at", "timestamp with time zone"]
   ],
+  "unsized": [
+    "tag"
+  ],
   "primary_key": ["wg_id", "epoch", "tag", "task_id"],
   "indexes": ["(wg_id, epoch, tag, at, task_id)"],
   "writer": ["SELECT"],

@@ -12,6 +12,9 @@
     ["session_id", "uuid"],
     ["released_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["head_sha", 64, "check: pattern of at most 64 characters"]
+  ],
   "unique": [
     "repo_id, number, head_sha, account_id, person_id",
     "repo_id, number, head_sha, person_id) WHERE (account_id IS NULL"

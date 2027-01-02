@@ -26,6 +26,17 @@
     ["ended_at", "timestamp with time zone"],
     ["base_url", "text"]
   ],
+  "sizes": [
+    ["name", 40, "check: pattern of at most 40 characters"],
+    ["command", 16384, "check: length <= 4096 characters"],
+    ["cwd", 1020, "check: length <= 255 characters"],
+    ["state", 9, "check: one of 7 values"],
+    ["reason", 64, "check: pattern of at most 64 characters"],
+    ["counts", 1600, "check: size <= 400"],
+    ["url", 16384, "check: length <= 4096 characters"],
+    ["posted", 1600, "check: length <= 400 characters"],
+    ["base_url", 16384, "check: length <= 4096 characters (NOT VALID: rows older than the check are not judged)"]
+  ],
   "plaintext_allowed": [
     "base_url",
     "command",

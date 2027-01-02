@@ -7,6 +7,9 @@
     ["resolved", "bigint"],
     ["flow", "jsonb"]
   ],
+  "unsized": [
+    "flow"
+  ],
   "primary_key": ["topic_id", "wg_id", "bucket"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {

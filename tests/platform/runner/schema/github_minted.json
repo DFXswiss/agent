@@ -1,0 +1,10 @@
+{
+  "columns": [
+    ["owner_id", "uuid"],
+    ["token_sha256", "text"],
+    ["minted_at", "timestamp with time zone"]
+  ],
+  "sizes": [
+    ["token_sha256", 64, "check: pattern of at most 64 characters"]
+  ]
+}

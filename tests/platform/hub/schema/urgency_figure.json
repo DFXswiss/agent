@@ -6,6 +6,9 @@
     ["measured_at", "timestamp with time zone"],
     ["computed_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["variant", 7, "check: one of 3 values"]
+  ],
   "primary_key": ["org_id", "variant"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

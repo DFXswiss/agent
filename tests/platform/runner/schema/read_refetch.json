@@ -1,0 +1,13 @@
+{
+  "columns": [
+    ["scope_id", "uuid"],
+    ["task_tag", "bytea"],
+    ["from_seq", "bigint"],
+    ["upto_seq", "bigint"],
+    ["title_seq", "bigint"],
+    ["agent_name_seq", "bigint"]
+  ],
+  "sizes": [
+    ["task_tag", 32, "check: octet_length = 32"]
+  ]
+}

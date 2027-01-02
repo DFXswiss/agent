@@ -4,6 +4,9 @@
     ["label", "text"],
     ["bucket", "timestamp with time zone"]
   ],
+  "unsized": [
+    "label"
+  ],
   "primary_key": ["device_id", "label", "bucket"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {

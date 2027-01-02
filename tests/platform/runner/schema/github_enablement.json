@@ -1,0 +1,6 @@
+{
+  "columns": [
+    ["identity_id", "uuid"],
+    ["wg_id", "uuid"]
+  ]
+}

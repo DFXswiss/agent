@@ -1,0 +1,10 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["body", "jsonb"],
+    ["sharers", "integer"]
+  ],
+  "unsized": [
+    "body"
+  ]
+}

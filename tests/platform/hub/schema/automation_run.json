@@ -15,6 +15,13 @@
     ["acted_as", "uuid"],
     ["at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["event_key", 193, "check: pattern of at most 193 characters"],
+    ["outcome", 11, "check: one of 9 values"]
+  ],
+  "unsized": [
+    "trigger"
+  ],
   "primary_key": ["id"],
   "writer": ["SELECT", "INSERT"],
   "notes": {

@@ -23,6 +23,23 @@
     ["linked_base_sha", "text"],
     ["workflow_name", "text"]
   ],
+  "sizes": [
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["workflow_file", 1024, "check: octet_length <= 1024"],
+    ["status", 32, "check: pattern of at most 32 characters"],
+    ["conclusion", 32, "check: pattern of at most 32 characters"],
+    ["fact_digest", 32, "check: octet_length = 32"],
+    ["source", 8, "check: one of 3 values"],
+    ["owner", 39, "check: pattern of at most 39 characters"],
+    ["event", 64, "check: pattern of at most 64 characters"],
+    ["head_branch", 255, "check: octet_length <= 255"],
+    ["linked_head_sha", 64, "check: pattern of at most 64 characters"],
+    ["linked_base_sha", 64, "check: pattern of at most 64 characters"],
+    ["workflow_name", 1024, "check: octet_length <= 1024"]
+  ],
+  "unsized": [
+    "linked_numbers"
+  ],
   "plaintext_allowed": ["head_branch", "workflow_name"],
   "primary_key": ["id", "attempt", "owner"],
   "indexes": [

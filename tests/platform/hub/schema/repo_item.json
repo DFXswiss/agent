@@ -19,5 +19,18 @@
     ["links", "jsonb"],
     ["superseded_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["state", 6, "check: one of 3 values"],
+    ["class", 10, "check: one of 7 values"],
+    ["ci", 7, "check: one of 4 values"],
+    ["mergeable", 8, "check: one of 3 values"],
+    ["review", 17, "check: one of 4 values"]
+  ],
+  "unsized": [
+    "tag",
+    "sealed",
+    "fp",
+    "links"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"]
 }

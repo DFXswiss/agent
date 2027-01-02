@@ -10,6 +10,11 @@
     ["failed_at", "timestamp with time zone"],
     ["failure", "text"]
   ],
+  "sizes": [
+    ["branch", 255, "check: octet_length <= 255"],
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["failure", 64, "check: pattern of at most 64 characters"]
+  ],
   "plaintext_allowed": [
     "repo_id",
     "branch"

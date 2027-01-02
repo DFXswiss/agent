@@ -22,6 +22,17 @@
     ["base_sha", "text"],
     ["basis", "text"]
   ],
+  "sizes": [
+    ["head_sha", 64, "check: pattern of at most 64 characters"],
+    ["base", 1020, "check: length <= 255 characters"],
+    ["digest", 12, "check: pattern of at most 12 characters"],
+    ["invalid", 560, "check: length <= 140 characters"],
+    ["state", 5, "check: one of 2 values"],
+    ["reason", 10, "check: one of 3 values"],
+    ["posted", 1600, "check: length <= 400 characters"],
+    ["base_sha", 64, "check: pattern of at most 64 characters (NOT VALID: rows older than the check are not judged)"],
+    ["basis", 15, "check: one of 2 values"]
+  ],
   "indexes": [
     "(task_id) WHERE (state = 'open'::text)"
   ],

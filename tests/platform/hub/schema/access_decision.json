@@ -15,6 +15,15 @@
     ["applied", "boolean"],
     ["decided_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["trigger", 32, "check: pattern of at most 32 characters"],
+    ["kind", 12, "check: one of 3 values"],
+    ["source", 6, "check: one of 3 values"],
+    ["chosen", 512, "check: char_length <= 128 characters"],
+    ["wait", null, "none: the wait of an access decision; the CHECK names only its JSON type"],
+    ["reason", 64, "check: pattern of at most 64 characters"],
+    ["candidates", null, "none: the candidates of an access decision; the CHECK names only its JSON type"]
+  ],
   "unique": [
     "session_id, seq"
   ],

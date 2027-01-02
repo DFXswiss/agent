@@ -17,6 +17,19 @@
     ["act", "jsonb"],
     ["envelope", "jsonb"]
   ],
+  "sizes": [
+    ["method", 6, "check: one of 4 values"],
+    ["route", 256, "check: octet_length <= 256"],
+    ["target", 1024, "check: octet_length <= 1024"],
+    ["request_sha256", 32, "check: octet_length = 32"],
+    ["outcome", 9, "check: one of 2 values"]
+  ],
+  "unsized": [
+    "fields",
+    "proven_by",
+    "act",
+    "envelope"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [

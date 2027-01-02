@@ -15,6 +15,15 @@
     ["branch_sha", "text"],
     ["checked_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["branch", 255, "check: octet_length <= 255"],
+    ["state", 11, "check: one of 3 values"],
+    ["via", 12, "check: one of 2 values"],
+    ["reason", 20, "check: one of 6 values"],
+    ["merge_sha", 64, "check: pattern of at most 64 characters"],
+    ["carrier_sha", 64, "check: pattern of at most 64 characters"],
+    ["branch_sha", 64, "check: pattern of at most 64 characters"]
+  ],
   "indexes": [
     "(repo_id, branch, number) WHERE (state = 'outstanding'::text)"
   ],

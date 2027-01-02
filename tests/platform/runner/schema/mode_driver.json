@@ -1,0 +1,16 @@
+{
+  "columns": [
+    ["task_id", "uuid"],
+    ["mode", "text"],
+    ["step", "text"],
+    ["counters", "jsonb"],
+    ["next_at", "timestamp with time zone"],
+    ["updated_at", "timestamp with time zone"],
+    ["wake_ref", "uuid"]
+  ],
+  "unsized": [
+    "mode",
+    "step",
+    "counters"
+  ]
+}

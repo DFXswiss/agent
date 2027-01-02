@@ -8,6 +8,11 @@
     ["acts", "jsonb"],
     ["changed_at", "timestamp with time zone"]
   ],
+  "unsized": [
+    "state",
+    "head_sha",
+    "acts"
+  ],
   "primary_key": ["pull_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

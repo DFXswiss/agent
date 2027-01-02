@@ -13,6 +13,11 @@
     ["chf_per_usd_e8", "bigint"],
     ["amount_micro_chf", "bigint"]
   ],
+  "sizes": [
+    ["kind", 8, "check: one of 6 values"],
+    ["reason", 2000, "check: char_length <= 500 characters"],
+    ["actor", 8, "check: one of 3 values"]
+  ],
   "primary_key": ["org_id", "n"],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,

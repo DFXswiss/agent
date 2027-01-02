@@ -1,0 +1,6 @@
+{
+  "columns": [
+    ["scope_id", "uuid"],
+    ["scope_seq", "bigint"]
+  ]
+}

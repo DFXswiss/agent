@@ -13,6 +13,9 @@
     ["writes", "smallint"],
     ["created_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["outcome", 20, "check: one of 8 values"]
+  ],
   "closed": [
     ["outcome", ["given", "review_not_connected", "review_no_access", "review_refused", "review_stale", "review_invalid", "review_unreachable", "review_facts_missing"]]
   ],

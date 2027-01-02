@@ -13,6 +13,14 @@
     ["becomes", "text"],
     ["milliseconds", "double precision"]
   ],
+  "sizes": [
+    ["list", 14, "check: one of 2 values"],
+    ["entry", 1024, "check: octet_length <= 1024"],
+    ["report", 4096, "check: octet_length <= 4096"],
+    ["verdict", 4, "check: one of 2 values"],
+    ["was", 4096, "check: octet_length <= 4096"],
+    ["becomes", 4096, "check: octet_length <= 4096"]
+  ],
   "primary_key": ["run_id", "list", "entry"],
   "indexes": [
     "(job_id)",

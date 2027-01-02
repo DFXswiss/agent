@@ -11,6 +11,13 @@
     ["worked_at", "jsonb"],
     ["operations_waiting", "jsonb"]
   ],
+  "unsized": [
+    "hub_instance",
+    "inbox_drained",
+    "reported_states",
+    "worked_at",
+    "operations_waiting"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "triggers": [
     ["device_presence_kept", "O", ["row", "before", "delete", "update"], "device_presence_kept"],

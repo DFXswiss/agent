@@ -11,6 +11,11 @@
     ["mark", "text"],
     ["shown_at", "timestamp with time zone"]
   ],
+  "unsized": [
+    "window",
+    "severity",
+    "mark"
+  ],
   "primary_key": ["owner_id", "window"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {

@@ -9,6 +9,9 @@
     ["booked_at", "timestamp with time zone"],
     ["updated_at", "timestamp with time zone"]
   ],
+  "unsized": [
+    "invite_id"
+  ],
   "primary_key": ["org_id", "invite_id", "day"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

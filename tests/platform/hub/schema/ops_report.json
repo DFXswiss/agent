@@ -11,6 +11,15 @@
     ["changed_at", "timestamp with time zone"],
     ["passed_tests", "jsonb"]
   ],
+  "sizes": [
+    ["kind", 10, "check: one of 7 values"],
+    ["state", 32, "check: pattern of at most 32 characters"],
+    ["colour", 6, "check: one of 4 values"]
+  ],
+  "unsized": [
+    "value",
+    "passed_tests"
+  ],
   "primary_key": ["source_id", "kind"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

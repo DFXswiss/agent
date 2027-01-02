@@ -6,6 +6,9 @@
     ["granted_seq", "integer"],
     ["granted_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["access", 5, "check: one of 2 values"]
+  ],
   "indexes": [
     "(granted_at DESC, wg_id)"
   ],

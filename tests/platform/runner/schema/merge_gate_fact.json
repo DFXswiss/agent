@@ -1,0 +1,26 @@
+{
+  "columns": [
+    ["seq", "bigint"],
+    ["wg_id", "uuid"],
+    ["kind", "text"],
+    ["session_tag", "text"],
+    ["repo", "text"],
+    ["number", "bigint"],
+    ["head_sha", "text"],
+    ["outcome", "text"],
+    ["profile", "text"],
+    ["sha", "text"],
+    ["created_at", "timestamp with time zone"]
+  ],
+  "sizes": [
+    ["kind", 7, "check: one of 2 values"],
+    ["session_tag", 64, "check: pattern of at most 64 characters"],
+    ["outcome", 8, "check: one of 2 values"]
+  ],
+  "unsized": [
+    "repo",
+    "head_sha",
+    "profile",
+    "sha"
+  ]
+}

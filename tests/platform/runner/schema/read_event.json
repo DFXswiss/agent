@@ -1,0 +1,27 @@
+{
+  "columns": [
+    ["event_id", "uuid"],
+    ["kind", "text"],
+    ["org_id", "uuid"],
+    ["scope", "text"],
+    ["scope_id", "uuid"],
+    ["scope_seq", "bigint"],
+    ["task_id", "uuid"],
+    ["ref", "uuid"],
+    ["author_id", "uuid"],
+    ["ts", "text"],
+    ["received_at", "text"],
+    ["author_sig", "text"],
+    ["sealed", "jsonb"]
+  ],
+  "sizes": [
+    ["kind", 17, "check: one of 6 values"],
+    ["scope", 3, "check: one of 2 values"],
+    ["sealed", null, "none: the local copy of a sealed event; the schema has no CHECK on its size"]
+  ],
+  "unsized": [
+    "ts",
+    "received_at",
+    "author_sig"
+  ]
+}

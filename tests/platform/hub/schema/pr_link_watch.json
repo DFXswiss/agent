@@ -19,6 +19,17 @@
     ["number", "integer"],
     ["text_mark", "text"]
   ],
+  "sizes": [
+    ["state", 8, "check: one of 5 values"],
+    ["conflict_key", 172, "check: length = 43 characters"],
+    ["told_key", 172, "check: length = 43 characters"],
+    ["reason", 16, "check: one of 14 values"],
+    ["text_mark", 64, "check: pattern of at most 64 characters"]
+  ],
+  "unsized": [
+    "tag",
+    "text_codes"
+  ],
   "primary_key": ["wg_id", "epoch", "tag"],
   "indexes": [
     "(wg_id, epoch, tag COLLATE \"C\") WHERE ((repo_id IS NOT NULL) AND (state <> 'merged'::text))",

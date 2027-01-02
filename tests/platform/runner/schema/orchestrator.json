@@ -1,0 +1,23 @@
+{
+  "columns": [
+    ["session_id", "uuid"],
+    ["pairing_id", "uuid"],
+    ["state", "text"],
+    ["registered_at", "timestamp with time zone"],
+    ["handed_over_at", "timestamp with time zone"],
+    ["claim", "text"],
+    ["claim_outcome", "text"],
+    ["confirmed_vm_id", "text"],
+    ["held_vm_id", "text"],
+    ["held_since", "timestamp with time zone"]
+  ],
+  "sizes": [
+    ["state", 11, "check: one of 3 values"],
+    ["claim", 7, "check: one of 2 values"]
+  ],
+  "unsized": [
+    "claim_outcome",
+    "confirmed_vm_id",
+    "held_vm_id"
+  ]
+}

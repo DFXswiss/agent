@@ -5,6 +5,9 @@
     ["created_at", "timestamp with time zone"],
     ["disabled_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["kind", 6, "check: one of 2 values"]
+  ],
   "closed": [
     ["kind", ["user", "device"]]
   ],

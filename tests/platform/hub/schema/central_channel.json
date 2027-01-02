@@ -5,6 +5,9 @@
     ["url", "text"],
     ["reported_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["url", 8192, "check: length <= 2048 characters"]
+  ],
   "primary_key": ["id"],
   "plaintext_allowed": [
     "url"

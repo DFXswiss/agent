@@ -7,6 +7,13 @@
     ["subject_id", "uuid"],
     ["received_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["entry_text", null, "none: the canonical text of a log entry; the schema has no CHECK on its size"]
+  ],
+  "unsized": [
+    "entry_hash",
+    "type"
+  ],
   "unique": [
     "entry_hash"
   ],

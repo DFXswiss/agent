@@ -18,6 +18,13 @@
     ["ended_at", "timestamp with time zone"],
     ["end_reason", "text"]
   ],
+  "sizes": [
+    ["vm_kind", 7, "check: one of 2 values (NOT VALID: rows older than the check are not judged)"],
+    ["vm_id", 12, "check: pattern of at most 12 characters (NOT VALID: rows older than the check are not judged)"],
+    ["enroll_hash", 32, "check: octet_length = 32"],
+    ["public_key", 32, "check: octet_length = 32"],
+    ["end_reason", 10, "check: one of 2 values"]
+  ],
   "unique": [
     "enroll_hash"
   ],

@@ -9,5 +9,8 @@
     ["position", "integer"],
     ["archived_at", "timestamp with time zone"]
   ],
+  "unsized": [
+    "conditions"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"]
 }

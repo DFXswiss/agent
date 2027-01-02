@@ -6,6 +6,9 @@
     ["moved", "bigint"],
     ["moved_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["name", 255, "check: octet_length <= 255"]
+  ],
   "primary_key": ["repo_id", "name"],
   "indexes": [
     "(repo_id, moved)"

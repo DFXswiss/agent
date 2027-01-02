@@ -10,6 +10,17 @@
     ["reason", "text"],
     ["tasks", "bigint"]
   ],
+  "sizes": [
+    ["dim", 8, "check: one of 5 values"]
+  ],
+  "unsized": [
+    "value",
+    "state",
+    "status",
+    "urgency",
+    "category",
+    "reason"
+  ],
   "primary_key": ["wg_id", "dim", "value", "state", "status", "urgency", "category", "reason"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

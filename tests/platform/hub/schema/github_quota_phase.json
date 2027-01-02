@@ -4,6 +4,10 @@
     ["state", "text"],
     ["ends_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["resource", 32, "check: pattern of at most 32 characters"],
+    ["state", 8, "check: one of 4 values"]
+  ],
   "primary_key": ["resource", "state"],
   "writer": ["SELECT", "INSERT", "DELETE"],
   "notes": {

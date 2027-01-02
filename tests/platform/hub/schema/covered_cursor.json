@@ -7,6 +7,10 @@
     ["unreadable", "jsonb"],
     ["pending", "jsonb"]
   ],
+  "unsized": [
+    "unreadable",
+    "pending"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [

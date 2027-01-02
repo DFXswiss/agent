@@ -11,6 +11,15 @@
     ["tag", "text"],
     ["number", "integer"]
   ],
+  "sizes": [
+    ["kind", 10, "check: one of 5 values"],
+    ["source", 6, "check: one of 2 values"],
+    ["review1", 7, "check: one of 4 values"],
+    ["review2", 7, "check: one of 6 values"]
+  ],
+  "unsized": [
+    "tag"
+  ],
   "primary_key": ["obligation_id", "seq"],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,

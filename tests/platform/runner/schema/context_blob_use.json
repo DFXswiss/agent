@@ -1,0 +1,9 @@
+{
+  "columns": [
+    ["sha", "text"],
+    ["task_id", "uuid"]
+  ],
+  "sizes": [
+    ["sha", 64, "check: pattern of at most 64 characters"]
+  ]
+}

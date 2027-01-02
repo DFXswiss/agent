@@ -13,6 +13,14 @@
     ["price_id", "bigint"],
     ["quantity", "bigint"]
   ],
+  "sizes": [
+    ["bearer_kind", 9, "check: one of 3 values"],
+    ["bearer_id", 252, "check: char_length <= 63 characters"],
+    ["vm_id", 252, "check: char_length <= 63 characters"],
+    ["vm_kind", 7, "check: one of 4 values"],
+    ["vm_class", 16, "check: pattern of at most 16 characters"],
+    ["resource", 6, "check: one of 5 values"]
+  ],
   "primary_key": ["hour", "device_id", "bearer_kind", "bearer_id", "vm_id", "resource", "price_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

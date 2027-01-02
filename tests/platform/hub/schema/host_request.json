@@ -18,6 +18,12 @@
     ["taken_at", "timestamp with time zone"],
     ["finished_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["type", 23, "check: one of 9 values (NOT VALID: rows older than the check are not judged)"],
+    ["state", 8, "check: one of 4 values"],
+    ["outcome", 160, "check: char_length <= 40 characters"],
+    ["sealed", null, "none: the sealed answer of a host request; the CHECK names only its JSON type"]
+  ],
   "primary_key": ["operation_id", "attempt"],
   "indexes": [
     "(owner_id, created_at) WHERE (finished_at IS NULL)",

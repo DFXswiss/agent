@@ -10,6 +10,12 @@
     ["ready_since", "timestamp with time zone"],
     ["ahead", "boolean"]
   ],
+  "sizes": [
+    ["state", 17, "check: one of 13 values"]
+  ],
+  "unsized": [
+    "reason"
+  ],
   "primary_key": ["session_id", "seq"],
   "indexes": [
     "(session_id, received_at) WHERE ((state = 'working'::text) AND (reason = 'typed_prompt'::text))",

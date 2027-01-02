@@ -1,0 +1,14 @@
+{
+  "columns": [
+    ["ticket", "text"],
+    ["seq", "bigint"],
+    ["kind", "text"],
+    ["slot", "integer"],
+    ["since", "timestamp with time zone"],
+    ["until", "timestamp with time zone"]
+  ],
+  "sizes": [
+    ["ticket", 16, "check: pattern of at most 16 characters"],
+    ["kind", 7, "check: one of 3 values"]
+  ]
+}

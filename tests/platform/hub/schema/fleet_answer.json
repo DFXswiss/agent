@@ -13,6 +13,15 @@
     ["form", "smallint"],
     ["moved", "text"]
   ],
+  "sizes": [
+    ["overview", null, "none: a prepared answer of the fleet page; the schema has no CHECK on its size"],
+    ["checks", null, "none: the prepared checks of the fleet page; the schema has no CHECK on their size"],
+    ["marks", null, "none: the prepared marks of the fleet page; the schema has no CHECK on their size"],
+    ["pages", null, "none: the prepared pages of the fleet page; the schema has no CHECK on their size"]
+  ],
+  "unsized": [
+    "moved"
+  ],
   "primary_key": ["id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

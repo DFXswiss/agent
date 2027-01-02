@@ -1,0 +1,10 @@
+{
+  "columns": [
+    ["scope", "text"],
+    ["scope_id", "uuid"],
+    ["identity_id", "uuid"]
+  ],
+  "sizes": [
+    ["scope", 3, "check: one of 2 values"]
+  ]
+}

@@ -11,6 +11,10 @@
     ["created_at", "timestamp with time zone"],
     ["updated_at", "timestamp with time zone"]
   ],
+  "sizes": [
+    ["direction", 7, "check: one of 2 values"],
+    ["filter", 800, "check: char_length <= 200 characters"]
+  ],
   "indexes": [
     "(org_id, created_at DESC, id DESC)"
   ],
