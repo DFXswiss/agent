@@ -118,7 +118,7 @@ RECEIVED_LIMIT = timedelta(minutes=10)
 ACCEPTED_LIMIT = timedelta(minutes=30)
 BATCH = 10
 """Operations (bookings) per transaction: every audited writer waits while the job expires them under the audit lock.
-Also the most tasks of a part of the comparison, whose hold `HOLD_SECONDS` bounds."""
+Also the most tasks of a part of the comparison, whose size aims at a hold of `HOLD_SECONDS`, a target and no limit."""
 HELD = 0
 """The passes of this process that ended because the audit lock stayed held (module docstring)."""
 _lock = threading.Lock()
