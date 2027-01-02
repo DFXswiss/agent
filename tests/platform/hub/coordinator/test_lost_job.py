@@ -10,7 +10,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.automerge import review_columns
+from agent_hub.automerge import hubfacts, review_columns
 from agent_hub.coordinator import machine, nextstep, store
 from agent_hub.coordinator.machine import State
 from agent_hub.crypto.encoding import format_time
@@ -815,12 +815,13 @@ def test_a_lost_rerun_is_offered_at_once_and_hidden_until_facts_from_after_the_o
         given = step(replace(red, **HELD), given, 16 * MINUTE)
         assert given.step == "checks"
     ended: dict[str, Any] = {end: True}
-    lost, at = replace(red, proven_at=NOW + 18 * MINUTE, **ended), 20 * MINUTE
+    at = 20 * MINUTE
+    lost = replace(red, proven_at=NOW + 18 * MINUTE, built_at=NOW + at, **ended)
     offered = step(lost, given, at)
     first = order_of(offered)
     assert (first.id != order_of(given).id, first.kind, first.reoffered, first.delivered_at) == (True, "rerun", 1, None)
     assert (machine.hidden(lost, offered), offered.step, offered.hidden_since) == (True, "rerun", NOW + at)
-    assert (offered.wait_reason, offered.wait_until) == (machine.RERUN_PENDING, NOW + at + machine.CHECKS_WAIT)
+    assert (offered.wait_reason, offered.wait_until) == (machine.RERUN_PENDING, NOW + at + 25 * MINUTE)
     assert State.of(offered.json(NOW)) == offered
     after = replace(lost, proven_at=NOW + 21 * MINUTE)
     proven = step(after, offered, 25 * MINUTE)
@@ -829,20 +830,43 @@ def test_a_lost_rerun_is_offered_at_once_and_hidden_until_facts_from_after_the_o
     for before in (lost, after):
         assert order_of(step(replace(before, rerun=((5, 2),)), offered, 25 * MINUTE)).kind == "fix_checks"
         assert order_of(step(replace(before, ci="success", rerun=()), offered, 25 * MINUTE)).kind == "closing"
-    # not without an end: then the same job is on offer without that proof, until a pass has it
+    # not without an end where nobody knows the attempts: then the same job is on offer without that proof, until a pass
+    # has it
     late = at + machine.CHECKS_WAIT + MINUTE
-    over = step(lost, offered, late)
+    over = step(replace(lost, **UNREAD), offered, late)
     for shown_ in (over, step(lost, over, late + 10 * MINUTE)):
         assert (order_of(shown_).id, order_of(shown_).unproven, shown_.hidden_since) == (first.id, True, None)
         assert not store.proved(order_of(shown_))  # so the device gets it
     assert not order_of(step(replace(lost, proven_at=NOW + late), over, late + MINUTE)).unproven
 
 
+@pytest.mark.parametrize("end", ["lost", "gone"])
+def test_a_lost_rerun_is_shown_although_github_sends_nothing_after_its_offer(end: str) -> None:
+    """As at night: the facts are built again and again, and the time they prove stands still. Red on the old state:
+    the job was hidden for six hours. Facts built less than 15 minutes after the offer do not show it, whatever its
+    age."""
+    red, given = _rerun_given()
+    ended: dict[str, Any] = {end: True}
+    quiet = replace(red, proven_at=NOW + 2 * MINUTE, **ended)
+    kept = offered = step(replace(quiet, built_at=NOW + 20 * MINUTE), given, 20 * MINUTE)
+    for built, minutes in ((20, 21), (25, 30), (34, 35), (34, 44)):
+        kept = step(replace(quiet, built_at=NOW + built * MINUTE), kept, minutes * MINUTE)
+        assert (order_of(kept).id, kept.hidden_since) == (order_of(offered).id, NOW + 20 * MINUTE)
+        assert (kept.wait_reason, kept.wait_until) == (machine.RERUN_PENDING, NOW + 45 * MINUTE)
+    # usable facts are never older than this, so the named end holds
+    assert timedelta(seconds=hubfacts.MAX_AGE_S) == machine.FACTS_AGE
+    later = replace(quiet, built_at=NOW + 35 * MINUTE)
+    found = step(later, kept, 45 * MINUTE)
+    assert (order_of(found).id, order_of(found).delivered_at) == (order_of(offered).id, None)
+    assert (found.hidden_since, found.wait_reason, order_of(found).unproven) == (None, None, False)
+    assert order_of(step(replace(later, rerun=((5, 2),)), kept, 45 * MINUTE)).kind == "fix_checks"
+
+
 @pytest.mark.usefixtures("leads")
 def test_a_lost_rerun_is_judged_by_the_time_its_facts_prove(ops: Ops) -> None:
-    """From the stored rows (`hub.core_pull_facts.proven_at`), by the pass, the device's list and the next step. Red on
-    the old state: facts built after the loss, but proven only until before it, gave the next session the first attempt
-    again."""
+    """From the stored rows (`hub.core_pull_facts`: `proven_at` and `built_at`), by the pass, the device's list and the
+    next step. Red on the old state: facts built after the loss, but proven only until before it, gave the next session
+    the first attempt again; and later, while that time stood still, the job was hidden for six hours."""
     now = _now(ops)
     task, session = _on(ops)
     repo = _pull(ops, task)
@@ -881,12 +905,21 @@ def test_a_lost_rerun_is_judged_by_the_time_its_facts_prove(ops: Ops) -> None:
     with transaction(ops.hub.pool) as connection:
         work = nextstep.read(connection, stored.facts(connection, [ident], records=True), at)[ident].work
     assert (work["kind"], work["step"]) == ("waiting", machine.RERUN_PENDING)
-    # facts built after the offer, but from before it, prove nothing either
+    assert work["until"] == format_time(at + 25 * MINUTE)
+    # facts built soon after the offer, but from before it, prove nothing either
     assert swept(now + 23 * MINUTE, now + 20 * MINUTE)["id"] == again["id"]
     assert (listed(now + 23 * MINUTE), _driver(ops, task)["wait_reason"]) == (set(), machine.RERUN_PENDING)
     built(now + 25 * MINUTE, now + 22 * MINUTE)
     assert listed(now + 25 * MINUTE) == {UUID(again["id"])}  # no pass ran yet
     assert swept(now + 25 * MINUTE, now + 22 * MINUTE)["id"] == again["id"]
+    assert _driver(ops, task).get("hidden_since") is None
+    # where GitHub sends nothing that time stands still: facts built 15 minutes after the offer prove it as well
+    assert swept(now + 35 * MINUTE, now + 20 * MINUTE)["id"] == again["id"]
+    assert (listed(now + 35 * MINUTE), _driver(ops, task)["wait_reason"]) == (set(), machine.RERUN_PENDING)
+    assert listed(now + 37 * MINUTE) == set()  # the age of the offer alone proves nothing
+    built(now + 37 * MINUTE, now + 20 * MINUTE)
+    assert listed(now + 37 * MINUTE) == {UUID(again["id"])}
+    assert swept(now + 37 * MINUTE, now + 20 * MINUTE)["id"] == again["id"]
     assert _driver(ops, task).get("hidden_since") is None
 
 
@@ -916,10 +949,10 @@ def test_a_rerun_offered_after_its_loss_outlives_the_session_after_it() -> None:
     offered = step(replace(red, lost=True, lost_at=NOW + 354 * MINUTE), given, 355 * MINUTE)
     assert (order_of(offered).reoffered, order_of(offered).delivered_at) == (1, None)
     kept = step(replace(red, starting=True), offered, 359 * MINUTE)
-    kept = step(red, kept, 366 * MINUTE)
+    kept = step(replace(red, built_at=NOW + 365 * MINUTE), kept, 366 * MINUTE)
     assert (order_of(kept).id, kept.wait_reason) == (order_of(offered).id, machine.RERUN_PENDING)
-    over = order_of(step(red, kept, 355 * MINUTE + machine.CHECKS_WAIT + MINUTE))
-    assert (over.id, over.delivered_at, over.unproven) == (order_of(offered).id, None, True)
+    found = step(replace(red, built_at=NOW + 371 * MINUTE), kept, 372 * MINUTE)
+    assert (order_of(found).id, order_of(found).delivered_at, found.wait_reason) == (order_of(offered).id, None, None)
 
 
 @pytest.mark.parametrize("end", ["lost", "gone"])
@@ -1124,7 +1157,7 @@ def test_a_rerun_lost_long_after_its_delivery_is_offered_again(end: str) -> None
     ended: dict[str, Any] = {end: True}
     offered = step(replace(red, proven_at=NOW + at, **ended), given, at + 20 * MINUTE)
     assert (order_of(offered).kind, order_of(offered).reoffered) == ("rerun", 1)
-    assert offered.wait_until == NOW + at + 20 * MINUTE + machine.CHECKS_WAIT
+    assert offered.wait_until == NOW + at + 45 * MINUTE
 
 
 def test_the_findings_of_review_1_wait_for_no_delivered_rerun() -> None:
@@ -1167,8 +1200,8 @@ def test_a_conflict_that_ends_without_a_new_head_leaves_a_hidden_rerun_its_retry
 
 
 def test_a_chain_of_lost_reruns_without_a_proof_ends_with_the_last_offer() -> None:
-    """Every session fails and the facts never prove more than the time before its loss: each offer waits its own six
-    hours, and after the last one the fix comes as for a job that was proven red all the time."""
+    """Every session fails and nobody can read the attempts after each offer: each waits its own six hours, and
+    after the last one the fix comes as for a job that was proven red all the time."""
     red, kept = _rerun_given()
     at, reran = timedelta(), kept.reran
     for offers in range(1, machine.REOFFERS + 1):
@@ -1177,7 +1210,7 @@ def test_a_chain_of_lost_reruns_without_a_proof_ends_with_the_last_offer() -> No
         offered = step(lost, kept, at)
         assert (order_of(offered).reoffered, offered.hidden_since) == (offers, NOW + at)
         at += machine.CHECKS_WAIT + MINUTE
-        over = step(lost, offered, at)
+        over = step(replace(lost, **UNREAD), offered, at)
         assert (order_of(over).id, order_of(over).unproven, over.reran) == (order_of(offered).id, True, reran)
         kept = replace(over, order=replace(order_of(over), delivered_at=NOW + at, session_id=OLD))
     assert order_of(step(replace(red, gone=True), kept, at + 20 * MINUTE)).kind == "fix_checks"

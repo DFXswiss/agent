@@ -400,16 +400,17 @@ def rows_waited(
     if not asked:
         return set()
     params = ([one[0] for one in asked], [one[1].repo for one in asked], [one[1].number for one in asked])
-    found: dict[tuple[UUID, str, int, str], tuple[str, machine.Runs, datetime | None]] = {}
+    found: dict[tuple[UUID, str, int, str], tuple[str, machine.Runs, tuple[datetime | None, datetime | None]]] = {}
     for task, repo, number, head, proven, read, *built in connection.execute(_ROWS_NOW, params).fetchall():
         kept = built[1] if read and hubfacts.fresh((head, *built), now, repo=str(repo)) else None
-        found[task, str(repo), int(number), str(head)] = (checks_of(kept, triage), triage_of(kept, triage)[0], proven)
+        red = triage_of(kept, triage)[0]
+        found[task, str(repo), int(number), str(head)] = (checks_of(kept, triage), red, (proven, built[3]))
     waits: set[UUID] = set()
     for task, state, order in asked:
         key = (task, str(state.repo), cast(int, state.number), order.head)
-        ci, red, proven = found.get(key, ("pending", (), None))
+        ci, red, times = found.get(key, ("pending", (), (None, None)))
         named = ci == "failure" and bool(set(order.runs) & set(red))
-        if (ci == machine.ROWS_OPEN) if machine.rows_job(order) else (named and machine.proves(order, proven)):
+        if (ci == machine.ROWS_OPEN) if machine.rows_job(order) else (named and machine.proves(order, *times)):
             waits.add(order.id)
     return waits
 
@@ -1864,6 +1865,7 @@ def _facts_of(
         # run is judged by the task's subagents ("A review that runs or ended", test (a) of 2026-12-23)
         gone=ended,
         proven_at=None if kept is None else pull[32],
+        built_at=None if kept is None else pull[16],
         helpers_read=True,
         helper_busy_since=busy_since,
         helper_quiet_since=quiet_since,

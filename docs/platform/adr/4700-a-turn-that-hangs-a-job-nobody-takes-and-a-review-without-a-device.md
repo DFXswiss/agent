@@ -106,6 +106,8 @@ There is no feature switch.
       A red head whose triage did not read waits for it there as well, until the same end.
     - A job `rerun` no session got yet is hidden while nobody knows the red attempts (`machine.hidden`): no device gets it and no session is started for it.
       One offered again after its loss is hidden also until facts from after that offer name the run as red (`machine.proves`): its session may have started the retry just before it was lost, and GitHub's events come late.
+      The time until which facts prove GitHub's state stands still while GitHub sends nothing, as at night, so facts built at least `RERUN_WAIT` (15 minutes) after that offer count as well when they still name the run as red.
+      The hub builds usable facts anew within 10 minutes (`machine.FACTS_AGE`), so while it reads the head as red the job is shown 25 minutes after the offer at the latest, and the wait names that end.
       This is the only wait for that later proof, so the loss itself is judged without it.
       The job keeps its ID and is shown once it has the proof; the wait has the reason `rerun_pending` and ends six hours after the pass that hid the job, or after `LIGHT_WAIT` where nothing makes the checks green.
       Then the job is on offer without that proof, as before this rule, until a pass has it (`machine.Order.unproven`); only after such a pass can six new hours begin.

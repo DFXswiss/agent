@@ -151,8 +151,8 @@ such as a conflict or a row refused since, is ordered at once, as beside a sessi
 cannot be for the job holds nothing. A job `rerun` is offered again only for the runs the hub still reads as red at the
 attempt it names: GitHub starts the newest attempt once more, so an offer without that proof could start a third one.
 One no session got yet is hidden while the facts do not prove that (`hidden`, `_rerun_hidden`), and for one offered
-again only facts from after that offer do (`proves`). That only delays it, by `CHECKS_WAIT` at most: then it is on offer
-without that proof (`Order.unproven`).
+again only facts from after that offer do, or ones built `RERUN_WAIT` after it (`proves`). That only delays it, by
+`CHECKS_WAIT` at most: then it is on offer without that proof (`Order.unproven`).
 It ends once their retry has shown or the head can have none any more, as another check is red beside them, also before
 a session got it or confirmed it (`_rerun_over`, `_renewed`). While nobody knows the red attempts it waits for them, at
 most `CHECKS_WAIT` after its delivery, and no review and no other job takes its place (`_rerun_left`, `_rerun_held`).
@@ -616,7 +616,10 @@ HUB_WAIT = 4 * DELIVERY_BOUND
 pull request"): one hour, as `TAKE_WAIT`; the hub decides both every few seconds."""
 RERUN_WAIT = timedelta(minutes=15)
 """How long the machine waits for a re-run to show after the job `rerun` (ADR-1467): the same attempts still red after
-it give the job `fix_checks`."""
+it give the job `fix_checks`. Facts built that long after a lost job `rerun` was offered again prove as well that its
+session started none (`proves`)."""
+FACTS_AGE = timedelta(minutes=10)
+"""How old usable facts are at most (`automerge.hubfacts.MAX_AGE_S`): after it the hub built them anew."""
 LABEL_CI, CLOSING_COMMENT, REVIEW_COMMENT = "label_ci", "closing_comment", "review_comment"
 WRITE_KINDS = (LABEL_CI, CLOSING_COMMENT, REVIEW_COMMENT)
 """The GitHub writes the hub makes itself (module docstring, "The hub's own writes"); never code, push or deletion."""
@@ -970,6 +973,10 @@ class Facts:
     proven_at: datetime | None = None
     """Until when the usable facts of the head prove its checks (`hub.core_pull_facts.proven_at`): what GitHub did since
     may be missing in them (`proves`). None for unusable facts, and for those of a hub that kept no such time."""
+    built_at: datetime | None = None
+    """When the hub built those facts, or until when it proved them anew (`hub.core_pull_facts.built_at`); None for
+    unusable ones. Unlike `proven_at` it moves on also while GitHub sends nothing: usable facts are never older than
+    `FACTS_AGE`."""
     operating: bool = False
     """An operation of the task is `accepted` or `executing` (`store.operating`): the session works on its job - a
     `test.run` of the review, for example - although no session runs, so a review run is not judged
@@ -2356,18 +2363,22 @@ def hidden(facts: Facts, state: State) -> bool:
     return facts.checks_stale and rows_job(order)
 
 
-def proves(order: Order, proven_at: datetime | None) -> bool:
-    """Facts that prove GitHub's state until `proven_at` (`Facts.proven_at`) and name a run of the undelivered job
-    `rerun` as red prove that its retry is still to come. For one offered again after its session was lost only facts
-    from after that offer do: the session may have started the retry just before it was lost, and GitHub's events come
-    late."""
-    return order.reoffered == 0 or (proven_at is not None and proven_at >= order.at)
+def proves(order: Order, proven_at: datetime | None, built_at: datetime | None) -> bool:
+    """Facts that prove GitHub's state until `proven_at` (`Facts.proven_at`), were built at `built_at`
+    (`Facts.built_at`) and name a run of the undelivered job `rerun` as red prove that its retry is still to come. For
+    one offered again after its session was lost only facts from after that offer do: the session may have started the
+    retry just before it was lost, and GitHub's events come late. Where GitHub sends nothing, as at night, `proven_at`
+    stands still, so facts built `RERUN_WAIT` after the offer do as well: the event of such a retry came by then."""
+    if order.reoffered == 0 or (proven_at is not None and proven_at >= order.at):
+        return True
+    return built_at is not None and built_at >= order.at + RERUN_WAIT
 
 
 def _proven(facts: Facts, order: Order) -> bool:
     """The hub knows what became of the runs of the undelivered job `rerun`: one is still red (`proves`), or none is,
     which no later event takes back (`_rerun_over`)."""
-    return _checks_known(facts) and (proves(order, facts.proven_at) or not _still_red(facts, order))
+    proof = proves(order, facts.proven_at, facts.built_at)
+    return _checks_known(facts) and (proof or not _still_red(facts, order))
 
 
 def _hiding(facts: Facts, state: State, now: datetime) -> State:
@@ -2394,7 +2405,9 @@ def _rerun_hidden(facts: Facts, state: State, now: datetime) -> State:
     checks before, and while the hub leads `LIGHT_WAIT` where nothing makes the checks green by itself (`_stuck`). Then
     the job is on offer without that proof (`Order.unproven`), until a pass has it: only after such a
     pass the time begins anew, so stale facts alone never move that end. Where a review found defects the job is
-    withdrawn at once and the head is in the step `checks`: their fix is a new head whatever the retry says."""
+    withdrawn at once and the head is in the step `checks`: their fix is a new head whatever the retry says. While the
+    facts name a run as red and only their time is missing (`proves`), the named end is the one of that time: usable
+    facts are built `RERUN_WAIT` after the offer at the latest `FACTS_AGE` later."""
     since = state.hidden_since or now
     state = replace(state, hidden_since=since)
     until = since + CHECKS_WAIT
@@ -2408,6 +2421,8 @@ def _rerun_hidden(facts: Facts, state: State, now: datetime) -> State:
         order = replace(cast(Order, state.order), unproven=True)
         state = replace(state, order=order, hidden_since=None, stuck_since=None)
         return _undelivered(facts, _waiting(state, NO_WHY), now)
+    if _checks_known(facts):  # hidden for the time of the facts alone
+        until = min(until, cast(Order, state.order).at + RERUN_WAIT + FACTS_AGE)
     return _waiting(_unconfirmed(facts, state, now), (RERUN_PENDING, None, ()), until)
 
 

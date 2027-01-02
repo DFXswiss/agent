@@ -18,8 +18,8 @@
   check may have started again or gone red since the pass that ordered it, and the next pass withdraws it then. A job
   `rerun` is listed only while they still name a run of it as red at the attempt the job names (ADR-4700 point 10): a
   session that got it later could start a third attempt. For one offered again after its session was lost only facts
-  from after that offer count (`machine.proves`). Once its wait for that proof is over it is listed without it
-  (`machine.Order.unproven`).
+  from after that offer count, or ones built 15 minutes after it (`machine.proves`). Once its wait for that proof is
+  over it is listed without it (`machine.Order.unproven`).
 - `outcome`: `delivered` sets the `delivered_at` of each job of `covers` once (`agent_hub.coordinator.store.delivered`);
   `held` and `refused` change nothing - the jobs stay listed. When none of them is a job of the task's newest or of
   another open pull request of it (ADR-1417 addendum "Every open pull request"), of a session the device runs, it is
