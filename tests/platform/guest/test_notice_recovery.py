@@ -1,5 +1,5 @@
-"""U-GST-delivery (ADR-5761, decision 7): no notice of a common text is lost and none runs twice, whatever comes between
-any two steps of its hand-over.
+"""U-GST-delivery (ADR-5761, decisions 7 and 8): no notice of a common text is lost and none runs twice, whatever comes
+between any two steps of its hand-over.
 
 The interleavings are enumerated, not picked. One run hands over three notices that wait together. Its steps are the
 ``POSITIONS``; at each of them an event of ``EVENTS`` may happen. ``ACTIONS`` are all events at all positions where they
@@ -63,7 +63,7 @@ the check, which then names no text, or never comes; the submitted text is mixed
 ACTIONS = [(position, event) for event in ANYWHERE for position in POSITIONS]
 ACTIONS += [(position, event) for event, position in ONCE.items()]
 HAZARDS = [(position, "kill") for position in POSITIONS[1:]]
-HAZARDS += [(ONCE[event], event) for event in ("late_typed", "late_submitted", "late_end", "closed", "bypassed", "fail")]
+HAZARDS += [(position, event) for event, position in ONCE.items() if event not in ("twice", "mixed")]
 Action = tuple[str, str]
 
 
@@ -267,7 +267,7 @@ class Run:
         self.overdue("submitted")
         self.at("submitted")
         text, self.box = self.box, ""
-        if text.startswith("2 notices") or text.startswith("3 notices") or text.startswith("4 notices"):
+        if text.startswith(("2 notices", "3 notices", "4 notices")):
             self.common.append(text)
         when = next((when for when in self.late if self.flag(f"late_{when}")), None)
         if self.flag("mixed"):

@@ -96,9 +96,9 @@ never runs and is typed again; and the text of a prompt whose delivery was just 
     notices that wait.
 
   A notice submitted alone has no reference, so a second submission of it would be typed text once the first was
-  accepted. The guest counts how often it submitted one alone (``sent``); what is still out when the notice is settled is
-  refused, once each, for ``LATE_SECONDS`` (``guest_meta`` ``late:<session>``: digest, count, time). A notice submitted
-  once and accepted leaves nothing there.
+  accepted. The guest counts how often it submitted one alone (``sent``); what is still out when the notice is settled
+  is refused, once each, for ``LATE_SECONDS`` (``guest_meta`` ``late:<session>``: digest, count, time). A notice
+  submitted once and accepted leaves nothing there.
 
 * A common text the guest wrote is known by the reference in its head line (``joined``, ``_issued``): a keyed digest of
   the session, the notices' IDs and the whole text, under a key the guest draws once and keeps in ``guest_meta``

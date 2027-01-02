@@ -568,8 +568,8 @@ def test_only_what_settles_a_notice_ends_keeping_it(context: ControlContext, pro
     assert prompts_module.submitted(journal, session_id(), texts[0], [PROMPT_ID], shared=True)
     assert prompts.decide(session_id(), both) == (False, None)
     assert prompts_module.held(journal, session_id())[0] == [whole[0], (PROMPT_ID, texts[0], True)]
-    prompts_module.part(journal, session_id(), [PROMPT_ID_2])
     assert prompts.decide(session_id(), texts[0]) == (True, None)
+    prompts_module.part(journal, session_id(), [PROMPT_ID, PROMPT_ID_2])  # a settled one comes back by nothing
     assert prompts_module.held(journal, session_id())[0] == [(PROMPT_ID_2, texts[1], True)]
     with journal.transaction() as db:
         assert prompts_module.withdraw(db, session_id(), PROMPT_ID_2) is True
@@ -602,20 +602,20 @@ def test_a_text_prepared_for_a_notice_registered_anew_is_not_submitted(
         prompts.register(session_id(), prompt_id, text)
     notices = [(PROMPT_ID, "One."), (PROMPT_ID_2, "Two.")]
     for together in (notices, notices[1:]):
-        text = prompts_module.prepare(context.journal, session_id(), together, shared=True)
-        assert text is not None
+        prepared = prompts_module.prepare(context.journal, session_id(), together, shared=True)
+        assert prepared is not None
         with context.journal.transaction() as db:
             assert prompts_module.withdraw(db, session_id(), PROMPT_ID_2) is True
         prompts.register(session_id(), PROMPT_ID_2, "Two.")
         ids = [prompt_id for prompt_id, _text in together]
-        assert not prompts_module.submitted(context.journal, session_id(), text, ids, shared=True)
+        assert not prompts_module.submitted(context.journal, session_id(), prepared, ids, shared=True)
 
 
 def test_a_notice_submitted_alone_twice_never_runs_as_typed_text(
     context: ControlContext, prompts: PromptRegistry, clock: FakeClock
 ) -> None:
-    """Alone it has no reference. The guest knows how many submissions of it are still out and refuses exactly those, for
-    a bounded time; a notice submitted once leaves every later text to the person who types it."""
+    """Alone it has no reference. The guest knows how many submissions of it are still out and refuses exactly those,
+    for a bounded time; a notice submitted once leaves every later text to the person who types it."""
     for prompt_id in (PROMPT_ID, PROMPT_ID_2):
         prompts.register(session_id(), prompt_id, f"Notice {prompt_id}.")
     once, twice = f"Notice {PROMPT_ID}.", f"Notice {PROMPT_ID_2}."

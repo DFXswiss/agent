@@ -730,9 +730,7 @@ class Delivery:
                 return False
         return self._box(session_id) == ""
 
-    def _type(
-        self, name: str, session_id: str, prompt_id: str, text: str, tries: _Tries
-    ) -> tuple[bool | None, int]:
+    def _type(self, name: str, session_id: str, prompt_id: str, text: str, tries: _Tries) -> tuple[bool | None, int]:
         """One attempt: ``(True, mark)`` verified, ``(False, mark)`` failed, ``(None, mark)`` start again (the input
         showed other text, the hook refused what was submitted, or one of the prompts was settled before ``Enter``);
         ``mark`` is the journal head before ``Enter``."""
@@ -745,13 +743,8 @@ class Delivery:
         else:
             self.pane.paste(name, text)
         self._pause(ENTER_PAUSE)
-        if not self._shows(session_id, text, not typed(text)):
+        if not self._may_enter(name, session_id, text, tries):
             return (False if self._closed.is_set() else None), 0
-        if self._closed.is_set():
-            return False, 0
-        if not submitted(self.context.journal, session_id, text, tries.together, shared=tries.shared):
-            self._empty(name, session_id)  # a late hook or a withdrawal came first: this text is never submitted
-            return None, 0
         mark = self._head()
         probe = _squeezed(marker(text))
         for _ in range(RETRIES + 1):
@@ -762,6 +755,17 @@ class Delivery:
             if outcome is not False:
                 return outcome, mark
         return False, mark
+
+    def _may_enter(self, name: str, session_id: str, text: str, tries: _Tries) -> bool:
+        """The input shows the text and nothing else, and the journal marks it as submitted (``prompts.submitted``): only
+        then ``Enter`` follows. A text with a prompt that was settled first, by a late hook or a withdrawal, is never
+        submitted and leaves the input."""
+        if not self._shows(session_id, text, not typed(text)) or self._closed.is_set():
+            return False
+        if submitted(self.context.journal, session_id, text, tries.together, shared=tries.shared):
+            return True
+        self._empty(name, session_id)
+        return False
 
     def _shows(self, session_id: str, text: str, pasted: bool) -> bool:
         """Poll for ``CHECK_SECONDS``: the input box shows the text and nothing else."""

@@ -1393,6 +1393,35 @@ def test_a_notice_withdrawn_while_the_common_text_is_typed_holds_the_others_not_
     assert without_at(journal(context))[-2:] == accepted(NOTICES[0], NOTICES[2])
 
 
+def test_a_notice_settled_before_the_text_is_prepared_holds_the_others_not_back(
+    context: ControlContext, engine: delivery.Delivery, tui: FakeTui
+) -> None:
+    """One that was waiting at the look is gone in the transaction that prepares the text: the group is formed anew."""
+    put(context, "idle")
+    look = engine._together
+
+    def gone(session_id: str, prompt_id: str, text: str) -> list[tuple[str, str]]:
+        together = look(session_id, prompt_id, text)
+        with context.journal.transaction() as db:
+            guest_prompts.withdraw(db, SESSION_ID, NOTICES[1])
+        return together
+
+    engine._together = gone  # type: ignore[method-assign]
+    held(context, engine, (NOTICES[0], "One.", True), (NOTICES[1], "Two.", True))()
+    assert tui.submitted == ["One."]
+    assert without_at(journal(context)) == accepted(NOTICES[0])
+
+
+def test_a_notice_that_is_never_written_ends_the_group_and_is_refused_alone(
+    context: ControlContext, engine: delivery.Delivery, tui: FakeTui, clock_: Clock
+) -> None:
+    put(context, "idle")
+    ends_turns(context, clock_)
+    held(context, engine, (NOTICES[0], "One.", True), (NOTICES[1], "Two.\x1b", True), (NOTICES[2], "Three.", True))()
+    assert tui.submitted == ["One.", "Three."]
+    assert without_at(journal(context)) == [*accepted(NOTICES[0]), refused(NOTICES[1]), *accepted(NOTICES[2])]
+
+
 def test_notices_of_a_session_a_pause_suspends_are_not_lost(
     context: ControlContext, engine: delivery.Delivery, tui: FakeTui, clock_: Clock
 ) -> None:
@@ -1548,8 +1577,8 @@ def test_the_notices_of_a_common_text_refused_late_are_delivered_once_in_a_later
 def test_kept_notices_wait_again_at_their_place_in_the_order_of_arrival(
     context: ControlContext, engine: delivery.Delivery, make: Callable[..., delivery.Delivery], tui: FakeTui
 ) -> None:
-    """Review 2 of #5761 at 7d9fffc9, the hint: red before, notices queued again went behind every later arrival. They go
-    behind the prompt in delivery, the ``first`` ones and earlier arrivals, and before a person's later prompt."""
+    """Review 2 of #5761 at 7d9fffc9, the hint: red before, notices queued again went behind every later arrival. They
+    go behind the prompt in delivery, the ``first`` ones and earlier arrivals, and before a person's later prompt."""
     put(context, "idle")
     tui.hook, tui.on_enter = False, engine.close
     held(context, engine, *[(NOTICES[index], f"Notice {index}.", True) for index in range(3)])()
@@ -1575,8 +1604,8 @@ def test_notices_of_a_session_that_takes_no_input_wait_for_its_agent(
     clock_: Clock,
     state: str,
 ) -> None:
-    """A restart finds the session at rest: queued at once they would be refused after the wait. They are queued once the
-    resumed agent is ready."""
+    """A restart finds the session at rest: queued at once they would be refused after the wait. They are queued once
+    the resumed agent is ready."""
     put(context, "idle")
     tui.hook, tui.on_enter = False, engine.close
     held(context, engine, (NOTICES[0], "One.", True), (NOTICES[1], "Two.", True))()

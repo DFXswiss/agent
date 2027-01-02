@@ -25,9 +25,9 @@
   and its delivery goes on as after any refusal. After a refusal, also one without a text, every notice the guest keeps
   that waits in no queue is queued again (``delivery.recover``, ADR-5761). An accepted prompt closes the session's
   compaction window (``turns.close``): the turn it starts is confirmed. For a session started with the hub's
-  early-stop rule an accepted prompt that is not the platform's sets the scope of its last instruction of a person (``turn_rules.prompt_accepted``,
-  pull request #2194, the same for the piped programs' worker): the text is read there and kept nowhere, only the
-  word of its scope is.
+  early-stop rule an accepted prompt that is not the platform's sets the scope of its last instruction of a person
+  (``turn_rules.prompt_accepted``, pull request #2194, the same for the piped programs' worker): the text is read
+  there and kept nowhere, only the word of its scope is.
 * ``SESSION_EVENTS["agent_starting"]`` - the TUI-ready watcher of ``delivery.py`` (``prompt_delivering`` and the
   deferred initial prompt).
 * ``STARTUP`` - after a restart of the control process the TUI-ready watcher of every ``agent_starting`` session is
