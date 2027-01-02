@@ -63,6 +63,7 @@ It extends [ADR-085](085-browser-as-platform-operation.md), [ADR-101](101-agent-
   Such a field stands in each later snapshot as a field with a fixed mask and in each picture as dots, whatever it holds and whatever the page makes of it.
   No name of another element is read from it.
 - A field that takes only a part of the value is left empty, and the step is refused.
+  A field that writes the whole value in another way, for example in capitals or without spaces, keeps it.
 - Everywhere else on the page, in addresses, titles, dialogs and file names, the helper masks the value and what the page made of it in the field.
   It refuses a screenshot while the value stands readable on the page or the page cannot be checked for it.
 - A download has a fixed name inside the VM and on its way; its own name is told in the answer only.

@@ -597,8 +597,9 @@ class Estate:
             ),
             (
                 # the repositories its installation reaches as GitHub last answered (ADR-1316 D-2)
-                "INSERT INTO hub.installation_reach (org_id, repos, read_at) VALUES (%s, %s, %s)",
-                (org, ["dfxswiss/agent", "dfxswiss/other"], now),
+                "INSERT INTO hub.installation_reach (org_id, repos, writable, read_at, writes_at)"
+                " VALUES (%s, %s, %s, %s, %s)",
+                (org, ["dfxswiss/agent", "dfxswiss/other"], ["dfxswiss/agent"], now, now),
             ),
             (
                 "INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, head_sha, ci, ci_counts)"
@@ -607,9 +608,10 @@ class Estate:
             ),
             (
                 # a branch deleted in that repository (HOT-33)
-                "INSERT INTO hub.core_branch_place (repo_id, name, org_id, present, at, pushed_at)"
-                " VALUES (%s, 'gone', %s, false, %s, %s)",
-                (core_repo, org, now, now),
+                "INSERT INTO hub.core_branch_place (repo_id, name, org_id, present, at, pushed_at, pushed_from,"
+                " pushed_until, deleted_from, deleted_until, judged_at)"
+                " VALUES (%s, 'gone', %s, false, %s, %s, %s, %s, %s, %s, %s)",
+                (core_repo, org, *[now] * 7),
             ),
             (
                 # a head of that branch, a red phase that ended and its cause (ADR-4679)

@@ -104,6 +104,7 @@ def _next(record: Attention, task_state: str = "idle", **facts: Any) -> str | No
         (Attention("done", "pull_hub_merge"), "idle", {"silent_since": AT, "pull_open": True}, "merges"),
         (Attention("done", "pull_person"), "idle", {"silent_since": AT, "pull_open": True}, "person"),
         (Attention("done", "unstarted"), "idle", {}, "nothing"),
+        (Attention("pending", "repair_place"), "idle", {}, "continues"),
         (Attention("done", "closed"), "closed", {}, None),
     ],
 )
