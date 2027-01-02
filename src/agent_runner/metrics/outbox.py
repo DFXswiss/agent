@@ -29,9 +29,13 @@
 
 Sampling never waits for the hub. `OutboxSink.offer` stores the samples of every round in `runner.metric_pending`
 (migration 0005, one row per round) and moves rows into the outbox only while the device WebSocket is open and the
-outbox backlog is below `BACKLOG_LIMIT`: oldest rows first, at most `MOVE_SAMPLES` samples per round, at most
+outbox backlog is below `BACKLOG_LIMIT`: the newest rows first, at most `MOVE_SAMPLES` samples per round, at most
 `MAX_SAMPLES` per item and at most `WORKVM_CAP` work VMs per item (`items_of`), rows deleted in the same
-transaction, then the pusher is woken. Before that, rows older than `MAX_AGE_S` (48 h) are deleted and their
+transaction, then the pusher is woken. So after an outage the hub gets the current samples at once and the held ones
+behind them, a few per round: the outbox is one queue, and every later item of the device waits for the samples ahead
+of it. A held row that does not fit goes in parts: its first samples move, the rest stays in the row, written in the
+same transaction, so no row is ever too large to move, and every round moves at least `HELD_SAMPLES` of the held ones,
+however many the current round has. Before that, rows older than `MAX_AGE_S` (48 h) are deleted and their
 samples counted (`agent_runner_device_metrics_dropped_total`). The outbox itself cannot drop anything (its
 `origin_seq` is gapless and an item may already be on the way), so the age rule acts before it. The buffer survives a
 daemon restart and is bounded by the age rule; a device that is not enrolled has no hub and stores nothing.
@@ -56,8 +60,16 @@ from agent_runner.vm.pool import format_time
 MAX_AGE_S = 48 * 3600
 MAX_SAMPLES = 1000
 BACKLOG_LIMIT = 1000
-MOVE_SAMPLES = 20000
-MOVE_ROWS = 1000
+MOVE_SAMPLES = 2000
+"""The most samples one round moves, about 2 MiB. With 20,000 a device that came back from an outage put up to 20 MiB
+ahead of its live items every 15 s, and these reached the hub up to 17 minutes late until all held samples were sent
+(production, 2027-01-02)."""
+HELD_SAMPLES = 500
+"""The held samples a round moves at least, of however many held rounds, also when the current round alone has
+`MOVE_SAMPLES` or more: the held ones become fewer in every round that moves any, so none waits until the age rule
+deletes it behind rounds that are newer."""
+MOVE_ROWS = 100
+"""The most held rounds one round reads: each is decoded in the daemon's event loop, also one that does not go out."""
 WORKVM_CAP = 256
 """The most distinct work VMs one `metrics` item names: the hub takes at most that many work VM IDs in one push
 (`agent_hub.outbox.process.WORKVM_CAP`) and ends a push before an item that would exceed it, but always takes a push's
@@ -272,16 +284,26 @@ class OutboxSink:
             return 0
         async with pool.connection() as conn, conn.transaction():
             cur = await conn.execute(
-                "SELECT id, samples FROM runner.metric_pending ORDER BY id LIMIT %s FOR UPDATE SKIP LOCKED",
+                "SELECT id, samples FROM runner.metric_pending ORDER BY id DESC LIMIT %s FOR UPDATE SKIP LOCKED",
                 (MOVE_ROWS,),
             )
-            held: list[Sample] = []
+            rounds: list[list[Sample]] = []
             moved: list[int] = []
-            for row_id, batch in await cur.fetchall():
-                if held and len(held) + len(batch) > MOVE_SAMPLES:
+            room = 0
+            for index, (row_id, batch) in enumerate(await cur.fetchall()):
+                if index == 0:  # the newest round goes as a whole; of the held ones what still fits, the last in part
+                    room = len(batch) + max(MOVE_SAMPLES - len(batch), HELD_SAMPLES)
+                if room <= 0:
                     break
-                held.extend(batch)
+                rounds.append(batch[:room])
+                if len(batch) > room:
+                    await conn.execute(
+                        "UPDATE runner.metric_pending SET samples = %s WHERE id = %s", (Jsonb(batch[room:]), row_id)
+                    )
+                    break
+                room -= len(batch)
                 moved.append(row_id)
+            held = [sample for batch in reversed(rounds) for sample in batch]  # in the order they were taken
             for chunk in items_of(held):
                 await sync.enqueue(conn, "metrics", {"samples": chunk})
             await conn.execute("DELETE FROM runner.metric_pending WHERE id = ANY(%s)", (moved,))

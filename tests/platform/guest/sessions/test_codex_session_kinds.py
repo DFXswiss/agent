@@ -1344,7 +1344,7 @@ def test_a_prompt_that_runs_again_after_a_restart_keeps_its_sender_line(
     line = "agent.example instruction from: a person"
     PromptRegistry(context.journal, context.state).register(SESSION, FOLLOW_UP, " Build it.\n", line)
     if typed:
-        running.prompts.put(Typed("prompt", " Build it.\n", lambda _answer: None))
+        assert manager._queue_typed(running, Typed("prompt", " Build it.\n", lambda _answer: None))
     else:
         assert manager.submit_codex(SESSION, FOLLOW_UP, " Build it.\n") is True
     assert held.wait(5)
@@ -1428,7 +1428,7 @@ def test_a_first_turn_that_was_answered_but_not_recorded_runs_again_on_a_new_con
     wait_for(lambda: state_of(context) == "prompt_delivering")
     hold_the_turn(launcher, monkeypatch, answered=True, recorded=False)
     answered = threading.Event()
-    manager._codex[SESSION].prompts.put(Typed("prompt", "Build it.", lambda _answer: answered.set()))
+    assert manager._queue_typed(manager._codex[SESSION], Typed("prompt", "Build it.", lambda _answer: answered.set()))
     assert answered.wait(5)
     assert manager._meta(SESSION)[sessions.UNUSED_THREAD] == THREAD
     again = restarted(manager, launcher)

@@ -271,7 +271,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/log/platform.py",
-      "sha256": "488f3164f59986dd650f26e0c5e83d367da36a9d87677aaa4e2adce64af70e1f",
+      "sha256": "efcef97fe522b963eddbbc3e0e32602f45f6a5461953647ebd978365831d7b1d",
       "source": "src/agent_hub/log/platform.py"
     },
     {

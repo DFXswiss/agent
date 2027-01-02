@@ -519,7 +519,7 @@ def _pulled(ops: Ops, task: str, name: str) -> None:
 
 def test_the_hub_enrols_only_the_tasks_of_a_workgroup_that_leads(ops: Ops) -> None:
     """One pass, one workgroup on and one off: only the task of the one on gets the mode. Switched off, the hub enrols
-    no further task, and the mode it switched on stays."""
+    no further task; the mode it switched on ends by a job of its own (`test_way_back.py`)."""
     led, _led_session = ops.session()
     _pull(ops, led)
     left, _left_session = ops.session()
@@ -542,7 +542,7 @@ def test_the_hub_enrols_only_the_tasks_of_a_workgroup_that_leads(ops: Ops) -> No
     later, _later_session = ops.session()
     _pulled(ops, later, "invented-org/invented-later")
     assert (_wanted(ops), _enrol(ops)) == ([], 0)
-    assert _modes(ops, led) == [("coordinator", "on", "hub")]  # a mode the hub switched on stays on
+    assert _modes(ops, led) == [("coordinator", "on", "hub")]  # the enrolment itself ends none
     assert _modes(ops, later) == []
 
 
@@ -603,7 +603,7 @@ def test_auto_fix_leaves_a_conflict_to_the_machine_only_while_the_workgroup_lead
 
     def leading() -> bool:
         with transaction(ops.hub.pool) as connection:
-            return store.leading(connection, UUID(task), pull_id)
+            return store.leading(connection, pull_id)
 
     lead(ops.desk)
     _sweep(ops, _now(ops))
@@ -625,7 +625,7 @@ def test_a_conflict_the_machine_ordered_while_leading_is_never_ordered_again_by_
 
     def leading() -> bool:
         with transaction(ops.hub.pool) as connection:
-            return store.leading(connection, UUID(task), pull_id)
+            return store.leading(connection, pull_id)
 
     lead(ops.desk)
     _sweep(ops, _now(ops))

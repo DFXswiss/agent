@@ -470,9 +470,36 @@ def _obj(value: object) -> Mapping[str, Any]:
     return value
 
 
-async def approval_state(read: GitHubRead, repo: str, head: str, policy: Policy) -> str:
+REFUSED = "guard"
+"""What `guard_of` adds to `proven`: the gate refuses the head for a reason of its own (`refuses_itself`)."""
+OWN_REFUSAL_RE = re.compile(
+    r"- (?:another open pull request has the same head commit"
+    r"|GitHub reports a merge conflict"
+    r"|the pull request changes CI workflows; a person decides \(the A38 guard's policy migration\)"
+    r"|the base \S+ is no base of the approval policy"
+    r"|the release rule does not allow \S+(?: from a fork)? -> \S+)"
+)
+"""The lines in which the gate's verdict names a reason that is none of the checks, the reviews or a failed read, word
+for word as `agent_runner.github.approval_gate.evaluate` and `summary` write them (compared in the parity test)."""
+
+
+def refuses_itself(run: Mapping[str, Any]) -> bool:
+    """Whether the gate's own verdict `run` is a refusal that no check explains (the hub's own, no copy): it failed and
+    its text names a reason of `OWN_REFUSAL_RE`. GitHub's answer carries that text, the hub's mirror of the check runs
+    does not (`agent_hub.automerge.heldchecks`): without it nobody knows why the verdict is red, so this is false."""
+    output = run.get("output")
+    text = output.get("summary") if isinstance(output, Mapping) else None
+    if run.get("conclusion") != "failure" or not isinstance(text, str):
+        return False
+    return any(OWN_REFUSAL_RE.fullmatch(line) is not None for line in text.splitlines())
+
+
+async def approval_state(
+    read: GitHubRead, repo: str, head: str, policy: Policy, *, proven: set[str] | None = None
+) -> str:
     """The gate's verdict on the head (`automerge.approval_state`): the newest check run `check_name` that the App
-    `check_app_id` created; a run of that name from any other App counts for nothing."""
+    `check_app_id` created; a run of that name from any other App counts for nothing. `proven` gets `REFUSED` for a
+    verdict that is red for a reason of its own (`refuses_itself`)."""
     runs = await read.items(
         f"/repos/{repo}/commits/{head}/check-runs",
         key="check_runs",
@@ -495,6 +522,8 @@ async def approval_state(read: GitHubRead, repo: str, head: str, policy: Policy)
         return "missing"
     if newest.get("status") != "completed":
         return "pending"
+    if proven is not None and refuses_itself(newest):
+        proven.add(REFUSED)
     return "success" if newest.get("conclusion") == "success" else "failure"
 
 
@@ -515,10 +544,13 @@ async def trusted_states(
     return found
 
 
-async def guard_of(read: GitHubRead, repo: str, head: str, base_ref: str) -> tuple[str, str]:
+async def guard_of(
+    read: GitHubRead, repo: str, head: str, base_ref: str, *, proven: set[str] | None = None
+) -> tuple[str, str]:
     """`(guard, guard_source)` (`automerge.guard_of`): the gate's verdict (`approval`) where the policy removed the
     repository's guard, else the guard's commit status (`status`, also when the policy does not load); a failed read
-    is `failure`, except a `read.HOLDING` code, which is re-raised."""
+    is `failure`, except a `read.HOLDING` code, which is re-raised. `proven`: see `approval_state`, for the notice to
+    the task alone."""
     name = GUARD_CHECK.replace(BASE_TOKEN, base_ref)
     try:
         policy = load()
@@ -526,7 +558,7 @@ async def guard_of(read: GitHubRead, repo: str, head: str, base_ref: str) -> tup
         return "failure", "status"
     try:
         if policy.guard_removed(repo):
-            return await approval_state(read, repo, head, policy), "approval"
+            return await approval_state(read, repo, head, policy, proven=proven), "approval"
         found = await trusted_states(read, repo, head, (name,), policy.a38_accounts)
     except GitHubAppError as error:
         if is_holding(error):

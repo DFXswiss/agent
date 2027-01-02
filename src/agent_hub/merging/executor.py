@@ -96,7 +96,7 @@
   of #4332 at ac68ad7f): a refusal of any check or of GitHub, also outside the known scope, of a request with an attempt
   is never recorded either, it waits as above; the wait counts from `unconfirmed_at`, which no claim, lease expiry or
   restart moves, and a lease that runs out keeps its waiting reason and adds no attempt (`_EXPIRED`), so nothing but
-  the hub's facts or the end of the wait ever settles it. Among these facts is another head in the reader's row
+  the hub's facts or the end of the wait ever settles it. Among these facts is a later head in the reader's row
   (`_head_moved`): the pinned head was not merged then and never will be, so the request ends at once, `cancelled` after
   a cancel, else `refused` with `stale_head`. The whole table of its states and events, with the one
   outcome of each cell and the request of a person's own account that takes its place, stands in ADR-1660 section 4
@@ -125,10 +125,11 @@
   freeze (whose organization's enqueued requests are still looked at, and claimed only to take them out), lost
   authority, a moved head, a
   new policy - the writer first takes it out of the merge queue, and it is settled only once GitHub no longer holds it
-  there and has not merged it; while that is not known it stays enqueued. Where GitHub no longer held it before the
-  writer took it out (`policy.GONE`), its queue may have merged it: the request waits for the hub's facts as above
-  ("One write"), whichever check stopped it, without an attempt and without a further read at GitHub, unless the pull
-  request has another head by then, which ends that doubt (`_head_moved`). Missing facts of a release
+  there, without a further read at GitHub; while that is not known it stays enqueued. Where the writer took it out
+  (`policy.REMOVED`), its queue did not merge it. Where GitHub no longer held it before that (`policy.GONE`), its queue
+  may have merged it: the request waits for the hub's facts as above ("One write"), whichever check stopped it, without
+  an attempt, unless the pull request has a later head by then, which ends that doubt (`_head_moved`). Missing facts of
+  a release
   (`release_gate.FACTS_MISSING`) take it out as well, since nothing may be written without them, but refuse nothing
   before their limit (`_facts_limit`): out of the queue it waits for them as above (`facts_pending`).
 - **Audited**: every transition is one `pr.merge_request` row (`requests.audit`).
@@ -201,6 +202,9 @@ PENDING_PER_BASE = 5
 WAITING_PER_BASE = 50
 """The requests of one base that wait for the hub's facts of a merge (`WAITING`) a claim looks at before it stops
 (`_claim`, `_settle_waiting`): one whose facts came is not held back by older ones without them."""
+LOOKS = PENDING_PER_BASE + 1
+"""The requests one transaction of a claim looks at (`_claim_next`): the rows it looked at stay locked until it ends,
+and a cancel of one of them waits for that."""
 FACTS_WAIT_SECONDS = 1800
 """How long a request waits for the hub's facts of its head at most, from its creation; then it ends
 `assessment_failed` with the blocker `facts_pending` (`_facts_pending`)."""
@@ -274,15 +278,23 @@ _MERGED_KNOWN = (
 GitHub's deliveries names (KONZEPT E-93 point 8, `agent_hub.personacts.settle.DUE` alike): the unique name of a
 listed `hub.core_repo`, the unique key of `hub.core_pull` and of `hub.gh_pull`, at most one row; no read of GitHub."""
 LATER_SECONDS = 5
-"""How much later than the request GitHub's time of another head must be before it counts (`_head_moved`): GitHub gives
-whole seconds, and its clock and the hub's may differ a little. Below it the request waits for the facts as before."""
+"""How much later than the request and its last write GitHub's time of another head must be before it counts
+(`_head_moved`): GitHub gives whole seconds, and its clock and the hub's may differ a little. Below it the request waits
+for the facts as before."""
 _LATER_HEAD = (
-    "SELECT EXISTS (SELECT 1 FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
-    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
-    " AND p.head_sha <> %(head)s AND p.updated_at > %(since)s)"
+    "SELECT EXISTS (SELECT 1 FROM hub.merge_request q JOIN hub.core_repo r ON r.org_id = q.org_id"
+    " AND r.full_name = q.repo AND r.unlisted_at IS NULL AND r.coordinated"
+    " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = q.number"
+    " WHERE q.id = %(id)s AND p.head_sha <> q.head_sha AND q.written_at IS NOT NULL"
+    " AND p.updated_at > greatest(q.created_at, q.written_at) + %(later)s::interval)"
 )
-"""Whether the reader's row names another head, at a GitHub time (`updated_at`) after `since`: the unique name of a
-listed `hub.core_repo` and the unique key of `hub.core_pull`, one row."""
+"""Whether the reader's row names another head, at a GitHub time (`updated_at`) more than `later` after the request was
+created and after its last write went out (`written_at`, `_WRITTEN`): the primary key of the request, the unique name of
+a listed `hub.core_repo` and the unique key of `hub.core_pull`, one row. Never for a request without that time: a hub
+before the column wrote it and kept none, so no head is known to be later than its write (follow-up of #5402)."""
+_WRITTEN = "UPDATE hub.merge_request SET written_at = %s WHERE id = %s AND state = 'running' AND claim_id = %s"
+"""The moment a write of the claimed request goes out (`_proof`), by its primary key (migration
+`20270101221700_merge_request_written_at`)."""
 _OUTSIDE_MERGED_KNOWN = (
     "SELECT state = 'merged' AND facts ->> 'head_sha' = %(head)s, facts ->> 'merge_commit' FROM hub.pull_record_pull"
     " WHERE org_id = %(org)s AND repo = %(repo)s AND number = %(number)s AND state IS NOT NULL"
@@ -412,6 +424,9 @@ TRIED = "q.state = 'queued' AND q.attempts > 0 AND q.enqueued_at IS NULL AND q.p
 """A queued request of the executor with an attempt (`_hides`): an earlier write of it may have merged - a lease taken
 back after its worker stopped (`lease_expired`), an unclear answer, a read that failed. Word for word the predicate of
 the partial index `merge_request_tried` (migration `20261230093000_merge_request_tried`)."""
+_ANY_TRIED = f"SELECT EXISTS (SELECT 1 FROM hub.merge_request q WHERE {TRIED})"
+"""Whether the proof of a merge may end a request with an attempt (`_settle_tried`, `basewait.learn`), by the partial
+index `merge_request_tried`."""
 _TRIED_REST = f"coalesce(q.reason, '') NOT IN ({_WAITING_REASONS})"
 """Not one that waits for the hub's facts already (`WAITING`, `_settle_waiting`)."""
 TRIED_WINDOW = 200
@@ -760,19 +775,19 @@ def _pull(connection: Connection, row: tuple[Any, ...]) -> requests.Pull | None:
 
 
 def _head_moved(connection: Connection, row: tuple[Any, ...]) -> bool:
-    """Whether the hub reader's row names another head than the pinned one, at a GitHub time later than the request
-    (`_LATER_HEAD`), so the pinned head was not merged by it: a request is created only for the head that row names,
-    GitHub keeps the head of a merged pull request as it was, GitHub refuses a write pinned to another head, and a push
-    takes the pull request out of the merge queue. Another head of an earlier or equal time proves nothing: of two
-    pushes in one second the row may show the first one last, since a late delivery with the same time is stored
-    (`pulls.handoff.write_pull`; Review 2 of #5251). Never for a request of origin `requests.OUTSIDE`, and then no
-    statement: the head of its row may be a push a session registered (`records.outside.NOTE`), not one the hub read at
-    GitHub (follow-up of #5209)."""
+    """Whether the hub reader's row names another head than the pinned one, at a GitHub time later than the request and
+    than its last write (`_LATER_HEAD`), so the pinned head was not merged by it: a request is created only for the head
+    that row names, GitHub keeps the head of a merged pull request as it was, GitHub refuses a write pinned to another
+    head, and a push takes the pull request out of the merge queue. Another head of an earlier or equal time proves
+    nothing: of two pushes in one second the row may show the first one last, since a late delivery with the same time
+    is stored (`pulls.handoff.write_pull`; Review 2 of #5251), and where the second one put the pinned head back, a
+    write after both may have merged it (follow-up of #5291). A request whose write kept no time waits for the facts
+    or the end of its wait instead (`_LATER_HEAD`). Never for a request of origin `requests.OUTSIDE`, and then
+    no statement: the head of its row may be a push a session registered (`records.outside.NOTE`), not one the hub read
+    at GitHub (follow-up of #5209)."""
     if row[ORIGIN] == requests.OUTSIDE:
         return False
-    keys = {"org": row[ORG], "repo": row[REPO], "number": row[NUMBER], "head": row[HEAD]}
-    since = row[CREATED] + timedelta(seconds=LATER_SECONDS)
-    found = connection.execute(_LATER_HEAD, {**keys, "since": since}).fetchone()
+    found = connection.execute(_LATER_HEAD, {"id": row[ID], "later": timedelta(seconds=LATER_SECONDS)}).fetchone()
     return bool(cast(tuple[bool], found)[0])
 
 
@@ -886,19 +901,37 @@ def _claim(
 ) -> tuple[Any, ...] | None:
     """Claim the oldest queued request of one base of an organization (module docstring), None when none may run;
     with `waiting` only one that waits for the hub's facts (`WAITING`, `_OLDEST_WAITING`), due by `recheck` instead of
-    `RECHECK_SECONDS` before `now` where it is given (`_settle_waiting`). A request that waits in
+    `RECHECK_SECONDS` before `now` where it is given (`_settle_waiting`). It looks at up to `WAITING_PER_BASE` of those,
+    else at up to `PENDING_PER_BASE` + 1, in transactions of at most `LOOKS` each (`_claim_next`), so many that wait
+    keep neither their rows nor the base locked for long; one looked at is no longer due, so no later transaction of
+    the claim looks at it again. A request that waits in
     the merge queue is only looked at: it stays `queued`, and only its `looked_at` moves - a bump column of its row
     history, so waiting adds no version (migration `20261219035921_merge_request_enqueued`)."""
-    with pool.connection() as connection, connection.transaction():
-        if not _lock_base(connection, org, repo, base):
+    due = now - timedelta(seconds=RECHECK_SECONDS) if recheck is None else recheck
+    params = {"org": org, "repo": repo, "base": base, "recheck": due}
+    most = WAITING_PER_BASE if waiting else PENDING_PER_BASE + 1
+    for looked in range(0, most, LOOKS):
+        found = _claim_next(pool, now, params, min(LOOKS, most - looked), waiting=waiting)
+        if not isinstance(found, bool):
+            return found
+        if not found:
             return None
-        due = now - timedelta(seconds=RECHECK_SECONDS) if recheck is None else recheck
-        params = {"org": org, "repo": repo, "base": base, "recheck": due}
+    return None
+
+
+def _claim_next(
+    pool: Pool, now: datetime, params: dict[str, Any], looks: int, *, waiting: bool
+) -> tuple[Any, ...] | bool:
+    """One transaction of `_claim`, under the base's lock: the request it took, False when none is due or the base has a
+    running request, True when it looked at `looks` requests that all wait on, so another one may be due."""
+    with pool.connection() as connection, connection.transaction():
+        if not _lock_base(connection, params["org"], params["repo"], params["base"]):
+            return False
         oldest = _OLDEST_WAITING if waiting else _OLDEST
-        for _ in range(WAITING_PER_BASE if waiting else PENDING_PER_BASE + 1):
+        for _ in range(looks):
             row = connection.execute(oldest, params).fetchone()  # of a frozen organization only an enqueued one
             if row is None:
-                return None
+                return False
             if row[ENQUEUED_AT] is not None:
                 looked = connection.execute(
                     f"UPDATE hub.merge_request SET looked_at = %s WHERE id = %s RETURNING {C}", (now, row[ID])
@@ -913,7 +946,7 @@ def _claim(
                 "UPDATE hub.merge_request SET looked_at = %s WHERE id = %s",
                 (now - timedelta(seconds=RECHECK_SECONDS - FACTS_RECHECK_SECONDS), row[ID]),
             )
-        return None
+        return True
 
 
 _WAITING_FROM = (
@@ -1018,7 +1051,7 @@ def _merge_known(connection: Connection, row: tuple[Any, ...]) -> tuple[bool | N
 
 def _unconfirmed_waits(connection: Connection, row: tuple[Any, ...], now: datetime) -> bool:
     """A request that waits after a refusal that may hide a merge (`UNCONFIRMED`) is not claimed while the hub's facts
-    settle nothing yet: no merge commit known, the head still the pinned one (`_head_moved`) and less than
+    settle nothing yet: no merge commit known, no later head (`_head_moved`) and less than
     `CONFIRM_SECONDS` since its wait began (`_waited_out`) - also after a cancel, which only marks it, since the facts
     of a merge GitHub made may arrive late (Review 1 of #4445). Anything else claims it, and `_confirmed` settles
     it."""
@@ -1026,6 +1059,7 @@ def _unconfirmed_waits(connection: Connection, row: tuple[Any, ...], now: dateti
         return False
     if _waited_out(connection, row, now):
         return False
+    basewait.waits()  # before the read, as in `_unsettled_end`: a new process does not know yet that a request waits
     merged, sha = _merge_known(connection, row)
     return not (merged and sha is not None) and not _head_moved(connection, row)
 
@@ -1465,7 +1499,9 @@ def _exhausted(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) 
     The cancel is read from the request as it stands now (`_fresh`), not from the claim, as in `_unread`: one that came
     while that read ran stops the request, which waits for the hub's facts (`_unsettled_end`: `merged` with them,
     `cancelled` after `CONFIRM_SECONDS`) - before, it ended `failed` with a reason the automatic merge does not count,
-    which ordered the cancelled head again (Review 2 of #4825)."""
+    which ordered the cancelled head again (Review 2 of #4825). Without a cancel the hub's facts are read once more
+    under the same lock, right before the end, since no later proof reaches an ended request: a merge that became known
+    after that read of GitHub ends it `merged` (`_proven_now`; follow-up of #5402)."""
     with pool.connection() as connection, connection.transaction():
         now = clock()
         fresh = _fresh(connection, row)
@@ -1473,6 +1509,8 @@ def _exhausted(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) 
             return "lost"
         if fresh[CANCEL]:
             ended = _unsettled_end(connection, fresh, now, MERGE_UNCONFIRMED, begins=True)
+        elif _proven_now(connection, fresh, now, MERGE_UNCONFIRMED):
+            ended = PROVEN
         else:
             ended = str(fresh[REASON]) if fresh[REASON] in requests.PASSING_ENDS else "attempts_exhausted"
             _end(connection, fresh, "failed", ended, now)
@@ -1611,26 +1649,24 @@ def _out_of_queue(
     *,
     held: str | None,
 ) -> str:
-    """Settle an enqueued request a check stopped (`reason`), once GitHub no longer holds it in the merge queue and has
-    not merged it (`_look`); `FAILED` names what the head is held for (`held`, `_head_held`). A release whose facts are
-    missing waits for them within `_facts_limit`, as one never enqueued does (`_release_held`), and is assessed and
-    written again once they are kept. Where GitHub no longer held it and this call did not take it out (`policy.GONE`),
-    the queue dropped it or merged it, and GitHub's read of the pull request may not show that merge yet. So nothing is
-    read there any more (KONZEPT E-93): whichever check stopped it, also a freeze or one that would only put it back, it
-    waits for the hub's facts (`_unsettled_end`), written before anything else can fail, unless the hub's row names
-    another head by then (`_head_moved`), which ends it there at once."""
-    request = pinned(row)
+    """Settle an enqueued request a check stopped (`reason`), once GitHub no longer holds it in the merge queue
+    (`_look`); `FAILED` names what the head is held for (`held`, `_head_held`). Nothing is read at GitHub after the
+    writer's answer (KONZEPT E-93). Where the writer took the entry out (`policy.REMOVED`), it was still there, so the
+    queue did not merge it, and the request ends as the check that stopped it says (`_settle`); before the follow-up of
+    #5291 GitHub was asked once more whether it had merged the head. A release whose facts are missing waits for them
+    within `_facts_limit`, as one never enqueued does (`_release_held`), and is assessed and written again once they are
+    kept. Where GitHub no longer held it and this call did not take it out (`policy.GONE`), the queue dropped it or
+    merged it, and GitHub's read of the pull request may not show that merge yet: whichever check stopped it, also a
+    freeze or one that would only put it back, it waits for the hub's facts (`_unsettled_end`), written before anything
+    else can fail, unless the hub's row names a later head by then (`_head_moved`), which ends it there at once."""
     try:
-        left = writer.dequeue(request)
-        if left is None:
-            return _wait_in_queue(pool, clock, row)  # not known to be out: never settled while GitHub may merge it
-        sha = None if left == policy.GONE else writer.merged_at(request)
+        left = writer.dequeue(pinned(row))
     except WriterError as error:
         if error.code == SCOPE_REFUSED:  # outside the organization's known scope: ended, never held (ADR-1778)
             return _scope_end(pool, clock, row)
-        return _wait_in_queue(pool, clock, row)
-    if sha is not None:
-        return _merged(pool, clock, row, sha)  # GitHub merged it before it left the queue
+        left = None
+    if left is None:
+        return _wait_in_queue(pool, clock, row)  # not known to be out: never settled while GitHub may merge it
     with pool.connection() as connection, connection.transaction():
         fresh = _fresh(connection, row)
         if fresh is None:
@@ -1676,31 +1712,36 @@ def _unread(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> 
     without looking at the facts the hub had (follow-up of #4452, point 2); after `MAX_ATTEMPTS` it ends `failed`
     (`read_failed`), else it waits, longer with every attempt (`_LONGER`). The cancel is read from the request as it
     stands now (`_fresh`), not from the claim: one that came while the read ran is honoured as well, never put back
-    with `read_failed` and its mark, where it waited for a writer for ever."""
+    with `read_failed` and its mark, where it waited for a writer for ever. The facts are read under the same lock,
+    right before the end they decide: read before it, a proof that came in between was lost with the request's last
+    attempt (Review 2 of #5291)."""
     basewait.waits()  # before the read, as in `_unsettled_end`
-    with pool.connection() as connection:
-        merged, sha = _merge_known(connection, row)
-    if merged and sha is not None:
-        return _merged(pool, clock, row, sha)
     with pool.connection() as connection, connection.transaction():
-        now = clock()
         fresh = _fresh(connection, row)
         if fresh is None:
             return "lost"
-        if fresh[CANCEL]:
-            return _unsettled_end(connection, fresh, now, MERGE_UNCONFIRMED, known=True, begins=True)
-        if int(row[ATTEMPTS]) >= MAX_ATTEMPTS:
-            return "read_failed" if _end(connection, row, "failed", READ_FAILED, now) else "lost"
-        done = _update(
-            connection,
-            row,
-            "state = 'queued', reason = %s, lease_until = NULL, claim_id = NULL, updated_at = %s, looked_at = %s,"
-            " attempts = least(attempts + 1, 10)",
-            (READ_FAILED, now, now),
-        )
-        if done is not None:
-            requests.audit(connection, done, "requeued", now=now, actor=None)
-    return "lost" if done is None else READ_FAILED
+        merged, sha = _merge_known(connection, fresh)
+        if not (merged and sha is not None):
+            return _unread_end(connection, fresh, clock())
+    return _merged(pool, clock, row, sha)
+
+
+def _unread_end(connection: Connection, fresh: tuple[Any, ...], now: datetime) -> str:
+    """What becomes of a retried request without an answer of GitHub and without a proof (`_unread`)."""
+    if fresh[CANCEL]:
+        return _unsettled_end(connection, fresh, now, MERGE_UNCONFIRMED, known=True, begins=True)
+    if int(fresh[ATTEMPTS]) >= MAX_ATTEMPTS:
+        _end(connection, fresh, "failed", READ_FAILED, now)
+        return READ_FAILED
+    done = _update(
+        connection,
+        fresh,
+        "state = 'queued', reason = %s, lease_until = NULL, claim_id = NULL, updated_at = %s, looked_at = %s,"
+        " attempts = least(attempts + 1, 10)",
+        (READ_FAILED, now, now),
+    )
+    requests.audit(connection, cast(tuple[Any, ...], done), "requeued", now=now, actor=None)
+    return READ_FAILED
 
 
 def _with_exception(pool: Pool, clock: Callable[[], datetime], request: Pinned, assessment: Assessment) -> Assessment:
@@ -1916,20 +1957,32 @@ def _proof(
     facts it judged (`_facts_moved`, #4601: a push of the base may arrive while the writer fetches its token) in a
     transaction of its own, committed before the send, so no lock and no transaction is held across the network call and
     GitHub is not read (E-93); `ProofLost` with the reason when one of them holds no more. A change after the send
-    leaves the merge as it is."""
+    leaves the merge as it is. That transaction locks the request of this claim first (`_fresh`, as `_cleared_now`
+    does), then asks (`_send_lost`), and where all of it holds keeps the time of this send last (`_WRITTEN`, for
+    `_head_moved`): whatever it waits for, a connection or the request's row, it waits for before it asks (follow-up of
+    #5402). A claim that no longer runs the request sends nothing (`lost`)."""
 
     def check() -> None:
         with asked.after_commit() as marked, pool.connection() as connection, connection.transaction():
-            now = clock()
-            lost = _rules(connection, row, now)
-            if lost is None and _opted_out(connection, row):
-                lost = OPT_OUT
-            if lost is None:  # else refused, whatever else moved (`_proof_lost`)
-                lost = _moved_since(connection, row, assessment, now, marked)
+            fresh = _fresh(connection, row)
+            lost = "lost" if fresh is None else _send_lost(connection, fresh, assessment, clock(), marked)
+            if lost is None:
+                connection.execute(_WRITTEN, (clock(), row[ID], row[CLAIM]))
         if lost is not None:
             raise ProofLost(lost)
 
     return check
+
+
+def _send_lost(
+    connection: Connection, fresh: tuple[Any, ...], assessment: Assessment, now: datetime, marked: list[UUID]
+) -> str | None:
+    """What stops the send of an assessed write of the locked request `fresh` now (`_proof`), None when nothing does:
+    what refuses it (`_rules`, `_opted_out`) before what only moved (`_moved_since`), as `_proof_lost` settles it."""
+    lost = _rules(connection, fresh, now)
+    if lost is None and _opted_out(connection, fresh):
+        lost = OPT_OUT
+    return _moved_since(connection, fresh, assessment, now, marked) if lost is None else lost
 
 
 def _proof_lost(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], reason: str) -> str:
@@ -2049,7 +2102,7 @@ def _unsettled_end(
     `PROVEN`, which the caller ends `merged` outside its transaction (`_proven`) - never cancelled or put back, where a
     cancel would end it at once (Review 2 of #4418 at fb803c50, finding 1). Facts gone before that and a lease that runs
     out meanwhile (`_EXPIRED` keeps a waiting reason) leave it waiting, never read or written at GitHub again (Review 1
-    of #4428). Else, where the hub's row names another head, the doubt is over (`_head_moved`): it ends at once,
+    of #4428). Else, where the hub's row names a later head, the doubt is over (`_head_moved`): it ends at once,
     `cancelled` on a cancel, else `refused` with `stale_head`, so it holds no request of the new head back (`duplicate`;
     follow-up of #5209). Else, once `CONFIRM_SECONDS` passed since its wait began (`_waited_out`), whatever the facts
     show: `cancelled` on a cancel, else `failed` with `MERGE_UNCONFIRMED`, never `refused` (Review 1 of #4332 at
@@ -2057,12 +2110,8 @@ def _unsettled_end(
     else it waits `queued` with `waiting` (`_wait_unconfirmed`, audited `requeued` when the wait `begins` now or its
     reason changes), also on a cancel, which never ends it before the limit, since the facts of a merge GitHub made may
     arrive late (Review 1 of #4445). Its audit row keeps what GitHub said, when it refused just now (`told`)."""
-    if not known:
-        basewait.waits()  # before the read: an event right after it begins the next pass (Review 2 of #5251)
-        merged, sha = _merge_known(connection, fresh)
-        if merged and sha is not None:
-            _update(connection, fresh, PROVEN_SETS, (waiting, now))
-            return PROVEN
+    if not known and _proven_now(connection, fresh, now, waiting):
+        return PROVEN
     moved = _head_moved(connection, fresh)
     if moved or _waited_out(connection, fresh, now):
         if fresh[CANCEL]:
@@ -2074,6 +2123,18 @@ def _unsettled_end(
         _end(connection, fresh, "failed", MERGE_UNCONFIRMED, now, told=told)
         return MERGE_UNCONFIRMED
     return _wait_unconfirmed(connection, fresh, waiting, now, told=told, begins=begins)
+
+
+def _proven_now(connection: Connection, fresh: tuple[Any, ...], now: datetime, waiting: str) -> bool:
+    """Whether the hub's facts prove the merge of the locked request now (`_merge_known`); then the claim keeps it
+    running with `waiting` (`PROVEN_SETS`), and its caller answers `PROVEN` (`_proven`). The wait is told before the
+    read, so a proof this read does not see begins the next pass by its event (KONZEPT E-105; Review 2 of #5251)."""
+    basewait.waits()
+    merged, sha = _merge_known(connection, fresh)
+    if not (merged and sha is not None):
+        return False
+    _update(connection, fresh, PROVEN_SETS, (waiting, now))
+    return True
 
 
 def _wait_unconfirmed(
@@ -2181,9 +2242,21 @@ def _back(
         )
         requests.audit(connection, cast(tuple[Any, ...], done), "requeued", now=now, actor=None)
         return unwritten
-    if fresh[CANCEL]:  # a cancel marked it while it ran, and the write just sent may have merged: it waits for facts
-        stopped = _update(connection, fresh, "attempts = least(attempts + 1, 10)", ())
-        return _unsettled_end(connection, cast(tuple[Any, ...], stopped), now, MERGE_UNCONFIRMED, told=said(written))
+    return _unclear(connection, fresh, written, now)
+
+
+def _unclear(connection: Connection, fresh: tuple[Any, ...], written: Written, now: datetime) -> str:
+    """A write without a clear answer (`_back`): one more attempt, and the write may have merged. Its merge may have
+    become known while the writer waited for that answer, when no wait was told and its event began no pass: so the
+    hub's facts are read under this claim, after the wait is told (`_proven_now`), and a later event begins the next
+    pass, which ends the request (`_settle_tried`; follow-up of #5402). Without the proof a request a cancel marked
+    while it ran waits for the facts (`_unsettled_end`), every other one for its retry."""
+    proven = _proven_now(connection, fresh, now, MERGE_UNCONFIRMED)
+    if proven or fresh[CANCEL]:
+        counted = cast(tuple[Any, ...], _update(connection, fresh, "attempts = least(attempts + 1, 10)", ()))
+        if proven:
+            return PROVEN
+        return _unsettled_end(connection, counted, now, MERGE_UNCONFIRMED, told=said(written), known=True)
     # e.g. a server error or GitHub's moved base: due again only after its wait (`_LONGER`), counted from this look
     looked = cast(tuple[Any, ...], _update(connection, fresh, "looked_at = %s", (now,)))
     _requeue(connection, looked, UNCLEAR, now, attempt=True, told=said(written))
@@ -2213,8 +2286,10 @@ def _settle_waiting(pool: Pool, clock: Callable[[], datetime]) -> int:
     writer, holding its pull request against a new request (`duplicate`). Its statements read the partial index
     `merge_request_waiting` alone (`_WAITING_BASES`, `_OLDEST_WAITING`). Where an event that may have brought the facts
     began the pass (`basewait.news`: the reader's row, the mirror's merge commit, a new head), each of them looked at
-    before this pass is due, also a moment ago (KONZEPT E-105); else one `FACTS_RECHECK_SECONDS` after its last look,
-    which finds the end of a wait and an event a restart lost. A base is claimed again until none of its requests can be
+    before this pass is due, also a moment ago (KONZEPT E-105); so it is in the first pass of a process, whatever event
+    the one before it lost, and `news` tells the wait before the bases are read, so a proof that comes during that read
+    begins the next pass (follow-up of #5402). Else one is due `FACTS_RECHECK_SECONDS` after its last look, which finds
+    the end of a wait. A base is claimed again until none of its requests can be
     settled, at most `PENDING_PER_BASE` + 1 times; where a pass stopped at that bound or at `BASES_PER_PASS`, and it
     settled some, the next pass begins at once (follow-up of #5251; before, one request per base and pass). The number
     of requests it carried to a new state."""
@@ -2249,9 +2324,12 @@ def _settle_tried(pool: Pool, clock: Callable[[], datetime]) -> int:
     such a request never waits for a writer for ever once the facts prove it (follow-up of #4452, point 2). Each is
     claimed under its base's lock as every claim is (`_lock_base`, `_running`) and ended with the commit the mirror
     names (`_merged`); no read or write at GitHub. Without the proof nothing changes here: with a writer the next claim
-    reads GitHub's answer first (`_retried`), without one it waits as every ordinary request does. How many ended."""
+    reads GitHub's answer first (`_retried`), without one it waits as every ordinary request does, and an event that may
+    bring the proof begins the next pass (`_ANY_TRIED`, Review 2 of #5291). How many ended."""
     with pool.connection() as connection:
         ids = _tried_window(connection)
+        if ids:
+            basewait.waits()  # before the read, as in `_unsettled_end`
         found = connection.execute(_TRIED_PROVEN, {"ids": ids, "limit": BASES_PER_PASS}).fetchall() if ids else []
     moved = 0
     for ident, org, repo, base, sha in found:
@@ -2281,13 +2359,13 @@ def _settle_overdue(pool: Pool, clock: Callable[[], datetime], orgs: frozenset[s
     whatever holds the merges. Each is judged once more under its base's lock (`basetake.OVERDUE_NOW`): one whose wait
     is over by then stays queued. Else it is claimed, gives its place free and ends with the reason found there as a
     claim of the normal way would end it (`_conclude`), by the hub's own rows alone: no assessor, no read or write at
-    GitHub. Without a statement while no request waits, for the base or for the hub's facts (`_ANY_WAITING`), but for a
-    few passes of a new process (`basewait.asks`). How many ended."""
+    GitHub. Without a statement while no request waits, for the base or for the hub's facts (`_ANY_WAITING`,
+    `_ANY_TRIED`), but for a few passes of a new process (`basewait.asks`). How many ended."""
     if not basewait.asks():
         return 0
     with pool.connection() as connection:
         waiting = bool(cast(tuple[bool], connection.execute(basetake.ANY_WAIT).fetchone())[0])
-        facts = bool(cast(tuple[bool], connection.execute(_ANY_WAITING).fetchone())[0])
+        facts = any(cast(tuple[bool], connection.execute(asked).fetchone())[0] for asked in (_ANY_WAITING, _ANY_TRIED))
     basewait.learn(waiting or facts)
     if not waiting:
         return 0

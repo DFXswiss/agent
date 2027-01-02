@@ -3,7 +3,8 @@
 A savepoint costs two statements per item while the part holds the lock of the audit chain, which the pushes of all
 devices wait for (`agent_hub.audit.turns.PUSHES`). It is needed only for an item that is refused for its content: such
 an item ends the part (`SavepointsFirst`), which is rolled back and runs again with a savepoint per item, so the answer,
-the receipts, the audit rows and the counters are those of before."""
+the receipts, the audit rows and the counters are those of before. An item that wrote nothing before its refusal is
+refused in its place, without a second run."""
 
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from agent_hub.http import timing
 from agent_hub.outbox import process, routes
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.orgs.support import new_id
-from tests.platform.hub.outbox.support import Outbox
+from tests.platform.hub.outbox.support import Outbox, item, sample
 from tests.platform.hub.tasks.support import frames
 
 ROUTE = "/v1/device/outbox"
@@ -101,3 +102,51 @@ def test_a_part_of_stored_items_runs_once(outbox: Outbox, monkeypatch: pytest.Mo
     found = runs(monkeypatch)
     assert outbox.statuses(outbox.usage(1, session), alert(outbox, 2)) == [(1, "ok", None), (2, "ok", None)]
     assert found == [True]
+
+
+def test_a_refused_transition_is_refused_in_its_place(
+    outbox: Outbox, savepoints: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The state machine refuses a step before it writes anything: the part runs once, and the items around the refused
+    one are stored."""
+    _task, session = outbox.session()
+    _other, second = outbox.session()
+    found = runs(monkeypatch)
+    savepoints.clear()
+    answer = outbox.ok(
+        outbox.transition(1, second, "idle"),
+        outbox.transition(2, session, "agent_starting"),
+        alert(outbox, 3),
+        outbox.transition(4, session, "idle"),
+    )
+    assert answer["results"] == [
+        {"origin_seq": 1, "status": "ok"},
+        {"origin_seq": 2, "status": "rejected", "error": "request_invalid", "state": "working"},
+        {"origin_seq": 3, "status": "ok"},
+        {"origin_seq": 4, "status": "ok"},
+    ]
+    assert found == [True]
+    assert savepoints == []
+    assert [detail["origin_seq"] for detail in outbox.rejected_audit()] == [2]
+    assert [(seq, status, code) for seq, _kind, status, code in outbox.receipts()] == [
+        (1, "ok", None),
+        (2, "rejected", "request_invalid"),
+        (3, "ok", None),
+        (4, "ok", None),
+    ]
+    assert [outbox.desk.session(one)["state"] for one in (session, second)] == ["idle", "idle"]
+
+
+def test_a_refused_measurement_is_refused_in_its_place(
+    outbox: Outbox, savepoints: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sample that is not the device's is found by the checks, before the item stores any of its samples."""
+    found = runs(monkeypatch)
+    own = sample("device", outbox.device.id, outbox.now(), cpu_ratio=0.5)
+    strange = sample("device", new_id(), outbox.now(), cpu_ratio=0.5)
+    items = [item(1, "metrics", {"samples": [own]}), item(2, "metrics", {"samples": [own, strange]}), alert(outbox, 3)]
+    savepoints.clear()
+    assert outbox.statuses(*items) == [(1, "ok", None), (2, "rejected", "forbidden"), (3, "ok", None)]
+    assert found == [True]
+    assert savepoints == []
+    assert [detail["origin_seq"] for detail in outbox.rejected_audit()] == [2]
