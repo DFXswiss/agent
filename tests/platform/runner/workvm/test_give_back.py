@@ -92,8 +92,11 @@ async def worked(world: World, vms: WorkVms) -> WorkVm:
 
 
 async def paused(world: World, vms: WorkVms) -> None:
+    """The session is suspended and its VM stopped with its disk (`WorkVms.stop`). A pause of the session itself
+    deletes the VM at once (`WorkVms.retire`, ADR-5782), so only a VM that was left stopped reaches this pass."""
     state(world, "suspended")
-    assert len(await vms.pause(session(), reason="session_paused", when_idle=True)) == 1
+    [vm] = await records.live(vms.deps.db, "running")
+    assert await vms.stop(vm, reason="session_paused")
 
 
 def test_the_vm_of_a_suspended_session_is_given_back_and_a_resume_gets_a_new_one(world: World) -> None:
@@ -122,19 +125,19 @@ def test_the_vm_of_a_suspended_session_is_given_back_and_a_resume_gets_a_new_one
     assert ("deleted", "session_paused") in states
 
 
-def test_a_vm_stopped_idle_before_its_session_was_suspended_is_given_back(world: World) -> None:
-    """The usual order: the VM stands idle and stops, then the session is suspended. While the session is only idle -
-    it may wait for a test run or a review - its VM stays."""
+def test_a_vm_that_stands_idle_is_deleted_before_its_session_is_suspended(world: World) -> None:
+    """ADR-5782: the VM stands idle and is deleted, whatever its session does; nothing is left for the give-back
+    pass, and no checkpoint is asked for."""
 
     async def body(vms: WorkVms) -> None:
         vm = await worked(world, vms)
         state(world, "idle")
         world.now += timedelta(seconds=world.settings.idle_seconds + 1)
         assert await vms.idle_pass() == [vm.id]
+        assert (world.instances, await records.delete_reason(vms.deps.db, vm.id)) == ({}, "idle")
+        state(world, "suspended")
         assert await vms.give_back_pass() == []
         assert world.checkpoint_asked == []
-        state(world, "suspended")
-        assert await vms.give_back_pass() == [vm.id]
 
     world.run(body)
 

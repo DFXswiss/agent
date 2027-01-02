@@ -142,20 +142,27 @@ def test_a_stopped_vm_keeps_its_disk_and_runs_again_at_the_next_call(world: Worl
     assert world.calls == []  # nothing of it runs on this device
 
 
-def test_an_idle_vm_and_one_of_a_paused_session_are_stopped(world: World) -> None:
+@pytest.mark.parametrize("end", ["paused", "idle"])
+def test_an_idle_vm_and_one_of_a_paused_session_end_with_their_placement(world: World, end: str) -> None:
+    """ADR-5782: a work VM works or is deleted. The source asks the hub for no stop that keeps the disk on the target;
+    it ends the placement, and the VM is deleted."""
+
     async def body(vms: WorkVms) -> None:
         hub = Keeping()
         placed = wire(world, vms, hub)
         vm = await recorded(vms)
         placed.known.add(ID)
-        assert await vms.pause(session(), reason="session_paused") == [ID]
-        assert rows(world) == [KEPT]
-        made = await vms.request(session(), {"cpus": 4})
-        assert (made["workvm_id"], made["created"]) == (ID, False)
-        world.now += timedelta(seconds=world.settings.idle_seconds + 1)
-        assert await placed._idle(vms, vm)
-        assert rows(world) == [KEPT]
-        assert (hub.told, hub.cancelled) == (["stop", "resume", "stop"], [])
+        if end == "paused":
+            assert await vms.pause(session(), reason="session_paused") == [ID]
+        else:
+            world.now += timedelta(seconds=world.settings.idle_seconds + 1)
+            assert await placed._idle(vms, vm)
+        reason = "session_paused" if end == "paused" else "idle"
+        assert (hub.told, [placement for placement, _ in hub.cancelled]) == ([], [PLACEMENT])
+        current = await records.get(vms.deps.db, ID)
+        assert current is not None
+        assert (current.state, current.stopped_at) == ("deleted", None)
+        assert await records.delete_reason(vms.deps.db, ID) == reason
 
     world.run(body)
 

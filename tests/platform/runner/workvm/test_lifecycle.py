@@ -91,7 +91,9 @@ def record_syncs(world: World, vms: WorkVms) -> None:
     vms.deps.shell_for = recorded
 
 
-def test_a_paused_session_stops_its_vms_and_a_call_starts_them_again(world: World, active: dict[str, int]) -> None:
+def test_a_paused_session_ends_its_vms_and_a_call_gets_a_new_one(world: World, active: dict[str, int]) -> None:
+    """ADR-5782: a work VM works or is deleted, so the VMs of a paused session go at once and none keeps its disk."""
+
     async def body(vms: WorkVms) -> tuple[list[str], list[str], dict[str, Any]]:
         await vms.request(session(), {"cpus": 4})
         await vms.request(session(), {"cpus": 4, "scope": "session"})
@@ -99,7 +101,7 @@ def test_a_paused_session_stops_its_vms_and_a_call_starts_them_again(world: Worl
         first = await vms.pause(session(), reason="session_paused")
         active["n"] = 0
         second = await vms.pause(session(), reason="credit_exhausted")
-        assert await vms.stop(await records.get(vms.deps.db, first[0]), reason="x") is False  # type: ignore[arg-type]
+        assert await vms.retire(await records.get(vms.deps.db, first[0]), reason="x") is False  # type: ignore[arg-type]
         result = await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "true", "sync": "none"})
         return first, second, result
 
@@ -107,15 +109,14 @@ def test_a_paused_session_stops_its_vms_and_a_call_starts_them_again(world: Worl
     assert len(first) == 1
     assert len(second) == 1
     assert result["state"] == "running"
-    by_scope = {row["scope"]: row for row in rows(world)}
-    own, task = by_scope["session"], by_scope["task"]
-    assert own["state"] == "running"  # the session's own VM started again
-    assert task["state"] == "stopped"
-    assert task["stopped_at"] is not None
-    assert ("stopped", "session_paused") in states(world)
-    assert ("stopped", "credit_exhausted") in states(world)
+    gone = {row["id"]: row for row in rows(world) if row["state"] == "deleted"}
+    assert {gone[first[0]]["delete_reason"], gone[second[0]]["delete_reason"]} == {"session_paused", "credit_exhausted"}
+    assert [row["state"] for row in rows(world) if row["id"] not in gone] == ["running"]  # a new VM for the call
+    assert not any(row["stopped_at"] for row in rows(world))
+    assert ("deleted", "session_paused") in states(world)
+    assert ("deleted", "credit_exhausted") in states(world)
     assert states(world)[-1] == ("created", None)
-    assert ("stop", 0) in world.calls
+    assert not any(name == "stop" for name, _ in world.calls)
 
 
 def test_a_paused_session_with_a_running_job_keeps_its_vm(world: World, active: dict[str, int]) -> None:
@@ -138,9 +139,10 @@ def test_a_paused_session_with_a_running_job_keeps_its_vm(world: World, active: 
     assert (busy, unreadable, len(idle)) == ([], [], 1)
 
 
-def test_stopped_vms_hold_no_slot_and_are_deleted_after_the_keep_time(world: World) -> None:
-    """ADR-059 addendum 4: both slots hold only stopped VMs, so a third task gets a slot at once; a stopped VM keeps
-    its disk for `WORKVM_KEEP_STOPPED_SECONDS`, then it is deleted (`idle`)."""
+def test_stopped_vms_hold_no_slot_and_the_idle_pass_deletes_them_without_a_keep_time(world: World) -> None:
+    """ADR-059 addendum 4: both slots hold only stopped VMs, so a third task gets a slot at once. ADR-5782: a stopped
+    VM that still exists has no keep time, so the next idle pass deletes it (`idle`), and an idle VM goes the same
+    way without being stopped."""
 
     async def body(vms: WorkVms) -> tuple[dict[str, Any], list[str], list[str]]:
         await vms.request(session(), {"cpus": 4})
@@ -151,16 +153,14 @@ def test_stopped_vms_hold_no_slot_and_are_deleted_after_the_keep_time(world: Wor
         third = session("0193000a-0000-7000-8000-0000000000c3", task_id="0193000a-0000-7000-8000-0000000000c4")
         created = await vms.request(third, {"cpus": 4})
         world.now += timedelta(seconds=vms.deps.settings.idle_seconds)
-        first = await vms.idle_pass()  # the third VM is idle now: stopped; the stopped ones are kept
-        world.now += timedelta(seconds=vms.deps.settings.keep_stopped_seconds)
-        second = await vms.idle_pass()  # all three stood the keep time
-        return created, first, second
+        first = await vms.idle_pass()  # the stopped ones, and the third VM, which is idle now
+        return created, first, await vms.idle_pass()
 
     created, first, second = world.run(body)
     assert created["created"] is True
     assert world.sleeps == []  # nothing waited
-    assert first == [created["workvm_id"]]
-    assert len(second) == 3
+    assert (len(first), created["workvm_id"] in first, second) == (3, True, [])
+    assert not any(name == "stop" for name, _ in world.calls[-3:])
     assert Counter(row["delete_reason"] for row in rows(world)) == {"idle": 3}
 
 
@@ -1558,13 +1558,12 @@ def test_a_start_waits_for_every_end_by_force_under_way(world: World, monkeypatc
 
 
 def test_a_stopped_vm_is_kept_while_the_boundary_does_not_hold(world: World) -> None:
-    """Review 1 of #3254: the guard moves the keep time along, but the idle pass may come before its first round."""
+    """Review 1 of #3254: the idle pass may come before the first round of the guard."""
 
     async def body(vms: WorkVms) -> tuple[list[str], int]:
         await vms.request(session(), {"cpus": 4})
         [vm] = await records.live(vms.deps.db, "running")
         await vms.stop(vm, reason="session_paused")
-        world.now += timedelta(seconds=vms.deps.settings.keep_stopped_seconds)
         world.boundary = False
         kept = await vms.idle_pass()
         world.boundary = True
@@ -1574,12 +1573,11 @@ def test_a_stopped_vm_is_kept_while_the_boundary_does_not_hold(world: World) -> 
 
 
 async def expired(world: World, vms: WorkVms) -> WorkVm:
-    """The VM of the session, stopped for its whole keep time."""
+    """The VM of the session, stopped with its disk: the next idle pass takes it (ADR-5782: no keep time)."""
     await vms.request(session(), {"cpus": 4})
     [vm] = await records.live(vms.deps.db, "running")
     await vms.stop(vm, reason="session_paused")
     [vm] = await records.live(vms.deps.db, "stopped")
-    world.now += timedelta(seconds=vms.deps.settings.keep_stopped_seconds)
     return vm
 
 
@@ -1668,10 +1666,9 @@ def test_a_keep_time_renewed_right_before_the_mark_keeps_the_vm(world: World, mo
     assert changed == []
 
 
-@pytest.mark.parametrize("lost", ["the boundary", "the age"])
-def test_the_second_look_under_the_lock_keeps_the_vm(world: World, lost: str) -> None:
-    """Review 2 of #3330: the boundary fails, or the clock of the device moves back, after the first look of the pass;
-    neither changes the row, and the VM goes once both are right again."""
+def test_the_second_look_under_the_lock_keeps_the_vm(world: World) -> None:
+    """Review 2 of #3330: the boundary fails after the first look of the pass; that does not change the row, and the
+    VM goes once it holds again."""
 
     async def body(vms: WorkVms) -> tuple[list[str], list[str]]:
         vm = await expired(world, vms)
@@ -1680,9 +1677,7 @@ def test_the_second_look_under_the_lock_keeps_the_vm(world: World, lost: str) ->
         async def slow() -> bool:
             nonlocal looks
             looks += 1
-            if looks == 1 and lost == "the age":
-                world.now -= timedelta(minutes=5)
-            return lost == "the age" or looks != 2
+            return looks != 2
 
         vms._boundary_holds = slow  # type: ignore[method-assign]
         kept = await vms.idle_pass()
@@ -1725,19 +1720,20 @@ def test_a_call_that_comes_during_the_mark_gets_the_vm_with_its_files(
     assert rows(world)[0]["delete_reason"] is None
 
 
-@pytest.mark.parametrize("lost", ["the age", "the boundary", "the boundary on the way back"])
+@pytest.mark.parametrize("lost", ["the boundary", "the boundary on the way back"])
 def test_a_condition_lost_during_the_mark_keeps_the_vm(
     world: World, monkeypatch: pytest.MonkeyPatch, lost: str
 ) -> None:
-    """Reviews of #3350: while the store marks the VM the clock of the device moves back, or a round of the network
-    guard runs, which does not renew the keep time of a VM that is not `stopped`. The round may also run while the row
-    goes back to `stopped`."""
+    """Reviews of #3350: while the store marks the VM a round of the network guard runs, which does not renew the time
+    of the stop of a VM that is not `stopped`. The round may also run while the row goes back to `stopped`, here
+    because a call began to wait for the VM."""
 
     async def body(vms: WorkVms) -> tuple[list[str], list[str], list[str]]:
         vm = await expired(world, vms)
         claim, update = records.claim_stopped, records.update
         rounds = vms.guard_rounds
         renewed: list[bool] = []
+        waits = contextlib.ExitStack()
 
         async def guarded() -> None:
             world.boundary = False
@@ -1749,7 +1745,7 @@ def test_a_condition_lost_during_the_mark_keeps_the_vm(
             if lost == "the boundary":
                 await guarded()
             else:
-                world.now -= timedelta(minutes=5)
+                waits.enter_context(vms._resuming(vm.id))
             return done
 
         async def back(db: Any, workvm_id: str, **fields: Any) -> WorkVm | None:
@@ -1763,20 +1759,19 @@ def test_a_condition_lost_during_the_mark_keeps_the_vm(
             patched.setattr(records, "claim_stopped", slow)
             patched.setattr(records, "update", back)
             kept = await vms.idle_pass()
+        waits.close()
         assert kept_with_its_disk(world) == "stopped"
         assert rows(world)[0]["delete_reason"] is None
         assert renewed == [lost == "the boundary"]  # a round known already is in the way back itself
-        assert vms.guard_rounds == rounds + (lost != "the age")
+        assert vms.guard_rounds == rounds + 1
         [stopped] = await records.live(vms.deps.db, "stopped")
-        assert stopped.stopped_at == (vm.stopped_at if lost == "the age" else world.now)
+        assert stopped.stopped_at == world.now
         world.now += timedelta(minutes=5)
-        soon = await vms.idle_pass()
-        world.now += timedelta(seconds=vms.deps.settings.keep_stopped_seconds)
-        return kept, soon, await vms.idle_pass()
+        return kept, await vms.idle_pass(), await vms.idle_pass()
 
     kept, soon, later = world.run(body)
     assert kept == []
-    assert (len(soon), len(later)) == ((1, 0) if lost == "the age" else (0, 1))
+    assert (len(soon), len(later)) == (1, 0)  # ADR-5782: once the boundary holds, without a keep time
 
 
 def test_a_short_disk_takes_no_stopped_vm_while_the_boundary_does_not_hold(world: World) -> None:
@@ -2475,7 +2470,8 @@ def test_a_request_starts_a_stopped_vm_again_and_pause_skips_a_vm_that_does_not_
 ) -> None:
     async def body(vms: WorkVms) -> tuple[dict[str, Any], list[str], list[str]]:
         first = await vms.request(session(), {"cpus": 4})
-        assert await vms.pause(session(), reason="session_paused") == [first["workvm_id"]]
+        [vm] = await records.live(vms.deps.db, "running")
+        assert await vms.stop(vm, reason="session_paused")
         again = await vms.pause(session(), reason="session_paused", when_idle=True)  # stopped: not busy, not running
         resumed = await vms.request(session(), {"cpus": 4})
         return resumed, again, [first["workvm_id"]]

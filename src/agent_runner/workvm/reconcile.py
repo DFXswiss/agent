@@ -56,9 +56,10 @@ def closed_tasks(desired: Mapping[str, Any]) -> list[str]:
 
 
 async def credit_pass(workvms: WorkVms) -> list[str]:
-    """Stop the running work VMs of exhausted organizations (module docstring); returns their IDs. Only those on
-    other devices while the volume of the slot homes is away (`WorkVms.volume_away`): a stop that fails there deletes
-    the VM, and that deletion counts as done while the disk stays; the next desired state stops them."""
+    """End the running work VMs of exhausted organizations (module docstring; deleted, never kept stopped:
+    `WorkVms.retire`, ADR-5782); returns their IDs. Only those on other devices while the volume of the slot homes is
+    away (`WorkVms.volume_away`): a deletion there counts as done while the disk stays; the next desired state ends
+    them."""
     stopped: list[str] = []
     listed = records.placed if await workvms.volume_away() else records.every
     for vm in await listed(workvms.deps.db, "running"):

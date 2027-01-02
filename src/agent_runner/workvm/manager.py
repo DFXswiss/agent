@@ -4537,6 +4537,7 @@ class WorkVms:
         *,
         reason: str,
         unless_busy: bool = False,
+        unless_called: bool = False,
         by: str | None = None,
         keep_for: LocalSession | None = None,
         holders: set[str] | None = None,
@@ -4552,8 +4553,9 @@ class WorkVms:
         `stopped` instead, `_delete_parked`). With `unless_busy` (a VM replaced by a larger one,
         ADR-390) only a running VM without a call or a job in progress, or a stopped one, goes - checked under the
         VM's lock before it is marked `deleting`, and the calls again after, as `stop` does; else `InUse` and the VM
-        stays as it was. A job still running ends with the VM and keeps why (`lost_jobs`; `by`: the releasing
-        session). `keep_for` (a release, `release`): what holds the VM for another session (`_held_by`) is looked at
+        stays as it was. With `unless_called` (the idle end of a VM, `retire`) only a call in progress keeps it, looked
+        at the same two times: its jobs were asked by the pass. A job still running ends with the VM and keeps why
+        (`lost_jobs`; `by`: the releasing session). `keep_for` (a release, `release`): what holds the VM for another session (`_held_by`) is looked at
         under the VM's lock before the VM is marked, and the calls again after; whatever holds it goes into `holders`,
         the VM stays as it was and the answer is False. With `saved_for` (`give_back_pass`: the suspended
         sessions, `records.suspended_users`, whose checkpoints hold what is in it) only a VM goes that is still stopped
@@ -4572,6 +4574,7 @@ class WorkVms:
             vm,
             reason=reason,
             unless_busy=unless_busy,
+            unless_called=unless_called,
             by=by,
             keep_for=keep_for,
             holders=holders,
@@ -4601,6 +4604,7 @@ class WorkVms:
         *,
         reason: str,
         unless_busy: bool = False,
+        unless_called: bool = False,
         by: str | None = None,
         keep_for: LocalSession | None = None,
         holders: set[str] | None = None,
@@ -4626,7 +4630,7 @@ class WorkVms:
             if keep_for is not None and (held := await self._held_by(current, keep_for)):
                 found.update(held)
                 return False
-            if unless_busy and await self._in_use(current, reason):
+            if (unless_called and self.calls[vm.id]) or (unless_busy and await self._in_use(current, reason)):
                 raise InUse  # it stays as it was, never marked
             # the reason goes with the state: a deletion cut off by a stop or crash keeps it (sweep, reconcile); a call
             # that begins now finds the VM not running and starts nothing in it (`ensure_running`). The mark and the
@@ -4635,7 +4639,7 @@ class WorkVms:
             marked = await self._mark_deleting(current, reason, saved_for, claim)
             if not marked:  # None: it started or its session came back meanwhile, and it stays
                 return marked is False and await self._delete_parked(current, reason=reason, by=by)
-            if (unless_busy or keep_for is not None) and self.calls[vm.id]:
+            if (unless_busy or unless_called or keep_for is not None) and self.calls[vm.id]:
                 # a call began while the state changed: it saw the VM as it was, so the VM stays
                 await records.update(self.deps.db, vm.id, state=current.state, delete_reason=None)
                 if keep_for is not None:
@@ -4721,7 +4725,7 @@ class WorkVms:
                 current = await records.get(self.deps.db, vm.id)
                 if current is None or current.state != "stopped":
                     return None
-                same = current.stopped_at == vm.stopped_at and (claim != "age" or self._expired(current))
+                same = current.stopped_at == vm.stopped_at
                 stays = not same or self._kept_for_hub(current)
                 if claim and (self._guarded(guard) or stays or self.resuming[vm.id]):
                     return None
@@ -4752,7 +4756,7 @@ class WorkVms:
         guard = (self.guarding, self.guard_rounds)
         if not await records.claim_stopped(self.deps.db, vm, reason):
             return None
-        stays = self._kept_for_hub(vm) or (claim == "age" and not self._expired(vm))
+        stays = self._kept_for_hub(vm)
         if not (self._guarded(guard) or self.resuming[vm.id] or stays):
             return True
         seen = (self.guarding, self.guard_rounds)
@@ -5250,10 +5254,10 @@ class WorkVms:
     async def retire(self, vm: WorkVm, *, reason: str, unless_busy: bool = False) -> bool:
         """End a running VM that is not needed now: it is deleted with `reason`, never kept stopped with its disk
         (ADR-5782), and what it holds goes with it; a VM on another device ends with its placement. False when it does
-        not run or stays: an end for `idle` leaves a VM with a call or a job in progress, with `unless_busy` every
-        end does, and an end for `idle` with `unless_busy`, or of a placed VM, also leaves one that is no longer
-        `_unused` - looked at under the VM's lock (`delete`), as `stop` does. The VM of a placement here is stopped
-        instead (`stop`): its disk goes on the hub's word only."""
+        not run or stays: an end for `idle` leaves a VM with a call in progress, with `unless_busy` every end leaves
+        one with a call or a job in progress - looked at under the VM's lock (`delete`), as `stop` does - and an end
+        for `idle` with `unless_busy`, or of a placed VM, also leaves one that is no longer `_unused`. The VM of a
+        placement here is stopped instead (`stop`): its disk goes on the hub's word only."""
         if vm.placement is not None:
             return await self.stop(vm, reason=reason, unless_busy=unless_busy)
         current = await records.get(self.deps.db, vm.id)
@@ -5263,7 +5267,7 @@ class WorkVms:
         if idle and (unless_busy or current.scope == PLACED_SCOPE) and not await self._unused(current):
             return False
         try:
-            return await self.delete(current, reason=reason, unless_busy=unless_busy or idle)
+            return await self.delete(current, reason=reason, unless_busy=unless_busy, unless_called=idle)
         except InUse:
             return False
 
@@ -5880,8 +5884,8 @@ class WorkVms:
         """Delete the VMs idle for `decisions.idle.workvm_s` - no call and no running job in that time and no call in
         progress, measured in the runner, not by CPU - (`retire`, reason `idle`: the next call or request gets a new
         VM; the VM of a placement here is stopped and its disk stays for the hub), and delete every VM that is stopped
-        (`idle`, ADR-5782: without a keep time); run and browser VMs belong to their run or browser session. Returns the IDs of both. Nothing while
-        the volume of the slot homes is away (`volume_away`); a VM whose job list cannot be read is stopped only after
+        (`idle`, ADR-5782: without a keep time); run and browser VMs belong to their run or browser session. Returns
+        the IDs of both. Nothing while the volume of the slot homes is away (`volume_away`); a VM whose job list cannot be read is stopped only after
         a fresh look at it, and not when a look found it away since the list was asked for (`volume_gone`). A stopped VM
         is kept while the network boundary does not hold: no session can fetch its files then (`guard_pass`). One a call
         started again or whose keep time the guard renewed since this pass read it stays too (`delete`, `claim`)."""
