@@ -21,7 +21,7 @@ from agent_hub.errors import HubError
 from agent_hub.subscriptions import cache
 from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.orgs.support import Actor, new_id
-from tests.platform.hub.outbox.support import item, usage_body
+from tests.platform.hub.outbox.support import NOT_CONTRACT, item, usage_body
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.usage.support import Meter
 
@@ -185,8 +185,9 @@ def test_an_item_without_a_model_is_kept_under_the_model_of_the_session(meter: M
 )
 def test_a_malformed_measurement_refuses_the_item_and_writes_nothing(meter: Meter, row: dict[str, Any]) -> None:
     _task, session = meter.session("subscription")
-    status, error = meter.status("usage", body_of(session, row, model="m-1"))
-    assert (status, error) == ("rejected", "request_invalid")
+    # the contract of the request names these forms, so the test client sends the item unchecked and the hub judges it
+    response = meter.push("usage", body_of(session, row, model="m-1"), extensions=NOT_CONTRACT)
+    assert response.json()["results"] == [{"origin_seq": 1, "status": "rejected", "error": "request_invalid"}]
     assert kept(meter, session) == {}
     assert meter.rows(TOKENS, session) == []
 

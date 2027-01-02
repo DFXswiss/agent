@@ -56,6 +56,7 @@ Status: Accepted (2027-01-02), built by the pull request that adds it.
 - `GET /v1/orgs/{org}/usage/cache` answers those of an organization's sessions per model over at most seven days to its members.
 - Each is one statement over one range of an index and has the default maximum of 500 ms ([E-87](../KONZEPT.md#e-87)).
   The range of a session is its own rows, one per hour and class; the range of an organization is bounded by the seven days, and its answer by 2000 rows.
+  On a table with 455,760 rows the slowest request of a session with a year of hours took 43.0 ms and that of an organization with 200 sessions 73.8 ms ([M-PR5789](../hub-call-inventory/M-PR5789.md)).
 - `agent-platform session cache` and `agent-platform subscriptions cache` show the answers as they are.
 - No page of the web client shows them.
   The statement sums the rows while it answers; a page would need stored sums first ([E-101](../KONZEPT.md#e-101)).

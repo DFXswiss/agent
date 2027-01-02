@@ -120,9 +120,13 @@ def test_the_measurement_of_a_week_and_of_a_year_is_answered_within_the_maximum(
         )
         print("\n" + figures)
         query, values = plans[endpoint]
-        with meter.hub.pool.connection() as connection, connection.transaction():
-            plan = connection.execute(f"EXPLAIN (ANALYZE, BUFFERS) {query}", values).fetchall()
-        print("\n".join(f"  {line}" for (line,) in plan))
+        # each read takes a large part of this table, so the planner may read it whole; `off` shows the path by the
+        # index, which a table with more organizations and sessions takes
+        for whole in ("on", "off"):
+            with meter.hub.pool.connection() as connection, connection.transaction():
+                connection.execute(f"SET LOCAL enable_seqscan = {whole}")
+                plan = connection.execute(f"EXPLAIN (ANALYZE, BUFFERS) {query}", values).fetchall()
+            print("\n".join([f"  enable_seqscan = {whole}", *(f"  {line}" for (line,) in plan)]))
         if max(longest, *times) >= BOUND:
             over.append(figures)
     assert over == []
