@@ -153,6 +153,8 @@ Its text is `docs/a38.md`, "Rules documents", which [E-108](../KONZEPT.md#e-108)
 - An author splits a change that touches rules documents and code into two pull requests.
 - A guard (`tests/platform/hub/automerge/test_rules_documents.py`) turns red when a switch of the conditions or a list of lifted conditions starts to cover one of the two.
 - Raising the version of the decision engine ends merge requests that wait at the rollout (`policy_changed`); the hub or their requester asks again.
+  The two conditions raised it to 9, and their change of 2027-01-01 (a release counts for its push and base, and on a release path only the release automation's pull request is not asked) to 10.
+  So a request that a hub of the release before pinned under the older rule is never merged under the new one.
 
 ## Addendum of 2027-01-02: an admin of the organization on the platform releases too
 

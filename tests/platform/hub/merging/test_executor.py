@@ -932,6 +932,23 @@ def test_a_request_recorded_before_the_executor_is_wired_is_pinned_to_the_hubs_r
     assert state(checkpoints, str(body["id"]))[0] == "merged"
 
 
+@pytest.mark.parametrize("pinned_before", [True, False])
+def test_a_request_pinned_by_a_hub_of_the_revision_before_is_refused(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, pinned_before: bool
+) -> None:
+    """Revision 9 let a person's pull request on a release path pass without the two conditions of the rules documents
+    (ADR-4767), so what it queued is never merged under the rules of now, and a hub of it that still runs beside this
+    one merges nothing this one queued. Red while `ENGINE` stays "9": both hubs name one version and it is merged."""
+    with monkeypatch.context() as patch:
+        patch.setattr(merge_engine, "ENGINE", "9")
+        before = merge_engine._version()
+    pinned, decides = (before, merge_engine.VERSION) if pinned_before else (merge_engine.VERSION, before)
+    ident, writer = queued(checkpoints, 80, Engine(version_now=pinned)), Writer()
+    run(checkpoints, Engine(version_now=decides), writer)
+    assert state(checkpoints, ident)[:2] == ("refused", "policy_changed")
+    assert writer.calls == []
+
+
 def test_a_cancel_of_an_enqueued_request_takes_it_out_of_the_merge_queue_first(checkpoints: Checkpoints) -> None:
     engine, writer = Engine(), Writer()
     ident = enqueued(checkpoints, 85, engine, writer)
