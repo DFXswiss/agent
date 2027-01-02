@@ -385,7 +385,9 @@ class GitHub:
 
 
 def test_only_runs_of_the_present_version_of_the_file_on_their_branch_count() -> None:
-    runs = {("check.yml", "push", "main"): [run(2, "push", "main"), run(1, "push", "main")]}
+    runs: dict[tuple[str, str, str | None], list[Any]] = {
+        ("check.yml", "push", "main"): [run(2, "push", "main"), run(1, "push", "main")]
+    }
 
     def ids(versions: dict[str | None, str | None]) -> tuple[list[int], GitHub]:
         github = GitHub(runs, [job("test", T0, T90)], versions)

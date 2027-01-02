@@ -379,7 +379,7 @@ def belongs(run: Json, column: str) -> bool:
 
 
 def version(get: Get, repo: str, file: str, ref: str | None) -> str | None:
-    """The version of a workflow file at a branch or commit, without one on the default branch; None: it is not there."""
+    """The version of a workflow file at a branch or commit, by default the default branch; None: it is not there."""
     try:
         return str(get(f"repos/{repo}/contents/{WORKFLOWS}{file}", {"ref": ref} if ref else {})["sha"])
     except urllib.error.HTTPError as error:
@@ -388,7 +388,7 @@ def version(get: Get, repo: str, file: str, ref: str | None) -> str | None:
         return None
 
 
-def newest_runs(get: Get, repo: str, file: str, column: str, query: Json, since: str | None) -> list[Json]:
+def newest_runs(get: Get, repo: str, file: str, column: str, query: Json, *, since: str | None) -> list[Json]:
     """The newest runs of one run list that belong to the column and ran the present version of the file. A change on
     the default branch says nothing about another branch, which still runs its own version."""
     branch = query.get("branch")
@@ -483,7 +483,7 @@ def measured(
     runs: list[Json] = []
     for file in row["files"]:
         for query in queries(row, column, release):
-            runs += newest_runs(get, repo, file, column, query, since)
+            runs += newest_runs(get, repo, file, column, query, since=since)
     checks, ships = [], []
     for run in sorted(runs, key=lambda run: str(run["created_at"]), reverse=True)[:MAX_RUNS]:
         check_run, deploy_run = spans(run, jobs_of(get, repo, run), deploy)
