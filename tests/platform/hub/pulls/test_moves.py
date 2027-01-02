@@ -70,7 +70,6 @@ def test_a_name_the_table_does_not_take_gets_no_number(
 ) -> None:
     """255 bytes at most, as the base of a kept pull request; a push of a longer name still keeps its place."""
     core, _docs = repos
-    moved(writer, core, "ä" * 128)
     pushed(writer, "ä" * 128, 1)
     assert moves.newest(writer, core) == after(0)
     assert writer.execute("SELECT count(*) FROM hub.core_branch_place").fetchone() == (1,)

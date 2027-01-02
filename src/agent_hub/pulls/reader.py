@@ -1233,11 +1233,11 @@ class Reader:
             outdated: frozenset[int] = frozenset()
             refused: set[str] = set()
             relisted = False
-            reached = store.lock_pulls(connection, repo, page.branches)
+            store.lock_pulls(connection, repo, page.branches)
             late = moves.since(connection, repo.id, [branch.name for branch in page.branches], mark)
             for branch in page.branches:
                 wrote, moved, older, listed, waits = store.write_branch(
-                    connection, repo, branch, now, written=context.clock(), late=branch.name in late, reached=reached
+                    connection, repo, branch, now, written=context.clock(), late=branch.name in late
                 )
                 changed, outdated, relisted = wrote or changed, outdated | moved, relisted or listed
                 refused.update([branch.name] if older else [])

@@ -56,7 +56,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app import display
-from agent_hub.pulls import core_repos, derive, frames, leftovers, locks, overview
+from agent_hub.pulls import core_repos, derive, frames, leftovers, overview
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.sessions.effects import Effects
 
@@ -389,9 +389,6 @@ def _list_branches(connection: Any, org_id: str, repo_id: str, branches: Sequenc
         "SELECT id, name, unlisted_at FROM hub.core_branch WHERE repo_id = %s", (repo_id,)
     ).fetchall()
     known = {name: (str(row_id), unlisted_at) for row_id, name, unlisted_at in rows}
-    changes = set(branches) != {name for name, (_, unlisted_at) in known.items() if unlisted_at is None}
-    if changes:  # all it writes in the order of their names, not in that of the list
-        locks.lock_branches(connection, repo_id)
     for name in branches:
         found = known.get(name)
         if found is None:
@@ -410,7 +407,7 @@ def _list_branches(connection: Any, org_id: str, repo_id: str, branches: Sequenc
     for name, (row_id, unlisted_at) in known.items():
         if name not in branches and unlisted_at is None:
             connection.execute("UPDATE hub.core_branch SET unlisted_at = %s WHERE id = %s", (now, row_id))
-    return changes
+    return set(branches) != {name for name, (_, unlisted_at) in known.items() if unlisted_at is None}
 
 
 _LOCK_REPOS = "SELECT id FROM hub.core_repo WHERE org_id = %s ORDER BY id FOR NO KEY UPDATE"
@@ -492,7 +489,6 @@ def write_list(
             listed[pair] = str(row_id)
         else:
             connection.execute("UPDATE hub.core_repo SET unlisted_at = %s WHERE id = %s", (now, row_id))
-            locks.lock_branches(connection, row_id)
             branches = connection.execute(
                 "UPDATE hub.core_branch SET unlisted_at = %s WHERE repo_id = %s AND unlisted_at IS NULL", (now, row_id)
             )

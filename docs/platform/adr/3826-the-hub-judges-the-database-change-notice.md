@@ -358,8 +358,8 @@ Point 1 of the third amendment is replaced, its point 2 is extended; the rest st
 
 ## Fifth amendment of 2027-01-02: every push has its number whichever hub takes it, and the waits behind it are shorter
 
-On the findings of the second review of #4884, which #5668 repairs.
-Points 1, 2 and 5 of the fourth amendment are extended; the rest stands.
+On the two merge blockers of the second review of #4884, which #5668 repairs.
+Points 1 and 5 of the fourth amendment are extended; the rest stands.
 
 1. **The database numbers a delivered push (extends point 1).**
    The hand-off of the new hub gave the number, so a push that a hub of the version before took during a rolling start had none, and an answer of before it could pass as the current merge state until the next reconciliation.
@@ -368,6 +368,7 @@ Points 1, 2 and 5 of the fourth amendment are extended; the rest stands.
    The reconciliation of the hub before writes a head it found elsewhere without a number, so a read also notes the kept heads of the branches before it asks GitHub, and one that is another by the write counts as a move (`moves.Mark`, `moves.since`).
    Two such finds, away and back, lie a whole period of the reconciliation apart, longer than an answer is under way.
    No switch turns this on: the trigger comes with the migration, which runs before the new hub starts.
+   The hand-off of this hub still numbers a push it takes, so such a push gets two numbers; only which one is larger counts.
 2. **The waits behind a hold are shorter (extends point 5).**
    The creation of a task behind a push exceeded 500 ms in two of three measurements, 502.7 and 512.7 ms.
    It waits for the rows of the moved base, and three parts of that wait were longer than they had to be.
@@ -379,28 +380,17 @@ Points 1, 2 and 5 of the fourth amendment are extended; the rest stands.
      The routes themselves still wait for the disk, since a caller was told what they wrote.
    - The test measured connections that had planned none of their statements, which the served hub prepares before it uses a connection (`configure_warm`); it prepares them the same way now.
 
-   `moves.OUTDATE` is now the one write `store.BASE_UNKNOWN` was.
-   **Measured** on 2027-01-02 in one test VM of 2 cores, `develop` at `2dabaa60` and this change by turns, five times 10 rounds each, the slowest request of each time in ms (`tr-e7cd0ba57ec2`).
+   **Measured** on 2027-01-02, `develop` at `2dabaa60` and this change by turns in one test VM of 2 cores, five times 10 rounds each.
+   The request is the slowest one as the hub timed it (`hub.request`), the statement the slowest one under it, and the wait counts from before the holder's first lock; in ms, from the fastest to the slowest turn.
 
-   | Version | 1 | 2 | 3 | 4 | 5 |
-   | --- | --- | --- | --- | --- | --- |
-   | before | 487.5 | 512.7 | 465.5 | 502.4 | 551.7 |
-   | with this point | 370.0 | 378.1 | 367.9 | 396.1 | 364.0 |
+   | Test VM | Version | Request | Statement | Wait |
+   | --- | --- | --- | --- | --- |
+   | slower (`tr-e7cd0ba57ec2`) | before | 428.8 to 528.1 | 286.9 to 423.7 | 465.5 to 551.7 |
+   | slower (`tr-e7cd0ba57ec2`) | with this point | 308.9 to 375.4 | 203.3 to 266.4 | 367.9 to 396.1 |
+   | faster (`tr-6432e87463bc`) | before | 226.5 to 362.3 | 145.0 to 294.5 | 245.1 to 376.2 |
+   | faster (`tr-6432e87463bc`) | with this point | 150.8 to 348.0 | 109.3 to 284.4 | 164.0 to 361.4 |
 
-   The median hold of a push fell from 175 to 187 ms to 131 to 148 ms.
-   A test VM whose host stalls the disk still adds that stall to the commit of the route itself: an earlier state of this change, without the second part, gave up to 748 ms on such a host.
-3. **A push to a repository that is not listed also makes its rows not current.**
-   It had a number, which keeps out an answer of before, but an answer `UNKNOWN` after the repository was listed again kept the clean state of before the push.
-   The push now outdates the open pull requests into the branch in every kept row of the repository's name (`handoff._outdate_beside`).
-4. **A merge the hub completed is a move of its base.**
-   The merge executor numbers it in the transaction that makes the facts of the base old (`merging.executor._base_moved`), so an answer of before the merge is refused also where the push event comes later.
-   It gives the number alone: the rows are marked by the push event or the reconciliation, as for every other push, so an `UNKNOWN` answer between the merge and that event keeps the last state for that time.
-   To mark them at the merge would also make the facts old in repositories whose light checks the platform does not run.
-5. **A hand-off that fails keeps what the push proved.**
-   The number is given in the savepoint of the signs, which an error of the rest does not roll back, and the merge states into the branch are made not current in a savepoint of their own after the failure (`handoff._outdate_failed`).
-6. **A reconciliation writes the pull requests it locked, and no other.**
-   It locks them in the order of their numbers, but a delivery could then reopen a lower one on the same base, which the reconciliation asked for while it held the higher ones.
-   It now writes only those it locked (`store.lock_pulls`, `write_branch` with `reached`); one that joins meanwhile was written by its delivery, whose reopening makes the merge state not current by itself.
-7. **The writers of several branches lock them in the order of their names (new).**
-   The first page of a reconciliation, a check of a commit that is the head of several branches and the sync of the list took them in the order of the page, the plan and the list (`locks.lock_branches`).
-   The sync takes no lock of the heads, so that lock did not keep them apart.
+   The slowest request mostly creates a task, and the slowest statement is a wait for an advisory lock (`pg_advisory_xact_lock`).
+   On the slower VM the version with this point also held further repairs, which are not part of this change; on the faster one it is this change alone.
+   One of its turns there, 361.4 ms, is far above the other four, and its cause was not examined.
+   A busy host can still pass 500 ms: an earlier state of this change gave waits of 711.6 and 748.2 ms on one (`tr-a70258e49223`).

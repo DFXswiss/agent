@@ -1369,7 +1369,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     `20270102001000_core_base_move_repo` adds the foreign key, because it locks `core_repo` and so has to run after the lock step of its release.
     `moved` counts up over all branches of a repository, given under the lock of its heads, so it never goes back when a branch does.
     Every delivered push gets its number from the trigger `core_branch_place_move` of `core_branch_place` (hub migration `20270102043552_core_branch_place_move`), whichever version of the hub takes it, also while the repository is not listed and where the rest of the hand-off fails.
-    A head the reconciliation finds elsewhere gives one too, and so does a merge the hub completed.
+    The hand-off of a push and a head the reconciliation finds elsewhere give one too; only which number is larger counts.
     A read of the reader compares with it, and with the kept heads of the branches, whether a branch moved after it asked GitHub.
     Never deleted (E-66); an overwrite keeps no version, since both columns only say how often the branch moved.
 

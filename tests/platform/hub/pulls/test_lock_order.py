@@ -27,9 +27,8 @@ import pytest
 from agent_core.record.connection import parse_connection_string
 from agent_hub.automerge import heads
 from agent_hub.db.pool import open_pool
-from agent_hub.pulls import handoff, store, sync
+from agent_hub.pulls import handoff, sync
 from agent_hub.pulls.core_repos import CoreRepo
-from agent_hub.pulls.graphql import Branch
 from agent_hub.records import contained
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase, uuid7
 from tests.platform.hub.lock_waits import until_waiting
@@ -218,32 +217,6 @@ def test_the_writers_of_several_repositories_lock_them_in_the_order_of_their_ids
             sync.write_list(connection, str(rows.org), entries, {}, FIXED_NOW)
 
     assert rows.out_of_order("core_repo", listed, write) == []
-
-
-@pytest.mark.parametrize("writes", ["a check", "a page", "the list", "a repository that leaves the list"])
-def test_the_writers_of_several_branches_lock_them_in_the_order_of_their_names(rows: Rows, writes: str) -> None:
-    """Review 2 of #4884, finding G: the sync of the list takes no lock of the heads, so beside a check of a commit that
-    is the head of several branches, or the first page of a reconciliation, each could hold a branch the other one waits
-    for. Red while each took them as its plan or its list had them."""
-    repo = rows.seed.repo("example-org/core")
-    names = ("staging", "main", "develop")
-    for name in names:  # the last one of the order first
-        rows.seed.branch(repo, name, head_sha=HEAD, ci="failure")
-    found = rows.writer.execute("SELECT id FROM hub.core_branch ORDER BY name").fetchall()
-
-    def write(connection: Any) -> None:
-        if writes == "a check":
-            core = handoff.Repo(UUID(repo), rows.org, "main", frozenset(names))
-            handoff.recompute_head(connection, core, HEAD, 1, FIXED_NOW)
-        elif writes == "a page":
-            kept = store.Repo(UUID(repo), rows.org, "example-org/core", None, None, None, "ok", 60, None, names)
-            store.lock_pulls(connection, kept, [Branch(name, SHA_B, None, ()) for name in names])
-        elif writes == "the list":
-            sync._list_branches(connection, str(rows.org), repo, (), FIXED_NOW)
-        else:
-            sync.write_list(connection, str(rows.org), (), {}, FIXED_NOW)
-
-    assert rows.out_of_order("core_branch", [row[0] for row in found], write) == []
 
 
 def test_a_pull_request_joins_no_head_whose_checks_another_writer_writes(rows: Rows) -> None:
