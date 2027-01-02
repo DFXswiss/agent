@@ -2086,6 +2086,7 @@
    "MAX_WRITE": "answer"
   },
   "src/agent_hub/subscriptions/cache.py": {
+   "ORG_READ_MAX": "page",
    "ORG_ROWS_MAX": "page"
   },
   "src/agent_hub/subscriptions/history.py": {

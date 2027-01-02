@@ -1,6 +1,6 @@
-"""The prompt cache measurement the hub keeps (contract change CACHE-LIFETIME, `hub.cache_usage`): how the model
-provider's prompt cache behaved after pauses of different length, with and without a change of the subscription, for
-each cache lifetime the requests asked for.
+"""The prompt cache measurement the hub keeps (contract change CACHE-LIFETIME): how the model provider's prompt cache
+behaved after pauses of different length, with and without a change of the subscription, for each cache lifetime the
+requests asked for.
 
 - `session cache --session <session>`: `GET /v1/sessions/{session}/cache` as the hub sends it, for everybody who may
   read the session's task.
@@ -74,12 +74,15 @@ def session_cache(account: Account, session: str) -> dict[str, Any]:
 
 def span(since: str | None, until: str | None) -> dict[str, str]:
     """The query of a span (module docstring; `invalid_argument` with `period_invalid` for one that ends before it
-    begins or is longer than `SPAN`)."""
+    begins, is longer than `SPAN` or would begin before the first time there is)."""
     if since is not None and until is None:
         return {"since": iso(parse_time(since))}
     ends = now() if until is None else parse_time(until)
-    begins = ends - SPAN if since is None else parse_time(since)
-    if not begins < ends <= begins + SPAN:
+    try:
+        begins = ends - SPAN if since is None else parse_time(since)
+    except OverflowError:
+        raise PlatformError("invalid_argument", reason="period_invalid") from None
+    if not timedelta(0) < ends - begins <= SPAN:
         raise PlatformError("invalid_argument", reason="period_invalid")
     return {"since": iso(begins), "until": iso(ends)}
 

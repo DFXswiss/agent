@@ -2707,14 +2707,17 @@ So the hub judges each one by the use the subscription had then.
 A hub that went back to a version from before them gets none: what waits is written without them once the device state says so, and an item it refused for them goes once more, as a new one without them (`sync.resync.as_before`).
 The gateway of every agent program that journals `usage` also classifies every request its provider accepted, by one rule (contract change CACHE-LIFETIME, `agent_guest.gateway.Gateway.measured`), in three fields of the `usage` record.
 `cache_ttl` is the cache lifetime the request asked for (`none`, `5m`, `1h`, or `mixed`), read from every `cache_control` of the request as it was sent, which is never changed; a request form without a cache mark gives `none` (`agent_guest.wires`).
-`gap` is the class of the time from the sending of the session's previous accepted request of the same model to the sending of this one (`first`, `lt5m`, `5m_60m`, `gt60m`), because the provider keeps a cache entry per model; it is `first` also after a restart of the gateway, which remembers the previous request of each session and model in memory alone, at most 1024 of them.
+`gap` is the class of the time from the sending of the session's previous accepted request of the same model to the sending of this one (`first`, `lt5m`, `5m_60m`, `gt60m`), because the provider keeps a cache entry per model.
+The gateway remembers that previous request per session and model in memory alone, at most 1024 of them, so it is `first` also for the next request of each session and model after a restart of the gateway and for one of a pair it forgot.
 `subscription_changed` says whether another subscription record served the request than that previous request of the same model, and is absent when one of the two is not known.
 Where the answer splits the cache writes by lifetime, the record also names `cache_write_5m_tokens` and `cache_write_1h_tokens`.
 A request the provider refused, a token count and a request that asks for a cache lifetime in a form the gateway does not know carry none of these fields: nothing is guessed.
 The runner turns the fields of a record into one row of the item's `cache` - its gap, change and lifetime with one request and the record's cache tokens - and merging adds the rows of equal classes (`model.usage.cache_row`, `model.merge`).
 A record whose fields are outside the contract adds no row and a fact line, and its tokens are counted as before.
 It is a measurement beside the counters: `delta`, the price and the charge of an item are the same with it and without it, and the runner reads it for nothing.
-The item carries `cache` only to a hub that takes it (`subscriptions.usage_cache`); what waits is written without it once the device state says otherwise, and an item a hub refused goes once more without it, as for `parts`.
+The item carries `cache` only to a hub that takes it (`subscriptions.usage_cache`); what waits is written without it once the device state says otherwise.
+An item a hub refused goes once more without `cache` and with its `parts`, by which the hub judges each request by its own time; only when a still older hub refuses that form as well, it goes once more without `parts` (`sync.resync.as_before`).
+A refused item counted nothing, so the use is counted once.
 A combined `runtime` item is never refused alone by a hub from before `ticks`: the push names what it needs and is refused as a whole, and the item is divided into one per measurement (section 2.3, ADR-062 section 3).
 
 ### 6.3 Control, idle, resume, stop

@@ -2080,11 +2080,16 @@ class Estate:
                 (now, self.session),
             ),
             (
-                # the prompt cache measurement of the session in that hour (migration 20270102104500_cache_usage)
-                "INSERT INTO hub.cache_usage (session_id, slot, model_id, gap, changed, ttl, org_id, task_id, requests,"
-                " cache_read_tokens, cache_write_tokens, cache_write_5m_tokens) SELECT id, date_trunc('hour',"
-                " %s::timestamptz), 'm-1', 'lt5m', 'no', '5m', org_id, task_id, 2, 100, 40, 40 FROM hub.session"
-                " WHERE id = %s",
+                # the prompt cache measurement of the session, and of the org in that hour (migration
+                # 20270102104500_cache_usage)
+                "INSERT INTO hub.cache_usage_session (session_id, gap, changed, ttl, requests, cache_read_tokens,"
+                " cache_write_tokens, cache_write_5m_tokens) VALUES (%s, 'lt5m', 'no', '5m', 2, 100, 40, 40)",
+                (self.session,),
+            ),
+            (
+                "INSERT INTO hub.cache_usage_org_hour (org_id, slot, model_id, gap, changed, ttl, requests,"
+                " cache_read_tokens, cache_write_tokens, cache_write_5m_tokens) SELECT org_id, date_trunc('hour',"
+                " %s::timestamptz), 'm-1', 'lt5m', 'no', '5m', 2, 100, 40, 40 FROM hub.session WHERE id = %s",
                 (now, self.session),
             ),
             (

@@ -1,28 +1,35 @@
-"""The prompt cache measurement of every session (`hub.cache_usage`, hub migration `20270102104500_cache_usage`,
-contract change CACHE-LIFETIME), and the two answers read from it.
+"""The prompt cache measurement as stored sums (`hub.cache_usage_session` and `hub.cache_usage_org_hour`, hub migration
+`20270102104500_cache_usage`, contract change CACHE-LIFETIME), and the two answers read from them.
 
 **Recording.** The guest gateway classifies every model request its provider accepted: the cache lifetime the request
 asked for, the time since the session's previous accepted request of the same model, and whether another subscription
 record served it than that one. The runner carries these classes on the `usage` item (`cache`, only to a hub that
-announces `subscriptions.usage_cache`). Every row of an item adds its counts to the row of the session, the full UTC
-hour of the item's request time (`at`, never after the receive time), its model (the item's, else the session's, the
-model of `hub.token_usage`), its gap, its change and its lifetime (`rows_of`, `add`). `changed` is the text of the
-item's `subscription_changed`: `yes`, `no`, or `unknown` for null. An item without `cache` - an older runner or guest,
-requests the gateway did not classify - adds nothing. The rows are a measurement beside the billing: no charge, limit
-or counter reads them, and the item's other counters are written as before.
+announces `subscriptions.usage_cache`). Every row of an item adds its counts to two stored sums (`rows_of`, `add`): that
+of its session per gap, change and lifetime, and that of its organization per full UTC hour of the item's request time
+(`at`, never after the receive time), model (the item's, else the session's, the model of `hub.token_usage`), gap,
+change and lifetime. `changed` is the text of the item's `subscription_changed`: `yes`, `no`, or `unknown` for null. An
+item without `cache` - an older runner or guest, requests the gateway did not classify - adds nothing. The rows are a
+measurement beside the billing: no charge, limit or counter reads them, and the item's other counters are written as
+before.
+
+A push writes one statement per table for all its rows, in the order of their keys and the tables always in the same
+order, at the end of its transaction. Pushes of one organization meet at the rows of the hour: one waits until the other
+has committed, and two never wait for each other at once (ADR-5789 section 3).
 
 The rule is one for every subscription kind (KONZEPT E-100): a row names no kind of record and no record, and no kind
 decides whether a row is written.
 
-**The answers.** `of_session`: the sums of one session per gap, change and lifetime. `of_org`: the sums of an
-organization's sessions over a span of at most seven days (`SPAN`) per model, gap, change and lifetime. The sum of each
-is one statement whose filter fits the primary key or the index `cache_usage_org`; the planner may still read the table
-whole when the filter takes a large part of it.
+**The answers.** No read grows with the data (rule E-87). `of_session`: the stored sums of one session, at most the 48
+combinations of gap, change and lifetime (`SESSION`), by the prefix of the primary key and without adding anything up.
+`of_org`: the sums of an organization over a span of at most seven days (`SPAN`) per model, gap, change and lifetime. It
+adds up the stored hours of the span, which the number of sessions does not change: at most 169 hours (a span that
+begins within an hour reads that hour whole) times 48 classes of each model, and never more than `ORG_READ_MAX` rows,
+whatever model names a device sends, by the prefix of the primary key that fits the filter and the order.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -35,7 +42,9 @@ from agent_hub.subscriptions.usagedays import hour_of
 Connection = psycopg.Connection[Any]
 COUNTS = ("requests", "cache_read_tokens", "cache_write_tokens", "cache_write_5m_tokens", "cache_write_1h_tokens")
 """The counts of a row, the fields of a row of the item's `cache`."""
-KEY = ("session_id", "slot", "model_id", "gap", "changed", "ttl")
+CLASSES = ("gap", "changed", "ttl")
+SESSION_KEY = ("session_id", *CLASSES)
+ORG_KEY = ("org_id", "slot", "model_id", *CLASSES)
 CHANGED = {True: "yes", False: "no", None: "unknown"}
 """The stored text of an item's `subscription_changed`."""
 _SHOWN = {text: value for value, text in CHANGED.items()}
@@ -43,54 +52,78 @@ SPAN = timedelta(days=7)
 """The longest span of `of_org`, which its route asks of `agent_hub.analysis.reads.period`."""
 ORG_ROWS_MAX = 2000
 """The rows of one answer of `of_org`: 48 classes per model; an answer that would hold more says so (`complete`)."""
-_ADD = ", ".join(f"{name} = hub.cache_usage.{name} + EXCLUDED.{name}" for name in COUNTS)
-UPSERT = (
-    f"INSERT INTO hub.cache_usage ({', '.join(KEY)}, org_id, task_id, {', '.join(COUNTS)})"
-    " SELECT * FROM unnest(%s::uuid[], %s::timestamptz[], %s::text[], %s::text[], %s::text[], %s::text[],"
-    f" %s::uuid[], %s::uuid[], {', '.join(['%s::bigint[]'] * len(COUNTS))})"
-    f" ON CONFLICT ({', '.join(KEY)}) DO UPDATE SET {_ADD}"
-)
-"""Every row of a push in one statement, in the order of the arrays (`add`)."""
+ORG_READ_MAX = 169 * 48 * 10
+"""The stored rows `of_org` adds up at most, 81,120: the hours a span touches times the classes times ten models that
+each have every class in every hour. A span that holds more is answered from its newest hours and says so."""
+
+
+def _upsert(table: str, key: Sequence[str], types: Sequence[str]) -> str:
+    """Every row of a push for one table in one statement, in the order of the arrays (`add`)."""
+    arrays = ", ".join(f"%s::{name}[]" for name in (*types, *["bigint"] * len(COUNTS)))
+    added = ", ".join(f"{name} = {table}.{name} + EXCLUDED.{name}" for name in COUNTS)
+    return (
+        f"INSERT INTO {table} ({', '.join((*key, *COUNTS))}) SELECT * FROM unnest({arrays})"
+        f" ON CONFLICT ({', '.join(key)}) DO UPDATE SET {added}"
+    )
+
+
+UPSERT_SESSION = _upsert("hub.cache_usage_session", SESSION_KEY, ("uuid", "text", "text", "text"))
+UPSERT_ORG = _upsert("hub.cache_usage_org_hour", ORG_KEY, ("uuid", "timestamptz", "text", "text", "text", "text"))
+SESSION = f"SELECT gap, changed, ttl, {', '.join(COUNTS)} FROM hub.cache_usage_session WHERE session_id = %s"
+"""The sums of one session by the prefix of the primary key: at most 48 rows."""
 _SUMS = ", ".join(f"sum({name})::bigint" for name in COUNTS)
-SESSION = f"SELECT gap, changed, ttl, {_SUMS} FROM hub.cache_usage WHERE session_id = %s GROUP BY 1, 2, 3"
-"""The sums of one session, whose filter fits the primary key: at most 48 rows."""
 ORG = (
-    f"SELECT model_id, gap, changed, ttl, {_SUMS} FROM hub.cache_usage"
-    " WHERE org_id = %s AND slot >= %s AND slot < %s GROUP BY 1, 2, 3, 4"
+    f"WITH read AS MATERIALIZED (SELECT model_id, gap, changed, ttl, {', '.join(COUNTS)}"
+    " FROM hub.cache_usage_org_hour WHERE org_id = %s AND slot >= %s AND slot < %s"
+    " ORDER BY slot DESC, model_id DESC, gap DESC, changed DESC, ttl DESC LIMIT %s)"
+    f" SELECT (SELECT count(*) FROM read), model_id, gap, changed, ttl, {_SUMS}"
+    " FROM read GROUP BY 2, 3, 4, 5"
     ' ORDER BY model_id COLLATE "C", gap COLLATE "C", changed COLLATE "C", ttl COLLATE "C" LIMIT %s'
 )
-"""The sums of an organization's sessions over a span, whose filter fits the index `cache_usage_org`, in the order of
-their texts as bytes, the order `of_session` gives its rows."""
+"""The sums of an organization over a span: at most `ORG_READ_MAX` stored rows and one more, the newest first, by the
+primary key read backwards, then added up over the hours, in the order of their texts as bytes, the order `of_session`
+gives its rows. The first column is the number of stored rows read."""
 
-Key = tuple[UUID, datetime, str, str, str, str, UUID, UUID]
-"""The session, hour, model, gap, change and lifetime of a row of `hub.cache_usage`, then its organization and task,
-which follow from the session."""
+SessionKey = tuple[UUID, str, str, str]
+"""The key of a row of `hub.cache_usage_session` (`SESSION_KEY`)."""
+OrgKey = tuple[UUID, datetime, str, str, str, str]
+"""The key of a row of `hub.cache_usage_org_hour` (`ORG_KEY`)."""
+Row = tuple[SessionKey, OrgKey, tuple[int, ...]]
+"""A row of an item's `cache`: the two stored sums it adds to, and its counts (`COUNTS`)."""
 
 
-def rows_of(
-    *, at: datetime, session: UUID, org: UUID, task: UUID, model: str, measured: Sequence[Any] | None
-) -> list[tuple[Key, list[int]]]:
-    """The rows the `cache` of a `usage` item adds to and their counts (`COUNTS`) for `add` (module docstring); none
-    for an item without it."""
+def rows_of(*, at: datetime, session: UUID, org: UUID, model: str, measured: Iterable[Any] | None) -> tuple[Row, ...]:
+    """The rows of the `cache` of a `usage` item for `add` (module docstring); none for an item without it."""
     slot = hour_of(at)
-    return [
-        (
-            (session, slot, model, row.gap, CHANGED[row.subscription_changed], row.cache_ttl, org, task),
-            [getattr(row, name) for name in COUNTS],
-        )
-        for row in measured or ()
-    ]
+    found: list[Row] = []
+    for row in measured or ():
+        classes = (row.gap, CHANGED[row.subscription_changed], row.cache_ttl)
+        counts = tuple(getattr(row, name) for name in COUNTS)
+        found.append(((session, *classes), (org, slot, model, *classes), counts))
+    return tuple(found)
 
 
-def add(connection: Connection, rows: Mapping[Key, Sequence[int]]) -> None:
-    """Add the counts (`COUNTS`) to their rows in one statement, in the order of their keys (ADR-1191); no answer is
-    read, and nothing is sent without a row."""
+def _summed[Key](rows: Iterable[tuple[Key, tuple[int, ...]]]) -> dict[Key, tuple[int, ...]]:
+    """The counts of equal keys added up: a statement may name a row only once."""
+    sums: dict[Key, tuple[int, ...]] = {}
+    for key, counts in rows:
+        held = sums.get(key)
+        sums[key] = counts if held is None else tuple(old + new for old, new in zip(held, counts, strict=True))
+    return sums
+
+
+def _arrays(sums: dict[Any, tuple[int, ...]]) -> tuple[list[Any], ...]:
+    """The columns of the sums in the order of their keys, the parameters of an upsert."""
+    return tuple(list(column) for column in zip(*((*key, *sums[key]) for key in sorted(sums)), strict=True))
+
+
+def add(connection: Connection, rows: Sequence[Row]) -> None:
+    """Add the rows of a push to the sums of their sessions, then to those of their organizations, each in one
+    statement and in the order of its keys (ADR-1191); no answer is read, and nothing is sent without a row."""
     if not rows:
         return
-    ordered = sorted(rows.items())
-    keys = [[key[place] for key, _counts in ordered] for place in range(8)]
-    counts = [[found[place] for _key, found in ordered] for place in range(len(COUNTS))]
-    connection.execute(UPSERT, (*keys, *counts))
+    connection.execute(UPSERT_SESSION, _arrays(_summed((session, counts) for session, _org, counts in rows)))
+    connection.execute(UPSERT_ORG, _arrays(_summed((org, counts) for _session, org, counts in rows)))
 
 
 def _shown(row: Sequence[Any]) -> dict[str, Any]:
@@ -111,20 +144,22 @@ def of_session(connection: Connection, session: UUID) -> dict[str, Any]:
     return {"session_id": str(session), "rows": sorted(map(_shown, rows), key=_order)}
 
 
-def _order(row: Mapping[str, Any]) -> tuple[str, str, str]:
+def _order(row: dict[str, Any]) -> tuple[str, str, str]:
     return (row["gap"], CHANGED[row["subscription_changed"]], row["cache_ttl"])
 
 
 def of_org(connection: Connection, org: UUID, since: datetime, until: datetime) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/usage/cache` (module docstring) for a span of at most `SPAN`: the rows of the
     hours that begin in it, by model, gap, change and lifetime. `since` is the full hour the span begins in, as the
-    rows are stored. `complete` is false when more than `ORG_ROWS_MAX` rows exist; the answer then holds the first."""
+    rows are stored. `complete` is false when a bound cut the answer: more than `ORG_ROWS_MAX` rows, of which it holds
+    the first, or more than `ORG_READ_MAX` stored rows in the span, of which it adds up the newest."""
     first = hour_of(since)
-    rows = connection.execute(ORG, (org, first, until, ORG_ROWS_MAX + 1)).fetchall()
+    rows = connection.execute(ORG, (org, first, until, ORG_READ_MAX + 1, ORG_ROWS_MAX + 1)).fetchall()
+    read = rows[0][0] if rows else 0
     return {
         "org_id": str(org),
         "since": format_time(first),
         "until": format_time(until),
-        "complete": len(rows) <= ORG_ROWS_MAX,
-        "rows": [{"model_id": row[0] or None, **_shown(row[1:])} for row in rows[:ORG_ROWS_MAX]],
+        "complete": len(rows) <= ORG_ROWS_MAX and read <= ORG_READ_MAX,
+        "rows": [{"model_id": row[1] or None, **_shown(row[2:])} for row in rows[:ORG_ROWS_MAX]],
     }

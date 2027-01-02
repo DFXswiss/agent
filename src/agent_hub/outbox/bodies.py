@@ -527,9 +527,11 @@ class UsageCacheRow(Strict):
     and a cache lifetime (contract change CACHE-LIFETIME): how many they are and their cache tokens."""
 
     gap: Literal["first", "lt5m", "5m_60m", "gt60m"]
-    """The class of the time from the sending of the session's previous accepted request to the sending of this one."""
+    """The class of the time from the sending of the session's previous accepted request of the same model to the
+    sending of this one."""
     subscription_changed: bool | None
-    """Whether another subscription record served the request than the previous one; null when that is not known."""
+    """Whether another subscription record served the request than that previous request of the same model; null when
+    that is not known."""
     cache_ttl: Literal["none", "5m", "1h", "mixed"]
     """The cache lifetime the request asked for."""
     requests: Count

@@ -17,7 +17,8 @@ This change measures it; it switches no lifetime, changes no price and changes n
 - The cache tokens of these requests: the reads, the writes, and the writes per lifetime as the provider's answer names them (`usage.cache_creation.ephemeral_5m_input_tokens`, `ephemeral_1h_input_tokens`).
 
 Only a request the provider accepted (a status from 200 to 299) is measured and remembered; a refused one, a token count and a request with a cache mark of a form the gateway does not know carry no field.
-The gateway remembers the previous request of each session and model in memory alone, at most 1024 of them, so the first request after its restart is `first`.
+The gateway remembers the previous request of each session and model in memory alone, at most 1024 of them.
+So after its restart the next request of each session and model is `first` again, and so is one of a pair it forgot because more than 1024 others had a request since.
 The gateway of every agent program that journals `usage` writes the fields by the same rule (`agent_guest.gateway.Gateway.measured`), in the direct form and in the relay form.
 A request form without a cache mark gives `cache_ttl` `none`, and a retention it asks for in another form (`prompt_cache_retention`) is no lifetime of the measurement, so such a request carries no field.
 An answer that names no split of the cache writes leaves the two counts out.
@@ -50,8 +51,9 @@ The hub cannot classify the requests itself, because a merged item holds the req
 
 ## Hub
 
-- Migration `20270102104500_cache_usage`: the table `hub.cache_usage`, one row per session, full UTC hour, model, gap, change and lifetime with the five counts, the organization and the task.
-- Every row of an item's `cache` adds to it in the transaction of the item's counters, all rows of a push in one statement.
+- Migration `20270102104500_cache_usage`: two tables of stored sums with the five counts.
+  `hub.cache_usage_session` has one row per session, gap, change and lifetime, `hub.cache_usage_org_hour` one per organization, full UTC hour, model, gap, change and lifetime.
+- Every row of an item's `cache` adds to both in the transaction of the item's counters, all rows of a push in one statement per table.
 
 ## API (`api/INDEX.json`)
 
@@ -62,6 +64,7 @@ The hub cannot classify the requests itself, because a merged item holds the req
 
 - New `api/session-cache.request.json` (no parameter) and `api/session-cache.response.json` (`session_id`, `rows`, at most 48).
 - New `api/org-usage-cache.request.json` (`since` required, `until`) and `api/org-usage-cache.response.json` (`org_id`, `since`, `until`, `complete`, `rows` with `model_id`, at most 2000).
+  `complete` is false when a bound cut the answer: more than 2000 rows, or more than 81,120 stored sums in the span, of which the newest are added up.
 - In the answers `subscription_changed` is true, false or null, as on the item.
 - Read log: the audit actions `read.session.cache` and `read.org.usage.cache` (`audit/read.session.cache.json`, `audit/read.org.usage.cache.json`, `enums/audit-actions.json`), each with an empty detail.
 - Each endpoint has the default maximum response time of 500 ms (`docs/platform/measurements/response-times.csv`).
@@ -70,7 +73,10 @@ The hub cannot classify the requests itself, because a merged item holds the req
 ## Old and new side by side
 
 - An older guest writes no field: the runner builds no row, and the item is as before.
-- An older runner sends no `cache`: the hub writes no row of `hub.cache_usage`.
+- An older runner sends no `cache`: the hub writes no row of the two tables.
 - A runner with the change sends `cache` only to a hub whose device state has `subscriptions.usage_cache`.
-  What waits is written without it once the device state no longer has it, and an item a hub from before refused goes once more without it (`agent_runner.sync.resync.as_before`).
+  What waits is written without it once the device state no longer has it.
+- An item a hub from before refused goes once more without `cache` and with its `parts`, so the hub still judges each request by its own time.
+  Only when a still older hub refuses that form as well, it goes once more without `parts` (`agent_runner.sync.resync.as_before`).
+  A refused item counted nothing, so the use is counted once.
 - The runner raise `PR-5789` (kind `rule`) names the change of what a device sends.

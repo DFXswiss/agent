@@ -235,6 +235,7 @@ def test_the_cache_row_of_a_record_holds_what_the_guest_measured() -> None:
         {"gap": "lt5m", "cache_ttl": "2h"},
         {**MEASURED, "subscription_changed": "yes"},
         {**MEASURED, "subscription_changed": 1},
+        {**MEASURED, "subscription_changed": None},
         {**MEASURED, "cache_write_5m_tokens": -1},
         {**MEASURED, "cache_write_1h_tokens": True},
     ],
@@ -243,15 +244,19 @@ def test_a_malformed_cache_measurement_makes_no_row(values: dict[str, Any]) -> N
     assert usage.cache_row(record(OPUS, **TOKENS, **values)) is None
 
 
-def test_the_tokens_of_a_record_with_a_malformed_cache_measurement_are_counted(store_dsn: str) -> None:
+@pytest.mark.parametrize("wrong", [{"gap": "10m"}, {"subscription_changed": None}], ids=["gap", "null-change"])
+def test_the_tokens_of_a_record_with_a_malformed_cache_measurement_are_counted(
+    store_dsn: str, wrong: dict[str, Any]
+) -> None:
     """The measurement stands beside the billing: a field of it outside the contract costs the row and never the
-    record, so the request and its tokens reach the hub, and a fact line names the session."""
+    record, so the request and its tokens reach the hub, and a fact line names the session. An explicit null is such a
+    field (fixture `subscription-changed-null.json` of the guest contract): not known is the field left out."""
 
     async def body(env: Env) -> None:
         found, reader = await started(env, "platform")
         sid = session_id()
         found.session_env.desired = {"subscriptions": {"usage_cache": True}}
-        found.guest.emit(sid, "usage", record(FLASH, **TOKENS, **{**MEASURED, "gap": "10m"}))
+        found.guest.emit(sid, "usage", record(FLASH, **TOKENS, **{**MEASURED, **wrong}))
         found.guest.emit(sid, "usage", record(FLASH, **TOKENS))
         await consume(found, reader)
         malformed, plain = await found.of_kind("usage")

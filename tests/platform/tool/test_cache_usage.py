@@ -99,6 +99,11 @@ def test_the_measurement_of_a_workspace_over_the_last_seven_days(tool: Tool, hub
             ["--since", "2026-12-09T00:00:00Z", "--until", "2026-12-10T00:00:00Z"],
             {"since": "2026-12-09T00:00:00.000Z", "until": "2026-12-10T00:00:00.000Z"},
         ),
+        # a span at the last day there is: no time behind its end is computed
+        (
+            ["--since", "9999-12-30T00:00:00Z", "--until", "9999-12-31T00:00:00Z"],
+            {"since": "9999-12-30T00:00:00.000Z", "until": "9999-12-31T00:00:00.000Z"},
+        ),
     ],
 )
 def test_the_span_asked_for(tool: Tool, hub: HubFake, account: User, options: list[str], query: dict[str, str]) -> None:
@@ -123,6 +128,9 @@ def test_a_span_out_of_form_is_refused_before_any_request(tool: Tool, hub: HubFa
     assert tool.run("subscriptions", "cache", "--org", org, *long)[1]["reason"] == "period_invalid"
     same = ["--since", "2026-12-01T00:00:00Z", "--until", "2026-12-01T00:00:00Z"]
     assert tool.run("subscriptions", "cache", "--org", org, *same)[1]["reason"] == "period_invalid"
+    # an end whose seven days before it lie before the first time there is
+    code, shown = tool.run("subscriptions", "cache", "--org", org, "--until", "0001-01-01T00:00:00Z")
+    assert (code != 0, shown["error"], shown["reason"]) == (True, "invalid_argument", "period_invalid")
     assert tool.run("subscriptions", "cache", "--org", "not-an-id")[1]["error"] == "invalid_argument"
     assert queries(hub, org) == []
 

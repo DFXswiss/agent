@@ -531,7 +531,10 @@ task_counter: mainagents | org_id:uuid last:number
 task_transition: tasks | task_id:uuid seq:number state:code reason:code at:time by_id:uuid
 token_usage: metrics | slot:time session_id:uuid org_id:uuid user_id:uuid access:code model_id:word requests:number
   input_tokens:number output_tokens:number cache_read_tokens:number cache_write_tokens:number cost_micro_usd:number
-cache_usage: metrics | session_id:uuid slot:time model_id:word gap:code changed:code ttl:code org_id:uuid task_id:uuid
+cache_usage_session: metrics | session_id:uuid gap:code changed:code ttl:code
+  requests:number cache_read_tokens:number cache_write_tokens:number cache_write_5m_tokens:number
+  cache_write_1h_tokens:number
+cache_usage_org_hour: metrics | org_id:uuid slot:time model_id:word gap:code changed:code ttl:code
   requests:number cache_read_tokens:number cache_write_tokens:number cache_write_5m_tokens:number
   cache_write_1h_tokens:number
 token_usage_access_day: metrics | org_id:uuid access:code minute:number day:time h0:number h1:number h2:number

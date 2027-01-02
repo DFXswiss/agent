@@ -1,23 +1,16 @@
 {
   "columns": [
     ["session_id", "uuid"],
-    ["slot", "timestamp with time zone"],
-    ["model_id", "text"],
     ["gap", "text"],
     ["changed", "text"],
     ["ttl", "text"],
-    ["org_id", "uuid"],
-    ["task_id", "uuid"],
     ["requests", "bigint"],
     ["cache_read_tokens", "bigint"],
     ["cache_write_tokens", "bigint"],
     ["cache_write_5m_tokens", "bigint"],
     ["cache_write_1h_tokens", "bigint"]
   ],
-  "primary_key": ["session_id", "slot", "model_id", "gap", "changed", "ttl"],
-  "indexes": [
-    "(org_id, slot)"
-  ],
+  "primary_key": ["session_id", "gap", "changed", "ttl"],
   "closed": [
     ["gap", ["first", "lt5m", "5m_60m", "gt60m"]],
     ["changed", ["yes", "no", "unknown"]],
@@ -26,13 +19,10 @@
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
-      "the prompt cache measurement per session, hour, model, gap, change of the subscription and cache lifetime (contract change CACHE-LIFETIME, migration 20270102104500_cache_usage)"
+      "the sums of a session's prompt cache measurement per gap, change of the subscription and cache lifetime (contract change CACHE-LIFETIME, migration 20270102104500_cache_usage)"
     ],
     "primary_key": [
-      "the read of one session reads its prefix"
-    ],
-    "indexes": [
-      "the read of one organization over a span"
+      "the read of one session reads its prefix, at most 48 rows"
     ],
     "writer": [
       "added to by the usage intake alone, never deleted (E-66)"

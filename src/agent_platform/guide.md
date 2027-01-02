@@ -3053,12 +3053,12 @@ agent-platform security                                          # checks the we
 ```
 
 `session cache` and `subscriptions cache` answer the prompt cache measurement the hub keeps: every row names `gap`, `subscription_changed` and `cache_ttl` with `requests`, `cache_read_tokens`, `cache_write_tokens`, `cache_write_5m_tokens` and `cache_write_1h_tokens`, and a row of a workspace its `model_id` as well.
-`gap` is the time from the sending of the session's previous accepted model request to the sending of this one: `first` (none before it), `lt5m` (under 5 minutes), `5m_60m` (5 to 60 minutes) or `gt60m`.
-`subscription_changed` says whether another subscription record served the request than the one before; null means that it is not known.
+`gap` is the time from the sending of the session's previous accepted request of the same model to the sending of this one: `first` (none before it that the guest's gateway remembers), `lt5m` (under 5 minutes), `5m_60m` (5 to 60 minutes) or `gt60m`.
+`subscription_changed` says whether another subscription record served the request than that previous one; null means that it is not known.
 `cache_ttl` is the cache lifetime the request asked for: `none`, `5m`, `1h` or `mixed`.
 The two split counts are the parts of `cache_write_tokens` the provider reported per lifetime, both 0 where it reports no split.
 The rows are a measurement beside the billing: they count only the requests the gateway classified, so they may add up to less than `task usage` shows.
-`subscriptions cache` reads at most 7 days; `complete` false says that the span holds more rows than one answer.
+`subscriptions cache` reads at most 7 days; `complete` false says that the span holds more rows than one answer, or more stored sums than one answer adds up; the newest hours are then in it.
 
 `audit --from`/`--to` (ISO-8601 with a time zone, each optional, both inclusive) is a time window the hub applies,
 for the org audit and for your user's own: the rows you get are the ones the web's audit view shows for the same

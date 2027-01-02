@@ -30,8 +30,8 @@ Status: Accepted (2027-01-02), built by the pull request that adds it.
   It is left out where one of the two is not known; nothing is guessed.
 - Only a request the provider accepted is classified and remembered.
   A refused request wrote nothing to the cache and read nothing, so it does not count as the request before.
-- The gateway remembers the previous request of each session and model in memory alone; after a restart the next request is `first`.
-  It remembers at most 1024 of them and forgets the one without a request for the longest time first.
+- The gateway remembers the previous request of each session and model in memory alone; after a restart the next request of each of these pairs is `first`.
+  It remembers at most 1024 pairs and forgets the one without a request for the longest time first; the next request of a forgotten pair is `first` as well.
 - The classification on the guest is a measuring unit, not a decision of the device ([E-76](../KONZEPT.md#e-76)).
   The two bounds of `gap` are the provider's two cache lifetimes, fixed in the enum of the contract, so the device chooses no threshold.
   Nothing on the device acts on a class: the gateway writes it and the runner adds it up.
@@ -43,27 +43,40 @@ Status: Accepted (2027-01-02), built by the pull request that adds it.
   A record whose measurement is outside the contract loses that row alone, and its tokens are counted: a measurement never costs the billing a request.
 - `delta`, the price and the charge of an item stay as they are.
 - The hub announces `subscriptions.usage_cache`; a runner sends `cache` only to such a hub.
+- A hub that went back to before this change refuses an item that was already written with `cache` as a whole, and its answer does not name the field.
+  The runner takes one newer field away per refusal, the newest first: the item goes again without `cache` and with `parts`, and without `parts` only when a still older hub refuses that form as well (`agent_runner.sync.resync.as_before`).
+  Without `parts` the hub judges all requests of an item by its last time, so an item within which the use of the subscription changed would be charged wrongly at a hub that takes them.
+  A refused item counted nothing, so nothing is counted twice.
 
-### 3. The hub keeps one additive table
+### 3. The hub keeps stored sums in two additive tables
 
-- `hub.cache_usage` has one row per session, full UTC hour, model, gap, change and lifetime, with the requests and their cache tokens.
-- An hour and not the five-minute slot of `hub.token_usage`: a span holds a twelfth of the rows, and no reader needs a finer time.
-- The row names no subscription record.
+- `hub.cache_usage_session` has one row per session, gap, change and lifetime, at most 48 per session: 4 gaps, 3 changes and 4 lifetimes.
+- `hub.cache_usage_org_hour` has one row per organization, full UTC hour, model, gap, change and lifetime, at most 48 per hour and model, whatever the number of sessions.
+  The full hour and not the five-minute slot of `hub.token_usage`: a span holds a twelfth of the rows, and no reader needs a finer time.
+- They are the two reads' own sums, so no figure of a request grows with the data ([E-87](../KONZEPT.md#e-87)).
+  Rows per session and hour are not kept: no reader asks for them.
+- A row names no subscription record.
   The change of the subscription is what the measurement asks for, and a record in the key would need the check of whether the record may serve the session.
-- All rows of a push are written in one statement, in the transaction of the counters, and only when a push has such rows.
+- A push writes one statement per table for all its rows, in the transaction of the counters, and only when it has such rows.
+- Every push writes the two tables in the same order, each in the order of its keys, as the last counters of this area at the end of its transaction.
+  Pushes of one organization in the same hour add to the same rows, so one waits until the other has committed; two never wait for each other at once, so they cannot deadlock.
+  The wait is short because the rows are taken at the end.
+  Of 160 pushes, eight devices of one organization at a time, the slowest took 134.9 ms, and the longest statement, a wait included, 31.6 ms; without the measurement these were 124.4 ms and 23.0 ms ([V2.PR5789](../hub-call-inventory/V2.PR5789.md)).
 - The counters only add, and no row is deleted ([E-66](../KONZEPT.md#e-66)).
 
 ### 4. Two endpoints and two commands read it
 
 - `GET /v1/sessions/{session}/cache` answers the sums of one session to everybody who may read its task.
 - `GET /v1/orgs/{org}/usage/cache` answers those of an organization's sessions per model over at most seven days to its members.
-- The sum of each is one statement whose filter fits the primary key or the index `cache_usage_org`; the planner may still read the table whole when the filter takes a large part of it.
-  Each has the default maximum of 500 ms ([E-87](../KONZEPT.md#e-87)).
-  The range of a session is its own rows, one per hour and class; the range of an organization is bounded by the seven days, and its answer by 2000 rows.
-  With six times the rows of a week in production for the organization, on a table with 953,496 rows, the slowest request took 169.5 ms, and that of a session with a year of hours 28.5 ms ([M-PR5789](../hub-call-inventory/M-PR5789.md)).
+- Each is one statement by the primary key of its table and has the default maximum of 500 ms ([E-87](../KONZEPT.md#e-87)).
+- The read of a session takes its stored rows as they are, at most 48, whatever its age.
+- The read of an organization adds up the stored hours of its span per model and class.
+  That range is fixed: a span of seven days touches at most 169 full hours, with at most 48 classes of each model.
+  A device names the model, so the number of models alone would not bound it: the statement reads at most 81,120 stored rows, the newest first, which is ten models with every class in every hour.
+  `complete` is false when that bound or the one of 2000 rows per answer cut it.
+- The slowest request took 12.9 ms for a session with all 48 rows and 78.7 ms for an organization with more rows than that bound ([M-PR5789](../hub-call-inventory/M-PR5789.md)).
 - `agent-platform session cache` and `agent-platform subscriptions cache` show the answers as they are.
-- No page of the web client shows them.
-  The statement sums the rows while it answers; a page would need stored sums first ([E-101](../KONZEPT.md#e-101)).
+- No page of the web client shows them: the measurement answers a question of the operator, and the two commands are enough for it.
 
 ### 5. Every subscription kind alike
 
@@ -76,7 +89,10 @@ Status: Accepted (2027-01-02), built by the pull request that adds it.
 
 - The measurement is active wherever its code is deployed; it has no switch.
 - The rows count only classified requests, so they may add up to less than the usage counters.
-- A session whose guest restarted has one more `first` request than it had starts.
+- `first` counts more than the true first requests.
+  A restart of the gateway adds one for each session and model that has another request after it, so none or several.
+  A pair forgotten because more than 1024 others had a request since adds one without a restart.
+- The sums of a session name no model and no hour, and those of an organization name no session: a question that needs both has no answer in them.
 - The guest's wall clock decides the class of a pause; a clock that is wrong after a rest puts the first request after it in the wrong class.
 
 ## Alternatives considered
@@ -84,6 +100,10 @@ Status: Accepted (2027-01-02), built by the pull request that adds it.
 - Sending one item per request: rejected, the runner merges the usage of ten seconds to keep the outbox small.
 - The seconds of the pause in place of its class: rejected, rows of classes merge and add, seconds do not.
 - A row per subscription record: rejected, see section 3.
-- Sums per organization, hour, model and class written with the push: rejected, the read of the rows stays far within its maximum at six times the volume (section 4), and every push of an organization would wait for the same rows of sums.
+- One row per session, hour, model and class, added up by each read: rejected after the first form of this change had it.
+  The read of an organization grew with its sessions and that of a session with its age, which [E-87](../KONZEPT.md#e-87) forbids however fast it is today.
+  What spoke against stored sums, that pushes of one organization wait for the same rows, is measured and stays far within the maximum (section 3).
+- A job that adds the sums up behind the pushes, as for `hub.token_usage`: rejected, it needs rows to add up from, late rows and a position, and the wait it would avoid is short.
+- Without the bound on the stored rows of a read: rejected, the number of models is what devices send.
 - Classifying at the hub from the times of the items, so that the device only reports: rejected, a merged item holds the requests of ten seconds and one time, so the hub does not know the pause between two requests.
   The classes stay a unit the guest measures in, with the bounds of the contract and without any effect on the device (section 1).

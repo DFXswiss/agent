@@ -1,7 +1,8 @@
 """U-HUB-usage (the prompt cache measurement, contract change CACHE-LIFETIME): every row of the `cache` of a `usage`
-item adds its counts to `hub.cache_usage` per session, hour, model, gap, change of the subscription and cache lifetime,
-in one statement per push and beside the item's other counters, which stay as they are; an item without `cache` adds
-nothing. `GET /v1/sessions/{session}/cache` answers the sums of one session to everybody who may read its task, and
+item adds its counts to the sums of its session (`hub.cache_usage_session`) and of its organization per hour and model
+(`hub.cache_usage_org_hour`), each per gap, change of the subscription and cache lifetime, in one statement per push and
+table and beside the item's other counters, which stay as they are; an item without `cache` adds nothing.
+`GET /v1/sessions/{session}/cache` answers the sums of one session to everybody who may read its task, and
 `GET /v1/orgs/{org}/usage/cache` those of an organization's sessions over a span of at most seven days to its members;
 anybody else gets `404 not_found`."""
 
@@ -26,10 +27,9 @@ from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.usage.support import Meter
 
 HOUR = datetime(2026, 11, 21, 12, tzinfo=UTC)  # the hour of the fixed clock (2026-11-21T12:00:00.123Z)
-KEPT = (
-    "SELECT model_id, gap, changed, ttl, requests, cache_read_tokens, cache_write_tokens, cache_write_5m_tokens,"
-    " cache_write_1h_tokens FROM hub.cache_usage WHERE session_id = %s"
-)
+_COUNTS = ", ".join(cache.COUNTS)
+KEPT = f"SELECT gap, changed, ttl, {_COUNTS} FROM hub.cache_usage_session WHERE session_id = %s"
+KEPT_ORG = f"SELECT slot, model_id, gap, changed, ttl, {_COUNTS} FROM hub.cache_usage_org_hour WHERE org_id = %s"
 TOKENS = "SELECT requests, cache_read_tokens, cache_write_tokens FROM hub.token_usage WHERE session_id = %s"
 
 
@@ -46,29 +46,35 @@ def body_of(session: str, *rows: dict[str, Any], **fields: Any) -> dict[str, Any
     return body
 
 
-def kept(meter: Meter, session: str) -> dict[tuple[str, str, str, str], tuple[int, ...]]:
-    return {(row[0], row[1], row[2], row[3]): tuple(row[4:]) for row in meter.rows(KEPT, session)}
+def kept(meter: Meter, session: str) -> dict[tuple[str, str, str], tuple[int, ...]]:
+    """The stored sums of a session by gap, change and lifetime."""
+    return {(row[0], row[1], row[2]): tuple(row[3:]) for row in meter.rows(KEPT, session)}
+
+
+def kept_org(meter: Meter) -> dict[tuple[datetime, str, str, str, str], tuple[int, ...]]:
+    """The stored sums of the organization by hour, model, gap, change and lifetime."""
+    rows = meter.rows(KEPT_ORG, meter.desk.org)
+    return {(row[0], row[1], row[2], row[3], row[4]): tuple(row[5:]) for row in rows}
 
 
 # ------------------------------------------------------------------------------------------------------ the rows
 
 
 def test_the_rows_of_an_item() -> None:
-    session, org, task = UUID(new_id()), UUID(new_id()), UUID(new_id())
+    session, org = UUID(new_id()), UUID(new_id())
     rows = [
         SimpleNamespace(**measured("first", None, "5m", 1, 0, 40, 40, 0)),
         SimpleNamespace(**measured("gt60m", True, "1h", 2, 10, 50, 0, 50)),
         SimpleNamespace(**measured("lt5m", False, "none", 3, 0, 0, 0, 0)),
     ]
-    at = HOUR + timedelta(minutes=35)
-    found = cache.rows_of(at=at, session=session, org=org, task=task, model="m", measured=rows)
-    assert found == [
-        ((session, HOUR, "m", "first", "unknown", "5m", org, task), [1, 0, 40, 40, 0]),
-        ((session, HOUR, "m", "gt60m", "yes", "1h", org, task), [2, 10, 50, 0, 50]),
-        ((session, HOUR, "m", "lt5m", "no", "none", org, task), [3, 0, 0, 0, 0]),
-    ]
+    found = cache.rows_of(at=HOUR + timedelta(minutes=35), session=session, org=org, model="m", measured=rows)
+    assert found == (
+        ((session, "first", "unknown", "5m"), (org, HOUR, "m", "first", "unknown", "5m"), (1, 0, 40, 40, 0)),
+        ((session, "gt60m", "yes", "1h"), (org, HOUR, "m", "gt60m", "yes", "1h"), (2, 10, 50, 0, 50)),
+        ((session, "lt5m", "no", "none"), (org, HOUR, "m", "lt5m", "no", "none"), (3, 0, 0, 0, 0)),
+    )
     # an item without a measurement has no row
-    assert cache.rows_of(at=HOUR, session=session, org=org, task=task, model="m", measured=None) == []
+    assert cache.rows_of(at=HOUR, session=session, org=org, model="m", measured=None) == ()
 
 
 class Statements:
@@ -81,61 +87,80 @@ class Statements:
         self.sent.append((query, params))
 
 
-def test_all_rows_go_in_one_statement_in_the_order_of_their_keys() -> None:
+def test_all_rows_go_in_one_statement_per_table_in_the_order_of_their_keys() -> None:
+    """The tables always in the same order, each row once in the order of its key, so two pushes never wait for each
+    other at once."""
     connection: Any = Statements()
-    cache.add(connection, {})
+    cache.add(connection, [])
     assert connection.sent == []  # nothing is sent without a row
-    session, org, task = UUID(new_id()), UUID(new_id()), UUID(new_id())
-    late = (session, HOUR + timedelta(hours=1), "m", "lt5m", "no", "5m", org, task)
-    early = (session, HOUR, "m", "lt5m", "no", "5m", org, task)
-    cache.add(connection, {late: [1, 2, 3, 4, 5], early: [6, 7, 8, 9, 10]})
-    [(query, params)] = connection.sent
-    assert query == cache.UPSERT
-    assert params == (
-        [session, session],
-        [HOUR, HOUR + timedelta(hours=1)],
-        ["m", "m"],
-        ["lt5m", "lt5m"],
-        ["no", "no"],
-        ["5m", "5m"],
-        [org, org],
-        [task, task],
-        [6, 1],
-        [7, 2],
-        [8, 3],
-        [9, 4],
-        [10, 5],
+    first, second, org = UUID(int=1), UUID(int=2), UUID(new_id())
+    later = HOUR + timedelta(hours=1)
+    classes = ("lt5m", "no", "5m")
+    cache.add(
+        connection,
+        [
+            ((second, *classes), (org, later, "m", *classes), (1, 2, 3, 4, 5)),
+            ((first, *classes), (org, HOUR, "m", *classes), (6, 7, 8, 9, 10)),
+            # another hour of the second session, which the first one's row of the organization has as well
+            ((second, *classes), (org, HOUR, "m", *classes), (100, 100, 100, 100, 100)),
+        ],
     )
-    # one placeholder per column of the statement
-    assert cache.UPSERT.count("%s") == len(params) == len(cache.KEY) + 2 + len(cache.COUNTS)
+    [sessions, orgs] = connection.sent
+    pair = (["lt5m", "lt5m"], ["no", "no"], ["5m", "5m"])
+    by_session = ([6, 101], [7, 102], [8, 103], [9, 104], [10, 105])
+    by_hour = ([106, 1], [107, 2], [108, 3], [109, 4], [110, 5])
+    assert sessions == (cache.UPSERT_SESSION, ([first, second], *pair, *by_session))
+    assert orgs == (cache.UPSERT_ORG, ([org, org], [HOUR, later], ["m", "m"], *pair, *by_hour))
+    # one placeholder per column of each statement
+    for (query, params), key in ((sessions, cache.SESSION_KEY), (orgs, cache.ORG_KEY)):
+        assert query.count("%s") == len(params) == len(key) + len(cache.COUNTS)
 
 
 # ------------------------------------------------------------------------------------------------- the recording
 
 
-def test_the_measurement_of_a_usage_item_is_added_to_its_rows(meter: Meter) -> None:
-    task, session = meter.session("subscription")
+def test_the_measurement_of_a_usage_item_is_added_to_both_sums(meter: Meter) -> None:
+    _task, session = meter.session("subscription")
     first = measured("first", None, "5m", 1, 0, 900, 900, 0)
     short = measured("lt5m", False, "5m", 2, 1800, 40, 40, 0)
     assert meter.status("usage", body_of(session, first, short, model="m-1")) == ("ok", None)
     assert kept(meter, session) == {
-        ("m-1", "first", "unknown", "5m"): (1, 0, 900, 900, 0),
-        ("m-1", "lt5m", "no", "5m"): (2, 1800, 40, 40, 0),
+        ("first", "unknown", "5m"): (1, 0, 900, 900, 0),
+        ("lt5m", "no", "5m"): (2, 1800, 40, 40, 0),
     }
-    # a later item adds to the row of its classes and opens the rows of new ones; another model is another row
+    assert kept_org(meter) == {(HOUR, "m-1", *classes): counts for classes, counts in kept(meter, session).items()}
+    # a later item adds to the row of its classes and opens the rows of new ones
     long = measured("gt60m", True, "1h", 1, 0, 950, 0, 950)
     assert meter.status("usage", body_of(session, short, long, model="m-1")) == ("ok", None)
     assert meter.status("usage", body_of(session, short, model="m-2")) == ("ok", None)
+    _other_task, other = meter.session("subscription")
+    assert meter.status("usage", body_of(other, short, model="m-1")) == ("ok", None)
+    # a session has one row per class whatever the model, the organization one per hour and model of all its sessions
     assert kept(meter, session) == {
-        ("m-1", "first", "unknown", "5m"): (1, 0, 900, 900, 0),
-        ("m-1", "lt5m", "no", "5m"): (4, 3600, 80, 80, 0),
-        ("m-1", "gt60m", "yes", "1h"): (1, 0, 950, 0, 950),
-        ("m-2", "lt5m", "no", "5m"): (2, 1800, 40, 40, 0),
+        ("first", "unknown", "5m"): (1, 0, 900, 900, 0),
+        ("lt5m", "no", "5m"): (6, 5400, 120, 120, 0),
+        ("gt60m", "yes", "1h"): (1, 0, 950, 0, 950),
     }
-    # every row in the hour of its request time, of the session, its organization and its task
-    placed = "SELECT DISTINCT slot, org_id::text, task_id::text FROM hub.cache_usage WHERE session_id = %s"
-    rows = meter.rows(placed, session)
-    assert rows == [(HOUR, meter.desk.org, task)]
+    assert kept_org(meter) == {
+        (HOUR, "m-1", "first", "unknown", "5m"): (1, 0, 900, 900, 0),
+        (HOUR, "m-1", "lt5m", "no", "5m"): (6, 5400, 120, 120, 0),
+        (HOUR, "m-1", "gt60m", "yes", "1h"): (1, 0, 950, 0, 950),
+        (HOUR, "m-2", "lt5m", "no", "5m"): (2, 1800, 40, 40, 0),
+    }
+
+
+def test_a_row_of_the_organization_is_in_the_hour_of_the_request(meter: Meter) -> None:
+    _task, session = meter.session("subscription")
+    short = measured("lt5m", False, "5m", 1, 500, 20, 20, 0)
+    earlier = format_time(HOUR - timedelta(minutes=25))
+    assert meter.status("usage", body_of(session, short, model="m-1", at=earlier)) == ("ok", None)
+    assert meter.status("usage", body_of(session, short, model="m-1")) == ("ok", None)
+    counts = (1, 500, 20, 20, 0)
+    assert kept_org(meter) == {
+        (HOUR - timedelta(hours=1), "m-1", "lt5m", "no", "5m"): counts,
+        (HOUR, "m-1", "lt5m", "no", "5m"): counts,
+    }
+    assert kept(meter, session) == {("lt5m", "no", "5m"): (2, 1000, 40, 40, 0)}
 
 
 def test_the_items_of_one_push_add_to_the_same_row_once(meter: Meter) -> None:
@@ -149,8 +174,9 @@ def test_the_items_of_one_push_add_to_the_same_row_once(meter: Meter) -> None:
         item(meter.next_seq(device), "usage", body_of(session, short, model="m-1")),
     )
     assert [result["status"] for result in pushed["results"]] == ["ok", "ok", "ok"]
-    assert kept(meter, session) == {("m-1", "lt5m", "no", "5m"): (2, 1000, 40, 40, 0)}
-    assert kept(meter, other) == {("m-1", "lt5m", "no", "5m"): (1, 500, 20, 20, 0)}
+    assert kept(meter, session) == {("lt5m", "no", "5m"): (2, 1000, 40, 40, 0)}
+    assert kept(meter, other) == {("lt5m", "no", "5m"): (1, 500, 20, 20, 0)}
+    assert kept_org(meter) == {(HOUR, "m-1", "lt5m", "no", "5m"): (3, 1500, 60, 60, 0)}
 
 
 def test_an_item_without_a_measurement_adds_no_row_and_counts_as_before(meter: Meter) -> None:
@@ -160,7 +186,8 @@ def test_an_item_without_a_measurement_adds_no_row_and_counts_as_before(meter: M
     row = measured("5m_60m", None, "mixed", 1, 7, 9, 4, 5)
     assert meter.status("usage", body_of(measuring, row, model="m-1")) == ("ok", None)
     assert kept(meter, plain) == {}
-    assert kept(meter, measuring) == {("m-1", "5m_60m", "unknown", "mixed"): (1, 7, 9, 4, 5)}
+    assert kept(meter, measuring) == {("5m_60m", "unknown", "mixed"): (1, 7, 9, 4, 5)}
+    assert kept_org(meter) == {(HOUR, "m-1", "5m_60m", "unknown", "mixed"): (1, 7, 9, 4, 5)}
     # the measurement changes nothing of what the item counts: both sessions hold the same counters
     assert meter.rows(TOKENS, plain) == meter.rows(TOKENS, measuring) == [(1, 5, 3)]
     counters = "SELECT requests, cache_read_tokens, cache_write_tokens FROM hub.usage_counter WHERE session_id = %s"
@@ -171,7 +198,7 @@ def test_an_item_without_a_model_is_kept_under_the_model_of_the_session(meter: M
     _task, session = meter.session("subscription")
     found = meter.rows("SELECT model_id FROM hub.session WHERE id = %s", session)
     assert meter.status("usage", body_of(session, measured("first", None, "none", 1, 0, 0, 0, 0))) == ("ok", None)
-    assert kept(meter, session) == {(str(found[0][0] or ""), "first", "unknown", "none"): (1, 0, 0, 0, 0)}
+    assert kept_org(meter) == {(HOUR, str(found[0][0] or ""), "first", "unknown", "none"): (1, 0, 0, 0, 0)}
 
 
 @pytest.mark.parametrize(
@@ -188,7 +215,7 @@ def test_a_malformed_measurement_refuses_the_item_and_writes_nothing(meter: Mete
     # the contract of the request names these forms, so the test client sends the item unchecked and the hub judges it
     response = meter.push("usage", body_of(session, row, model="m-1"), extensions=NOT_CONTRACT)
     assert response.json()["results"] == [{"origin_seq": 1, "status": "rejected", "error": "request_invalid"}]
-    assert kept(meter, session) == {}
+    assert (kept(meter, session), kept_org(meter)) == ({}, {})
     assert meter.rows(TOKENS, session) == []
 
 
@@ -200,20 +227,13 @@ def shown(gap: str, changed: bool | None, ttl: str, *counts: int, model: str | N
     return {**({} if model == "" else {"model_id": model}), **measured(gap, changed, ttl, *counts)}
 
 
-def stored(
-    meter: Meter, at: datetime, row: tuple[Any, ...], *, session: str | None = None, org: str | None = None
-) -> None:
-    """A row of `hub.cache_usage` as the intake writes it: `row` is its model, gap, change, lifetime and five counts."""
+def stored(meter: Meter, at: datetime, row: tuple[Any, ...], *, org: str | None = None) -> None:
+    """A row of `hub.cache_usage_org_hour` as the intake writes it: `row` is its model, gap, change, lifetime and five
+    counts."""
     meter.execute(
-        "INSERT INTO hub.cache_usage (session_id, slot, model_id, gap, changed, ttl, org_id, task_id, requests,"
-        " cache_read_tokens, cache_write_tokens, cache_write_5m_tokens, cache_write_1h_tokens)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-        session or new_id(),
-        at,
-        *row[:4],
-        org or meter.desk.org,
-        new_id(),
-        *row[4:],
+        f"INSERT INTO hub.cache_usage_org_hour (org_id, slot, model_id, gap, changed, ttl, {_COUNTS})"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        *(org or meter.desk.org, at, *row),
     )
 
 
@@ -234,9 +254,13 @@ def test_the_measurement_of_a_session_is_summed_per_gap_change_and_lifetime(mete
     middle = measured("5m_60m", False, "mixed", 1, 10, 20, 5, 15)
     assert meter.status("usage", body_of(session, first, short, long, middle, model="m-1")) == ("ok", None)
     assert meter.status("usage", body_of(session, short, model="m-2")) == ("ok", None)  # another model: the same row
-    # another hour of the session, and a row of another session
-    stored(meter, HOUR - timedelta(hours=30), ("m-1", "lt5m", "no", "5m", 10, 100, 1, 1, 0), session=session)
-    stored(meter, HOUR, ("m-1", "lt5m", "no", "5m", 500, 500, 500, 500, 500))
+    # an earlier day of the session, and a row of another session
+    early = measured("lt5m", False, "5m", 10, 100, 1, 1, 0)
+    before = format_time(HOUR - timedelta(hours=30))
+    assert meter.status("usage", body_of(session, early, model="m-1", at=before)) == ("ok", None)
+    _other_task, other = meter.session("subscription")
+    strange = measured("lt5m", False, "5m", 500, 500, 500, 500, 500)
+    assert meter.status("usage", body_of(other, strange, model="m-1")) == ("ok", None)
     answer = session_cache(scene.writer, session)
     assert answer == {
         "session_id": session,
@@ -290,7 +314,7 @@ def week(meter: Meter) -> None:
     for hour, row in (
         (7, ("m-1", "lt5m", "no", "5m", 1000, 1, 1, 1, 0)),  # the hour before the span
         (8, ("m-1", "lt5m", "no", "5m", 2, 200, 20, 20, 0)),  # the hour the span begins in
-        (9, ("m-1", "lt5m", "no", "5m", 3, 300, 30, 30, 0)),  # another session, the same classes
+        (9, ("m-1", "lt5m", "no", "5m", 3, 300, 30, 30, 0)),  # another hour, the same classes
         (9, ("m-1", "gt60m", "yes", "1h", 1, 0, 900, 0, 900)),
         (10, ("m-2", "first", "unknown", "none", 1, 0, 0, 0, 0)),
         (10, ("", "5m_60m", "no", "mixed", 1, 5, 6, 2, 4)),  # no model known
@@ -343,6 +367,20 @@ def test_an_answer_that_is_cut_says_so(meter: Meter, week: None, monkeypatch: py
     monkeypatch.setattr(cache, "ORG_ROWS_MAX", 4)
     answer = org_cache(meter.scene.reader, meter.desk.org, since=SINCE, until=UNTIL)
     assert (answer["complete"], answer["rows"]) == (True, WEEK)
+
+
+def test_a_span_with_more_stored_rows_than_a_read_adds_up_says_so(
+    meter: Meter, week: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bound of the read holds whatever model names a device sends: the newest hours are added up, and the answer
+    says that it is not whole. The span holds five stored rows."""
+    monkeypatch.setattr(cache, "ORG_READ_MAX", 5)
+    answer = org_cache(meter.scene.reader, meter.desk.org, since=SINCE, until=UNTIL)
+    assert (answer["complete"], answer["rows"]) == (True, WEEK)
+    monkeypatch.setattr(cache, "ORG_READ_MAX", 3)
+    answer = org_cache(meter.scene.reader, meter.desk.org, since=SINCE, until=UNTIL)
+    newer = shown("lt5m", False, "5m", 3, 300, 30, 30, 0, model="m-1")  # without the hour the span begins in
+    assert (answer["complete"], answer["rows"]) == (False, [WEEK[0], WEEK[1], newer, WEEK[3]])
 
 
 def test_a_person_who_is_no_member_reads_no_workspace(meter: Meter, week: None) -> None:

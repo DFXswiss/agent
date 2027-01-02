@@ -276,8 +276,8 @@ def cache_ttl_of(data: dict[str, Any]) -> str | None:
 
 
 def gap_of(seconds: float) -> str:
-    """The class of the time between the sending of two requests of a session: ``lt5m`` under five minutes,
-    ``5m_60m`` from five to sixty minutes, ``gt60m`` above."""
+    """The class of the time between the sending of a session's previous accepted request of the same model and the
+    sending of this one: ``lt5m`` under five minutes, ``5m_60m`` from five to sixty minutes, ``gt60m`` above."""
     if seconds < 300:
         return "lt5m"
     return "5m_60m" if seconds <= 3600 else "gt60m"

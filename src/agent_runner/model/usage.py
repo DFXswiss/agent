@@ -202,10 +202,13 @@ def usage_item(session: LocalSession, body: Mapping[str, Any], catalog: Any, las
 
 def cache_row(body: Mapping[str, Any]) -> dict[str, Any] | None:
     """The row of `cache` of one `usage` record (module docstring); None for a record without the measurement, and for
-    one that names only one of `gap` and `cache_ttl` or a value outside the contract: the measurement stands beside
-    the billing, so the tokens of such a record are counted as if it had none."""
+    one that names only one of `gap` and `cache_ttl` or a value outside the contract, which an explicit null for
+    `subscription_changed` is too (not known is the field left out): the measurement stands beside the billing, so the
+    tokens of such a record are counted as if it had none."""
     gap, lifetime, changed = body.get("gap"), body.get("cache_ttl"), body.get("subscription_changed")
-    if gap not in GAPS or lifetime not in LIFETIMES or (changed is not None and not isinstance(changed, bool)):
+    if gap not in GAPS or lifetime not in LIFETIMES:
+        return None
+    if "subscription_changed" in body and not isinstance(changed, bool):
         return None
     try:
         counts = {name: _count(body.get(name, 0)) for name in CACHE_COUNTS}

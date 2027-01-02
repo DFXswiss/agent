@@ -1478,11 +1478,11 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Request → Response: the session as the user's main orchestrator on DFX hardware (KOR-57, ADR-082 §6): request → `{session_id,device_id,available,reason,requested_at,pairing}`, `409 orchestrator_unavailable`; `11-agent-access.md` §4 and §11
 - Endpoint: `GET /v1/sessions/{session}/cache` **(new, contract change CACHE-LIFETIME)**
   - Right: task:read
-  - Request → Response: → `{session_id,rows}`: the prompt cache measurement of the session (`agent_hub.subscriptions.cache`, `hub.cache_usage`)
+  - Request → Response: → `{session_id,rows}`: the prompt cache measurement of the session (`agent_hub.subscriptions.cache`, `hub.cache_usage_session`)
     `rows` holds one `{gap,subscription_changed,cache_ttl,requests,cache_read_tokens,cache_write_tokens,cache_write_5m_tokens,cache_write_1h_tokens}` per gap, change of the subscription and cache lifetime the session has requests of, at most 48, with the meaning of `GET /v1/orgs/{org}/usage/cache` (section 4.8).
     A session without a measurement has an empty list.
     An unknown session and one whose task the caller may not read are `404 not_found`.
-    Read log `read.session.cache`; one statement reads the session's rows by the primary key, maximum response time 500 ms.
+    Read log `read.session.cache`; one statement reads the session's stored sums by the primary key, at most 48 rows whatever its age, maximum response time 500 ms.
 - Endpoint: `GET /v1/sessions/{session}`
   - Right: task:read
   - Request → Response: → session incl. transitions, usage, device, vm, parent, children and `undelivered_control {action,at,since,reason}` (null without one): a stop or interrupt that has not taken effect two online windows of a device (60 s by default) after the hub accepted it, `reason` `device_offline` or `not_carried_out` (CONTROL-DELIVERY);
@@ -4249,18 +4249,18 @@ These figures count every session of the organization, whatever subscription it 
 Every active member reads it; anybody else, an unknown or a malformed organization `404 not_found`, checked in every request, also in one that only fetches the answer of an order.
 Read log `read.org.usage.hours`.
 Malformed query: `400 request_invalid` with the pointer |
-| `GET /v1/orgs/{org}/usage/cache?since=<t>&until=<t>` **(new, contract change CACHE-LIFETIME)** | org:member | → `{org_id,since,until,complete,rows}`: the prompt cache measurement of every session of the organization over a span (`agent_hub.subscriptions.cache`, `hub.cache_usage`).
+| `GET /v1/orgs/{org}/usage/cache?since=<t>&until=<t>` **(new, contract change CACHE-LIFETIME)** | org:member | → `{org_id,since,until,complete,rows}`: the prompt cache measurement of every session of the organization over a span (`agent_hub.subscriptions.cache`, `hub.cache_usage_org_hour`).
 `rows` holds one `{model_id,gap,subscription_changed,cache_ttl,requests,cache_read_tokens,cache_write_tokens,cache_write_5m_tokens,cache_write_1h_tokens}` per model, gap, change of the subscription and cache lifetime with requests in the hours that begin in the span, in the order of these four.
 `gap` is `first`, `lt5m`, `5m_60m` or `gt60m`, the time from the sending of the session's previous accepted request of the same model to the sending of this one; `subscription_changed` says whether another subscription record served the request than that previous one, null when that is not known; `cache_ttl` is the cache lifetime the request asked for, `none`, `5m`, `1h` or `mixed`.
 `cache_write_5m_tokens` and `cache_write_1h_tokens` are the parts of `cache_write_tokens` the provider reported per lifetime, both 0 where it reports no split.
 `model_id` is null when neither the usage nor the session named a model.
 `since` is required and `until` is now without one; the span ends after it begins and is at most 7 days long, and the answer names the full UTC hour it begins in as `since`, because the measurement is kept per hour.
-`complete` is false when the span holds more than 2000 rows; `rows` then holds the first 2000.
+`complete` is false when a bound cut the answer: the span holds more than 2000 rows, of which `rows` holds the first 2000, or more than 81,120 stored sums, of which `rows` adds up the newest.
 The rows are a measurement beside the billing: they count only the requests the guest's gateway classified, so they may add up to less than the usage counters, and no charge or limit reads them.
 Every active member reads it; anybody else, an unknown or a malformed organization `404 not_found`.
 Read log `read.org.usage.cache`.
 Malformed query, a missing `since` or a span outside the bound: `400 request_invalid` with the pointer.
-One statement reads the rows of the span by the index (`org_id`,`slot`); maximum response time 500 ms |
+One statement adds up the stored sums of the span by the primary key, newest hour first: one per hour, model and class whatever the number of sessions, at most 169 hours times 48 classes per model and never more than 81,120; maximum response time 500 ms |
 | `GET /v1/subscriptions/{id}` | user | → `{owner_id,primary,record}` for an own subscription record, or one of an organization the caller is an active admin of while the switch `org_subscriptions` is on (ADR-1892); otherwise `404`.
 The routes by ID serve every `openai_subscription` record by the same right, an organization's (ADR-1882 as amended on 2026-12-24) and a person's own (PR-3381), its primary one included, while `multi_agent` is on.
 A person's further one is written by its ID, the primary one through `PUT /v1/me/credentials/openai_subscription`; the routes under `/v1/me/credentials` stay for older clients |
@@ -8338,7 +8338,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     `subscription_unknown` (the constant true, only to a hub with `subscriptions.usage_unknown`): a subscription the runner cannot name may have served them; the hub keeps the access kind `unknown`
     `parts` (2 to 100 of `{at,delta}`, only to a hub with `subscriptions.usage_parts`): the requests `delta` adds up, so each is charged by the use its subscription had at its time (`12-billing.md` §4)
     `cache` (1 to 48 of `{gap,subscription_changed,cache_ttl,requests,cache_read_tokens,cache_write_tokens,cache_write_5m_tokens,cache_write_1h_tokens}`, only to a hub with `subscriptions.usage_cache`; contract change CACHE-LIFETIME): the prompt cache measurement of the requests of `delta` that the guest's gateway classified, one row per gap, change of the subscription and cache lifetime.
-    The hub adds the rows of `cache` to `hub.cache_usage` and nothing else reads them, so the counters and charges of the item are the same with it and without it.
+    The hub adds the rows of `cache` to the sums of `hub.cache_usage_session` and `hub.cache_usage_org_hour` and nothing else reads them, so the counters and charges of the item are the same with it and without it.
   - Effect: `usage_counter` += delta; token charge (`12-billing.md` §4)
 - `item_kind`: `quota`
   - Body: `{owner_id,windows:[{window,used_percent,resets_at,severity}],fetched_at,account_ref?}` (`account_ref`: the account behind the measured token, only to a hub with `subscriptions.api >= 3`, with `family` `>= 11`; HOT-39, ADR-081 §8; with `read_copy` it is named only while the stored record is that copy)

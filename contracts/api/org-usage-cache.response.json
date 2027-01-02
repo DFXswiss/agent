@@ -17,7 +17,7 @@
     },
     "complete": {
       "type": "boolean",
-      "description": "false when the span holds more rows than one answer; rows then holds the first 2000"
+      "description": "false when a bound cut the answer: the span holds more rows than one answer, and rows holds the first 2000; or it holds more than 81,120 stored sums, and rows adds up the newest of them"
     },
     "rows": {
       "type": "array",
