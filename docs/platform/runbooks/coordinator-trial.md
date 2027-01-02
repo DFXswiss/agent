@@ -44,7 +44,7 @@ Precondition 8 is made once, before the first stage and before the small task of
    A release whose migration is expected to keep the hub stopped for longer than section 6.1 allows is made before `<start>` or after `<end>`.
 8. The usual change from one week to the next is known.
    The three newest whole weeks that hold no hour of a trial (section 7) and fulfil section 6.1 form two pairs: the newest with the second, the second with the third.
-   Where a week does not fulfil section 6.1, the next earlier one that does takes its place; where there are not three such weeks, no stage starts.
+   Where a week does not fulfil section 6.1, the next earlier one that does takes its place, as the beginning of section 6.1 limits it; where there are not three such weeks, no stage starts.
    The comparisons of section 7 are made for both pairs, with a `<range>` of `7d`.
    Where a value of sections 7.1 to 7.3, or the one of all requests together in section 7.4, differs by more than 10 per cent within a pair, no stage starts.
    The values of the single routes are written down for section 7.4.
@@ -284,6 +284,11 @@ The gaps of section 6.1 are judged with the stage's own `<range>`, without that 
 Everything below holds for the period of a stage and in the same way for each earlier period of section 7.4 and of precondition 8, at its own end.
 Where one point does not hold for the period of a stage, the values of this section and of sections 6.3 and 7.4 are not measured, and their criteria are not met.
 Where one point does not hold for an earlier week, that week is not used: the next earlier one that fulfils this section and holds no hour of a trial takes its place.
+For precondition 8 and section 7.4 alike this replacement has one limit: a week is replaced only where it fails this section both by the rules below and by the earlier ones.
+
+- The earlier rules are those below with three differences: the 120 seconds never end at `Finished server process`; the first pass and the first `failed` line count from the start line alone; and two start lines without a pass line between them have no limit of their own.
+- Where the two disagree, or where section 7.4 calls a week not measured that this rule does not replace, the week is not replaced and not measured.
+  As a comparison its criterion is then not met, and in precondition 8 no stage starts until the three newest weeks are measured.
 
 **The log lines.**
 The log of the hub is the source for its starts and for the time of its passes:
@@ -492,7 +497,7 @@ Each value of the stage is compared with the same hours of an earlier week, `<sh
 - `<shift>` is a number of whole weeks, for example `7d` or `14d`: the smallest one for which the period from `<start - shift>` to `<end - shift>` holds no hour of a trial and ends before `<start>`.
   A stage longer than 7 days therefore has a `<shift>` of at least 14 days and never overlaps itself.
 - Hours of a trial are those from `<start>` of a stage, passed or not, or from the start of the small task of precondition 5, until the last step of section 9 for it.
-- For section 7.4 the earlier period has to fulfil section 6.1 as well, with its own starts and gaps; where the week of `<shift>` does not, the next earlier one that fulfils both conditions is taken for that section.
+- For section 7.4 the earlier period has to fulfil section 6.1 as well, with its own starts and gaps; where the week of `<shift>` does not, the next earlier one that fulfils both conditions is taken for that section, as the beginning of section 6.1 limits it.
 - `<shift>` is written down before the first value is compared and not changed afterwards.
 - A value fails when it is more than 1.10 times the older one, or when one of the two could not be measured.
 
@@ -586,7 +591,7 @@ max(agent_hub_textfile_timestamp_seconds)
 - A mean above 1.10 times the older one fails here too, for all requests together and for each route compared; neither of the two ways clears the other.
   Which routes are compared in both ways is decided by the larger of the two counts in each of the two periods, the one by `increase` or the one formed here, because `increase` can miss a start.
 - Only a route has the excuse above, and only when it holds in both ways at once, each with its own values: in every week of both pairs both counts reach 100, so there the smaller one decides.
-  A week that is not measured excuses nothing, and no other week takes its place for that.
+  A week that is not measured excuses nothing, and no other week takes its place for that (beginning of section 6.1).
 - In precondition 8 the value of all requests together has to hold in both ways too.
 - Apart from the gaps of section 6.1 these values hold exactly the requests from the third value at `<start>` to the one of the last read.
   Where the time by which that is longer than `<range>` is above 1 per cent of the seconds in `<range>`, the edges could hide a slowdown, and the period is not measured.
