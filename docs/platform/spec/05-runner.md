@@ -619,6 +619,10 @@ Steps (each idempotent):
   The steps `vm_assigning` and `vm_ready` of a start that waits for the hub also go at once in a request of their own (`ahead: true`), beside the push that is on the way, while the newest device state says `starts_ahead: true`.
   They keep their numbers and stay in the outbox; a start with any other transition still waiting there goes with the outbox alone.
   Without an answer they go again after 10 s (`confirm.ASK_S`), with the read of the device state that was there before.
+  The steps after them, `sandbox_ready`, `agent_starting` and `prompt_delivering` or the `failed` that ends the start, go the same way while the device state says `start_steps_ahead: true` and another item waits in front of one of them (`sync/starts.py`).
+  `failed` goes with the outbox alone while an item before it there reports a prompt of the task as withdrawn or refused, an instruction of the session as refused, or the refusal of its model access (`access_refused`): the hub decides on the next attempt by them.
+  The first turn and what follows it go with the outbox alone, so a turn that is over never reads as work for as long as the outbox runs behind (KONZEPT E-106).
+  A daemon that starts takes up the starts whose steps an earlier one left in the outbox, and those the device state still names in a state of their start.
   Outbox content is kept as plaintext encrypted with
   the storage key (the combined body of a divided `runtime` item stands in the clear beside it, as it did in
   `runner.billing_item`: IDs, capacity and times); events are sealed at the first push attempt and the sealed bytes are reused for every retry,
@@ -2598,6 +2602,7 @@ An
 wakes its delivery for the next one.
 A credit or model pause interrupts and suspends the session within that time; a held prompt without a turn whose session stays suspended loses its unused registration without a refusal, and like a held prompt after a device restart (`typed` + `suspended`) the runner hands it over again with the resume.
 The worker of the second program holds and drops its waiting prompts the same way (`sessions.SessionManager.suspend_piped`): for the same time after an `interrupt` a suspend comes first, otherwise a waiting prompt becomes the next turn and the suspend is `state_conflict`.
+A text typed in that program's terminal is admitted under the lock the suspend takes and counts as waiting until the program accepted it or the terminal was told that it was not taken; a pause within that time tells the terminal so, because the runner has no copy of it.
 A held continuation of an early stop (a registration that holds a turn, #2335) is refused `delivery_failed` instead, settled `held` by the runner and handed over anew by the hub's next listing, because the resume never hands a continuation again.
 Each registration of such a continuation carries the runner's identity of its attempt (`attempt`), which the guest names in the row's refusal and acceptance.
 The runner settles the continuation `held` by a refusal only when it names the attempt bound with it or none, so a refusal of an earlier registration never settles one the guest created anew (Review 2 of #2335 at 25f020d, finding 3).
@@ -5356,7 +5361,9 @@ moved it to `resuming` and no request went to a guest since; one resume of a ses
 transition with the reason `terminal_wake` (a resume for a monitor run or a platform prompt, also a
 notice of the conflict watch or of a merge obligation, a fix order and the continuation after a model error, carries
 `platform_wake` and ends the same way, ADR-1495 section 7), kept as the row's
-`resume_reason` - and its pane awaited (180 s): once its guest reports the
+`resume_reason` - and its pane awaited (180 s from the start of the request, the resume and every lookup of the right and
+of the pane included, so the answer comes while the window still waits; a pane found only later is not granted; a resume
+that takes longer goes on, and the log names its error): once its guest reports the
 resumed agent ready (`prompt_delivering`, no transition from `resuming`) the journal makes it `idle`
 (`sessions/journal.py`), also when the window closed meanwhile; else `failed no_terminal`.
 The VM's host key (`agent-guest-attach.sh hostkey` over `limactl shell`; `failed
@@ -5364,7 +5371,7 @@ upstream_error` when it cannot be read) is read first; then the device
 joins `GET /v1/device/terminal/{request}`, sends the host key and a fresh tunnel key as `{step:"terminal", key, host_key}`
 and waits up to 120 s for the hub's `{"type":"paired","session","access"}`
 (`unpaired`; another session or no access: `refused`; a closed socket: `closed`).
-For a main session the device counts the terminal in its store before the join, and names session and number in the header `Agent-Terminal-Attach` of the join, so the hub holds the task open before it pairs anybody (ADR-4681 section 8).
+For a main session, also the main orchestrator's (§17.6), the device counts the terminal in its store before the join, and names session and number in the header `Agent-Terminal-Attach` of the join, so the hub holds the task open before it pairs anybody (ADR-4681 section 8).
 It sends the keys only once the hub holds the task: the hub's answer to the join names the number (`Agent-Terminal-Held`).
 Without that header, or with another number, the hub is of an older release: the answer is `failed flow_unavailable` and no key is sent, whatever `contexts.api` the hub named.
 When the join fails, it is `failed upstream_unreachable`.
@@ -7463,8 +7470,15 @@ Billing is unchanged.
 Nor is it suspended when idle (§6.3): a suspend would end its run, and the guest keeps
 the keys only while the session runs; the guest ends the orchestrator only when the session is stopped or failed (and
 when the runner ends it).
-The runner deletes the row once the session ended, together with a checkpoint still due
-for it.
+The runner deletes the row once the session ended or its pairing moved to the next main session (§17.7), together with a checkpoint still due
+for it and a terminal noted as open from before the pairing, whose end would ask for one.
+A session that once was the orchestrator never gets a checkpoint either: it keeps a mark in `runner.orchestrator_session` (runner migration `20270102034527_orchestrator_session`) that outlasts the row, so nothing that arrives late asks for one.
+The mark is written with the pairing, and for a takeover (§17.7) before the new session's guest gets the state.
+It ends a request still due, and one that arrives at the same moment holds neither the wipe of the task nor the next session's start.
+Since the turns of such a session make no request, a session that worked is held on its VM and its device (`workspace_incomplete`), whatever an earlier checkpoint said; the switch to a new golden still moves an orchestrator whose state is kept (§17.7).
+An export that began before the pairing is checked again in the transaction that would store its checkpoint: the archive is dropped, and its answer about the workspace does not count.
+A session at rest is reported without waiting for a request from before the pairing, which is never taken.
+A person's terminal on it is counted and held like on every main session (ADR-4681 section 8); what was known of its workspace before ends with it, and the runner reports `unknown`.
 The relay also stops once the verified log no longer shows the organization private with the task owner as
 its only user (§17.2), and only the pairing's own key (`Agent-Key` = `agent.<pairing id hex>`) is relayed.
 

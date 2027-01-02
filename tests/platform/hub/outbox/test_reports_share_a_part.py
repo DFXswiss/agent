@@ -13,6 +13,7 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub import signals
 from agent_hub.attention import store as attention
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.events.store import send_events
@@ -193,7 +194,7 @@ def test_a_refused_transition_leaves_no_task(ops: Ops, derived: list[list[str]])
 
 def test_an_item_that_reads_the_derived_task_finds_it(ops: Ops, derived: list[list[str]]) -> None:
     """The tasks left so far are settled before an item whose handler may read them; a read of the platform reads none
-    of them, and neither does a step of an operation."""
+    of them, and neither does a step of an operation of another task."""
     (task, session), (other, beside) = ops.session(), ops.session()
     operation = ops.decide(beside)[0]
     derived.clear()
@@ -205,6 +206,59 @@ def test_an_item_that_reads_the_derived_task_finds_it(ops: Ops, derived: list[li
     ]
     assert {found[1] for found in ops.outbox.statuses(*steps)} == {"ok"}
     assert derived == [[task], [other]]
+
+
+@pytest.fixture
+def signalled(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """The task and the state of every signal `task.state`, in the order they were sent."""
+    found: list[tuple[str, str]] = []
+    real = signals.emit
+
+    def noted(name: str, **ids: Any) -> Any:
+        if name == "task.state":
+            found.append((str(ids["task_id"]), str(ids["state"])))
+        return real(name, **ids)
+
+    monkeypatch.setattr(signals, "emit", noted)
+    return found
+
+
+def test_a_step_that_puts_a_rested_task_to_work_again_skips_no_state(
+    ops: Ops, derived: list[list[str]], signalled: list[tuple[str, str]]
+) -> None:
+    """The only working session of a task ends its turn while an accepted operation of it still waits, and the same push
+    reports that the operation executes: the task waits in between, and who waits for the end of the turn learns it."""
+    (task, session), (other, beside) = ops.session(), ops.session()
+    operation = ops.decide(session, "workvm.release")[0]
+    before = states(ops, task)
+    assert ops.desk.rows("SELECT state FROM hub.task WHERE id = %s", task) == [("working",)]
+    derived.clear()
+    signalled.clear()
+    steps = [
+        ops.outbox.transition(1, session, "idle"),
+        ops.outbox.transition(2, beside, "idle"),
+        step(ops, 3, operation, "executing"),
+    ]
+    assert {found[1] for found in ops.outbox.statuses(*steps)} == {"ok"}
+    assert states(ops, task) == [*before, "pending", "working"]
+    assert sorted(signalled) == sorted([(task, "pending"), (other, "idle"), (task, "working")])
+    assert [state for name, state in signalled if name == task] == ["pending", "working"]
+    assert derived == [sorted([task, other]), [task]]
+
+
+def test_a_step_behind_the_beginning_of_a_turn_derives_its_task_with_the_others(
+    ops: Ops, derived: list[list[str]]
+) -> None:
+    """The working session keeps its task at work whatever the step changes, so the part derives it once."""
+    task, session = ops.session()
+    operation = ops.decide(session, "workvm.release")[0]
+    assert ops.outbox.statuses(ops.outbox.transition(1, session, "idle")) == [(1, "ok", None)]
+    before = states(ops, task)
+    derived.clear()
+    steps = [ops.outbox.transition(2, session, "working"), step(ops, 3, operation, "executing")]
+    assert {found[1] for found in ops.outbox.statuses(*steps)} == {"ok"}
+    assert derived == [[task]]
+    assert states(ops, task) == [*before, "working"]
 
 
 def test_the_end_of_a_session_derives_its_task_at_once(ops: Ops, derived: list[list[str]]) -> None:
