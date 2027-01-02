@@ -46,6 +46,8 @@ PENDING = frozenset(
         "installation_reach_read_only",
         "installation_reach_writable",
         "core_branch_place_characters",
+        "core_branch_place_move",
+        "row_history_merge_state",
         "release_total",
         "pull_record_pull_no_checks_held",
         "merge_request_written_at",

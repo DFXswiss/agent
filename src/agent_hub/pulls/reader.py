@@ -158,6 +158,7 @@ from agent_hub.pulls.graphql import (
     repository_error,
     variables,
 )
+from agent_hub.pulls.moves import Mark
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Item, Key
 from agent_hub.pulls.redbranch import told as red_told
 from agent_hub.records import contained
@@ -819,7 +820,7 @@ class Reader:
 
     def _stored(
         self, context: Any, repo: store.Repo, now: datetime, *, records: bool
-    ) -> tuple[dict[int, store.Stored], Any, int]:
+    ) -> tuple[dict[int, store.Stored], Any, Mark]:
         """The stored rows of the repository's pull requests, what the first page asks GitHub about the default branch
         - the kept tip and the heads the merge owner's proofs rest on whose time has come at `now` (`heads.wanted`,
         ADR-695 addendum of 2026-12-30) -, and the number of the newest move of a branch (`moves.newest`), all read
@@ -1021,10 +1022,10 @@ class Reader:
         return replace(stored, miscounted=stored.miscounted or ordered)
 
     @staticmethod
-    def _before(context: Any, repo: store.Repo, number: int) -> tuple[int, Before]:
-        """What a read of the pull request takes from the database before it asks GitHub: the number of the newest move
-        of a base (`agent_hub.pulls.moves`), the stored head with its runs (`store.head_runs`) and what a reader still
-        waits for (`awaiting.of_pull`)."""
+    def _before(context: Any, repo: store.Repo, number: int) -> tuple[Mark, Before]:
+        """What a read of the pull request takes from the database before it asks GitHub: what the hub knows of the
+        bases (`agent_hub.pulls.moves.newest`), the stored head with its runs (`store.head_runs`) and what a reader
+        still waits for (`awaiting.of_pull`)."""
         with transaction(context.pool) as connection:
             newest = moves.newest(connection, repo.id)
             return newest, (*store.head_runs(connection, repo, number), awaiting.of_pull(connection, repo.id, number))
@@ -1406,7 +1407,7 @@ class Reader:
         *,
         ask: Any,
         answers: Mapping[str, bool | None],
-        mark: int,
+        mark: Mark,
     ) -> tuple[bool, frozenset[int], str | None, bool] | None:
         """Write the repository and its listed branches from the first page, and first GitHub's answers of the default
         branch's ancestry for `ask` (`heads.answered`, which orders its reads itself); `now` is the hub's time before

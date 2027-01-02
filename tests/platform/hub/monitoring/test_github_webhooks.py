@@ -13,6 +13,7 @@ import hashlib
 import json
 import re
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -31,15 +32,18 @@ from agent_hub.github_budgets import store as budget_store
 from agent_hub.http import timing
 from agent_hub.http.limits import WEBHOOK_PER_MINUTE
 from agent_hub.http.routing import make_spec
-from agent_hub.pulls import linked
+from agent_hub.pulls import handoff, linked
 from agent_hub.storage import textfile
 from agent_hub.storage.sizes import Sizes
 from agent_hub.stream import publish
 from agent_hub.webhooks import deliveries, relay, routes, sizes, store
+from tests.platform.hub.commit_waits import watched_pool
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.feed_reads import feed_reads
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.pulls.routes.support import Seed
 from tests.platform.hub.tasks.support import audit_rows
 
 PATH = "/v1/github/webhooks"
@@ -1098,6 +1102,25 @@ def test_one_relay_at_a_time_and_none_waits(watch: Watch) -> None:
         assert store.relay_lock(holder)
         assert relayed(watch) == 0
     assert relayed(watch) == 1
+
+
+def test_the_step_that_numbers_a_push_waits_for_the_disk(
+    watch: Watch, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A read under way keeps the newest number of a move over a crash of the database, so no number may be lost and
+    given again (`agent_hub.pulls.moves`; ADR-3826, fifth amendment, point 1). Red while the step committed without the
+    wait."""
+    hook = create(admin(watch), watch=watch)
+    Seed(watch.hub.pool, str(uuid7()), watch.now()).repo("dfx-org/agent")
+    monkeypatch.setattr(handoff, "enqueue", lambda reads: None)  # the queue of the process is no matter of this test
+    post(watch, gh.deliver("push", gh.push(repo(), "refs/heads/main", "0" * 40, SHA, 1000), secret_of(hook)))
+    name = "the relay"
+    with watched_pool(migrated_db) as (pool, commits), timing.attributed(name):
+        assert relay.drain(replace(watch.hub.app.state.hub, pool=pool)) == 1
+    step, *reads = commits.waited(name)
+    assert step, "the commit of the step did not wait for the disk"
+    assert not any(reads)  # the one that finds no further delivery among them
+    assert watch.desk.rows("SELECT name, moved > 0 FROM hub.core_base_move") == [("main", True)]
 
 
 def test_a_redelivery_of_a_delivery_the_feed_holds_from_before_is_stored_once_more_in_full(watch: Watch) -> None:

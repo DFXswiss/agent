@@ -11,6 +11,9 @@ Volume: `OPEN` open pull requests into `develop`, all of them ready to merge wit
 move of the base writes every one of them and changes its class, and `ENDED` ended ones; a coordinated repository whose
 light checks the platform runs; three listed branches and the read pull request with `CHECKS` checks each. That is
 about three times the most open pull requests the hub's own repository had (360, `agent_hub.automerge.hubfacts`).
+Beside them `FORMER` branches that were listed once and keep their row, and the numbers of `MOVED` other branches that
+were pushed once (`agent_hub.pulls.moves`): one for every pull request and about three times as many again, since
+neither table loses a row.
 
 Each round starts one holder in the hub's own code and, the moment it holds the rows, all at once: the report of a
 device that names a pull request (`POST /v1/device/pr-involvement`), the close of a task that worked on `LINKS` of them
@@ -23,8 +26,11 @@ locked waits for that statement too. So a figure is the longest a request can wa
 request that was sent. It ends with the answer: the scheduler's worker places the session of a created or reopened task
 after it, as in production beside the other requests, and the client does not wait for it (`scheduler_hold.unwaited`).
 
-The figures measured on 2027-01-01 in a test VM of 2 cores, before and after the holds were shortened: see ADR-3826,
-fourth amendment, point 5.
+Before the first round every connection of the hub's pool is opened and warmed as the served hub does before it serves
+(`warm`), so no request plans under the audit lock what the served hub has planned at its start.
+
+The figures measured in a test VM of 2 cores, before and after the holds were shortened, with and without that
+warm-up: see ADR-3826, fifth amendment, point 2.
 
 A test of the software fails for no time (ADR-3753): this one judges what is stored, prints each figure with whether it
 is within the maximum, and hands the slowest route of each round to the row `WORK core_heads.routes_beside_holders` of
@@ -52,13 +58,14 @@ from agent_hub.automerge import heads
 from agent_hub.coordinator import light
 from agent_hub.crypto import context
 from agent_hub.crypto.ids import uuid7
-from agent_hub.db.pool import open_pool, transaction
+from agent_hub.db.pool import configure_warm, open_pool, transaction
 from agent_hub.http import limits as http_limits
 from agent_hub.http import maximum
 from agent_hub.operations import limits
-from agent_hub.pulls import handoff, moves, reader, store, tasks
+from agent_hub.pulls import handoff, locks, moves, reader, store, tasks
 from agent_hub.pulls.graphql import Branch, Check, Page, Pull
 from agent_hub.pulls.queue import DirtyQueue
+from agent_hub.webhooks import store as webhooks
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints
@@ -73,12 +80,28 @@ from tests.platform.hub.scheduler_hold import unwaited
 
 BOUND_MS = maximum.DEFAULT_MS
 """The maximum of the routes of this test, none of which has a written higher one, and of every statement under them."""
-ROUNDS = 5
+ROUNDS = 10
 OPEN, ENDED, CHECKS, LINKS = 1_000, 5_000, 100, 50
+FORMER, MOVED = 500, 25_000
+ASKED = 200
+"""How often each statement a read asks of the branches is measured."""
 NAME = "example-org/core"
 BRANCHES = ("develop", "main", "staging")
 ROUTES = ("involvement", "close", "reopen", "create")
-SEEDED = ("hub.core_pull", "hub.core_pull_task", "hub.core_check", "hub.task")
+SEEDED = (
+    *("hub.core_pull", "hub.core_pull_task", "hub.core_check", "hub.task"),
+    *("hub.core_branch", "hub.core_base_move"),
+)
+FORMERLY = (
+    "INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, unlisted_at, head_sha)"
+    " SELECT gen_random_uuid(), %(org)s, %(repo)s, 'release/' || n, %(now)s, %(now)s, lpad(to_hex(n), 40, 'f')"
+    " FROM generate_series(1, %(former)s) n"
+)
+NUMBERED = (
+    "INSERT INTO hub.core_base_move (repo_id, name, org_id, moved, moved_at)"
+    " SELECT %(repo)s, CASE WHEN n <= %(former)s THEN 'release/' ELSE 'task/' END || n, %(org)s, n, %(now)s"
+    " FROM generate_series(1, %(moved)s) n"
+)
 READY = (
     "UPDATE hub.core_pull SET mergeable_current = true, class = 'merge_ready', merge_ready = true"
     " WHERE repo_id = %s AND state = 'open' AND base = 'develop'"
@@ -139,6 +162,8 @@ class Bench:
         now = ops.hub.clock()
         values = {"org": self.seed.org, "repo": self.repo, "open": OPEN, "all": OPEN + ENDED, "now": now}
         owner.execute(PULLS, values)
+        for statement in (FORMERLY, NUMBERED):
+            owner.execute(statement, {**values, "former": FORMER, "moved": MOVED})
         self.task, self.session = "", ""
         self.reader = reader.Reader(None, queue=DirtyQueue(clock=time.monotonic))
         self.context = SimpleNamespace(pool=pool, clock=ops.hub.clock)
@@ -198,6 +223,7 @@ class Bench:
 
         def hold() -> None:
             with transaction(self.pool) as connection:
+                assert webhooks.relay_lock(connection)  # the first statement of a relayed step (`relay.relay_one`)
                 reads = handoff.hand_off_safely(connection, "push", payload, next(self.count), self.hub.clock())
             assert len(reads) == OPEN + 1
 
@@ -395,6 +421,20 @@ def pool(migrated_db: HubDatabase) -> Iterator[Any]:
         opened.close()
 
 
+def warm(pool: Any) -> None:
+    """Every connection of the hub's pool opened and warmed (`configure_warm`), as the served hub opens and warms every
+    connection of its lanes before it serves (`agent_hub.db.pool.open_served_pool`); the pool of the tests opens them
+    cold, during its first requests. What the requests of the seed prepared is dropped first: the served hub warms new
+    connections."""
+    opened = [pool.getconn() for _ in range(pool.max_size)]
+    for connection in opened:
+        with connection.transaction():
+            connection.execute("DEALLOCATE ALL", prepare=False)
+        configure_warm(connection)
+    for connection in opened:
+        pool.putconn(connection)
+
+
 def bench_of(ops: Ops, pool: Any, owner: Any, monkeypatch: pytest.MonkeyPatch) -> Bench:
     bench = Bench(ops, pool, owner)
     bench.task, bench.session = ops.session()
@@ -405,7 +445,7 @@ def bench_of(ops: Ops, pool: Any, owner: Any, monkeypatch: pytest.MonkeyPatch) -
 def test_the_routes_beside_each_holder_of_the_heads_end_and_store_their_rows(
     ops: Ops, pool: Any, owner: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for name, small in {"OPEN": 40, "ENDED": 3, "CHECKS": 2, "LINKS": 5}.items():
+    for name, small in {"OPEN": 40, "ENDED": 3, "CHECKS": 2, "LINKS": 5, "FORMER": 3, "MOVED": 9}.items():
         monkeypatch.setattr(sys.modules[__name__], name, small)
     bench = bench_of(ops, pool, owner, monkeypatch)
     for holder in (bench.push, bench.reconciliation, bench.read):
@@ -416,11 +456,45 @@ def test_the_routes_beside_each_holder_of_the_heads_end_and_store_their_rows(
     assert links == (3,)
 
 
+def test_what_a_read_asks_of_the_branches_finds_a_move_among_many(
+    ops: Ops, pool: Any, owner: Any, monkeypatch: pytest.MonkeyPatch, migrated_db: HubDatabase
+) -> None:
+    """The mark of a read and its comparison (`moves.NEWEST`, `moves.SINCE`) over every branch that was listed or pushed
+    once. Each time is printed; the rows above contain both statements and judge them."""
+    for name, small in {"OPEN": 40, "ENDED": 3}.items():
+        monkeypatch.setattr(sys.modules[__name__], name, small)
+    bench = bench_of(ops, pool, owner, monkeypatch)
+    quiet(migrated_db, *SEEDED)
+    repo = bench.listed()
+
+    def timed(what: str, ask: Callable[[Any], object]) -> None:
+        took = []
+        for _ in range(ASKED):
+            with transaction(pool) as connection:
+                began = time.perf_counter()
+                ask(connection)
+                took.append((time.perf_counter() - began) * 1000)
+        print(f"{what}, {FORMER} former branches, {MOVED} numbers: {max(took):.1f} / {sorted(took)[ASKED // 2]:.1f} ms")
+
+    with transaction(pool) as connection:
+        mark = moves.newest(connection, repo.id)
+        assert moves.since(connection, repo.id, [*BRANCHES, "release/7"], mark) == frozenset()
+    timed("the mark", lambda connection: moves.newest(connection, repo.id))
+    timed("one base", lambda connection: moves.since(connection, repo.id, ("develop",), mark))
+    timed("the listed branches", lambda connection: moves.since(connection, repo.id, BRANCHES, mark))
+    with transaction(pool) as connection:
+        locks.lock_heads(connection, repo.id)
+        moves.move(connection, repo.id, repo.org_id, "release/7", ops.hub.clock())
+    with transaction(pool) as connection:
+        assert moves.since(connection, repo.id, [*BRANCHES, "release/7"], mark) == {"release/7"}
+
+
 def test_a_route_that_waits_for_the_heads_of_a_repository_stays_within_its_maximum(
     ops: Ops, pool: Any, owner: Any, monkeypatch: pytest.MonkeyPatch, migrated_db: HubDatabase
 ) -> None:
     bench, over = bench_of(ops, pool, owner, monkeypatch), []
     quiet(migrated_db, *SEEDED)
+    warm(ops.hub.pool)
     for name, holder in {"push": bench.push, "reconciliation": bench.reconciliation, "read": bench.read}.items():
         slowest, rounds = Slowest(), []
         for _ in range(ROUNDS):

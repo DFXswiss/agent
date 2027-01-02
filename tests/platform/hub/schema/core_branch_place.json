@@ -18,7 +18,14 @@
     "repo_id"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["core_branch_place_move", "O", ["row", "before", "insert"], "core_branch_place_move"]
+  ],
   "notes": {
+    "triggers": [
+      "every delivered push gets its number in `hub.core_base_move`, whichever hub takes it and whether the rest of its",
+      "hand-off fails (ADR-3826, fifth amendment, migration core_branch_place_move)"
+    ],
     "columns": [
       "whether a branch is in a core repository after its last delivered push or deletion (HOT-33 addendum of",
       "2026-12-31, migration 20270101060000_core_branch_place); `present` null where the deliveries do not prove which",

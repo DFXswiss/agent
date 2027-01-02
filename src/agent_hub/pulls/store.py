@@ -1072,9 +1072,9 @@ class Context:
     """The switch `task_todos` (`agent_hub.records.contained.on`): a write that makes a release pull request new or
     changes its state, base or head, or that links a merged pull request to a task by its title, queues the count of
     the repository's release pull requests at its end (`write_pull`); off, it runs not one statement more."""
-    seen: int | None = None
-    """The number of the repository's newest move before the read asked GitHub (`moves.newest`): an answer whose base
-    moved after it is no current merge state; None for a writer whose answer no push can have overtaken, and then
+    seen: moves.Mark | None = None
+    """What the hub knew of the repository's branches before the read asked GitHub (`moves.newest`): an answer whose
+    base moved after it is no current merge state; None for a writer whose answer no push can have overtaken, and then
     nothing is compared."""
 
 
