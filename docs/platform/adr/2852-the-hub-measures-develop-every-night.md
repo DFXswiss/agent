@@ -230,7 +230,7 @@ Amended on 2027-01-02 ([#5644](https://github.com/DFXswiss/agent/pull/5644)): th
     Its waiting VMs and those that wait for their links end with the reason `source_missing`, so none of them holds a place for ten minutes, and no later one is placed.
     A VM that has its source goes on, and the results of the run are entered; a run without any fails with the same reason.
     The run keeps the repository and the code of the refusal (`lacks`), which the page and `measure list` show, and the pages read it at once by the frame `pulls` with `measuring`.
-    The pull request names `source_missing` beside each row that was not finished.
+    The pull request lists each row such a VM had to measure under "Not finished", and the run names the repository and the code.
     Any other failure may be over soon, as an error of GitHub, a limit of requests or an answer about the accounts that is not complete yet: the VM waits for its source for ten minutes at most and is repeated once (point 6).
     A code the hub does not know counts as such a failure, so it ends no run.
 20. A run under way that nothing moved for 2 hours and 15 minutes stands still, and the hub says so (`agent_hub.measuring.standstill`).

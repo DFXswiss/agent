@@ -116,7 +116,7 @@ def test_the_queue_of_the_repositories_at_volume(scene: Moves, migrated_db: HubD
         placed = store.place(connection, found[0].id, UUID(scene.room.id), now, UUID(uuid7()))
         assert placed is not None
         started = time.perf_counter()
-        told = store.unsourced(connection, placed.job_id, placed.number, repos[1], "source_http_404", now)
+        told = store.unsourced(connection, placed.job_id, placed.number, repos[1], "source_http_404", now=now)
         print("ADR-1191 store.unsourced ms:", round((time.perf_counter() - started) * 1000, 1))
         assert told == [UUID(scene.room.id)]
 

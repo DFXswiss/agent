@@ -67,7 +67,7 @@ _TURNS = (
     "SELECT r.id AS run_id, max(greatest(p.placed_at, p.refused_at, p.lost_started_at)) AS turn_at"
     " FROM hub.measuring_run r JOIN hub.measuring_job p ON p.run_id = r.id WHERE r.ended_at IS NULL GROUP BY r.id"
 )
-"""When each run under way had its last turn: a VM of it was placed, also one a device gave back or the platform lost."""
+"""When each run under way had its last turn: a VM of it was placed, also one a device gave back or that was lost."""
 _AGES = (
     "SELECT w.job_id, min(CASE WHEN l.repo_id IS NOT NULL THEN coalesce(l.at, '-infinity') END) AS oldest"
     " FROM hub.measuring_run r JOIN hub.measuring_row w ON w.run_id = r.id LEFT JOIN hub.core_list_row l"
@@ -264,7 +264,7 @@ def overtaken(connection: Connection, repo_id: UUID, run_id: UUID, now: datetime
 
 
 def unsourced(
-    connection: Connection, job_id: UUID, placement: int, lacks: UUID, why: str, now: datetime
+    connection: Connection, job_id: UUID, placement: int, lacks: UUID, why: str, *, now: datetime
 ) -> list[UUID] | None:
     """A placed VM cannot get the source of the repository `lacks`, for the reason `why`, and so no later VM of its run
     can: keep both at the run and end its jobs but for the VMs that have their source, whose results count as ever. The

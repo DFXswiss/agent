@@ -179,7 +179,9 @@ describe('the page of the measuring runs', () => {
     const ended = { state: 'failed', reason: 'source_missing', number: null };
     await open(runPage([runRow(RUN, { ...ended, lacks }), runRow(OLDER, { lacks: null })]));
     const [failed, sound] = await screen.findAllByTestId('measuring.run');
-    expect(within(failed!).getByTestId('measuring.run.reason')).toHaveTextContent('could not get all the code they need');
+    expect(within(failed!).getByTestId('measuring.run.reason')).toHaveTextContent(
+      'could not get all the code they need',
+    );
     expect(within(failed!).getByTestId('measuring.run.lacks')).toHaveTextContent(
       'GitHub does not give out the code of dfxswiss/moved.',
     );

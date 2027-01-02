@@ -221,7 +221,7 @@ def _end(context: Any, wanted: Wanted, lacks: UUID, why: str) -> None:
 
     effects, now = Effects(), context.clock()
     with transaction(context.pool) as connection:
-        devices = store.unsourced(connection, wanted.job_id, wanted.placement, lacks, why, now)
+        devices = store.unsourced(connection, wanted.job_id, wanted.placement, lacks, why, now=now)
         if devices is None:  # another VM of the run ended it a moment ago, or a person did
             return
         settled = store.settle(connection, now)

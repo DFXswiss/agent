@@ -335,10 +335,10 @@ def test_a_missing_source_ends_what_waits_for_it_alone(writer: psycopg.Connectio
     )
     writer.execute(source, (ORG, jobs["pulls"].job_id, False, NOW, NOW))
     writer.execute(source, (ORG, jobs["tasks"].job_id, True, NOW, None))
-    lacks = (jobs["tasks"].job_id, 1, beside, "source_http_404", NOW)
-    assert store.unsourced(writer, jobs["tasks"].job_id, 2, beside, "source_http_404", NOW) is None
-    assert store.unsourced(writer, *lacks) == [DEVICE]
-    assert store.unsourced(writer, *lacks) is None  # it ended a moment ago
+    lacks = (beside, "source_http_404")
+    assert store.unsourced(writer, jobs["tasks"].job_id, 2, *lacks, now=NOW) is None
+    assert store.unsourced(writer, jobs["tasks"].job_id, 1, *lacks, now=NOW) == [DEVICE]
+    assert store.unsourced(writer, jobs["tasks"].job_id, 1, *lacks, now=NOW) is None  # it ended a moment ago
     assert job(writer, jobs["pulls"].job_id, "state") == ("placed",)
     for name in ("tasks", "times"):
         assert job(writer, jobs[name].job_id, "state, reason") == ("unfinished", rules.SOURCE_MISSING)
