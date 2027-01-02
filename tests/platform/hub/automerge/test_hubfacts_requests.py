@@ -106,6 +106,9 @@ class GitHub:
                 if not listed and not path.endswith(("/comments", "/timeline", "/actions/runs", "/check-runs")):
                     raise
                 data = self.world.items(path, params, None)
+                key_of = {"check-runs": "check_runs", "runs": "workflow_runs"}.get(path.rpartition("/")[2])
+                if key_of is not None:  # GitHub names the number of these, and a list without it may lack an entry
+                    data = {key_of: data, "total_count": len(data)}
         except parity.Missing:
             self.counted.append(path)
             raise GitHubAppError("not_found", 404) from None
