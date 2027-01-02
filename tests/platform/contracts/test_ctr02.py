@@ -154,7 +154,7 @@ SPEC_GUEST_NESTED = {
     ("guest/sessions-create.request.json", "/properties/harness"): (
         "context_markdown personal_rules skills rule_switches"
     ),
-    ("guest/sessions-create.request.json", "/properties/model"): "access model_id env",
+    ("guest/sessions-create.request.json", "/properties/model"): "access model_id env compact_tokens",
     ("guest/sessions-create.request.json", "/properties/initial_prompt"): "prompt_id text speaker",
     # runtime_unbounded: the hosted orchestrator's main session (guest change ORCHESTRATOR-LIFETIME, ADR-320 section 4);
     # rest_at_limit: the hub's order for a main session at its unit's lifetime (RUNTIME-LIMIT-RESTS, task 01a29fc0)
@@ -891,8 +891,9 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "github.request_connection": ("", "login", "", None),
     # profile: ADR-094 section 1 (contracts/changes/KOR-51.md)
     # pull_request: ADR-4487 (contracts/changes/REVIEW-1-PULL.md)
+    # early_compaction: ADR-5798 (contracts/changes/EARLY-COMPACTION.md)
     "subagent.request": (
-        "purpose prompt model_id github_identity profile pull_request",
+        "purpose prompt model_id github_identity profile pull_request early_compaction",
         "session_id",
         "session prompt",
         600,

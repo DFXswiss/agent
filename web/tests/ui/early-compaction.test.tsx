@@ -27,6 +27,14 @@ const SETTINGS = {
   default_handling: 'session',
   default_modes: [] as string[],
 };
+/** The mode as the hub's catalogue lists it (the fields the web uses). */
+const COORDINATOR = {
+  name: 'coordinator',
+  version: 1,
+  title: { de: 'Koordinator', en: 'Coordinator' },
+  summary: { de: 'Der Hub führt.', en: 'The hub leads.' },
+  needs_all: [],
+};
 const answer = (t: TaskWorld, body: unknown) => {
   const { task_id, events } = body as { task_id: string; events: unknown[] };
   return {
@@ -40,7 +48,7 @@ const posted = (t: TaskWorld) => t.client.of('POST /v1/tasks').map((call) => cal
 async function world(defaults: Partial<typeof SETTINGS> = {}) {
   const t = await taskWorld();
   setConfig(t.store, ON);
-  t.client.on('GET /v1/modes', () => ({ modes: [] }));
+  t.client.on('GET /v1/modes', () => ({ modes: [COORDINATOR] }));
   t.client.on(`GET /v1/orgs/${t.org}/models`, () => MODELS);
   t.client.on(`GET /v1/orgs/${t.org}/task-handling`, () => ({
     settings: { ...SETTINGS, ...defaults },
