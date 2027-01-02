@@ -140,6 +140,7 @@ device can therefore neither cause nor avoid a charge.
   An item not sent before that power cut, or written only after it, may stay uncharged then, which its name in the log tells.
   A store that loses also the commits from before the conflict was found, or any other repair of a conflict after the items were sent, gives them new numbers once more, and they are charged twice.
   The same holds when the hub is restored to before the stop's position after the stop, the items follow the restored position, and the store then loses that commit too.
+  Charged twice is also the running time behind an event whose sealed bytes, or whose wait for its key, a power cut takes from the store after the hub got the items behind it: the event then meets a conflict and is repaired like a lost tail, with all behind it.
   An item written after the stop is charged under the number it gets, however far ahead the hub is.
   When the hub is then restored to before that position, such an item follows the restored position; a push still under way under its former number that arrives after the hub reached that number again charges it twice, as after every other repaired conflict.
   The same questions follow when a conflict of several items is narrowed, also by a later process, and a combined one of them written less than half an hour ago is `replayed` without a receipt.

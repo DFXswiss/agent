@@ -1165,7 +1165,7 @@ The rules:
   - Expression (sketch): `increase(agent_runner_device_outbox_rejected_total[15m]) > 0` (log lines `runner.sync item_rejected` and `runner.alert session_transition_rejected` / `outbox_item_rejected` name kind, code and states; HOT-44)
   - For: 0m
 - Rule: `agent-runner-outbox-backlog` (warning, ADR-062 section 3)
-  - Expression (sketch): `max by (server) (agent_runner_device_outbox_backlog) > 50` (the device's reports wait: the hub stores them too slowly, or its answers about an item in conflict come too slowly to settle it, log lines `runner.sync runtime_asked` and `position_late`; `05-runner.md` §2.3)
+  - Expression (sketch): `max by (server) (agent_runner_device_outbox_backlog) > 50` (more than 50 items throughout the time, not necessarily the same ones, so it says nothing of the age of one; the hub stores them too slowly, or its answers about an item in conflict come too slowly to settle it, log lines `runner.sync runtime_asked` and `position_late`; `05-runner.md` §2.3)
   - For: 15m
 - Rule: `agent-runner-subscription-unmeasurable`
   - Expression (sketch): `agent_runner_subscription_unmeasurable_seconds > 1800` (warning; the gauge is an age)
