@@ -46,7 +46,7 @@ NEWS = 20
 BACKLOG = 40_000
 BOUND_MS = maximum.of_ms("GET /v1/device/pull")
 HUB_LINE = re.compile(
-    r"hub\.request method=GET route=/v1/device/pull kind=plain status=200 ms=([0-9.]+) budget=\w+"
+    r"hub\.request method=GET route=/v1/device/pull kind=plain status=200 ms=([0-9.]+) max_ms=[0-9.]+ budget=\w+"
     r" statements=(\d+) db_ms=([0-9.]+)"
 )
 """The hub's line of one pull (`agent_hub.http.timing.RequestClock`)."""

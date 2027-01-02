@@ -20,7 +20,8 @@ import { kindServed, MILESTONE_PROFILE } from '../work/kinds';
 import {
   ACCOUNT_KIND,
   detailText,
-  hubCount,
+  type HubUnread,
+  hubUnread,
   MILESTONE_KINDS,
   isNotificationRow,
   markAllRead,
@@ -59,9 +60,9 @@ export async function loadNotifications(context: TasksContext, more = false): Pr
   }
 }
 
-/** The hub's unread count of a read answer (`{unread}`), null when it sent none. */
-function answeredUnread(answer: unknown): number | null {
-  return isRecord(answer) ? hubCount(answer.unread) : null;
+/** The hub's unread count of a read answer (`{unread, counted_at}`), null when it sent none. */
+function answeredUnread(answer: unknown): HubUnread | null {
+  return isRecord(answer) ? hubUnread(answer) : null;
 }
 
 /** Marks one notification read at the hub, then in the store. */

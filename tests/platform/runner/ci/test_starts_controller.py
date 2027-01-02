@@ -25,6 +25,7 @@ import pytest
 from agent_runner.ci import controller as controller_module
 from agent_runner.ci.attribution import RELEASE_BASIS
 from agent_runner.ci.controller import (
+    AGAIN,
     ALL_LIGHT,
     FORMER_HEAVY,
     HELD,
@@ -2452,7 +2453,12 @@ def test_a_check_an_older_controller_queued_without_a_workgroup_waits_for_a_new_
     without its workgroup and queued the check. After the update its order was dropped, but the queued check came back
     with its head and started for whichever workgroup bore the run. It is borne by nobody now and waits, the ledger
     keeps that over a further restart, and a new start of the workgroup that bears the run starts it once."""
-    control, link, github, clock, _logs = _followed(tmp_path)
+    # the other check is heavy here, so the head once followed has no check of its own that needs the code
+    lint_alone = DEFINITION.replace(b'"unit", "kind": "light"', b'"unit", "kind": "heavy"')
+    assert lint_alone != DEFINITION
+    control, link, github, clock, _logs = _setup(tmp_path)
+    github.files["develop"], link.first[SHA] = lint_alone, True
+    _follow(control, link, clock)
     link.fits = dict(NO_ROOM)
     link.hub.starts[START], link.beyond = outside_start(), {START}
     _ticks(control, clock, 3)
@@ -2465,16 +2471,58 @@ def test_a_check_an_older_controller_queued_without_a_workgroup_waits_for_a_new_
     (tmp_path / "spool" / LEDGER).write_text(json.dumps(older), encoding="utf-8")
     github.open = [Pull(7, SHA, "develop")]  # the poll follows it without an order of its own
     link.fits = {}
+    fetched = len(github.archives)
     for _start in range(2):
-        again, clock = _restarted(tmp_path, link, github)
+        again, clock = _restarted(tmp_path, link, github, lint_alone)
         _ticks(again, clock, 4)
         assert again.bearers == {KEY: (SHA, {"lint": NOBODY})}
-        assert _lints(link) == 0
+        # nothing is fetched for a check that starts nowhere (KONZEPT E-93), from the first tick after each restart
+        assert (len(github.archives), _lints(link)) == (fetched, 0)
+    # it says why it waits
+    [run] = [run for run in again.heads[KEY].runs if run.check.name == "lint"]
+    assert run.waiting is not None
+    assert (run.waiting[0], run.waiting[1].split(" since ")[0]) == (
+        "owner",
+        "its start named no workgroup: start the check again",
+    )
+    _ticks(again, clock, 4)
+    assert (len(github.archives), _lints(link)) == (fetched, 0)
     link.hub.starts[FOURTH] = outside_start(FOURTH)
     link.beyond.add(FOURTH)
     _ticks(again, clock, 4)
     assert (link.hub.ended[FOURTH][0], _lints(link)) == ("taken", 1)
     assert again.bearers == {KEY: (SHA, {"lint": WG})}
+
+
+def test_the_check_without_a_workgroup_is_the_oldest_order_and_takes_the_place_of_its_own_none(tmp_path: Path) -> None:
+    """Review 1 of #5414. A name `bearers` does not hold was ordered before all it keeps: it stands first, so a later
+    order of every light check without a workgroup still lifts it, where the marker put last held the check. A None the
+    older controller wrote for the unscoped check itself, beside another check's workgroup, becomes the marker in its
+    place, where it was read as lifted and the check started. The entry of another head is left alone (Review 2)."""
+    control, _link, _github, _clock, _logs = _followed(tmp_path)
+    head = control.heads[KEY]
+    [lint] = [check for check in head.checks if check.name == "lint"]
+    control.bearers[KEY] = (SHA, {"unit": WG, ALL_LIGHT: None})
+    control._bear_nobody(KEY, SHA, {"lint"})
+    assert list(control.bearers[KEY][1].items()) == [("lint", NOBODY), ("unit", WG), (ALL_LIGHT, None)]
+    assert not control._bearer_changed(head, lint)
+    control.bearers[KEY] = (SHA, {"unit": WG, "lint": None})
+    control._bear_nobody(KEY, SHA, {"lint"})
+    assert list(control.bearers[KEY][1].items()) == [("unit", WG), ("lint", NOBODY)]
+    assert control._bearer_changed(head, lint)
+    # an ordinary start of the check after an unscoped order to run it again leaves that order's mark in
+    # `PollOnly.orders` and writes None: that None lifts, and the check starts as it did before
+    control.bearers[KEY] = (SHA, {"unit": WG, "lint": None})
+    control._bear_nobody(KEY, SHA, {AGAIN + "lint"})
+    assert list(control.bearers[KEY][1].items()) == [("unit", WG), ("lint", None)]
+    assert not control._bearer_changed(head, lint)
+    control.bearers[KEY] = (SHA, {"unit": WG})
+    control._bear_nobody(KEY, SHA, {AGAIN + "lint"})
+    assert list(control.bearers[KEY][1].items()) == [("lint", NOBODY), ("unit", WG)]
+    other = "b" * 40
+    control.bearers[KEY] = (other, {"lint": WG})
+    control._bear_nobody(KEY, SHA, {"lint"})
+    assert control.bearers[KEY] == (other, {"lint": WG})
 
 
 OLDER: dict[str, Any] = {"repo": REPO.lower(), "number": 7, "sha": SHA, "names": ["lint"], "member": True}

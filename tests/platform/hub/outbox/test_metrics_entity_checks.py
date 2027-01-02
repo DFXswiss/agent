@@ -257,8 +257,9 @@ def test_refusals_and_their_order(outbox: Outbox, differential: Differential) ->
         before = len(differential.compared)
         response = outbox.push(item(seq, "metrics", {"samples": samples}), extensions=NOT_CONTRACT)
         assert response.json()["results"] == [{"origin_seq": seq, "status": "rejected", "error": error}], seq
-        # the handler decided, not the body's parser: in the run without savepoints, then in the one with them (rule 3)
-        assert [refusal(found) for found in differential.compared[before:]] == [error, error], seq
+        # the handler decided, not the body's parser. Its checks wrote nothing, so the item is refused in the one run of
+        # its part (rule 3)
+        assert [refusal(found) for found in differential.compared[before:]] == [error], seq
     assert outbox.desk.rows("SELECT count(*) FROM hub.metric_sample") == [(0,)]
     # a session of another organization that runs on the pushing device is the device's own
     here = [sample("session", alien_here, ts), sample("workvm", "wvm-0000aa09", ts, session_id=alien_here)]

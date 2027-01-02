@@ -99,6 +99,9 @@ it delivered all the same, and it counts from then on. An order belongs to the t
 orders of the responsible task alone, and what it orders next asks only what that task and its sessions were given. When
 another task becomes responsible at the same head, the pass retires the orders nobody took yet of the former one, also
 while the new one works and for a pull request of any author, and records each on the former task (`_retire_former`).
+A hub of an earlier release, which may serve devices during a deployment, does not read `retired_at` and finds the
+orders of a device by their session alone. So a retired order keeps its session in `retired_session` instead of
+`session_id`, until such a report moves it back.
 
 **Told again** (rule E-105; `_told_again`). A notice may be kept back for a moment when its device asks after the hint
 of the order (`wakes.WITHHELD`), and the end of that moment makes no new order. So each decision that finds the notice
@@ -825,11 +828,13 @@ _FORMER = (
 """The orders of the head that sessions of other tasks than the responsible one were not handed yet and still could be,
 by the index `core_pull_order_head`."""
 _RETIRE = (
-    "UPDATE hub.core_pull_order SET retired_at = %s WHERE id IN (SELECT id FROM hub.core_pull_order WHERE id = ANY(%s)"
+    "UPDATE hub.core_pull_order SET retired_at = %s, retired_session = session_id, session_id = NULL"
+    " WHERE id IN (SELECT id FROM hub.core_pull_order WHERE id = ANY(%s)"
     " AND delivered_at IS NULL AND retired_at IS NULL FOR UPDATE SKIP LOCKED) RETURNING id"
 )
 """Retire the orders nobody else holds: a device's report holds its order while it waits for the audit lock, which the
-guard has here, so an order that is being reported is left to that report."""
+guard has here, so an order that is being reported is left to that report. The session moves to `retired_session`, so no
+listing finds the order, whatever release it is of (module docstring, "Retired")."""
 
 
 def _retire(

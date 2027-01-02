@@ -219,6 +219,7 @@ FEATURES = (
     "idle.live",
     "rerun.heavy",
     "hold.files",
+    "notice.checks_unread",
     "ci.central_build",
     "ci.placed_check",
     "ci.measuring",
@@ -356,6 +357,8 @@ contracts/changes/IDLE-LIVE.md), so the hub shortens them while sessions wait fo
 contracts/changes/RERUN-HEAVY.md), so the hub names it only to such a device;
 `hold.files` - it has a text for the reasons `rules_mixed`, `rules_release` and `files_unread` of auto-merge
 (`github.automerge.REASON_TEXTS`, ADR-4767), so the hub tells them only to such a device;
+`notice.checks_unread` - it has a text for the reason `checks_unread` there (ADR-695 section 10 point 7), so the hub
+names it only to such a device and tells an older one `checks` or `guard`;
 `ci.central_build`, `ci.placed_check`, `ci.measuring` and `ci.hub_check` - the CI VMs the hub
 places (`DEVICE_WORK`)."""
 DEVICE_FLOW = "github.device_flow"
