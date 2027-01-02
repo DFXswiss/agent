@@ -55,10 +55,11 @@ from agent_hub.mergepolicy.profile import profile_of
 from agent_hub.merging import executor, requests
 from agent_hub.merging.policy import FACTS_PENDING, OUTSIDE, Pinned, Written
 from agent_hub.operations import limits
-from agent_hub.pulls import frames
+from agent_hub.pulls import frames, handoff
 from agent_hub.records import outside_follow, outside_hold, outside_merge, outside_read, store
 from tests.platform.feature_switches import without
 from tests.platform.hub import person_waits
+from tests.platform.hub.contexts import test_pr_watch_pull as watch_pull
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
 from tests.platform.hub.contexts.test_pr_involvement import ask, done, involve
@@ -1078,6 +1079,36 @@ def test_the_page_hears_at_once_of_a_hold_that_no_setting_ended(ops: Ops, follow
         items = [{**report, "at": format_time(ops.hub.clock())}]
         answer = ops.fleet.client(ops.device).post("/v1/device/pr-outcomes", json={"items": items})
     assert answer.status_code == 200, answer.text
+    assert shown(ops) is None
+    assert followed == [str(ops.desk.org)]
+
+
+@pytest.mark.parametrize("ended_by", ["report", "title"])
+def test_the_page_hears_at_once_that_a_watch_row_ties_an_off_to_another_pull_request(
+    checkpoints: Checkpoints, ops: Ops, followed: list[str], monkeypatch: pytest.MonkeyPatch, ended_by: str
+) -> None:
+    """Review 1 of #5441 (KONZEPT E-105): the tie of an unnamed `off` to another pull request ended the hold here only
+    with the next pass, up to ten seconds later. It is complete with the report that names the pull request or with the
+    title that names the task, whichever comes last."""
+    monkeypatch.setattr(linkstates, "MOVED", threading.Event())
+    ready(ops)
+    [(task,)] = ops.desk.rows("SELECT task_id::text FROM hub.pull_record_pull")
+    wg, epoch, link_tag = key = another_link(ops, task, number=None)
+    set_to(ops, key, "off")
+    assert merged(ops) == {"opt_out": 1}
+    repo = watch_pull.core_repo(checkpoints, "example-org/another-core")
+    pull = {"repo": "example-org/another-core", "number": watch_pull.NUMBER}
+    item = {"wg_id": wg, "epoch": epoch, "tag": link_tag, "state": "clean", "conflict_key": None, "pull": pull}
+    if ended_by == "report":
+        watch_pull.tied(checkpoints, repo, task)
+    followed.clear()
+    answer = ops.fleet.client(ops.device).post("/v1/device/pr-watch", json={"items": [item]})
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["items"][0]["found"]
+    if ended_by == "title":
+        assert (shown(ops), followed) == (("opt_out", "person"), [])
+        watch_pull.tied(checkpoints, repo, task)
+        handoff.enqueue(handoff.Reads((), moved=True))  # as after the delivery that wrote this tie
     assert shown(ops) is None
     assert followed == [str(ops.desk.org)]
 
