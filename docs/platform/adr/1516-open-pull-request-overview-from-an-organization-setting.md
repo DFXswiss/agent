@@ -679,7 +679,7 @@ No count of open pull requests holds one, in any repository, with or without a t
 
 What a release pull request is:
 
-- Its head is a branch of the release flow and its base the next one: `develop` into `staging`, `staging` into `main` or `master`, and `develop` into `main` or `master` where a repository has no `staging`.
+- Its head is a branch of the release flow and its base a later one: `develop` into `staging`, `main` or `master`, and `staging` into `main` or `master`.
 - The branches decide because the hub stores them for every pull request of a core and of a covered repository; a title is free text, and the author is a person's account as often as the automation's.
 - One function decides it, `agent_hub.pulls.derive.flow_release`, with `flow_release_sql` as the same rule for a statement; a test holds both to one answer.
 - The stored fact `release` of ADR-1137 section 5 (the head alone) stays as it is, because the rules of reviews and merges read it.
@@ -702,12 +702,19 @@ What each place does:
 
 Limits:
 
+- The rule does not read whether the repository has `staging`, because the hub stores no such fact for every core and covered repository.
+  So `develop` straight into `main` or `master` is a release in every repository; it carries one also where `staging` exists.
 - The hub stores no repository of the head, so a pull request from a branch `develop` of a fork into `main` is taken for a release.
 - A link whose pull request the hub knows from the read of its name alone counts, because that read holds no branches.
 - A pull request the platform created in a repository the hub cannot read counts, because its branches are not known there.
 - A merge back from `staging` into `develop` names who has its work as the next actor, like every counted pull request.
-  Its blocker `release` stays, and so does its step `release_merge` once the merge decision leaves the merge to somebody else, because the hub does not merge it by itself.
+  Its blocker `release` stays, because the hub does not merge it by itself.
   With the actor `release` it would be in a total and in no entry of "Who acts next".
+- The guard of the open pull requests (ADR-1517 section 10) reads that actor and orders no wake while it is `person`.
+  So it no longer wakes the task's session for a merge back that only a person can move on: one a person is to decide on, or whose merge is held only by a condition a person ends, such as a closed gate of the hub's merges.
+  Before, the actor `release` hid that, and the session was woken for a step it cannot do.
+  No merge back gets a wake it did not get before, and every other wake of it stays.
+  The same holds for a pull request from `develop` into a work branch.
 
 There is no feature switch.
 

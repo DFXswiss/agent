@@ -1,5 +1,5 @@
 """U-HUB-pull-releases (ADR-1516 section 18): a release pull request of the flow is no open pull request in any count of
-the hub, in a core and in a covered repository, with and without a responsible task, with and without `staging`; a
+the hub, in a core and in a covered repository, with and without a responsible task, by way of `staging` or not; a
 pull request of the same branches the other way round counts like every other one; the releases stay in the list of
 their own."""
 
@@ -19,7 +19,8 @@ from tests.platform.hub.pulls.routes.test_title_links import NAME, at, payload_o
 
 Json = dict[str, Any]
 RELEASES = (("develop", "staging"), ("staging", "main"), ("develop", "main"), ("develop", "master"))
-"""The head and the base of each release pull request: the flow with `staging`, and the one without it."""
+"""The head and the base of each release pull request: by way of `staging`, and straight into `main` or `master`, which
+is a release in every repository, also beside a `staging`."""
 OTHERS = (("feature-1", "develop"), ("staging", "develop"), ("develop", "feature-2"), ("release", "main"))
 """Pull requests that are none: work, a merge back, `develop` into a work branch, and a work branch into `main`."""
 HOURS = 200

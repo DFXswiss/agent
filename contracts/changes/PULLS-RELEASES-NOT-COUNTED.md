@@ -6,14 +6,17 @@ There is no feature switch.
 
 ## Which pull requests are releases
 
-The branches decide, never the title: the head is a branch of the release flow and the base the next one.
+The branches decide, never the title: the head is a branch of the release flow and the base a later one.
 
 | Head | Base |
 |---|---|
-| `develop` | `staging`, or `main` or `master` in a repository without `staging` |
+| `develop` | `staging`, `main` or `master` |
 | `staging` | `main` or `master` |
 
 A merge back from `staging` into `develop`, and one from `develop` into a work branch, are none and count.
+
+Limit: the rule does not read whether the repository has `staging`, because the hub stores no such fact for every repository.
+So `develop` straight into `main` or `master` is a release in every repository, also in one with `staging`.
 
 ## `GET /v1/orgs/{org}/pulls/open-counts`
 
