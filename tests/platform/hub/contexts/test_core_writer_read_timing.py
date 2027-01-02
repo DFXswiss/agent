@@ -12,6 +12,7 @@ measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 from __future__ import annotations
 
 import gc
+from uuid import UUID
 
 import pytest
 
@@ -46,10 +47,13 @@ PULLS, OPEN = 5_000, 200
 """The pull requests of the core repository, and how many of them are open."""
 COVERED_PULLS, COVERED_OPEN = 10_000, 500
 """The same of a repository outside the core ones."""
-WRITES, APPS, REPOS = 50_000, 20, 500
-"""The writes of branches the hub keeps, the further Apps of the workgroup, and what the installation reaches."""
+WRITES, HOT, APPS, REPOS = 100_000, 50_000, 20, 500
+"""The writes of branches the hub keeps, how many of them are of one branch used again and again, the further Apps of
+the workgroup, and what the installation reaches."""
 GAPS = 20_000
 OUTSIDE = "someone-else/tool"
+EARLY = UUID("00000000-0001-7000-8000-000000000000")
+"""The event of a write long before every other one."""
 SEEDED = (
     "hub.core_pull",
     "hub.core_pull_facts",
@@ -73,9 +77,14 @@ FROM hub.core_pull_facts f, generate_series(1, %s) i WHERE f.repo_id = %s AND f.
 """
 _WRITES = """
 INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, at)
-SELECT gen_random_uuid(), w.org_id, w.task_id, w.repo_id, 'branch-' || i %% 5000, w.head_sha, w.at
+SELECT (lpad(to_hex((extract(epoch FROM w.at) * 1000)::bigint - i), 12, '0') || '7' || substr(md5(i::text), 1, 3)
+  || '8' || substr(md5(i::text), 4, 15))::uuid, w.org_id,
+  CASE WHEN i %% 2 = 0 THEN w.task_id ELSE gen_random_uuid() END, w.repo_id,
+  CASE WHEN i <= %s THEN 'feature' ELSE 'branch-' || i %% 5000 END, w.head_sha, w.at - i * interval '1 millisecond'
 FROM hub.core_head_write w, generate_series(1, %s) i WHERE w.repo_id = %s
 """
+"""The operations of earlier writes, by IDs that name their time as the hub makes them (UUIDv7): `HOT` of them wrote
+the branch the calls ask for, half of them the asking task's own (Review 2 of #5300)."""
 
 
 _PLACES = """
@@ -104,7 +113,7 @@ def _filled(ops: Ops, repo_id: str, outside: str) -> None:  # noqa: F811
     ):
         ops.desk.execute(_PULLS.format(table=table), open_, open_, every, found)
     ops.desk.execute(_FACTS, PULLS, repo_id)
-    ops.desk.execute(_WRITES, WRITES, repo_id)
+    ops.desk.execute(_WRITES, HOT, WRITES, repo_id)
     ops.desk.execute(_PLACES, WRITES, repo_id)
     mirrored(ops, 70)
     ops.desk.execute(_MIRROR, COVERED_PULLS)
@@ -150,6 +159,7 @@ def test_the_account_that_writes_and_each_statement_stay_below_100_ms(
     client = ops.fleet.client(ops.device)
     asked = [
         path(session, act="pull", branch="feature"),
+        path(session, branch="feature", login=LOGIN.removesuffix("[bot]"), fork=1, wrote=EARLY),
         path(session, act="change", number=7),
         path(session, OUTSIDE, branch="feature", login="another"),
         path(session, OUTSIDE, act="pull", branch="branch-1", login="person-1", here=1),

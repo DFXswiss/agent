@@ -32,8 +32,12 @@ The orders for open pull requests start from pull requests alone, and the note a
    Time alone brings only the end of a wait and a row that expired, each since the last sweep and where nothing else is new.
    A run first seen after its time and a pull request named late beside a timeout are the work of an event.
    A merge names its pull request in an open cause at once, also while the newest commit has no verdict yet.
+   That holds for a cause `rows` as well, whose first and last good commit stay as they are then.
    A branch another transaction holds is not waited for: the job takes its repository again after 1, 2, 4, 8 and 16 seconds, and then with the sweep.
+   Such a branch stands for itself alone: what the sweep finds meanwhile on another branch of the repository is logged as ever.
    A change of the listed branches also goes to the organization's pages with its commit, whatever the verdict on them was.
+   That change and the one of `blocked` send their message in the transaction itself, so a hub that stops right after the commit loses neither.
+   Where the answer of the commit that changes `blocked` is lost, a verdict of the same pass is sent once more, because nobody knows whether the first message went out.
 2. **Which branches:** the listed branches of a listed core repository in effect.
    The other covered repositories of [ADR-4518](4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md) are none of them: the hub stores neither a branch nor a branch's checks of theirs.
 3. **No verdict without a result:** while a check or a workflow run of the head has not ended, the state before stays.
@@ -144,6 +148,8 @@ The orders for open pull requests start from pull requests alone, and the note a
 - While the check of a list is red, a failure hidden inside a check that turns red with it shows only once the row is renewed.
 - The list statuses do not prove the consistency tests of `platform tests`, because the lists are judged after a failed one as well.
   So a defect that showed beside posted list statuses stays open behind a red list, repaired or not, until the lists pass.
+  Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md), amendment of 2027-01-02: these tests have two checks of their own, `platform consistency tests 1 of 2` and `platform consistency tests 2 of 2`.
+  No list turns them red, so a cause they name is over when they pass; for `platform tests` the sentence holds for the guards it still runs.
 - On `develop` the check `web checks and release build` works only in a run started by hand; in the run of a push it has nothing to do and passes.
   So a cause it named there ends at the next push without a proof that the defect is repaired, and an earlier pushed commit reads as free of it.
 - When the script of a list crashes or GitHub does not take its status, a head whose static checks passed looks like one where they failed.

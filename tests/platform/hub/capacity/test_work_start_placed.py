@@ -1044,6 +1044,72 @@ def test_a_running_vm_on_a_silent_target_ends_lost_at_the_poll_of_its_closed_tic
     assert ticket_of(scene, session)[2] is True  # the ticket stays closed: a lost VM is lost
 
 
+def test_the_poll_of_a_running_vm_needs_none_of_its_rows(scene: Moves) -> None:
+    """A source asks for its running VM every few seconds: nothing is to be written, so the answer comes also while
+    another transaction holds the task, the session, the ticket and the placement (`store._standing_closed`). With a
+    lease that ran out the poll has to settle the placement: it waits for the worker while the rows are held, and ends
+    it `lost` once they are free."""
+    task, session, placement = placed_on_room(scene)
+    assert report(scene, scene.room, placement, "accepted").json() == {"state": "accepted"}
+    assert report(scene, scene.room, placement, "started").json() == {"state": "running"}
+    with ThreadPoolExecutor(max_workers=1) as asks, scene.desk.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", (task,))
+        holder.execute("SELECT 1 FROM hub.session WHERE id = %s FOR UPDATE", (session,))
+        holder.execute("SELECT 1 FROM hub.work_start WHERE session_id = %s FOR UPDATE", (session,))
+        holder.execute("SELECT 1 FROM hub.work_placement WHERE id = %s FOR UPDATE", (placement,))
+        answer = asks.submit(poll, scene, session).result(timeout=ANSWERED_S)
+        assert (answer["placement_id"], answer["placement_state"]) == (placement, "running")
+        scene.desk.hub.clock.advance(int(work.ATTEMPT_LEASE.total_seconds()) + 1)
+        assert asks.submit(poll, scene, session).result(timeout=ANSWERED_S)["state"] == "waiting"
+    assert poll(scene, session)["placement_state"] == "lost"
+
+
+def test_a_session_that_ends_during_the_poll_of_its_running_vm_answers_closed(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The session ends and its VM is cancelled after the poll found its closed ticket: the poll answers the end, never
+    the placement as `cancelled`, which no moment had - the states and the placement come from one statement."""
+    _task, session, placement = placed_on_room(scene)
+    assert report(scene, scene.room, placement, "accepted").json() == {"state": "accepted"}
+    assert report(scene, scene.room, placement, "started").json() == {"state": "running"}
+    standing, found = work._standing_closed, []
+
+    def ended(*args: Any) -> Any:
+        scene.desk.execute("UPDATE hub.session SET state = 'stopping' WHERE id = %s", session)
+        scene.desk.execute(
+            "UPDATE hub.work_placement SET state = 'cancelled', reason = 'session_ended', ended_at = %s WHERE id = %s",
+            scene.now(),
+            placement,
+        )
+        found.append(standing(*args))
+        return found[-1]
+
+    monkeypatch.setattr(work, "_standing_closed", ended)
+    assert poll(scene, session) == {"state": "closed"}
+    assert found == [None]
+
+
+def test_the_unlocked_poll_of_a_running_vm_sends_one_statement_after_its_look(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What it decides by and what it answers are of one moment, because one statement reads both."""
+    _task, session, placement = placed_on_room(scene)
+    assert report(scene, scene.room, placement, "accepted").json() == {"state": "accepted"}
+    assert report(scene, scene.room, placement, "started").json() == {"state": "running"}
+    standing, sent = work._standing_closed, []
+
+    def counted(db: Any, *args: Any) -> Any:
+        def execute(*statement: Any) -> Any:
+            sent.append(statement[0])
+            return db.execute(*statement)
+
+        return standing(cast(Any, SimpleNamespace(execute=execute)), *args)
+
+    monkeypatch.setattr(work, "_standing_closed", counted)
+    assert poll(scene, session)["placement_state"] == "running"
+    assert sent == [work.CLOSED_STAND_SQL]
+
+
 @pytest.mark.parametrize("state", ["suspended", "vm_assigning", "resuming"])
 def test_the_closed_ticket_of_a_session_that_has_not_ended_answers_its_placement(scene: Moves, state: str) -> None:
     """The session that requested the VM is suspended while another one of the task uses it: its device still reads how

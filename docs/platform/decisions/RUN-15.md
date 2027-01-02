@@ -110,8 +110,10 @@ Small decisions of the RUN-15 package (08-monitoring.md §1–§4, §7; 05-runne
     = model response/request bytes, uptime = seconds since created.
 17. Sink B: the samples of every round are stored in `runner.metric_pending` (migration `0005_metric_pending.sql`,
     one row per round, plain JSON: IDs and numbers the hub receives in plaintext) and moved into the outbox while the
-    device WebSocket is open and the outbox backlog is below 1000 items: oldest rows first, at most 20 000 samples per
+    device WebSocket is open and the outbox backlog is below 1000 items: the newest rows first, at most 2000 samples per
     round, at most 1000 samples per item, rows deleted in the same transaction.
+    Until 2027-01-02 the oldest went first and 20 000 per round: a device that came back from an outage put up to 20 MiB ahead of its other items every 15 s.
+    A held row that does not fit goes in parts since 2027-01-02: its first samples move and the rest stays in the row, in one transaction, and every round moves at least 500 held samples.
     Rows older than 48 h are deleted first
     and counted.
     The age rule must act before the outbox: its `origin_seq` is gapless (no deletes) and an unpushed item

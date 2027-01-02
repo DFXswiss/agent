@@ -39,6 +39,7 @@ from agent_hub.http import maximum, timing
 from agent_hub.jobs import Job, runner
 from agent_hub.merging import jobs as merging_jobs
 from agent_hub.pulls import github_app, own_change, review_carry
+from agent_hub.subscriptions import jobs as subscription_jobs
 from tests.platform.hub.conftest import TEST_POSTGRES
 from tests.platform.hub.dfx_app.support import INSTALLATION
 from tests.platform.trial import actors, disturbances, figures, invariants, jobtext, where
@@ -2846,7 +2847,7 @@ def test_no_notice_of_one_final_check_arrives(reads: bool, monkeypatch: pytest.M
     effect = disturbances.DISTURBANCES["webhooks"].effects[-1]
     assert (told, crew.effects[effect], crew.arrives(work.number)) == (["check"], 0, False)  # only of its begin
     if reads:
-        crew.hub.kept["task"] = [replace(waits, wait_reason=machine.CHECKS_HELD)]
+        crew.hub.kept["task"] = [replace(waits, wait_reason=machine.READY_PENDING)]
     crew.driver.run(crew.driver.clock.elapsed() + 10 * 60, lambda: False)
     assert (told, crew.effects[effect], crew.arrives(work.number)) == (["check"], 1, reads)
     crew.sample()
@@ -2856,7 +2857,11 @@ def test_no_notice_of_one_final_check_arrives(reads: bool, monkeypatch: pytest.M
 
 @pytest.mark.parametrize("job", [False, True], ids=["then a reason", "then a job"])
 @pytest.mark.parametrize(
-    "shown", ["another head", "a turn", "nothing", "not read", "a conflict", machine.AUTO_FIX, machine.CONFLICT_LIST]
+    "shown",
+    [
+        *("another head", "a turn", "nothing", "not read", "a conflict", machine.AUTO_FIX, machine.CONFLICT_LIST),
+        *(machine.CARRY_PENDING, machine.REVIEW2_UNREAD, machine.CHECKS_HELD, machine.CHANGE_UNREAD),
+    ],
 )
 def test_only_progress_at_the_same_head_ends_the_silence_about_a_final_check(
     shown: str, job: bool, monkeypatch: pytest.MonkeyPatch
@@ -2899,6 +2904,37 @@ def test_only_progress_at_the_same_head_ends_the_silence_about_a_final_check(
     crew.hub.kept["task"] = [after]
     crew.driver.run(lost + 7 * 60, lambda: False)
     assert (crew.effects[effect], crew.arrives(work.number), dict(crew.driver.failures)) == (1, True, {})
+
+
+@pytest.mark.parametrize("delivered", [False, True], ids=["ordered", "delivered"])
+@pytest.mark.parametrize(
+    ("reason", "run", "knows"),
+    [
+        (machine.NOT_MERGED, None, True),
+        (machine.MERGE_RING, None, True),
+        (machine.MIGRATIONS, None, True),  # of a finished head
+        (machine.MIGRATIONS, 1, False),
+        (machine.MIGRATIONS, 2, False),
+        (machine.CHECKS_REASON, None, False),
+        (machine.NO_VERDICT, 1, False),
+        (machine.ROUNDS_REASON, None, False),
+    ],
+)
+def test_a_question_shows_the_end_of_the_checks_only_at_a_finished_head(
+    reason: str, run: int | None, knows: bool, delivered: bool
+) -> None:
+    """Red before: every job `ask` counted, also the one for migrations that comes before the machine looks at the
+    checks, and the one that says that the wait for them is over; and later still each of them once a session had it,
+    by the reason `session_asked`."""
+    crew, head = _disturbed("webhooks")[0], "a" * 40
+    work = Work("t1p1", "task", Plan(), 5001)
+    order = machine.Order(UUID(int=1), machine.ASK, head, crew.driver.clock(), reason=reason, run=run)
+    state = machine.State(repo=REPO, number=work.number, head=head, order=order)
+    if delivered:
+        order = replace(order, delivered_at=crew.driver.clock())
+        state = replace(state, order=order, wait_reason=machine.SESSION_ASKED)
+    crew.hub.kept["task"] = [state]
+    assert disturbances._went_on(crew, work, head, 0.0) is knows
 
 
 @pytest.mark.parametrize(
@@ -3715,18 +3751,22 @@ def test_a_restart_lists_no_answers_of_a_client_from_before_it() -> None:
 
 def test_no_module_keeps_what_a_restart_cannot_take_back() -> None:
     """Red before when an earlier test of the process had stopped a hub: `restarts.STATE` refers to its context from
-    then on, and so do the contexts its areas are bound to, which a trial empties before each start (`_start`). They
-    are emptied here for that and are no exception: a holder in one of them is still named."""
+    then on, and so do the contexts its areas are bound to, which a trial empties before each start (`_start`), and the
+    job `subscriptions.sum_usage_days`, which takes another context for a new hub. They are emptied here for that and
+    are no exception: a holder in one of them is still named."""
     found = {f"{one.__name__}._context": vars(one).get("_context") for one in modules()}
     bound = {name: one for name, one in found.items() if isinstance(one, dict)}  # a function may have that name too
     assert {"agent_hub.device.signals._context", "agent_hub.scheduler.signals._context"} <= bound.keys()
+    [days] = [job.run for job in subscription_jobs.JOBS if isinstance(job.run, subscription_jobs.DaySums)]
     try:
         restarts.STATE.stopping = queue.SimpleQueue()
+        days.started = queue.SimpleQueue()
         for context in bound.values():
             context["hub"] = queue.SimpleQueue()  # in place of the context an earlier test may have left
-        assert unheld() == sorted(["agent_hub.health.restarts.STATE", *bound])
+        assert unheld() == sorted(["agent_hub.health.restarts.STATE", "agent_hub.subscriptions.jobs.JOBS", *bound])
     finally:
         restarts.STATE.reset()
+        days.started = None
         for context in bound.values():
             context.clear()
     assert unheld() == []

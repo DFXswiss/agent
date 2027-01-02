@@ -20,8 +20,9 @@ from agent_runner.login.relay import LoginOptions
 from agent_runner.login.sandbox import vm_sandbox
 from agent_runner.vnc import requests as vnc_requests
 from agent_runner.vnc.requests import VncOptions, session_offer
-from agent_runner.vnc.screens import Offer
+from agent_runner.vnc.screens import Offer, Screens
 
+from .double import DoubleScreen, VncServer
 from .kit import FakeFlow
 
 
@@ -136,3 +137,35 @@ def test_a_browser_vms_screen_runs_its_helper_over_the_slots_shell(
         return await _echo(await offer.screen.spawn(["sudo", "-n", "workvm-vnc", "connect"]))  # type: ignore[attr-defined]
 
     assert asyncio.run(main()) == b"RFB"
+
+
+def test_the_clean_up_of_a_replaced_offer_leaves_the_newer_server() -> None:
+    async def main() -> None:
+        screens, screen = Screens(), DoubleScreen(VncServer())
+        former = screens.offer("login", "a", "alice", screen)
+        await screens.start(former, "one", former)
+        newer = screens.offer("login", "a", "alice", screen)
+        await screens.start(newer, "two", newer)
+        await screens.stop(former, former)
+        assert (screen.stops, screen.server.password) == (0, "two")
+        await screens.stop(newer, newer)
+        assert (screen.stops, screens.turns, screens.newest) == (1, {}, {})
+
+    asyncio.run(main())
+
+
+def test_the_clean_up_of_a_replaced_connection_leaves_the_server_of_the_same_offer() -> None:
+    """The screen of a login keeps one offer for every connection to it."""
+
+    async def main() -> None:
+        screens, screen = Screens(), DoubleScreen(VncServer())
+        offer = screens.offer("login", "a", "alice", screen)
+        first, second = object(), object()
+        await screens.start(offer, "one", first)
+        await screens.start(offer, "two", second)
+        await screens.stop(offer, first)
+        assert (screen.stops, screen.server.password) == (0, "two")
+        await screens.stop(offer, second)
+        assert (screen.stops, screens.turns, screens.newest) == (1, {}, {})
+
+    asyncio.run(main())

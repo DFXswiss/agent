@@ -93,6 +93,8 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
   // `github_wait`: an operation waits for the GitHub account's quota and is checked again at a time, when it goes on
   // by itself or is held again (HOT-52, ADR-1051 addendum of 2026-12-21);
   // `model_retry`: the platform continues a turn a model rate limit or overload ended at a time (FIX-02)
+  // `repair_place`: the hub starts the task, which repairs an ignored row, once one of the few places for such repairs
+  // is free (ADR-5456)
   pending: [
     'queued',
     'starting',
@@ -107,6 +109,7 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     'quota_wait',
     'urgency_hold',
     'device',
+    'repair_place',
   ],
   // the task's device does not answer: the hub cannot see whether it works (ADR-4759)
   unknown: ['device_silent', 'test_unreported'],
