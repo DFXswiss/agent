@@ -33,6 +33,7 @@ from agent_hub.openpulls import jobs, noted, store, wakes
 from agent_hub.operations.steps import FINISHED_SIGNAL
 from agent_hub.pulls import frames, told
 from agent_hub.pulls.review_source import HOLD_JOB
+from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.transitions import RESTED_SIGNAL
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import uuid7
@@ -351,6 +352,66 @@ def test_a_failed_task_says_again_that_its_wakes_are_used_up(
     caplog.clear()
     _recheck(ops)
     assert _quiet(caplog)
+
+
+def _older_links(ops: Ops, scene: Scene, count: int) -> list[str]:
+    """`count` more open links of the task, each older than the one before and than the one of `_built`; their tags."""
+    tags = [f"m{place:041d}A" for place in range(count)]
+    for place, tag in enumerate(tags, start=1):
+        ops.desk.execute(
+            "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+            " VALUES (%s, 1, %s, %s, %s, now() - make_interval(mins => %s))",
+            ops.scene.wg,
+            tag,
+            scene.task,
+            scene.session,
+            place,
+        )
+    return tags
+
+
+@pytest.mark.parametrize("state", ["failed", "idle"])
+def test_the_record_of_a_task_with_many_links_stays_the_same_from_pass_to_pass(
+    ops: Ops, published: MemoryPublisher, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, state: str
+) -> None:
+    """The wakes are used up, and the task has more open links than a refresh reads. Red before for the failed task: the
+    job's read of every link took from its record that an agent has the next step, and the next pass, which read only
+    the newest links, put it there again, so the record changed every minute."""
+    scene = _idle(ops)
+    if state == "failed":
+        at = _failed_limit(ops, scene)
+    else:
+        _shown(ops, scene, "draft")
+        at = _used_up(ops, scene)
+        assert _sweep(ops, at) == {"limit": 1}
+    _built(ops, scene)
+    oldest = _older_links(ops, scene, 6)[-1]
+    monkeypatch.setattr(attention_pulls, "LINKS", 1)
+    monkeypatch.setattr(attention_pulls, "PAGES", 2)
+    lacks: dict[str, str] = {}
+    monkeypatch.setattr(attention_pulls, "_code", lambda row, **_alone: lacks.get(row["tag"], MERGE[1]))
+
+    def says() -> bool:
+        found = _served(ops, scene)
+        return found["reason"] == UNFINISHED[1] or found.get("pulls_unfinished") is True
+
+    assert says()
+    for lack in (MERGE[1], "pull_review_missing", MERGE[1]):
+        lacks[oldest] = lack  # beyond the links a refresh reads
+        _recheck(ops)
+        assert says() is (lack != MERGE[1])
+        caplog.clear()
+        published.clear()
+        before = _served(ops, scene), ops.desk.rows("SELECT count(*) FROM hub.audit")
+        for _ in range(3):
+            _recheck(ops)
+            told.announce([_key(scene)])
+            _step(ops, at, OPEN_PULL_GUARD)
+            with ops.hub.pool.connection() as connection, connection.transaction():
+                assert not attention_store.refresh(connection, scene.task, _now(ops), Effects())
+            assert (_served(ops, scene), ops.desk.rows("SELECT count(*) FROM hub.audit")) == before
+        assert [item for item in published.items() if item.frame == attention_store.FRAME] == []
+        assert _quiet(caplog)
 
 
 def test_the_minute_passes_log_what_they_had_to_catch(ops: Ops, caplog: pytest.LogCaptureFixture) -> None:

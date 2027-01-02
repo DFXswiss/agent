@@ -159,18 +159,18 @@ def test_no_statement_reads_a_grown_table_whole_with_one_plan_for_all_values(
             connection.execute(STATE_SNAPSHOT, prepare=False)
             grown = {table for table, rows in connection.execute(_COUNTS).fetchall() if rows >= MANY}
             assert grown >= GROWN
-            for number, (text, params) in enumerate(_statements(connection, varied, device.id, kind).items()):
+            for text, params in _statements(connection, varied, device.id, kind).items():
                 if text.split(None, 1)[0].upper() not in ("SELECT", "WITH"):
                     faults.append(f"{name}: not judged: {text[:100]}")
                     continue
-                top = _executed(connection, f"judged_{number}", text, params)
+                top = _executed(connection, f"judged_{judged}", text, params)
                 judged += 1
                 nodes = _nodes(top["Plan"])
                 whole = {node["Relation Name"] for node in nodes if node["Node Type"] == "Seq Scan"} & grown
                 parallel = any(node["Node Type"].startswith("Gather") for node in nodes)
                 if whole or parallel or "JIT" in top:
                     faults.append(f"{name}: whole {whole}, parallel {parallel}, JIT {'JIT' in top}: {text[:160]}")
-            connection.rollback()  # and with it every statement prepared here
+            connection.rollback()
     print(f"\n{judged} executed plans of {len(varied.devices)} devices judged")
     assert faults == [], "\n".join(faults)
     assert judged > 5 * 30

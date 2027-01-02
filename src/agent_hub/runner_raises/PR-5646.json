@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner can grant a terminal after the person's window gave up, and loses the error of a resume that fails late"}

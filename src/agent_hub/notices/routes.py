@@ -43,10 +43,11 @@ OUTCOMES = ("delivered", "held", "refused")
 
 def _note(connection: Any, device: UUID, key: UUID, outcome: str, **named: Any) -> dict[str, Any]:
     """The outcome of a notice of the kind `note`: an order of the repair of a red branch or of a row of a list, or
-    notes of other tasks."""
-    if repair.takes(connection, key):
+    notes of other tasks. Only an order of the calling device is taken as one, so the answer for an order of another
+    device is the one for an ID nobody has."""
+    if repair.takes(connection, device, key):
         return repair.outcome(connection, device, key, outcome, **named)
-    if row_repair.takes(connection, key):
+    if row_repair.takes(connection, device, key):
         return row_repair.outcome(connection, device, key, outcome, session=named["session"], covers=named["covers"])
     return note.outcome(connection, device, key, outcome, **named)
 
