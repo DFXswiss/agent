@@ -177,7 +177,7 @@ code.addEventListener('input', () => {
         + b'<iframe src="/frame" style="display:none"></iframe>' * 40
         + b'<iframe src="/checked" width="400"></iframe>',
     ),
-    "/moment": ("text/html",b"<!doctype html><title>Just a moment...</title><p>Checking</p>"),
+    "/moment": ("text/html", b"<!doctype html><title>Just a moment...</title><p>Checking</p>"),
     "/checked": (
         "text/html",
         b"""<!doctype html><title>Form</title><form><div class="g-recaptcha" style="width:300px;height:80px">
