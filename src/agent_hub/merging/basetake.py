@@ -509,8 +509,7 @@ def _before(
             continue
         if first is None and (reason == PLACE or not late):
             first = ident
-        if turn is not None:
-            turns.append(turn)
+        turns.append(turn)  # set together with its place in line
     if first is None:
         return None
     new = max(turns) + timedelta(seconds=HELD_SECONDS) if until is None or late else None
