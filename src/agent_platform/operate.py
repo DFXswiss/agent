@@ -36,7 +36,9 @@ section 13): `browser open`, one command per action, `browser run` for several s
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import math
 import os
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -84,6 +86,8 @@ TITLE = "Browser of an agent ({task})"
 (`_made_here`)."""
 SECRET_INFO = P + b"browser-secret\x00"
 """The HPKE info of a sealed secret (`images/workvm/files/usr/local/bin/workvm-browser`)."""
+SEAL_BYTES = 48
+"""What sealing adds to a text: the sender's public key and the tag."""
 POLL_SECONDS = 0.5
 OFFER_SECONDS = 120.0
 """How long the tool waits for the device to offer the conversation: longer than the device waits for a session the hub
@@ -94,6 +98,8 @@ ANSWER_SECONDS = 180.0
 """How long the tool waits for the answer of an action: the helper's own limit, and the start of a fresh sandbox when
 the browser's one was lost."""
 REASON_SECONDS = 5.0
+SECRET_CHARACTERS = 4096
+"""The most UTF-16 units of a value the browser's helper types (`SECRET_LIMIT` there)."""
 UPLOAD_BYTES = 100 * 1024 * 1024
 """The browser's limit of one upload (`agent_runner.workvm.browser.UPLOAD_BYTES`)."""
 MAX_STEPS = 100
@@ -213,7 +219,7 @@ def checked_step(entry: object, local: Local, **where: object) -> Step:
 
 def _checked(step: Step, /, **where: object) -> Step:
     """The step when the device will take its arguments; `invalid_argument` `step_value` otherwise. A sealed value,
-    which there is only once the conversation runs, is stood for."""
+    which there is only once the conversation runs, is stood for; `secret_of` checks its length."""
     arguments = step.arguments if step.item is None else {**step.arguments, "secret": SEALED}
     if not step_valid(step.tool, arguments):
         raise _wrong("step_value", **where, do=step.do)
@@ -279,7 +285,21 @@ def secret_of(account: Account, item_id: str, name: str) -> Secret:
         raise _wrong("item_url", item_id=item_id)
     if name == "url" or not isinstance(value, str):
         raise _wrong("item_field", item_id=item_id, fields=sorted(set(fields) - {"url"}))
-    return Secret(str(url), value)
+    secret = Secret(str(url), value)
+    if not _typable(secret):
+        raise _wrong("item_length", item_id=item_id)
+    return secret
+
+
+def _plaintext(secret: Secret) -> bytes:
+    return json.dumps({"url": secret.url, "value": secret.value}, ensure_ascii=False).encode("utf-8")
+
+
+def _typable(secret: Secret) -> bool:
+    """Whether the helper takes a value of this length and the device the step that carries it sealed."""
+    units = len(secret.value.encode("utf-16-le")) // 2
+    sealed = "A" * len(b64u_encode(bytes(len(_plaintext(secret)) + SEAL_BYTES)))
+    return 1 <= units <= SECRET_CHARACTERS and step_valid("browser_type", {"target": "e1", "secret": sealed})
 
 
 def _past(value: object) -> bool:
@@ -297,8 +317,7 @@ def seal_secret(key: str, secret: Secret) -> str:
         public = b64u_decode(key, 32)
     except CryptoError:
         raise PlatformError("browser_failed", reason="answer_invalid") from None
-    plain = json.dumps({"url": secret.url, "value": secret.value}, ensure_ascii=False).encode("utf-8")
-    return b64u_encode(hpke.seal(public, SECRET_INFO, plain))
+    return b64u_encode(hpke.seal(public, SECRET_INFO, _plaintext(secret)))
 
 
 # --- the conversation ---
@@ -418,8 +437,8 @@ def converse(
     deadline: float | None = None,
 ) -> dict[str, Any]:
     """Hold one conversation with the session's device (module docstring); `browser_failed` with its cause when it does
-    not come about or ends before its last answer. With a `deadline` neither the offer nor the other end is awaited
-    beyond it, and no step is sent after it."""
+    not come about or ends before its last answer. With a `deadline` nothing is awaited beyond it - not the offer, a
+    further try of the tunnel, the other end or the device's word for a failure - and no step is sent after it."""
     opts = options or OPTIONS
 
     def left(most: float) -> float:
@@ -437,8 +456,11 @@ def converse(
     tunnel = Tunnel(b64u_decode(found["key"], 32), prepared["id"], CLIENT)
 
     async def hold() -> dict[str, Any]:
-        async with connect(url, headers) as socket:
-            if await asyncio.wait_for(socket.recv(), left(PAIR_SECONDS)) != PAIRED or not left(1.0):
+        async with contextlib.AsyncExitStack() as stack:
+            async with asyncio.timeout(None if deadline is None else left(math.inf)):
+                socket = await stack.enter_async_context(connect(url, headers))
+                paired = await asyncio.wait_for(socket.recv(), PAIR_SECONDS)
+            if paired != PAIRED or not left(1.0):
                 raise Ended(False)
             channel = Channel(socket, tunnel)
             result = await conversation(Talk(channel, secrets or {}, opts.answer))
@@ -452,7 +474,7 @@ def converse(
         raise PlatformError(
             "browser_failed",
             reason="conversation_ended",
-            failure=_why(account, prepared, opts),
+            failure=_why(account, prepared, left(REASON_SECONDS), opts),
             request_id=prepared["id"],
             may_have_run=sent,
             **({"hub_status": error.status} if isinstance(error, Unjoined) else {}),
@@ -467,9 +489,10 @@ async def _leave(channel: Channel) -> None:
         return
 
 
-def _why(account: Account, prepared: dict[str, Any], options: Options) -> str:
-    """The device's own word for the end of a conversation that broke off, `unreachable` without one."""
-    deadline = options.clock() + REASON_SECONDS
+def _why(account: Account, prepared: dict[str, Any], seconds: float, options: Options) -> str:
+    """The device's own word for the end of a conversation that broke off, `unreachable` without one in `seconds`; it is
+    asked for once at least."""
+    deadline = options.clock() + seconds
     while True:
         try:
             found = progress(read(account, prepared))
