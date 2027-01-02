@@ -165,8 +165,8 @@ CONTROL_SCRIPTS = {
     "scripts/last_test_results.py": "00919bb6337ad9cc71c721caaeb675ff17620cf938f3aa2e829c2492aced803a",
     "scripts/list_entries.py": "9c37c48418b88829e6913265335682be955843d84be67d6a72ec0135290f44bb",
     "scripts/measure_response_time.py": "a39aa51c4f3354bc2f17e093ba49404488f7eb122c9c26194bbc8dcfc33ae1b2",
-    "scripts/response_times.py": "4a84781fbd6496a7305708e3a37a93711ca73d321c6e6d3e82c3d11157d40cfa",
-    "scripts/response_times_check.py": "7db53d6678f0c9ede46b6dac08ee1fa13bf2733ae465f0aa856938bf6e42fdaa",
+    "scripts/response_times.py": "9a74a5133ea8e00cff827a45c6301aac05b50c7b2ba323efb24faaaeafa02c72",
+    "scripts/response_times_check.py": "8b725390c43f760e90211f160da147937278cd02c05c32fb1e94361cebc21980",
     "scripts/response_times_recorder.py": "ae0ff8daa49cbc85df47765c07333a8897f068419f136f21c622b6ed91acf246",
     "tests/platform/hub_call_inventory.py": "aab52faa18286f2b609b46baa7e39f297216dce63c8a2344057e7a922e128707",
 }

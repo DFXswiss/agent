@@ -1,7 +1,7 @@
 // U-WEB-ui-platform-ops-sources (06-web.md section 7.7, ADR-4755): the page and its menu entry only for platform
 // admins, with no read for anyone else; every result with its words and values, the age of the last good backup among
-// them; how a source is registered; the empty list; a failed read; a result that turns grey when it ends, without a
-// read; and the reads - on a frame, after a reconnect and when the page is shown again, and never by a timer.
+// them; how a source is registered; the empty list; a failed read, which keeps the rows unless the access is lost; a
+// result that turns grey when it ends, without a read and whatever the browser's clock says; and the reads - on a frame, after a reconnect and when the page is shown again, and never by a timer.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, fireEvent, screen, within } from '@testing-library/react';
@@ -52,7 +52,7 @@ const source = (name: string, items: readonly object[], retired = false) => ({
   retired_at: retired ? formatTime(NOW) : null,
   items,
 });
-const answer = (...sources: readonly object[]) => ({ sources, truncated: false });
+const answer = (...sources: readonly object[]) => ({ as_of: formatTime(Date.now()), sources, truncated: false });
 
 async function world(): Promise<OrgWorld> {
   const w = await orgWorld();
@@ -261,6 +261,56 @@ describe('the operations sources', () => {
     await settle();
     expect(screen.queryByTestId('platform-ops-sources.failed')).toBeNull();
     expect(rows()[0]).toHaveAttribute('data-colour', 'green');
+  });
+
+  it('turns a result grey on time while every further read fails, also with a clock behind the hub', async () => {
+    const w = await world();
+    const hub = (after: number) => formatTime(NOW + 120 * MINUTE + after); // two hours ahead of this browser
+    let reads = 0;
+    w.client.on(READ, () => {
+      reads += 1;
+      if (reads > 1) throw new HubError('unavailable', 503);
+      const times = { measured_at: hub(0), stale_at: hub(3 * MINUTE), changed_at: hub(0) };
+      return { ...answer(source('hub-env-a', [{ ...item('hub', 'ok', 'green'), ...times }])), as_of: hub(0) };
+    });
+    mount(w, at, PATH);
+    await settle();
+    await pass(3 * MINUTE - 1);
+    act(() => frames.platform_ops_sources(w.store));
+    await settle();
+    expect(screen.getByTestId('platform-ops-sources.failed')).toBeVisible();
+    expect(rows()[0]).toHaveAttribute('data-colour', 'green');
+    await pass(1);
+    expect(rows()[0]).toHaveAttribute('data-colour', 'grey');
+  });
+
+  it.each([
+    ['unauthorized', 401],
+    ['session_expired', 401],
+    ['forbidden', 403],
+  ])('takes the rows away when a read is refused as %s', async (code, status) => {
+    const w = await world();
+    let refused = false;
+    w.client.on(READ, () => {
+      if (refused) throw new HubError(code, status);
+      return answer(source('hub-env-a', [item('hub', 'ok', 'green')]));
+    });
+    mount(w, at, PATH);
+    await settle();
+    expect(rows()).toHaveLength(1);
+    refused = true;
+    act(() => frames.platform_ops_sources(w.store));
+    await settle();
+    expect(rows()).toEqual([]);
+    expect(document.body.textContent).not.toContain('hub-env-a');
+    expect(screen.getByTestId('platform-ops-sources.failed')).toHaveAttribute('data-code', code);
+    // a later failure brings nothing back
+    w.client.on(READ, () => {
+      throw new HubError('unavailable', 503);
+    });
+    act(() => frames.platform_ops_sources(w.store));
+    await settle();
+    expect(rows()).toEqual([]);
   });
 
   it('stays green while the frame of each renewed result brings its new times', async () => {

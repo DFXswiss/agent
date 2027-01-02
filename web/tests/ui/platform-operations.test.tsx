@@ -4,7 +4,9 @@
 // beside what the page still shows.
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { exactTime } from '../../src/core/calm/time';
 import { formatTime } from '../../src/core/encoding/time';
+import { localTimeZone } from '../../src/core/i18n';
 import { VerifiedPlatformLog } from '../../src/core/log/platform';
 import { pairKey } from '../../src/core/log/state';
 import { applyFrame } from '../../src/core/net/frames';
@@ -322,6 +324,41 @@ describe('the operations page', () => {
     expect(text(rows()[0]!, 'not-judged')).toBe('3 of the 40 rules the hub measures have no data');
     expect(text(rows()[0]!, 'elsewhere')).toBe('Further rules the hub does not measure: 20');
     expect(document.body.textContent).not.toContain('No alert is firing');
+  });
+
+  it.each([
+    ['two hours behind', -2],
+    ['two hours ahead', 2],
+  ])('counts ages and ends on the hub’s clock while the browser’s is %s', async (_name, hours) => {
+    const w = await world();
+    const hub = NOW - hours * 3_600_000;
+    const [measured, hourAgo] = [formatTime(hub - 300_000), formatTime(hub - 3_600_000)];
+    const times = { measured_at: measured, stale_at: formatTime(hub + 60_000) };
+    const alert = { kind: 'alert', ref: 'rule-a', name: 'Rule A', state: 'firing', value: { since: hourAgo } };
+    const summary = { total: 2, red: 2, yellow: 0, green: 0, grey: 0, ...times };
+    w.client.on(ROUTE, () =>
+      answer(
+        [
+          item('a', 'red', { ...times, state: 'offline', value: { last_seen_at: hourAgo } }),
+          item('b', 'red', { ...times, ...alert }),
+        ],
+        { as_of: formatTime(hub), summary },
+      ),
+    );
+    await open(w);
+    expect(rows().map((row) => text(row, 'age'))).toEqual(['5 min ago', '5 min ago']);
+    expect([text(rows()[0]!, 'last'), text(rows()[1]!, 'since')]).toEqual(['1 h ago', '1 h ago']);
+    // the exact time is the one the hub stored, not one moved by the difference of the clocks
+    const age = within(rows()[0]!).getByTestId('platform-operations.item.age');
+    fireEvent.click(within(age).getByTestId('platform-operations.item.age.toggle'));
+    expect(age.querySelector('time')).toHaveAttribute('datetime', measured);
+    const exact = exactTime(Date.parse(measured), { locale: 'en', timeZone: localTimeZone() });
+    expect(within(age).getByTestId('platform-operations.item.age.exact')).toHaveTextContent(exact);
+    await pass(59_999);
+    expect(colours()).toEqual(['red', 'red']);
+    await pass(1);
+    expect(colours()).toEqual(['grey', 'grey']);
+    expect(rows().map((row) => text(row, 'age')?.startsWith('6 min ago'))).toEqual([true, true]);
   });
 
   it('is never green past the end of a measurement, also when no newer read succeeds', async () => {

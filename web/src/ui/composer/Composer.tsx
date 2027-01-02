@@ -88,7 +88,7 @@ import { useAboveKeyboard } from '../responsive/keyboard';
 import { GithubConnect } from '../settings/sections/github/Connect';
 import { useDirectory } from '../screens/tasks/hooks';
 import { AUTOMATIC, IdentityChoice } from './IdentityChoice';
-import { DEFAULT_MODEL, ModelChoice, useDefaultModel, useOrgModels } from './ModelChoice';
+import { DEFAULT_MODEL, ModelChoice, modelsFailed, useDefaultModel, useOrgModels } from './ModelChoice';
 import { ModeChoice } from './ModeChoice';
 import { useModeCatalogue } from '../modes/catalogue';
 import { taskTodosOn } from '../../core/work/features';
@@ -526,6 +526,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
                   value={chosenModel}
                   onChange={setModel}
                   disabled={sending}
+                  failed={modelsFailed(models)}
                   testId="composer.model"
                 />
               </InfoField>

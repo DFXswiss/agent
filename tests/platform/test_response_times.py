@@ -541,6 +541,58 @@ def test_a_request_flagged_over_a_maximum_of_any_decimals_stays_over_it_and_keep
     assert path.read_text(encoding="utf-8") == FULL + f"GET /v1/me,{entered},2026-12-24T10:00:00.000Z,{until},{fixed}\n"
 
 
+@pytest.mark.parametrize(
+    ("maximum", "ms", "entered"),
+    [
+        ("100000000.03", "100000000.0", "100000000.04"),  # 100000000.04 ms; the line names the maximum 100000000
+        ("123456789.44", "123456789.4", "123456789.45"),  # 123456789.445 ms; the line names 123456789.4
+        ("1000000000.4", "1000000000.4", "1000000000.41"),  # 1000000000.42 ms, written over the named 1000000000
+        ("100000000000000000", "100000000000000000.0", "100000000000000016.00"),  # no step of 0.01 at that size
+        ("50000000000000.003", "50000000000000.0", "50000000000000.01"),
+        ("0.125", "0.1", "0.14"),
+        ("0.004", "0.0", "0.01"),
+    ],
+)
+def test_a_flagged_request_is_entered_over_the_maximum_of_its_own_row_at_every_magnitude(
+    tmp_path: Path, maximum: str, ms: str, entered: str
+) -> None:
+    """The hub names the maximum with ten digits and the duration with one decimal: the entered duration is over the
+    maximum the row itself says, so the log counts the request as over it and the row keeps its time."""
+    fixed = f"{maximum},It waits."
+    path = tmp_path / "response-times.csv"
+    path.write_text(FULL + f"GET /v1/me,860.9,{AT},{UNTIL},{fixed}\n", encoding="utf-8")
+    said = f"{ms} max_ms={float(maximum):.10g}"  # as `agent_hub.http.timing` writes both
+    good = line("2026-12-24T09:59:59Z", "GET", "/v1/me", said)
+    flagged = line("2026-12-24T10:00:00Z", "GET", "/v1/me", said, budget="over")
+    assert float(entered) > float(maximum)
+    rows, counts, skipped = times.fed([good, flagged], times.read(path.read_text(encoding="utf-8")))
+    assert (rows["GET /v1/me"].duration_ms, counts["GET /v1/me"].over, skipped) == (entered, 1, 0)
+    assert not times.within(rows["GET /v1/me"])
+    assert times.main(["--file", str(path)], stdin=io.StringIO(good + flagged)) == 0
+    assert path.read_text(encoding="utf-8") == FULL + f"GET /v1/me,{entered},2026-12-24T10:00:00.000Z,{UNTIL},{fixed}\n"
+    kept = path.with_name(times.COUNTS).read_text(encoding="utf-8")
+    assert kept == COUNTS + "GET /v1/me,2,1,2026-12-24T10:00:00.000Z\n"
+
+
+@pytest.mark.parametrize("maximum", ["0.004", "500", "100000000.03", "35184372088832.5", "1e17", "1e300"])
+def test_a_duration_over_a_maximum_reads_back_over_it_at_every_magnitude(maximum: str) -> None:
+    over = times.above(float(maximum))
+    assert times.duration(over) == over
+    assert float(over) > float(maximum)
+    assert not times.within(times.Row("GET /v1/me", over, NOW, max_ms=maximum))
+
+
+def test_a_request_flagged_by_another_maximum_than_its_row_has_stays_as_its_line_says(tmp_path: Path) -> None:
+    """The hub judged it by 500 ms and wrote 500.0 ms: the row allows 900 ms, which that request cannot have reached, so
+    it is within the maximum of its row and takes the time back."""
+    fixed = "900,It waits."
+    path = tmp_path / "response-times.csv"
+    path.write_text(FULL + f"GET /v1/me,960.9,{AT},{UNTIL},{fixed}\n", encoding="utf-8")
+    flagged = line("2026-12-24T10:00:00Z", "GET", "/v1/me", "500.0 max_ms=500", budget="over")
+    assert times.main(["--file", str(path)], stdin=io.StringIO(flagged)) == 0
+    assert path.read_text(encoding="utf-8") == FULL + f"GET /v1/me,500.01,2026-12-24T10:00:00.000Z,,{fixed}\n"
+
+
 REAL = "2026-12-24T08:58:05.583Z"
 """When production measured its value in the tests of `--keep-production`."""
 
