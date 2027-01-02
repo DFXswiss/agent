@@ -464,6 +464,78 @@ def test_the_creation_of_an_older_pull_request_takes_no_link(
     assert holder(ops)[1] == (adopter if anew else asking)
 
 
+def late_creation(ops: Ops, session: str, before: int | None, after: int | None) -> None:
+    """The session created the pull request of GitHub's ID `before` and then adopted that of `after`; its device
+    registers the adoption first and the creation, with its task link, only now."""
+    creation = finished(ops, session)
+    ops.hub.clock.advance(60)
+    adoption = finished(ops, session)
+    assert row(ops, session, "adopted", operation=adoption) == NEW
+    named(ops, adoption, after)
+    task, _wg = ops.scene.sessions[session]
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
+        " at, pull_id) SELECT o.id, r.org_id, r.id, 4212, %s, %s, o.id, 'created', 'operation', o.finished_at, %s"
+        " FROM hub.operation o, hub.core_repo r WHERE o.id = %s AND r.full_name = %s",
+        task,
+        session,
+        before,
+        creation,
+        REPO.lower(),
+    )
+    assert row(ops, session, "created", operation=creation) == NEW
+
+
+@IDS
+def test_a_creation_registered_after_a_later_adoption_takes_no_link(
+    ops: Ops, before: int | None, after: int | None, *, anew: bool
+) -> None:
+    """The row of the old repository's pull request comes only after the session adopted the new one's: it takes the
+    link of another adopter as little as the creation registered in time."""
+    adopter, asking = two(ops)
+    assert row(ops, adopter, "adopted") == NEW
+    late_creation(ops, asking, before, after)
+    assert holder(ops)[1] == (adopter if anew else asking)
+
+
+@IDS
+def test_a_creation_registered_after_a_later_adoption_leaves_the_own_link_an_adoption_s(
+    ops: Ops, before: int | None, after: int | None, *, anew: bool
+) -> None:
+    """The same row, where the session itself holds the link: its body stays sealed as adopted. The creation's own link
+    request replaces that body, which the hub cannot read, and the device's read still says how the session came to the
+    pull request."""
+    _task, session = ops.session()
+    late_creation(ops, session, before, after)
+    assert holder(ops)[1] == session
+    assert told_as_adopted(ops) == anew
+    assert link(ops, session) == REPLAYED
+    assert not told_as_adopted(ops)
+    assert opened_as(ops, 1) == ["adopted" if anew else "created"]
+
+
+@IDS
+def test_the_links_the_hub_holds_count_where_the_request_names_none_of_them(
+    ops: Ops, before: int | None, after: int | None, *, anew: bool
+) -> None:
+    """The holder created the old repository's pull request under the first key and adopted the new one's under the
+    second. The creator of the new one knows the first key only and names no alias: what the holder is, its rows under
+    both links decide."""
+    holding, creator = two(ops)
+    creation = finished(ops, holding)
+    assert row(ops, holding, "created", operation=creation) == NEW
+    named(ops, creation, before)
+    ops.hub.clock.advance(60)
+    rotate(ops, 2)
+    adoption = finished(ops, holding)
+    assert row(ops, holding, "adopted", 2, operation=adoption) == NEW
+    named(ops, adoption, after)
+    assert (holder(ops)[1], holder(ops, 2)[1]) == (holding, holding)
+    assert link(ops, creator) == (NOT_YET if anew else REFUSED)
+    assert row(ops, creator, "created") == NEW
+    assert holder(ops)[1] == (creator if anew else holding)
+
+
 def named(ops: Ops, operation: str, pull_id: int | None) -> None:
     """The task link of the operation's row in a listed core repository, with GitHub's ID of its pull request, as
     `pulls.tasks.link_operation` keeps it."""
