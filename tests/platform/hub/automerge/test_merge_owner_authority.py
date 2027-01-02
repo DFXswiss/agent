@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import base64
 import secrets
+import threading
 from collections.abc import Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import Any
@@ -50,6 +52,7 @@ from tests.platform.hub.automerge.test_merge_owners import (
 from tests.platform.hub.automerge.test_selfmerge import OTHER, fresh_memory, pull_of, recorded, switched
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.lock_waits import LIMIT, until_waiting
 from tests.platform.hub.merging.support import Engine, Writer
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.seeding import storing
@@ -744,6 +747,37 @@ def test_s4_a_sign_during_the_token_renewal_stops_the_send(checkpoints: Checkpoi
     else:
         assert writer.sent == [], f"the merge was sent after {how} during the token's renewal"
         assert request_row(checkpoints) == ("queued", "owner_changed", False)
+
+
+def test_the_check_right_before_the_send_asks_after_it_waited_for_the_request(checkpoints: Checkpoints) -> None:
+    """Follow-up of #5402: another transaction holds the request's row while the check right before the send runs
+    (`executor._proof`), and what the write rests on ends before that transaction does. The check waits for the row
+    first and asks then, so nothing is sent, and the request keeps no time of a send. Red before: it had asked, waited
+    for the row to keep the time of the send, and the merge was sent."""
+    handed(checkpoints)
+    pool, held = checkpoints.outbox.hub.pool, threading.Event()
+
+    def beside() -> None:
+        with pool.connection() as holder, holder.transaction():
+            holder.execute("SELECT id FROM hub.merge_request FOR UPDATE")
+            held.set()
+            until_waiting(pool, what="the check right before the send")
+            revoke(checkpoints, "ended")
+
+    with ThreadPoolExecutor(1) as other:
+        ended: list[Future[None]] = []
+
+        def renewed() -> None:
+            ended.append(other.submit(beside))
+            assert held.wait(LIMIT)
+
+        writer = Sending(during=renewed)
+        run(checkpoints, Owned(), writer)
+        [found] = ended
+        found.result()
+    assert (len(writer.calls), writer.sent) == (1, [])
+    assert request_row(checkpoints) == ("queued", "owner_changed", False)
+    assert checkpoints.outbox.desk.rows("SELECT written_at FROM hub.merge_request") == [(None,)]
 
 
 @pytest.mark.parametrize("found", ["before the write", "right before the send", "in the merge queue"])

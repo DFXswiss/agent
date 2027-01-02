@@ -783,6 +783,7 @@ core_pull_order: corepulls | id:uuid org_id:uuid repo_id:uuid number:number head
   session_id:uuid ordered_at:time delivered_at:time delivered_by:uuid review2_model:code
   refused:codes next_step:code silent_since:time retired_at:time retired_session:uuid
 core_pull_wait: corepulls | pull_id:uuid org_id:uuid head_sha:code awaited:code since:time outdated_since:time
+  offered_seconds:number
 core_pull_overview: corepulls | org_id:uuid repos:codes set_by:uuid set_at:time size:number unsettled:json
 core_pull_revert: corepulls | id:uuid org_id:uuid repo_id:uuid number:number by_number:number found_at:time
 core_pull_stage: corepulls | id:uuid org_id:uuid repo_id:uuid number:number branch:clear state:code via:code

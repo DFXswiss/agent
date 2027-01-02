@@ -18,7 +18,9 @@ import pytest
 
 from agent_hub import signals
 from agent_hub.attention import jobs as attention_jobs
+from agent_hub.attention import pulls as attention_pulls
 from agent_hub.attention import store as attention_store
+from agent_hub.attention.derive import MERGE
 from agent_hub.automerge import hubfacts
 from agent_hub.coordinator import nextstore
 from agent_hub.coordinator import noted as coordinator_noted
@@ -302,6 +304,55 @@ def test_the_close_ends_what_a_failed_task_says_beside_its_failure_at_once(
     assert _quiet(caplog)
 
 
+def _failed_limit(ops: Ops, scene: Scene) -> datetime:
+    """Both sessions the hub started for the closed task failed, and the wakes are used up: when."""
+    _shown(ops, scene, "draft")
+    _session(ops, scene.session, "stopped", scene.ended)
+    at = scene.ended + LATER
+    assert _sweep(ops, at) == {"start": 1}
+    _fails(ops, scene)
+    assert _sweep(ops, at + LATER) == {"gave_up": 1}  # once per head, before the next start
+    at += AGAIN
+    assert _sweep(ops, at) == {"start": 1}
+    _fails(ops, scene)
+    at += AGAIN
+    assert _sweep(ops, at) == {"limit": 1}
+    return at
+
+
+@pytest.mark.parametrize("way", ["event", "recheck"])
+def test_a_failed_task_says_again_that_its_wakes_are_used_up(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, way: str
+) -> None:
+    """Red before: once a person had the next step, the record said it no more, and nothing looked at the failed task
+    again when an agent had the next step once more."""
+    scene, lack = _idle(ops), [MERGE[1]]
+    at = _failed_limit(ops, scene)
+    _built(ops, scene)  # an open link, without which no lack is read
+
+    def lacks(_connection: Any, tasks: Any, *_args: Any, **_named: Any) -> Any:
+        return lambda: dict.fromkeys(tasks, lack[0])
+
+    monkeypatch.setattr(attention_pulls, "lacks_sent", lacks)
+    _recheck(ops)
+    assert "pulls_unfinished" not in _served(ops, scene)
+    caplog.clear()
+    _recheck(ops)
+    assert _quiet(caplog)  # nothing changed, so the look is no correction
+    lack[0] = "pull_review_missing"
+    if way == "event":
+        told.announce([_key(scene)])
+        assert _step(ops, at, OPEN_PULL_GUARD) == {}
+    else:
+        _recheck(ops)
+        assert not _quiet(caplog)
+    after = _served(ops, scene)
+    assert (after["reason"], after.get("pulls_unfinished")) == ("session_failed", True)
+    caplog.clear()
+    _recheck(ops)
+    assert _quiet(caplog)
+
+
 def test_the_minute_passes_log_what_they_had_to_catch(ops: Ops, caplog: pytest.LogCaptureFixture) -> None:
     scene = _idle(ops)
     _shown(ops, scene, "draft")
@@ -426,6 +477,87 @@ def test_the_decision_waits_for_the_facts_of_the_change(ops: Ops, caplog: pytest
     assert _quiet(caplog)
 
 
+def test_a_restart_keeps_the_wait_for_the_facts(ops: Ops, caplog: pytest.LogCaptureFixture) -> None:
+    """Red before: the wait lived in memory alone, so the first pass of a new process, or of a second hub, woke a
+    session for a step the hub was about to take."""
+    scene = _idle(ops)
+    _built(ops, scene)
+    at = _after(ops, scene)
+    _changed(ops, scene, at)
+    assert _step(ops, at) == {}
+    noted.DUE.clear()
+    assert _sweep(ops, at + MINUTE) == {}
+    assert noted.DUE.parked(_key(scene))
+    assert _due(scene) == at + store.GUARD_AFTER
+    assert _step(ops, at + store.GUARD_AFTER) == {"notice": 1}
+    assert _quiet(caplog)
+
+
+def test_a_sweep_that_cannot_read_the_facts_decides_all_the_same(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    scene = _finished(ops)
+    monkeypatch.setattr(jobs, "_NOTED", "SELECT nothing")
+    assert _sweep(ops, scene.ended + LATER) == {"notice": 1}
+    assert "openpulls.sweep reading which facts are still to come failed" in caplog.text
+
+
+def test_a_sweep_takes_no_more_than_its_limit_with_those_left_over(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Red before: a full page of new pull requests came beside those a lock had left over, so a pass took twice its
+    limit."""
+    keys = [(UUID(int=7), number) for number in range(1, 5)]
+    free, asked = [False], cast(list[int], [])
+
+    def candidates(_connection: Any, limit: int, after: tuple[UUID, int]) -> list[tuple[UUID, int]]:
+        return [key for key in keys if key > after][:limit]
+
+    def decided(_context: Any, _repo: UUID, number: int, *_args: Any, **_named: Any) -> str:
+        asked.append(number)
+        if not free[0]:
+            raise psycopg.errors.LockNotAvailable
+        return "told"
+
+    def passed() -> list[int]:
+        asked.clear()
+        _sweep(ops, _now(ops))
+        return list(asked)
+
+    monkeypatch.setattr(jobs, "SWEEP_LIMIT", 2)
+    monkeypatch.setattr(store, "candidates", candidates)
+    monkeypatch.setattr(jobs, "_decide", decided)
+    assert passed() == [1, 2]
+    assert passed() == [1, 2]
+    assert jobs._after[0] == keys[1]  # nothing new was read, so the place stays
+    free[0] = True
+    assert passed() == [1, 2]
+    assert passed() == [3, 4]
+    assert passed() == []
+    assert jobs._after[0] == store.FIRST
+    assert passed() == [1, 2]
+
+
+@pytest.mark.parametrize("sweeps", [False, True], ids=["step", "sweep"])
+def test_the_wake_for_a_deadline_counts_from_the_end_of_the_pass(
+    ops: Ops, woken: list[tuple[str, float]], monkeypatch: pytest.MonkeyPatch, sweeps: bool
+) -> None:
+    """Red before: it counted from the beginning, so a pass that took a minute came a minute late."""
+    scene = _finished(ops)
+    at, plain = scene.ended + LATER, store.step
+    clock = [at]
+
+    def slow(*args: Any, **named: Any) -> Any:
+        clock[0] = at + MINUTE
+        return plain(*args, **named)
+
+    monkeypatch.setattr(store, "step", slow)
+    told.announce([_key(scene)])
+    context = _context(ops, at)
+    context.clock = lambda: clock[0]
+    assert (jobs.sweep if sweeps else jobs.step_noted)(context) == {"notice": 1}
+    assert _due(scene) == at + store.REPEAT_AFTER
+    assert woken[-1] == (noted.JOB, (store.REPEAT_AFTER - MINUTE).total_seconds())
+
+
 @pytest.mark.parametrize("why", ["busy", "refused", "unread"])
 def test_the_wait_for_the_facts_never_begins_again(ops: Ops, monkeypatch: pytest.MonkeyPatch, why: str) -> None:
     """Red before: what held the decision back at the end of the ten minutes forgot that they were over, so the next
@@ -491,6 +623,39 @@ def test_a_status_that_fails_stops_no_other(
     assert attention_jobs.FOLLOWED.left() == {}
     assert attention_jobs.follow(ops.hub.app.state.hub, tasks) == 1
     assert _record(ops, scene) != UNFINISHED
+
+
+def test_a_status_whose_look_fails_stops_no_other(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Red before: one look that failed ended the whole part, so no status of the pass followed its event."""
+    scenes = sorted((_idle(ops, name=f"{REPO}-{index}") for index in range(3)), key=lambda scene: UUID(scene.task))
+    for scene in scenes:
+        _shown(ops, scene, "draft")
+    at = max(scene.ended for scene in scenes) + LATER
+    for _ in range(2):
+        assert _sweep(ops, at) == {"notice": len(scenes)}
+        ops.desk.execute(
+            "UPDATE hub.core_pull_order SET delivered_at = %s, delivered_by = %s WHERE delivered_at IS NULL",
+            at,
+            ops.device.id,
+        )
+        at += AGAIN
+    assert _sweep(ops, at) == {"limit": len(scenes)}
+    for scene in scenes:
+        _state(ops, scene, "closed")
+    broken, plain = UUID(scenes[0].task), attention_store.moved
+
+    def moved(connection: Any, tasks: Any, *args: Any, **named: Any) -> list[UUID]:
+        if broken in tasks:
+            raise RuntimeError("invented failure")
+        return plain(connection, tasks, *args, **named)
+
+    monkeypatch.setattr(attention_store, "moved", moved)
+    assert attention_jobs.follow(ops.hub.app.state.hub, [UUID(scene.task) for scene in scenes]) == 2
+    assert _record(ops, scenes[0]) == UNFINISHED
+    assert all(_record(ops, scene) != UNFINISHED for scene in scenes[1:])
+    assert str(broken) in caplog.text
 
 
 def test_a_pass_takes_one_page_and_the_next_the_rest(

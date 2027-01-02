@@ -1,6 +1,8 @@
 """U-HUB-openpulls-events (timing, ADR-1191, ADR-1517 section 12): a pass of the job `openpulls.step` beside `PULLS`
 open pull requests, each with a task and an idle session of its own, and `LINKS` links of other pull requests. Measured
-are one event of a task at work, one of a resting task and one push to the base that changed every open pull request.
+are one event of a task at work, one of a resting task, the end of a turn that names the task alone, so its pull
+requests are found among its links (`noted.note_task`), the same of every task at once, and one push to the base that
+changed every open pull request.
 The figures are printed and judged by no test (ADR-3753)."""
 
 from __future__ import annotations
@@ -28,8 +30,8 @@ ROUNDS = 20
 SEEDED = ("core_repo", "core_pull", "core_pull_facts", "core_pull_task", "session", "session_transition", "task")
 
 
-def _seed(ops: Ops, owner: psycopg.Connection[Any]) -> tuple[str, list[str]]:
-    """The repository and the sessions of its `PULLS` open pull requests, by their number."""
+def _seed(ops: Ops, owner: psycopg.Connection[Any]) -> tuple[str, list[str], list[UUID]]:
+    """The repository, and the sessions and the tasks of its `PULLS` open pull requests, by their number."""
     now, repo = _now(ops), str(uuid7())
     ops.desk.execute(
         "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
@@ -37,11 +39,12 @@ def _seed(ops: Ops, owner: psycopg.Connection[Any]) -> tuple[str, list[str]]:
         repo,
         ops.desk.org,
     )
-    sessions = []
+    sessions, tasks = [], []
     for number in range(1, PULLS + 1):
         task, session = ops.session()
         ops.desk.transition(session, "idle")
         sessions.append(session)
+        tasks.append(UUID(str(task)))
         ops.desk.execute(
             "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head,"
             " head_sha, created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s,"
@@ -78,14 +81,14 @@ def _seed(ops: Ops, owner: psycopg.Connection[Any]) -> tuple[str, list[str]]:
         " now() - interval '1 day' FROM hub.core_pull_task c, generate_series(1, %s) n WHERE c.repo_id = %s",
         (LINKS // PULLS, repo),
     )
-    return repo, sessions
+    return repo, sessions, tasks
 
 
 @pytest.mark.timing
 def test_what_a_pass_after_an_event_costs(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    repo, sessions = _seed(ops, owner)
+    repo, sessions, tasks = _seed(ops, owner)
     owner.execute("ANALYZE")
     quiet(migrated_db, *(f"hub.{table}" for table in SEEDED))
     monkeypatch.setattr(noted, "NOTED", coordinator_noted.Noted())
@@ -98,16 +101,21 @@ def test_what_a_pass_after_an_event_costs(
     assert step(context) == {"notice": PULLS}  # the orders and the stored next steps of the scene
     ops.desk.transition(sessions[0], "working")  # the task of the first one works, and its status says so
 
-    for what, keys, decided in (
-        ("one event of a task at work", everything[:1], {}),
-        ("one event of a resting task", everything[1:2], {"told": 1}),
-        ("a push to the base of every pull request", everything, {"told": PULLS - 1}),
-    ):
+    cases: tuple[tuple[str, list[tuple[UUID, int]], list[UUID], dict[str, int]], ...] = (
+        ("one event of a task at work", everything[:1], [], {}),
+        ("one event of a resting task", everything[1:2], [], {"told": 1}),
+        ("the end of a turn, by its task", [], tasks[1:2], {"told": 1}),
+        ("the ends of a turn of every task", [], tasks, {"told": PULLS - 1}),
+        ("a push to the base of every pull request", everything, [], {"told": PULLS - 1}),
+    )
+    for what, keys, ended, decided in cases:
         figures = timing.Timings()
         monkeypatch.setattr(timing, "TIMINGS", figures)
         spent: list[float] = []
         for _ in range(ROUNDS):
             noted.note_pulls(keys)
+            for task in ended:
+                noted.note_task(task)
             began = time.perf_counter()
             assert step(context) == decided
             spent.append(time.perf_counter() - began)

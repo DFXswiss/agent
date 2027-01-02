@@ -388,7 +388,8 @@ def test_the_job_announces_the_repositories_whose_listed_branches_changed_after_
     """For the job of the red branches (ADR-4679); another connection sees the list when it is told."""
     told: list[tuple[set[str], int]] = []
 
-    def announce(repos: Any) -> None:
+    def announce(repos: Any, *, lists: bool = False) -> None:
+        assert lists  # a branch new in the list may hold lists nobody read yet
         names = writer.execute("SELECT full_name FROM hub.core_repo WHERE id = ANY(%s)", (list(repos),)).fetchall()
         count = writer.execute("SELECT count(*) FROM hub.core_branch WHERE unlisted_at IS NULL").fetchone()
         assert count is not None

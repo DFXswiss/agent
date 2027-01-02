@@ -38,7 +38,7 @@ Status: Accepted (2026-12-31), on the order of the platform's owner: the platfor
    A change wakes the collection after its commit, and every pass that wrote anything sends the frame `platform_operations` once to each platform admin, the people who may read the page; it says when something of the operation changed, which is nothing for anybody else.
    A device that connects anew while it is still online is such a change too, for it may name another runner or host; the signal `device.renewed` says it.
    What the timed pass of a job finds changed and no event told is logged as a defect of the event path, as the relay of the webhooks does; stored silently, a lost event would only make the page slow and nobody would learn of it.
-   The line is a hint: it counts the wakes and remembers no reading, and [08-monitoring.md](../spec/08-monitoring.md) §8.5 names what it misses; the regular pass repairs the state in any case.
+   The line is a hint: it counts the wakes and not the changes, and remembers of a source alone what was last reported of each result; [08-monitoring.md](../spec/08-monitoring.md) §8.5 names what it misses; the regular pass repairs the state in any case.
    The number of waiting subscriptions is counted by a job of its own; what it depends on wakes that job, and a new number wakes the collection.
    Two passes of either job begin at least 0.4 seconds apart (`Job.spacing_seconds`), so a burst of heartbeats is one pass and a change that takes both jobs still arrives in under a second.
    A pass that would only move an end by less than ten seconds sends nothing; of a figure found before the turn it stores the later time, so a delayed older one still counts no more.

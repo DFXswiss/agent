@@ -217,6 +217,12 @@ def _waits(ops: Ops) -> tuple[Any, ...]:
     return tuple(found)
 
 
+def _on_offer(ops: Ops) -> tuple[Any, ...]:
+    """What is awaited, since when, and for how many seconds the notice was on offer before."""
+    [found] = ops.desk.rows("SELECT awaited, since, offered_seconds FROM hub.core_pull_wait")
+    return tuple(found)
+
+
 def _head(ops: Ops, scene: Scene, role: str, at: datetime) -> None:
     """The link of the task's own operation that gave the pull request its head at `at`."""
     ops.desk.execute(
@@ -617,6 +623,94 @@ def test_a_notice_of_a_closed_pull_request_says_nothing_of_the_device(ops: Ops) 
     assert _sweep(ops, again + store.REPEAT_AFTER + timedelta(minutes=1)) == {"left": 1}  # once per silence
 
 
+def test_a_notice_a_wait_kept_back_is_on_offer_again_before_its_device_is_silent(ops: Ops) -> None:
+    """Red before: the wait for GitHub's merge state kept the notice back for nearly the whole hour, and the first pass
+    after it called the device silent, although the notice was on offer for a moment only."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    ordered = scene.ended + LATER
+    assert _sweep(ops, ordered) == {"notice": 1}
+    _shown(ops, scene, "draft", "merge_state")
+    assert _sweep(ops, ordered + timedelta(minutes=5)) == {"told": 1}
+    assert _sweep(ops, ordered + timedelta(minutes=61)) == {"left": 1}  # kept back all the time
+    _shown(ops, scene, "draft")
+    free = ordered + timedelta(minutes=62)
+    for at in (free, free + store.GUARD_AFTER - timedelta(minutes=1)):
+        assert _sweep(ops, at) == {"told": 1}
+        assert _record(ops, scene) != UNHEARD
+    assert _sweep(ops, free + store.GUARD_AFTER) == {"unheard": 1}
+    assert _record(ops, scene) == UNHEARD
+    assert ops.desk.rows("SELECT silent_since FROM hub.core_pull_order WHERE kind = 'unheard'") == [(ordered,)]
+
+
+def test_short_waits_do_not_start_the_time_on_offer_anew(ops: Ops) -> None:
+    """Red before: on a busy base every push kept the notice back for a moment and started its ten minutes again, so a
+    silent device was never shown while the pushes came closer together than that."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    ordered = scene.ended + LATER
+    assert _sweep(ops, ordered) == {"notice": 1}
+    _shown(ops, scene, "draft", "merge_state")
+    assert _sweep(ops, ordered + timedelta(minutes=5)) == {"told": 1}
+    at = ordered + timedelta(minutes=62)
+    for _push in range(2):  # four minutes on offer, then one kept back
+        _shown(ops, scene, "draft")
+        assert _sweep(ops, at) == {"told": 1}
+        _shown(ops, scene, "draft", "merge_state")
+        assert _sweep(ops, at + timedelta(minutes=4)) == {"left": 1}
+        at += BASE_MOVES
+    _shown(ops, scene, "draft")
+    assert _sweep(ops, at) == {"told": 1}
+    assert _on_offer(ops) == (wakes.FREE, at, 8 * 60)
+    written = ops.desk.rows("SELECT xmin::text FROM hub.core_pull_wait")
+    assert _sweep(ops, at + timedelta(minutes=1)) == {"told": 1}
+    assert ops.desk.rows("SELECT xmin::text FROM hub.core_pull_wait") == written  # nothing changed, nothing written
+    assert _record(ops, scene) != UNHEARD
+    assert _sweep(ops, at + timedelta(minutes=2)) == {"unheard": 1}
+    assert _record(ops, scene) == UNHEARD
+    assert ops.desk.rows("SELECT silent_since FROM hub.core_pull_order WHERE kind = 'unheard'") == [(ordered,)]
+
+
+def test_the_time_on_offer_is_bounded_and_begins_anew_with_a_new_notice(ops: Ops) -> None:
+    """What an earlier notice had of it says nothing of the device's chance to take the present one."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    at = scene.ended + LATER
+    assert _sweep(ops, at) == {"notice": 1}
+    _shown(ops, scene, "draft", "merge_state")
+    assert _sweep(ops, at + timedelta(minutes=1)) == {"told": 1}
+    _shown(ops, scene, "draft")
+    assert _sweep(ops, at + timedelta(minutes=2)) == {"told": 1}
+    _shown(ops, scene, "draft", "merge_state")
+    assert _sweep(ops, at + timedelta(minutes=40)) == {"told": 1}
+    most = int(store.GUARD_AFTER.total_seconds())
+    assert _on_offer(ops) == ("merge", at + timedelta(minutes=40), most)
+    _shown(ops, scene, "draft")
+    assert _sweep(ops, at + timedelta(minutes=41)) == {"told": 1}
+    _delivered(ops, scene.session, at + timedelta(minutes=41))
+    again = at + timedelta(minutes=41) + AGAIN
+    assert _sweep(ops, again) == {"notice": 1}
+    assert _on_offer(ops) == (wakes.FREE, again, 0)
+    _shown(ops, scene, "draft", "merge_state")
+    assert _sweep(ops, again + timedelta(minutes=5)) == {"told": 1}
+    assert _on_offer(ops) == ("merge", again + timedelta(minutes=5), 5 * 60)
+
+
+def test_an_outdated_moment_is_no_time_on_offer(ops: Ops) -> None:
+    """The notice is kept back while the stored next step is outdated (`wakes.offer`)."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft", "checks_running", actor="ci", kind="running")
+    assert _sweep(ops, scene.ended) == {"left": 1}
+    _shown(ops, scene, "draft")
+    at = scene.ended + LATER
+    assert _sweep(ops, at) == {"notice": 1}
+    _base_moved(ops, scene)
+    assert _sweep(ops, at + timedelta(minutes=4)) == {"left": 1}
+    _shown(ops, scene, "draft")
+    assert _sweep(ops, at + timedelta(minutes=7)) == {"told": 1}
+    assert _on_offer(ops) == (wakes.FREE, at + timedelta(minutes=7), 4 * 60)
+
+
 def test_a_device_that_is_silent_after_a_turn_is_silent_since_that_turn(ops: Ops) -> None:
     """Red before: a session that ran a turn while its notice was undelivered, and whose device then went silent, was
     never shown as unknown, neither the first time nor after the device had recovered and run another turn."""
@@ -696,7 +790,7 @@ def test_the_same_wait_begins_anew_on_a_task_that_rests_for_long(ops: Ops) -> No
     assert _sweep(ops, scene.ended) == {"left": 1}
     _shown(ops, scene, "release", actor="person", kind="owner")
     assert _sweep(ops, scene.ended + timedelta(minutes=20)) == {"left": 1}
-    assert _waits(ops) == (HEAD, None, None)
+    assert _waits(ops) == (HEAD, wakes.FREE, scene.ended + timedelta(minutes=20))
     began = scene.ended + timedelta(hours=5)
     _shown(ops, scene, "draft", "checks_running", actor="ci", kind="running")
     for minutes in (0, 59):
@@ -1356,6 +1450,40 @@ def test_a_hub_of_the_release_before_lists_no_order_that_was_taken_back(ops: Ops
     assert kept == [(None, scene.session), (None, scene.session)]
 
 
+_FORMER_RETIRE = (
+    "UPDATE hub.core_pull_order SET retired_at = %s WHERE id IN (SELECT id FROM hub.core_pull_order WHERE id = ANY(%s)"
+    " AND delivered_at IS NULL AND retired_at IS NULL FOR UPDATE SKIP LOCKED) RETURNING id"
+)
+"""The retirement of the releases that know `retired_at` and not `retired_session`, word for word (`store._RETIRE` of
+aaacb268): it runs unchanged on the present schema."""
+
+
+def test_an_order_a_guard_without_the_retired_session_took_back_is_listed_by_the_oldest_hub_alone(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pairs of releases ADR-1517 section 10 names: an order retired by such a guard keeps its session. Every hub
+    that reads `retired_at` lists the replacement alone, one from before lists both, also after a pass of the present
+    guard. The report of the retired one still counts, and then it is listed by none."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft", "review1_missing")
+    at = scene.ended + LATER
+    assert _sweep(ops, at) == {"notice": 1}
+    [taken] = _notices(ops)
+    _shown(ops, scene, "draft", "review2_missing")
+    with monkeypatch.context() as former:
+        former.setattr(store, "_RETIRE", _FORMER_RETIRE)
+        assert _sweep(ops, at + timedelta(minutes=1)) == {"notice": 1}
+    [replacement] = _prompts(ops)
+    assert replacement != taken["prompt_id"]
+    assert _former_prompts(ops) == [taken["prompt_id"], replacement]
+    assert _sweep(ops, at + timedelta(minutes=2)) == {"told": 1}
+    assert _former_prompts(ops) == [taken["prompt_id"], replacement]
+    assert _prompts(ops) == [replacement]
+    assert _post(ops, taken["id"], scene.session, covers=taken["covers"]).json() == {"state": "delivered"}
+    assert _former_prompts(ops) == [replacement]
+    assert _prompts(ops) == [replacement]
+
+
 def test_an_order_that_was_taken_back_still_says_that_the_device_is_silent(ops: Ops) -> None:
     """It was on offer for longer than `GUARD_AFTER`, so the silence began with it and not with its replacement."""
     scene = _idle(ops)
@@ -1548,6 +1676,82 @@ def test_an_order_being_reported_is_left_to_its_report(ops: Ops) -> None:
     assert _steps(ops, scene.task) == ["notice", "retired"]
 
 
+def _former_orders(ops: Ops, scene: Scene, count: int) -> list[str]:
+    """`count` orders nobody took at the head of the pull request, each of another task that is responsible for it no
+    longer and rests: their sessions, in the order of the orders."""
+    sessions = []
+    for index in range(count):
+        task, session = ops.session()
+        ops.desk.transition(session, "idle")
+        ops.desk.execute(
+            "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, session_id,"
+            " ordered_at, next_step) VALUES (%s, %s, %s, %s, %s, %s, 'notice', %s, %s, 'draft')",
+            str(uuid7()),
+            ops.desk.org,
+            scene.repo,
+            NUMBER,
+            HEAD,
+            task,
+            session,
+            scene.ended + timedelta(seconds=index),
+        )
+        sessions.append(session)
+    return sessions
+
+
+def _left_to_retire(ops: Ops) -> int:
+    [(count,)] = ops.desk.rows("SELECT count(*) FROM hub.core_pull_order WHERE retired_at IS NULL")
+    return int(count)
+
+
+def test_many_orders_of_former_tasks_are_retired_in_parts_before_the_replacement(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each transaction retires a bounded number, the oldest first, and commits it; the responsible task gets its notice
+    only with the last of them. Red before: one transaction retired them all while it held the global audit lock."""
+    monkeypatch.setattr(store, "FORMER_LIMIT", 2)
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    sessions = _former_orders(ops, scene, 5)
+    at = scene.ended + LATER
+    for left in (3, 1):
+        assert _sweep(ops, at) == {"busy": 1}
+        assert _left_to_retire(ops) == left
+        assert _steps(ops, scene.task) == []
+    assert _sweep(ops, at) == {"notice": 1}
+    assert [notice["session_id"] for notice in _notices(ops)] == [scene.session]
+    retired = [("retired", session, True, True) for session in sessions]
+    assert _audited(ops) == [*retired, ("notice", scene.session, True, True)]
+    assert _sweep(ops, at) == {"told": 1}
+
+
+def test_as_many_orders_of_former_tasks_as_one_transaction_retires_hold_nothing_up(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(store, "FORMER_LIMIT", 2)
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    _former_orders(ops, scene, 2)
+    assert _sweep(ops, scene.ended + LATER) == {"notice": 1}
+    assert _left_to_retire(ops) == 1  # the notice itself
+
+
+def test_the_orders_of_former_tasks_are_each_retired_once_while_writers_queue_for_the_audit_lock(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Other writers of the audit take its lock between the parts, and every pass stays brief: no order is retired or
+    recorded twice, and the replacement follows once."""
+    monkeypatch.setattr(store, "FORMER_LIMIT", 2)
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    sessions = _former_orders(ops, scene, 5)
+    at = scene.ended + LATER
+    with queued(ops.hub.config.database):
+        passes_until(lambda: _steps(ops, scene.task) == ["notice"], lambda: _sweep(ops, at))
+    retired = [("retired", session, True, True) for session in sessions]
+    assert _audited(ops) == [*retired, ("notice", scene.session, True, True)]
+
+
 def test_the_start_of_a_formerly_responsible_task_is_not_the_one_of_the_next(ops: Ops) -> None:
     """Red before: the next task, whose session had ended, was recorded as given up at its first decision, because a
     session had been started at this head for the task before it."""
@@ -1672,7 +1876,7 @@ def test_a_pass_reads_nothing_of_a_pull_request_another_one_decides(ops: Ops) ->
         assert _sweep(ops, at) == {"busy": 1}
         assert _waits(ops) == kept
     assert _sweep(ops, at) == {"notice": 1}
-    assert _waits(ops) == (HEAD, None, None)
+    assert _waits(ops) == (HEAD, wakes.FREE, at)
 
 
 def _fails(ops: Ops, scene: Scene) -> None:
