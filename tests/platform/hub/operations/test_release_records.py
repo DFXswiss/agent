@@ -190,8 +190,8 @@ def test_a_task_nobody_started_a_review_with_stores_none(ops: Ops, taken: bool) 
     assert told(ops.register(body).json()) == expected
     assert told(ops.register(body).json()) == again(expected)
     assert records(ops) == []
-    outcome = ("operation.rejected", "not_started", None) if taken else ("operation.accepted", None, None)
-    assert audited(ops) == [outcome]
+    # a plain acceptance leaves no row of its own (ADR-063 section 4)
+    assert audited(ops) == ([("operation.rejected", "not_started", None)] if taken else [])
 
 
 @every_state

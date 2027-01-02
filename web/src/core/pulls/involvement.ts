@@ -368,15 +368,18 @@ export async function placesOf(context: TasksContext, org: string, wg: string, t
     const key = keys.get(epochKey(WG, wg, epoch));
     return key === undefined ? [] : [{ wg, epoch, tag, key }];
   }
-  const found: Place[] = [];
   const spans = repoSpans(context.store, org, ref.repo);
-  for (const epoch of heldEpochs(context.store, org, wg)) {
-    const key = keys.get(epochKey(WG, wg, epoch))!;
-    for (const span of spans) {
-      found.push({ wg, epoch, key, span, tag: await prLinkTag(await prLinkKey(key), span.repo, ref.number) });
-    }
-  }
-  return found;
+  // side by side: no tag needs another one, and a wait for each of a thousand epochs takes a second
+  const found = await Promise.all(
+    heldEpochs(context.store, org, wg).map(async (epoch): Promise<Place[]> => {
+      const key = keys.get(epochKey(WG, wg, epoch))!;
+      const linkKey = await prLinkKey(key);
+      return Promise.all(
+        spans.map(async (span) => ({ wg, epoch, key, span, tag: await prLinkTag(linkKey, span.repo, ref.number) })),
+      );
+    }),
+  );
+  return found.flat();
 }
 
 function sessionsOf(row: Record<string, unknown> | undefined, mine: readonly Entry[]): InvolvedSession[] {

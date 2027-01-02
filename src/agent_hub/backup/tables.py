@@ -956,6 +956,10 @@ EXCLUDED: Mapping[str, str] = {
         "runtime state: the newest picture of a check for humans of an active login, relayed only; the hub stores no"
         " pictures (ADR-100 amendment of 2026-12-12)"
     ),
+    "sign_in_place": (
+        "runtime state: the automatic sign-ins a device holds and the free memory decides about (05-runner.md section"
+        " 11.3); the device's next report writes the rows again"
+    ),
     "push_key": (
         "the hub's private push key never leaves the hub (ADR-456): a restored hub creates a new one on first use and"
         " every app subscribes again with it at its next start"
@@ -1393,6 +1397,11 @@ EXCLUDED: Mapping[str, str] = {
         "the model list of an organization for each of its members (ADR-5092, migration"
         " 20270101113202_org_model_list), derived from the model catalog, the settings, the records of model access,"
         " their readings and limits: a restored hub holds none and its job models.lists computes them"
+    ),
+    "org_model_list_alive": (
+        "the hub-wide mark by which the job models.lists says that it lives (ADR-5092 decision 14, migration"
+        " 20270102023127_org_model_list_alive): no org's data, derived; a restored hub holds none and the first pass"
+        " of its job begins it anew"
     ),
     "task_figure": (
         "the consumption figures of each task in one row (ADR-477, migration 20261229023000_task_figures), derived from"

@@ -239,6 +239,10 @@ describe('the notification kinds of the hub in the web client', () => {
       params: { task: '…', org: '…' },
       reason: 'notifications.conflict-fix.identity',
     });
+    expect(notificationMessage(row('branch.red', null), unread, fallback)).toEqual({
+      key: 'notifications.text.branch.red',
+      params: { org: '…' },
+    });
     expect(notificationMessage(row('pr.conflict_unfixable', { reason: 'other' }), NAMES, NAMES).key).toBe(
       'notifications.text.pr.conflict_unfixable',
     );
