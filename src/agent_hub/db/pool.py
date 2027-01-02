@@ -183,8 +183,8 @@ def _session(connection: psycopg.Connection[Any], query: LiteralString) -> None:
 
 def configure(connection: psycopg.Connection[Any]) -> None:
     """Session settings of every new pooled connection; leaves the connection idle. Its cursors time every statement
-    (`agent_hub.http.timing.TimedCursor`), these settings and the `reset` after every borrower included. It keeps its
-    prepared statements over a rollback (`agent_hub.db.statements`)."""
+    (`agent_hub.http.timing.TimedCursor`), these settings and each `reset` included. It keeps its prepared
+    statements over a rollback (`agent_hub.db.statements`)."""
     connection.cursor_factory = TimedCursor
     keep_statements(connection)
     _session(connection, SESSION)

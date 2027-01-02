@@ -1010,7 +1010,7 @@ def _composed_key_of(query: sql.Composable) -> object:
 
 
 _SETS = re.compile(
-    r"(?:^|;|\*/)\s*(?:SET\s+(?!(?:LOCAL|TRANSACTION|CONSTRAINTS)\b)|(?:RESET|DISCARD|DO|CALL|LISTEN|LOAD)\b|--)"
+    r"(?:^|;|\*/)\s*(?:SET\s+(?!(?:LOCAL|TRANSACTION|CONSTRAINTS)\b)|(?:RESET|DISCARD|DO|CALL|LISTEN|LOAD)\b|SET/\*|--)"
     r"|^\(\w+\)$",  # a query `query_text` names by its type alone
     re.IGNORECASE,
 )
@@ -1115,25 +1115,23 @@ def command_shape(command: object) -> Shape:
     return shape
 
 
-def statement_done(
-    query: Any,
-    seconds: float,
-    *,
-    command: bool = False,
-    fixed: Shape | None = None,
-    sent_on: TimedConnection | None = None,
-) -> None:
+def _note_session(connection: TimedConnection, query: Any) -> None:
+    """Note on `connection` that a statement it ran may have changed its session (`TimedConnection.altered`), also one
+    nobody could judge; never raises."""
+    try:
+        if shape_of(query).session:
+            connection.altered = True
+    except Exception:
+        connection.altered = True
+
+
+def statement_done(query: Any, seconds: float, *, command: bool = False, fixed: Shape | None = None) -> None:
     """Add one statement (a command of the connection itself with `command`, a wait of a pipeline with `fixed`) that
-    took `seconds` to the figures of its shape and owner; never raises. One that may have changed the session of the
-    connection it was `sent_on` is noted there (`TimedConnection.altered`), and so is one nobody could judge."""
-    judged = False
+    took `seconds` to the figures of its shape and owner; never raises."""
     try:
         owner = CURRENT.get()
         name = owner.name if owner is not None else UNATTRIBUTED
         shape = fixed if fixed is not None else command_shape(query) if command else shape_of(query)
-        if sent_on is not None and shape.session:
-            sent_on.altered = True
-        judged = True
         limit = maximum.DEFAULT_SECONDS if owner is None else maximum.statement_seconds(owner.method, owner.route)
         TIMINGS.statement(name, shape, seconds, limit)
         if owner is not None:
@@ -1147,8 +1145,6 @@ def statement_done(
                 json.dumps(shape.text),
             )
     except Exception:
-        if sent_on is not None and not judged:
-            sent_on.altered = True
         TIMINGS.failed()
 
 
@@ -1172,7 +1168,8 @@ class TimedCursor(psycopg.Cursor[Any]):
         finally:
             if timed is not None:
                 timed.inside_statement -= 1
-            statement_done(query, time.perf_counter() - begun, sent_on=timed)
+                _note_session(timed, query)
+            statement_done(query, time.perf_counter() - begun)
         return self
 
     def executemany(self, query: Any, params_seq: Iterable[Params], *, returning: bool = False) -> None:
@@ -1185,7 +1182,8 @@ class TimedCursor(psycopg.Cursor[Any]):
         finally:
             if timed is not None:
                 timed.inside_statement -= 1
-            statement_done(query, time.perf_counter() - begun, sent_on=timed)
+                _note_session(timed, query)
+            statement_done(query, time.perf_counter() - begun)
 
 
 class TimedConnection(psycopg.Connection[Any]):

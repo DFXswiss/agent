@@ -2018,6 +2018,7 @@ def test_no_statement_of_a_running_hub_is_unattributed(
         ("SET LOCAL jit = off; SET work_mem = '1MB'", True),
         ("/* why */ SET jit = off", True),
         ("-- why\nSET jit = off", True),
+        ("SET/**/jit = off", True),
         ("RESET ALL", True),
         ("DO $$ BEGIN PERFORM 1; END $$", True),
         ("SELECT set_config('jit', 'off', %s)", True),
@@ -2030,8 +2031,15 @@ def test_a_statement_that_may_outlive_its_transaction_in_the_session_is_known(te
     assert timing.shape_of(text).session is changes
 
 
-def test_a_query_of_an_unknown_type_counts_as_a_change_of_the_session() -> None:
+def test_a_query_of_an_unknown_type_counts_as_a_change_of_the_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    """And so does one whose shape could not be read."""
     assert timing.shape_of(object()).session
+    connection: Any = SimpleNamespace(altered=False)
+    timing._note_session(connection, "SELECT 1")
+    assert not connection.altered
+    monkeypatch.setattr(timing, "shape_of", lambda _query: 1 / 0)
+    timing._note_session(connection, "SELECT 1")
+    assert connection.altered
 
 
 def test_owners_of_other_work() -> None:
