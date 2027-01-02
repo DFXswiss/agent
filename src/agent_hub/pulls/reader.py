@@ -1553,12 +1553,8 @@ class Reader:
             written = store.write_pull(connection, repo, whole, context_of, cause=cause, now=now, effects=effects)
         effects.flush()
         found = self.found.get(key)
-        if written.refused:  # a delivery wrote the row after this read began: read it again, one no event asked for
-            # as `reconcile`, any other as `pull_request`
-            self.overtaken.add(key)
-            self.queue.enqueue(key, "reconcile" if unasked else "pull_request")
-            if found is not None and found.age is None:
-                self.found[key] = replace(found, age=_age(whole, now))
+        if written.refused:
+            self._begin_again(key, whole, now, unasked=unasked)
             return False, False
         if written.changed:  # what the read found and no delivery said, such as GitHub's late answer on a conflict
             told.announce([(repo.id, number)])
@@ -1578,6 +1574,16 @@ class Reader:
         if self.beside and written.pending:
             self.asked[key] = now
         return written.changed, False
+
+    def _begin_again(self, key: Key, pull: Pull, began: datetime, *, unasked: bool) -> None:
+        """A delivery wrote the row after the read begun at `began` with the answer `pull`: it is read again, one no
+        event asked for as `reconcile`, any other as `pull_request`. What the reconciliation found keeps the age it had
+        at the first such read (`Found.age`)."""
+        self.overtaken.add(key)
+        self.queue.enqueue(key, "reconcile" if unasked else "pull_request")
+        found = self.found.get(key)
+        if found is not None and found.age is None:
+            self.found[key] = replace(found, age=_age(pull, began))
 
     @staticmethod
     def _moved() -> None:

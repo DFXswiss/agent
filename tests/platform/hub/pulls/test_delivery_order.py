@@ -36,7 +36,7 @@ class Orders:
         def named(repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any] | None:
             found = answer(repo, variables)
             if found is not None and variables["number"] == self.number:
-                found |= {"id": self.present[0], "fullDatabaseId": str(self.present[1])}
+                found["pullRequest"] |= {"id": self.present[0], "fullDatabaseId": str(self.present[1])}
                 if self.during:
                     self.during.pop(0)()
             return found

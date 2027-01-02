@@ -550,8 +550,9 @@ def test_a_read_that_began_before_a_delivery_wrote_the_pull_request_writes_nothi
     `pull_request` delivery wrote the row wrote its older answer over it; after a repository was replaced under its name
     that answer can be the old pull request of the number, whose author and creation time then counted for the new one.
     The row's `identity_seq` says that the delivery came after the read began: the older read writes nothing, is no read
-    its reconciliation counts (`Reader.overtaken`) and is queued again (`store.Written.refused`): a reconciliation's read as `reconcile`, a read that is no reconciliation's as
-    `pull_request`. Red on develop at 12dfc55b: the row took the older answer's title and author."""
+    its reconciliation counts (`Reader.overtaken`) and is queued again (`store.Written.refused`): a reconciliation's
+    read as `reconcile`, a read that is no reconciliation's as `pull_request`. Red on develop at 12dfc55b: the row took
+    the older answer's title and author."""
     scene.run()
     repo, delivered = scene.repo(), scene.clock() + timedelta(seconds=30)
     answer = scene.github._pull
@@ -2874,7 +2875,7 @@ def test_a_read_that_did_not_happen_is_ordered_again(scene: Scene, monkeypatch: 
 
     with monkeypatch.context() as patched:
 
-        async def fails(*_: Any) -> bool:
+        async def fails(*_: Any, **__: Any) -> bool:
             if lost == "failed_read":
                 raise GitHubAppError("invalid_answer")
             patched.setattr(scene.queue, "bound", 0)

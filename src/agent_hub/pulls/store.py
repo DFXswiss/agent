@@ -1382,10 +1382,10 @@ def write_pull(
     author, creation time and IDs would count for the new one (follow-up of #4777, to-do 210; ADR-1153). The row's
     `identity_seq` says so under its lock, never a time (`Context.identity`; the orders stand in ADR-1153, "Only the
     pull request it was given to"). The delivery's payload lacks fields only a read gives, so that read is `refused` and
-    read again. A push of the base leaves the number, so it refuses no read. The class counts with the default branch the
-    repository's row has now, not the one of the pass's start (`repo`). A pull request of a measuring run that is new or
-    changed its state or base stores the rows that need a person anew (`agent_hub.measuring.renewal.moved`); `effects`
-    takes the frame that tells it, sent after the commit."""
+    read again. A push of the base leaves the number, so it refuses no read. The class counts with the default branch
+    the repository's row has now, not the one of the pass's start (`repo`). A pull request of a measuring run that is
+    new or changed its state or base stores the rows that need a person anew (`agent_hub.measuring.renewal.moved`);
+    `effects` takes the frame that tells it, sent after the commit."""
     lock_head(connection, repo.id, pull.head_sha)
     locks.lock_heads(connection, repo.id)
     tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=pull.title)
