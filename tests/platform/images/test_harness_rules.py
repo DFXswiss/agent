@@ -192,7 +192,7 @@ MANDATORY = [
     # 13-work-vm.md section 13.7
     "only through the GitHub operations",
     "The work VM holds no platform credentials. Credentials you choose to use there are your own responsibility.",
-    # ADR-088 section 1: a subagent keeps running until its main agent stops it, one instruction per turn
+    # ADR-088 section 1: a subagent that lives (ADR-4700 point 5) works on one instruction per turn
     "so a second one waits until the first one's turn ended",
     # KOR-48 (ADR-084 section 4): the merge commit of a pull request, never a merge of the pull request
     'request `github.commit` with `"merge": true` (never with `paths`)',

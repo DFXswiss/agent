@@ -140,7 +140,7 @@ There is no feature switch.
 Point 5 ended only a review subagent that gave its verdict, and only in a task whose workgroup the hub leads.
 Every other subagent that had delivered its result rested until its parent stopped it, its parent ended or its task closed.
 Measured in production on 2027-01-01 and 2027-01-02: 437 subagents that had delivered their result sat idle until the runtime limit of their unit ended them as `failed` with `agent_exited`, and of the 95 subagents of one task the 53 that ended regularly lived a median of 596 minutes after the end of their last turn.
-This amendment is step 2 of the rule that an agent ends with its job, which pull request #5806 records; its KONZEPT entry and its decision record land with that pull request.
+This amendment is step 2 of the rule that an agent ends with its job, which pull request #5806 records; its entry in the concept and its decision record land with that pull request.
 
 1. **One rule for every subagent.**
    The rule of point 5 becomes the hub job `sessions.end_finished` (`agent_hub.sessions.finished`), outside the pass of the coordinator and whoever leads the pull requests.
@@ -175,4 +175,4 @@ Consequences:
 - A walk through the resting subagents every 30 seconds stays as the safety net.
   It logs each subagent it ends that no event named as a defect of the event path.
   The notes live in the memory of one hub process: what a restart loses, and what another process heard while two run beside each other in a rollout, the walk finds, and it logs no defect before it went round once from 15 minutes after the start on.
-- Two ends have no event and are left to the walk, recorded in part D of the KONZEPT: a job in a work VM, which the hub knows from the samples of its device alone, and a terminal tunnel whose hub process died without writing its closing row.
+- Two ends have no event and are left to the walk, recorded in [KONZEPT part D](../KONZEPT.md#d-offen): a job in a work VM, which the hub knows from the samples of its device alone, and a terminal tunnel whose hub process died without writing its closing row.
