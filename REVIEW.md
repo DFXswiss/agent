@@ -729,7 +729,7 @@ Each of these is a `merge_blocker` with the harm `rule`:
 - The change adds a row `n/a` to `docs/platform/agent-parity.md` for something a program can do, or for something that restricts an agent against its person.
 - The change adds an entry to ADR-4749 section 4, an expected failure to the guard, or another list, mark or switch that lets a restriction stand.
 - The change copies or exports a person's passkey or hardware key, imitates a gesture, or records an agent's act as the person's own gesture.
-- The change gives an agent more than its person has, or the rights of another person, or drops the agent from the audit.
+- The change gives an agent more than its person has, or the rights of another person, or drops the agent or its person from the audit of an act.
 - The change limits or delays an act of the agent where the person's own act is not, for example by a quota or a waiting time for agents, or by holding the act until the person was informed, has read the notice or has answered; a notice that fails holds nothing either.
 - The change opens a security-relevant step to the agent without informing the person at once, or without a revocation of the agent ending its pending requests and every approval of it whose merge or rollout has not happened yet (ADR-4749 sections 2 and 7).
 - The change counts a person and their agent, or two agents of one person, as two approvers where a second one is asked for (ADR-4749 section 7).
@@ -744,7 +744,8 @@ Try each of these against the change, and take a way through as a `merge_blocker
 - a request altered after it was signed, in its body, its query or its target;
 - an act for which the person themselves lacks the right.
 
-Not a defect of a change: a limit of a session or subagent that was not given full access (E-72), a protection against a revoked or replaced agent, and a text or an audit row that only names the agent.
+Not a defect of a change: a limit of a session or subagent that was not given full access (E-72), a protection against a revoked or replaced agent, and a text that names the agent.
+An audit row that names the agent beside its person is none either; every act is attributed to both (ADR-4749 section 2).
 A working rule on when an agent acts, such as who merges into `main`, and a demand of a third party or of hardware outside the platform (ADR-4749 section 6) are none either.
 An existing place of the [inventory](docs/platform/agent-parity-inventory/README.md) the change neither touches nor copies is a known defect, not one of the change.
 

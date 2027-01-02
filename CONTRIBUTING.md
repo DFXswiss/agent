@@ -115,17 +115,13 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   The agent has exactly its person's rights, never more and never another person's: a right the person lacks, the agent lacks.
   Full access have the locally connected agent and the hosted orchestrator of the same person; an ordinary task session or subagent keeps its limits, and a revoked or replaced agent has no access.
   The audit names the agent and its person, and the person can revoke the agent at any time; informing the person never delays or blocks an act.
-  The person hears of security-relevant acts of their agent (ADR-4749 section 2), but the hub does not tell them of every one yet.
-  Which ones it tells today only the code says: the calls of the functions in `src/agent_hub/agents/notify.py` that write the notice `agent.account_change` for an act of an agent, such as `account_change`.
-  One of them is `agent_act`, for an act the agent proved with its own key (ADR-4880 section 5): only `act_on` in `src/agent_hub/agents/proof.py` calls it, and no route uses that yet.
-  Today a revocation ends the agent's access at once, deletes its sealed identity, closes its open streams and screens and tells the device of a revoked session orchestrator to end it (`src/agent_hub/agents/revocation.py`).
-  In the same transaction it ends the sealed device requests the agent signed (`failed`, with `key_revoked` in their audit rows).
-  Every way an agent is revoked also voids its open challenges and the acts it proved that nobody acted on yet (`src/agent_hub/agents/proofend.py`, [ADR-4880](docs/platform/adr/4880-a-full-access-agent-proves-an-act-with-its-own-key.md) section 4).
-  Where an agent is revoked another way, such as the end of its session, no device is served its requests any more, and the job `requests.expire` closes them.
+  The person is told at once of every security-relevant act of their agent (ADR-4749 section 2); the notice is not built for every such act yet.
+  A revocation ends the agent's access at once, with its open streams and screens, and deletes its sealed identity.
+  It also ends the device requests the agent signed, its open challenges and the acts it proved that nobody acted on yet ([ADR-4880](docs/platform/adr/4880-a-full-access-agent-proves-an-act-with-its-own-key.md) section 4).
   Of ADR-4749 section 7, the end of what the agent left open in the steps of groups B and C (merge requests, workflow starts, merge orders, releases of rules pull requests, deploy signatures) is not built yet.
   It is built with the pull requests that open those groups (ADR-4749 section 4), and no such step counts as fully opened to the agent before it.
   A step that is still to be opened is opened to the agent only together with both: the notice, and a revocation that ends what the agent left open in that step (ADR-4749 sections 2 and 7).
-  The person has to be told at once when their agent sets or revokes a grant into a release base or changes the merge freeze; the notice for these acts is not built yet and is built with a pull request of group B (ADR-4749 section 4, B7).
+  The person has to be told at once when their agent sets or revokes a grant into a release base or changes the merge freeze; the notice for these acts is not built yet (ADR-4749 section 2).
   A person and their agent are one approver, never two, wherever a second one is asked for.
   Being able to is not being told to: the agent acts on its person's order, and the working rules on when an agent acts, for example who merges into `main`, stay as they are.
   Where this file or [REVIEW.md](REVIEW.md) names only a person for a step, the platform still never refuses that step to their agent with full access; when the agent is to take it, the working rules say.
@@ -719,9 +715,10 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   - Setting a merge grant is no longer kept for a person (ADR-1905, section "Amendment (2026-12-22)"): a locally connected agent or the hosted orchestrator sets and revokes a grant into a base that is no release base, and appoints and ends a merge manager, on its person's word and with that person's rights at the hub.
     Every admin of the organization has the right to set grants, and needs none for their own request into a base that is no release branch (ADR-1660, amendment of 2026-12-29); `github.merge` of a session always needs one.
   - A locally connected agent and the hosted orchestrator do the same for their person, on that person's word, with the opt-out, grants into a release base (`staging`, `main`) and the freeze; the hub refuses none of these to them (ADR-4749 section 4, B7).
-    The person has to be told at once of such a grant and of a change of the freeze by their agent; the notice for these acts is not built yet and is built with a pull request of group B (**An agent with full access is never restricted compared with its person** above).
-    The code still keeps these steps to production for the person: approving a release, the approval keys, registering a deploy target, signing a deploy and, through the approval it needs, the canary of a release.
-    Each is a defect to be opened and no permission (ADR-4749 section 4, B1 to B5); for **A person's own act** the mark stands there.
+    The person has to be told at once of such a grant and of a change of the freeze by their agent; the notice for these acts is not built yet (ADR-4749 section 2).
+    An agent with full access takes the steps to production as its person does: approving a release, registering and removing an approval key, registering a deploy target, signing a deploy and creating the canary of a release.
+    It takes each with its own signature, the audit names the agent and its person, and the person is told at once.
+    This is not fully built yet and is built with group B (ADR-4749 section 4, B1 to B5); what is missing is a defect and no permission, and for **A person's own act** the mark stands there.
     An agent acting as a platform session stays refused every write of grants, managers and the freeze (`mode_needs_instruction`).
   - A pull request without a grant of its task owner gets `no_grant`, which names who provides the grant.
 - **Auto-merge** ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), "Owner decision of 2026-12-14: merge by default"; [KONZEPT E-60](docs/platform/KONZEPT.md#e-60)):
