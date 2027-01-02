@@ -223,8 +223,7 @@ it finds them, in no order: it could hold the row of a later name and wait for a
 goes by the names holds while it waits for the later one. A row another writer changed meanwhile is looked at again
 under its lock, as an update does."""
 REVIVED: LiteralString = (
-    _HELD.format(more="")
-    + "c.state = 'retired' AND EXISTS (SELECT 1 FROM hub.covered_pull p WHERE p.org_id = c.org_id"
+    _HELD.format(more="") + "c.state = 'retired' AND EXISTS (SELECT 1 FROM hub.covered_pull p WHERE p.org_id = c.org_id"
     " AND p.repo_id = c.id AND p.platform AND p.state = 'open' AND ((p.read_at IS NULL AND p.asked_at IS NULL"
     " AND p.created_at > %(since)s) OR (p.due_at > %(since)s AND p.due_at <= %(now)s"
     " AND (p.asked_at IS NULL OR p.asked_at < p.due_at - make_interval(secs => %(again)s)))))"
@@ -313,8 +312,7 @@ ENDED: LiteralString = (
 another repository took it is one of the pull request of that number there, and its outcome ends nothing here
 (`store.SINCE`)."""
 RETIRED: LiteralString = (
-    _HELD.format(more="")
-    + "c.only_created AND c.state <> 'retired' AND NOT EXISTS"
+    _HELD.format(more="") + "c.only_created AND c.state <> 'retired' AND NOT EXISTS"
     " (SELECT 1 FROM hub.covered_pull p WHERE p.org_id = c.org_id AND p.repo_id = c.id AND p.platform"
     " AND p.state = 'open')"
     + _IN_ORDER
