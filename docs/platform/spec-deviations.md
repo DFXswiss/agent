@@ -705,9 +705,9 @@ ADRs exist in both repositories and are cited by number only.
   - Source: agent: decisions/GST-01.md #9
   - Handling: as built
 - §: §4.5 (self-test failure)
-  - As built: The self-test runs as a Lima provisioning unit; a failure or missing result fails the build; there is no setter for guest health `broken`.
+  - As built: The golden build runs the self-test as its step `selftest`; a failure or missing result fails the build; no code path of the guest sets its health to `broken` (agent: `src/agent_runner/vm/golden.py`).
   - Source: agent: decisions/VM-02.md #2; ADR-5856
-  - Handling: as built
+  - Handling: spec updated
 - §: §4.6 item 2, §5.3 rule 4 (path resolution)
   - As built: Paths are resolved by an own per-component resolver like realpath (≤ 40 links; any error ⇒ unresolvable ⇒ deny); the lexical form, `resolve(path)` and `resolve(lexical(path))` must all lie inside (agent: `src/agent_guest/policy.py:20-22`).
   - Source: agent: decisions/GST-03.md #3; agent: decisions/GST-03.md #4

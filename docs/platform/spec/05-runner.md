@@ -2225,13 +2225,14 @@ every file or there is none, else `workspace_unsaved`; none when it could not be
 
 ### 4.5 Sandbox self-test
 
-`agent_guest.sandbox.selftest` runs at golden build and when the
-guest version changes – never on the hot path: starts a probe (Python; the outer launcher layer additionally
+`agent_guest.sandbox.selftest` runs when a golden image is built, so also for every new guest version.
+A VM cloned from it on demand does not run it again – never on the hot path.
+It starts a probe (Python; the outer launcher layer additionally
 allows executing the interpreter, the probe then applies the session's own ruleset as a second layer, so its
 effective rights equal a session's – Landlock layers can only restrict) in an identical unit and asserts: `/bin/sh`, `git`,
 `python3` exec → EACCES; `ld.so <file>` → mapping fails; write outside workspace → EROFS/EACCES; other session dir
 invisible; TCP to 1.1.1.1:443 and to 127.0.0.1:8787 refused; DNS fails; port 7700 reachable; `unshare` → EPERM.
-Failure ⇒ guest health `state:"broken"`, VM never assigned.
+A failed self-test ends the build (`golden_smoke_failed`), so no VM is ever cloned from that image.
 
 ### 4.6 Spike defects that MUST be fixed
 
