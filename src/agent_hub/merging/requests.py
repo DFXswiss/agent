@@ -176,8 +176,8 @@ REASON_TEXTS: dict[str, str] = {
     ),
     "base_place": (
         "Another pull request that changes one of the same files goes first: the hub merges the base into it, and its"
-        " light checks have to pass again. This one keeps its place in line and waits 30 minutes at most, then it takes"
-        " its turn in any case."
+        " light checks have to pass again. This one keeps its place in line and waits 30 minutes at most for each one"
+        " ahead of it, then it takes its turn in any case."
     ),
     "base_session": (
         "The base changed files this pull request changes too; the hub merges the base into it once the session or the"

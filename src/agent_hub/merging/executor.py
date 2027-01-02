@@ -1856,22 +1856,22 @@ def _wait_based(connection: Connection, row: tuple[Any, ...], now: datetime, fou
     """Back to `queued` without an attempt for the base: with the row the request waits for (`waits_for`), and the 30
     minutes for the hub's facts of the head begin anew, since these said nothing against it. `base_since` keeps the
     begin of a wait that is bounded (`basetake.HELD_SECONDS`). The first wait behind another pull request gives the
-    request its place in line and the end of that wait (`place_since`, `place_until`), which nothing changes again.
-    Audited `requeued` when the reason changes, and with the head and the base tip for every ordered base merge
-    (`basetake.said`)."""
+    request its place in line (`place_since`), which nothing changes again, and `basetake._before` says when its turn
+    comes at the latest (`place_until`). Audited `requeued` when the reason changes, with `basetake.PLACE` each time,
+    since such a request is claimed again only once another one goes first (`basetake.left_out`), and with the head and
+    the base tip for every ordered base merge (`basetake.said`)."""
     looked = _looked(found.reason, now)
     lined = found.reason == basetake.PLACE
-    since, until = (now, now + timedelta(seconds=basetake.HELD_SECONDS)) if lined else (None, None)
     done = _update(
         connection,
         row,
         "state = 'queued', reason = %s, lease_until = NULL, claim_id = NULL, updated_at = %s, looked_at = %s,"
         " waits_for = %s, facts_since = %s, base_since = %s, place_since = COALESCE(place_since, %s::timestamptz),"
-        " place_until = COALESCE(place_until, %s::timestamptz)",
-        (found.reason, now, looked, found.waits_for, now, found.since, since, until),
+        " place_until = COALESCE(%s::timestamptz, place_until)",
+        (found.reason, now, looked, found.waits_for, now, found.since, now if lined else None, found.until),
     )
     told = None if found.call is None else basetake.said(found.call)
-    if done is not None and (told is not None or row[REASON] != found.reason):
+    if done is not None and (told is not None or lined or row[REASON] != found.reason):
         requests.audit(connection, done, "requeued", now=now, actor=None, said=told)
 
 
@@ -2463,5 +2463,7 @@ def run_pass(
             finally:  # every claimed request, also one whose run failed after its end was committed
                 requests.note_ended(pool, claimed[ID])
             if not _goes_on(claimed, ended):
+                if claimed[REASON] == basetake.PLACE:
+                    basewait.moved()  # it left the line: those behind it are judged at once
                 break
     return moved

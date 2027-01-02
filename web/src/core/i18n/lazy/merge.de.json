@@ -525,7 +525,7 @@
   "reason.cancelled": "Der Merge wurde gestoppt.",
   "reason.superseded": "Dieser Merge wartete nur; der Merge, den eine Person verlangt hat, hat seinen Platz eingenommen.",
   "reason.base_taking": "Die Basis hat Dateien geändert, die auch dieser Pull Request ändert; der Hub mergt die Basis hinein, und die leichten Checks laufen vor dem Merge noch einmal.",
-  "reason.base_place": "Ein anderer Pull Request, der eine der gleichen Dateien ändert, geht vor: Der Hub mergt die Basis in ihn, und seine leichten Checks müssen noch einmal bestehen. Dieser behält seinen Platz in der Reihe und wartet höchstens 30 Minuten, danach ist er in jedem Fall an der Reihe.",
+  "reason.base_place": "Ein anderer Pull Request, der eine der gleichen Dateien ändert, geht vor: Der Hub mergt die Basis in ihn, und seine leichten Checks müssen noch einmal bestehen. Dieser behält seinen Platz in der Reihe und wartet höchstens 30 Minuten je Pull Request vor ihm, danach ist er in jedem Fall an der Reihe.",
   "reason.base_session": "Die Basis hat Dateien geändert, die auch dieser Pull Request ändert; der Hub mergt die Basis hinein, sobald die Session oder der Konfliktauftrag auf seinem Branch fertig ist.",
   "reason.base_unread": "Der Hub konnte nicht lesen, ob die Basis die gleichen Dateien geändert hat; er liest jede Minute neu.",
   "reason.base_unconfirmed": "Der Hub hat den Merge der Basis in diesen Pull Request in Auftrag gegeben, aber innert 10 Minuten kam kein neuer Commit. Er gibt nichts mehr in Auftrag, bis sich der Pull Request oder seine Basis bewegt; 30 Minuten nach dem Auftrag endet die Merge-Anfrage, und die Basis muss in den Pull Request gemergt werden.",

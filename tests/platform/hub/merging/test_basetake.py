@@ -397,15 +397,8 @@ def test_a_pull_request_without_a_kept_list_shares_with_every_other(world_: Worl
 
 def _three(world: World) -> tuple[str, str]:
     """Number 1 holds the place of `a.py`, 2 and 3 wait behind it, 2 first in line: the requests of 2 and 3."""
-    for number in (1, 2, 3):
-        world.open(number, "a.py")
-    world.push("a.py")
-    _first, second, third = (world.request(number) for number in (1, 2, 3))
-    for _ in range(4):
-        world.step()
-    assert [call[0] for call in world.calls] == [1]
-    assert _ended(world, second) == _ended(world, third) == ("queued", basetake.PLACE)
-    return second, third
+    made = _line_of(world, 2, 3)
+    return made[2], made[3]
 
 
 def _close(world: World, number: int) -> None:
@@ -432,62 +425,123 @@ def _listed(world: World, ident: str) -> dict[str, Any]:
     return dict(found)
 
 
-def _second_holder(world: World) -> tuple[str, tuple[Any, ...]]:
-    """Two holders in a row: 1 is closed after half the time, 2 takes the place, 3 waits on; 3 and its place in line."""
-    _second, third = _three(world)
-    before = _line(world, third)
-    _close(world, 1)
+def _line_of(world: World, *waiting: int) -> dict[int, str]:
+    """Number 1 holds the place of `a.py` and the others wait behind it in this order: their requests."""
+    for number in (1, *waiting):
+        world.open(number, "a.py")
+    world.push("a.py")
+    world.request(1)
+    made = {number: world.request(number) for number in waiting}
+    for _ in range(4):
+        world.step()
+    assert [call[0] for call in world.calls] == [1]
+    assert {_ended(world, ident) for ident in made.values()} == {("queued", basetake.PLACE)}
+    return made
+
+
+def _holds_anew(world: World) -> None:
+    """After half the time the base moves again, and 1 takes it in once more: another 30 minutes of its place."""
+    world.push("a.py")
+    world.request(1)
     world.step(basetake.HELD_SECONDS / 2)
-    world.step()
-    assert [call[0] for call in world.calls] == [1, 2]
-    assert _ended(world, third) == ("queued", basetake.PLACE)
-    return third, before
+    assert [call[0] for call in world.calls] == [1, 1]
 
 
-def test_two_holders_in_a_row_starve_nobody(world_: World) -> None:
-    """A waiting request takes its turn when its own time is over, while the second one still holds the place."""
-    third, (since, until, _waits_for) = _second_holder(world_)
+def _until(world: World, ident: str) -> float:
+    """The seconds until the turn of the request comes at the latest."""
+    return float((_line(world, ident)[1] - world.hub.clock()).total_seconds())
+
+
+def test_a_place_that_is_held_anew_starves_nobody(world_: World) -> None:
+    """A waiting request takes its turn when its time is over, while the place is held for the second time in a row."""
+    second = _line_of(world_, 2)[2]
+    since, until, _waits_for = _line(world_, second)
     assert until - since == timedelta(seconds=basetake.HELD_SECONDS)
-    assert _line(world_, third) == (since, until, _take(world_, 2)[0])  # another holder, the same place and bound
-    world_.step((until - world_.hub.clock()).total_seconds() - 1)
-    assert _ended(world_, third) == ("queued", basetake.PLACE)
-    assert [call[0] for call in world_.calls] == [1, 2]
+    _holds_anew(world_)
+    assert _line(world_, second)[:2] == (since, until)
+    world_.step(_until(world_, second) - 1)
+    assert _ended(world_, second) == ("queued", basetake.PLACE)
     world_.step(1)
-    assert _ended(world_, third) == ("queued", basetake.TAKING)
-    assert [call[0] for call in world_.calls] == [1, 2, 3]
-    assert world_.leads(2)  # 2 holds its place all the same
+    assert _ended(world_, second) == ("queued", basetake.TAKING)
+    assert [call[0] for call in world_.calls] == [1, 1, 2]
+    assert world_.leads(1)  # 1 holds its place all the same
     world_.finish()
     assert len(world_.writer.calls) == 2
 
 
-def test_every_waiting_one_takes_its_turn_after_the_bound(world_: World) -> None:
-    _three(world_)
-    world_.step(basetake.HELD_SECONDS)
-    world_.step()
-    assert [call[0] for call in world_.calls] == [1, 2, 3]
+def test_two_holders_in_a_row_keep_the_place_and_the_bound_of_the_next(world_: World) -> None:
+    second, third = _three(world_)
+    before, until = _line(world_, third), _line(world_, second)[1]
+    assert before[1] - until == timedelta(seconds=basetake.HELD_SECONDS)  # after the turn of the one ahead
+    told = [row["reason"] for row in _audits(world_)].count(basetake.PLACE)
+    _close(world_, 1)
+    world_.step(basetake.HELD_SECONDS / 2)
+    assert [call[0] for call in world_.calls] == [1, 2]
+    assert _line(world_, third) == (*before[:2], _take(world_, 2)[0])
+    # who goes first now is told, though the reason stays
+    assert [row["reason"] for row in _audits(world_)].count(basetake.PLACE) == told + 1
+
+
+def test_the_late_ones_never_take_their_turn_at_once(world_: World) -> None:
+    """Else each would bring the others one base merge after the other, until `ROUNDS` ends the last one."""
+    made = _line_of(world_, 2, 3, 4)
+    _holds_anew(world_)
+    world_.step(_until(world_, made[2]))
+    assert [call[0] for call in world_.calls] == [1, 1, 2]
+    world_.finish()
+    assert len(world_.writer.calls) == 4
 
 
 @pytest.mark.parametrize("held", ["frozen", "no writer"])
-def test_a_turn_that_came_while_nothing_may_merge_follows_at_once_afterwards(world_: World, held: str) -> None:
-    third, _place = _second_holder(world_)
+@pytest.mark.parametrize("first", [2, 4], ids=["first of the queue", "last of the queue"])
+def test_the_late_ones_go_in_line_once_something_may_merge_again(world_: World, held: str, first: int) -> None:
+    made = _line_of(world_, 2, 3, 4)
+    earlier = "UPDATE hub.merge_request SET place_since = place_since - interval '1 minute' WHERE id = %s"
+    world_.desk.execute(earlier, made[first])
     _hold(world_, held)
-    world_.step(basetake.HELD_SECONDS / 2)
-    assert _ended(world_, third) == ("queued", basetake.PLACE)
+    world_.step(4 * basetake.HELD_SECONDS)
+    assert _ended(world_, made[first]) == ("queued", basetake.PLACE)
     _freeze(world_, frozen=False)
     world_.writer.on = True
     world_.step()
-    assert [call[0] for call in world_.calls] == [1, 2, 3]
+    assert [call[0] for call in world_.calls] == [1, first]
+    for number in {2, 3, 4} - {first}:
+        assert _ended(world_, made[number]) == ("queued", basetake.PLACE)
+        assert _until(world_, made[number]) >= basetake.HELD_SECONDS
+    world_.finish()
+    assert len(world_.writer.calls) == 4
+
+
+def test_the_new_head_of_a_late_one_waits_for_nobody(world_: World) -> None:
+    """It holds a place itself, so the older one beside it does not hold it back again."""
+    second = _line_of(world_, 2)[2]
+    _holds_anew(world_)
+    world_.step(_until(world_, second))
+    assert world_.leads(1)
+    new = world_.request(2)
+    world_.step()
+    assert _ended(world_, new) == ("merged", None)
+
+
+def test_the_end_of_one_in_line_begins_a_pass_at_once(world_: World, woken: list[str]) -> None:
+    second, _third = _three(world_)
+    _close(world_, 1)
+    world_.engine.refuse = ("checks",)
+    woken.clear()
+    world_.step()
+    assert _ended(world_, second) == ("refused", "assessment_failed")
+    assert basewait.EXECUTE_JOB in woken
 
 
 def test_a_request_that_waited_before_the_line_gets_its_place_and_bound(world_: World) -> None:
     """A row an older hub put back names neither: the next pass judges it once more and bounds its wait."""
-    _second, third = _three(world_)
+    second, third = _three(world_)
     world_.desk.execute("UPDATE hub.merge_request SET place_since = NULL, place_until = NULL WHERE id = %s", third)
     assert "waits_behind" not in _listed(world_, third)
     world_.step()
     since, until, waits_for = _line(world_, third)
     assert (since, waits_for) == (world_.hub.clock(), _take(world_, 1)[0])
-    assert until - since == timedelta(seconds=basetake.HELD_SECONDS)
+    assert until - _line(world_, second)[1] == timedelta(seconds=basetake.HELD_SECONDS)
     kept = row_of(world_.checkpoints, third)
     world_.step()
     assert row_of(world_.checkpoints, third) == kept

@@ -22,9 +22,11 @@ ones cost no statement: the row they wait for (`waits_for`) leaves them out of t
 **Line** (`_before`, `IN_LINE`). The requests that waited with `PLACE` stand in line by when each first did
 (`place_since`). A request waits behind the first one ahead of it that changes one of its files, also where no row holds
 the place at that moment, so a later request never takes the place an earlier one waits for. A pull request that holds
-the place itself waits for nobody in line. **At most `HELD_SECONDS`** (`place_until`): then the request waits with
-`PLACE` no more, however many others held the place one after the other; it takes its turn beside the one that holds it.
-A freeze or a missing writer claims no request: its turn then comes with the first pass afterwards.
+the place itself waits for nobody. **Its turn comes at `place_until` at the latest**: `HELD_SECONDS` after the first
+wait, and as long after the turn of each one ahead of it in line, so two of them never get their turn at once. Then the
+request passes whoever holds the place and takes its turn beside it. A freeze or a missing writer claims no request:
+then several may be late at the first pass afterwards, and they go in the order of the line as well. One that lets an
+earlier late one go first gets a new `place_until`; only those ahead of it can cause that, each once.
 
 **During a freeze or without a writer** the executor claims no request, yet a wait ends all the same: `OVERDUE` finds
 those that lasted `HELD_SECONDS` and still go on, and they end with the reason `judge` would end them with
@@ -66,7 +68,7 @@ executor's next pass while a request waits (`agent_hub.merging.basewait`).
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, LiteralString, cast
@@ -297,21 +299,24 @@ _TAKES = (
 """The base merges ordered for one head: a prefix of `base_take_once`, at most `ROUNDS` rows and those of the calls
 that wrote nothing, one per base tip within `HELD_SECONDS`."""
 _PLACES = (
-    "SELECT t.id, t.pull_id, t.own FROM hub.base_take t JOIN hub.core_pull p ON p.id = t.pull_id"
+    "SELECT t.id, t.pull_id, t.own, t.taken_at, m.place_since, m.id FROM hub.base_take t"
+    " JOIN hub.core_pull p ON p.id = t.pull_id LEFT JOIN hub.merge_request m ON m.id = t.request_id"
     " WHERE t.org_id = %(org)s AND t.repo = %(repo)s AND t.base = %(base)s AND " + holds("%(now)s::timestamptz") + ""
     " ORDER BY t.taken_at, t.id LIMIT %(limit)s"
 )
-"""The rows that hold a place of the base, the oldest first (`base_take_place`)."""
+"""The rows that hold a place of the base, the oldest first (`base_take_place`), each with the request it was ordered for
+and since when that one stood in line (primary key)."""
 _AHEAD = (
     "SELECT a.id, (SELECT f.facts -> '" + basestate.KEY + "' FROM hub.core_pull_facts f WHERE f.repo_id = p.repo_id"
-    " AND f.number = p.number AND f.head_sha = p.head_sha) FROM " + IN_LINE + " AND a.org_id = %(org)s"
+    " AND f.number = p.number AND f.head_sha = p.head_sha), a.reason, a.place_until FROM " + IN_LINE + ""
+    " AND a.org_id = %(org)s"
     " AND a.repo = %(repo)s AND a.base = %(base)s AND a.id <> %(request)s AND (%(since)s::timestamptz IS NULL"
     " OR (a.place_since, a.id) < (%(since)s::timestamptz, %(request)s::uuid))"
     " ORDER BY a.place_since, a.id LIMIT %(limit)s"
 )
 """The requests ahead in line (`IN_LINE`) of one that stands there since `since`, every one of the base for a request
-that does not stand there yet, the first ones first, each with the kept state of its head: among the queued requests of
-the base (`merge_request_queued`)."""
+that does not stand there yet, the first ones first, each with the kept state of its head, its reason and its
+`place_until`: among the queued requests of the base (`merge_request_queued`)."""
 _SESSION = (
     "SELECT EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.operation o ON o.task_id = ct.task_id"
     " WHERE ct.repo_id = %s AND ct.number = %s AND (ct.source = 'title' OR ct.role = ANY(%s)) AND o.state = ANY(%s)"
@@ -401,13 +406,14 @@ class Found:
     """What `judge` makes of a request that would merge now: it ends `refused` with `reason` (`ENDS`), or it waits with
     it (`waits_for` the row it waits for, with `PLACE` also the request ahead in line, `since` the begin of a wait that
     ends after `HELD_SECONDS`), and `call`, where there is one, is sent once that is committed. `again` is the pull
-    request whose facts are read again then (`reread`)."""
+    request whose facts are read again then (`reread`), `until` a new `place_until` (`_before`)."""
 
     reason: str
     waits_for: UUID | None = None
     call: Call | None = None
     since: datetime | None = None
     again: UUID | None = None
+    until: datetime | None = None
 
 
 Sender = Callable[[Call, Callable[[], None]], str | None]
@@ -473,23 +479,47 @@ def _before(
     *,
     now: datetime,
     since: datetime | None,
-) -> Any:
+    until: datetime | None,
+) -> Found | None:
     """What goes before the request (module docstring, "Place" and "Line"): the oldest row that holds the place for a
     pull request with a file of this one, else the first request ahead in line with one; None when there is neither or
-    this pull request holds the place itself. One without a kept list shares with every other; the request ahead whose
-    state does not read holds nobody, since nothing says which files it changes."""
+    this pull request holds the place itself. The request ahead whose state does not read holds nobody, since nothing
+    says which files it changes.
+
+    A late one (`until` is over) lets go first only who stood ahead of it in line and got its turn since then, or waits
+    with `PLACE` and is claimed as well. A first wait and such a late one get the `until` of the answer."""
+    late = until is not None and now >= until
     keys = {"org": row[1], "repo": row[3], "base": row[5], "now": now, "limit": PLACES_READ}
-    for ident, holder, theirs in connection.execute(_PLACES, keys).fetchall():
-        if holder == pull:
-            return None
-        if own is None or theirs is None or not own.isdisjoint(theirs):
-            return ident
+    places = connection.execute(_PLACES, keys).fetchall()
+    if any(holder == pull for _ident, holder, *_ in places):
+        return None
+    first = None
+    for ident, _holder, theirs, taken, stood, request in places:
+        turned = stood is not None and until is not None and taken >= until and (stood, request) < (since, row[0])
+        if _shares(own, theirs) and (turned or not late):
+            first = ident
+            break
+    if first is not None and until is not None and not late:
+        return Found(PLACE, waits_for=first)
     line = {"org": row[1], "repo": row[3], "base": row[5], "request": row[0], "since": since, "limit": PLACES_READ}
-    for ident, kept in connection.execute(_AHEAD, line).fetchall():
+    turns = [now]
+    for ident, kept, reason, turn in connection.execute(_AHEAD, line).fetchall():
         state = basestate.known(kept)
-        if state is not None and (own is None or state.paths is None or not own.isdisjoint(state.paths)):
-            return ident
-    return None
+        if state is None or not _shares(own, state.paths):
+            continue
+        if first is None and (reason == PLACE or not late):
+            first = ident
+        if turn is not None:
+            turns.append(turn)
+    if first is None:
+        return None
+    new = max(turns) + timedelta(seconds=HELD_SECONDS) if until is None or late else None
+    return Found(PLACE, waits_for=first, until=new)
+
+
+def _shares(own: frozenset[str] | None, theirs: Iterable[str] | None) -> bool:
+    """Whether two pull requests change a common file; one without a kept list shares with every other."""
+    return own is None or theirs is None or not own.isdisjoint(theirs)
 
 
 def free(connection: Connection, pull: UUID, now: datetime) -> None:
@@ -548,11 +578,9 @@ def judge(connection: Connection, row: tuple[Any, ...], now: datetime) -> Found 
     count = _own(connection, pull, state)
     if count and not state.verified:
         return _end(connection, pull, UNVERIFIED, now)
-    # once its time in line is over, the request takes its turn whoever holds the place
-    waited = until is not None and now >= until
-    before = None if waited else _before(connection, row, pull, state.paths, now=now, since=placed)
+    before = _before(connection, row, pull, state.paths, now=now, since=placed, until=until)
     if before is not None:
-        return Found(PLACE, waits_for=before)
+        return before
     if not state.common:
         _unheld(connection, row, found)
         return None
