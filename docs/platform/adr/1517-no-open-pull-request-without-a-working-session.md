@@ -294,6 +294,7 @@ The pass of every minute was the way by which a change reached the guard and the
 - For an own pull request of section 10 that order is given like one of a refused row: whoever has the next step and beyond the limit, once, and it counts as a wake.
   It does not wait for the base merge of section 11 either, as a refused row does not.
   Nor does it wait for an outdated next step, since the switch-off itself changes that step; its notice then names none.
+  When another task becomes responsible before a device took that order, section 10 retires it; it told nobody then, so the next task the hub stopped leading it for is told at once.
 - The notice of that order says first that the hub no longer leads the pull request and the session leads it itself again.
 - The job `coordinator.step` decides such a pull request within a second (`openpulls.jobs.owed`): after the switch-off, after the end of the turn or operation it waited for, and after another task that drove it left the mode or was closed.
   An order that waited while the hub drove the pull request for another task is told to its device again then.

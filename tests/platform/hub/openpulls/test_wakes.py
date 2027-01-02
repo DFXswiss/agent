@@ -26,11 +26,13 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.mergepolicy import tree
 from agent_hub.notices import pull
+from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.openpulls import jobs, store, wakes
 from agent_hub.pulls import shown
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.prompts import TYPED_TURN
 from agent_hub.sessions.taskstate import read_task
+from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.supervision import facts, rules
 from tests.platform.hub import person_waits
 from tests.platform.hub.held_lock import brief, held, passes_until, queued
@@ -1201,6 +1203,42 @@ def test_a_pull_request_the_hub_left_is_told_whoever_has_its_step(ops: Ops, held
     assert pull.LEFT_BY_HUB in text
     assert ("Its next step: " in text) is (held != "outdated")
     assert "notice" not in _sweep(ops, at + timedelta(minutes=1))
+
+
+def test_a_word_taken_back_with_its_former_task_is_still_owed(ops: Ops) -> None:
+    """Another task becomes responsible before a device took the word that the hub stopped leading, so the word is taken
+    back and told nobody. Once the first task is responsible again it gets the word, although a person has the step."""
+    scene = _titled(ops)
+    _shown(ops, scene, "release", actor="person", kind="owner")
+    at = scene.ended + LATER
+    _left_by_the_hub(ops, scene, at)
+    assert _sweep(ops, at) == {"notice": 1}
+    task, session = _adopted(ops, scene)
+    at += timedelta(minutes=1)
+    assert _sweep(ops, at) == {"left": 1}
+    assert _steps(ops, scene.task) == ["notice", "retired"]
+    assert _notices(ops) == []
+    _session(ops, session, "idle", at)
+    _closed(ops, task)
+    at += timedelta(minutes=1)
+    assert _sweep(ops, at) == {"notice": 1}
+    assert pull.LEFT_BY_HUB in _delivered(ops, scene.session, at)["text"]
+    assert "notice" not in _sweep(ops, at + timedelta(minutes=1))
+
+
+def test_the_device_is_told_again_of_the_word_also_while_something_runs(ops: Ops, published: MemoryPublisher) -> None:
+    """The word that the hub stopped leading stays on offer whoever has the step, so a pass that finds it not taken
+    names its device again, where every other notice would be kept back."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    at = scene.ended + LATER
+    _left_by_the_hub(ops, scene, at)
+    assert _sweep(ops, at) == {"notice": 1}
+    published.clear()
+    _shown(ops, scene, "draft", "checks_running", actor="ci", kind="running")
+    assert _sweep(ops, at + timedelta(minutes=1)) == {"told": 1}
+    assert [item.audience.id for item in published.items() if item.frame == NOTICE_HINT] == [UUID(ops.device.id)]
+    assert len(_notices(ops)) == 1
 
 
 @pytest.mark.parametrize("waits", ["person", "runs"])
