@@ -667,6 +667,27 @@ def test_of_an_older_ledger_s_orders_only_those_without_a_workgroup_are_dropped(
     assert kept is None or "unit" not in kept.orders
 
 
+def test_an_older_ledger_s_none_for_the_check_without_a_workgroup_lifts_nothing(tmp_path: Path) -> None:
+    """Review 1 of #5414: where the older ledger named a workgroup for another check of the head, that controller wrote
+    the check of the start without a workgroup as None. It was read as lifted and the check started; it is borne by
+    nobody like every other such check."""
+    control, link, _github, clock, logs = _setup(tmp_path)
+    ledger: dict[str, Any] = {
+        "heads": [],
+        "cancels": {},
+        "orders": [],
+        "pending": [{**OLDER, "names": ["lint"]}],
+        "poll_only": [{**OLDER, "orders": ["lint"], "runs": []}],
+        "bearers": [[KEY[0], 7, SHA, [["unit", WG], ["lint", None]]]],
+    }
+    (tmp_path / "spool" / LEDGER).write_text(json.dumps(ledger), encoding="utf-8")
+    link.hub.starts[FIFTH] = start(FIFTH, checks=("gone",))
+    _ticks(control, clock, 6)
+    assert _started(link) == []
+    assert "ci.order_unproven number=7 checks=1" in logs
+    assert control.bearers == {KEY: (SHA, {"unit": WG, "lint": controller_module.NOBODY})}
+
+
 def test_the_ledger_drops_a_mark_that_does_not_fit() -> None:
     kept = controller_module.PollOnly(SHA, {"lint", "!unit"}, {"lint"})
     assert controller_module.poll_only_of(kept.entry(KEY)) == (KEY, kept)

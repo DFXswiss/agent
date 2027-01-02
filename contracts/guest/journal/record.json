@@ -59,7 +59,7 @@
               "maximum": 2147483647
             },
             "early_stop": {
-              "description": "pull request #2194, only with state idle after a Stop of a main session whose last instruction of a person asked for more than an answer, a plan or a stop: the version of the hub's early-stop rule (sessions-create early_stop_rule) the turn's final text matched and the kind of the early stop; the text itself stays in the guest",
+              "description": "pull request #2194, only with state idle after a Stop of a main session, unless the last instruction of a person is known to ask only for an answer, a plan or a stop: the version of the hub's early-stop rule (sessions-create early_stop_rule) the turn's final text matched and the kind of the early stop; the text itself stays in the guest",
               "type": "object",
               "properties": {
                 "rule": {
@@ -83,13 +83,13 @@
               "additionalProperties": false
             },
             "early_stop_checked": {
-              "description": "pull request #4681 (guest change REST-CHECKED, contracts/changes/ADR-4681-session-rest.md), only with state idle after a Stop of a main session and never together with moved_target or early_stop: the version of the hub's early-stop rule (sessions-create early_stop_rule) that was applied to this turn's end and found nothing. A record with none of the three says that nobody checked the turn: no usable rule, no final text, no instruction of a person since the control process started, or a guest before the change",
+              "description": "pull request #4681 (guest change REST-CHECKED, contracts/changes/ADR-4681-session-rest.md), only with state idle after a Stop of a main session and never together with moved_target or early_stop: the version of the hub's early-stop rule (sessions-create early_stop_rule) that was applied to this turn's end and found nothing. A record with none of the three says that nobody checked the turn: no usable rule, no final text, a check that failed, a guest before the change, or a guest before EARLY-STOP-KEPT-SCOPE that knew no instruction of a person since its control process started",
               "type": "integer",
               "minimum": 1,
               "maximum": 2147483647
             },
             "early_stop_scope": {
-              "description": "ADR-4681 section 7 (guest change EARLY-STOP-SCOPE, contracts/changes/ADR-4681-early-stop-settled.md), only together with early_stop_checked: whether the last instruction of a person asked for work (work) or only for an answer, a plan or a stop (only); the instruction itself stays in the guest. A guest before the change names none",
+              "description": "ADR-4681 section 7 (guest change EARLY-STOP-SCOPE, contracts/changes/ADR-4681-early-stop-settled.md), only together with early_stop_checked: whether the last instruction of a person asked for work (work) or only for an answer, a plan or a stop (only); the instruction itself stays in the guest. Absent while the guest does not know that instruction (guest change EARLY-STOP-KEPT-SCOPE), and from a guest before the change",
               "type": "string",
               "enum": [
                 "work",

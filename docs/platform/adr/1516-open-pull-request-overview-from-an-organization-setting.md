@@ -622,7 +622,11 @@ The job `pulls.lives` asks GitHub, as part of the central synchronizer ([KONZEPT
 - **The newest question counts.**
   During a deployment two hubs can read one repository at once, and the one that asked first can finish last.
   Its answer, failure or hold then changes nothing, because an answer to a later question is stored; an answer beside a later failure is stored, and that failure stays said and due; an earlier failure or hold does not replace it.
+  The same holds where the past that was known stopped being known after the question, for example because another repository took the name: an earlier failure or hold does not delay the read of the new past.
+  Nor does an earlier answer, which is stored, and a later failure stays said until that read; where the repository only counts again, the read comes with that failure's next try.
+  Where that next try is already under way then and fails too, the new past waits the five minutes after it, as after every failure.
 - A read the budget holds stays due and goes on by itself.
+  In the five minutes after a failure no read is due, so none is held then.
   The hub keeps since when it is held; the answer names this time (`held_since`) in the same two cases, and the page names the cause with it.
 - **No statement waits for the other job.**
   A count of the course holds its rows for seconds at volume, longer than a statement may take ([E-87](../KONZEPT.md#e-87)).

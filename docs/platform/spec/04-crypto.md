@@ -311,6 +311,7 @@ of WebAuthn and needs no PRF-derived key (the agent holds the identity, as after
 `access-key\0`, `bundle-key\0`, `key-login\0`, `key-register\0`, `method-add\0`, `method-proof\0` and `email-verify\0`
 **(new, ADR-563, §4.16–§4.18; built from AUTH-02)**; `dm-sig\0` and `dm-key\0` **(new, ADR-1050, §4.19)**.
 `deploy-target-sig\0` (§4.4b) and `deploy-entry\0` (the HPKE `info` of a mailbox box, §4.4c) **(new, ADR-849)**.
+`browser-secret\0` (the HPKE `info` of a vault value typed into a browser, §4.13a) **(new, ADR-5285)**.
 `subscription-address\0` (the AAD of a sealed address, §4.4d) **(new, ADR-1892 §6c)**.
 `owner-subscription-address\0` (the AAD of the address a record carries for its owner, §4.4d) **(new, ADR-1892 §6e)**.
 With ADR-563 the agent labels `agent-account\0` and
@@ -1258,6 +1259,18 @@ event, a log chunk or a checkpoint chunk.
 Implementations: `agent_hub.crypto.browserframe`, the runner's copy
 `agent_runner.crypto.browserframe`, the web's `src/core/crypto/browserframe.ts`; vectors
 `contracts/vectors/browserframe.json`.
+
+### 4.13a Vault value typed into a browser **(new, ADR-5285)**
+
+A person's tool that types a field of a vault item into a sandbox browser seals it to the browser's helper, so that the device carries ciphertext and no record holds the value:
+
+- the helper draws an X25519 key pair at its start and keeps it in its process only; the step `key` of `browser.operate` answers the public half (b64u, 32 B);
+- `sealed = b64u(HPKE(pk_helper, info=P‖"browser-secret\0", {"url","value"}))`, mode base with the suite of §1, empty AAD; `url` is the item's `url`, an `https` address whose origin the helper alone reads (as its browser does), `value` 1 to 4096 characters;
+- the helper opens it, types the value only into a field of a frame of exactly that origin, and masks it in every later answer.
+
+The public key has no signature.
+It comes through the encrypted tunnel from the session's device, which runs the browser's VM: whoever controls that device could give a key of its own and read the value, as it could read the page it is typed into.
+Implementations: `agent_platform.operate.seal_secret`, the helper `workvm-browser`; `tests/platform/images/test_workvm_browser.py` runs one against the other.
 
 ### 4.14 Attachment of a prompt **(new, ATT-01)**
 
@@ -2473,7 +2486,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   per link of the conflict watch of the core organization the core pull request it opens to, as the watching device names it (`hub.pr_link_watch.repo_id` and `number`, ADR-1316 P3; the link's tag and sealed body stay as §4.11a says, and a link of any other repository or organization stays sealed);
   per tag a device of the core organization or a member named, whatever repository, the pull request it opens to (`hub.pr_link_pull`: repository in lower case and number, who named it and when; ADR-1316 D-2, contracts/changes/PR-LINK-PULLS.md)
   and the hub's own read of it (open, merged or closed with GitHub's `updated_at`, the time and code of a failed read); the tag and sealed body stay as §4.11a says, and a tag nobody named stays sealed;
-  per organization with an installation of the hub the names of the repositories that installation reaches as GitHub last answered (`hub.installation_reach`, ADR-1316 D-2);
+  per organization with an installation of the hub the names of the repositories that installation reaches as GitHub last answered, and which of them it may only read (`hub.installation_reach`, ADR-1316 D-2);
   per listed branch its name, head SHA, CI state and counts, the time of its read, when it was listed and unlisted;
   per pull request its number, title (at most 300 characters), author login, the names of its labels, GitHub's review decision (`reviewDecision`), draft, state, base and head branch, head SHA;
   its merge state with the SHAs it was computed for, the CI of the head with its counts, the A38 review state (count, newest result, the head it names, whether it is current), the count of comments and the newest one's ID, author and time, who merged it, GitHub's times, `release`, `counted`, `merge_ready`, its class, and what wrote the row when;
@@ -2543,7 +2556,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: one bot per user, the status in the settings
 - Data: Rights profiles (ADR-094): names of the own profiles of an organization or workgroup, the operation types they allow, their read reach, who changed them and when; the profile snapshot of a task or a child session (name, types, reach); the profile name a subagent request names (`child_profile`)
   - Purpose: checks H2b of the hub, the device state, the session tree
-- Data: Working modes (ADR-098, KOR-75; `hub.task_mode`): the names and catalogue versions of the modes of a task, on or off, who chose them (`chosen_by`), how (`web`, `tool`, `sentence`, `inherited`), the `task.mode` operation and the originating task, who changed them when and why (`person`, `session`, `chooser_left`); the driver state as metadata (step name, counters, times).
+- Data: Working modes (ADR-098, KOR-75; `hub.task_mode`): the names and catalogue versions of the modes of a task, on or off, who chose them (`chosen_by`), how (`web`, `tool`, `sentence`, `inherited`), the `task.mode` operation and the originating task, who changed them when and why (`person`, `session`, `chooser_left`, `hub_leads_off`); the driver state as metadata (step name, counters, times).
   The quote of a sentence never reaches the hub (sealed in `operation.params`); settings only sealed under the workgroup key (`settings_sealed`)
   - Purpose: the device state `task_modes`, the task row, audit `task.mode_on`/`task.mode_off`, revocation when the chooser loses write access
 - Data: Monitors (ADR-940; `hub.monitor`, `hub.monitor_run`, `hub.monitor_hit`, `hub.monitor_wake`, `hub.monitor_tell`): a monitor's state and reason, interval and the bounds of its brakes, the version of its check, the times of its runs, successes, hits and wakes, the error codes and the number of hits and operations of each run,

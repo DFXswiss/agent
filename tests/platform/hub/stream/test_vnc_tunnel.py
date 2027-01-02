@@ -83,12 +83,11 @@ def _user_key(user: Actor) -> SigningKey:
     return key
 
 
-def _audit(hub: HubHarness, request_id: str) -> list[tuple[str, str, dict[str, Any]]]:
+def _audit(hub: HubHarness, request_id: str, area: str = "vnc") -> list[tuple[str, str, dict[str, Any]]]:
     with hub.pool.connection() as connection:
         rows = connection.execute(
-            "SELECT action, actor_kind, detail FROM hub.audit WHERE target_id = %s AND action LIKE 'vnc.%%'"
-            " ORDER BY seq",
-            (request_id,),
+            "SELECT action, actor_kind, detail FROM hub.audit WHERE target_id = %s AND action LIKE %s ORDER BY seq",
+            (request_id, f"{area}.%"),
         ).fetchall()
     for action, _actor, detail in rows:
         contracts_registry().validate(f"audit/{action}.json", detail)
@@ -714,3 +713,67 @@ def test_nobody_but_the_persons_agent_with_full_access_joins_the_persons_screen(
         assert _audit(hub, request_id) == []
     assert _told(hub, admin) == []
     assert _told(hub, writer) == []
+
+
+def _ended(hub: HubHarness, request_id: str, area: str) -> list[tuple[str, str, dict[str, Any]]]:
+    """The audit rows once the tunnel's end is among them."""
+    for _ in range(200):
+        rows = _audit(hub, request_id, area)
+        if len(rows) == 2:
+            break
+    return rows
+
+
+def test_a_browser_is_operated_through_the_same_tunnel_with_its_own_audit(
+    hub: HubHarness, live: LiveHub, desk: Desk
+) -> None:
+    """ADR-5285: the steps of `browser.operate` pass unread; the audit names the tunnel, never a step; no pass exists
+    for it, since no helper joins it, and nobody else's key does."""
+    writer, device = desk.scene.writer, desk.scene.device
+    envelope = desk.request(writer, device, "browser.operate", body={"session": uuid7()})
+    sent = desk.send(writer, envelope)
+    assert sent.status_code == 200, sent.text
+    request_id = envelope["header"]["id"]
+    _refused(live, _user_key(desk.scene.reader), f"/v1/vnc/{request_id}")
+    _refused(live, _device_key(desk, desk.scene.other_device), f"/v1/device/vnc/{request_id}")
+    assert writer.browser.post(f"/v1/vnc/{request_id}/passes", json={}).status_code == 404
+    device_end = _connect(live, _device_key(desk, device), f"/v1/device/vnc/{request_id}")
+    client_end = _connect(live, _user_key(writer), f"/v1/vnc/{request_id}")
+    assert [end.recv(timeout=10) for end in (device_end, client_end)] == [PAIRED, PAIRED]
+    client_end.send(b"sealed-step")
+    assert device_end.recv(timeout=10) == b"sealed-step"
+    device_end.send(b"sealed-page")
+    assert client_end.recv(timeout=10) == b"sealed-page"
+    client_end.close()
+    with pytest.raises(ConnectionClosed):
+        device_end.recv(timeout=10)
+    rows = _ended(hub, request_id, "browser_operate")
+    assert [(action, actor) for action, actor, _ in rows] == [
+        ("browser_operate.connect", "user"),
+        ("browser_operate.close", "user"),
+    ]
+    assert (rows[1][2]["reason"], rows[1][2]["bytes"]) == ("client_left", len(b"sealed-step") + len(b"sealed-page"))
+    assert "sealed-" not in json.dumps([detail for _, _, detail in rows])
+    assert _audit(hub, request_id) == []
+
+
+def test_an_agent_paired_to_a_session_operates_a_browser(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
+    """ADR-5285: nothing opens on a computer, so unlike `vnc.open` an agent in a session holds the client end of its own
+    `browser.operate`, and of no other one."""
+    device, own_agent = desk.scene.device, admin_agent(desk)
+    agent, actor = own_agent.agent, own_agent.actor
+    with hub.pool.connection() as connection:
+        connection.execute(
+            "UPDATE hub.agent SET session_id = %s, device_id = %s, device_sig = %s WHERE id = %s",
+            (uuid7(), device.id, bytes(64), agent.agent_id),
+        )
+    envelope = desk.request(actor, device, "browser.operate", body={"session": uuid7()})
+    sent = desk.send(actor, envelope)
+    assert sent.status_code == 200, sent.text
+    request_id = envelope["header"]["id"]
+    device_end = _connect(live, _device_key(desk, device), f"/v1/device/vnc/{request_id}")
+    client_end = _connect(live, agent.signing_key(), f"/v1/vnc/{request_id}")
+    assert [end.recv(timeout=10) for end in (device_end, client_end)] == [PAIRED, PAIRED]
+    persons = desk.request(desk.scene.admin, device, "browser.operate", body={"session": uuid7()})
+    assert desk.send(desk.scene.admin, persons).status_code == 200
+    _refused(live, agent.signing_key(), f"/v1/vnc/{persons['header']['id']}")

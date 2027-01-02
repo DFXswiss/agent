@@ -41,6 +41,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import ROUND_DOWN, ROUND_HALF_EVEN, Decimal
+from functools import partial
 from typing import Any, cast
 from uuid import UUID
 
@@ -55,6 +56,7 @@ from agent_hub.db.kept import Read
 from agent_hub.device import row as device_row
 from agent_hub.device import runner_version
 from agent_hub.errors import HubError
+from agent_hub.models import listnames
 from agent_hub.outbox.base import ItemContext
 from agent_hub.outbox.bodies import DfxKeyIssuedBody, DfxKeyUsageBody
 
@@ -265,6 +267,8 @@ def issued(item: ItemContext, body: DfxKeyIssuedBody) -> None:
     )
     if envelope is not None:
         item.effects.hint(row[1], "reconcile", {})
+        # a live key is DFX access for its organization: the stored model lists follow after the commit (ADR-5092)
+        item.after.append(partial(listnames.named, orgs=(UUID(str(row[0])),)))
 
 
 def split(total: int, weights: Sequence[tuple[Any, int]]) -> list[tuple[Any, int]]:

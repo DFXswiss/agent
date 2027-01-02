@@ -27,6 +27,11 @@ revoked agent or an ended session keeps no open screen (`relay.Tunnels.close_key
 is that agent too: it asks a device for a screen and holds its client end through the relay of its session, decided,
 audited and told the same way (`screen_asked`, `joined_row`, ADR-5546). The agent of every other platform session acts
 as a session and gets no screen. The work happens in `agent_hub.vnc.relay`.
+
+The same two WebSockets carry the steps and answers of `browser.operate` (ADR-5285): the person's tool operates a
+sandbox browser. Its tunnel follows the same rules with these differences: an agent paired to a platform session may
+hold the client end of its own request, since nothing opens on a computer; no pass exists for it; and the agent with
+full access joins none its person opened. Its audit rows are `browser_operate.connect` and `browser_operate.close`.
 """
 
 from __future__ import annotations
@@ -63,6 +68,9 @@ from agent_hub.vnc.passes import PASS_BYTES, PASS_SECONDS, PASSES
 
 router = HubRouter()
 KIND = "vnc.open"
+OPERATE = "browser.operate"
+AUDIT_PREFIX = {KIND: "vnc", OPERATE: "browser_operate"}
+"""The kinds whose tunnels these routes carry and the area of their audit actions (`relay.Tunnels.run`)."""
 PASS_HEADER = "Agent-Screen-Pass"
 
 
@@ -70,11 +78,11 @@ def hub_context(websocket: WebSocket) -> HubContext:
     return cast(HubContext, websocket.app.state.hub)
 
 
-def open_root(connection: Any, request_id: UUID | None, now: datetime, kind: str = KIND) -> store.RequestRow:
-    """The active root request `request_id` of `kind` (`not_found` for anything else; also for the terminal tunnels of
-    `agent_hub.terminal.routes`)."""
+def open_root(connection: Any, request_id: UUID | None, now: datetime, *kinds: str) -> store.RequestRow:
+    """The active root request `request_id` of one of `kinds` (`not_found` for anything else; also for the terminal
+    tunnels of `agent_hub.terminal.routes`)."""
     row = None if request_id is None else store.load(connection, request_id)
-    if row is None or row.kind != kind or row.follows or not row.active(now):
+    if row is None or row.kind not in kinds or row.follows or not row.active(now):
         raise HubError("not_found")
     return row
 
@@ -107,13 +115,20 @@ def screen_asked(
 
 
 def client_row(
-    connection: Any, user: UUID, request_id: UUID | None, now: datetime, *, sender: str | None
+    connection: Any,
+    user: UUID,
+    request_id: UUID | None,
+    now: datetime,
+    *kinds: str,
+    sender: Callable[[store.RequestRow], str | None],
 ) -> store.RequestRow:
-    """The request of the client end (module docstring); `sender`: who the connecting key acts as (`holder`)."""
-    row = open_root(connection, request_id, now)
+    """The request of the client end (module docstring), one of `kinds`; `sender`: who the connecting key acts as for
+    that request, None for nobody."""
+    row = open_root(connection, request_id, now, *kinds)
     if row.user_id != user:
         raise HubError("not_found")
-    if sender is None or json.loads(row.envelope)["header"]["user"] != sender:
+    acting = sender(row)
+    if acting is None or json.loads(row.envelope)["header"]["user"] != acting:
         raise HubError("forbidden")
     return row
 
@@ -132,14 +147,17 @@ def joined_row(
     only with full access, decided here in the transaction that admits the end (`ownact.acted`, ADR-5429); the notice
     for the person is added to `told`. An agent paired to a platform session holds the end of the screen it asked for
     itself only as the hosted orchestrator with full access, decided here again (ADR-5546): its act is the request,
-    which has its row, so the end leaves none."""
+    which has its row, so the end leaves none. The end of a `browser.operate` belongs to the key that acts as the one
+    who signed it, also in a platform session, and is no act of an agent (ADR-5285)."""
     user, sender = user_id(principal), actor(principal).id
     in_session = session_paired(principal)
-    row = open_root(connection, request_id, now)
+    row = open_root(connection, request_id, now, *AUDIT_PREFIX)
+    if row.kind != KIND:
+        return client_row(connection, user, request_id, now, row.kind, sender=lambda _row: sender)
     if principal.kind == "agent" and (sender != str(user) or in_session) and persons(row, user):
         told.extend(ownact.acted(connection, principal, ownact.SCREEN_JOIN, row.id, now))
         return row
-    row = client_row(connection, user, request_id, now, sender=sender)
+    row = client_row(connection, user, request_id, now, KIND, sender=lambda _row: sender)
     if in_session:
         fullaccess.require_active_full(connection, principal)
     return row
@@ -149,7 +167,7 @@ def device_row(
     connection: Any, device: UUID, request_id: UUID | None, now: datetime, root_key: bytes = b""
 ) -> store.RequestRow:
     """The request of the device end (module docstring)."""
-    row = open_root(connection, request_id, now)
+    row = open_root(connection, request_id, now, *AUDIT_PREFIX)
     if row.device_id != device or not store.serves(connection, device, row, root_key):
         raise HubError("not_found")
     return row
@@ -223,6 +241,7 @@ async def _tunnel(
         row.id,
         seconds=seconds,
         audit=auditor(context, row),
+        prefix=AUDIT_PREFIX[row.kind],
         key=key,
         valid=None if key is None else valid,
     )
@@ -249,7 +268,7 @@ def _issue(context: HubContext, principal: Principal, request: str) -> dict[str,
     user, now = user_id(principal), context.clock()
     told: list[Notification] = []
     with transaction(context.pool) as connection:
-        row = client_row(connection, user, parse_id(request), now, sender=str(user))
+        row = client_row(connection, user, parse_id(request), now, KIND, sender=lambda _row: str(user))
         if principal.kind == "agent":
             # the person's agent with full access takes the pass its person takes in the web (ADR-5429)
             told = ownact.acted(connection, principal, ownact.SCREEN_PASS, row.id, now)
@@ -267,7 +286,7 @@ async def issue_pass(_body: Empty, request: str, principal: CurrentPrincipal, co
 def passed_row(connection: Any, user: UUID, request_id: UUID | None, token: str, now: datetime) -> store.RequestRow:
     """The user's request whose unused pass is `token` (only the person's own identity gets one, `_issue`); the pass is
     used up."""
-    row = open_root(connection, request_id, now)
+    row = open_root(connection, request_id, now, KIND)
     if row.user_id != user:
         raise HubError("not_found")
     try:

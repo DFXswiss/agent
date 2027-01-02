@@ -1,0 +1,98 @@
+"""The numbers of the moves of a core repository's branches (`agent_hub.pulls.moves`; migration
+`20261231205000_core_base_move`; ADR-3826, fourth amendment, point 1), on a real PostgreSQL."""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Iterator
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+
+from agent_core.record.connection import parse_connection_string
+from agent_hub.db.pool import open_pool
+from agent_hub.pulls import locks, moves
+from tests.platform.hub.conftest import FIXED_NOW, HubDatabase, uuid7
+from tests.platform.hub.lock_waits import LIMIT, until_waiting
+from tests.platform.hub.pulls.routes.support import Seed
+
+ORG = uuid7()
+
+
+@pytest.fixture
+def pool(migrated_db: HubDatabase) -> Iterator[Any]:
+    opened = open_pool(parse_connection_string(migrated_db.writer_url), min_size=1, max_size=2)
+    try:
+        yield opened
+    finally:
+        opened.close()
+
+
+@pytest.fixture
+def repos(pool: Any) -> tuple[UUID, UUID]:
+    seed = Seed(pool, str(ORG), FIXED_NOW)
+    return UUID(seed.repo("example-org/core")), UUID(seed.repo("example-org/docs"))
+
+
+def moved(connection: Any, repo: UUID, name: str) -> None:
+    with connection.transaction():
+        locks.lock_heads(connection, repo)
+        moves.move(connection, repo, ORG, name, FIXED_NOW)
+
+
+def test_each_move_gets_a_larger_number_than_every_one_before_in_the_repository(
+    writer: psycopg.Connection[Any], repos: tuple[UUID, UUID]
+) -> None:
+    core, docs = repos
+    assert moves.newest(writer, core) == 0
+    for name in ("develop", "release/next", "develop"):
+        moved(writer, core, name)
+    moved(writer, docs, "develop")
+    kept = "SELECT name, moved, org_id, moved_at FROM hub.core_base_move WHERE repo_id = %s ORDER BY moved"
+    assert writer.execute(kept, (core,)).fetchall() == [
+        ("release/next", 2, ORG, FIXED_NOW),
+        ("develop", 3, ORG, FIXED_NOW),
+    ]
+    assert (moves.newest(writer, core), moves.newest(writer, docs)) == (3, 1)
+
+
+def test_since_names_the_branches_asked_for_that_moved_after_the_mark(
+    writer: psycopg.Connection[Any], repos: tuple[UUID, UUID]
+) -> None:
+    core, _docs = repos
+    for name in ("develop", "main", "staging"):
+        moved(writer, core, name)
+    assert moves.since(writer, core, ("develop", "main", "never"), 0) == {"develop", "main"}
+    assert moves.since(writer, core, ("develop", "main"), 1) == {"main"}
+    assert moves.since(writer, core, ("develop", "main"), 3) == frozenset()
+    assert moves.since(writer, core, (), 0) == frozenset()
+
+
+def test_a_move_not_yet_committed_when_the_mark_is_noted_counts_as_one_after_it(
+    writer: psycopg.Connection[Any], repos: tuple[UUID, UUID], migrated_db: HubDatabase, pool: Any
+) -> None:
+    """The numbers become visible in their order, since the lock of the heads is held until the commit: a second push
+    waits for the first, and the mark noted between them stands below both."""
+    core, _docs = repos
+    moved(writer, core, "main")
+
+    def second() -> None:
+        with migrated_db.connect(migrated_db.writer_role, autocommit=True) as connection:
+            moved(connection, core, "staging")
+
+    thread = threading.Thread(target=second, daemon=True)
+    with migrated_db.connect(migrated_db.writer_role) as first:
+        locks.lock_heads(first, core)
+        moves.move(first, core, ORG, "develop", FIXED_NOW + timedelta(seconds=1))
+        mark = moves.newest(writer, core)
+        thread.start()
+        until_waiting(pool, what="the second push")
+        first.commit()
+    thread.join(LIMIT)
+    assert not thread.is_alive()
+    assert mark == 1
+    assert moves.since(writer, core, ("develop", "main", "staging"), mark) == {"develop", "staging"}
+    assert moves.newest(writer, core) == 3

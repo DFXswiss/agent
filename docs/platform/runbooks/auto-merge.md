@@ -244,7 +244,11 @@ The hub's answer tells the device what to tell the task's live session, and the 
 
 - `merged`: "The hub merged pull request <repo>#<n> at head <sha>", once the hub took the merge;
 - `refused` with GitHub's code, and `stopped` after three refusals of one head (a refusal for the missing permission `workflows` counts none: the head is ordered again once a newer verification shows the grant);
-- the reason that holds a head whose needed reviews are clean: a red check, a red guard (named by its source: the guard's status `A38 / report`, or the gate's `agent/approval` where the guard is removed), the migration status, a conflict, a review requesting changes, the pull request text, the merge criteria, a protected path, mixed or unreleased rules documents, or no allowed merge method.
+- the reason that holds a head whose needed reviews are clean: a red check, a red guard (named by its source: the guard's status `A38 / report`, or the gate's `agent/approval` where the guard is removed), the migration status, a conflict, a review requesting changes, the pull request text, the merge criteria, a protected path, mixed or unreleased rules documents, or no allowed merge method;
+- `checks_unread` in place of a red check or the gate's red verdict while the hub could not read all checks or workflow runs of the head and nothing it did read is a failure: it does not know whether a check is red, reads again by itself, and the session looks at the checks.
+  It is told at most once per head and never after a red check or guard was told for it; a failure found later is still told.
+  A gate verdict whose own text names a reason no check explains, such as a head two open pull requests share, is told as the red guard.
+  The link shows `checks` or `guard` meanwhile, and a runner without `notice.checks_unread` is told these;
 - `readied` once the hub had a finished draft marked ready - since WP-29b (ADR-1939) with its own writer, only where
   it cannot write for the organization by the order of before to a runner of version 7 or later without `ready.hub`
   (a runner below 7 or of an unknown version gets no `ready` order, ADR-1932 amendment of 2026-12-22 point 3) -, and
@@ -323,8 +327,10 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
   - Meaning: the hub does not know every changed file of the head, so it can rule out neither a protected path nor a rules document: GitHub's list did not read, or may be cut because it holds 3,000 files or more (ADR-4767)
   - Remedy: none for a list that did not read, the hub reads it again with the next facts of the head; split a pull request of 3,000 files or more
 - Shown: `rules_release`
-  - Meaning: the pull request changes rules documents alone, and no admin of the repository on GitHub released exactly this head
-  - Remedy: an admin of the repository has their agent run `agent-platform pr release-rules --repo <owner>/<name> --pr <n>`, or merges it with their own account; every new head needs a new release
+  - Meaning: the pull request changes rules documents alone, and nobody whose release counts released exactly this head: neither an admin of the organization the repository belongs to nor an admin of the repository on GitHub
+  - Remedy: an admin of the organization the repository belongs to, or an admin of the repository on GitHub, has their agent run `agent-platform pr release-rules --repo <owner>/<name> --pr <n>`; every new head needs a new release.
+    A person whom GitHub lets merge can also merge it with their own GitHub account, past this condition; the merge of an admin with one of the two roles is their release by that act.
+    The role in the organization gives no right on GitHub, which such a merge needs
 - Shown: `not_eligible: no_class`
   - Meaning: the head is in no class of ADR-1276 the hub merges: it is not tests only, and its text declares no bug fix and no switched feature
   - Remedy: a bug fix or a switched feature adds its declaration to the text (section ADR-1276 above), or an admin sets a merge order that covers it (section "Merge orders of a person"); otherwise a person merges it

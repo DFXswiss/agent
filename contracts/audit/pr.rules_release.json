@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/pr.rules_release.json",
   "title": "audit detail pr.rules_release",
-  "description": "detail of audit rows with action pr.rules_release: an admin of a repository released exactly one pull request that changes rules documents alone (ADR-4767): pull and head name what was released, role and role_read_at the right GitHub gave the person's account in the repository and when the hub read it, agent_id and session_id the agent that passed the release on and the session it belongs to (null for the person's own browser, session_id also for an agent outside the platform). The person is the actor, the repository's row target_id (target_kind repo). Metadata only (02-data-model.md section 2.9).",
+  "description": "detail of audit rows with action pr.rules_release: an admin of a repository released exactly one pull request that changes rules documents alone (ADR-4767): pull and head name what was released, basis which role the release rests on (org_admin: the person is an active admin, on the platform, of the organization the repository belongs to; repo_admin: GitHub gives the person's account the right admin in the repository; absent in a row from before the addendum of 2027-01-02, which is repo_admin), role that role and role_read_at when the hub read it at GitHub (null for org_admin), agent_id and session_id the agent that passed the release on and the session it belongs to (null for the person's own browser, session_id also for an agent outside the platform). The person is the actor, the repository's row target_id (target_kind repo). Metadata only (02-data-model.md section 2.9).",
   "type": "object",
   "properties": {
     "pull": {
@@ -14,6 +14,13 @@
       "type": "string",
       "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
     },
+    "basis": {
+      "type": "string",
+      "enum": [
+        "org_admin",
+        "repo_admin"
+      ]
+    },
     "role": {
       "type": "string",
       "enum": [
@@ -21,7 +28,14 @@
       ]
     },
     "role_read_at": {
-      "$ref": "../common.json#/$defs/time"
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "agent_id": {
       "anyOf": [
