@@ -3246,7 +3246,8 @@ async def _gate_holds(
     before. `proven` holds what the guard's reading proved (`rules.policy.guard_of`) and gets what the light-check rule
     does; where checks did not read, both decide what the task is told (`checks.add_proven`) and nothing else. It also
     says which of the two rules did not read: where only such a one holds the head, that is withheld from the task
-    (`checks.withhold`)."""
+    (`checks.withhold`), as is a verdict that did not read (`checks.add_guard`)."""
+    checks.add_guard(facts, proven)
     login = MERGE_GATE.get(repo.lower())
     if login is None:
         # a repository the hub does not gate (`MERGE_GATE`): the gate holds nothing, as on a device without `merge_gate`
@@ -3765,7 +3766,6 @@ async def build(
     )  # fmt: skip
     light_missing, red = found.pop("light_missing"), found.pop("red_checks")
     facts.update(found)
-    checks.add_guard(facts, proven)
     await _gate_holds(rules, read, repo, number, head, facts=facts, judged=bool(noticing), proven=proven)
     # only named for a fallback, `finding_classes`, `records_decide` or a known tip of the base, so a guard of another
     # form (a test's) is asked as before; the review rules bind as the base has them now, not at `base.sha` (#4601)

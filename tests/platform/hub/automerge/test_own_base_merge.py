@@ -512,8 +512,7 @@ def test_a_verdict_that_did_not_read_is_told_as_unread(checkpoints: Checkpoints,
     guard = {"guard": "failure", "guard_source": source}
     rules.unread = {checks.GUARD_UNREAD}
     seen = built(ended(), asked=False)
-    assert (seen["guard"], seen["checks"], seen[checks.UNREAD]) == (
-        "failure", "success", [checks.GUARD_UNREAD])
+    assert (seen["guard"], seen["checks"], seen[checks.UNREAD]) == ("failure", "success", [checks.GUARD_UNREAD])
     assert tells_held(checkpoints, seen, running=False, **guard) == [told(checks.UNREAD), None]
     red = ended()
     red.answers[LIGHT]["check_runs"].append(run_("lint", "failure", ident=13))

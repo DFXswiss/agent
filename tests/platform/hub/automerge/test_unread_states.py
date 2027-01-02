@@ -555,10 +555,39 @@ def test_a_build_asks_nothing_more_after_an_answer_that_does_not_read(real: Rule
 
 
 APART = frozenset(
-    "review2_model_read ready_hold light_unread migrations_shown review_hold check_details lifecycle_open"
-    " ignored_checks light_alone heavy_rows_v2 checks_running workflow_red checks_unread guard_refused github_merge"
-    " after_pulls review2_after heavy_checks migrations_unread mergeable_unread changes_by changes_unread"
-    " head_at text_check evidence_check base_tip notice_owed base_state from_admin from_owner summary_both".split()
+    [
+        "review2_model_read",
+        "ready_hold",
+        "light_unread",
+        "migrations_shown",
+        "review_hold",
+        "check_details",
+        "lifecycle_open",
+        "ignored_checks",
+        "light_alone",
+        "heavy_rows_v2",
+        "checks_running",
+        "workflow_red",
+        "checks_unread",
+        "guard_refused",
+        "github_merge",
+        "after_pulls",
+        "review2_after",
+        "heavy_checks",
+        "migrations_unread",
+        "mergeable_unread",
+        "changes_by",
+        "changes_unread",
+        "head_at",
+        "text_check",
+        "evidence_check",
+        "base_tip",
+        "notice_owed",
+        "base_state",
+        "from_admin",
+        "from_owner",
+        "summary_both",
+    ]
 )
 """The facts `develop` (at 38894dfb) leaves out of its facts key (`facts_of`, `UNKEYED`): any other name changes it."""
 

@@ -15,6 +15,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.automerge import conditions, holds, hubdecide, hubfacts, selfmerge, store
+from agent_hub.automerge.rules import checks
 from agent_hub.merging import policy
 from agent_hub.operations import readying
 from agent_hub.prflow import facts as prflow_facts
