@@ -19,6 +19,7 @@ import { Link } from 'react-router-dom';
 import { LINK_REL } from '../../../core/chat/links';
 import { runFailed, type TestRunResult } from '../../../core/chat/testrun';
 import { ensureOperations, loadOperation } from '../../../core/operations/load';
+import { goneParts } from '../../../core/operations/parts';
 import {
   type Fact,
   ISSUE_VALUES,
@@ -417,6 +418,7 @@ export function CardBody({
   // management is on and the store holds its row (ADR-906 section 2; WM-06); the subject as before otherwise
   const subject = useKeyedText(capturedTask(view), view.subject ?? '');
   const all = resultLink(useTaskPages(org, task), view.id);
+  const gone = goneParts(view);
   return (
     <div
       className="flex flex-col gap-1"
@@ -481,6 +483,11 @@ export function CardBody({
       {view.result.status === 'unverifiable' && (
         <p className="text-sm text-gray-500" data-testid="operation.result.unverifiable">
           {t('operations.result.unverifiable', { code: view.result.code })}
+        </p>
+      )}
+      {gone !== null && (
+        <p className="text-sm text-gray-500" data-testid="operation.expired" data-parts={gone.which}>
+          {t(`operations.expired.${gone.which}`, { days: gone.days })}
         </p>
       )}
     </div>

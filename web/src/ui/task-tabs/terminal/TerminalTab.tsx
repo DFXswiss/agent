@@ -44,6 +44,7 @@ import { taskPages } from '../../task-pages';
 import { ComposerMentions, useComposer } from '../chat/ChatComposer';
 import { ModelAccessCard } from '../chat/ModelAccessCard';
 import { PromptQueue } from '../chat/PromptQueue';
+import { ExpiredNote } from '../chat/ExpiredNote';
 import { Timeline } from '../chat/Timeline';
 import { useChatPaging } from '../chat/useChatPaging';
 import { ClaudeInput } from './ClaudeInput';
@@ -242,6 +243,7 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
                   </Branch>
                 </div>
               )}
+              <ExpiredNote task={task.task_id} color={CLAUDE.inactive} />
               <Timeline
                 listId="task.chat"
                 pages={taskPages(task.org_id, task.task_id)}

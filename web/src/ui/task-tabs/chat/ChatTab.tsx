@@ -15,6 +15,7 @@ import { useOrgView } from '../../screens/tasks/hooks';
 import type { TaskTabProps } from '../../registries/task-tabs';
 import { taskPages } from '../../task-pages';
 import { ChatComposer } from './ChatComposer';
+import { ExpiredNote } from './ExpiredNote';
 import { ModelAccessCard } from './ModelAccessCard';
 import { PromptQueue } from './PromptQueue';
 import { Timeline } from './Timeline';
@@ -75,6 +76,7 @@ function ChatView({ task }: { readonly task: TaskRow }) {
           newestFirst
           empty={t(load?.status === 'loading' ? 'task.chat.loading' : 'task.chat.empty')}
         />
+        <ExpiredNote task={task.task_id} />
       </div>
     </section>
   );

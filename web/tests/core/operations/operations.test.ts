@@ -272,7 +272,7 @@ describe('rounds and sign-out', () => {
       return { operations: [row(t)], next_before: 'x' };
     });
     await loadOperations(t.context, TASK);
-    expect(t.store.getState().operations).toEqual({ rows: {}, transitions: {}, round: 0 });
+    expect(t.store.getState().operations).toEqual({ rows: {}, transitions: {}, round: 0, expiredBefore: {} });
     t.client.on(`GET /v1/operations/${OP}`, () => {
       t.store.reset();
       return { operation: row(t), transitions: [] };

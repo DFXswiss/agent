@@ -8,6 +8,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { loadOperation, pullOperationEvents } from '../../../core/operations/load';
+import { goneParts } from '../../../core/operations/parts';
 import { HubError } from '../../../core/net/signedFetch';
 import {
   type IssueComment,
@@ -105,6 +106,7 @@ export function ResultPage({
   const checked = taskOf === row.task_id ? refused : 'header_invalid';
   const failure = read.done ? checked : read.code;
   const { listing, issue } = view;
+  const gone = goneParts(view);
   const entries = listing?.entries ?? NONE;
   const comments = issue?.comments ?? NONE;
   // the entry whose labels the address asks for: a listed one, or the issue that was read
@@ -138,7 +140,11 @@ export function ResultPage({
         />
       ) : (
         <p className="text-sm text-gray-600" data-testid="task.result.page.empty">
-          {t(read.done ? 'operations.result.empty' : 'operations.detail.loading')}
+          {!read.done
+            ? t('operations.detail.loading')
+            : gone === null
+              ? t('operations.result.empty')
+              : t(`operations.expired.${gone.which}`, { days: gone.days })}
         </p>
       ),
   } as const;

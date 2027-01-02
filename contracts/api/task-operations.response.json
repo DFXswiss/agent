@@ -21,6 +21,17 @@
       "minimum": 0,
       "maximum": 10001,
       "description": "the operations of the task, the same on every page; counted up to 10001, which means that many or more; absent from a hub before #2893"
+    },
+    "contents_expired_before": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "before this time the contents of read operations and the tool records of sessions are no longer stored (ADR-3022 point 7); null while the task has no operation that old; absent from an older hub"
     }
   },
   "required": [

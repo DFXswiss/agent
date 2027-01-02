@@ -39,14 +39,15 @@ The database therefore grows; section 6 says how to size the disk.
   - What is kept: nothing: a recorded exception to E-66 until the owner decides between E-46 and E-66
 - Data: Hook, read and tool records of a session (`session.hook`, `platform.read`, `session.tool`) and the commands of work VMs stored before (`workvm.run`)
   - Bound of the live table: 14 days after the hub stored them ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md))
-  - Where: job `storage.event_retention` (every minute, at most 2,000 events a pass, only events the audit job counted), `hub.prune_expired_events`
+  - Where: job `storage.event_retention` (every minute, at most 2,000 events a pass, only events the audit job counted), `hub.prune_expired_events`, and `hub.prune_events_onward` for the last two kinds
   - What is kept: the counts in `event_pruned`, and in the audit `hook.denied` (a tool call refused before it ran: tool and rule number, not the reason text) and `read.session.<tool>`
 - Data: Parameters and results of operations (`operation.params`, `operation.result`)
-  - Bound of the live table: 14 days after the hub stored them, once the operation ended ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) point 7)
-  - Where: job `storage.event_retention` (every minute, looks at the next 2,000 events a pass), `hub.prune_expired_operation_events`; its place is `hub.event_expiry_cursor`
-  - What is kept: the operation with its steps and times, the counts in `event_pruned`, and both events of the types `hub.operation_event_kept` names (to-dos, notes, findings, questions, the results that name commits and pull requests)
+  - Bound of the live table: 14 days after the hub stored them, once the operation ended, for the types `hub.operation_event_deletable` names: reads of GitHub, to-dos and notes, and the results of `dfx.debug` and `loki.query` ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) point 7)
+    Every other type has no bound, also every type added later
+  - Where: job `storage.event_retention` (every minute, looks at the next 4,000 events a pass), `hub.prune_events_onward`; its place is `hub.event_expiry_cursor`
+  - What is kept: the operation with its steps and times, the counts in `event_pruned`, and every content the list does not name
 - Data: Read rows that waited for the audit chain (`audit_read_wait`)
-  - Bound of the live table: a day after the time of a row that has its place in the chain; a waiting row has no bound
+  - Bound of the live table: a chained row goes once a row read a day later is chained; a waiting row has no bound
   - Where: job `storage.audit_wait_retention` (every minute, at most 5,000 rows a pass), `hub.prune_audit_read_wait`
   - What is kept: the row in `hub.audit`
 - Data: Commands and states of work VMs (`workvm.run`, `workvm.state`)

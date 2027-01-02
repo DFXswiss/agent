@@ -67,17 +67,22 @@ It also amends [ADR-080](080-test-runs-as-operations.md), [ADR-325](325-dedicate
    Migration `20270101210000_event_retention_rules`.
    - `session.tool` and the stored `workvm.run` follow the rule of point 3.
      A session older than that shows its conversation and its files, but no longer its tool calls and commands.
-   - `operation.params` and `operation.result` go 14 days after they were stored once their operation ended.
+   - Of the `operation.params` and `operation.result` events only those go that a list names, 14 days after they were stored and once their operation ended.
+     Everything else stays, also the contents of every operation type added later.
      The operation itself stays, with its type, state, error code and every step with its time.
-   - Kept with both events are the operations whose text exists only there:
-     `task.todo_add`, `task.todo_done`, `task.todo_drop`, `task.complete`, `task.capture`, `task.mode`, `pull.note`, `milestone.link_pr`, `milestone.link_task`, `review.verdict`, `security.report`, `person.request`, `human.question` and `human.approval`.
-   - Kept with their result are `github.commit`, `github.rebase`, `github.push` and `github.create_pull_request`.
-     A runner reads from these signed results which commits, pushes and pull requests belong to a task, also after the task moved to another device.
-   - The list stands in `hub.operation_event_kept`; a new operation type whose text is read later needs an entry there.
-   - The job `storage.event_retention` removes them like those of point 3.
-     It keeps its place in `hub.event_expiry_cursor`, so it looks at a kept event once; an operation that ends more than 14 days after its start keeps its events.
+   - Both events go of the reads `github.bundle`, `github.checkout`, `github.get_checks`, `github.get_issue`, `github.get_job_logs`, `github.get_pull_request`, `github.list_commits`, `github.list_identities`, `github.list_issues`,
+     `github.list_pull_requests`, `github.list_repositories`, `github.list_reviews`, `github.merge_base`, `pull.note_list` and `task.todo_list`.
+     What they read stands at its source: in GitHub, or in the to-dos and notes themselves.
+   - Only the result goes of `dfx.debug` and `loki.query`: who asked what of production stays.
+   - A type comes on the list only after every reader of its parameters and results in the hub, the runner, the web client and the scripts was read and does without them after 14 days.
+     The list stands in `hub.operation_event_deletable` and `agent_hub.storage.expired.CONTENTS`; a test names the types a third time and fails when a type beside them loses an event.
+   - A page says what is gone: the hub names it with each operation (`expired_contents`) and with the operations of a task (`contents_expired_before`).
+   - The job `storage.event_retention` removes them like those of point 3, through `hub.prune_events_onward`.
+     It looks at the events in the order they were stored and keeps its place in `hub.event_expiry_cursor`, so it looks at a kept event once; an operation that ends more than 14 days after its start keeps its events.
+     It reads the index `event_received`, which exists since the first migration: no index is built for the rule.
 8. **A read row leaves the waiting table a day after it has its place in the audit chain** (amendment of 2027-01-01).
    `hub.audit_read_wait` held a second copy of each such row for ever; `hub.audit` is the record.
+   The day runs to the time of the row chained last, because a waiting repeat row names its first row by its ID there.
    A row that still waits is never removed (migration `20270101210100_audit_read_wait_retention`, job `storage.audit_wait_retention`).
 9. **A removed raw sample leaves no copy** (amendment of 2027-01-01).
    `hub.metric_sample_removed` took the samples no rollup had summed up, and only the export of an organization read them.
@@ -94,8 +99,8 @@ It also amends [ADR-080](080-test-runs-as-operations.md), [ADR-325](325-dedicate
   The session's tool call (`session.tool`) still names its program, because sessions stay logged.
 - The first pass after the release starts on the backlog: at most 200 chunks per ten minutes and 2,000 events per minute, so both are at their bound after about a day.
   The archive holds 72 hours only while no more than 28,800 chunks a day enter it, the most the job removes; more than that waits longer.
-- Since the amendment of 2027-01-01 the parent of an old subagent no longer shows the purpose and the instructions it gave, and the page of an old operation shows neither parameters nor result.
-- The first passes after that release work on the backlog at the same pace, so they take days; what they remove comes back only from a backup taken before.
+- Since the amendment of 2027-01-01 the cards of reads older than 14 days leave the chat, and the page of such an operation shows neither parameters nor result; both pages say so.
+- The first passes after that release look at up to 4,000 events a minute, so the backlog takes days; what they remove comes back only from a backup taken before.
 - The files shrink only with `agent-hub storage-reclaim` ([runbook](../runbooks/hub-storage.md) section 4); a dump holds the live rows alone and shrinks at once.
 
 ## Rejected

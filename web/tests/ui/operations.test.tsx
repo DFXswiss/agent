@@ -4,6 +4,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
+import { loadOperations } from '../../src/core/operations/load';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { type OperationRow, putOperations } from '../../src/core/store/slices/operations';
 import { setLog } from '../../src/core/store/slices/orgs';
@@ -557,6 +558,22 @@ describe('issue and pull request operations', () => {
   });
 });
 
+describe('the line of a conversation older than its reads (ADR-3022)', () => {
+  const answer = (before: string | null) => ({ operations: [], next_before: null, contents_expired_before: before });
+
+  it('stands below the chat with the time the hub names, and not without one', async () => {
+    const { t } = await page('', (w) =>
+      w.client.on(`GET /v1/tasks/${TASK}/operations`, () => answer('2026-11-07T12:00:00.000Z')),
+    );
+    const line = await screen.findByTestId('chat.expired');
+    expect(line).toHaveTextContent('no longer stored');
+    expect(line).toHaveTextContent('2026');
+    t.client.on(`GET /v1/tasks/${TASK}/operations`, () => answer(null));
+    await act(async () => void (await loadOperations(t.context, TASK)));
+    expect(screen.queryByTestId('chat.expired')).toBeNull();
+  });
+});
+
 describe('operation card loading', () => {
   it('stays without a row when the task operations cannot be loaded', async () => {
     const { t } = await page('?tab=chat', (w) =>
@@ -694,6 +711,30 @@ describe('Operations tab', () => {
       ]),
     );
     expect(within(detail).getByTestId('operations.detail.params')).toHaveTextContent('signature_invalid');
+  });
+
+  it('says that a missing part is no longer stored, by the hub and never for another part (ADR-3022)', async () => {
+    const gone = (parts: readonly ('params' | 'result')[]) => ({ expired_contents: { kept_days: 14, parts } });
+    const { t } = await page(`?tab=operations&op=${OP}`, (w) => {
+      const old = row(w, { type: 'github.get_checks', state: 'succeeded', ...gone(['params', 'result']) });
+      w.client.on(`GET /v1/tasks/${TASK}/operations`, () => ({ operations: [old], next_before: null }));
+      w.client.on(`GET /v1/operations/${OP}`, () => ({ operation: old, transitions: [] }));
+      w.client.on(`GET /v1/scopes/${w.wg}/events`, () => ({ events: [], next_after: null }));
+    });
+    const detail = await screen.findByTestId('operations.detail');
+    const note = await within(detail).findByTestId('operation.expired');
+    expect(note).toHaveTextContent('Parameters and result are no longer stored');
+    expect(note).toHaveTextContent('14 days');
+    act(() => putOperations(t.store, [row(t, { type: 'dfx.debug', state: 'succeeded', ...gone(['result']) })]));
+    expect(within(detail).getByTestId('operation.expired')).toHaveAttribute('data-parts', 'result');
+    act(() => putOperations(t.store, [row(t, { type: 'github.comment', state: 'succeeded', expired_contents: null })]));
+    expect(within(detail).queryByTestId('operation.expired')).toBeNull();
+    // what is still there is shown, whatever the hub says of its age
+    act(() => {
+      putOperations(t.store, [row(t, { state: 'succeeded', ...gone(['result']) })]);
+      putEvents(t.store, t.wg, [event(t, 'operation.result', prResult())]);
+    });
+    expect(within(detail).queryByTestId('operation.expired')).toBeNull();
   });
 
   it('loads an opened operation that is not in the pages', async () => {

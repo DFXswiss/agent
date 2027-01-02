@@ -78,6 +78,31 @@ def test_get_operation_with_transitions(ops: Ops) -> None:
     assert ops.desk.rows("SELECT target_id FROM hub.audit WHERE action = 'read.operation'") != []
 
 
+def test_the_answers_name_the_contents_past_their_retention(ops: Ops) -> None:
+    """ADR-3022 point 7: a page that finds no parameters or result can say why."""
+    task, session = ops.session()
+    reader = ops.scene.reader.browser
+    for op_type in ("github.comment", "github.get_pull_request"):
+        ops.finish(ops.decide(session, op_type, dedupe=op_type)[0])
+    body = reader.get(f"/v1/tasks/{task}/operations").json()
+    assert body["contents_expired_before"] is None
+    assert [row["expired_contents"] for row in body["operations"]] == [None, None]
+    ops.desk.execute(
+        "UPDATE hub.operation SET created_at = created_at - interval '15 days',"
+        " finished_at = finished_at - interval '15 days'"
+    )
+    body = reader.get(f"/v1/tasks/{task}/operations").json()
+    assert body["contents_expired_before"] is not None
+    found = {row["type"]: row["expired_contents"] for row in body["operations"]}
+    assert found == {
+        "github.comment": None,
+        "github.get_pull_request": {"kept_days": 14, "parts": ["params", "result"]},
+    }
+    for row in body["operations"]:
+        one = reader.get(f"/v1/operations/{row['operation_id']}").json()["operation"]
+        assert one["expired_contents"] == row["expired_contents"]
+
+
 def test_get_operation_refusals(ops: Ops) -> None:
     _task, session = ops.session()
     operation, _answer = ops.decide(session)

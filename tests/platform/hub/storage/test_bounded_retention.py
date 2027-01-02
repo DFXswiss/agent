@@ -1,9 +1,9 @@
 """U-HUB-storage (bounded retention, ADR-3022, migrations `20261226200100_bounded_retention`,
 `20270101210000_event_retention_rules` and `20270101210100_audit_read_wait_retention`): the archive of removed context
 chunks keeps 72 hours (`agent_hub.storage.archive`), the hook, read and tool records of a session, the stored work VM
-records and the contents of ended operations 14 days (`agent_hub.storage.expired`), a chained read row one day
-(`agent_hub.storage.auditwait`). The rules stand in the database: whoever calls the functions, nothing younger, no other
-kind and no other table's row goes, and what leaves `hub.event` is accounted in `event_pruned`."""
+records and the contents of the operations a list names 14 days (`agent_hub.storage.expired`), a chained read row one
+day (`agent_hub.storage.auditwait`). The rules stand in the database: whoever calls the functions, nothing younger, no
+other kind and no other table's row goes, and what leaves `hub.event` is accounted in `event_pruned`."""
 
 from __future__ import annotations
 
@@ -19,7 +19,6 @@ import pytest
 from agent_hub.operations import types
 from agent_hub.storage import archive, auditwait, expired, jobs
 from agent_hub.storage.counts import Pruned
-from agent_runner.operations import records, results
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.storage.support import WG, Store
@@ -102,10 +101,8 @@ def test_a_removed_checkpoint_leaves_the_database_and_its_row_stays(store: Store
 
 def test_expired_events_go_and_are_accounted_per_scope(store: Store) -> None:
     old, session = ago(timedelta(days=15)), store.session()
-    gone = [
-        store.event(session, kind, 20, received_at=old)
-        for kind in ("session.hook", "platform.read", "session.tool", "workvm.run")
-    ]
+    gone = [store.event(session, kind, 20, received_at=old) for kind in ("session.hook", "platform.read")]
+    onward = [store.event(session, kind, 20, received_at=old) for kind in ("session.tool", "workvm.run")]
     stay = [store.event(session, kind, 20, received_at=old) for kind in ("session.output", "prompt", "workvm.state")]
     stay.append(store.event(session, "session.hook", 20, received_at=ago(timedelta(days=13))))
     other = store.event(session, "session.hook", 5, scope=OTHER, received_at=old - MINUTE)
@@ -113,11 +110,14 @@ def test_expired_events_go_and_are_accounted_per_scope(store: Store) -> None:
     # the oldest first, whatever its scope
     assert expired.prune(pool, store.now(), events=1, statements=1) == Pruned(1, 5)
     assert store.pruned(OTHER) == (1, other, 5)
-    assert expired.prune(pool, store.now(), events=2) == Pruned(4, 80)
+    assert expired.prune(pool, store.now(), events=2) == Pruned(2, 40)
+    assert kept(store) == sorted([*onward, *stay])
+    # the other function goes through the events of every kind and takes the tool and work VM records
+    assert expired.prune_onward(pool, store.now(), events=2) == Pruned(2, 40)
     assert kept(store) == stay
-    assert store.pruned() == (4, reduce(xor, gone), 80)
+    assert store.pruned() == (4, reduce(xor, [*gone, *onward]), 80)
     assert store.count("event_removed") == 0  # no placeholder
-    assert expired.prune(pool, store.now()) == Pruned()
+    assert expired.prune(pool, store.now()) == expired.prune_onward(pool, store.now()) == Pruned()
 
 
 def test_an_event_stays_until_the_audit_job_counted_it(store: Store) -> None:
@@ -154,6 +154,8 @@ def test_nothing_else_leaves_the_two_tables(store: Store, migrated_db: HubDataba
         ("context-archive", delete_event, old),
         ("event-expired", delete_event, young),
         ("event-expired", delete_event, tool),
+        ("event-onward", delete_event, young),
+        ("event-onward", delete_event, tool),
         ("", delete_chunk, chunks[0]),
         ("event-expired", delete_chunk, chunks[0]),
         ("context-archive", delete_chunk, chunks[1]),
@@ -176,7 +178,7 @@ def test_nothing_else_leaves_the_two_tables(store: Store, migrated_db: HubDataba
 
 
 def test_the_oldest_expired_events_come_from_their_index(store: Store, migrated_db: HubDatabase) -> None:
-    """Among many events of other kinds the search reads `event_expiry_kinds`, never the table (ADR-1191)."""
+    """Among many events of other kinds the search reads `event_expiry`, never the table (ADR-1191)."""
     for index in range(3):
         store.event(None, "session.hook", received_at=ago(timedelta(days=15 + index)))
     with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
@@ -193,12 +195,12 @@ def test_the_oldest_expired_events_come_from_their_index(store: Store, migrated_
             for row in owner.execute(
                 "EXPLAIN SELECT e.scope_id, e.scope_seq FROM hub.event e JOIN hub.event_audit_cover c"
                 " ON c.scope_id = e.scope_id AND e.scope_seq <= c.covered_seq"
-                " WHERE e.kind IN ('session.hook', 'platform.read', 'session.tool', 'workvm.run')"
+                " WHERE e.kind IN ('session.hook', 'platform.read')"
                 " AND e.received_at < now() - interval '14 days'"
                 " ORDER BY e.received_at, e.scope_id, e.scope_seq LIMIT 50"
             )
         )
-    assert "event_expiry_kinds" in plan
+    assert "event_expiry" in plan
     assert "Seq Scan on event e" not in plan
     assert expired.prune(store.hub.pool, store.now()) == Pruned(3, 300)
 
@@ -230,26 +232,32 @@ def test_the_archive_is_vacuumed_like_the_live_chunks(store: Store) -> None:
 
 FINAL = ("rejected", "duplicate", "denied", "succeeded", "failed", "expired")
 OPEN = ("received", "accepted", "executing")
-KEPT_BOTH = (
-    "task.todo_add",
-    "task.todo_done",
-    "task.todo_drop",
-    "task.complete",
-    "task.capture",
-    "task.mode",
-    "pull.note",
-    "milestone.link_pr",
-    "milestone.link_task",
-    "review.verdict",
-    "security.report",
-    "person.request",
-    "human.question",
-    "human.approval",
+# The types whose contents may go, named here once more: a type that loses an event without standing in this list fails
+# the tests below. Put one here only after reading every reader of its parameters and results (ADR-3022 point 7).
+GO_BOTH = (
+    "github.bundle",
+    "github.checkout",
+    "github.get_checks",
+    "github.get_issue",
+    "github.get_job_logs",
+    "github.get_pull_request",
+    "github.list_commits",
+    "github.list_identities",
+    "github.list_issues",
+    "github.list_pull_requests",
+    "github.list_repositories",
+    "github.list_reviews",
+    "github.merge_base",
+    "pull.note_list",
+    "task.todo_list",
 )
-KEPT_RESULTS = ("github.commit", "github.rebase", "github.push", "github.create_pull_request")
+GO_RESULT = ("dfx.debug", "loki.query")
+LATER = "github.something_added_later"
+"""A type no list knows."""
+READ = GO_BOTH[0]
 
 
-def operation(store: Store, op_type: str = "test.run", state: str = "succeeded") -> UUID:
+def operation(store: Store, op_type: str = READ, state: str = "succeeded") -> UUID:
     """An operation of the workgroup, its ID."""
     found = UUID(new_id())
     store.execute(
@@ -277,39 +285,82 @@ def contents(store: Store, ref: object, age: timedelta = timedelta(days=15), cov
     ]
 
 
-def test_the_kept_types_are_operation_types_and_the_runner_reads_those_results(store: Store) -> None:
-    """Every type the rule names exists, and every result a runner decides from is among the kept ones."""
-    assert {*KEPT_BOTH, *KEPT_RESULTS} <= types.OPERATION_TYPES
-    for name in sorted(types.OPERATION_TYPES):
-        assert store.rows(
-            "SELECT hub.operation_event_kept('operation.params', %s), hub.operation_event_kept('operation.result', %s)",
-            name,
-            name,
-        ) == [(name in KEPT_BOTH, name in (*KEPT_BOTH, *KEPT_RESULTS))], name
-    read = {*records.TASK_COMMIT_TYPES, results.PULL_TYPE, results.PUSH_TYPE, results.VERDICT_TYPE}
-    assert read <= {*KEPT_BOTH, *KEPT_RESULTS}
+def goes(kind: str, op_type: str) -> bool:
+    return op_type in GO_BOTH or (kind == "operation.result" and op_type in GO_RESULT)
+
+
+def test_only_the_named_types_lose_their_contents(store: Store) -> None:
+    """Every operation type there is, and one nobody knows yet, with both events 15 days old: a pass takes exactly what
+    the two lists of this test name, and the database and the module hold the same lists."""
+    assert {*GO_BOTH, *GO_RESULT} <= types.OPERATION_TYPES
+    every = [*sorted(types.OPERATION_TYPES), LATER]
+    stored = {}
+    for name in every:
+        places = contents(store, operation(store, name))
+        for kind, seq in zip(sorted(expired.OPERATION_KINDS), places, strict=True):
+            stored[seq] = (kind, name)
+            assert (kind in expired.CONTENTS.get(name, frozenset())) is goes(kind, name), (kind, name)
+            assert store.rows("SELECT hub.operation_event_deletable(%s, %s)", kind, name) == [(goes(kind, name),)], name
+    expired.prune(store.hub.pool, store.now())
+    expired.prune_onward(store.hub.pool, store.now())
+    left = set(kept(store))
+    wrongly_gone = [named for seq, named in stored.items() if seq not in left and not goes(*named)]
+    assert wrongly_gone == []
+    assert [named for seq, named in stored.items() if seq in left and goes(*named)] == []
+
+
+def test_the_texts_and_the_results_others_read_are_kept() -> None:
+    """What a review found missing once: these hold the only text of something, or a page reads them later."""
+    for name in ("github.comment", "github.commit", "github.push", "github.rebase", "github.create_pull_request"):
+        assert name not in expired.CONTENTS
+    for name in ("review.verdict", "security.report", "subagent.request", "subagent.instruct", "task.todo_add"):
+        assert name not in expired.CONTENTS
+    for name in ("dfx.debug", "loki.query"):  # who asked what of production stays
+        assert expired.CONTENTS[name] == {"operation.result"}
 
 
 def test_the_contents_of_ended_operations_go_after_14_days(store: Store) -> None:
     gone = [seq for state in FINAL for seq in contents(store, operation(store, state=state))]
     stay = [seq for state in OPEN for seq in contents(store, operation(store, state=state))]
-    stay += contents(store, operation(store, "task.todo_add"))
-    params, result = contents(store, operation(store, "github.commit"))
-    gone.append(params)
-    stay.append(result)
+    stay += contents(store, operation(store, "github.comment"))
+    params, result = contents(store, operation(store, "dfx.debug"))
+    gone.append(result)
+    stay.append(params)
     stay += contents(store, new_id())  # an operation the hub does not know
     stay += contents(store, "no-operation")
     young = contents(store, operation(store), timedelta(days=13))
     pool = store.hub.pool
-    assert expired.prune(pool, store.now()) == Pruned()  # no business of the other rule
-    assert expired.prune_operations(pool, store.now(), events=3) == Pruned(len(gone), 20 * len(gone))
+    assert expired.prune(pool, store.now()) == Pruned()  # no business of the other function
+    assert expired.prune_onward(pool, store.now(), events=3) == Pruned(len(gone), 20 * len(gone))
     assert kept(store) == sorted([*stay, *young])
     assert store.pruned() == (len(gone), reduce(xor, gone), 20 * len(gone))
     assert store.count("event_removed") == 0
     # the operation itself stays, and the next pass does not look at the kept events again
     assert store.count("operation") == len(FINAL) + len(OPEN) + 3
     with pool.connection() as connection:
-        assert connection.execute("SELECT * FROM hub.prune_expired_operation_events(50, now())").fetchone() == (0, 0, 0)
+        assert connection.execute("SELECT * FROM hub.prune_events_onward(50, now())").fetchone() == (0, 0, 0)
+
+
+@pytest.mark.parametrize(
+    ("op_type", "state", "created", "ended", "parts"),
+    [
+        (READ, "succeeded", 15, 15, ["params", "result"]),
+        (READ, "succeeded", 15, 13, ["params"]),
+        (READ, "denied", 15, None, ["params", "result"]),
+        (READ, "executing", 15, None, None),
+        (READ, "succeeded", 13, 13, None),
+        ("loki.query", "failed", 15, 15, ["result"]),
+        ("github.comment", "succeeded", 400, 400, None),
+        (LATER, "succeeded", 400, 400, None),
+    ],
+)
+def test_an_operation_names_what_is_past_its_retention(
+    op_type: str, state: str, created: int, ended: int | None, parts: list[str] | None
+) -> None:
+    now = datetime.now(UTC)
+    at, end = now - timedelta(days=created), None if ended is None else now - timedelta(days=ended)
+    found = expired.expired_contents(op_type, state, at, end, now)
+    assert found == (None if parts is None else {"kept_days": 14, "parts": parts})
 
 
 def test_the_retention_of_operations_waits_for_the_audit_job(store: Store) -> None:
@@ -320,10 +371,10 @@ def test_the_retention_of_operations_waits_for_the_audit_job(store: Store) -> No
         None, "operation.params", 20, scope=OTHER, ref=str(operation(store)), received_at=ago(timedelta(days=15))
     )
     pool = store.hub.pool
-    assert expired.prune_operations(pool, store.now()) == Pruned(2, 40)
+    assert expired.prune_onward(pool, store.now()) == Pruned(2, 40)
     assert (kept(store), kept(store, OTHER)) == (waiting, [other])
     store.cover(WG, waiting[-1])
-    assert expired.prune_operations(pool, store.now()) == Pruned(3, 60)
+    assert expired.prune_onward(pool, store.now()) == Pruned(3, 60)
     assert kept(store) == kept(store, OTHER) == []
     assert store.pruned() == (4, reduce(xor, [*first, *waiting]), 80)
 
@@ -331,12 +382,12 @@ def test_the_retention_of_operations_waits_for_the_audit_job(store: Store) -> No
 def test_no_other_content_of_an_operation_leaves_the_table(store: Store, migrated_db: HubDatabase) -> None:
     """The owner's delete is refused without the setting and, with it, for every event the rule does not name."""
     [old, _] = contents(store, operation(store))
-    [kept_type, _] = contents(store, operation(store, "task.todo_add"))
+    [kept_type, _] = contents(store, operation(store, "github.comment"))
     [still_open, _] = contents(store, operation(store, state="executing"))
     [young, _] = contents(store, operation(store), timedelta(days=1))
     statement = "DELETE FROM hub.event WHERE scope_seq = %s"
     with psycopg.connect(migrated_db.writer_url, autocommit=True) as writer:
-        writer.execute("SELECT set_config('hub.prune', 'operation-event-expired', false)")
+        writer.execute("SELECT set_config('hub.prune', 'event-onward', false)")
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             writer.execute(statement, (old,))
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
@@ -345,21 +396,21 @@ def test_no_other_content_of_an_operation_leaves_the_table(store: Store, migrate
         for setting, seq in (
             ("", old),
             ("event-expired", old),
-            ("operation-event-expired", kept_type),
-            ("operation-event-expired", still_open),
-            ("operation-event-expired", young),
+            ("event-onward", kept_type),
+            ("event-onward", still_open),
+            ("event-onward", young),
         ):
             owner.execute("SELECT set_config('hub.prune', %s, false)", (setting,))
             with pytest.raises(psycopg.errors.RaiseException, match="append-only"):
                 owner.execute(statement, (seq,))
     with store.hub.pool.connection() as connection, connection.transaction():
-        connection.execute("SELECT * FROM hub.prune_expired_operation_events(50, now())")
+        connection.execute("SELECT * FROM hub.prune_events_onward(50, now())")
         assert connection.execute("SELECT current_setting('hub.prune', true)").fetchone() == ("",)
 
 
-def test_the_contents_of_operations_come_from_their_index(store: Store, migrated_db: HubDatabase) -> None:
-    """Among many events of other kinds and behind many kept ones the search reads `event_expiry_operation` from its
-    place on, never the table (ADR-1191)."""
+def test_the_next_events_come_from_the_index_of_their_time(store: Store, migrated_db: HubDatabase) -> None:
+    """The search goes on from its place through `event_received`, which exists since the first migration, and never
+    through the table (ADR-1191): the rule needs no index of its own."""
     contents(store, operation(store))
     with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
         owner.execute(
@@ -371,19 +422,19 @@ def test_the_contents_of_operations_come_from_their_index(store: Store, migrated
             " FROM (SELECT * FROM hub.event LIMIT 1) e, generate_series(1, 20000) n"
         )
         owner.execute("VACUUM ANALYZE hub.event")
-        plan = "\n".join(
-            str(row[0])
-            for row in owner.execute(
-                "EXPLAIN SELECT e.received_at, e.scope_id, e.scope_seq FROM hub.event e"
-                " WHERE e.kind IN ('operation.params', 'operation.result')"
-                " AND e.received_at < now() - interval '14 days' AND (e.received_at, e.scope_id, e.scope_seq)"
-                " > (now() - interval '15 days', '00000000-0000-0000-0000-000000000000'::uuid, 0)"
-                " ORDER BY e.received_at, e.scope_id, e.scope_seq LIMIT 50"
+        for place in ("'-infinity'::timestamptz", "now() - interval '15 days'"):
+            plan = "\n".join(
+                str(row[0])
+                for row in owner.execute(
+                    "EXPLAIN SELECT e.received_at, e.scope_id, e.scope_seq FROM hub.event e"
+                    f" WHERE e.received_at >= {place} AND e.received_at < now() - interval '14 days'"
+                    " AND (e.received_at, e.scope_id, e.scope_seq)"
+                    f" > ({place}, '00000000-0000-0000-0000-000000000000'::uuid, 0)"
+                    " ORDER BY e.received_at, e.scope_id, e.scope_seq LIMIT 100"
+                )
             )
-        )
-    assert "event_expiry_operation" in plan
-    assert "Index Cond" in plan
-    assert "Seq Scan" not in plan
+            assert "event_received" in plan, plan
+            assert "Seq Scan" not in plan, plan
 
 
 # --- the read rows that have their place in the audit chain -----------------------------------------------------------
@@ -400,17 +451,37 @@ def waiting_row(store: Store, age: timedelta, chained_seq: int | None) -> int:
     return int(found)
 
 
+def waiting_ids(store: Store) -> list[int]:
+    return [int(row[0]) for row in store.rows("SELECT id FROM hub.audit_read_wait ORDER BY id")]
+
+
 def test_a_chained_read_row_goes_after_a_day_and_a_waiting_one_stays(store: Store) -> None:
+    """However many rows wait at the head of the table, each statement takes as many chained ones as it asked for."""
     day = timedelta(hours=auditwait.KEEP_HOURS)
-    open_row = waiting_row(store, 30 * day, None)
+    still = [waiting_row(store, 30 * day, None) for _ in range(6)]
     for seq in range(1, 6):
-        waiting_row(store, day + MINUTE * seq, 1_000_000 + seq)
-    young = waiting_row(store, day - MINUTE, 1_000_100)
+        waiting_row(store, day + MINUTE * 10 - MINUTE * seq, 1_000_000 + seq)
+    young = [waiting_row(store, day - MINUTE, 1_000_100), waiting_row(store, timedelta(0), 1_000_101)]
     pool = store.hub.pool
-    assert auditwait.prune(pool, rows=3, statements=1) == 2  # the waiting one is among the three oldest
-    assert auditwait.prune(pool) == 3
+    assert auditwait.prune(pool, rows=2, statements=1) == 2
+    assert auditwait.prune(pool, rows=2) == 3
     assert auditwait.prune(pool) == 0
-    assert [row[0] for row in store.rows("SELECT id FROM hub.audit_read_wait ORDER BY id")] == [open_row, young]
+    assert waiting_ids(store) == [*still, *young]
+
+
+def test_a_first_row_stays_until_its_repeat_row_had_its_turn(store: Store) -> None:
+    """A waiting repeat row names its first row by its ID here, and the rows are chained in the order of their IDs:
+    while no row read a day later has its place, the queue may not have reached the repeat row, however old both are."""
+    first = waiting_row(store, timedelta(days=5), 1_000_001)
+    repeat = waiting_row(store, timedelta(days=5) - 5 * MINUTE, None)
+    pool = store.hub.pool
+    assert auditwait.prune(pool) == 0
+    store.execute("UPDATE hub.audit_read_wait SET chained_seq = 1000002 WHERE id = %s", repeat)
+    assert auditwait.prune(pool) == 0
+    later = waiting_row(store, timedelta(days=3), 1_000_003)
+    assert auditwait.prune(pool) == 2
+    assert waiting_ids(store) == [later]
+    assert first < repeat
 
 
 def test_the_guard_of_the_waiting_rows_lets_only_the_rule_through(store: Store, migrated_db: HubDatabase) -> None:

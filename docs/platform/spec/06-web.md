@@ -3901,6 +3901,9 @@ The detail's params and result are pretty-printed JSON,
 clipped to 20 000 characters with "Show more" and "Download" (`operation-params.json`, `operation-result.json`), built
 only while the detail is open.
 
+An operation whose parameters or result are past their retention says so on its card, in its details and on the page of its result (`operation.expired`), with the days the hub names (`expired_contents`, [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) point 7); what is still stored is shown.
+A conversation that reaches back further than that has one quiet line at its old end (`chat.expired`) with the time from which its reads and tool records are complete (`contents_expired_before` of the task's operations).
+
 ### 5.4a Test runs and logs (KOR-43, ADR-080)
 
 A `test.run` event is a chat card: kind, command, state (running, passed, failed, error, timed out, cancelled), exit

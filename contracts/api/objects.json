@@ -2771,6 +2771,42 @@
             }
           ],
           "description": "the central executor the hub routed the operation to (ADR-538 section 4, step P1, rule E-62); it reports the steps and writes the operation.result event, so a client accepts that event's author when this is set; null: the session's device (device_id) executes it"
+        },
+        "expired_contents": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kept_days": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3650,
+                  "description": "how many days the contents of such an operation are kept"
+                },
+                "parts": {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "params",
+                      "result"
+                    ]
+                  },
+                  "minItems": 1,
+                  "maxItems": 2,
+                  "uniqueItems": true
+                }
+              },
+              "required": [
+                "kept_days",
+                "parts"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "which contents of the operation are past their retention (ADR-3022 point 7), so their events are gone or go with the next passes; null: none; absent from live frames and from an older hub"
         }
       },
       "required": [

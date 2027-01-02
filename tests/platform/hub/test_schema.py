@@ -429,9 +429,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("prune_expired_events",),
             # the wider rules of the same decision: the operations' events (migration
             # 20270101210000_event_retention_rules) and the chained read rows (20270101210100_audit_read_wait_retention)
-            ("operation_event_kept",),
+            ("operation_event_deletable",),
             ("operation_event_expired",),
-            ("prune_expired_operation_events",),
+            ("prune_events_onward",),
             ("audit_read_wait_expired",),
             ("prune_audit_read_wait",),
             # what a read said of a head goes with that head (ADR-4405, migration
@@ -849,9 +849,9 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "event_expired",
         "prune_context_archive",
         "prune_expired_events",
-        "operation_event_kept",  # migration 20270101210000_event_retention_rules
+        "operation_event_deletable",  # migration 20270101210000_event_retention_rules
         "operation_event_expired",
-        "prune_expired_operation_events",
+        "prune_events_onward",
         "audit_read_wait_expired",  # migration 20270101210100_audit_read_wait_retention
         "prune_audit_read_wait",
         "prune_audit_reads",  # ADR-063 addendum of 2026-12-15: only the owner calls it, nobody else is granted it

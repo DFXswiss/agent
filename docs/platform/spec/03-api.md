@@ -3926,6 +3926,8 @@ pointer.
 `GET /v1/tasks/{task}/operations?before=&limit=` (task:read) → `{operations, next_before, total}`, newest first; `total`
 is the number of the task's operations whatever the page, counted up to 10001 (that many or more, #2893); `GET /v1/operations/{id}` (task:read) → operation
 with transitions and the IDs of the `operation.params` / `operation.result` events.
+Both name in `expired_contents` `{kept_days, parts}` which contents of an operation are past their retention ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) point 7), null for none.
+The list names in `contents_expired_before` the time before which such contents and the tool records of sessions are gone, null while the task has no operation that old.
 
 ### 4.8 Credentials
 

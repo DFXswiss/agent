@@ -38,6 +38,17 @@ export interface OperationRow {
    * `operation.result` event; absent or null when the session's device (`device_id`) executes it.
    */
   readonly executor_id?: string | null;
+  /**
+   * Which contents of the operation are past their retention and no longer stored (ADR-3022 point 7), as the hub says
+   * it in its answers; null for none, absent in live frames.
+   */
+  readonly expired_contents?: ExpiredContents | null;
+}
+
+/** `expired_contents` of an operation row: the contents that are gone and how many days they were kept. */
+export interface ExpiredContents {
+  readonly kept_days: number;
+  readonly parts: readonly ('params' | 'result')[];
 }
 
 /** `operation_transition`: `by_id` is the device, null for the hub's decision. */
@@ -57,6 +68,8 @@ export interface OperationsState {
    * frames, so the operation lists are pulled again for each value (push is a hint, pull is the truth).
    */
   readonly round: number;
+  /** Per task the time before which its reads and tool records are no longer stored, as the hub's list names it. */
+  readonly expiredBefore: Readonly<Record<string, string>>;
 }
 
 declare module '../store' {
@@ -67,7 +80,7 @@ declare module '../store' {
 
 export const slice: Slice<'operations'> = {
   name: 'operations',
-  initial: () => ({ rows: {}, transitions: {}, round: 0 }),
+  initial: () => ({ rows: {}, transitions: {}, round: 0, expiredBefore: {} }),
 };
 
 const RANK: Readonly<Record<string, number>> = {
@@ -119,12 +132,21 @@ export function isOperationRow(value: unknown): value is OperationRow {
     ID_FIELDS.every((field) => typeof value[field] === 'string') &&
     NULLABLE_TEXT.every((field) => value[field] === null || typeof value[field] === 'string') &&
     (value.executor_id === undefined || value.executor_id === null || typeof value.executor_id === 'string') &&
+    isExpired(value.expired_contents) &&
     typeof value.retryable === 'boolean' &&
     Number.isSafeInteger(value.attempt) &&
     typeof value.created_at === 'string' &&
     Object.hasOwn(RANK, value.state as string)
   );
 }
+
+const isExpired = (value: unknown): boolean =>
+  value === undefined ||
+  value === null ||
+  (isRecord(value) &&
+    Number.isSafeInteger(value.kept_days) &&
+    Array.isArray(value.parts) &&
+    value.parts.every((part) => part === 'params' || part === 'result'));
 
 export function isOperationTransition(value: unknown): value is OperationTransition {
   return (
@@ -150,6 +172,15 @@ export function putOperations(store: Store, rows: readonly OperationRow[]): void
       changed = true;
     }
     return changed ? { ...state, rows: next } : state;
+  });
+}
+
+/** Stores the time before which the contents of `task` are gone; null: nothing of it is that old. */
+export function putExpiredBefore(store: Store, task: string, before: string | null): void {
+  store.update('operations', (state) => {
+    const { [task]: known, ...rest } = state.expiredBefore;
+    if (before === (known ?? null)) return state;
+    return { ...state, expiredBefore: before === null ? rest : { ...rest, [task]: before } };
   });
 }
 

@@ -1092,7 +1092,7 @@ EXCLUDED: Mapping[str, str] = {
         " computes every step again"
     ),
     "event_expiry_cursor": (
-        "the hub-wide position of the retention of the operations' events (migration"
+        "the hub-wide position of the retention of the events (migration"
         " 20270101210000_event_retention_rules): no org's data; the migration seeds its row (`EXCLUDED_SEEDED`), so a"
         " restored hub looks at its events from the start again"
     ),
@@ -1513,7 +1513,7 @@ EXCLUDED_SEEDED: frozenset[str] = frozenset(
 `20261224093006_subscription_step_fill`: the backfill's cursor at its start; `20261226113000_audit_counts`: the cursor
 of the audit's counts at 0; `20261226213000_fleet_steps`: the cursor of the fleet's steps before its first pass;
 `20261227003000_org_member_span_fill_seed`: the finished cursor of the fill of the membership spans;
-`20270101210000_event_retention_rules`: the position of the retention of the operations' events before its first pass;
+`20270101210000_event_retention_rules`: the position of the retention of the events before its first pass;
 `20261230133000_hub_ci_controller`: when a device's CI controller last asked, the time of the migration): a restore
 target holds that row from its migration, so the restore's emptiness check passes them over, and the row stays as seeded
 but for the audit's cursor, which the restore's step `counts` moves to the last restored row - no export carries

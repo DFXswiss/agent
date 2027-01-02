@@ -11,6 +11,7 @@ import {
   isOperationRow,
   isOperationTransition,
   type OperationRow,
+  putExpiredBefore,
   putOperations,
   putTransitions,
 } from '../store/slices/operations';
@@ -52,13 +53,17 @@ export async function loadOperations(
     !Array.isArray(body.operations) ||
     !body.operations.every(isOperationRow) ||
     !(body.next_before === null || typeof body.next_before === 'string') ||
+    !(body.contents_expired_before == null || typeof body.contents_expired_before === 'string') ||
     !(body.total === undefined || (Number.isSafeInteger(body.total) && (body.total as number) >= 0))
   ) {
     throw new HubError('unavailable', 200);
   }
   // a hub must not slip another task's operation into the list
   const rows = body.operations.filter((row) => row.task_id === task);
-  if (context.store.generation === generation) putOperations(context.store, rows);
+  if (context.store.generation === generation) {
+    putOperations(context.store, rows);
+    putExpiredBefore(context.store, task, body.contents_expired_before ?? null);
+  }
   const total = body.total as number | undefined;
   return { rows, next: body.next_before, total: total ?? null };
 }

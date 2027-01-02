@@ -9,10 +9,10 @@
   "writer": ["SELECT"],
   "notes": {
     "columns": [
-      "how far the retention of the operations' events looked (ADR-3022, migration 20270101210000_event_retention_rules)"
+      "how far the retention looked at the events (ADR-3022, migration 20270101210000_event_retention_rules)"
     ],
     "writer": [
-      "one row the migration seeds; only hub.prune_expired_operation_events moves it"
+      "one row the migration seeds; only hub.prune_events_onward moves it"
     ]
   }
 }

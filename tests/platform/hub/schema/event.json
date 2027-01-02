@@ -39,8 +39,7 @@
     "(task_id, scope_id, scope_seq) INCLUDE (received_at) WHERE (kind = 'prompt'::text)",
     "(scope_id, kind, scope_seq) INCLUDE (epoch)",
     "(task_id, scope_id, kind, scope_seq) INCLUDE (epoch)",
-    "(received_at, scope_id, scope_seq) WHERE (kind = ANY (ARRAY['session.hook'::text, 'platform.read'::text, 'session.tool'::text, 'workvm.run'::text]))",
-    "(received_at, scope_id, scope_seq) WHERE (kind = ANY (ARRAY['operation.params'::text, 'operation.result'::text]))",
+    "(received_at, scope_id, scope_seq) WHERE (kind = ANY (ARRAY['session.hook'::text, 'platform.read'::text]))",
     "(scope_id, ref) WHERE (kind = 'topic.profile'::text)",
     "(task_id, scope_id, ref, scope_seq) WHERE (kind = 'ci.check'::text)",
     "(task_id, scope_id, received_at DESC, scope_seq DESC) WHERE (kind = ANY (ARRAY['task.meta'::text, 'task.fields'::text]))"
@@ -78,7 +77,7 @@
     "indexes": [
       "the responsible person's first task.meta (ADR-1164, migration 20261214162345_event_task_meta_scope)",
       "the next events of a kind of a scope and of a task (ADR-1191, migration 20261224191918_event_kind_order)",
-      "the oldest events of the kinds with a retention, and the parameters and results of operations in the order they were stored (ADR-3022, migration 20270101210300_event_expiry_kinds)",
+      "the oldest events of the kinds with a retention (ADR-3022, migration 20261226200200_event_expiry_index)",
       "the topics of an organization by their ID (ADR-1191, #2893, migration 20261226201844_event_topics)",
       "the CI runs of a task, newest first (ADR-691, LISTS-CI-RUNS, migration 20261227055624_event_ci_runs)",
       "the history of a task by time (LISTS-HUB-PARTS, migration 20261227094623_task_history_indexes)"
