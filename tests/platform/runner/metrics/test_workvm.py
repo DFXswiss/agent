@@ -25,8 +25,11 @@ from agent_runner.vm.lima import LimaError
 from agent_runner.workvm import records, shell
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import WorkVms
-from agent_runner.workvm.service import install
+from agent_runner.workvm.runremains import Reading
+from agent_runner.workvm.service import RUNS_ATTRIBUTE, install
 from agent_runner.workvm.shell import SlotCommand, VmShell
+from agent_runner.workvm.testrun import Store
+from agent_runner.workvm.testrun import TestRuns as Runs
 
 from ..workvm.kit import CHILD, GUEST_DISK_TEXT, PROC_TEXT, SESSION, START, World, session
 from .test_sinks import DEVICE_ID, snapshot
@@ -55,6 +58,25 @@ class Failing:
 
     def list(self) -> list[Any]:
         raise LimaError("lima_failed", "list")
+
+
+def test_what_ended_runs_left_is_the_last_look_s_reading_and_starts_no_look(world: World) -> None:
+    async def body(vms: WorkVms) -> None:
+        context = SimpleNamespace()
+        assert workvm_metrics.run_remains(context) is None  # no test runs were built yet
+        assert not workvm_metrics.reports_run_remains(context)
+        install(context, vms)
+        assert not workvm_metrics.reports_run_remains(context)
+        vms.deps.reports_run_remains = lambda: True
+        assert workvm_metrics.reports_run_remains(context)
+        store = Store(db=vms.deps.db, emit=vms.deps.emit, now=vms.deps.now, log=vms.deps.log)
+        runs = Runs(workvms=vms, store=store)
+        setattr(context, RUNS_ATTRIBUTE, runs)
+        assert workvm_metrics.run_remains(context) is None
+        runs.held.reading = Reading(2, 4096)
+        assert workvm_metrics.run_remains(context) == Reading(2, 4096)
+
+    world.run(body)
 
 
 def test_entries_of_the_live_work_vms(world: World, monkeypatch: pytest.MonkeyPatch) -> None:

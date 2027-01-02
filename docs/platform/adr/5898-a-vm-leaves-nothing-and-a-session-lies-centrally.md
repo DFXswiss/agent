@@ -2,6 +2,7 @@
 
 Status: Accepted (2027-01-02), on the owner's decision of that day (rule [E-112](../KONZEPT.md#e-112)).
 This record decides the target and the order of the steps that reach it; it builds nothing, and each step after the first is a later pull request.
+Step 2 is built by #5940 ([as built](#step-2-as-built-2027-01-02-pull-request-5940)).
 It amends [ADR-059](059-work-vm-on-request.md) (addendum 4: an idle work VM is stopped and keeps its disk on its device).
 It amends section 1 of [ADR-111](111-bounded-hub-storage.md) and the addendum of 2026-12-12 of [ADR-072](072-session-context-resume.md) (a checkpoint holds no workspace, and what git does not hold is lost with the VM).
 It amends section 3 of [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (the agent itself saves its work by committing and pushing) and answers its first open point.
@@ -150,6 +151,33 @@ Steps 5 and 6 need step 4, step 8 needs steps 4 and 7, and steps 9 and 10 need s
 
 The rules documents `CONTRIBUTING.md` and `REVIEW.md` state [E-67](../KONZEPT.md#e-67) as it is built today: work that git does not hold is pushed by the session and not stored by the platform.
 They keep binding every change until a rules pull request of its own changes them, and that pull request is merged before step 4 and step 8 are built.
+
+## Step 2 as built (2027-01-02, pull request #5940)
+
+The inventory is the section "What a test run puts on a device" of [runner-host-inventory.md](../runner-host-inventory.md#what-a-test-run-puts-on-a-device); the behavior is section 12.2f of [spec/13-work-vm.md](../spec/13-work-vm.md).
+
+- **One net below the paths.**
+  Each path of a run keeps removing its own things.
+  Each round of the daemon task `workvm` then lists what lies on the device for a test run, leaves out what a live run or a wanted result holds, removes the rest and looks again.
+  Reason: a repair of each single failing step would still miss the next one, and a remainder must not wait for a restart.
+- **Who holds a thing is registered, not guessed.**
+  A run names its VM and its scratch directory while it uses them, and no age decides.
+  Reason: a wrong guess would delete the VM of a live run, and a time limit would be a number the device decides ([E-76](../KONZEPT.md#e-76)).
+- **Result files stay until `kept_until`.**
+  The archive a run was asked to keep ([ADR-2488](2488-a-test-run-hands-over-result-files.md)) stays on the device of its session for the time the hub names, today a day, and is not counted before.
+  Reason: later runs of the task and `workvm_sync` read it there, and the central store that could hold it comes with step 4; [E-67](../KONZEPT.md#e-67) keeps it out of the hub database.
+  This is the one part of the rule's first point that is still open, and KONZEPT part D names it.
+- **A sealed result of a placed attempt is on its way.**
+  It is not counted before the time the hub named for it.
+- **The end is kept before the VM goes, and the hub hears of it right after.**
+  The deletion of the VM does not wait for the hub's answer: the end is sealed on the device first and is then delivered, also over a restart.
+  Reason: the hard lifetime of a run's VM ([ADR-1849](1849-a-test-or-ci-vm-lives-at-most-90-minutes.md)) must not depend on the connection to the hub.
+  The complete output of a run is stored nowhere, as before (section 12.3 of the same spec).
+- **A reading that is not known is not zero.**
+  Before the runs of the former process are judged, without the volume of the slot homes and after a failed look the device reports nothing.
+- **The rows of ended runs go; the row of a deleted VM stays.**
+  The latter is bookkeeping of identity, size and times and holds nothing of the run's content.
+- **The reading:** `run_remains` with `count` and `bytes` per device in the device list of the Agent API, and the alert `agent-runner-run-remains` above zero.
 
 ## Not decided
 

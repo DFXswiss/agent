@@ -27,7 +27,7 @@ from agent_runner.runplace import seal, stream, target
 from agent_runner.runplace.source import Keys
 from agent_runner.runplace.target import Target
 from agent_runner.sync.http import HubRefusal, HubTransportError
-from agent_runner.workvm import resultfiles
+from agent_runner.workvm import resultfiles, runremains
 from tests.platform.runner.runplace.test_source_bounds import End as Socket
 
 SESSION, TASK, OPERATION, PLACEMENT, SOURCE, OWN, ORG, WG = (
@@ -119,6 +119,7 @@ class Runs:
         self.store = SimpleNamespace(now=lambda: NOW, db=Db())
         # nothing kept and nothing left by a runner before this one
         self.keep = None
+        self.held = runremains.Held()
         self.placed_known, self.placed_news = asyncio.Event(), asyncio.Event()
         self.placed_here: dict[str, Any] = {}
         self.carrying: set[str] = set()
@@ -183,6 +184,29 @@ def make(tmp_path: Path, hub: Hub, *, keys: Keys | None = SOURCE_KEYS, **extra: 
         **extra,
     )
     return made, logs
+
+
+def test_a_target_works_on_an_attempt_until_its_task_ended_or_leaves_it_to_the_next_runner(tmp_path: Path) -> None:
+    """ADR-5898 step 2: what an attempt holds is no remain of an ended run while this says so."""
+
+    async def main() -> None:
+        made, _logs = make(tmp_path, Hub([{}]))
+        assert made.runs.held.placed == made.works_on
+        assert not made.works_on(PLACEMENT)
+        goes = asyncio.Event()
+        made.tasks[PLACEMENT] = task = asyncio.ensure_future(_wait(goes))
+        assert made.works_on(PLACEMENT)
+        goes.set()
+        await task
+        assert not made.works_on(PLACEMENT)
+        made.left.add(PLACEMENT)
+        assert made.works_on(PLACEMENT)
+
+    asyncio.run(main())
+
+
+async def _wait(event: asyncio.Event) -> None:
+    await event.wait()
 
 
 def fields() -> dict[str, object]:

@@ -367,10 +367,10 @@ def remove_scratch(path: Path) -> None:
 
 
 @contextlib.asynccontextmanager
-async def scratch_dir(parent: Path, task_id: str | None) -> AsyncIterator[Path]:
+async def scratch_dir(parent: Path, task_id: str | None, prefix: str | None = None) -> AsyncIterator[Path]:
     """A new private directory below `parent`, removed with its content afterwards (both in the pool); the files
     below it are sealed with the key of the task `task_id` (`make_scratch`, ADR-776 section 2b)."""
-    path = await run(make_scratch, parent, task_id)
+    path = await run(make_scratch, parent, task_id, prefix)
     try:
         yield path
     finally:

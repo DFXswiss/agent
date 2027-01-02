@@ -415,6 +415,12 @@ def directory(tmp_dir: Path) -> Path:
     return Path(tmp_dir).parent / DIRECTORY
 
 
+def run_of(name: str) -> str | None:
+    """The run a kept archive belongs to; None for a file of another kind."""
+    found = _NAME_RE.fullmatch(name)
+    return None if found is None else found.group(1)
+
+
 def _copy(source: Path, target: Path, *, opened: sealfile.Seal | None = None, sealed: str | None = None) -> None:
     """Copy a sealed file: read with `opened` (else the seal of its directory), written with the key of the task
     `sealed` (else the seal of its directory)."""

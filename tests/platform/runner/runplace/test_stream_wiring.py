@@ -21,6 +21,7 @@ from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.runplace import reconcile, stream, wiring
 from agent_runner.runplace.source import Keys, Source
 from agent_runner.runplace.target import Target
+from agent_runner.workvm import runremains
 
 PLACEMENT = "0193002d-0000-7000-8000-0000000000d1"
 
@@ -494,10 +495,12 @@ def test_an_own_devices_keys_come_from_its_organizations_verified_log(monkeypatc
 
 
 def test_the_target_is_built_once_and_only_with_work_vms(monkeypatch: pytest.MonkeyPatch) -> None:
-    runs = SimpleNamespace(workvms=SimpleNamespace(deps=SimpleNamespace(scratch="/tmp/s")))
+    held = runremains.Held()
+    runs = SimpleNamespace(workvms=SimpleNamespace(deps=SimpleNamespace(scratch="/tmp/s")), held=held)
     ctx = context(monkeypatch, runs=runs)
     target = wiring.target_for(ctx)
     assert isinstance(target, Target)
+    assert held.placed == target.works_on
     assert target.client is stream.channel_for(ctx)
     assert wiring.target_for(ctx) is target
     assert wiring.target_for(context(monkeypatch, runs=None)) is None

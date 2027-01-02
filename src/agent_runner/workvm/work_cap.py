@@ -98,6 +98,12 @@ def reports_assignment(desired: Mapping[str, object] | None) -> bool:
     return (desired or {}).get("report_vm_assignment") is True
 
 
+def reports_run_remains(desired: Mapping[str, object] | None) -> bool:
+    """The hub takes what ended test runs left on the device in its metric samples (`report_run_remains` of the device
+    state, ADR-5898 step 2): only then does a sample name it, so an older hub never gets a field it refuses."""
+    return (desired or {}).get("report_run_remains") is True
+
+
 def reports_job_disk(desired: Mapping[str, object] | None) -> bool:
     """The hub takes the disk record of a job in the item `job_memory` (`report_job_disk` of the device state,
     contracts/changes/JOB-DISK.md): only then does the runner ask the work VM for it and name it, so an older hub never

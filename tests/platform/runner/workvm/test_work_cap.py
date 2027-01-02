@@ -117,6 +117,9 @@ def test_the_purpose_comes_from_the_scope_alone() -> None:
     assert not work_cap.reports_purpose({"report_vm_purpose": "true"})
     assert not work_cap.reports_purpose({})
     assert not work_cap.reports_purpose(None)
+    assert work_cap.reports_run_remains({"report_run_remains": True})
+    for desired in ({"report_run_remains": "true"}, {"report_run_remains": False}, {}, None):
+        assert not work_cap.reports_run_remains(desired), desired
     assert {scope for scope in ("task", "session", "browser", "run", "ci", "login") if ONE.holds(scope)} == set(SCOPES)
 
 

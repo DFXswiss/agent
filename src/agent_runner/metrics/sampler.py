@@ -250,6 +250,8 @@ class Sampler:
             vms_broken=len(broken),
             threads=threads.count(),
             memory_bytes=procmem.memory_bytes(),
+            run_remains=workvm.run_remains(context),
+            reports_run_remains=workvm.reports_run_remains(context),
         )
         return Snapshot(
             wall=wall,

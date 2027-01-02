@@ -159,6 +159,12 @@ def testruns_for(context: Any) -> TestRuns | None:
     return None if workvms is None else runs_of(context, workvms)
 
 
+def existing_runs(context: Any) -> TestRuns | None:
+    """The daemon's test runs when they were built already; never builds them."""
+    found = getattr(context, RUNS_ATTRIBUTE, None)
+    return found if isinstance(found, TestRuns) else None
+
+
 def runs_of(context: Any, workvms: WorkVms) -> TestRuns:
     """The daemon's test runs over its work VMs (built once)."""
     found = getattr(context, RUNS_ATTRIBUTE, None)
@@ -1434,6 +1440,20 @@ def allocated_bytes_of(path: Path) -> int | None:
     return allocated_bytes(path)
 
 
+def instance_bytes_of(
+    allocations: SlotAllocations | None, home: Callable[[], Path]
+) -> Callable[[int, Sequence[str]], Mapping[str, int | None]]:
+    """`Deps.instance_bytes`: what the slot's wrapper last answered (`SlotAllocations`; a name asked for the first time
+    is known after its next refresh), in self mode the directories below the runner's own Lima home `home()`."""
+
+    def instance_bytes(slot: int, names: Sequence[str]) -> Mapping[str, int | None]:
+        if allocations is not None:
+            return allocations(slot, names)
+        return {name: allocated_bytes_of(home() / name) for name in names}
+
+    return instance_bytes
+
+
 async def agent_pool_gib(context: Any) -> int:
     """`Deps.agent_pool_gib`: the disk of the ready agent pool VMs of this daemon (`vm.pool.Pool.ready_disk_gib`)."""
     from agent_runner.vm.tasks import manager_for  # noqa: PLC0415 - the VM area builds its manager on first use
@@ -1668,6 +1688,8 @@ def workvms_for(context: Any) -> WorkVms | None:
         work_max_cpus=lambda: work_cap.of(service.env.desired),
         reports_purpose=lambda: work_cap.reports_purpose(service.env.desired),
         reports_assignment=lambda: work_cap.reports_assignment(service.env.desired),
+        reports_run_remains=lambda: work_cap.reports_run_remains(service.env.desired),
+        instance_bytes=instance_bytes_of(allocations, lambda: Path(lima_home(context.host.env))),
         reports_job_disk=lambda: work_cap.reports_job_disk(service.env.desired),
         names_scope=lambda: work_cap.names_scope(service.env.desired),
         run_lifetime=lambda: lifetime.of(service.env.desired),

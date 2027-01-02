@@ -183,6 +183,7 @@ from agent_runner.workvm import (
     resources,
     resultfiles,
     runkeep,
+    runremains,
     sync,
     test_rule,
 )
@@ -594,12 +595,14 @@ class TestRuns:
     """Per operation answered for runs of which nothing says which was the later one, nor which of them started the
     command, the IDs of those runs (`_earlier`)."""
     settled_seconds: float = SETTLED_SECONDS
+    held: runremains.Held = field(default_factory=runremains.Held)
+    """What the runs hold on this device now; everything else of a run is a remain (`remains_pass`)."""
 
     # -- executor ------------------------------------------------------------------------------------------------
 
     async def execute(self, ctx: OperationContext) -> dict[str, Any]:
         # sealed with the task's key (`sealfile`, ADR-776 section 2b)
-        async with bulkio.scratch_dir(self.workvms.deps.scratch, ctx.session.task_id) as scratch:
+        async with self.held.scratch_dir(self.workvms.deps.scratch, ctx.session.task_id) as scratch:
             try:
                 result = await self._resume(ctx, scratch)
                 if result is None:
@@ -842,7 +845,9 @@ class TestRuns:
         try:
             files = Files(ask, policy, exported.parent, given)
             result = await self._run(ctx, active, exported, digest, choice, source=source, files=files)
+            self.held.release(active.run_id)
         except BaseException as error:
+            self.held.release(active.run_id, error)
             active.result.set_exception(error)
             active.result.exception()  # retrieved: a run nobody joined must not warn
             raise
@@ -992,8 +997,11 @@ class TestRuns:
             if vm is None:
                 await self._go_on_placed(ctx, survivor, scratch)
             else:
+                self.held.vms[run.run_id] = vm.id  # no longer held as a survivor
                 await self._go_on_here(survivor, vm, scratch)
+                self.held.release(run.run_id)
         except BaseException as error:
+            self.held.release(run.run_id, error)
             active.result.set_exception(error)
             active.result.exception()  # retrieved: a run nobody joined must not warn
             raise
@@ -1274,9 +1282,11 @@ class TestRuns:
         except lifetime.PolicyMissing:  # never a bound of the device's own (rule E-76): nothing ran
             raise OperationFailed("workvm_unavailable", message=lifetime.MISSING, cause="decision_missing") from None
         begun = self.clock()
-        vm = await self.workvms.obtain(
+        vm = await self.held.obtain(
+            active.run_id,
+            self.workvms,
+            self.store.now(),
             session,
-            scope=RUN_SCOPE,
             cpus=cpus,
             triggered_by=ctx.operation.actor_id,
             credentials=lambda: bool(vault),
@@ -2060,6 +2070,33 @@ class TestRuns:
         await self._operations_pass()
         return 0 if self.files is None else await self.files.sweep()
 
+    async def remains_pass(self) -> runremains.Reading | None:
+        """Remove what ended runs left on this device and read what is still there (`runremains.clear`)."""
+        return await runremains.clear(self)
+
+    async def end_rows(self) -> None:
+        """The rows of the runs whose operation is over go: nothing asks for them any more, and the hub has the run's
+        events. A run without an end (it failed while its end was written) gets one first, so the hub hears of it."""
+        states = runremains.OPEN_STATES
+        over = [row for row in await self._running() if row[16] not in states and row[0] not in self.active]
+        # read again: one that ended between the read and the look at `active` has its end by now
+        still = {row[0] for row in await self._running()} if over else set()
+        for row in over:
+            if row[0] not in still:
+                continue
+            run = self._run_of(row)
+            if row[15] is not None and self.cancel_placement is not None:
+                await self._cancel_placement(run.run_id, row[15])
+            run.result = self._without_end(run, "vm_lost", 0, "", None)
+            await self._end(run, "error", answer=False)
+            self.store.log(f"runner.testrun ended run_id={run.run_id} state=error reason=vm_lost")
+        async with self.store.db.connection() as conn:
+            await conn.execute(
+                "DELETE FROM runner.test_run AS r WHERE r.state <> 'running' AND NOT EXISTS (SELECT 1 FROM"
+                " runner.operation AS o WHERE o.id = r.operation_id AND o.state = ANY(%s))",
+                (list(states),),
+            )
+
     async def _operations_pass(self) -> None:
         """Forget the operations that are over: their kept files go (`runkeep.Folder.sweep`), and a run that went on
         for one of them (its session ended before the pipeline took it up) ends with its VM. No file goes before the
@@ -2214,35 +2251,11 @@ class TestRuns:
             return None
         self.reconcile_held = False
         await self._placed_go_on()
-        async with self.store.db.connection() as conn:
-            cursor = await conn.execute(
-                "SELECT run_id, operation_id::text, session_id::text, task_id::text, org_id::text, wg_id::text, kind,"
-                " command, cwd, size, timeout_seconds, started_at, workvm_id, resources, cpus, placement_id::text,"
-                " (SELECT o.state FROM runner.operation AS o WHERE o.id = operation_id)"
-                " FROM runner.test_run"
-                " WHERE state = 'running' ORDER BY started_at, run_id"
-            )
-            rows = [row for row in await cursor.fetchall() if row[0] not in self.active]
+        rows = [row for row in await self._running() if row[0] not in self.active]
         held = 0
         for row in rows:
-            run_id, operation_id, session_id, task_id, org_id, wg_id = row[:6]
-            kind, command, cwd, size, timeout, at, vm = row[6:13]
-            run = Run(
-                run_id=run_id,
-                operation_id=operation_id,
-                identity=Identity(org_id, wg_id, task_id, session_id),
-                kind=kind,
-                command=command,
-                cwd=cwd,
-                # a run of an older runner names only its size: the cores its VM really had (standard 4, large 8,
-                # xlarge 16; `vm_size.history_cpus`), never a size of today
-                cpus=row[14] if row[14] is not None else vm_size.history_cpus(size),
-                timeout=timeout,
-                started_at=at,
-                ready_ms=0,
-                resources=row[13],  # written when the run started (ADR-390); None for a run of an older runner
-                placement=row[15],
-            )
+            run, vm = self._run_of(row), row[12]
+            run_id = run.run_id
             if await self._goes_on(run, vm, executing=row[16] == "executing"):
                 continue
             outcome = Outcome()
@@ -2253,19 +2266,7 @@ class TestRuns:
                 held += 1
                 continue
             tail, log = salvaged
-            run.result = {
-                "run_id": run_id,
-                "state": "error",
-                "exit_code": None,
-                "duration_ms": max(outcome.duration_ms, int((self.store.now() - at).total_seconds() * 1000)),
-                "ready_ms": 0,
-                "summary": summarize(tail),
-                "log": log,
-                "tail": tail,
-                "reason": RESTART,
-            }
-            if run.resources is not None:
-                run.result["resources"] = run.resources
+            run.result = self._without_end(run, RESTART, outcome.duration_ms, tail, log)
             await self._end(run, "error")
             self.store.log(f"runner.testrun ended run_id={run_id} state=error reason=restart")
         if held:
@@ -2273,6 +2274,59 @@ class TestRuns:
         await self._owe()
         self.settled.set()
         return len(rows)
+
+    async def _running(self) -> list[Any]:
+        """The rows of the runs without an end, the oldest first, each with the state of its operation."""
+        async with self.store.db.connection() as conn:
+            cursor = await conn.execute(
+                "SELECT run_id, operation_id::text, session_id::text, task_id::text, org_id::text, wg_id::text, kind,"
+                " command, cwd, size, timeout_seconds, started_at, workvm_id, resources, cpus, placement_id::text,"
+                " (SELECT o.state FROM runner.operation AS o WHERE o.id = operation_id)"
+                " FROM runner.test_run"
+                " WHERE state = 'running' ORDER BY started_at, run_id"
+            )
+            return list(await cursor.fetchall())
+
+    @staticmethod
+    def _run_of(row: Sequence[Any]) -> Run:
+        """The run of a row of `_running`."""
+        run_id, operation_id, session_id, task_id, org_id, wg_id = row[:6]
+        kind, command, cwd, size, timeout, at = row[6:12]
+        return Run(
+            run_id=run_id,
+            operation_id=operation_id,
+            identity=Identity(org_id, wg_id, task_id, session_id),
+            kind=kind,
+            command=command,
+            cwd=cwd,
+            # a run of an older runner names only its size: the cores its VM really had (standard 4, large 8,
+            # xlarge 16; `vm_size.history_cpus`), never a size of today
+            cpus=row[14] if row[14] is not None else vm_size.history_cpus(size),
+            timeout=timeout,
+            started_at=at,
+            ready_ms=0,
+            resources=row[13],  # written when the run started (ADR-390); None for a run of an older runner
+            placement=row[15],
+        )
+
+    def _without_end(
+        self, run: Run, reason: str, duration_ms: int, tail: str, log: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        """The result of a run nobody saw end."""
+        result: dict[str, Any] = {
+            "run_id": run.run_id,
+            "state": "error",
+            "exit_code": None,
+            "duration_ms": max(duration_ms, int((self.store.now() - run.started_at).total_seconds() * 1000)),
+            "ready_ms": 0,
+            "summary": summarize(tail),
+            "log": log,
+            "tail": tail,
+            "reason": reason,
+        }
+        if run.resources is not None:
+            result["resources"] = run.resources
+        return result
 
     async def _goes_on(self, run: Run, workvm_id: str | None, *, executing: bool) -> bool:
         """Whether a run of the runner before this one goes on (module docstring, "After a restart"): its operation

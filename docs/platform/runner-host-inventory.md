@@ -128,6 +128,26 @@ The runner's plist carried `SoftResourceLimits.NumberOfFiles` since HOT-61, so b
 On the device of the stall of 2026-12-21 (UTC) it did not after the reboot: with the key still in the plist, `kern.maxfiles` was 245760, so the candidate is not supported for that stall, though not refuted ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md), Context, "What the device data prove").
 Pull request #2031 (ML-02, merged, `develop` 3f911fe) removes every launchd limit key of the platform's plists and lets each daemon lower its own limits with `setrlimit` at its start; no plist of the launcher carries one either (ADR-2020 D-2020-12).
 
+## What a test run puts on a device
+
+Read on 2027-01-02 for step 2 of [ADR-5898](adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (rule [E-112](KONZEPT.md#e-112)).
+"Stayed" names the paths on which the item outlived its run before that step; since then `workvm/runremains.py` removes it in the next round of the daemon task `workvm` ([13-work-vm.md](spec/13-work-vm.md) section 12.2f).
+The items go with the runner (ML-12).
+
+| Item | Where | Removed by | Stayed |
+|---|---|---|---|
+| VM: instance, disk, slot, sockets and logs of its Lima directory | `workvm/testrun.py`, `runplace/target.py`, `workvm/manager.py` `delete` | the end of the run or attempt; `sweep` repeats a deletion that Lima refused | until the next restart when the deletion failed before the row was marked `deleting`, and for an attempt taken up after a restart whose result was kept already |
+| Scratch directory: exported workspace, bundle, mirror of the output, collected files | `<runner home>/tmp/test-run-*`, `bulkio.py` `scratch_dir` | the end of the run; the start of the daemon empties `tmp` | until the next start when the removal failed, which nothing reported |
+| Kept files of an operation: workspace, snapshot, begin, tail, result, lost run | `<runner home>/run-files/<task>.<operation>.*`, `workvm/runkeep.py` | the round after the operation ended, and the task's wipe | no path found |
+| Record of a placed attempt | `<runner home>/run-files/<task>.<attempt>.placed`, `workvm/runkeep.py` | the end of the attempt | until the next start when the removal failed |
+| Sealed parts of a placed attempt's files | `<runner home>/run-files/<attempt>.<task>.parts`, `runplace/target.py` | the drop of the attempt's result; one sweep per start | until the next start when the removal failed or the transfer broke off |
+| Sealed result of a placed attempt | `runner.placed_result`, `runplace/target.py` | the source that took it, or the hub's time for it | until the next start when its drop failed |
+| Archive of result files and its row | `<runner home>/run-files/<task>.<run>.tar`, `runner.test_run_files`, `workvm/resultfiles.py` | `kept_until` (ADR-2488), and the task's wipe | kept on purpose until `kept_until`; a file without its row stayed |
+| Row of the run | `runner.test_run`, `workvm/testrun.py` | nothing | always; `running` until the next restart when the end of the run failed |
+| Row of the VM | `runner.workvm`, `workvm/records.py` | nothing | always, `deleted`: bookkeeping without output or file, not counted |
+
+A cache of its own, a socket outside the VM's Lima directory and a log file of its own were not found: a run's VM starts from the work image every VM shares, and the runner writes its lines into its own log.
+
 ## Periodic jobs
 
 | Item | Where | Today on macOS | Target |
