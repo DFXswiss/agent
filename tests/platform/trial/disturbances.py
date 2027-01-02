@@ -521,7 +521,7 @@ NO_PROGRESS = frozenset(
     {
         *(machine.CHECKS_PENDING, machine.CHECKS_HELD, machine.LIGHT_MISSING, machine.RERUN_PENDING),
         *(machine.BASE_RED, machine.SILENT, machine.SESSION_ASKED),
-        *(machine.AUTO_FIX, machine.CONFLICT_LIST, machine.TURN_OPEN, machine.MERGE_UNKNOWN),
+        *(machine.AUTO_FIX, machine.CONFLICT_LIST, machine.TURN_OPEN, machine.MERGE_UNKNOWN, machine.CHANGE_UNREAD),
         *(machine.NO_CHANGE_YET, machine.FORK_HEAD, machine.CARRY_PENDING, machine.REVIEW2_UNREAD),
         *WORKED,
         *READ_REASONS,
@@ -530,8 +530,8 @@ NO_PROGRESS = frozenset(
 """The reasons of the hub that do not show that it knows the end of a check: it waits for one still, it could not read,
 also where the checks only look held (`Facts.light_unread`), it names work somebody does, which may have begun before
 that end, or the machine names it whatever the checks are, as the waits for a conflict, for an open turn, for GitHub's
-merge state and for what the hub is to know of a review. `SESSION_ASKED` stands for every delivered job `ask`, so only
-the job itself shows something (`_comes_after`)."""
+merge state, for the changed files of the head and for what the hub is to know of a review. `SESSION_ASKED` stands for
+every delivered job `ask`, so only the job itself shows something (`_comes_after`)."""
 NEXT_JOBS = (machine.REVIEW_2, machine.CLOSING, machine.FIX_CHECKS)
 """The jobs the hub orders once it knows how the light checks of a head ended."""
 FINISHED = (*machine.JOB_HOLDS, machine.NOT_MERGED)
