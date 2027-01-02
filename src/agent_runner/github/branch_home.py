@@ -19,15 +19,19 @@ chosen (`identity.Resolved.chosen`) and whether the operation itself named it, t
 record the task opened a pull request with here (`records.pull_opener`), which counts until the hub keeps that pull
 request.
 
+Where the branch lives is one fact of the answer, `home`: the repository (`REPOSITORY`) or the fork of the acting account
+(`FORK`). This module concludes it from nothing else, neither from the reason nor from what a fork holds (Review 2 of
+#5252), and an answer without it, of a hub of before the field, is no decision (`NO_HOME`).
+
 An answer with a writer raises `identity.WriterNeeded` with exactly that record: the pre-check runs once more with it,
 or is `repo_read_only` and names it where the acting account was chosen. With the reasons of `GOES_ON` the hub decided
-that the acting account goes on as before.
+that the acting account goes on, and `home` where.
 
 Everything else is no decision, and without one nothing is written and nothing goes to a fork: the operation fails
 visibly (`upstream_error`) and says what is missing and what helps. So it is with a hub that does not know where the
 branch is (`unknown`) or which App reaches the repository (`unread`, and an account named without `installed` true,
 `_writer`), one that names no place because of the missing history (`history`), one that does not know the session
-(`session`), one of before this route (`404`) and one that cannot answer now.
+(`session`), one of before this route (`404`) or of before `home`, and one that cannot answer now.
 """
 
 from __future__ import annotations
@@ -57,10 +61,10 @@ FORK, HERE, WROTE = "fork", "here", "wrote"
 """The facts where the task's own operations wrote a branch, and by which event (`_place`)."""
 MISSING = "missing"
 """The fact that `_place` could not be read: the hub decides what that means, never this module (E-76)."""
-CHOSEN = "chosen"
-"""The reason with which a chosen account opens the pull request of a branch of the repository itself: no fork is looked
-for (`precheck.repo_access`, E-93)."""
-GOES_ON = frozenset({"fork", CHOSEN, "author", "no_writer"})
+REPOSITORY = "repository"
+"""The two values of `home` (module docstring): this and `FORK`. With `REPOSITORY` no fork is looked for
+(`precheck.repo_access`, E-93)."""
+GOES_ON = frozenset({"fork", "chosen", "no_writer"})
 """The reasons of an answer without a writer with which the acting account goes on (`device_writer.REASONS`)."""
 RECORD_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 BOT_RE = re.compile(r"[A-Za-z0-9-]{1,100}\[bot\]")
@@ -72,6 +76,10 @@ BROKEN = "The hub named the account that writes the repository with something th
 NO_ROUTE_TEXT = (
     "This hub does not name the account that writes the repository yet, because it is older than this runner; nothing"
     " was written. Try again once the hub is updated."
+)
+NO_HOME = (
+    "This hub does not say yet where the branch lives, in the repository or in a fork, because it is older than this"
+    " runner; nothing was written. Try again once the hub is updated."
 )
 NO_SESSION = "The hub does not know this session on this device; nothing was written. Try again."
 UNKNOWN = (
@@ -104,8 +112,8 @@ async def writes_here(
 ) -> str | None:
     """`identity.WriterNeeded` when the acting identity may only read `repo` and the hub names the account that writes
     it (module docstring). `branch`: the branch the operation goes on with, None for a new one; `commit`: the commit a
-    push moves it to. Else the reason of `GOES_ON` with which the acting account goes on, None when the hub was not
-    asked because the account writes the repository itself."""
+    push moves it to. Else where the hub says the branch lives (`REPOSITORY`, only for a new pull request, or `FORK`),
+    None when the hub was not asked because the account writes the repository itself."""
     if fork.app_writes_itself(client) or fork.may_push(answer):
         return None
     facts = {"act": "pull" if request.operation.type == PULL_TYPE else "branch"}
@@ -170,8 +178,9 @@ async def _place(request: PrecheckRequest, repo: str, branch: str, commit: str |
 
 
 async def _decided(request: PrecheckRequest, repo: str, facts: Mapping[str, str]) -> identity.Writer | str:
-    """The account the hub names for `facts`, or its reason where it decided that the acting account goes on
-    (`GOES_ON`); without a decision of the hub the operation is refused (module docstring)."""
+    """The account the hub names for `facts`, or where the branch lives while the acting account goes on (`GOES_ON`),
+    `author` for a pull request no account of the workgroup opened; without a decision of the hub the operation is
+    refused (module docstring)."""
     query = {"session": str(request.session.id), **facts}
     if identity.current().chosen:
         query["chosen"] = "1"
@@ -191,8 +200,15 @@ async def _decided(request: PrecheckRequest, repo: str, facts: Mapping[str, str]
     found, reason = answer.get("writer"), answer.get("reason")
     if found is None and reason in UNDECIDED:
         raise CheckFailed("upstream_error", message=UNDECIDED[reason])
-    if found is None and reason in GOES_ON:
-        return str(reason)
+    if facts["act"] == "change":  # no branch is written
+        return "author" if found is None and reason == "author" else _writer(found)
+    if "home" not in answer:
+        raise CheckFailed("upstream_error", message=NO_HOME)
+    home = answer["home"]
+    if found is None and reason in GOES_ON and (home == FORK or (home == REPOSITORY and facts["act"] == "pull")):
+        return str(home)
+    if home != REPOSITORY:  # an account the hub names writes the repository, never a fork
+        raise CheckFailed("upstream_error", message=BROKEN)
     return _writer(found)
 
 

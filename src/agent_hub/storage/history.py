@@ -980,7 +980,13 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
         # whether a branch is in the repository (HOT-33, 20270101060000_core_branch_place): a push to a branch that is
         # there moves only the times
-        "core_branch_place": (Kept(ORG, ("repo_id", "name"), bumped=("at", "pushed_at")),),
+        "core_branch_place": (
+            Kept(
+                ORG,
+                ("repo_id", "name"),
+                bumped=("at", "pushed_at", "pushed_from", "pushed_until", "deleted_from", "deleted_until", "judged_at"),
+            ),
+        ),
         # the red branches (ADR-4679, 20261231070500_core_branch_red): the judge writes only what changed
         "core_branch_head": (Kept(ORG, ("branch_id", "head_sha")),),
         "core_branch_red": (Kept(ORG, ("id",)),),

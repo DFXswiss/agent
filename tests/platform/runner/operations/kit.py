@@ -115,8 +115,10 @@ class OpsHub:
             if (method, target) == ("POST", "/v1/device/operations"):
                 return self.handle(body)
             if method == "GET" and target.startswith("/v1/device/core-writer/"):
-                # no company account writes here: the acting account goes on as it may
-                return 200, {"writer": None, "reason": "author" if "act=change" in target else "no_writer"}
+                # no company account writes here: the acting account goes on as it may, in its fork
+                change = "act=change" in target
+                reason, home = ("author", None) if change else ("no_writer", "fork")
+                return 200, {"writer": None, "reason": reason, "home": home}
             return original(method, target, body)
 
         hub.route = route  # type: ignore[method-assign]

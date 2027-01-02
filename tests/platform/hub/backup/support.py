@@ -603,9 +603,10 @@ class Estate:
             ),
             (
                 # a branch deleted in that repository (HOT-33)
-                "INSERT INTO hub.core_branch_place (repo_id, name, org_id, present, at, pushed_at)"
-                " VALUES (%s, 'gone', %s, false, %s, %s)",
-                (core_repo, org, now, now),
+                "INSERT INTO hub.core_branch_place (repo_id, name, org_id, present, at, pushed_at, pushed_from,"
+                " pushed_until, deleted_from, deleted_until, judged_at)"
+                " VALUES (%s, 'gone', %s, false, %s, %s, %s, %s, %s, %s, %s)",
+                (core_repo, org, *[now] * 7),
             ),
             (
                 # a head of that branch, a red phase that ended and its cause (ADR-4679)

@@ -28,6 +28,7 @@ PENDING = frozenset(
         "pull_record_pull_no_checks_held",
         "merge_request_written_at",
         "pull_overview_unsettled",
+        "core_branch_place_bounds",
         "merge_release_identity",
     }
 )

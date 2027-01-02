@@ -623,12 +623,15 @@ def test_the_pull_request_route_needs_a_fork_with_the_head() -> None:
     ref = ("GET", f"/repos/{FORK}/git/ref/heads/work")
 
     async def body() -> None:
-        async with client({}) as made:
-            assert await fork.pull_route(made, REPO, {"permissions": {"push": True}}, "work") is None
-        async with client({USER: LOGIN, ("GET", f"/repos/{REPO}/forks"): (200, [])}) as made:
-            assert await fork.pull_route(made, REPO, READ_ONLY, "work") is None  # no fork at all
-        async with client({USER: LOGIN, own: (200, A_FORK)}) as made:
-            assert await fork.pull_route(made, REPO, READ_ONLY, "work") is None  # the fork lacks the head
+        forks = ("GET", f"/repos/{REPO}/forks")
+        for answers, missing in (
+            ({USER: LOGIN, forks: (200, [])}, "that account has no fork of it"),
+            ({USER: LOGIN, own: (200, A_FORK)}, f"{FORK} has no branch of that name"),
+        ):
+            async with client(answers) as made:
+                with pytest.raises(CheckFailed, match=missing) as caught:
+                    await fork.pull_route(made, REPO, READ_ONLY, "work")
+                assert caught.value.code == "not_found"
         async with client({USER: LOGIN, own: (200, A_FORK), ref: A_TIP}) as made:
             assert await fork.pull_route(made, REPO, READ_ONLY, "work") == {"repo": FORK, "head": "octo-user:work"}
         async with client({USER: LOGIN, own: (200, A_FORK), ref: (502, "down")}) as made:

@@ -195,7 +195,9 @@ def _hand_on(
         store.count(connection, store.HANDOFF_SKIPPED, store.APP_HOOK, now)
         return True, [], arrival
     _note(stored, payload, now)
-    reads = handoff.hand_off_safely(connection, stored.event, payload, seq, now, count_contained=count_contained)
+    reads = handoff.hand_off_safely(
+        connection, stored.event, payload, seq, now, count_contained=count_contained, received=stored.received_at
+    )
     covered.from_delivery_safely(connection, stored.event, payload, seq, now)
     return True, reads, arrival
 
@@ -212,7 +214,7 @@ def _signs(connection: Any, stored: store.Stored, now: datetime) -> tuple[UUID, 
     if payload is None:
         return ()
     with connection.transaction():
-        return handoff.signs(connection, stored.event, payload, now)
+        return handoff.signs(connection, stored.event, payload, now, received=stored.received_at)
 
 
 def _told(connection: Any, stored: store.Stored, now: datetime) -> list[UUID]:

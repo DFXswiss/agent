@@ -23,7 +23,11 @@ says where the branch is when nothing else does: in the fork of that account, si
 never asks; `login`, the acting GitHub account; `opened`, the record the task's own operation on the device opened the
 pull request with.
 
-**The answer** is `{writer: {identity, login, installed}}` or `{writer: null, reason}`, the first that applies:
+**The answer** is `{writer: {identity, login, installed}, home}` or `{writer: null, reason, home}`. `home` is where the
+branch the operation goes on with lives, decided here and nowhere else (`_home`): `repository`, `fork` (that of the
+acting account), or null where the hub does not know it, and always null for `change`. The device carries exactly it
+out: it never concludes a place from `reason`, and refuses an answer without `home` (Review 2 of #5252). The reasons,
+the first that applies:
 
 - `session`: another device's or an unknown session, or one of a workgroup the device is not assigned to;
 - `fork`: the branch is in a fork and stays there, so no work is split over two branches - the device made it there;
@@ -38,7 +42,9 @@ pull request with.
   branch is (Review 2 of #4995);
 - `author`: no account of the workgroup opened the pull request to change (another person's, the acting account's own
   from its fork, or one neither the hub nor the device knows);
-- `no_writer`: the workgroup has no company account that could write the repository;
+- `no_writer`: the workgroup has no company account that could write the repository. A commit, a push or a new branch
+  then has the fork for its `home`, the only place the acting account can write; a new pull request has the repository,
+  where the hub knows its head there;
 - `unread`: the hub does not know whether one of them could: GitHub never answered what the platform's App reaches, or
   the workgroup may use another App, of whose installation the hub keeps nothing;
 - `unknown`: nothing the hub keeps says whether the head of a new pull request is in the repository, or, outside the
@@ -46,8 +52,8 @@ pull request with.
   that exists; a commit or a push makes it;
 - `history`: the device could not read what the task wrote on another device (`missing`) and an account writes the
   repository. The missing write may be newer than all the hub keeps of the branch, also than an open pull request from
-  the fork, so neither place is named. Without an account that writes the repository the fork is the only way
-  (`no_writer`).
+  the fork, so neither place is named. Without an account that writes the repository the fork is the only way for a
+  commit, a push or a new branch (`no_writer`); the head of a new pull request stays unknown.
 
 With `unread`, `unknown` and `history` the device writes nothing and says so: missing data is a gap to close here,
 never a reason to ask GitHub from a device or to fall back to a fork (E-76, E-93).
@@ -55,8 +61,9 @@ never a reason to ask GitHub from a device or to fall back to a fork (E-76, E-93
 **Where a branch is** (`_Row`): the hub's hand-off keeps the last delivered push or deletion of every branch of a core
 repository (`hub.core_branch_place`, `agent_hub.pulls.handoff`). A write of a task counts until a later deletion, so a
 name used again in a fork alone is not taken for the repository's (Review 2 of #4889); so does `here`, by the time
-`wrote` names (`_here`). Both are compared with GitHub's time of the deletion, not with its delivery (`_LIVE`). Where
-the deliveries do not prove whether a push or a deletion was later, the place is not known, and only a write since then
+`wrote` names (`_here`). Both are compared with the latest time the branch can have been deleted (`_GONE`): GitHub's
+time of the deletion, and for one that names none the time the hub received it. A later push takes nothing from a write
+that is later than every deletion (Review 2 of #5282). Where the deliveries do not prove whether a push or a deletion was later, the place is not known, and only a write since then
 counts. After a push GitHub lists and the hub never stored (`ghmirror.losses`) the kept place is not
 known any more, since that push may have been of this branch. An open pull request from the repository proves its head
 too. Outside the core repositories the mirror names the repository of the head of an open pull request
@@ -100,6 +107,8 @@ from agent_hub.pulls.covered.created import UNREAD
 Connection = psycopg.Connection[Any]
 BRANCH, PULL, CHANGE = "branch", "pull", "change"
 ACTS = (BRANCH, PULL, CHANGE)
+REPOSITORY, FORK = "repository", "fork"
+"""The two values of `home`, where a branch lives."""
 REASONS = ("session", "fork", "chosen", "author", "no_writer", "unread", "unknown", "history")
 APP_ID = identity.load().app_id
 """The platform's own App, read and checked once when the hub starts, never in a request."""
@@ -116,9 +125,16 @@ _ENABLED: LiteralString = (
 """The company records with a GitHub App the session's workgroup may use."""
 _MOVED: LiteralString = "coalesce(b.pushed_at, b.at)"
 """When GitHub took the push or the deletion of the place `b`, by its own time, else when it was delivered."""
-_LIVE: LiteralString = f" AND (b.repo_id IS NULL OR b.present OR h.at >= {_MOVED})"
+_GONE: LiteralString = (
+    "CASE WHEN b.present THEN NULL WHEN b.judged_at = b.at THEN b.deleted_until"
+    " WHEN b.present IS NULL THEN greatest(b.pushed_at, b.at) ELSE coalesce(b.pushed_at, b.at) END"
+)
+"""The latest time the branch of the place `b` can have been deleted in the repository, NULL for one that is there. A row
+a hub of before the bounds wrote last (`judged_at`, `handoff.PLACE`) has only the time of the newest delivery: where that
+hub did not know the order, the later of its two times counts."""
+_LIVE: LiteralString = f" AND (b.repo_id IS NULL OR b.present OR h.at >= {_GONE})"
 """The write `h` of a branch counts: the branch was not deleted in the repository since (`b`, its place), nor may have
-been (`present` null). By GitHub's time: a deletion delivered late takes no write away that was made after it. A write
+been (`_GONE`). By GitHub's time: a deletion delivered late takes no write away that was made after it. A write
 in the second of the deletion counts, so a doubt ends in a refusal of GitHub, never in a fork."""
 _LOST = f"coalesce({losses.newest('r.github_id', "'push'")} >= {_MOVED}, false)"
 """GitHub lists a push since then that the hub never stored: it may have made or deleted the branch."""
@@ -132,7 +148,7 @@ READ = (
     " w.id, w.slug, coalesce(i.read_at IS NOT NULL AND %(name)s = ANY (i.repos), false),"
     f" (w.id IS NOT NULL AND i.read_at IS NULL) OR EXISTS (SELECT 1{_ENABLED} AND a.app_id <> %(app)s),"
     f" o.id, o.slug, CASE WHEN b.present IS NOT NULL AND NOT {_LOST} THEN b.present END,"
-    f" CASE WHEN b.present IS NOT TRUE THEN {_MOVED} END,"
+    f" {_GONE},"
     f" EXISTS (SELECT 1 FROM hub.core_head_write h WHERE h.repo_id = r.id AND h.branch = %(branch)s{_LIVE})"
     " OR EXISTS (SELECT 1 FROM hub.core_pull p JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id"
     "  AND f.number = p.number WHERE p.repo_id = r.id AND p.state = 'open' AND p.head = %(branch)s"
@@ -179,7 +195,7 @@ class _Row:
     """The last delivered push or deletion of the branch in the repository, None without one, after a lost push and
     while the deliveries do not say which of the two was later (`handoff.PLACE`)."""
     deleted: datetime | None
-    """When the branch was deleted, or may have been, by the last delivery kept of it; None while that is a push."""
+    """The latest time the branch can have been deleted there (`_GONE`), None while it is there."""
     written: bool
     """A task's write or an open pull request proves the branch in the repository."""
     outside: str | None
@@ -205,8 +221,8 @@ class Asked:
     opened: UUID | None = None
 
 
-def _named(identity_id: UUID | None, slug: str | None) -> dict[str, Any]:
-    return {"writer": {"identity": str(identity_id), "login": f"{slug}[bot]", "installed": True}}
+def _named(identity_id: UUID | None, slug: str | None, home: str | None) -> dict[str, Any]:
+    return {"writer": {"identity": str(identity_id), "login": f"{slug}[bot]", "installed": True}, "home": home}
 
 
 def _here(row: _Row, asked: Asked) -> bool:
@@ -218,32 +234,49 @@ def _here(row: _Row, asked: Asked) -> bool:
     return asked.wrote.int >> 80 >= row.deleted.timestamp() * 1000
 
 
-def _reason(row: _Row, asked: Asked) -> str | None:
-    """Why no account is named to write the branch asked for, None when one is (module docstring)."""
-    absent = None
-    if not row.reached or row.writer is None:
-        absent = "unread" if row.unread else "no_writer"
-    if asked.missing:  # what the device could not read may be the newest write: nothing else says where the branch is
-        return "fork" if asked.named else absent or "history"
+def _place(row: _Row, asked: Asked) -> str | None:
+    """Where the branch is by what the hub and the device know of it: in the fork, in the repository - also one a commit
+    or a push makes there - or None for the head of a pull request nothing places."""
     here = _here(row, asked)
     there = here or row.written or bool(row.present) or row.outside == "repository"
     gone = asked.act == PULL and row.present is False and not there
     unplaced = not there and (asked.act == PULL or row.outside is not None)
     if asked.fork or (not here and (row.stays or row.outside == "fork" or gone)) or (unplaced and asked.named):
-        return "fork"
-    if asked.act == PULL and asked.chosen and there:
-        return "chosen"
-    if unplaced:
-        return absent or "unknown"
-    return "chosen" if asked.chosen and absent == "unread" else absent
+        return FORK
+    return None if unplaced else REPOSITORY
+
+
+def _home(row: _Row, asked: Asked) -> tuple[str | None, str | None]:
+    """Where the operation finds or makes the branch, None where the hub does not know it, and why no account is named
+    to write it, None when one is (module docstring). The one place that decides it."""
+    absent = None
+    if not row.reached or row.writer is None:
+        absent = "unread" if row.unread else "no_writer"
+    if asked.missing:  # what the device could not read may be the newest write: nothing else says where the branch is
+        place, unknown = FORK if asked.named else None, "history"
+    else:
+        place, unknown = _place(row, asked), "unknown"
+    if place == FORK:
+        return FORK, "fork"
+    if asked.act == BRANCH and absent == "no_writer":  # the acting account can write only its fork
+        return FORK, "no_writer"
+    if place is None:
+        return None, "unread" if absent == "unread" else unknown
+    if asked.act == PULL and (asked.chosen or absent == "no_writer"):  # GitHub lets a reader open it from there
+        return REPOSITORY, "chosen" if asked.chosen else "no_writer"
+    if absent == "unread":
+        return (FORK, "chosen") if asked.chosen else (None, "unread")
+    return REPOSITORY, None
 
 
 def _account(row: _Row, asked: Asked) -> dict[str, Any]:
     """The answer for a session of the device: the account, or why there is none."""
     if asked.act == CHANGE:
-        return {"writer": None, "reason": "author"} if row.opener is None else _named(row.opener, row.opener_slug)
-    reason = _reason(row, asked)
-    return _named(row.writer, row.slug) if reason is None else {"writer": None, "reason": reason}
+        if row.opener is None:
+            return {"writer": None, "reason": "author", "home": None}
+        return _named(row.opener, row.opener_slug, None)
+    home, reason = _home(row, asked)
+    return _named(row.writer, row.slug, home) if reason is None else {"writer": None, "reason": reason, "home": home}
 
 
 def device_writer(connection: Connection, view: DeviceView, device: UUID, repo: str, *, asked: Asked) -> dict[str, Any]:
@@ -262,5 +295,5 @@ def device_writer(connection: Connection, view: DeviceView, device: UUID, repo: 
     found = connection.execute(READ, values).fetchone()
     row = None if found is None else _Row(*found)
     if row is None or not view.reads_wg(row.wg):
-        return {"writer": None, "reason": "session"}
+        return {"writer": None, "reason": "session", "home": None}
     return _account(row, asked)

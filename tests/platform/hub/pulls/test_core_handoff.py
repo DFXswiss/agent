@@ -9,6 +9,7 @@ import threading
 import time
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
+from itertools import permutations
 from types import MappingProxyType
 from typing import Any
 from uuid import UUID
@@ -2791,8 +2792,8 @@ def test_a_push_says_where_its_branch_is_whatever_else_fails(
 
 def test_a_push_and_a_deletion_of_every_branch_say_whether_it_is_there(writer: Connection) -> None:
     """`hub.core_branch_place` (HOT-33 addendum of 2026-12-31): also of a branch that is not listed, in the order GitHub
-    made the pushes in, whatever order they are delivered in. A push counts as later than one without GitHub's time
-    once GitHub made it after the delivery of that one."""
+    made the pushes in, whatever order they are delivered in. One without GitHub's time can have happened until the hub
+    received it: a push then proves the branch once GitHub made it after every deletion."""
     listed(writer)
     gone = "0" * 40
     start = int(FIXED_NOW.timestamp())
@@ -2813,13 +2814,13 @@ def test_a_push_and_a_deletion_of_every_branch_say_whether_it_is_there(writer: C
     moved("work", gone, 3, start + 2)
     assert places()["work"] == (False, 3)
     moved("work", NEW_HEAD, 4, start + 1)  # a push from before the deletion, delivered after it
-    assert places()["work"] == (False, 3)
+    assert places()["work"] == (False, 4)
     moved("work", NEW_HEAD, 5)  # no time of GitHub: nothing says which of the two was later
     assert places()["work"] == (None, 5)
-    moved("work", NEW_HEAD, 6, start + 4)  # nor for one GitHub made before that delivery
-    assert places()["work"] == (None, 5)
-    moved("work", NEW_HEAD, 7, start + 5)  # nor in the second of that delivery
-    assert places()["work"] == (None, 5)
+    moved("work", NEW_HEAD, 6, start + 2)  # nor in the second of the deletion
+    assert places()["work"] == (None, 6)
+    moved("work", NEW_HEAD, 7, start + 3)  # the other push had no time, but this one is later than the deletion
+    assert places()["work"] == (True, 7)
     moved("work", gone, 8, start + 6)
     assert places()["work"] == (False, 8)
     hand(writer, "push", gh.push(double(), "refs/tags/v1", HEAD, NEW_HEAD, 1000))
@@ -2850,9 +2851,10 @@ def test_a_deletion_delivered_late_does_not_erase_a_branch_made_again(writer: Co
     assert moved(gone, NEW_HEAD, 2, pushed) is True  # a second hook's copy
     assert moved(HEAD, gone, 3, pushed) is None
     assert moved(HEAD, gone, 4, pushed) is None
-    if pushed is None:  # a delivery that names a time does not prove the order with one that named none
-        assert moved(HEAD, gone, 5, start + 4) is None
-    assert moved(HEAD, gone, 6, start - 1) is None
+    assert moved(HEAD, gone, 5, start - 1) is None
+    if pushed is None:  # every push was received by 2, so a deletion GitHub made after that is the later one
+        assert moved(HEAD, gone, 6, start + 2) is None
+        assert moved(HEAD, gone, 7, start + 3) is False
     assert moved(NEW_HEAD, gone, 7, start + 5) is False
 
 
@@ -2871,3 +2873,92 @@ def test_an_order_nobody_knows_keeps_the_latest_time_it_can_have(writer: Connect
         hand(writer, "push", payload, at=seconds)
     row = writer.execute("SELECT present, pushed_at FROM hub.core_branch_place").fetchone()
     assert row == (None, FIXED_NOW + timedelta(seconds=20))
+
+
+BOUNDS = "present, pushed_from, pushed_until, deleted_from, deleted_until"
+Delivery = tuple[bool, int | None, int]
+"""A push (True) or a deletion of the branch `work`, GitHub's time of it or None, and when the hub received it."""
+
+
+def delivered(writer: Connection, delivery: Delivery, *, relayed: int | None = None) -> None:
+    there, pushed, seconds = delivery
+    payload = gh.push(double(), "refs/heads/work", HEAD, NEW_HEAD if there else "0" * 40, 1000)
+    repo = {name: value for name, value in payload["repository"].items() if name != "pushed_at"}
+    if pushed is not None:
+        repo["pushed_at"] = int(FIXED_NOW.timestamp()) + pushed
+    now = FIXED_NOW + timedelta(seconds=seconds if relayed is None else relayed)
+    received = None if relayed is None else FIXED_NOW + timedelta(seconds=seconds)
+    handoff.hand_off_safely(writer, "push", {**payload, "repository": repo}, 1, now, received=received)
+
+
+def bounds(writer: Connection) -> tuple[Any, ...]:
+    """Whether the branch is there, and the four bounds in seconds."""
+    found = writer.execute(f"SELECT {BOUNDS} FROM hub.core_branch_place").fetchone()
+    assert found is not None
+    return (found[0], *(None if when is None else int((when - FIXED_NOW).total_seconds()) for when in found[1:]))
+
+
+@pytest.mark.parametrize(
+    ("deliveries", "expected"),
+    [
+        # an untimed push beside a proven deletion, and the later push that proves the branch again
+        (((False, 10, 10), (True, None, 20)), (None, None, 20, 10, 10)),
+        (((False, 10, 10), (True, None, 20), (True, 15, 15)), (True, 15, 20, 10, 10)),
+        # an untimed deletion, and the push GitHub made after the hub had received it
+        (((True, 5, 5), (False, None, 10)), (None, 5, 5, None, 10)),
+        (((True, 5, 5), (False, None, 10), (True, 20, 20)), (True, 20, 20, None, 10)),
+        (((True, 5, 5), (False, None, 10), (True, 10, 11)), (None, 10, 10, None, 10)),
+        # the same second, a second hook's copy, and the deletion after it
+        (((True, 7, 7), (False, 7, 8), (False, 7, 9)), (None, 7, 7, 7, 7)),
+        (((True, 7, 7), (False, 7, 8), (False, 9, 9), (True, None, 8)), (False, 7, 8, 9, 9)),
+        (((False, None, 4), (False, 9, 9)), (False, None, None, 9, 9)),
+    ],
+)
+def test_the_place_of_a_branch_is_the_same_in_whatever_order_its_deliveries_come(
+    writer: Connection, deliveries: tuple[Delivery, ...], expected: tuple[Any, ...]
+) -> None:
+    """Review 2 of #5282: what one delivery proved, no other one takes away, and none counts for more by its order."""
+    listed(writer)
+    for order in permutations(deliveries):
+        writer.execute("DELETE FROM hub.core_branch_place")
+        for delivery in order:
+            delivered(writer, delivery)
+        assert bounds(writer) == expected
+
+
+def test_a_delivery_without_githubs_time_counts_from_when_the_hub_received_it(writer: Connection) -> None:
+    """Review 2 of #5282: pushed at 10, deleted and received at 12, made again by a task at 15, and relayed at 20. With
+    the time of the relay the write of 15 would count as older than the deletion."""
+    listed(writer)
+    delivered(writer, (True, 10, 10))
+    delivered(writer, (False, None, 12), relayed=20)
+    assert bounds(writer) == (None, 10, 10, None, 12)
+
+
+@pytest.mark.parametrize(
+    ("kept", "pushed", "delivery", "expected"),
+    [
+        (None, 10, (True, 15, 30), (None, 15, 20, None, 20)),
+        (None, 10, (True, 21, 30), (True, 21, 21, None, 20)),
+        (None, 10, (False, 21, 30), (False, None, 20, 21, 21)),
+        (True, 10, (False, 11, 30), (False, 10, 10, 11, 11)),
+        (True, None, (False, 15, 30), (None, None, 20, 15, 15)),
+        (False, 10, (True, 11, 30), (True, 11, 11, 10, 10)),
+        (False, None, (True, 15, 30), (None, 15, 15, None, 20)),
+    ],
+)
+def test_the_first_delivery_after_a_hub_of_before_the_bounds_takes_them_from_its_row(
+    writer: Connection, kept: bool | None, pushed: int | None, delivery: Delivery, expected: tuple[Any, ...]
+) -> None:
+    """A hub of before writes `present`, `at` and `pushed_at` alone, also over a row that had bounds (a release in
+    steps): they are taken from it, never from what the row had before."""
+    listed(writer)
+    delivered(writer, (False, 1, 1))
+    delivered(writer, (True, None, 2))
+    when = None if pushed is None else FIXED_NOW + timedelta(seconds=pushed)
+    writer.execute(
+        "UPDATE hub.core_branch_place SET present = %s, at = %s, pushed_at = %s",
+        (kept, FIXED_NOW + timedelta(seconds=20), when),
+    )
+    delivered(writer, delivery)
+    assert bounds(writer) == expected
