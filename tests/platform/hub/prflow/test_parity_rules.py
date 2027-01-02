@@ -364,6 +364,57 @@ def test_a_second_start_after_a_time_limit_is_whole_without_what_had_passed_or_s
     assert _judged("ci_dispatch", every) == [("agree", "own_write")]
 
 
+LOST = "cancelled"
+OWN_START, IN_PART = ("agree", "own_write"), ("unexplained", "partly_followed")
+FURTHER_STARTS: dict[str, tuple[tuple[Run, ...], tuple[str, str]]] = {
+    "it ran once": ((_run(50, ONE, -20, -10, LOST),), IN_PART),
+    "it ran twice": ((_run(49, ONE, -40, -30, LOST), _run(50, ONE, -20, -10, LOST)), OWN_START),
+    "one run had two attempts": (
+        (_run(50, ONE, -40, -30, LOST), _run(50, ONE, -40, -10, LOST, attempt=2)),
+        OWN_START,
+    ),
+    "only the second attempt is kept": ((_run(50, ONE, -40, -10, LOST, attempt=2),), OWN_START),
+    "its third attempt was skipped": (
+        (
+            _run(50, ONE, -40, -30, LOST),
+            _run(50, ONE, -40, -10, LOST, attempt=2),
+            _run(50, ONE, -40, -5, "skipped", attempt=3),
+        ),
+        OWN_START,
+    ),
+    "its second run had no job": (
+        (_run(49, ONE, -40, -30, LOST), _run(50, ONE, -20, -10, "startup_failure")),
+        IN_PART,
+    ),
+    "an older run still ran": ((_run(48, ONE, -40, 10), _run(49, ONE, -20, -10, LOST)), OWN_START),
+    "an older run may have had no job yet": (
+        (_run(48, ONE, -40, 10, attempt=2), _run(49, ONE, -20, -10, LOST)),
+        ("not_judged", "event_not_kept"),
+    ),
+    "nobody knows when the second one was made": (
+        (_run(49, ONE, -40, -30, LOST), replace(_run(50, ONE, -20, 10), created_at=None)),
+        ("not_judged", "event_not_kept"),
+    ),
+}
+
+
+@pytest.mark.parametrize("name", FURTHER_STARTS)
+def test_the_further_start_of_a_head_is_whole_without_what_ran_more_than_once(name: str) -> None:
+    """`check_details.RETRIED`: the further start leaves such a workflow out. Red before: the comparison expected a run
+    of it, so the start was `partly_followed`. The first second start still has to send it."""
+    before, expected = FURTHER_STARTS[name]
+    detail = {"cycle": "0", "records": "true", "reason": "time_limit"}
+    further = Intent("ci_recover", A, AT, "live", {**detail, plan.PROVEN: AT.isoformat()}, frozenset({"done"}))
+    only = _run(61, TWO, 1, 5, dispatched=True)
+    history = _history("ci_dispatch", {"intents": (further,), "runs": (*before, only)})
+    assert _judged("ci_dispatch", history) == [expected]
+    every = replace(history, runs=(*(history.runs or ()), _run(60, ONE, 1, 5, dispatched=True)))
+    assert _judged("ci_dispatch", every) == [OWN_START]
+    if expected == OWN_START:
+        first = _history("ci_dispatch", {"intents": (replace(further, detail=detail),), "runs": (*before, only)})
+        assert _judged("ci_dispatch", first) == [IN_PART]
+
+
 @pytest.mark.parametrize("records", ["true", "false"])
 def test_a_workflow_that_may_have_run_before_proves_nothing_of_a_start_of_the_records(records: str) -> None:
     """The start leaves out what ran before (`live._ran`). A run of the pull request without a kept begin may be such a
@@ -758,6 +809,12 @@ def _green(minutes: float) -> Rows:
     return {"runs": _both(-250, minutes)}
 
 
+def _restart(**more: str) -> Rows:
+    """A start after a time limit at minute 0: the first of a head, or with `plan.PROVEN` the further one."""
+    detail = {"cycle": "0", "records": "true", "reason": "time_limit", **more}
+    return {"intents": (Intent("ci_recover", A, _at(0), detail=detail),)}
+
+
 @dataclass(frozen=True)
 class Begin:
     """What makes the state of an order stand from minute 0 on."""
@@ -793,6 +850,21 @@ BEGINS: dict[str, Begin] = {
     "fix_checks: the re-run": Begin(
         "fix_checks",
         _merge(CLEAN, _red(-100), {"intents": (Intent("ci_rerun", A, _at(0)),)}),
+        parity.PASS,
+        parity.RERUN_WAIT,
+        person=False,
+    ),
+    # red before: the planner may wait for the proof of a further start, and the comparison ended the wait before that
+    "fix_checks: the second start": Begin(
+        "fix_checks",
+        _merge(CLEAN, _red(-100), _restart()),
+        parity.PASS,
+        timedelta(seconds=plan.RERUN_WAIT_SECONDS + plan.CI_WAIT_SECONDS),
+        person=False,
+    ),
+    "fix_checks: the further start": Begin(
+        "fix_checks",
+        _merge(CLEAN, _red(-100), _restart(**{plan.PROVEN: AT.isoformat()})),
         parity.PASS,
         parity.RERUN_WAIT,
         person=False,

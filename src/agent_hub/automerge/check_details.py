@@ -22,7 +22,8 @@ conditions (`agent_hub.mergepolicy.tree`); no part of auto-merge's facts key or 
   a workflow run, here, above and below: one that names none stops no workflow.
 - `first_loss`: true, and only there, when each workflow whose newest run with a job lost a check run that way, but
   those of `running` and `retried`, ran once on the head: none of them was started once more yet
-  (`agent_hub.prflow.plan._restarted`). Each attempt of a run counts, and one without a job does not (`_times`).
+  (`agent_hub.prflow.plan._restarted`). Each attempt of a run counts, but for its last one when that had no job
+  (`_times`): a run that was skipped decides nothing beside one that was not, yet its earlier attempts count.
 - `retried`: the other workflows that ran more than once on the head, counted in the same way, by their path, under the
   same condition: neither passed nor running, so each had its second run. An ended check run without a suite is tied to
   none of them, so `first_loss` cannot tell; the further start of the head leaves them out
@@ -111,7 +112,8 @@ def not_started(
 def _times(runs: Sequence[Mapping[str, Any]]) -> int:
     """How often a workflow ran by its `runs` of the head: every attempt of a run counts, since GitHub keeps a re-run
     under the run it repeats, but for the last one of a run that ended without a job (`checks.without_job`): nothing
-    ran. A run whose attempt did not read counts once."""
+    ran. What became of an earlier attempt the list of runs does not say, so each of them counts. A run whose attempt
+    did not read has one."""
     return sum((checks.github_id(run.get("attempt")) or 1) - checks.without_job(run) for run in runs)
 
 
@@ -125,14 +127,14 @@ def with_workflows(
         return details
     # without a suite nothing ties a check run to a workflow: two missing IDs are no match
     stopped = {run["suite"] for run in runs if run["id"] in ended and run["suite"] is not None}
-    worked = [run for run in workflow_runs if not checks.skipped(run)]
     passed: list[str] = []
     running: list[str] = []
     retried: list[str] = []
     lost: list[int] = []  # of each workflow an end stopped, how often it ran (`_times`)
-    for path in sorted({str(run["path"]) for run in worked}):
-        own = [run for run in worked if run["path"] == path]
-        last = checks.latest(own)  # each one that may be the newest, as `checks.workflows_state` judges them
+    for path in sorted({str(run["path"]) for run in workflow_runs if _times([run])}):
+        own = [run for run in workflow_runs if run["path"] == path]
+        # each one that may be the newest, as `checks.workflows_state` judges them
+        last = checks.latest([run for run in own if not checks.skipped(run)] or own)
         if any(run["status"] != "completed" and run["suite"] not in stopped for run in last):
             running.append(path)  # also beside a stopped one: a start would run it twice
         elif any(run["suite"] in stopped for run in last):

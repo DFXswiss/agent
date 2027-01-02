@@ -62,7 +62,7 @@ and since when (`_views`). `PLANNED` says of every kind and status whether the p
   hub repeats after an answer that may pass (`refused:again`) sends only the workflows that lack one, so the runs since
   the claim of the first of those attempts count, but for a start marked `records` (`_since`), which leaves out every
   workflow that had a run of the head before it, the second one after a time limit every one that had passed or still
-  ran (`_ran`).
+  ran, and the further one of a head also every one that had run more than once (`_ran`).
   A run whose event the mirror does not keep may be such a run or not, as may one without a kept begin: it proves no
   agreement and no difference (`event_not_kept`), and only a light workflow without any run says that the start did not
   follow whole.
@@ -146,7 +146,8 @@ A re-run the hub does not send itself is the coordinator's order as well, so one
   invalid Review 2), until the next Review 2, also past the merge; no wait.
 - `fix_checks`: since the last of the clean Review 1, the red light check and the recorded retry, until the next light
   run. It waits `RERUN_WAIT_SECONDS` after every retry, whether or not the retry is red again already: no assessor sets
-  `Assessment.light_red_after_rerun`. Where the retries are a person's there is no retry and no wait. For missing rows
+  `Assessment.light_red_after_rerun`. After the first second start of a head it may wait `CI_WAIT_SECONDS` longer
+  (`_waited`). Where the retries are a person's there is no retry and no wait. For missing rows
   of the heavy runs it is a step of its own (`_for_rows`): since the last of the clean Review 1 and the green light
   checks while the planner's status names the rows, without a retry and a wait.
 - `conflict`: since GitHub reported the conflict until it reported none; no wait.
@@ -188,11 +189,12 @@ from itertools import product
 from math import prod
 from typing import NamedTuple
 
+from agent_hub.automerge.rules import checks
 from agent_hub.coordinator import machine
 
 from . import parity_waits
 from .parity_waits import Drive
-from .plan import HEAVY_ROWS, NO_CHANGE, PENDING, RERUN_WAIT_SECONDS, RERUNS, TIME_LIMIT
+from .plan import CI_WAIT_SECONDS, HEAVY_ROWS, NO_CHANGE, PENDING, PROVEN, RERUN_WAIT_SECONDS, RERUNS, TIME_LIMIT
 from .runs import CLOCKS as CLAIM_CLOCKS
 from .runs import RED
 
@@ -362,6 +364,8 @@ BEGAN = timedelta(seconds=60)
 takes at most about its interval (`parity_waits.PASS` is twice that: a wait begins up to a pass late as well)."""
 RERUN_WAIT = timedelta(seconds=RERUN_WAIT_SECONDS)
 """How long the planner waits for a re-run before it orders the fix."""
+PROOF_WAIT = timedelta(seconds=CI_WAIT_SECONDS)
+"""How much longer it may wait after the first second start of a head (`_waited`)."""
 OFF_ROUTE = ("not_a_route_of_the_chain", "back_merge_of_long_lived_branch")
 """The statuses of a pull request the planner sees on no route (`routes.classify`; a test keeps them equal)."""
 PASSED = (
@@ -1610,9 +1614,15 @@ def _retries(history: History, head: str, at: datetime) -> list[Intent]:
 def _waited(retries: Iterable[Intent]) -> list[datetime]:
     """Until when the planner waits for each retry before it orders the fix. It waits however soon the retry is red
     again. The wait begins when the retry was sent; only of one the hub sends itself and no row says it claimed, when
-    it last could be."""
-    known = [(i.sent if i.mode == "shadow" or i.claimed is not None else i.expires) for i in retries]
-    return [at + RERUN_WAIT for at in known]
+    it last could be. After the first second start of a head (`TIME_LIMIT`) it may wait `PROOF_WAIT` longer, for facts
+    that prove what a further one (`PROVEN`) is to start (`plan._restarted`). No row keeps whether they did, so that
+    wait counts as the longer one."""
+    return [
+        (i.sent if i.mode == "shadow" or i.claimed is not None else i.expires)
+        + RERUN_WAIT
+        + (PROOF_WAIT if _reason(i) == TIME_LIMIT and PROVEN not in i.detail else timedelta())
+        for i in retries
+    ]
 
 
 def _state(history: History, kind: str, head: str, at: datetime) -> Span:
@@ -1821,14 +1831,18 @@ def _undated_starts(history: History, runs: Iterable[Run]) -> list[Case]:
 def _ran(runs: Iterable[Run], intent: Intent, since: datetime) -> tuple[set[str], set[str]]:
     """The light workflows with a run of the head from before `since`, which a start marked `records` leaves out
     (`live._ran`), and those with one that may be from before; none for any other start. The second one after a time
-    limit leaves out only those that had passed or still ran (`_kept_going`)."""
+    limit leaves out only those that had passed or still ran (`_kept_going`), the further one of a head (`PROVEN`) also
+    those that had run more than once (`_ran_again`). That one is sent only while no workflow that lost such a run again
+    is known, so each that ran more than once is one it leaves out (`check_details.RETRIED`)."""
     if intent.detail.get("records") != "true":
         return set(), set()
     known = [run for run in runs if run.head == intent.head]
     if _reason(intent) is not None:
+        rules = (_kept_going, _ran_again) if PROVEN in intent.detail else (_kept_going,)
         files = {run.file for run in known}
-        said = {file: _kept_going([run for run in known if run.file == file], since) for file in files}
-        return {file for file in files if said[file]}, {file for file in files if said[file] is None}
+        said = {file: {rule([run for run in known if run.file == file], since) for rule in rules} for file in files}
+        surely = {file for file in files if True in said[file]}
+        return surely, {file for file in files if None in said[file]} - surely
     left = {run.file for run in known if run.made.by < since}
     return left, {run.file for run in known if run.made.known is None} - left
 
@@ -1852,6 +1866,24 @@ def _kept_going(runs: Iterable[Run], since: datetime) -> bool | None:
             # an attempt nobody kept lies before the next one, and may have ended red by then
             said |= {False} if later and later[0].attempt > (over[-1].attempt if over else 0) + 1 else set()
     return None if len(said) > 1 else said == {True}
+
+
+def _ran_again(runs: Iterable[Run], since: datetime) -> bool | None:
+    """The workflow of the `runs` on a head had run more than once before `since`, counted as the hub's facts count it
+    (`check_details._times`): every attempt of a run, but for its last one when that had no job. None where the kept
+    rows do not tell: whether a run was there or a further attempt had begun by then, or what became of an attempt
+    nobody kept."""
+    least = most = 0
+    for own in _tries(run for run in runs if run.made.until(since) is not False).values():
+        over = [run for run in own if run.status == "completed" and run.ended < since]
+        later = own[len(over) :]
+        count = int(own[0].attempt == 1)  # its first attempt still ran
+        if over:
+            last = {"status": over[-1].status, "conclusion": over[-1].conclusion}
+            count = over[-1].attempt - checks.without_job(last)
+        least += count if own[0].made.until(since) else 0
+        most += later[0].attempt if later else count
+    return None if least <= 1 < most else least > 1
 
 
 def _start(history: History, intent: Intent, files: Set[str], *, maybe: bool, whole: bool) -> tuple[str, str]:
