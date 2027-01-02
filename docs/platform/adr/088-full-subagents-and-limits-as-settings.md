@@ -10,7 +10,7 @@ Until then this decision holds as written.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the idle time of a session (`SESSION_IDLE_SECONDS`) is the hub's `idle.session_s`, sent in the device state's `decisions`.
 Superseded for the target design by [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): section 1, "A child lives until its main agent ends it".
 A child is ended once the turn of its newest instruction ended and settled and its result reached the parent, and a further instruction starts a successor from the child's archive at the hub.
-Section 1 marks each sentence this replaces, and it describes the built state until steps 2 to 7 of ADR-5806 are merged.
+Section 1 marks the main sentences this replaces, and it describes the built state until steps 2 to 7 of ADR-5806 are merged.
 
 - [KONZEPT](../KONZEPT.md): [Idee 26](../KONZEPT.md#k-idee-26), [A1](../KONZEPT.md#a-1), [A5](../KONZEPT.md#a-5), [A10](../KONZEPT.md#a-10), [A14](../KONZEPT.md#a-14), [E-02](../KONZEPT.md#e-02), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no

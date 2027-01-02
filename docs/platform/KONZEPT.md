@@ -3216,6 +3216,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Auslastung in Prozent entscheidet nur noch bei gleicher Belegung, und an die Stelle der kleinsten Geräte-ID tritt eine feste Reihum-Folge, sodass gleiche Geräte abwechselnd drankommen.
   Gleichzeitige Anfragen werden nacheinander gezählt und landen nicht alle auf einem Gerät.
   Ruhende Sessions ziehen über den Umzug von ADR-631 auf ein deutlich weniger belegtes Gerät, nie eine laufende Runde, eine laufende Arbeits-VM oder gebundene Arbeit.
+  **Geändert durch [E-109](#e-109)** (2027-01-02): Once nothing rests, no resting session moves; only the start of a successor is placed.
   Umsetzung: [ADR-1452](adr/1452-all-work-symmetric-across-eligible-runners.md); der Satz „Nichts anderes bestimmt die Reihenfolge“ oben gilt seither nur noch für die Auslastung unter Geräten gleicher Belegung.
 - **Umsetzung:** umgesetzt – [ADR-819](adr/819-one-load-score-per-device.md), geändert durch [ADR-1452](adr/1452-all-work-symmetric-across-eligible-runners.md) (siehe „Geändert am 2026-12-16“).
   Der Runner misst bei jedem
@@ -4314,6 +4315,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Arbeit eines Monitors (ein Weckruf, ein fälliger Lauf, eine Nachricht an den gehosteten Orchestrator) wartet nicht auf diese Frist: Eine ruhende Session mit solcher Arbeit zieht sofort um.
      Der Umzug wartet, bis der Checkpoint ihres letzten Arbeitsschritts vollständig ist, höchstens zehn Minuten (`agent_hub.failover.outdated.CHECKPOINT_WAIT`), und die Nachfolgerin stellt genau diesen wieder her.
      Was dort läuft, wird nicht beendet.
+     **Geändert durch [E-109](#e-109)** (2027-01-02): Once nothing rests, no resting session stays on or moves off such a device; a follow-up starts a successor on a device with the minimum version.
      Arbeit ohne anderes Gerät wartet sichtbar mit `device_outdated` und wird nie auf das alte Gerät gelegt.
   4. **Sichtbar.**
      Die Gerätelisten zeigen `below_minimum_version` mit der laufenden und der erwarteten Version.
@@ -5057,6 +5059,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     A person's attached terminal holds the end while it is attached.
   - **Every agent program is treated the same** ([E-81](#e-81), [E-100](#e-100)).
     A program that cannot restore a conversation yet starts fresh with a reported note, until it can.
+    That note is a defect to be closed and no second rule for that program.
   - Neither the rule nor any step towards it has a feature switch.
 - **Not decided:**
   - What happens when the final export reports unsaved files: the end waits, one ordered turn commits and pushes, or the agent ends with the loss named.
@@ -5064,14 +5067,16 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - How long the archives of children stay at the hub.
   - Whether reopening a window on an ended agent starts a successor.
   - The time between the end of a turn and the end of a main session, until the cost of a restore is measured.
+  - How the final archive of the hosted orchestrator's session is sealed; this point was found while ADR-5806 was written and is no part of the decision.
 - **Bezug:** Changes interpretation [A10](#a-10): a subagent no longer keeps running after its turn; a further instruction reaches a successor that continues its conversation.
-  Keeps [Idee 26](#k-idee-26) and [Idee 40](#k-idee-40): the successor continues the original conversation with its complete history, on any suitable VM, and never from a summary.
+  Keeps [Idee 26](#k-idee-26), [Idee 40](#k-idee-40) and [Idee 43](#k-idee-43): the successor continues the original conversation with its complete history, on any suitable VM, and never from a summary.
+  Carries [Idee 39](#k-idee-39) further: the process ends and its sandbox is released with the end of each agent, not only at the confirmed close of the task, and logs, results and context stay.
   Carries [E-62](#e-62) and [E-78](#e-78) further: a runner device holds nothing of an agent that has ended, not only nothing of a closed task.
   Keeps [E-66](#e-66), [E-67](#e-67) and [E-76](#e-76) as read above.
   Changes the sentence of [E-56](#e-56) on a terminal attached to the pane of a subagent: it no longer holds a pause, it holds the end.
   Changes [E-71](#e-71) and [E-89](#e-89) where they move or continue a resting session: once nothing rests, only the start of a successor is placed.
   Keeps [E-106](#e-106): an ended agent is shown as ended, and a follow-up the hub has ordered is shown as a wait with its cause.
-- **Umsetzung:** offen – [ADR-5806](adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) names the ten ordered steps, each a later pull request; the pull request of this entry, #5806, brings the rule texts only.
+- **Umsetzung:** offen – [ADR-5806](adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) names ten ordered steps: step 1 is the pull request of this entry, #5806, which brings the rule texts only, and steps 2 to 10 are later pull requests.
   The built state still lets agents rest, see [Offene Abweichungen](#d-offen).
 
 <a id="regel-pull-request-records"></a>

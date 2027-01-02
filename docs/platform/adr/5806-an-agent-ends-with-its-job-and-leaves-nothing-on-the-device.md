@@ -1,7 +1,7 @@
 # ADR-5806: An agent ends with its job and leaves nothing on the device
 
 Status: Accepted (2027-01-02), on the owner's decision of that day (rule [E-109](../KONZEPT.md#e-109)).
-This record decides the target and the order of the steps that reach it; it builds nothing, and each step is a later pull request.
+This record decides the target and the order of the steps that reach it; it builds nothing, and each step after the first is a later pull request.
 It supersedes, for the target design, section 1 of [ADR-088](088-full-subagents-and-limits-as-settings.md) (a child lives until its main agent ends it).
 It amends [ADR-072](072-session-context-resume.md) (sections 1, 4 and 6) and [ADR-364](364-vms-on-demand-the-real-host-is-the-only-limit.md) (addendum 1, point 7).
 It amends the pauses of [ADR-4686](4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md) (section 3 and its bounds), [ADR-062](062-prepaid-credit-and-usage-billing.md) (section 6) and [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) (section 4).
@@ -11,7 +11,7 @@ Each of them carries its amendment of 2027-01-02, and each keeps describing the 
 - [KONZEPT](../KONZEPT.md): [E-109](../KONZEPT.md#e-109), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-81](../KONZEPT.md#e-81), [E-100](../KONZEPT.md#e-100), [E-106](../KONZEPT.md#e-106)
 - Deviates from DESIGN.md: no
 - Summary: An agent gets a job, does it and is ended by the hub; its conversation and its result lie in an archive at the hub, the runner device is left as it was before the agent started, nothing is paused, and a follow-up starts a new agent from the archive.
-  The record names ten ordered steps, each a later pull request and none behind a feature switch.
+  The record names ten ordered steps, none behind a feature switch.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -25,7 +25,7 @@ Most of these agents never got a second job, and what they left behind filled th
 Measured on 2027-01-01 and 2027-01-02:
 
 - Of 856 failed sessions, 437 were subagents that had delivered their result and then sat idle until the 8-hour runtime limit of their unit ended them as failed.
-  In the count of their turns, 333 of 411 had exactly one turn.
+  Of the 411 of them whose turns were counted, 333 had exactly one turn.
 - Of 95 subagents of one task, 53 ended regularly.
   These 53 lived a median of 596 minutes after the end of their last turn, and 90 % of them up to 1,594 minutes.
   None of them was ended right after its job.
@@ -158,11 +158,11 @@ Each step names what can be measured once it is deployed.
 
 ## What this record changes in earlier texts
 
-Each text below carries an amendment of 2027-01-02 in its own form, with the sentence it replaces.
+Each text below carries an amendment of 2027-01-02 in its own form, at the sentence it replaces or in its header.
 Until the named step is merged, the text describes the built state.
 
 - [ADR-088](088-full-subagents-and-limits-as-settings.md) section 1: a child is not ended after its turn, is suspended when idle and is resumed by the next instruction.
-  Superseded for the target design; steps 2 to 6 build the change.
+  Superseded for the target design; steps 2 to 7 build the change.
 - [ADR-072](072-session-context-resume.md) sections 1, 4 and 6: the fast path of an idle or suspended session on the same VM, no checkpoint for subagent sessions, and one checkpoint kept per task.
   Every agent gets a final archive, kept per conversation; steps 4, 5 and 8.
 - [ADR-364](364-vms-on-demand-the-real-host-is-the-only-limit.md) addendum 1, point 7: the refusal `vm_full` for a resume tied to its VM.

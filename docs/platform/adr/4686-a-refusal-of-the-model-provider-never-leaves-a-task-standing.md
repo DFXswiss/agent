@@ -136,9 +136,9 @@ Its wait becomes an end with an archive, and the hub orders the continuation, wh
   The hub still sends `child_login` for the runners that do not know the schedule.
 - The unit of a subagent runs 8 hours at most, and its end would lose the turn and the queued instructions.
   A subagent that waits for its next try is therefore suspended after 7 of these hours and resumed in a new unit once the try is due (`agent_runner.subagents.turns.Turns.rest_waiting`, `wake_child`).
-  (Amended 2027-01-02 by [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md), rule [E-109](../KONZEPT.md#e-109):) this sentence is replaced for the target design.
-  The waiting subagent is ended with its archive at the hub, neither its turn nor the instructions behind it are lost, and the hub orders the continuation once the try is due.
   It is not resumed while its access order waits or names no access, because the resume would fail it.
+  (Amended 2027-01-02 by [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md), rule [E-109](../KONZEPT.md#e-109):) these two sentences are replaced for the target design.
+  The waiting subagent is ended with its archive at the hub, neither its turn nor the instructions behind it are lost, and the hub orders the continuation once the try is due.
 - A running subagent that nothing serves gets an order that waits, looked at again every 15 minutes, instead of an order without an access, on which its runner would end it (`agent_hub.models.access._awaits_login`).
   That is so when a released subscription or the owner's own one needs a login or was refused, and when the credential it ran on last was deleted.
   The order carries the reason `model_access_unavailable`, because no quota is used up.
