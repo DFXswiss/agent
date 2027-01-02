@@ -101,7 +101,7 @@ def test_the_list_beside_many_retired_sources(
     now = watch.now()
     later = now + store.STALE_AFTER[store.HUB]
     come = "UPDATE hub.ops_report SET (measured_at, received_at, stale_at) = (%s, %s, %s) WHERE state <> 'outdated'"
-    left ="SELECT count(*) FROM hub.ops_report WHERE state <> 'outdated'"
+    left = "SELECT count(*) FROM hub.ops_report WHERE state <> 'outdated'"
     with migrated_db.admin() as connection:
         before = connection.execute(left).fetchall()
         with connection.transaction(force_rollback=True):  # `ANALYZE` carries the expiry out
