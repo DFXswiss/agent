@@ -108,6 +108,7 @@ Since 2026-12-27 it reads that history for a head with another own change too, a
   When the base is reset after that read, the clone's base no longer holds the kept tip, and the review is the full one.
   A comparison stored before migration `20261227142100_comparison_kept_base` says nothing about the history, so its head gets the full review.
 - A pull request whose history names a change of the base when the comparison reads it gets the full review for that conflict resolution and every later one, also when its newest reviews came after the change.
+  For reviews that came after the change that is the built state and a defect of the hub, no rule ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md#amendment-of-2027-01-02-every-clean-merge-keeps-the-reviews) point 29).
   So does a pull request of a core repository into another branch than its working branch, because the hub compares no heads there (ADR-2930).
   So does every head whose comparison proves nothing: 300 or more changed files, more than 20 merges since the reviewed head, or a file whose content GitHub does not give.
 

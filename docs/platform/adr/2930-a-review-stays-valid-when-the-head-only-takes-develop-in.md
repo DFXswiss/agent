@@ -140,6 +140,8 @@ The owner's rule of 2027-01-02:
     A review given before the pull request moved to the working branch read another change, so it is not carried; that is no effect of a new commit on `develop`.
 30. Until a defect is repaired the hub carries no record it cannot prove, because a change made by hand in a merge commit must not pass as a clean merge.
     The head then still gets a review, and the defect is reported.
+31. This amendment is for reviews that are records, because only a record can be carried over.
+    Where a review is a comment, the guard judges a later head as before ([ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.md)): a clean merge gets one reduced Review 1, and a Review 2 of its own where the merge waits for Review 2.
 
 ## Alternatives not taken
 
@@ -158,6 +160,7 @@ The owner's rule of 2027-01-02:
 - Five kinds of pull request are not covered.
   One into another branch than the working branch is reviewed again at every new head.
   So is one that ever changed its base branch, such as a stacked one, or whose base branch was rewritten, also when its review is newer than the change: no stored time proves which base a review read.
+  For such a newer review that is the built state and a defect of the hub, no rule (point 29).
   One of a repository the organization lists for the overview only keeps its review comments, so there is no record to carry; the reduced review of ADR-1193 stays there.
   One of a repository the hub's GitHub App is not installed for cannot be compared, and its review lapses as before.
   One outside the core repositories whose head no session named within the last day, for example a head pushed past the platform, is reviewed again.

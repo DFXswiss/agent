@@ -21,8 +21,8 @@ This holds for a review that is a comment; topic `reviews` says when it is one, 
 <!-- switch end -->
 - A confirmed auto-merge class is one line `Auto-merge class confirmed: <class>` outside the machine block.
 - One comment per run, head and result; a repeated one is refused.
-- A later head that only merged the base or changed only Markdown needs one reduced review; the
-  earlier Review 2 stays valid.
+- Where the review is a comment, the hub has no record to carry over, so a later head that only merged the base or
+  changed only Markdown needs one reduced review; the earlier Review 2 stays valid.
   In a clone of its bundle run `agent a38 review-scope --repo <clone> --reviewed <head of the last Review 2>
   --head <head> --base-sha <base> --pr <n> --prompt <file>`.
   For the class `merge` or `markdown`, start one review subagent with the text of that file and post its result as

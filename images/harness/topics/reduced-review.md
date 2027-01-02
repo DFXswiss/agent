@@ -19,8 +19,10 @@ review.
   A Markdown file that was not in conflict in that very merge counts as such a file.
   So does a renamed file that was or becomes something else than CSV, and a CSV file that is or becomes a program or a
   link.
-  Neither does it for a pull request whose base branch was ever changed or rewritten, nor while the newest record of
-  either run names a merge blocker.
+  Neither does it while the newest record of either run names a merge blocker.
+- The hub carries nothing over either for a pull request whose base branch was ever changed or rewritten.
+  For a review given after that change this is a defect of the hub: give the review all the same, and name the defect
+  in your answer.
 - A row of the lists of test runs and response times your branch renewed before it took the base in stays renewed, also
   when the newer row of the base replaced it: a take-in alone needs no new run and no new measurement.
 - When a later head only merged the pull request's own base branch since the last head with a clean record of a run,
