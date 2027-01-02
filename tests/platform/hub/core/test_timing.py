@@ -587,6 +587,7 @@ def test_the_waits_of_a_slow_request_add_up(
     timing.route_found("/v1/test/timing/{item}", "plain")
     timing.pool_waited(0.25)
     timing.waited(clock.owner, "thread", 0.125)
+    timing.turn_waited(0.75)
     with timing.outbound_call():
         now[0] = 0.5
     now[0] = 2.0
@@ -596,7 +597,7 @@ def test_the_waits_of_a_slow_request_add_up(
     [line] = slow_lines(lines)
     assert line == (
         "hub.slow method=POST route=/v1/test/timing/{item} kind=plain status=503 ms=2000.0 db_ms=0.0 statements=0"
-        " pool_wait_ms=250.0 thread_wait_ms=125.0 outbound_ms=500.0 outbound=1 in_flight=1"
+        " pool_wait_ms=250.0 thread_wait_ms=125.0 turn_wait_ms=750.0 outbound_ms=500.0 outbound=1 in_flight=1"
     )
     # a stream counts at its response start, so a slow start writes the line too
     lines.clear()
@@ -621,6 +622,7 @@ def test_a_wait_outside_a_request_and_a_failing_wait(figures: timing.Timings, mo
     """A wait without an owner counts nowhere; an unknown wait and a failing context are counted as failures of the
     measurement and never stop the work."""
     timing.pool_waited(1.0)
+    timing.turn_waited(1.0)
     timing.waited(None, "pool", 1.0)
     with timing.outbound_call():
         pass
@@ -632,11 +634,13 @@ def test_a_wait_outside_a_request_and_a_failing_wait(figures: timing.Timings, mo
     assert figures.failures == 1
     monkeypatch.setattr(timing, "CURRENT", Broken())
     timing.pool_waited(1.0)
+    timing.turn_waited(1.0)
     ran = []
     with timing.outbound_call():
         ran.append(True)
-    assert (ran, figures.failures) == ([True], 3)
+    assert (ran, figures.failures) == ([True], 4)
     assert (owner.pool_wait_seconds, owner.thread_wait_seconds, owner.outbound_seconds) == (0.0, 0.0, 0.0)
+    assert owner.turn_wait_seconds == 0.0
 
 
 def test_the_requests_in_flight(figures: timing.Timings) -> None:
@@ -767,7 +771,9 @@ def test_which_work_is_device_work() -> None:
 def test_which_work_is_report_work() -> None:
     assert timing.report_work(timing.Owner("POST", "/v1/device/outbox"))
     assert timing.report_work(timing.Owner("POST", "/v1/device/outbox", answered=True))  # its work after the answer
+    assert timing.report_work(timing.Owner("POST", "/v1/device/operations"))
     assert not timing.report_work(timing.Owner("POST", "/v1/device/work-start"))
+    assert not timing.report_work(timing.Owner("GET", "/v1/device/workgroups/{wg}/operations"))
     assert not timing.report_work(timing.Owner("GET", "/v1/device/outbox-state"))  # the route itself, no prefix
     assert not timing.report_work(timing.Owner("", "/v1/device/outbox", "job"))  # never a job of that name
     assert not timing.report_work(None)

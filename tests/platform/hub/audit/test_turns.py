@@ -17,6 +17,7 @@ from agent_core.record.connection import parse_connection_string
 from agent_hub.audit import turns
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.db.pool import DEVICE_POOL_MAX, open_pool
+from agent_hub.http import timing
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.lock_waits import LIMIT, STEP
@@ -99,6 +100,37 @@ def test_a_cancelled_call_keeps_its_turn_until_its_work_ends() -> None:
 
     asyncio.run(scene())
     assert order == ["first", "second"]
+
+
+def test_the_wait_for_a_turn_counts_under_the_request_that_waited() -> None:
+    """The line `hub.slow` names it (`turn_wait_ms`): the wait holds no thread, no connection and no statement, so no
+    other part of the line shows it. The call that had its turn at once waited for none."""
+    found = turns.Turns(1)
+    begun, free = threading.Event(), threading.Event()
+    held = 0.2
+
+    def first() -> None:
+        begun.set()
+        free.wait(LIMIT)
+
+    async def call(owner: timing.Owner, work: Callable[[], None]) -> None:
+        timing.CURRENT.set(owner)  # a task has a context of its own, as a request has
+        await found.run(work)
+
+    async def scene() -> tuple[timing.Owner, timing.Owner]:
+        ahead, behind = timing.Owner("POST", "/v1/device/outbox"), timing.Owner("POST", "/v1/device/outbox")
+        one = asyncio.create_task(call(ahead, first))
+        await asyncio.to_thread(begun.wait, LIMIT)
+        two = asyncio.create_task(call(behind, lambda: None))
+        await asyncio.sleep(held)
+        free.set()
+        await asyncio.gather(one, two)
+        return ahead, behind
+
+    ahead, behind = asyncio.run(scene())
+    assert behind.turn_wait_seconds >= held
+    assert ahead.turn_wait_seconds < held / 2
+    assert (behind.thread_wait_seconds, behind.pool_wait_seconds) == (0.0, 0.0)  # it is in no other part
 
 
 def test_a_failure_is_the_calls_answer_and_ends_its_turn() -> None:
