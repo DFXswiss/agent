@@ -739,8 +739,9 @@ Steps (each idempotent):
   A workgroup scope that has not begun yet is begun first, and a scope the device left or whose organization it stopped
   during a pull keeps its cursor.
   A runner that announces `wait.self_pull` gets the `events` hint only for the kinds a device consumes (ADR-1191,
-  `agent_hub.events.notify.HINTED_KINDS`), so it asks for every pull it waits for itself: a wraps run that stored a
-  key (`keys_stored`), a reconcile run whose verified logs give the device a scope its newest pull did not cover
+  `agent_hub.events.notify.HINTED_KINDS`) and not for `operation.params` and `operation.result`, which whoever needs
+  one fetches by its operation (`FETCHED_KINDS` there), so it asks for every pull it waits for itself: a wraps run that
+  stored a key (`keys_stored`), a reconcile run whose verified logs give the device a scope its newest pull did not cover
   (`scopes_added`), a workgroup the device got during a pull, a pull that ended at its round limit while the hub still
   had more, the hub's `reconcile` hint, which it also sends after hints of the device it lost (`hints_lost`), and a
   remote subagent's wait for its settled or late request (`_settled`, `_late`) each start a pull at once.
