@@ -113,12 +113,13 @@ and only once it succeeded.
 
 **The bound from that time to the mark.** Each step of the job - a look, the step back (`_readable`), a decision, the
 read of the batch, the end of the ended ones, the read of the times - can begin right before a view ages, and nothing
-interrupts it. Before the next one the job compares the times with the clock and looks when one has passed
-(`_Pass.step`). At the end of a pass it does not hand its worker back while a view is due: it goes on with a further
-sweep, and the check and the time of the next pass are one hold of the lock (`run`, `_rests`). So only a view that ages
-while nothing of the job runs waits for the runner to admit the pass (`agent_hub.jobs.runner`), and never for a step as
-well. Two looks begin at least `EXPIRY_SECONDS` apart in a pass and `SPACING_SECONDS` apart across a wait. So the time
-is at most
+interrupts it. What runs next - a look, what events named, a step, the read of the times, a further sweep or the
+hand-over of the worker - one function decides from one snapshot of the times, the names and the clock (`_next`), taken
+in one hold of the lock together with what the answer uses up (`_take`), so nothing said meanwhile is lost. Before each
+step the job looks when a time has passed, and at the end of a pass it does not hand its worker back while a view is
+due. So only a view that ages while nothing of the job runs waits for the runner to admit the pass
+(`agent_hub.jobs.runner`), and never for a step as well. Two looks begin at least `EXPIRY_SECONDS` apart in a pass and
+`SPACING_SECONDS` apart across a wait. So the time is at most
 
     the greater of `EXPIRY_SECONDS` + the longest step and `SPACING_SECONDS` + the admission, + the look that marks it
 
@@ -179,6 +180,7 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
+from enum import Enum
 from functools import partial
 from itertools import dropwhile
 from typing import Any, cast
@@ -225,11 +227,11 @@ RETRY_SECONDS = 5.0
 LATE_SECONDS = 1.0
 """A mark later than this after the age of its view is logged (`_Pass._late`, KONZEPT E-105)."""
 LOOK_SECONDS = 0.5
-"""The longest a running pass decides on without a look at the views that reached their age meanwhile (`_look_due`),
+"""The longest a running pass decides on without a look at the views that reached their age meanwhile (`_next`),
 whatever it knows of their times."""
 EXPIRY_SECONDS = 0.05
 """The least time from the begin of a look to the next one in a running pass when a view reached its age meanwhile
-(`_passed`): so many views that age one after the other bring no look each between short decisions."""
+(`_next`): so many views that age one after the other bring no look each between short decisions."""
 TELL_SECONDS = 0.25
 """The longest a pass keeps a stored change from its pages while it decides on (`_Pass.tell`): one frame then names the
 changes of many pull requests of an organization, and a frame per pull request never floods its pages."""
@@ -596,7 +598,7 @@ _BEGAN = [-SPACING_SECONDS]
 NO_LOOK: tuple[float, datetime | None] = (float("-inf"), None)
 _LOOKED = [NO_LOOK]
 """When the ageing step began its last look at every view, by `_monotonic` and also when that failed, and its last look
-that succeeded, by the hub's clock (`_Pass._looked`): before the first look `NO_LOOK`. Only the job's own thread writes
+that succeeded, by the hub's clock (`_Pass.seen`): before the first look `NO_LOOK`. Only the job's own thread writes
 it."""
 _FAILED = [0]
 """How many looks failed since the last one that succeeded (under `_ASKED_LOCK`)."""
@@ -1159,37 +1161,149 @@ def _retry(failures: int) -> float:
     return min(RETRY_SECONDS, SPACING_SECONDS * 2.0 ** min(failures - 1, 10)) if failures else 0.0
 
 
-def _owed() -> bool:
-    """Whether a stored view reached its age and no look that succeeded began since, or the last look failed."""
+class _At(Enum):
+    """Where a pass stands when it asks what runs next (`_next`)."""
+
+    START = "before its first sweep"
+    SWEEP = "a sweep begins"
+    STATEMENT = "before a statement that is no decision"
+    DECISION = "before a decision of what was named or found"
+    TURN = "before the turn of a pull request of the batch or of the walk over all"
+    END = "after a sweep, with the ages to read"
+    READ = "after that read"
+    RAISED = "after an error that ends the pass"
+
+
+class _Next(Enum):
+    """What runs next (`_next`)."""
+
+    AGES = "the read of the ages"
+    LOOK = "a look alone"
+    EVENTS = "what events named or outdated meanwhile"
+    STEP = "the step the pass stands before"
+    BESIDE = "that step, with a look beside it"
+    AGAIN = "a further sweep on the same worker"
+    REST = "the hand-over of the worker until the next pass"
+
+
+@dataclass(frozen=True)
+class _Snapshot:
+    """All that decides what runs next, as it stood in one hold of `_ASKED_LOCK` (`_take`); times by `_monotonic`."""
+
+    at: _At
+    now: float
+    first: float
+    """`_first_age`."""
+    told: int = 0
+    """How many ages were said since the last read of them (`_TOLD`)."""
+    looked_at: float = float("-inf")
+    failed: int = 0
+    known: bool = True
+    named: tuple[tuple[UUID, int], ...] = ()
+    outdated: bool = False
+    began: float = float("-inf")
+    batch_at: float = float("inf")
+    read_at: float = float("inf")
+    """When the failed first read of the ages is tried again."""
+    batch: bool = False
+    """Whether the sweep has its batch."""
+    looked: bool = False
+    """Whether the last step was a look alone."""
+    renewed: bool = False
+    """Whether a look found pull requests to decide."""
+
+    @property
+    def walks(self) -> bool:
+        """Whether every view is to be looked at again after `outdated`: in a running pass `SPACING_SECONDS` after the
+        last such look at the earliest, so a stream of events costs no look each."""
+        return self.outdated and (self.at is _At.SWEEP or self.now >= self.began + SPACING_SECONDS)
+
+    @property
+    def rests_until(self) -> float:
+        """When the next pass begins: with the next age, the batch or the read, `SPACING_SECONDS` after the last look at
+        the earliest, or `_retry` after one that failed."""
+        spaced_at = self.looked_at + max(SPACING_SECONDS, _retry(self.failed))
+        return max(spaced_at, min(self.batch_at, self.read_at, self.first))
+
+
+def _next(seen: _Snapshot) -> _Next:
+    """What runs next: the one place that decides the order of looks, named events, steps, reads of the ages and the
+    hand-over of the worker (module docstring). A look is due when a view reached its age, `EXPIRY_SECONDS` after the
+    last look began, or `_retry` after one that failed. One look alone goes before a step; when views aged during it,
+    the next one runs beside the step, so no step waits for a second one. What events named goes before the next turn,
+    once, so a stream of them never keeps the pass. The worker is handed back only while no view is due."""
+    owed = seen.first < seen.now
+    due = owed and seen.now - seen.looked_at >= max(EXPIRY_SECONDS, _retry(seen.failed))
+    at_once = owed and not seen.failed  # a failed look waits for its time without the worker
+    found = _Next.STEP
+    match seen.at:
+        case _At.START:
+            found = found if seen.known else _Next.AGES
+        case _At.SWEEP:
+            # named events begin sweeps without a pause: the walk over every view keeps its spacing (the sum of
+            # `rests_until`, so a pass begun at that time is spaced), unless a view is due
+            spaced = seen.now >= seen.looked_at + SPACING_SECONDS
+            found = _Next.LOOK if seen.batch or seen.walks or spaced or at_once else found
+        case _At.END | _At.READ if at_once:
+            found = _Next.AGAIN
+        case _At.RAISED if at_once and not seen.looked:
+            found = _Next.LOOK
+        case _At.END | _At.READ | _At.RAISED:
+            found = _Next.AGES if seen.at is _At.END and not owed else _Next.REST
+        case _At.TURN if seen.named or seen.renewed or seen.walks:
+            found = _Next.EVENTS
+        case _ if seen.looked:
+            found = _Next.BESIDE if due else found
+        case _:
+            long_ago = seen.at is not _At.STATEMENT and seen.now - seen.looked_at >= LOOK_SECONDS
+            found = _Next.LOOK if due or long_ago else found
+    return found
+
+
+def _take(
+    at: _At, *, batch: bool = False, looked: bool = False, renewed: bool = False, began: float = 0.0
+) -> tuple[_Next, _Snapshot]:
+    """One snapshot and what runs next by it (`_next`), with what that uses up in the same hold of the lock: a sweep and
+    `EVENTS` take the names and `outdated`, `REST` says when the next pass begins, so a view said after it finds that
+    time and wakes the job (`_keep_age`). The pass, which `began` then, adds what it knows itself."""
     with _ASKED_LOCK:
-        first = _first_age()
-    return _monotonic() > first
+        seen = _Snapshot(
+            at,
+            _monotonic(),
+            _first_age(),
+            told=len(_TOLD),
+            looked_at=_LOOKED[0][0],
+            failed=_FAILED[0],
+            known=_KNOWN[0],
+            named=tuple(_ASKED),
+            outdated=_OUTDATED[0],
+            began=_BEGAN[0],
+            batch_at=_BATCH_AT[0],
+            read_at=float("inf") if _KNOWN[0] else began + _retry(_UNREAD[0]),
+            batch=batch,
+            looked=looked,
+            renewed=renewed,
+        )
+        found = _next(seen)
+        if at is _At.SWEEP or found is _Next.EVENTS:
+            _ASKED.clear()
+            if at is _At.SWEEP or seen.walks:
+                _OUTDATED[0], _BEGAN[0] = False, seen.now
+        if at is _At.START:
+            _BEGINS[0] = float("-inf")
+        elif found is _Next.REST:
+            _BEGINS[0] = seen.rests_until
+    return found, seen
 
 
-def _passed() -> bool:
-    """Whether a look is owed (`_owed`) and its time has come: the last one began `EXPIRY_SECONDS` ago, or `_retry` ago
-    when it failed."""
-    return _owed() and _monotonic() - _LOOKED[0][0] >= max(EXPIRY_SECONDS, _retry(_FAILED[0]))
-
-
-def _look_due() -> bool:
-    """Whether the ageing step is to look before the next decision: a view aged, or the last look is long ago."""
-    return _passed() or _monotonic() - _LOOKED[0][0] >= LOOK_SECONDS
-
-
-def _read_ages(context: Any) -> None:
-    """Read when each stored view reaches its age (`_AGES`); a failure is logged and leaves what is known, and `run`
-    repeats the first read of the process soon, since without it nobody knows the views stored before. The times count
-    from before the statement, and the hub's clock is read first, so none is too early for the look at it. After the
-    first read nothing is read while a view is due: its look comes first. That check and the count of what was said are
-    one hold of the lock, so nothing said between them is lost. What was said before the statement and is not due it
-    sees itself; what was due already it leaves out (`_expires_in`), so that stays, as does what is said while it runs
-    (`_TOLD`)."""
-    now = context.clock()
-    with _ASKED_LOCK:
-        told, asked_at = len(_TOLD), _monotonic()
-        if _KNOWN[0] and _first_age() < asked_at:
-            return
+def _read_ages(context: Any, seen: _Snapshot) -> None:
+    """Read when each stored view reaches its age (`_AGES`), after the snapshot `seen` that called for it; a failure is
+    logged and leaves what is known, and `run` repeats the first read of the process soon, since without it nobody knows
+    the views stored before. The times count from before the statement, and the hub's clock is read first, so none is
+    too early for the look at it. What was said before the snapshot the statement sees itself, since nothing was due
+    then (`_next`) or the first look of the process follows; what was said since stays (`_TOLD`), also where it was due
+    already and the statement leaves it out (`_expires_in`)."""
+    now, asked_at = context.clock(), _monotonic()
     try:
         found = _expires_in(context.pool, now, since=_LOOKED[0][1])
     except Exception:
@@ -1198,7 +1312,7 @@ def _read_ages(context: Any) -> None:
         return
     with _ASKED_LOCK:
         _AGES[:] = [asked_at + seconds for seconds in found]
-        _TOLD[:told] = [ages_at for ages_at in _TOLD[:told] if ages_at <= asked_at]
+        del _TOLD[: seen.told]
     _KNOWN[0], _UNREAD[0] = True, 0
 
 
@@ -1210,7 +1324,7 @@ def stored(decision: Decision, clock: Callable[[], datetime]) -> None:
 
 def _keep_age(built: datetime, clock: Callable[[], datetime]) -> None:
     """A view of facts of the time `built` was committed: keep when it reaches its age. A running pass looks then
-    (`_passed`), and a job that waits for longer begins its next pass at that time, at least `SPACING_SECONDS` after its
+    (`_next`), and a job that waits for longer begins its next pass at that time, at least `SPACING_SECONDS` after its
     last look. One committed after its age counts from now. Memory only, no statement; the clock is read first, so the
     time is never too early for the look at it."""
     left = built + timedelta(seconds=hubfacts.MAX_AGE_S) - clock()
@@ -1293,71 +1407,33 @@ def outdated() -> None:
             _OUTDATED[0] = False
 
 
-def _asked(*, begins: bool = True) -> tuple[list[tuple[UUID, int]], bool]:
-    """The pull requests `again` named since the last call, taken, and whether every view is to be looked at because of
-    `outdated`: taken too when a pass `begins`, else, in a running one, `SPACING_SECONDS` after the last such look at
-    the earliest, so a stream of events costs no look each."""
-    with _ASKED_LOCK:
-        found = sorted(_ASKED)
-        _ASKED.clear()
-        look = _OUTDATED[0] and (begins or _monotonic() >= _BEGAN[0] + SPACING_SECONDS)
-        if begins or look:
-            _OUTDATED[0] = False
-            _BEGAN[0] = _monotonic()
-    return found, look
-
-
-def _rests(read_at: float, *, anyway: bool = False) -> bool:
-    """At the end of a pass: hand the worker back and ask for the next pass, or answer False when a view is due, whose
-    look must not wait for the runner (module docstring). The check and the time of the next pass are one hold of the
-    lock: a view said after it finds that time and wakes the job (`_keep_age`). A look that failed waits for its
-    `_retry`; `read_at` is when the first read of the ages is tried again. `anyway` rests in each case."""
-    with _ASKED_LOCK:
-        first = _first_age()
-        if not anyway and not _FAILED[0] and first < _monotonic():
-            return False
-        spaced_at = _LOOKED[0][0] + max(SPACING_SECONDS, _retry(_FAILED[0]))
-        _BEGINS[0] = begins_at = max(spaced_at, min(_BATCH_AT[0], read_at, first))
-    next_pass(JOB, max(0.0, begins_at - _monotonic()))
-    return True
-
-
 def run(context: Any) -> dict[str, int]:
     """The pass of the job (module docstring, "When a pass begins"): sweeps (`_Pass.sweep`), each with its batch when
-    that is due, until no view is due at the end of one, and the wait until the next pass (`_rests`): until the next
-    stored view ages or the next batch, whichever comes first, and at least what is left of `SPACING_SECONDS` since the
-    last look, so the time the decisions or a statement took is no wait on top. The times are read before the first
-    sweep of the process and after every other one. A view stored meanwhile (`stored`) begins the next pass sooner. A
-    failed look or first read is repeated after `_retry`, and a pass that raises looks once more when a view is due and
-    asks for its next one all the same: the statement after a failed look often fails too, and the look must not wait
-    for the batch then."""
-    on, knew, began = context.config.features.enabled(E93_AGENT_DB_AUTHORITY), _KNOWN[0], _monotonic()
-    with _ASKED_LOCK:
-        _BEGINS[0] = float("-inf")
-    if on and not knew:
-        _read_ages(context)
-    work = _Pass(context)
+    that is due, until no view is due at the end of one, and the wait until the next pass (`_Pass.rests`), so the time
+    the decisions or a statement took is no wait on top. The times are read before the first sweep of the process and
+    after every other one. A view stored meanwhile (`stored`) begins the next pass sooner. A failed look or first read
+    is repeated after `_retry`, and a pass that raises looks once more when a view is due and asks for its next one all
+    the same: the statement after a failed look often fails too, and the look must not wait for the batch then."""
+    on, work = context.config.features.enabled(E93_AGENT_DB_AUTHORITY), _Pass(context)
+    first, seen = _take(_At.START)
+    if on and first is _Next.AGES:
+        _read_ages(context, seen)
+    knew = seen.known
     while True:
         batch = _monotonic() >= _BATCH_AT[0] - _EARLY
         try:
             work.sweep(batch=batch)
         except Exception:
             _BATCH_AT[0] = _monotonic() + INTERVAL_SECONDS if batch else _BATCH_AT[0]
+            work.looked = False
             if on:
-                if _owed() and not _FAILED[0]:
-                    work.look()
-                _rests(float("inf") if _KNOWN[0] else began + _retry(_UNREAD[0]), anyway=True)
+                work.rests(_At.RAISED)
             raise
         if batch:
             _BATCH_AT[0] = _monotonic() + INTERVAL_SECONDS
-        if not on:
+        if not on or work.rests(_At.END if knew else _At.READ):
             return work.counted
-        if knew:
-            _read_ages(context)
         knew = _KNOWN[0]
-        if _rests(float("inf") if knew else began + _retry(_UNREAD[0])):
-            return work.counted
-        _sleep(max(0.0, _LOOKED[0][0] + EXPIRY_SECONDS - _monotonic()))
 
 
 def _beside[T](look: Callable[[], None], work: Callable[[], T]) -> T:
@@ -1402,13 +1478,13 @@ class _Pass:
         self.switches: Switches = context.config.features
         self.counted: dict[str, int] = {}
         self.orgs: set[UUID] = set()
-        self.told_at = _monotonic()
+        self.told_at = self.began = _monotonic()
         self.over = False
         """An event named a pull request that is not open any more: the pass ends its decision too."""
         self.renewed: list[tuple[UUID, int]] = []
         """The pull requests the looks and the step back found to decide, until they are decided."""
         self.looked = False
-        """Whether the last step was a look alone, so the next one runs beside any further look (`step`)."""
+        """Whether the last step was a look alone, so the next one runs beside any further look (`_next`)."""
 
     def look(self) -> None:
         """One look at every view, alone."""
@@ -1444,19 +1520,44 @@ class _Pass:
             said = "evaluation.decide late: %d stored views marked %.2f s after the first one aged"
             LOG.error(said, look.aged, late)
 
-    def step[T](self, work: Callable[[], T], *, due: Callable[[], bool] = _passed) -> T:
-        """`work`, a step of the pass that is no look, after one look at most: alone when one is `due`, and when views
-        aged during that, or during a look right before, the next one beside `work` (module docstring)."""
-        if not self.looked and due():
+    def next(self, at: _At, *, batch: bool = False) -> tuple[_Next, _Snapshot]:
+        """What runs next (`_take`)."""
+        return _take(at, batch=batch, looked=self.looked, renewed=bool(self.renewed), began=self.began)
+
+    def step[T](self, work: Callable[[], T], at: _At = _At.STATEMENT) -> T:
+        """`work`, a step of the pass that is no look, after what goes before it (`_next`): what events named, once, and
+        one look at most."""
+        found, seen = self.next(at)
+        if found is _Next.EVENTS:
+            self.events(seen)
+            found, seen = self.next(_At.DECISION)
+        if found is _Next.LOOK:
             self.look()
-        beside, self.looked = self.looked and _passed(), False
-        if not beside:
+            found, seen = self.next(_At.STATEMENT)
+        self.looked = False
+        if found is not _Next.BESIDE:
             return work()
         look = _Look(self.context)
         try:
             return _beside(look.run, work)
         finally:
             self.seen(look)
+
+    def rests(self, at: _At) -> bool:
+        """At the end of a sweep: read the ages, then hand the worker back and ask for the next pass, or answer False
+        for a further sweep on this worker, once its look may begin (`_next`)."""
+        found, seen = self.next(at)
+        if found is _Next.AGES:
+            _read_ages(self.context, seen)
+            found, seen = self.next(_At.READ)
+        elif found is _Next.LOOK:
+            self.look()
+            found, seen = self.next(at)
+        if found is _Next.AGAIN:
+            _sleep(max(0.0, seen.looked_at + EXPIRY_SECONDS - _monotonic()))
+            return False
+        next_pass(JOB, max(0.0, seen.rests_until - _monotonic()))
+        return True
 
     def age(self, *, look: bool) -> list[tuple[UUID, int]]:
         """The ageing step, whose failure never stops the decisions; the pull requests to decide after it: those beside
@@ -1477,11 +1578,11 @@ class _Pass:
             LOG.exception("evaluation.decide restoring the stored views failed")
             return []
 
-    def decide(self, key: tuple[UUID, int], *, named: bool = False) -> None:
+    def decide(self, key: tuple[UUID, int], *, named: bool = False, at: _At = _At.DECISION) -> None:
         """Decide one pull request, `named` by an event, else by the ageing step or the cycle, in its own transaction,
-        and tell its pages when that changed what they show, at most every `TELL_SECONDS`. The ageing step looks again
-        when that is due (`_look_due`)."""
-        self.step(partial(self._decide, key, named=named), due=_look_due)
+        and tell its pages when that changed what they show, at most every `TELL_SECONDS`. At its `TURN` what happened
+        since goes first."""
+        self.step(partial(self._decide, key, named=named), at)
 
     def _decide(self, key: tuple[UUID, int], *, named: bool) -> None:
         changed: list[Decision] = []
@@ -1510,17 +1611,14 @@ class _Pass:
         if _monotonic() - self.told_at >= TELL_SECONDS:
             self.tell()
 
-    def events(self) -> None:
+    def events(self, seen: _Snapshot) -> None:
         """What happened since the pass began, before its next pull request: those named meanwhile are decided now, and
-        after `outdated` every view is looked at once more (`_asked`). One call takes what is there and no more, so a
-        stream of events never keeps the pass."""
-        named, look = _asked(begins=False)
+        after `outdated` every view is looked at once more (`_Snapshot.walks`)."""
         found, self.renewed = self.renewed, []
-        renewed = [*found, *(self.age(look=True) if look else ())]
-        for key in dict.fromkeys((*named, *renewed)):
+        renewed = [*found, *(self.age(look=True) if seen.walks else ())]
+        for key in dict.fromkeys((*sorted(seen.named), *renewed)):
             self.decide(key, named=True)
-        if named or renewed:
-            self.tell()
+        self.tell()
 
     def page(self, statement: str, after: tuple[UUID, int]) -> list[tuple[UUID, int]]:
         """A page of `BATCH` pull requests after a key, as a step."""
@@ -1545,8 +1643,7 @@ class _Pass:
                 while True:
                     found = self.page(statement, after)
                     for key in found:
-                        self.events()
-                        self.decide(key, named=True)
+                        self.decide(key, named=True, at=_At.TURN)
                     if len(found) < BATCH:
                         break
                     after = found[-1]
@@ -1580,14 +1677,11 @@ class _Pass:
         (`events`). Where more were named than are kept, every pull request follows (`everything`), with or without the
         batch. Without `batch` neither the batch follows nor, unless an event named an ended one, the end of the ended
         ones."""
-        named, look = _asked()
+        first, seen = self.next(_At.SWEEP, batch=batch)
+        named = sorted(seen.named)
         if not self.switches.enabled(E93_AGENT_DB_AUTHORITY):
             return
-        # a stream of named events begins passes without a pause: the walk over every view keeps its spacing all the
-        # same, unless a view is due, and one that ages meanwhile is waited for from the last look on (`_rests`, whose
-        # sum this is, so its pass at that time is spaced)
-        spaced = _monotonic() >= _LOOKED[0][0] + SPACING_SECONDS or (_owed() and not _FAILED[0])
-        rest = self.age(look=batch or look) if batch or look or spaced else []
+        rest = self.age(look=batch or seen.walks) if first is _Next.LOOK else []
         for key in named:
             self.decide(key, named=True)
         self.tell()
@@ -1599,8 +1693,7 @@ class _Pass:
         for key in dict.fromkeys(rest):
             if key in named:
                 continue
-            self.events()
-            self.decide(key, named=key in found_old)
+            self.decide(key, named=key in found_old, at=_At.TURN)
         self.everything()
         ends = batch
         while self.renewed or ends or self.over:

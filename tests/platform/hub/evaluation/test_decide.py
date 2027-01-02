@@ -313,11 +313,11 @@ def test_events_that_outdate_facts_begin_one_pass_with_a_space_to_the_last(monke
     for _event in range(3):
         decide.outdated()
     assert woken == [(decide.JOB, 0.0)], "the pass that is coming looks at every view"
-    decide._asked()  # it begins
+    decide._take(decide._At.SWEEP)  # it begins
     at[0] += 0.1
     decide.outdated()
     assert woken[1:] == [(decide.JOB, round(decide.SPACING_SECONDS - 0.1, 3))]
-    decide._asked()
+    decide._take(decide._At.SWEEP)
     monkeypatch.setattr(decide, "wake", lambda _name, after=0.0: False)
     decide.outdated()
     assert decide._OUTDATED == [False], "without a loop of the job nothing is waited for"
@@ -922,30 +922,87 @@ def test_a_view_that_ages_during_a_look_is_looked_at_before_anything_else(
     assert late == pytest.approx(marked, abs=0.001)
 
 
+BEFORE = decide._Snapshot(decide._At.DECISION, 10.0, float("inf"), looked_at=9.9)
+"""A pass whose last look began 0.1 s ago, and no view is due."""
+At, Next = decide._At, decide._Next
+
+
+@pytest.mark.parametrize(
+    "timeline",
+    [
+        [  # a view that is due is said between the due check and the read of the ages
+            ({"at": At.END}, Next.AGES),
+            ({"at": At.READ, "first": 9.8}, Next.AGAIN),
+            ({"at": At.SWEEP, "first": 9.8}, Next.LOOK),
+            ({"at": At.END, "now": 10.2, "looked_at": 10.1}, Next.AGES),
+            ({"at": At.READ, "now": 10.2, "looked_at": 10.1}, Next.REST),
+        ],
+        [  # a view ages while the last step of a pass runs; a look that failed waits without the worker
+            ({"at": At.STATEMENT}, Next.STEP),
+            ({"at": At.END, "first": 9.99}, Next.AGAIN),
+            ({"at": At.SWEEP, "first": 9.99}, Next.LOOK),
+            ({"at": At.END, "first": float("-inf"), "failed": 1}, Next.REST),
+            ({"at": At.RAISED, "first": 9.99}, Next.LOOK),
+            ({"at": At.RAISED, "first": 9.99, "looked": True}, Next.REST),
+        ],
+        [  # a view ages during every look, and events name pull requests
+            ({"at": At.SWEEP, "first": 9.99, "named": ((REPO_ID, 1),)}, Next.LOOK),
+            ({"first": 9.99, "looked": True}, Next.BESIDE),
+            ({"at": At.TURN, "first": 9.99, "named": ((REPO_ID, 2),)}, Next.EVENTS),
+            ({"first": 9.99}, Next.LOOK),
+            ({"first": 9.99, "looked": True, "looked_at": 9.96}, Next.STEP),
+            ({"at": At.TURN, "looked": True}, Next.STEP),
+        ],
+    ],
+    ids=["a notice before the read", "the hand-over", "looks and named events"],
+)
+def test_one_function_decides_what_runs_next(timeline: list[tuple[dict[str, Any], decide._Next]]) -> None:
+    """Review 2 of #5392, its three timelines, each step from one snapshot (`decide._next`). The tests below run them
+    through the whole job."""
+    for changed, expected in timeline:
+        assert decide._next(dataclasses.replace(BEFORE, **changed)) is expected, changed
+
+
+def ordered(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """What `decide._next` answers from here on, by name."""
+    found, original = list[str](), decide._next
+
+    def answered(seen: decide._Snapshot) -> decide._Next:
+        found.append(original(seen).name)
+        return original(seen)
+
+    monkeypatch.setattr(decide, "_next", answered)
+    return found
+
+
 def test_a_notice_between_the_due_check_and_the_read_of_the_ages_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 2 of #5392, its first counterexample: a view ages 50 ms before a look, another writer commits it 101 ms
     after that look began, right before the last read of the pass, which leaves it out because it aged before the look.
     Red before: the read counted the notice as seen and took it out, so the mark came with the next batch."""
     job, original = Simulated(monkeypatch), decide._read_ages
 
-    def read(running: Any) -> None:
+    def read(running: Any, seen: decide._Snapshot) -> None:
         if job.stores_at < float("inf"):
             job.spend(0.001)
-        original(running)
+        original(running, seen)
 
     monkeypatch.setattr(decide, "_read_ages", read)
+    order = ordered(monkeypatch)
     late = job.late(-0.05, (), begins=0.1, stores_at=0.101, read=0.01)
     print(f"said before the read: marked {late * 1000:.0f} ms after its commit")
     assert late == pytest.approx(0.01 + 0.1, abs=0.001), "the read that runs and one look"
+    assert order[-6:] == ["STEP", "AGES", "AGAIN", "LOOK", "AGES", "REST"]
 
 
 def test_a_due_view_does_not_wait_for_a_worker(monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 2 of #5392, its second counterexample: the view ages 1 ms into the last read of the pass, and read and
     look take 450 ms each. Red before: the look waited for the runner's admission of 150 ms too, 1.05 s. A view that
     ages while the job rests waits for that alone."""
+    order = ordered(monkeypatch)
     late = Simulated(monkeypatch).late(0.101, (), begins=0.1, read=LONGEST, look=LONGEST, admission=0.15)
     print(f"aged during the last read: marked {late * 1000:.0f} ms after its time")
     assert late == pytest.approx(2 * LONGEST - 0.001, abs=0.001)
+    assert order[-6:] == ["STEP", "AGES", "AGAIN", "LOOK", "AGES", "REST"]
     resting = Simulated(monkeypatch).late(5.0, (), begins=0.1, read=LONGEST, look=LONGEST, admission=0.15)
     assert resting == pytest.approx(0.15 + LONGEST, abs=0.001)
 

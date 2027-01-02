@@ -62,7 +62,8 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    That is 0.95 s while a step and a look take at most 0.45 s each and the hand-over at most 0.25 s, and never the sum of a look, a read, a decision and a wait; `test_no_order_of_events_marks_a_view_a_second_late` holds it over their orders.
    Amended on 2027-01-02 (#5517): no step waits for more than one look, however many views age.
    When views aged during a look, the next look runs beside the next step, on a thread and a connection of its own (`decide._beside`), so what an event named is decided and the bound stays.
-   What a writer says between the check of the times and their read is not lost: both are one hold of the lock, and a time that has passed is taken out by a look alone.
+   What a writer says between the check of the times and their read is not lost: the read replaces only what was said before the check, and a time that has passed is taken out by a look alone.
+   One function decides the order of looks, named events, decisions, reads and the hand-over from one snapshot, taken in one hold of the lock with what the answer uses up (`decide._next`, `decide._take`).
    What of the bound is enforced, measured and assumed:
    - Enforced by the code and held by tests: the order, so that one step, or the spacing and the hand-over, and one look at most come between the age and the mark, also in a pass over every pull request and with writers that store views during every look.
    - Measured: `test_decide_timing.py` measures whole looks over 5,000 stored views, above the real number.

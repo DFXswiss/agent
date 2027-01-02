@@ -480,7 +480,9 @@ def test_looks_beside_every_step_change_no_decision_and_mark_every_view(
         return original(look, work)
 
     monkeypatch.setattr(decide, "_beside", counted)
-    monkeypatch.setattr(decide, "_passed", lambda: True)
+    always, ordered = float("-inf"), decide._next
+    due = {"first": always, "looked_at": always}
+    monkeypatch.setattr(decide, "_next", lambda seen: ordered(dataclasses.replace(seen, **due)))
     found = decide.sweep(_context(hub_pool, clock, *ALL_ON))
     alone.pop(decide.ENDED)  # the first sweep ended it for good
     assert found == alone
