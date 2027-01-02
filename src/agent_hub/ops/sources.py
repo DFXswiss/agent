@@ -4,9 +4,10 @@ item per live source of `hub.ops_source`, for the job `ops.sources`.
 The results and their colours are those `agent_hub.opssources` stored (ADR-4755); here nothing is measured and no colour
 is found. One result decides the line of a source: the worst one, in the order of the page (red, yellow, grey, green),
 and of equal ones the first in the order of the sources page. So a missing or old result keeps a source from being
-green, and so does one dated in the future (`agent_hub.ops.store.ahead`), which is grey here. The line has the state, the measurement and the end of the deciding result and names it (`value.result`) where
-the source has several. A source is green only while every result is, so its line is as old as the oldest of them and
-ends with the first. A retired source has no item, so its row goes with the next pass."""
+green, and so does one dated in the future (`agent_hub.ops.store.ahead`), which is grey here. The line has the state,
+the measurement and the end of the deciding result and names it (`value.result`) where the source has several. A source
+is green only while every result is, so its line is as old as the oldest of them and ends with the first. A retired
+source has no item, so its row goes with the next pass."""
 
 from __future__ import annotations
 

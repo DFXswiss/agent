@@ -1,9 +1,9 @@
 """U-HUB-ops (store): the stored items of the operations page (`agent_hub.ops.store`, 08-monitoring.md section 8,
 ADR-4753). Missing or old data is never green - refused by the writer and by the table, turned grey by the next pass of
 any writer and served and ordered as grey before it, and so is a measurement dated in the future. A figure found
-before the turn of its writer replaces no newer one. The kept numbers per colour follow every write, a search selects among all
-items, and the frame goes once to each platform admin when a pass wrote a change or a renewed measurement, and never
-else."""
+before the turn of its writer replaces no newer one. The kept numbers per colour follow every write, a search selects
+among all items, and the frame goes once to each platform admin when a pass wrote a change or a renewed measurement, and
+never else."""
 
 from __future__ import annotations
 

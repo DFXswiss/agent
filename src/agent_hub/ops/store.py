@@ -25,7 +25,7 @@ keeps the row `summary` (the number of items per colour) in the same transaction
 passes that follow each other quickly announce nothing new; of a later measurement from outside the turn only its time
 is stored, without an event.
 
-**Reading.** A colour holds from `measured_at` until `stale_at`, and every writer and reader compares both with the clock
+**Reading.** A colour holds from `measured_at` until `stale_at`; every writer and reader compares both with the clock
 (`holds`). A measurement dated more than `AHEAD_SECONDS` after now (`ahead`) is no current one: the clock was set back
 since (08-monitoring.md section 8.5). `read` serves a row that does not hold grey and orders it among the grey ones, and
 the summary not at all. That compares stored times with the clock, as the fleet does for its stored answer (`outdated`);
@@ -245,12 +245,14 @@ def _since(row: tuple[Any, ...] | None, item: Item, now: datetime) -> datetime:
     is grey from its end on, which stays the begin of whatever grey state is stored without a new measurement."""
     if row is None:
         return now
-    since, same = min(row[8], now), row[3] == item.state
+    same = row[3] == item.state
+    since: datetime = min(row[8], now)
     if row[6] is None or _current(row, now):
         return since if same and row[4] == item.colour else now
     if holds(item.measured_at, item.stale_at, now):
         return now
-    return since if same and row[4] == GREY else max(since, min(row[6], now))
+    ended: datetime = min(row[6], now)
+    return since if same and row[4] == GREY else max(since, ended)
 
 
 def _says(row: tuple[Any, ...], item: Item) -> bool:
@@ -380,9 +382,9 @@ def write(connection: Connection, items: Sequence[Item], now: datetime, *, owns:
         connection.execute(GONE_SQL, (gone,))
     if expired:
         connection.execute(GREY_SQL, (expired, [min(others[key][6], now) for key in expired]))
-    if later := [*puts, *confirmed]:
+    if given_now := [*puts, *confirmed]:
         rows = {**stored, SUMMARY: counted}
-        _put(connection, later, [_since(rows.get(item.key), item, now) for item in later])
+        _put(connection, given_now, [_since(rows.get(item.key), item, now) for item in given_now])
     changed = bool(gone or expired or puts)
     people = [row[0] for row in connection.execute(PEOPLE_SQL, (list(ADMIN_ROLES),)).fetchall()] if changed else []
     return Written(changed, tuple(people), min(ends, default=None), moved, kept)

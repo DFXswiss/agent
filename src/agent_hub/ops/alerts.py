@@ -11,9 +11,9 @@ is judged here.
   measures (`Rule.measure`) decide it, each by its own row, and it is as old as the oldest of these rows: one rule
   evaluated again never makes the others look current. It is green `ok` only while the row of every measured rule
   holds, each was judged and nothing fires. It is grey `unknown` when one of these rows does not hold - it has ended or
-  is dated in the future -, and while there is none. It is grey `not_judged` while they hold and a measured rule has no row yet or a
-  listed one that is `no_data`, for whatever reason - its figures were too old, it has no series or no history
-  yet: such a rule was not judged, so nobody knows that it does not fire. `value` then says how many of how many
+  is dated in the future -, and while there is none. It is grey `not_judged` while they hold and a measured rule has no
+  row yet or a listed one that is `no_data`, for whatever reason - its figures were too old, it has no series or no
+  history yet: such a rule was not judged, so nobody knows that it does not fire. `value` then says how many of how many
   measured rules that are (`not_judged`, `rules`). A rule whose missing series means that all is well is stored as in
   order by the evaluation itself (`agent_hub.alerts.rules`) and is none of them. While an alert fires and every
   measured rule was judged, the alerts speak for themselves and the line is absent.
