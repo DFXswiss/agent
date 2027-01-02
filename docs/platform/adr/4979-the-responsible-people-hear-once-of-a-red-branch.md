@@ -60,6 +60,11 @@ A notice per commit would be no help either, because a red branch gets many comm
    One round tries a notice once, however long the try took; one that failed waits for a later round.
    Writing a notice and ending one take turns on a branch, by a lock of the transaction.
    So the one that ends a notice sees every later one, and sends at once the one that waited for it and no other.
+   Nobody waits for that turn (#5785), because a hub may hold it for as long as it waits for the lock of the audit chain: the database answers at once whether it is free.
+   A hub that writes a notice without the turn rolls the whole change of the phase back and judges the branch again after 0.25 s, then after 2, 4, 8 and 16 s, and then with the sweep.
+   A hub that sends one asks before it sends anything, gives its try back and comes again after 0.25, 0.5, 1, 2 and then every 4 s.
+   That uses up none of the five tries, and a later notice of the branch still waits for the earlier one, so red stays before green.
+   Giving back sets `free_at` anew, so another hub leaves the notice to this one for ten seconds more.
    After five tries the notice is `failed`, with a second audit row and an error in the log; the row stays in each person's list.
 10. **Audit:** `branch.notice` with the side, the reason (`turned_red`, `cause_joined`, `checks_green`, `undelivered`), the kinds of cause and the number of people, also when that is zero.
 11. **Names from GitHub are plain data of a bounded form**: an owner and a name as GitHub allows them, and a branch of at most 255 printable ASCII characters.
@@ -77,6 +82,8 @@ A notice per commit would be no help either, because a red branch gets many comm
   While a deploy replaces a hub of the version before, that one still sends its frames beside its commit and takes no lock of the branch.
   In that time a frame may come twice when that hub stops in between, or behind the frame of a later notice, and a notice that waited may go out only with a sweep, which logs it as left behind.
   The list stays right all the same, because the key and the order of the rows are the same in both versions.
+- A hub of #5696 uses the same lock as one of #5785 and only waits for it, so the two keep the turns also while a deploy replaces one by the other.
+  Until the older one is gone, it may still stand still while another hub has the turn.
 - A notice whose hub stopped before sending it comes with the next sweep of a running hub.
   Two sweeps lie one to two minutes apart, because a pass an event woke begins the wait anew: so it comes about 130 s after it was written at the latest, or about 150 s when its try was counted already.
   Where no other hub runs, it comes with the first pass after the restart, which an event brings at once and the sweep within its first minute and a short offset.
@@ -84,10 +91,12 @@ A notice per commit would be no help either, because a red branch gets many comm
   Passes that events wake come between them and may try it again after 30 s, so about two minutes at the least.
 - Load, calculated from the code: one statement more per sweep, so one per minute, and two more after each notice that was tried to its end.
   A red phase costs about seven statements and one insert per person when it opens, and about six, one count and one message on the live bus per person to send; its end costs the same.
+  A turn another hub holds costs one short pass per try, with two small writes, so at most one every 4 s once the first four are over, and only while it is held.
   No model takes part.
 
 ## Alternatives
 
+- **Waiting for the turn with a time limit**: refused, each pass would still stand still that long, and every other branch with it.
 - **A list of recipients per repository**: refused, the role of an admin and the responsible task already say who it is, and a second list would have to be kept beside them.
 - **Telling every member**: refused, most of them can do nothing about it.
 - **`agent_hub.notifications.work.notify`**: refused, it writes only for a task and only while work management is on.

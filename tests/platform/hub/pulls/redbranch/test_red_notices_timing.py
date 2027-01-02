@@ -1,11 +1,14 @@
 """U-HUB-red-notices (timing, ADR-1191 section 6): the statements of the notices of a red phase (ADR-4979,
-`agent_hub.pulls.redbranch.notices`) on a real PostgreSQL at a volume like production's.
+`agent_hub.pulls.redbranch.notices`), of the origin of a cause (`origin`), of `blocked` (`store`) and the
+synchronization of the list with its frame (`agent_hub.pulls.sync.sync_repos`) on a real PostgreSQL at a volume like
+production's.
 
 The volume: the 50 repositories with 1,000 open pull requests each, 2,000 tasks and 300,000 task links of the core pull
 requests' own timing test (`test_pulls_read_timing.py`), `MEMBERS` members of the organization, `PHASES` ended red
 phases per branch with two causes and both notices, and a row in `hub.notification` for `READERS` people per notice,
 more than 500,000 in all. The measured phase is open with a cause of every kind, each naming the most pull requests a
-cause may name.
+cause may name. Beside them every repository has `MERGES` merged pull requests with their rows of the mirror, and every
+`develop` the `PULLS` newest of these merges as its heads.
 
 No test judges a time (ADR-3753): the slowest of `CALLS` calls of each statement goes to
 `tests/platform/hub/measured.py` as the row `WORK pulls.red_notices` of the list of the response times."""
@@ -14,6 +17,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Sequence
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -21,11 +25,13 @@ import psycopg
 import pytest
 
 from agent_hub.notifications import rules
+from agent_hub.pulls import core_repos, sync
+from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.notification_kinds import BRANCH_RED
-from agent_hub.pulls.redbranch import notices
+from agent_hub.pulls.redbranch import notices, origin, store, told
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase, uuid7
 from tests.platform.hub.measured import measured
-from tests.platform.hub.pulls.routes.test_pulls_read_timing import SEED, V7
+from tests.platform.hub.pulls.routes.test_pulls_read_timing import REPOS, SEED, V7
 from tests.platform.hub.pulls.test_core_handoff import ORG
 from tests.platform.hub.quiet import quiet
 
@@ -66,7 +72,30 @@ SELECT {V7}, %(org)s, %(red)s, k, 'failed_check', %(now)s, '[]', 0, repeat('c', 
   ARRAY(SELECT generate_series((i - 1) * {PULLS} + 1, i * {PULLS})), 0
 FROM unnest(ARRAY['code', 'rows', 'infrastructure', 'unclear']) WITH ORDINALITY AS kinds(k, i)
 """
+MERGES, FIRST_MERGE = 1_000, 2_000
+HEAD = "lpad(to_hex({}), 40, '0')"
+"""The commit of the merge `n` of a repository; the newest merge is the first."""
+MERGE_SEED = f"""
+UPDATE hub.core_repo SET github_id = split_part(full_name, '-', 2)::bigint;
+INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha, created_at,
+  updated_at, merged_at, class, counted, merge_ready, release, read_at, written_by)
+SELECT {V7}, %(org)s, r.id, {FIRST_MERGE} + n, 'Merged ' || n, 'someone', false, 'merged', 'develop', 'feature',
+  repeat('9', 40), %(now)s, %(now)s, %(now)s - n * interval '10 minutes', 'waiting', true, false, false, %(now)s,
+  'reconcile' FROM hub.core_repo r CROSS JOIN generate_series(1, {MERGES}) n;
+INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, head_ref, head_sha, base_ref, base_sha,
+  label_ids, labels, created_at, closed_at, merged_at, merge_sha, auto_merge, declared_switches, text_seq, text_digest,
+  fact_digest, seq, as_of, written_at, source)
+SELECT r.github_id * 100000 + n, 'dfxswiss', r.github_id, {FIRST_MERGE} + n, 'closed', true, false, 'feature',
+  repeat('9', 40), 'develop', repeat('8', 40), '{{}}', '{{}}', %(now)s, %(now)s, %(now)s, {HEAD.format("n")}, false,
+  '{{}}', 1, sha256('t'), sha256('f'), 1, %(now)s, %(now)s, 'delivery'
+FROM hub.core_repo r CROSS JOIN generate_series(1, {MERGES}) n;
+INSERT INTO hub.core_branch_head (branch_id, org_id, head_sha, before_sha, seen_at)
+SELECT b.id, %(org)s, {HEAD.format("n")}, {HEAD.format("n + 1")}, %(now)s - n * interval '10 minutes'
+FROM hub.core_branch b CROSS JOIN generate_series(1, {PULLS}) n WHERE b.name = 'develop'
+"""
 SEEDED = (
+    "hub.core_branch_head",
+    "hub.gh_pull",
     "hub.core_repo",
     "hub.core_branch",
     "hub.core_pull",
@@ -91,13 +120,74 @@ def _slowest(connection: psycopg.Connection[Any], call: Callable[[], Sequence[An
     return rows
 
 
+def _named(connection: psycopg.Connection[Any], branch: UUID) -> dict[str, int]:
+    """Measure the lookup of the pull requests of a cause whose commits are the most the hub follows."""
+    came = origin.Origin(f"{1:040x}", f"{PULLS + 1:040x}", PULLS - 1)
+    heads = [f"{n:040x}" for n in range(1, PULLS + 1)]
+    way = {"branch": branch, "head": came.first_red_sha, "steps": came.unjudged}
+    [(since,)] = connection.execute("SELECT min(seen_at) FROM hub.core_branch_head").fetchall()
+    merged = {"branch": branch, "heads": heads, "since": since}
+
+    def both() -> Sequence[Any]:
+        found = origin.named(connection, branch, came)
+        assert found is not None
+        assert found.pulls is not None
+        return found.pulls
+
+    return {
+        "WAY": _slowest(connection, lambda: connection.execute(origin.WAY, way).fetchall(), "origin.WAY"),
+        "MERGED": _slowest(connection, lambda: connection.execute(origin.MERGED, merged).fetchall(), "origin.MERGED"),
+        "both": _slowest(connection, both, "origin.WAY with origin.MERGED"),
+    }
+
+
+def _blocked(connection: psycopg.Connection[Any], branch: UUID, repo: UUID) -> dict[str, int]:
+    """Measure what stores whether a repository is blocked, where the stored value of this one is wrong."""
+    connection.execute("UPDATE hub.core_branch SET ci = 'failure' WHERE id = %s", (branch,))
+    every: dict[str, Any] = {"repos": None, "blocking": list(store.BLOCKING)}
+    one: dict[str, Any] = {"repo": repo, "blocking": list(store.BLOCKING)}
+    return {
+        "BLOCKERS": _slowest(
+            connection, lambda: connection.execute(store.BLOCKERS, every).fetchall(), "store.BLOCKERS of a sweep"
+        ),
+        "UNSETTLED": _slowest(
+            connection, lambda: connection.execute(store.UNSETTLED, every).fetchall(), "store.UNSETTLED of a sweep"
+        ),
+        "BLOCK": _slowest(connection, lambda: connection.execute(store.BLOCK, one).fetchall(), "store.BLOCK"),
+    }
+
+
+def _synchronized(pool: Any, monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """Measure `sync_repos` with its commit, which sends the frame (`pg_notify`): each call lists or unlists a branch;
+    whether each changed the list."""
+    config = SimpleNamespace(core_repos_org=ORG, core_repo_aliases={})
+    context = SimpleNamespace(pool=pool, clock=lambda: FIXED_NOW, config=config)
+    monkeypatch.setattr(told, "wake", lambda _name, after=0.0: True)
+    monkeypatch.setattr(told, "TOLD", told.Told())
+    worst, changed = 0.0, list[bool]()
+    for call in range(CALLS):
+        last = ("develop", "staging", "main")[: 2 + call % 2]
+        entries = tuple(
+            CoreRepo(f"dfxswiss/repo-{n}", None, last if n == 25 else ("develop", "staging", "main"))
+            for n in range(1, REPOS + 1)
+        )
+        monkeypatch.setattr(core_repos, "load", lambda entries=entries: entries)
+        started = time.perf_counter()
+        result = sync.sync_repos(context)
+        worst = max(worst, time.perf_counter() - started)
+        assert result is not None
+        changed.append(result.changed)
+    measured(WORK, worst, f"sync_repos with pg_notify and its commit, the slowest of {CALLS}")
+    return changed
+
+
 @pytest.mark.timing
 def test_the_statements_of_a_notice_are_measured_at_production_volume(
-    pool: Any, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+    pool: Any, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     org, red, now = UUID(ORG), uuid7(), FIXED_NOW
     known = {"org": org, "user": org, "now": now, "red": red}
-    for statement in (PEOPLE_SEED + ";" + SEED + ";" + RED_SEED).split(";"):
+    for statement in (PEOPLE_SEED + ";" + SEED + ";" + RED_SEED + ";" + MERGE_SEED).split(";"):
         if statement.strip() and "INTO hub.core_pull_change" not in statement:  # no statement here reads the changes
             owner.execute(statement, known if "%(" in statement else None)
     quiet(migrated_db, *SEEDED)
@@ -123,6 +213,11 @@ def test_the_statements_of_a_notice_are_measured_at_production_volume(
             "UPDATE hub.core_branch_notice SET attempts = 1, tried_at = %s WHERE red_id = %s", (now, red)
         )
         held = _slowest(connection, lambda: connection.execute(notices._MINE, mine).fetchall(), "_MINE")
+
+        def back() -> Sequence[Any]:
+            return [red] * connection.execute(notices._BACK, (now, red, notices.RED)).rowcount
+
+        given = _slowest(connection, back, "_BACK")
         connection.execute("UPDATE hub.core_branch_notice SET attempts = 0, tried_at = NULL WHERE red_id = %s", (red,))
         people = {"org": org, "repo": repo, "red": red}
         [(branch,)] = connection.execute("SELECT branch_id FROM hub.core_branch_red WHERE id = %s", (red,)).fetchall()
@@ -141,9 +236,16 @@ def test_the_statements_of_a_notice_are_measured_at_production_volume(
             "_RESPONSIBLE": _slowest(connection, asked(notices._RESPONSIBLE, people), "_RESPONSIBLE"),
             "_CLAIM": _slowest(connection, asked(notices._CLAIM, claim), "_CLAIM"),
             "_MINE": held,
+            "_BACK": given,
             "rows": _slowest(connection, lambda: rules.branch_rows(connection, BRANCH_RED, ref), "branch_rows"),
-            "frames": _slowest(connection, frames, "branch_rows and tell_rows, all statements of one notice together"),
+            "frames": _slowest(
+                connection, frames, "branch_rows, with_counts and tell_rows, without the state and the commit"
+            ),
         }
-    told = ADMINS + 1
-    one = dict.fromkeys(("_ORDER", "_FREE", "_ABOUT", "every", "_CLAIM", "_MINE"), 1)
-    assert found == one | {"_RESPONSIBLE": told, "rows": told, "frames": told}
+        found |= _named(connection, branch) | _blocked(connection, branch, repo)
+    people_told = ADMINS + 1
+    one = dict.fromkeys(("_ORDER", "_FREE", "_ABOUT", "every", "_CLAIM", "_MINE", "_BACK"), 1)
+    one |= dict.fromkeys(("BLOCKERS", "UNSETTLED", "BLOCK"), 1)
+    many = {"_RESPONSIBLE": people_told, "rows": people_told, "frames": people_told}
+    assert found == one | many | dict.fromkeys(("WAY", "MERGED", "both"), PULLS)
+    assert _synchronized(pool, monkeypatch) == [True] * CALLS
