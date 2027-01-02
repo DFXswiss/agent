@@ -5284,6 +5284,8 @@ covers that.
   - Items: GU-14
 - Module: `src/agent_guest/sessions.py`
   - Items: GU-15, GU-20, GU-22, GU-24, GU-25, GU-30, RV-08
+- Module: `src/agent_guest/shown.py`
+  - Items: none - carries out the restore: the session directory a restored session's program is shown comes from the `cwd` of its archive (one form, no choice), and paths of that form are mapped back to the directory on disk (ADR-072 amendment of 2027-01-02)
 - Module: `src/agent_guest/skills.py`
   - Items: AD-04
 - Module: `src/agent_guest/state.py`

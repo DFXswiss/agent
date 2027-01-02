@@ -136,6 +136,8 @@ Each step names what can be measured once it is deployed.
    Measurable: every ended subagent has a complete final archive at the hub, or a reported reason why it has none.
 5. **A follow-up starts a successor from the archive.**
    Each conversation has a stable work directory, so that the prefix of the model's prompt cache survives a restore.
+   The first part is built with pull request #5841 ([ADR-072](072-session-context-resume.md), amendment of 2027-01-02, pull request #5841): a conversation restored from its archive keeps its work directory, for main sessions and subagents and every agent program.
+   The successor of an ended subagent is not built yet.
    Measurable: an instruction to an ended child is answered by a successor that continues the same conversation, and the cached share of its first turn shows what a restore costs.
 6. **Subagents end at the end of their turn.**
    Measurable: no subagent rests between two instructions, and the time from the end of a turn to the end of the child is the time the settling and the archive take.
