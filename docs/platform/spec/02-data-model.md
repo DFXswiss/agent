@@ -1047,6 +1047,9 @@ transitional states measures a placed `requested` session from it).
 
 #### 2.4.1 Session states
 
+> Target of [ADR-5806](../adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): the states `suspended` and `resuming` are removed with the pull request of step 9 of ADR-5806.
+> Until it is merged, the states below are the built state.
+
 `requested` → `vm_assigning` → `vm_ready` → `sandbox_ready` → `agent_starting` → `prompt_delivering` →
 `working` ⇄ `idle` → (`suspended` ⇄ `resuming` → `working`) → `stopping` → `stopped`; any state → `failed`.
 `ready_at` = first `prompt_delivering`; `first_working_at` = first `working` (= prompt accepted by the
@@ -1141,7 +1144,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     the marks group the links of one pull request, whatever their state, and the open list and its figures count each open pull request once by the rule of 03-api.md (`POST /v1/workgroups/{wg}/pr-links/same`);
     partial index `pr_link_same` (`wg_id`, `same_epoch`, `same_tag`) WHERE `same_tag` IS NOT NULL (hub migration `20261222135500_pr_link_same`);
     index `pr_link_root` (`wg_id`, `same_epoch` or else `epoch`, `same_tag` or else `tag`), built concurrently (hub migration `20261224232700_pr_link_root`: the links of one pull request by one key, for the open list and its figures)
-  - Notes: opaque HMAC tag of a pull request (the tag carries neither repository nor number; a named link keeps both in `pr_link_pull`, ADR-1316 D-2); the first task keeps a tag, except that the device's link replaces a person's (ADR-084 §1) and the creator's registration takes over an adoption's (ADR-608).
+  - Notes: opaque HMAC tag of a pull request (the tag carries neither repository nor number; a named link keeps both in `pr_link_pull`, ADR-1316 D-2); the first task keeps a tag, except that the device's link replaces a person's (ADR-084 §1) and the creator's registration takes over the link of an adoption or of a `github.merge_base` (ADR-608).
     `sealed`: the AEAD body naming the pull request (`04-crypto.md` §4.11a; 379 b64u characters, NULL for a link an older runner registered); `session_id`: the session whose device registered it after `github.create_pull_request`; `linked_by`: the user who linked it by its address (migration `0028_pr_index`).
     With `pr_link_watch` and `pr_link_notice` (ADR-608, only its tag, an HMAC conflict key and a sealed notice), `pr_involvement` (ADR-650), `pr_link_auto_merge` (ADR-695), `milestone_pr` (ADR-1049), the `pr_fix*` tables (ADR-1088) and `pr_link_pull` (ADR-1316 D-2, repository and number in the clear) the tables the "no pull-request table" guard of ADR-014 allows (`test_no_pull_request_table`)
 - Table: `pr_link_pull` **(new, ADR-1316 D-2)**
@@ -1407,6 +1410,13 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
   - Keys: index (`posted_at`) WHERE `state` = 'in_progress' (`core_run_check_open`); index (`repo_id`, `head_sha`, `name`, `check_run_id`) (`core_run_check_head`)
   - Notes: the check run with which the job `prflow.run_checks` (`agent_hub.prflow.runchecks`) shows a run started by `workflow_dispatch` on the page of its pull request (hub migration `20261228095911_core_run_check`); a display, never a verdict.
     Never deleted (E-66), every overwrite but one of only its times and retry is kept by `hub.keep_row()`.
+- Table: `core_pull_awaited` **(new, ADR-4716 section 3)**
+  - Columns: (`repo_id` → `core_repo`, `number`) PK, `org_id`, `head_sha`, `runs` jsonb (an array), `unordered` boolean, `at` (when the read began that wrote it)
+  - Notes: the results of check runs the pull readers still wait for on the head of a pull request, because an answer of GitHub took them back (hub migration `20270102084109_core_pull_awaited`, `agent_hub.pulls.awaiting`).
+    `runs` holds per run its workflow, name, GitHub ID, result, end, and whether GitHub listed it without a workflow; `unordered` says that a run was seen with two results whose ends have no order.
+    The transaction that stores such an answer writes the row, and a reader that starts or takes the job over goes on from it.
+    An empty array says that nothing is awaited; a row counts only for the head it names.
+    Never deleted (E-66); an overwrite keeps no version.
 - Table: `core_base_move` **(new, ADR-3826, fourth amendment)**
   - Columns: (`repo_id` → `core_repo`, `name` (a branch, at most 255 bytes)) PK, `org_id`, `moved` bigint (above 0), `moved_at` (the hub's time of that move)
   - Keys: index (`repo_id`, `moved`) (`core_base_move_newest`)
@@ -2480,6 +2490,12 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: the person's single-use confirmation of one request of an agent on a step of the person (ADR-1750 gap G1, hub migration `20261219174500_step_confirmation`, `agent_hub.stepconfirm`, feature `step_confirmation`).
     The gate stores a pending row for the agent's refused request and consumes a confirmed one once for the identical request within five minutes; the person confirms with a passkey assertion or declines.
     It holds no body, only its SHA-256 and its decisive fields (`fields`: the top-level booleans, integers, nulls and UUIDs of a JSON object body, at most 16, which the person sees before confirming; no text, so no secret), and for an act on GitHub that act; decided and used, never deleted (rule E-66), every update kept in `row_history`
+- Table: `agent_proof`
+  - Columns: `id` PK, `agent_id`, `user_id`, `act` text (`[a-z][a-z0-9_]{0,63}`), `target` text (1 to 256 bytes), `content_sha256` bytea (32 bytes), `challenge` bytea (32 bytes, drawn by the hub), `created_at`, `expires_at`, `signed_at` NULL with `signature` text NULL (the agent's), `acted_at` NULL (only when signed), `voided_at` NULL (never with `acted_at`);
+    partial index of the open rows (`agent_id`, `act`, `target`) WHERE `acted_at` IS NULL AND `voided_at` IS NULL
+  - Notes: the own proof of an agent with full access for an act that a person proves with a passkey (ADR-4880, hub migration `20261231210000_agent_proof`, `agent_hub.agents.proof`).
+    A challenge is signed once within five minutes and acted on once within 24 hours; the revocation of the agent voids its open rows in its own transaction, and a new challenge for the same act and target voids the unsigned one before it.
+    No gesture of the person and no content, only its SHA-256; never deleted (rule E-66), every update kept in `row_history`
 - Table: `orchestrator_claim`
   - Columns: `user_id` PK, `holder_agent` uuid NULL (NULL exactly for the hosted orchestrator), `holder_name` text (`[a-z][a-z0-9-]{0,31}`), `since`, `expires_at`, `way` (`taken`, `handed_over`), `ended_at` NULL
   - Notes: which orchestrator of a user runs the passes (ADR-2807, hub migration `20261226100731_orchestrator_claim_and_leads`, `agent_hub.orchestration`); live while `ended_at` is NULL and `expires_at` is ahead.
@@ -3053,14 +3069,15 @@ The backup exports none of them: a restored hub projects its audit again.
     Written `delivery` by the webhook route (`agent_hub.pulls.handoff`, ADR-1137 section 3) from a `pull_request` payload whose `updated_at` is not older than the stored one, and when a check or a push of a listed base changes its CI or merge state; `class`, `counted`, `merge_ready`, `release` and the `on_head` flags are computed again with every write (`agent_hub.pulls.derive`).
     Every real class change is a `core_pull_change` row.
 - Table: `core_check` **(new, ADR-1137)**
-  - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `head_sha`, `kind` (`check_suite`, `check_run`, `status`), `workflow` ('' without one), `name`, `status`, `conclusion` NULL, `github_id`, `started_at` NULL, `completed_at` NULL, `updated_at` NULL, `heavy`, `read_at`
+  - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `head_sha`, `kind` (`check_suite`, `check_run`, `status`), `workflow` ('' without one), `name`, `status`, `conclusion` NULL, `github_id`, `started_at` NULL, `completed_at` NULL, `updated_at` NULL, `heavy`, `read_at`, `counted_at` NULL, `known_at` NULL, `paired_at` NULL
   - Keys: UNIQUE (`repo_id`, `head_sha`, `kind`, `workflow`, `name`)
-  - Notes: a check suite, check run or commit status of a head of a pull request or a listed branch; every overwrite is kept by `hub.keep_row()` (bump column `read_at`).
+  - Notes: a check suite, check run or commit status of a head of a pull request or a listed branch; every overwrite is kept by `hub.keep_row()` (bump columns `read_at`, `counted_at`, `known_at`, `paired_at`).
     `heavy` is written no more and a new row has its default, false: no heavy suite runs in the CI (ADR-4554).
     The webhook route writes it from a `check_run`, `check_suite` or `status` payload without a call to GitHub (the newer `updated_at` wins; a run or suite it holds is matched by `github_id`, a new one has `workflow` '' because the payload names no workflow).
     A check run whose App contradicts itself or that names no App's ID, except one that names the slug of the hub's App alone (ADR-3794), has a row of its own: its `workflow` is `app contradicts itself: ` with its GitHub ID, from the webhook route and for GitHub's merge commit from the build, and the CI rollup counts it beside the others of its name.
     Where a later answer proves the App, or takes the proof back, both writers delete the run's row under the other key and store it like a new one, so a run stands in one row; the build touches none written after it began (`DELETE` since migration `20261231023000_core_check_delete`, the row kept by `hub.keep_row()`).
     A run with a row of its own that GitHub's list of the latest runs leaves out keeps it; the build and the reader end it once the mirror holds its end (`agent_hub.pulls.sync.end_apart`), but not where GitHub's answer names it unfinished.
+    Where that end is no pass, the row dates from when the mirror got it, so a read that asked GitHub before still counts it; a pass gets no such time, since it would hide an older failure GitHub names.
     Where that end proves the App, the run moves to the row of a proven run; where it proves a display, the row goes.
     A run GitHub names unfinished after an end the hub knows was opened again: `updated_at` then lies one microsecond after that end, or after its start where that is later, so only a later end counts (`agent_hub.pulls.sync.TICK`).
     Of the start and the end of one run the end is newer, also where its time is the earlier one.
@@ -3073,11 +3090,21 @@ The backup exports none of them: a restored hub projects its audit again.
     The CI of the head counts every check of the answer, but one such a newer run supersedes.
     Of the runs the answer leaves out it counts such a newer one, one whose end the read took from the mirror and that is proven by it, one that stands apart, and one whose place a newer run took that takes no run's row, since GitHub's list holds one run of a name and workflow alone.
     Such a newer run stands apart, is a display of the hub's App, or has another name since the reader asked.
-    Of these only the newer one a delivery wrote after the reader asked supersedes a check of the answer: each older one of its name and workflow, or of its name alone where its own workflow is not known, but none whose row a read that asked later wrote together with its own (one `read_at`).
-    The same holds between two runs the answer leaves out: what a read that asked later counted beside each other supersedes one another in no earlier read that is written last.
-    A read therefore gives the rows of the runs of a name it saw beside each other one `read_at`, the newest of them, but not a run that stands apart.
+    It also counts one that a read which asked at the same time or later counted (`counted_at`): an earlier read that is written last takes no result of that one back.
+    Of these only the newer one a delivery wrote after the reader asked supersedes a check of the answer: each older one of its name and workflow, or of its name alone where its own workflow is not known.
+    Where its workflow is not known, it supersedes none that a read which asked later still counted beside it, and none at all where a read that asked earlier knew it already (`known_at`): GitHub still named the older one after that, so both have a place.
+    Nor does it where it did not pass and a still newer one of a known workflow supersedes it, since then no failure would be left to count.
+    The same holds between two runs the answer leaves out, and between one it leaves out and a newer one it names of another or no known workflow: what a read that asked later counted beside each other supersedes one another in no earlier read that is written last.
+    Two runs the answer leaves out that both stood apart until the read took their ends from the mirror count beside each other as well, unless the newer one came after the reader asked.
+    A read therefore marks each run it counts with the time it asked (`counted_at`, the newest), also one a delivery brought since.
+    It marks each run of its answer, and each it leaves out that had its row when it asked, as known (`known_at`, the first).
+    It marks each run its answer names beside another run of the same name as paired (`paired_at`, the newest; all three migration `20270102084700_core_check_counted_at`): of the runs one answer paired none supersedes another in a read that asked earlier.
+    A run that stands apart gets `paired_at` alone, which counts once its end proves it: a run of its name that the answer leaves out may only count because the run apart has its place, and then that one is its re-run.
+    A delivery about the same run and its end from the mirror keep the marks, also in the row it moves to when its App is proven, but not under another name, also where GitHub's answer gives it, nor in a row apart; another run that takes the row loses them.
+    `read_at` alone says how new the state of a run is, so a run that was counted does not look newer for it.
     Two limits stay until the next read: of two runs of a name without a known workflow only the newer has a row, so an earlier read written last shows the result of that one alone.
-    And once a delivery wrote one of two runs again after the later read was written, the newer run supersedes the older one, as in the CI that delivery computed from the rows.
+    And a run without a known workflow that no read has known, as one that stood apart before, looks new where its row was written after the reader asked, so it supersedes the older one the answer names.
+    That holds too where a read that asked later counted both and a still later one counted the older one again, since `counted_at` keeps the newest time alone.
     A run that stands apart and that the answer leaves out, whose start a delivery wrote after the reader asked and whose end in the mirror proves it as passed, ends but stays apart while neither the hub nor the answer knows its workflow: it counts as passed and supersedes nothing.
     The reader then queues another read of the pull request or branch at once, and the first read that asked after that start gives the run its place.
     An older run of GitHub's list does not take the row of a newer one that was displaced so or just ended by the mirror and did not pass, and in the build of a merge commit of no newer one that failed.

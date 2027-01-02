@@ -953,6 +953,12 @@ def fetch(git: Callable[..., str], blobs: Iterable[str]) -> None:
         git(*negotiation, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", *wanted)
 
 
+FIRST_FIELD = r'([0-9a-f]{8,}( [^,"]*)?|"[0-9a-f]{8,} ([^"]|"")*")'
+"""The first field of a line of an entry, as an extended regular expression of git: its mark with the random characters
+a new one has behind it, then the task that repairs the row or, quoted where it has a comma or a quote, its overrun
+(`list_entries`)."""
+
+
 def held_by(
     git: Callable[..., str], file: Path, form: Any, base: str, runs: Iterable[tuple[str, str]]
 ) -> set[tuple[str, str]]:
@@ -968,8 +974,7 @@ def held_by(
     found = set()
     for run, moment in ran.items():
         name, at = map(re.escape, run)
-        # the mark of an entry, with the random characters the first line of a new one has behind it (`list_entries`)
-        lines = rf'^("?{name}"?,([^,]*,){{{form.time}}}{at}|[0-9a-f]{{8,}},{at},(.*,)?"?{name}"?$)'
+        lines = rf'^("?{name}"?,([^,]*,){{{form.time}}}{at}|{FIRST_FIELD},{at},(.*,)?"?{name}"?$)'
         search = (*every, "--text", since(moment), f"-G{lines}")
         if git("log", "-1", "--format=%H", *search, base, "--", *places):
             found.add(run)
