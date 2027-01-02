@@ -84,10 +84,12 @@ from agent_hub.pulls.review_source import HOLD_JOB
 if TYPE_CHECKING:
     from agent_hub.evaluation.decide import Decision
 
-ENGINE = "9"
+ENGINE = "10"
 """The revision of the assessment's rules: raise it in the change that changes what a verdict means (8: a head that adds
 nothing to its base is never merged, `agent_hub.automerge.holds`; 9: rules documents change alone and with the release
-of an admin of the repository, `agent_hub.automerge.rulesrelease`)."""
+of an admin of the repository, `agent_hub.automerge.rulesrelease`; 10: a head whose whole change is result rows of test
+runs and that has no review record has no unknown count of merge blockers,
+`agent_hub.mergepolicy.assess._open_blockers`)."""
 PERSON = "api"
 """The origin of a person's own request (`agent_hub.merging.requests.create`)."""
 ORDER = "merge_order"

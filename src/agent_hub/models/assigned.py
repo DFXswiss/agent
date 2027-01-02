@@ -29,8 +29,8 @@ Every other session counts from the moment its state says that it works or start
 chose for a subscription counts there too until its first session has an order (`WAITING`): the choice assigned it
 before there is an order to read.
 
-The caller that records an order holds `access.ACCESS_LOCK` from this read to its commit, and one that chooses a program
-for a task that starts holds `choice.CHOICE_LOCK`, so the next choice counts it."""
+The caller that records an order and the one that chooses a program for a task that starts both hold
+`access.ACCESS_LOCK` from this read to their commit (`access.lock_placements`), so the next one of either counts it."""
 
 from __future__ import annotations
 
