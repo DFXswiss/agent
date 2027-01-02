@@ -816,17 +816,21 @@ def test_a_state_a_delivery_wrote_while_the_job_s_pass_ran_is_no_lost_event(
     covered.pass_()
     assert covered.states()[name] == "covered"
     read = repos._rows
+    reads: list[Any] = []
 
     def then_told(connection: Any, org_id: Any) -> Any:
         rows = read(connection, org_id)  # the pass has read the row; now the delivery arrives and commits its word
-        payload = {"repository": {"id": 71, "full_name": name}}
-        assert delivery.repository_told(connection, "archived", payload, covered.clock(), covered.clock())
+        reads.append(org_id)
+        if len(reads) == 2:  # the read of the transaction that writes (`settle`), after the one for new names
+            payload = {"repository": {"id": 71, "full_name": name}}
+            assert delivery.repository_told(connection, "archived", payload, covered.clock(), covered.clock())
         return rows
 
     monkeypatch.setattr(repos, "_rows", then_told)
     covered.facts[name] = fact(github_id=71, archived=True)  # the list says the same as the delivery
     covered.pass_(60)
     monkeypatch.setattr(repos, "_rows", read)
+    assert len(reads) == 2
     assert corrections(caplog) == []  # the delivery said it: nothing was lost
     told = "SELECT archived, archive_told_at IS NOT NULL FROM hub.covered_repo WHERE full_name = 'second-org/app'"
     assert covered.one(told) == (True, True)
