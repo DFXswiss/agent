@@ -323,6 +323,19 @@ def test_a_job_is_a_deployment_by_what_it_does(name: str, step: dict[str, Any], 
         "./gradlew lintDebug",
         "helm lint ./chart",
         "kubectl exec pod -- jest",
+        "npm run web:build-and-test",
+        "make ci-build-and-test",
+        "npm run app:start-server-and-test",
+        "npm run ci:setup:test",
+        "make check-env",
+        "helm --debug lint ./chart",
+        "helm -n prod test app",
+        "just lint",
+        "npx hardhat --network test test",
+        "forge test",
+        "./gradlew publish :app:testDebug",
+        "./scripts/async-test.js",
+        "./scripts/docker-lint.sh",
     ],
 )
 def test_a_command_that_tests_or_lints_is_a_check(line: str) -> None:
@@ -384,6 +397,21 @@ def test_a_command_that_tests_or_lints_is_a_check(line: str) -> None:
         "helm upgrade lint ./chart",
         "python manage.py migrate test",
         "./scripts/deploy-test.sh",
+        "just deploy test",
+        "npx hardhat --network test deploy",
+        "npx hardhat verify --network mainnet 0x0",
+        "forge verify-contract 0x0 Token",
+        "fastlane test_flight",
+        "fastlane run validate_play_store_json_key",
+        "make deploy app-test",
+        "helm -n test upgrade lint ./chart",
+        "./scripts/push-test.sh",
+        "./scripts/sync-test.sh",
+        "./scripts/docker-test.sh",
+        "./scripts/prepare-test.sh",
+        "./scripts/config-test.sh",
+        "./scripts/rollout-test.sh",
+        "node upload.js config-test.js",
     ],
 )
 def test_a_command_that_only_names_a_check_is_none(line: str) -> None:
@@ -492,6 +520,16 @@ def test_a_job_that_could_be_a_check_by_its_name_counts_as_one() -> None:
         ("${{ Matrix.T }}", {"t": ["Package (prod)"]}, True),
         ("${{ format('Test {0}', matrix.t) }}", {"t": ["unit"]}, False),
         ("${{ format('{0} (prod)', matrix.t) }}", {"t": ["Package"]}, True),
+        ("${{ matrix.n || matrix.t }}", {"t": ["unit"], "os": "${{ fromJSON(inputs.os) }}"}, False),
+        ("${{ matrix.n || matrix.t }}", "${{ fromJSON(inputs.matrix) }}", True),
+        ("${{ matrix.t.n || 'unit' }}", {"t": "${{ fromJSON(inputs.t) }}"}, True),
+        # a text with doubled braces, one that is no literal, and a place without a value
+        ("${{ format('{{{0}}}', 'a') }}", None, True),
+        ("${{ format(inputs.text, 'a') }}", None, True),
+        ("${{ format('Package{1}', 'a') }}", None, True),
+        ("${{ format('Test{1}', 'a') }}", None, False),
+        ("${{ github.event_name == 'push' && 'Unit' }}", None, False),
+        ("${{ github.event_name == 'push' && 'Package (prod)' }}", None, True),
         ("${{ github.ref == 'a || b' && 'A' || 'It''s' }}", None, False),
         ("${{ github.ref == 'x' && 'A' || 'Package (prod)' }}", None, True),
         ("${{ (github.ref == 'x' || inputs.y) && 'A' || inputs.name }}", None, True),
@@ -515,6 +553,12 @@ def test_a_check_has_the_names_its_matrix_gives_it(name: str, matrix: Any, could
     files = {"x.yml": {"jobs": {"test": check, "push": {"name": "Package (prod)", "steps": []}}}}
     (pattern,) = m.job_patterns({"files": ["x.yml"], "deploy_jobs": ["push"]}, files)
     assert (re.fullmatch(pattern, "Package (prod)") is None) is could_be
+
+
+def test_a_condition_that_does_not_hold_leaves_its_own_value_as_the_name() -> None:
+    pattern = m.expression_pattern(" github.event_name == 'push' && 'Unit' ", {})
+    names = ["Unit", "false", "0", "", "true", "Deploy"]
+    assert [name for name in names if re.fullmatch(pattern, name)] == names[:4]
 
 
 def test_the_values_of_a_workflow_file_are_read_as_github_reads_them(repo: Path) -> None:

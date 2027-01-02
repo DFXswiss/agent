@@ -128,13 +128,19 @@ CHECKING = re.compile(
 )
 """The plain form of a check, wherever it stands in a line, also in a quoted text: a refusal is seen, a missed check is
 not. What it does not find `runs_check` reads word by word."""
+PREPARING = re.compile(
+    r"(?:pre|post)?(?:build|bundle|compile|config|docker|env|generate|migrate|migration|prepare|push|release|seed|serve"
+    r"|setup|start|stop|sync)"
+)
+"""A part of a script whose last part `test` names an environment, as in `build:test`."""
 TOOL = re.compile(
     r"[\w-]*lint(?:-cli\d?)?|py\.?test|unittest|ruff|mypy|pyright|tox|nox|jest|vitest|cypress|rspec|shellcheck|trivy"
     r"|semgrep|gitleaks|mocha|flake8|bandit|phpunit|phpstan|ctest"
-    r"|(?![\w-]*(?:build|deploy|migrat|publish|release|seed|setup|start))(?:[\w-]+[_-])?(?:lint|tests?)"
-    r"\.(?:sh|py|m?js|ts)"
+    r"|(?![\w-]*(?:build|deploy|migrat|publish|release|rollout|seed|setup|start))"
+    rf"(?!(?:[\w-]*[_-])?(?:{PREPARING.pattern})[_-](?:[\w-]*[_-])?tests?\.)"
+    r"(?:[\w-]+[_-])?(?:lint|tests?)\.(?:sh|py|m?js|ts)"
 )
-"""A command that only checks, or a script that is called so."""
+"""A command that only checks, or a script file that is called so and prepares no environment."""
 TOOL_WITH = {
     "biome": {"check", "lint", "ci"},
     "coverage": {"run"},
@@ -149,23 +155,29 @@ TOOL_WITH = {
 }
 """A command that checks only with one of these words: a plain `tsc` compiles, so it is a build."""
 SUBCOMMANDS = {"go", "cargo", "dotnet", "flutter", "deno"}
-TARGETS = {"make", "mvn", "mvnw", "gradle", "gradlew", "turbo", "nx", "rake", "just"}
+TARGETS = {"make", "mvn", "mvnw", "gradle", "gradlew", "turbo", "nx", "rake"}
 SINGLE = {"manage.py", "helm", "fastlane", "forge", "hardhat", "swift"}
-RUNNERS = {"npm", "pnpm", "yarn", "bun", "composer"} | SUBCOMMANDS | TARGETS | SINGLE
+RUNNERS = {"npm", "pnpm", "yarn", "bun", "composer", "just"} | SUBCOMMANDS | TARGETS | SINGLE
 """The commands that run the script or target they name: those of `TARGETS` several, those of `SINGLE` only the first
 word, and for those of `SUBCOMMANDS` `run` starts a program, not a script."""
 LEADING = {"run", "run-script", "ios", "android", "mac"}
 """The words that stand before the name of a script or target."""
 VALUED = {"-C", "-f", "-F", "-x", "--prefix", "--filter", "--dir", "--cwd", "--workspace", "--exclude-task"}
 """The options of such a command whose next word is a value."""
+VALUED_OF = {
+    "npm": {"-w"},
+    "helm": {"-n", "--namespace", "--kube-context", "--kubeconfig"},
+    "hardhat": {"--network", "--config"},
+    "forge": {"--chain", "--root", "--rpc-url"},
+}
+"""The same of one command alone: `-w` of pnpm and `-n` of make take no value."""
 TARGET = re.compile(
     r"(?:(?:type)?checks?|tests?|lint)(?:[A-Z]\w*)?|vet|clippy|analyze|verify|validate|audit|coverage|e2e"
 )
-PREPARING = re.compile(
-    r"(?:pre|post)?(?:build|bundle|compile|config|docker|env|generate|migrate|migration|prepare|push|release|seed|serve"
-    r"|setup|start|stop|sync)"
-)
-"""A part of a script whose last part `test` names an environment, as in `build:test`."""
+NO_ENVIRONMENT = {"and", "ci"}
+"""The parts of a script that runs its tests: `build-and-test` and `ci:setup:test`."""
+STORE = re.compile(r"test[_-]?flight|(?:app|play)[_-]?store", re.IGNORECASE)
+"""The stores a lane of fastlane uploads to."""
 SILENT = {"echo", "printf", "rm", "cp", "mv", "mkdir", "ln", "ls", "touch", "cat", "cd", "chmod", "chown", "export"}
 SILENT |= {"grep", "sed", "awk", "tar", "zip", "which", "test", "[", "[["}
 SILENT |= {"aws", "curl", "gh", "git", "gsutil", "rsync", "scp", "wget"}
@@ -366,9 +378,21 @@ def is_target(word: str) -> bool:
     `deploy:test`, `db:migrate:test` or `test-env`, which name an environment."""
     parts = [part for part in re.split(r"[:_.-]", re.split(r"[/$]", word)[0]) if part]
     if not parts or TARGET.fullmatch(parts[0]):
-        return bool(parts) and parts[-1] not in ("env", "environment")
+        return bool(parts) and not (parts[0] == "test" and parts[-1] in ("env", "environment"))
     environment = parts[-1] == "test" and any(PREPARING.fullmatch(part) for part in parts)
+    environment = environment and not NO_ENVIRONMENT & set(parts)
     return bool(TARGET.fullmatch(parts[-1])) and not DEPLOYMENT.search(word) and not environment
+
+
+def is_target_of(runner: str, word: str, *, deployed: bool) -> bool:
+    """`is_target` for one command. The verification of a contract and a lane that names a store belong to a deployment,
+    and behind a target that deploys, `app-test` names what it deploys: only a name that begins with a check is one."""
+    if runner == "npm" and word in ("t", "tst"):
+        return True
+    if (runner in ("forge", "hardhat") and "verify" in word) or (runner == "fastlane" and STORE.search(word)):
+        return False
+    begins = any(TARGET.fullmatch(re.split(r"[:_.$/-]", part)[0]) for part in (word, word.rsplit(":", 1)[-1]))
+    return is_target(word) and (begins or not deployed)
 
 
 def runs_nothing(words: list[str]) -> bool:
@@ -377,7 +401,7 @@ def runs_nothing(words: list[str]) -> bool:
     if first == "docker":
         return bool(IMAGE & second)
     if first == "helm":
-        return not {"lint", "test"} & second
+        return not names_target(first, words[1:])
     if first == "kubectl":
         return not {"exec", "run"} & set(words)
     return first in SILENT
@@ -411,7 +435,8 @@ def names_target(runner: str, words: list[str]) -> bool:
     several with `run-many` and `affected`, else one and its project."""
     single = runner in SINGLE or (runner == "nx" and not {"run-many", "affected"} & set(words))
     several = runner in TARGETS and not single
-    valued = script = False
+    options = VALUED | VALUED_OF.get(runner, set())
+    valued = script = deployed = False
     for word in words:
         chosen = re.fullmatch(r"(?:--targets?|-t)=(.*)", word) if runner == "nx" else None
         if chosen and any(map(is_target, chosen[1].split(","))):
@@ -419,14 +444,15 @@ def names_target(runner: str, words: list[str]) -> bool:
         if valued or word.startswith(("-", "+")) or "=" in word:
             if word == "--":
                 return False
-            valued = not valued and (word in VALUED or (word == "-w" and runner == "npm"))
+            valued = not valued and word in options
             continue
         if word == "workspace":
             valued = True
             continue
-        if is_target(word) or (runner == "npm" and word in ("t", "tst")):
+        if is_target_of(runner, word, deployed=deployed):
             return True
-        last = script or word == "build" or word in INSTALLING or DEPLOYMENT.search(word) is not None
+        deployed = deployed or DEPLOYMENT.search(word) is not None
+        last = script or deployed or word == "build" or word in INSTALLING
         last = last or (word == "run" and runner in SUBCOMMANDS) or (single and word not in LEADING)
         if last and not several:
             return False
@@ -1005,6 +1031,8 @@ def combinations(job: Json) -> tuple[list[str], list[Json]] | None:
 
 ANY_TEXT = r"(?:(?! / ).)*"
 """The pattern of a part of a job's name that is not known."""
+EXPRESSION = re.compile(r"(\$\{\{(?:[^']|'[^']*')*?\}\})")
+"""An expression in a name; a `}}` in a quoted text does not end it."""
 
 
 def value_pattern(value: Json) -> str:
@@ -1015,7 +1043,7 @@ def value_pattern(value: Json) -> str:
         value = str(value).lower()
     if isinstance(value, float) and value.is_integer():
         value = int(value)
-    return ANY_TEXT.join(map(re.escape, re.split(r"\$\{\{.*?\}\}", "" if value is None else str(value))))
+    return ANY_TEXT.join(map(re.escape, EXPRESSION.split("" if value is None else str(value))[::2]))
 
 
 def outside(text: str, mark: str) -> list[str]:
@@ -1042,8 +1070,9 @@ def matrix_pattern(keys: list[str], row: Json) -> str | None:
     for key in keys:
         entries = value.items() if isinstance(value, dict) else ()
         found = [entry for name, entry in entries if str(name).casefold() == key.casefold()]
-        if not found:
-            return ANY_TEXT if "${{" in str(value) else None
+        if not found:  # `listed` gives a matrix of which nothing is known the key ""
+            unknown = "" in value if isinstance(value, dict) else "${{" in str(value)
+            return ANY_TEXT if unknown else None
         value = found[0]
     return value_pattern(value)
 
@@ -1123,7 +1152,7 @@ def listed(steps: list[tuple[str, Json]], *, check: bool = False) -> str | None:
         keys, rows = found or ([], [{"": "${{ }}"}])
         names = []
         for row in rows:
-            texts = re.split(r"(\$\{\{.*?\}\})", name)
+            texts = EXPRESSION.split(name)
             title = "".join(
                 expression_pattern(text[3:-2], row) if text.startswith("${{") else re.escape(text) for text in texts
             )
