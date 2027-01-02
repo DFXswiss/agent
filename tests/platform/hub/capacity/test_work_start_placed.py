@@ -1044,6 +1044,26 @@ def test_a_running_vm_on_a_silent_target_ends_lost_at_the_poll_of_its_closed_tic
     assert ticket_of(scene, session)[2] is True  # the ticket stays closed: a lost VM is lost
 
 
+def test_the_poll_of_a_running_vm_needs_none_of_its_rows(scene: Moves) -> None:
+    """A source asks for its running VM every few seconds: nothing is to be written, so the answer comes also while
+    another transaction holds the task, the session, the ticket and the placement (`store._standing_closed`). With a
+    lease that ran out the poll has to settle the placement: it waits for the worker while the rows are held, and ends
+    it `lost` once they are free."""
+    task, session, placement = placed_on_room(scene)
+    assert report(scene, scene.room, placement, "accepted").json() == {"state": "accepted"}
+    assert report(scene, scene.room, placement, "started").json() == {"state": "running"}
+    with ThreadPoolExecutor(max_workers=1) as asks, scene.desk.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", (task,))
+        holder.execute("SELECT 1 FROM hub.session WHERE id = %s FOR UPDATE", (session,))
+        holder.execute("SELECT 1 FROM hub.work_start WHERE session_id = %s FOR UPDATE", (session,))
+        holder.execute("SELECT 1 FROM hub.work_placement WHERE id = %s FOR UPDATE", (placement,))
+        answer = asks.submit(poll, scene, session).result(timeout=ANSWERED_S)
+        assert (answer["placement_id"], answer["placement_state"]) == (placement, "running")
+        scene.desk.hub.clock.advance(int(work.ATTEMPT_LEASE.total_seconds()) + 1)
+        assert asks.submit(poll, scene, session).result(timeout=ANSWERED_S)["state"] == "waiting"
+    assert poll(scene, session)["placement_state"] == "lost"
+
+
 @pytest.mark.parametrize("state", ["suspended", "vm_assigning", "resuming"])
 def test_the_closed_ticket_of_a_session_that_has_not_ended_answers_its_placement(scene: Moves, state: str) -> None:
     """The session that requested the VM is suspended while another one of the task uses it: its device still reads how

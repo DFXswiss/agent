@@ -529,6 +529,14 @@ def live(db: Connection, work_start: int, *, locked: bool = True) -> Placement |
     return None if row is None else _placement(row)
 
 
+def stands(found: Placement, now: datetime) -> bool:
+    """Whether the live placement stands at `now`, so `settle` writes nothing: its lease holds, its VM may start on its
+    target, and a resume is within `RESUME_WITHIN`. No statement."""
+    if found.withheld or lapsed(found.expires_at, now):
+        return False
+    return found.kept_until is None or (found.resumed_at is not None and now < found.resumed_at + RESUME_WITHIN)
+
+
 def settle(db: Connection, found: Placement, now: datetime) -> Placement | None:
     """The live placement as it stands at `now`: one whose lease ran out ends `lost` (before its start the ticket's
     grant goes back, so the next poll places the start again; while running the VM is lost and its ticket stays
@@ -1015,11 +1023,13 @@ def standing(db: Connection, device: UUID, *, placements: Sequence[UUID], now: d
 
 PEEK_SQL = (
     "SELECT w.closed_at IS NOT NULL, w.retry_at > %s, EXISTS (SELECT 1 FROM hub.work_placement p"
-    " WHERE p.work_start = w.seq AND p.state IN ('placed', 'accepted', 'running')), w.seq, w.cpus"
-    " FROM hub.work_start w WHERE w.session_id = %s AND w.ticket = %s AND w.caller = %s AND w.kind = %s"
+    " WHERE p.work_start = w.seq AND p.state IN ('placed', 'accepted', 'running')), w.seq, w.cpus, s.state, t.state"
+    " FROM hub.work_start w JOIN hub.session s ON s.id = w.session_id JOIN hub.task t ON t.id = s.task_id"
+    " WHERE w.session_id = %s AND w.ticket = %s AND w.caller = %s AND w.kind = %s"
 )
 """The unlocked read of a placed work ticket (`unjudged`): closed, before its retry time, with a live placement (the
-ticket's unique key and the unique index `work_placement_live`), and its cores."""
+ticket's unique key and the unique index `work_placement_live`), its cores, and the states of its session and task (two
+probes of primary keys)."""
 TICKET_SQL = (
     "SELECT seq, cpus, closed_at, retry_at, created_at FROM hub.work_start"
     " WHERE session_id = %s AND ticket = %s AND caller = %s AND kind = %s FOR UPDATE SKIP LOCKED"
@@ -1059,7 +1069,12 @@ def unjudged(  # noqa: PLR0911 - a new, due, ended, answered and held ticket ans
 
     A closed ticket answers its placement for every session that has not ended, a suspended one as well: another
     session of the task may use the VM meanwhile, and its device asks with the ticket of the session that requested it.
-    Only that session's own device reads it (`starts._owner`), by the session, the ticket and the caller together."""
+    Only that session's own device reads it (`starts._owner`), by the session, the ticket and the caller together.
+
+    The source asks for a closed ticket again and again while its VM runs. As long as nothing is to be written - the
+    session is not over and the live placement stands (`stands`), or none lives - that poll takes no savepoint and no
+    row lock (`_standing_closed`): a closed ticket never opens again, so what it reads is what the locked path would
+    answer at that moment."""
     from agent_hub.capacity import starts  # noqa: PLC0415 - starts calls this module from its dispatch
 
     if req.action != "poll":
@@ -1068,9 +1083,14 @@ def unjudged(  # noqa: PLR0911 - a new, due, ended, answered and held ticket ans
     peek = db.execute(PEEK_SQL, (now, *key)).fetchone()
     if peek is None:
         return None
-    closed, early, placed, seq, cpus = peek
+    closed, early, placed, seq, cpus, of_session, of_task = peek
     if not (closed or early or placed):
         return None
+    if closed and not starts.over(req.kind, state=of_session, task_state=of_task):
+        starts.same(req, cpus=cpus)
+        told = _standing_closed(db, seq, now, placed=placed)
+        if told is not None:
+            return told
 
     def unlocked(met: starts.Held, *, owned: bool) -> dict[str, Any]:
         """The ticket as an unlocked read finds it; `owned`: this transaction holds the task and the session."""
@@ -1098,6 +1118,18 @@ def unjudged(  # noqa: PLR0911 - a new, due, ended, answered and held ticket ans
         raise
     except starts.Held as met:  # the task's or the session's row
         return unlocked(met, owned=False)
+
+
+def _standing_closed(db: Connection, seq: int, now: datetime, *, placed: bool) -> dict[str, Any] | None:
+    """`closed_poll` without a lock, None when it has something to settle: the live placement (read only when the
+    ticket has one, `placed`) stands, then the placement that started answers."""
+    if placed:
+        found = live(db, seq, locked=False)
+        if found is not None and not stands(found, now):
+            return None
+    else:
+        served(now)  # a sign of a device, as every poll of a placed start
+    return closed_answer(db, seq) or {"state": "closed"}
 
 
 def close(db: Connection, seq: int, now: datetime) -> None:
