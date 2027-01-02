@@ -1,1 +1,1 @@
-{"kind": "rule", "reason": "an older runner does not report a new conversation begun in the terminal, so the hub can still end an idle session for the overflow of the former one and leaves a suspended one alone"}
+{"kind": "rule", "reason": "an older runner does not report a new conversation begun in the terminal, so the hub can still end an idle session for the overflow of the former one"}

@@ -74,14 +74,13 @@ def test_a_new_conversation_before_the_pause_is_reported_after_it(rig: Rig, prog
         else:
             await pk.deliverer.suspend_idle()
         assert (await pk.session(sid)).state == "suspended"
-        assert await pk.kit.of_kind("audit") == []  # the pause itself proves nothing about the unread journal
+        assert await pk.kit.of_kind("audit") == []
         other = "11111111-2222-4333-8444-666666666666"
         marked = {"state": "prompt_delivering", "at": at, "claude_session_id": other, "conversation_renewed": True}
         await pk.journal(sid, **marked)
         await pk.journal(sid, state="suspended", at=at)
         facts = [item["detail"] for item in await pk.kit.of_kind("audit") if item["action"] == journal.CONTEXT_FACT]
-        # the proof that the journal is read up to the pause follows, never comes before the new conversation
-        assert [fact["fact"] for fact in facts] == ["conversation_renewed", "suspension_read"]
+        assert [fact["fact"] for fact in facts] == ["conversation_renewed"]
         found = await pk.session(sid)
         assert (found.state, found.claude_session_id) == ("suspended", other)
 

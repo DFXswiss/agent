@@ -40,47 +40,51 @@ def stored(checkpoints: Checkpoints, session: str) -> dict[str, Any]:
 
 def test_every_fact_of_the_contract_has_its_column() -> None:
     """Each fact the runner may carry (`contracts/audit/session.context_fact.json`, among them `answered`) is stored in
-    a column `agent_hub.sessions.overflow` reads, of its own but for a new conversation: it leaves the overflow behind
-    as a finished compaction does. Only the two that prove what the runner has read have none (`PROOFS`)."""
+    a column of its own, which `agent_hub.sessions.overflow` reads. Only a new conversation has none: it empties
+    them."""
     schema = json.loads((Path(__file__).parents[4] / "contracts/audit/session.context_fact.json").read_text("utf-8"))
-    assert {*handlers.FACT_COLUMNS, *handlers.PROOFS} == set(schema["properties"]["fact"]["enum"])
-    assert not handlers.PROOFS & set(handlers.FACT_COLUMNS)
+    assert {*handlers.FACT_COLUMNS, handlers.RENEWED} == set(schema["properties"]["fact"]["enum"])
+    assert handlers.RENEWED not in handlers.FACT_COLUMNS
     assert handlers.FACT_COLUMNS["answered"] == "answered_at"
-    assert len(set(handlers.FACT_COLUMNS.values())) == len(handlers.FACT_COLUMNS) - 1
-    assert handlers.FACT_COLUMNS["conversation_renewed"] == handlers.FACT_COLUMNS["compaction_finished"]
+    assert len(set(handlers.FACT_COLUMNS.values())) == len(handlers.FACT_COLUMNS)
 
 
-def test_a_new_conversation_ends_the_former_ones_overflow(checkpoints: Checkpoints) -> None:
+@pytest.mark.parametrize("renewed", [FIRST, LATER, LAST])
+@pytest.mark.parametrize("again", [FIRST, LAST])
+def test_a_new_conversation_ends_the_former_ones_overflow(checkpoints: Checkpoints, renewed: str, again: str) -> None:
     """A conversation that is too long, then a new one begun in the terminal and no further turn: the hub leaves the
-    session alone, also when the facts come in one push. An overflow of the new conversation counts again."""
+    idle session alone. An overflow of the new conversation counts again. The order of the outbox decides, so neither
+    changes when the guest's clock was set back before the new conversation or after it."""
     outbox, desk = checkpoints.outbox, checkpoints.outbox.desk
     _task, session = outbox.session()
-    items = [
-        fact(checkpoints, 1, session, "overflow", FIRST),
-        fact(checkpoints, 2, session, "turn_failed", FIRST),
-        fact(checkpoints, 3, session, "conversation_renewed", LATER),
-    ]
+    former = ["compaction_started", "compaction_finished", "answered", "turn_finished"]
+    items = [fact(checkpoints, seq, session, value, FIRST) for seq, value in enumerate(former, start=1)]
+    items += [fact(checkpoints, 5, session, "overflow"), fact(checkpoints, 6, session, "turn_failed")]
     due = f"SELECT {overflow.DUE_SQL} FROM hub.session s WHERE s.id = %s"
     desk.execute("UPDATE hub.session SET state = 'idle' WHERE id = %s", session)
-    assert [status for _seq, status, _error in outbox.statuses(*items[:2])] == ["ok", "ok"]
+    assert {status for _seq, status, _error in outbox.statuses(*items)} == {"ok"}
     assert desk.rows(due, desk.hub.clock(), session) == [(True,)]
-    assert [status for _seq, status, _error in outbox.statuses(items[2])] == ["ok"]
-    assert desk.rows(due, desk.hub.clock(), session) == [(False,)]
-    again = [fact(checkpoints, 4, session, "overflow", LAST), fact(checkpoints, 5, session, "turn_failed", LAST)]
-    assert [status for _seq, status, _error in outbox.statuses(*again)] == ["ok", "ok"]
+    desk.hub.clock.advance(1)
+    assert outbox.statuses(fact(checkpoints, 7, session, handlers.RENEWED, renewed)) == [(7, "ok", None)]
+    assert desk.rows(due, desk.hub.clock(), session) != [(True,)]
+    found = stored(checkpoints, session)
+    assert found.pop("context_fact_received_at") == format_time(desk.hub.clock())
+    assert set(found.values()) == {None}
+    items = [fact(checkpoints, 8, session, "overflow", again), fact(checkpoints, 9, session, "turn_failed", again)]
+    assert {status for _seq, status, _error in outbox.statuses(*items)} == {"ok"}
     assert desk.rows(due, desk.hub.clock(), session) == [(True,)]
 
 
 @pytest.mark.parametrize("program", [None, "codex-app-server"])
-@pytest.mark.parametrize("renewed", [False, True])
+@pytest.mark.parametrize("renewed", [None, FIRST, LAST])
 @pytest.mark.parametrize("pushes", ["one", "two", "repeated"])
-def test_a_pass_between_the_suspension_and_what_the_guest_wrote_before_it_ends_nothing(
-    checkpoints: Checkpoints, program: str | None, renewed: bool, pushes: str
+def test_a_suspended_session_is_left_whatever_its_guest_wrote_before(
+    checkpoints: Checkpoints, program: str | None, renewed: str | None, pushes: str
 ) -> None:
-    """The runner reports its pause before it reads the guest's journal. A pass of the job that runs before the rest
-    arrives leaves the session alone, however long the grace is over. Then a new conversation ends the overflow, twice
-    without harm, and without one the proof that the journal is read ends the session - of either agent program, and
-    the same when a push is repeated or brings everything at once."""
+    """The pause reaches the hub without a reason, as a pause for credit does when the guest's own record of it was
+    read first. However long the grace is over, the session stays suspended, of either agent program: without a new
+    conversation, with one the hub learns of only after the pause, also twice, and with one that is stamped before the
+    overflow it follows because the guest's clock was set back."""
     outbox, desk = checkpoints.outbox, checkpoints.outbox.desk
     task, session = outbox.session()
     if program is not None:
@@ -97,15 +101,12 @@ def test_a_pass_between_the_suspension_and_what_the_guest_wrote_before_it_ends_n
             return overflow.handle(connection, UUID(task), UUID(session), desk.hub.clock(), Effects())
 
     paused = [
-        fact(checkpoints, 1, session, "overflow", FIRST),
-        fact(checkpoints, 2, session, handlers.RENEWAL_WATCHED, FIRST),
-        outbox.transition(3, session, "idle"),
-        fact(checkpoints, 4, session, "turn_failed", FIRST),
-        outbox.transition(5, session, "suspended"),
+        fact(checkpoints, 1, session, "overflow"),
+        outbox.transition(2, session, "idle"),
+        fact(checkpoints, 3, session, "turn_failed"),
+        outbox.transition(4, session, "suspended"),
     ]
-    values = [("conversation_renewed", LATER)] * 2 if renewed else []
-    values += [(handlers.SUSPENSION_READ, LAST)]
-    rest = [fact(checkpoints, seq, session, value, at) for seq, (value, at) in enumerate(values, start=6)]
+    rest = [] if renewed is None else [fact(checkpoints, seq, session, handlers.RENEWED, renewed) for seq in (5, 6)]
     if pushes == "one":
         assert {status for _seq, status, _error in outbox.statuses(*paused, *rest)} == {"ok"}
     else:
@@ -114,13 +115,13 @@ def test_a_pass_between_the_suspension_and_what_the_guest_wrote_before_it_ends_n
             assert {status for _seq, status, _error in outbox.statuses(*paused)} == {"replayed"}
         desk.hub.clock.advance(overflow.GRACE_SECONDS * 3)
         assert not ended()
-        assert desk.rows("SELECT state FROM hub.session WHERE id = %s", session) == [("suspended",)]
-        assert {status for _seq, status, _error in outbox.statuses(*rest)} == {"ok"}
-    assert stored(checkpoints, session)["compaction_finished_at"] == (LATER if renewed else None)
-    desk.hub.clock.advance(overflow.GRACE_SECONDS)
-    assert ended() is not renewed
+        if rest:
+            assert {status for _seq, status, _error in outbox.statuses(*rest)} == {"ok"}
+    assert stored(checkpoints, session)["overflow_at"] == (LATER if renewed is None else None)
+    desk.hub.clock.advance(overflow.GRACE_SECONDS * 3)
+    assert not ended()
     found = desk.rows("SELECT state, state_reason FROM hub.session WHERE id = %s", session)
-    assert found == [("suspended", None) if renewed else ("failed", "context_overflow")]
+    assert found == [("suspended", None)]
 
 
 def test_each_fact_stores_the_guests_time_and_the_receive_time(checkpoints: Checkpoints) -> None:
@@ -138,35 +139,6 @@ def test_each_fact_stores_the_guests_time_and_the_receive_time(checkpoints: Chec
     # a report of an older time that arrives late never replaces the newer one
     outbox.statuses(fact(checkpoints, len(handlers.FACT_COLUMNS) + 1, session, "overflow", FIRST))
     assert stored(checkpoints, session)["overflow_at"] == LATER
-
-
-def test_the_mark_of_an_overflow_proves_it_by_its_audit_row_alone(checkpoints: Checkpoints) -> None:
-    """`renewal_watched` changes no column and no grace; its stored row proves exactly the overflow of its time. An
-    overflow without one - of an older runner, or after an older hub rejected the mark - stays unproven, and so does a
-    newer overflow after a proven one. `suspension_read` changes none either."""
-    outbox, desk = checkpoints.outbox, checkpoints.outbox.desk
-    _task, session = outbox.session()
-
-    def proven() -> bool:
-        with desk.hub.pool.connection() as connection:
-            return overflow._proven(connection, [UUID(session)]) == {UUID(session)}
-
-    assert [status for _seq, status, _error in outbox.statuses(fact(checkpoints, 1, session, "overflow", FIRST))] == [
-        "ok"
-    ]
-    before = stored(checkpoints, session)
-    outbox.ok(outbox.transition(2, session, "idle"), outbox.transition(3, session, "suspended"))
-    assert outbox.statuses(fact(checkpoints, 4, session, handlers.SUSPENSION_READ, FIRST)) == [(4, "ok", None)]
-    assert stored(checkpoints, session) == before
-    assert not proven()
-    desk.hub.clock.advance(1)
-    assert outbox.statuses(fact(checkpoints, 5, session, handlers.RENEWAL_WATCHED, FIRST)) == [(5, "ok", None)]
-    assert stored(checkpoints, session) == before
-    assert proven()
-    outbox.statuses(fact(checkpoints, 6, session, "overflow", LATER))
-    assert not proven()
-    outbox.statuses(fact(checkpoints, 7, session, handlers.RENEWAL_WATCHED, LATER))
-    assert proven()
 
 
 def test_one_push_keeps_the_guests_order(checkpoints: Checkpoints) -> None:

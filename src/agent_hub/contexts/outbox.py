@@ -31,17 +31,16 @@ restore outcomes it writes the session row after the audit row of the base handl
 needs `session_id` as well.
 
 The facts of a conversation that no longer fits (ADR-064 section 1a): for `session.context_fact {fact, at}` -
-`overflow`, `compaction_started`, `compaction_finished`, `turn_failed`, `turn_finished`, `answered` or
-`conversation_renewed` (a person began a new conversation in the terminal), carried by the runner from its guest - it
-stores `at`, the time of the guest's record, in the session row's column of that fact
+`overflow`, `compaction_started`, `compaction_finished`, `turn_failed`, `turn_finished` or `answered`, carried by the
+runner from its guest - it stores `at`, the time of the guest's record, in the session row's column of that fact
 (`FACT_COLUMNS`; a later report replaces an earlier one only when its time is not older, the audit rows keep every
 one), so the facts
 are ordered as the guest saw them, also when one push carries several; and the push's receive time in
 `context_fact_received_at`, from which the hub counts its grace. The decision is the hub's own,
-`agent_hub.sessions.overflow`. The action needs `session_id` too. `renewal_watched`, which a runner that reports new
-conversations sends with each overflow and with its `at`, and `suspension_read`, which it sends once it has read the
-guest's own record of a suspension, set nothing on the session row: their audit rows and the place of these among the
-session's `session.suspended` and `session.resuming` rows are the proof that decision reads (`PROOFS`).
+`agent_hub.sessions.overflow`. The action needs `session_id` too. The fact `conversation_renewed` (`RENEWED`: a person
+began a new conversation in the terminal) has no column: it empties these columns, because every fact that reached the
+hub before it is the former conversation's. The outbox keeps the guest's order, so no time is compared, and a guest
+whose clock was set back neither keeps a former overflow nor hides one of the new conversation.
 
 What a device proves about a main session at rest (ADR-4681 section 8): for `session.rest
 {workspace, terminal, attaches?}` it stores them on the session row with the seq of the session's newest transition, the
@@ -82,20 +81,14 @@ FACT_COLUMNS = {
     "overflow": "overflow_at",
     "compaction_started": "compaction_started_at",
     "compaction_finished": "compaction_finished_at",
-    "conversation_renewed": "compaction_finished_at",
     "turn_failed": "turn_failed_at",
     "turn_finished": "turn_finished_at",
     "answered": "answered_at",
 }
-"""The column of `hub.session` each fact of `session.context_fact` sets (`agent_hub.sessions.overflow`). A new
-conversation leaves the former one's overflow behind as a finished compaction does, so both share a column; the audit
-row tells them apart."""
-RENEWAL_WATCHED = "renewal_watched"
-"""This overflow came from a runner that reports a new conversation, to a hub that takes the report."""
-SUSPENSION_READ = "suspension_read"
-"""The runner has read what the guest wrote of the session up to its suspension; the facts in it came before."""
-PROOFS = frozenset({RENEWAL_WATCHED, SUSPENSION_READ})
-"""The facts without a column (`agent_hub.sessions.overflow`)."""
+"""The column of `hub.session` each fact of `session.context_fact` sets (`agent_hub.sessions.overflow`)."""
+RENEWED = "conversation_renewed"
+"""The fact that empties `FACT_COLUMNS`: what they held was the former conversation's (module docstring)."""
+_EMPTIED = ", ".join(f"{column} = NULL" for column in FACT_COLUMNS.values())
 OUTCOMES = {"session.context_restored": "restored", "session.context_fallback": "fallback"}
 WORKSPACE_REASONS = {
     "partial": "workspace_partial",
@@ -177,8 +170,12 @@ def context_fact(item: ItemContext, body: AuditBody) -> None:
         return
     if body.session_id is None:
         raise HubError("request_invalid")
-    if body.detail["fact"] in PROOFS:
-        return  # the audit row of the base handler is all of it
+    if body.detail["fact"] == RENEWED:
+        item.connection.execute(
+            f"UPDATE hub.session SET {_EMPTIED}, context_fact_received_at = %s WHERE id = %s",
+            (item.push.now, body.session_id),
+        )
+        return
     column = FACT_COLUMNS[body.detail["fact"]]  # the detail was checked against its schema (a closed list)
     item.connection.execute(
         # a column of the closed `FACT_COLUMNS`; an older report arriving late never replaces a newer one

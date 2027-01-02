@@ -8,15 +8,11 @@ ends it `failed`/`context_overflow` only when no compaction finished within `GRA
 
 from __future__ import annotations
 
-import re
 from datetime import datetime, timedelta
 from uuid import UUID
 
 import pytest
 
-from agent_hub.audit.chain import AuditRow, append_audit
-from agent_hub.contexts.outbox import CONTEXT_FACT, RENEWAL_WATCHED, SUSPENSION_READ
-from agent_hub.crypto.encoding import format_time
 from agent_hub.device.decisions import PRESSURE_IDLE_SECONDS
 from agent_hub.failover import jobs as failover_jobs
 from agent_hub.sessions import overflow, recovery
@@ -43,34 +39,14 @@ def facts(desk: Desk, session: str, **times: datetime | None) -> None:
     desk.execute("UPDATE hub.session SET context_fact_received_at = %s WHERE id = %s", desk.hub.clock(), session)
 
 
-def watched(desk: Desk, session: str, at: datetime) -> None:
-    """The stored audit row of `renewal_watched`, which a runner that reports new conversations sends with the overflow
-    of that time (`agent_hub.contexts.outbox`)."""
-    proof(desk, session, RENEWAL_WATCHED, at)
-
-
-def journal_read(desk: Desk, session: str) -> None:
-    """The stored audit row of `suspension_read`: the runner has read the guest's journal up to a suspension."""
-    proof(desk, session, SUSPENSION_READ, desk.hub.clock())
-
-
-def proof(desk: Desk, session: str, fact: str, at: datetime) -> None:
-    ((org, wg, task),) = desk.rows("SELECT org_id, wg_id, task_id FROM hub.session WHERE id = %s", session)
-    with desk.hub.pool.connection() as connection, connection.transaction():
-        append_audit(
-            connection,
-            AuditRow(
-                at=desk.hub.clock(),
-                actor_kind="device",
-                action=CONTEXT_FACT,
-                result="ok",
-                org_id=org,
-                wg_id=wg,
-                task_id=task,
-                session_id=UUID(session),
-                detail={"fact": fact, "at": format_time(at)},
-            ),
-        )
+def second_program(desk: Desk, session: str) -> None:
+    """The session runs the second agent program."""
+    desk.execute(
+        "INSERT INTO hub.session_combination (session_id, agent_program, provider_family, access_kind, model_id,"
+        " created_at) VALUES (%s, 'codex-app-server', 'openai', 'subscription', 'model-1', %s)",
+        session,
+        desk.hub.clock(),
+    )
 
 
 def too_long(desk: Desk) -> tuple[str, str, datetime]:
@@ -132,12 +108,7 @@ def test_a_conversation_that_stays_too_long_is_ended_and_started_again(desk: Des
 def test_a_session_of_the_second_program_is_ended_by_the_same_facts(desk: Desk, compacted: bool) -> None:
     """Ended after the grace; a conversation shortened in its terminal meanwhile leaves the session alone."""
     _task, first, at = too_long(desk)
-    desk.execute(
-        "INSERT INTO hub.session_combination (session_id, agent_program, provider_family, access_kind, model_id,"
-        " created_at) VALUES (%s, 'codex-app-server', 'openai', 'subscription', 'model-1', %s)",
-        first,
-        at,
-    )
+    second_program(desk, first)
     if compacted:
         facts(desk, first, compaction_finished_at=at + timedelta(seconds=40))
     desk.hub.clock.advance(GRACE)
@@ -147,138 +118,33 @@ def test_a_session_of_the_second_program_is_ended_by_the_same_facts(desk: Desk, 
     assert (found["state"], found["state_reason"]) == (("idle", None) if compacted else ("failed", "context_overflow"))
 
 
-@pytest.mark.parametrize("program", [None, "codex-app-server"])
+@pytest.mark.parametrize("second", [False, True])
 @pytest.mark.parametrize("reason", [None, "vm_lost", "credit_exhausted", "model_quota_exhausted"])
-def test_a_session_paused_for_room_within_the_grace_is_still_ended(
-    desk: Desk, published: MemoryPublisher, program: str | None, reason: str | None
-) -> None:
-    """Both timers together: while sessions wait for room the device pauses a resting session after
-    `PRESSURE_IDLE_SECONDS`, half of the grace. The hub ends it all the same once the grace passed and starts the next
-    attempt, of either agent program; one paused for a reason of its own is its device's to continue."""
-    task, first, at = too_long(desk)
-    watched(desk, first, at)
-    if program is not None:
-        desk.execute(
-            "INSERT INTO hub.session_combination (session_id, agent_program, provider_family, access_kind, model_id,"
-            " created_at) VALUES (%s, %s, 'openai', 'subscription', 'model-1', %s)",
-            first,
-            program,
-            at,
-        )
+def test_a_suspended_session_is_never_ended(desk: Desk, second: bool, reason: str | None) -> None:
+    """Its person may resume it, and the hub cannot always tell why it was paused or whether the conversation is still
+    the one that was too long: it stays suspended, of either agent program and for every reason, also when the device
+    paused it for room before the grace passed and under the lock. Once it goes on, the next turn that is too long
+    brings the overflow again, and the rule holds."""
+    task, first, _at = too_long(desk)
+    if second:
+        second_program(desk, first)
+    device = placed(desk, first)
     assert PRESSURE_IDLE_SECONDS < GRACE
     desk.hub.clock.advance(PRESSURE_IDLE_SECONDS)
-    desk.transition(first, "suspended", reason, device=placed(desk, first))
-    journal_read(desk, first)
-    desk.hub.clock.advance(GRACE - PRESSURE_IDLE_SECONDS - 1)
-    keep_online(desk)
-    assert run(desk) == 0
-    desk.hub.clock.advance(1)
-    keep_online(desk)
-    published.clear()
-    if reason in ("credit_exhausted", "model_quota_exhausted"):
-        assert run(desk) == 0
-        assert [row[1:3] for row in mains(desk, task)] == [("suspended", reason)]
-        return
-    assert run(desk) == 1
-    found = mains(desk, task)
-    assert found[0][1:3] == ("failed", "context_overflow")
-    assert found[1][1:] == ("requested", None, "context_overflow")
-    assert reconciled(published) == [desk.session(first)["device_id"]]
-
-
-@pytest.mark.parametrize("case", ["old_runner", "runner_upgraded_later", "hub_deployed_later", "older_overflow"])
-def test_a_suspended_session_is_left_where_a_new_conversation_could_have_stayed_unknown(desk: Desk, case: str) -> None:
-    """Review 2 of #5501: the person leaves the too-long conversation, nobody tells the hub, and the session - which
-    could be resumed - was ended for it. An older runner never reports a new conversation, an older hub rejected the
-    report with the mark of the overflow, and neither a later upgrade of the device nor a later deploy of the hub makes
-    the lost one known. The mark of an older overflow proves nothing about a newer one."""
-    task, first, at = too_long(desk)
-    if case == "older_overflow":
-        watched(desk, first, at - timedelta(seconds=30))
-    desk.hub.clock.advance(PRESSURE_IDLE_SECONDS)
-    desk.walk(first, "suspended", device=placed(desk, first))
-    journal_read(desk, first)
-    if case == "runner_upgraded_later":
-        desk.execute("UPDATE hub.device SET runner_version = '999999' WHERE id = %s", desk.session(first)["device_id"])
+    desk.transition(first, "suspended", reason, device=device)
     desk.hub.clock.advance(GRACE * 3)
     keep_online(desk)
-    if case == "hub_deployed_later":  # the facts this hub gets from now on carry the mark, of their own times
-        watched(desk, first, desk.hub.clock())
     assert run(desk) == 0
-    assert [row[1:3] for row in mains(desk, task)] == [("suspended", None)]
-    with desk.hub.pool.connection() as connection:  # and once more under the lock
+    with desk.hub.pool.connection() as connection:
         assert not overflow.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
-    facts(desk, first, overflow_at=at + timedelta(seconds=1))
-    watched(desk, first, at + timedelta(seconds=1))  # an overflow the hub would have learnt the end of
+    assert [row[1:3] for row in mains(desk, task)] == [("suspended", reason)]
+    desk.walk(first, "resuming", "working", "idle", device=device)
+    now = desk.hub.clock()
+    facts(desk, first, overflow_at=now, turn_failed_at=now)
     desk.hub.clock.advance(GRACE)
     keep_online(desk)
     assert run(desk) == 1
     assert mains(desk, task)[0][1:3] == ("failed", "context_overflow")
-
-
-@pytest.mark.parametrize("case", ["unread", "read_before_a_resume", "resumed_since_the_overflow"])
-def test_a_suspended_session_is_left_until_its_journal_is_read_up_to_this_suspension(desk: Desk, case: str) -> None:
-    """The runner reports its pause before it has read what the guest wrote until then, among it perhaps a new
-    conversation. Without the proof for this suspension the hub waits, however long: the VM may be gone with the
-    journal. The proof of the suspension before a resume does not count, and neither does one of a session that was
-    resumed since the overflow, because what its former VM still held is never read. A new overflow counts again."""
-    task, first, at = too_long(desk)
-    device = placed(desk, first)
-    watched(desk, first, at)
-    desk.walk(first, "suspended", device=device)
-    if case != "unread":
-        if case == "read_before_a_resume":
-            journal_read(desk, first)
-        desk.walk(first, "resuming", "suspended", device=device)
-        if case == "resumed_since_the_overflow":
-            journal_read(desk, first)
-    desk.hub.clock.advance(GRACE * 3)
-    keep_online(desk)
-    assert run(desk) == 0
-    with desk.hub.pool.connection() as connection:  # and once more under the lock
-        assert not overflow.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
-    assert [row[1:3] for row in mains(desk, task)] == [("suspended", None)]
-    if case == "unread":
-        journal_read(desk, first)  # the runner comes to it at last, and found no new conversation
-    else:
-        desk.walk(first, "resuming", "working", "idle", device=device)
-        now = desk.hub.clock()
-        facts(desk, first, overflow_at=now, turn_failed_at=now)
-        watched(desk, first, now)
-        desk.walk(first, "suspended", device=device)
-        journal_read(desk, first)
-        desk.hub.clock.advance(GRACE)
-        keep_online(desk)
-    assert run(desk) == 1
-    assert mains(desk, task)[0][1:3] == ("failed", "context_overflow")
-
-
-def test_a_paused_session_whose_conversation_fits_again_is_left(desk: Desk) -> None:
-    _task, first, at = too_long(desk)
-    watched(desk, first, at)
-    facts(desk, first, compaction_finished_at=at + timedelta(seconds=40))
-    desk.hub.clock.advance(PRESSURE_IDLE_SECONDS)
-    desk.walk(first, "suspended", device=placed(desk, first))
-    journal_read(desk, first)
-    desk.hub.clock.advance(GRACE * 3)
-    keep_online(desk)
-    assert run(desk) == 0
-    assert desk.session(first)["state"] == "suspended"
-
-
-def test_the_look_at_paused_sessions_keeps_the_statements_plan(desk: Desk) -> None:
-    """The same plan as the statement that looked at idle sessions only: the state is a filter in both, no index of
-    its own; the one that differs is the filter's text and the estimate."""
-    too_long(desk)
-    now = desk.hub.clock()
-    before = re.sub(r"\(s\.state = 'idle' OR .*?\)\)\)", "s.state = 'idle'", overflow._CANDIDATES, count=1)
-    assert before != overflow._CANDIDATES
-    assert "suspended" not in before
-    plans = []
-    for statement in (before, overflow._CANDIDATES):
-        rows = desk.rows(f"EXPLAIN (COSTS OFF) {statement}", now, now)
-        plans.append([str(line) for (line,) in rows if "Filter:" not in str(line) and "Cond:" not in str(line)])
-    assert plans[0] == plans[1]
 
 
 def test_a_compaction_that_started_gets_its_own_grace(desk: Desk) -> None:

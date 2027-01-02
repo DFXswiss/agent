@@ -218,8 +218,8 @@ def test_a_conversation_begun_before_a_pause_is_reported_after_it(
         async with found.env.pool.connection() as conn:  # the pause after the guest's answer (`prompts.deliver`)
             await records.advance(conn, found.kit.session_env.outbox, sid, "suspended", at=found.kit.session_env.at())
         assert await told(found, second, sid) == "suspended"
-        known = [*before, *(["conversation_renewed"] if renews else []), "suspension_read"]
-        assert await facts(found) == known  # the proof that the journal is read up to the pause comes last
+        known = [*before, *(["conversation_renewed"] if renews else [])]
+        assert await facts(found) == known
         if renews:
             assert (await found.stored(sid)).claude_session_id == RENEWED
         await woken(found, sid)

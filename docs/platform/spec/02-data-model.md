@@ -951,9 +951,8 @@ The facts of a conversation that no longer fits (ADR-064 section 1a, hub migrati
 `turn_failed_at`, `turn_finished_at` and `answered_at` (timestamptz, nullable) - the newest guest time (`at`) of each fact of the audit
 `session.context_fact`, and `context_fact_received_at`, the hub's receive time of the newest report; the audit rows
 keep every report.
-`agent_hub.sessions.overflow` ends a session from them.
-`compaction_finished_at` also takes the time of `conversation_renewed`, a new conversation begun in the terminal: both leave the overflow behind.
-`renewal_watched`, sent with an overflow where the guest and its runner report new conversations, and `suspension_read`, sent once the runner has read the guest's journal up to a suspension, are kept in their audit rows only.
+`agent_hub.sessions.overflow` ends an `idle` session from them.
+The fact `conversation_renewed`, a new conversation begun in the terminal, has no column: it sets the six columns of the facts to NULL, because they were the former conversation's, and `context_fact_received_at` to its receive time.
 
 The end of a turn that was checked (ADR-4681 section 7, hub migration `20261231220800_session_turn_checked`):
 `session.checked_turn_seq` integer NULL is the `seq` of the newest `idle` transition of a main session whose final text
