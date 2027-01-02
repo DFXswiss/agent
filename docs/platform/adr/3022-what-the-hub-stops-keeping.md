@@ -79,7 +79,7 @@ It also amends [ADR-080](080-test-runs-as-operations.md), [ADR-325](325-dedicate
    - The stored `workvm.run` events stay: the consumption of a task reads its figures from them, and they lead to the log of a job.
    - A page says what is gone, by what was removed and never by the clock of the request.
      An operation names its events that are no longer stored (`expired_contents`).
-     A task and a session name the time up to which the events were looked at (`contents_expired_before`), null when they began later; the chat, the page of a session, the support page and `agent-platform` show it.
+     A task and a session name the time up to which the events were looked at (`contents_expired_before`), null when they began later; the chat, the page of a session, the support page, `agent-platform` and its window of a cloud task show it.
      After a restore from an export that place starts again, so the line is missing until the job has caught up.
    - The job `storage.event_retention` removes them like those of point 3, through `hub.prune_events_onward`.
      It looks at the events in the order they were stored, an hour after their 14 days, and keeps its place in `hub.event_expiry_cursor`, so it looks at a kept event once.
