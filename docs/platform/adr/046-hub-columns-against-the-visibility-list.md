@@ -74,6 +74,8 @@ Status: Accepted (2026-11-22)
     - `release_approval*`, `release_exception`, `release_request`, `release_review`, `release_todos_due` and `deploy_*` → **deploys**: also `release_fact` and `release_overview`, the facts of the release pull request and what its page shows of it (ADR-1821).
     - Section 7 also names these tables in its row on deploy approvals, but the map holds them by what they are: `release_canary` → **placement** (the canary task of a release request), `release_update` → **placement** (the update of a runner device in a release), `release_review_run` → **operations** (a review a person starts), `approval_passkey` → **auth** (a passkey).
     - `release_total*` → **corepulls**: how many organizations of a person keep a release, and in how many workgroups the person has a grant for it.
+    - `pr_task_part`, `pr_part_total` → **contexts**: which tasks took part in a tagged pull request, when last, and how many they are; the tag says nothing of the pull request.
+    - `attention_org_total`, `attention_org_due` → **attention**: how many open tasks of a situation a person may read per organization, and which of these numbers wait for a count.
     - `<table>_removed` → the row of its table: an archive holds the columns of its table with the order and time of the removal; `event_removed` holds a record of the removed event without its content.
     - `core_list`, `core_list_row`, `core_skip`, `core_skip_read` → **corelists**.
     - `ci_wait` → **cichecks**: per controller's device, workgroup and VM size, when the hub last had no device with room for a CI check (ADR-2852).

@@ -13,13 +13,17 @@
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "triggers": [
+    ["wg_access_attention_org", "A", ["row", "update"], "attention_org_mark"],
+    ["wg_access_attention_org_gone", "A", ["row", "delete"], "attention_org_mark"],
+    ["wg_access_attention_org_new", "A", ["row", "insert"], "attention_org_mark"],
     ["wg_access_release_total", "A", ["row", "update"], "release_total_mark"],
     ["wg_access_release_total_gone", "A", ["row", "delete"], "release_total_mark"],
     ["wg_access_release_total_new", "A", ["row", "insert"], "release_total_mark"]
   ],
   "notes": {
     "triggers": [
-      "the totals of the releases a change moves wait for the job release.totals (migration 20270101203000_release_total)"
+      "the totals of the releases a change moves wait for the job release.totals (migration 20270101203000_release_total)",
+      "the numbers of the organizations a change moves wait for the job attention.organizations (migration 20270102011540_attention_org_total)"
     ]
   }
 }
