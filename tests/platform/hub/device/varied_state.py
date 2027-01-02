@@ -150,19 +150,22 @@ class Varied:
                 " VALUES (%s, %s, 'claude_subscription', now()) ON CONFLICT DO NOTHING",
                 (device.id, user),
             )
-        for user, kind, org in (
-            (owner, "credential.check", None),
-            (absent, "credential.check", None),
-            (self.stranger.id, "credential.check", None),
-            (owner, "claude.login", None),
-            (owner, "claude.login", draft.id),  # the organization's admin
-            (absent, "claude.login", draft.id),  # a member without the right
-            (owner, "vnc.open", self.desk.org),  # an organization the sender is no member of
+        revoked, active = self._senders(connection, owner, now)
+        for user, kind, org, sender in (
+            (owner, "credential.check", None, owner),
+            (owner, "credential.check", None, active),  # the person's agent sent it
+            (owner, "credential.check", None, revoked),  # and one revoked since (ADR-4880)
+            (absent, "credential.check", None, absent),
+            (self.stranger.id, "credential.check", None, self.stranger.id),
+            (owner, "claude.login", None, owner),
+            (owner, "claude.login", draft.id, owner),  # the organization's admin
+            (absent, "claude.login", draft.id, absent),  # a member without the right
+            (owner, "vnc.open", self.desk.org, owner),  # an organization the sender is no member of
         ):
             connection.execute(
                 "INSERT INTO hub.device_request (id, user_id, device_id, kind, state, envelope, created_at, expires_at,"
-                " org_id) VALUES (%s, %s, %s, %s, 'pending', '{}', %s, %s + interval '1 hour', %s)",
-                (new_id(), user, device.id, kind, now, now, org),
+                " org_id) VALUES (%s, %s, %s, %s, 'pending', %s, %s, %s + interval '1 hour', %s)",
+                (new_id(), user, device.id, kind, json.dumps({"header": {"user": str(sender)}}), now, now, org),
             )
         self._main(connection, device, draft)
         for pairing, claim in ((None, None), ("active", "missing"), ("active", "claimed"), ("revoked", None)):
@@ -218,6 +221,22 @@ class Varied:
                 (user, bytes(48), user, bytes(64)),
             )
         return user
+
+    def _senders(self, connection: Connection, owner: str, now: Any) -> tuple[UUID, UUID]:
+        """A revoked and an active local agent of `owner`, who sign requests of their own."""
+        found = []
+        for state in ("revoked", "active"):
+            key = UUID(new_id())
+            connection.execute(
+                _AGENT,
+                {
+                    "id": key, "user": owner, "pub": key.bytes * 2, "state": state, "ct": bytes(48), "at": now,
+                    "bundle": bytes(48) if state == "active" else None, "session": None, "device": None, "sig": None,
+                    "claim": None,
+                },
+            )  # fmt: skip
+            found.append(key)
+        return found[0], found[1]
 
     def _main(
         self, connection: Connection, device: Actor, draft: OrgDraft, task: dict[str, str] | None = None, **changes: str

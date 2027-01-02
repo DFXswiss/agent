@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["person_id", "uuid"],
+    ["of", "text"],
+    ["org_id", "uuid"],
+    ["tasks", "integer"],
+    ["others", "integer"]
+  ],
+  "primary_key": ["person_id", "of", "org_id"],
+  "indexes": ["(org_id)"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the open tasks of each person per organization and situation, counted by the job attention.organizations",
+      "(KONZEPT E-101, migration 20270102011540_attention_org_total)"
+    ]
+  }
+}

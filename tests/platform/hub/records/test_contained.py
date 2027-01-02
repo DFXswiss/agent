@@ -30,7 +30,7 @@ from agent_hub.features import TASK_TODOS, Switches
 from agent_hub.glance import check
 from agent_hub.glance.stages import Outcome
 from agent_hub.measuring import renewal
-from agent_hub.pulls import handoff, moves
+from agent_hub.pulls import awaiting, handoff, moves
 from agent_hub.pulls import reader as pull_reader
 from agent_hub.pulls import store as pull_store
 from agent_hub.pulls.graphql import Pull
@@ -617,6 +617,7 @@ def test_the_reader_passes_the_switch_of_its_job_to_its_write(monkeypatch: pytes
     monkeypatch.setattr(moves, "newest", lambda connection, repo_id: 0)
     monkeypatch.setattr(pull_store, "identity_of", lambda connection, repo_id, number: 0)
     monkeypatch.setattr(pull_store, "head_runs", lambda connection, repo, number: (None, []))
+    monkeypatch.setattr(awaiting, "of_pull", lambda connection, repo_id, number: None)
     monkeypatch.setattr(pull_reader, "transaction", lambda pool: nullcontext())
     reader = pull_reader.Reader(cast(Any, _ReaderApp()))
     context = SimpleNamespace(pool=None, clock=lambda: NOW, config=SimpleNamespace(features=ON if on else OFF))

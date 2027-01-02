@@ -463,10 +463,15 @@ def _access_joins(index: int) -> tuple[str, str]:
     return f", CASE WHEN {org}.found IS NULL AND {own}.found IS NULL THEN {further} END", joins
 
 
-def of_tasks_and_models_read(tasks: Iterable[UUID | str]) -> kept.Read:
-    """The first read of `of_tasks_and_models` for at least one task."""
+def of_tasks_and_models_read(
+    tasks: Iterable[UUID | str], effect: Sequence[tuple[str, str, str]] | None = None
+) -> kept.Read:
+    """The first read of `of_tasks_and_models` for at least one task, with the flags of each model of `effect`
+    (`_in_effect`, read here when it is not given). Who reads the flags gives its own list: a model may come into effect
+    between two reads of it."""
     wanted = sorted({str(task) for task in tasks})
-    effect = _in_effect()
+    if effect is None:
+        effect = _in_effect()
     if not effect:
         return kept.Read(OF_TASKS, (wanted,))
     params: dict[str, Any] = {"tasks": wanted}
@@ -495,7 +500,7 @@ def of_tasks_and_models(
     fallbacks: dict[str, dict[str, str]] = {}
     models: dict[str, dict[str, str]] = {}
     without: list[list[tuple[str, str, bool, bool]]] = [[] for _ in effect]
-    for row in kept.rows(connection, of_tasks_and_models_read(wanted)):
+    for row in kept.rows(connection, of_tasks_and_models_read(wanted, effect)):
         task = str(row[0])
         if row[1] is not None:
             fallbacks[task] = {
