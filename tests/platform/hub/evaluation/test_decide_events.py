@@ -95,7 +95,7 @@ def fresh_memory(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         decide._BEGAN[0], decide._LOOKED[0] = -decide.SPACING_SECONDS, decide.NO_LOOK
         decide._ASKED.clear()
         decide._LEFT.clear()
-        decide._LEFT_EVERY[0], decide._LEFT_AT[0] = False, float("inf")
+        decide._LEFT_EVERY[0], decide._LOOK_AGAIN[0], decide._LEFT_AT[0] = False, False, float("inf")
         told.TOLD.clear()
 
     reset()

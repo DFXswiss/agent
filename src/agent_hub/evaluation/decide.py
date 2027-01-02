@@ -1355,7 +1355,7 @@ def _take(
     after it finds that time and wakes the job (`_keep_age`). The pass adds what it knows itself. What an error `left`
     undecided counts as named from here on, since no later look finds a view that is marked. From its time on a sweep
     also takes what a pass could not finish (`_LEFT_AT`), with the walk that more of it than is kept orders
-    (`_LEFT_EVERY`); of that the step back waits until a look may run."""
+    (`_LEFT_EVERY`); while a failed look is held, the step back waits for `RETRY_SECONDS` once more."""
     with _ASKED_LOCK:
         _ASKED.update(dict.fromkeys(left))
         now = _monotonic()
@@ -1392,7 +1392,7 @@ def _take(
             _LOOK_AGAIN[0] = False  # this sweep steps back, and says so again when that fails
         if tries:
             _LEFT.clear()
-            _LEFT_AT[0] = now if _LOOK_AGAIN[0] else float("inf")
+            _LEFT_AT[0] = now + RETRY_SECONDS if _LOOK_AGAIN[0] else float("inf")
         if at is _At.START:
             _BEGINS[0] = float("-inf")
         elif found is _Next.REST:
@@ -1889,13 +1889,20 @@ class _Pass:
         batch. Without `batch` neither the batch follows nor, unless an event named an ended one, the end of the ended
         ones. Its tail decides what the looks found since, until nothing is left or a walk is owed (`_At.TAIL`); the
         time of the next batch counts from before it. What the tail of the last sweep left waits for the turns. What it
-        committed is told and what it could not finish is kept, also when it breaks off (`close`)."""
+        committed is told and what it could not finish is kept, also when it breaks off (`close`). A walk over every
+        pull request that is still owed then begins `RETRY_SECONDS` later at the latest, never at once."""
         first, seen = self.next(_At.SWEEP, batch=batch)
         if not self.switches.enabled(E93_AGENT_DB_AUTHORITY):
             return
         self.named.update(dict.fromkeys(seen.named))
         try:
             self._sweep(sorted(seen.named), batch=batch, look=first is _Next.LOOK, walks=seen.walks)
+        except Exception:
+            with _ASKED_LOCK:
+                owed = _EVERY[0]
+            if owed:
+                _try_again()
+            raise
         finally:
             self.close()
 

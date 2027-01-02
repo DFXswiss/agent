@@ -399,6 +399,7 @@ The setting of 2026-12-26 speaks for a repository and base as a whole; an admin 
   | events name more than are kept | at once | `test_more_names_than_are_kept_begin_a_pass_over_every_pull_request` |
   | more decisions fail than are kept, once | after `RETRY_SECONDS`, whatever events come meanwhile; nothing is left after it | `test_more_failures_than_are_kept_begin_their_walk_at_the_time_of_the_retry`, `once` |
   | the same, and they fail every time | once per `RETRY_SECONDS`, and the worker is free between them | the same, `every time` |
+  | the same, and the read of the batch fails before that pass over all, once or every time | `RETRY_SECONDS` later, or with the next event; never at once | `test_the_walk_for_failures_is_tried_again_when_the_batch_cannot_be_read` |
   | more decisions failed than are kept, then events name more than are kept | at once for the events, and again at the time of the failures | `test_more_names_of_events_than_are_kept_wait_for_no_retry` |
   | events name more than are kept while a sweep decides what a look found | with the next sweep; what the sweep committed is told, and what failed keeps its own time | `test_a_tail_that_leaves_for_a_walk_tells_and_keeps_what_it_owes` |
 

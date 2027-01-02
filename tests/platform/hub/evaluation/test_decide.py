@@ -544,6 +544,49 @@ def test_more_failures_than_are_kept_begin_their_walk_at_the_time_of_the_retry(
     assert job.waits[2:] == [decide.RETRY_SECONDS] * 3
 
 
+@pytest.mark.parametrize("fails", ["once", "every time"])
+def test_the_walk_for_failures_is_tried_again_when_the_batch_cannot_be_read(
+    monkeypatch: pytest.MonkeyPatch, fails: str
+) -> None:
+    """Review 1 of #5439, ADR-1153. The batch is due at the time of the retry and its read fails before the walk. Red
+    before: the walk waited for the next event or batch. It begins `RETRY_SECONDS` later, also time after time."""
+    job, reads = Overflow(monkeypatch), list[float]()
+    job.broken.clear()
+    decide._LEFT_EVERY[0], decide._LEFT_AT[0], decide._BATCH_AT[0] = True, job.at, job.at
+
+    def read() -> None:
+        reads.append(job.at)
+        if fails == "every time" or len(reads) == 1:
+            raise RuntimeError("the read failed")
+
+    job.context.pool.batch_read = read
+    with pytest.raises(RuntimeError, match="the read failed"):
+        job.run()
+    assert (job.decided, job.waits, reads) == ([], [decide.RETRY_SECONDS], [1000.0])
+    if fails == "once":
+        assert job.run(decide.RETRY_SECONDS) == job.opened
+        assert job.waits[1:] == [decide.INTERVAL_SECONDS - decide.RETRY_SECONDS], "nothing is left"
+        return
+    for _walk in range(3):
+        with pytest.raises(RuntimeError, match="the read failed"):
+            job.run(decide.RETRY_SECONDS)
+    assert job.waits == [decide.RETRY_SECONDS] * 4
+    assert reads == [1000.0 + number * decide.RETRY_SECONDS for number in range(4)], "one read each"
+
+
+def test_a_held_look_brings_the_next_walk_for_failures_no_sooner(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #5439. At the time of the retry the step back is owed too, but a look that failed is held. Red
+    before: the decisions that failed again were walked again with the retry of the look."""
+    job = Overflow(monkeypatch)
+    decide._LEFT_EVERY[0], decide._LEFT_AT[0], decide._LOOK_AGAIN[0] = True, job.at, True
+    decide._FAILED[0], decide._LOOKED[0] = 1, (job.at, None)
+    assert job.run() == job.opened
+    assert job.run(decide.SPACING_SECONDS) == [], "the look alone"
+    assert (decide._FAILED, decide._LOOK_AGAIN) == ([0], [True])
+    assert set(job.run(decide.RETRY_SECONDS - decide.SPACING_SECONDS)) == set(job.opened)
+    assert decide._LOOK_AGAIN == [False], "the step back ran with it"
+
+
 def test_more_names_of_events_than_are_kept_wait_for_no_retry(monkeypatch: pytest.MonkeyPatch) -> None:
     """Their walk begins at once, also while the walk of more failures than are kept waits for its time."""
     job = Overflow(monkeypatch)
