@@ -1,5 +1,5 @@
-"""The statements of the reports of the hub's CI controller (timing, ADR-1191): each stays within 100 ms on every single
-call, on a real PostgreSQL, at the volume `test_cistatus_timing._seed` makes, a multiple of the real one.
+"""The statements of the reports of the hub's CI controller (timing, ADR-1191): each stays within the maximum on every
+single call, on a real PostgreSQL, at the volume `test_cistatus_timing._seed` makes, a multiple of the real one.
 
 Seeded beside it: a head of the hub's queue for each of the `PULLS` open and `CLOSED` closed pull requests, with
 `CHECKS` checks and `REPORTS` check runs of each name; the open ones are unsettled, one read takes `HEADS` of them, and
@@ -148,7 +148,7 @@ def _controller(owner: psycopg.Connection[Any], repo: UUID, clock: FixedClock) -
 
 
 @pytest.mark.timing
-def test_every_statement_of_the_reports_stays_within_100_ms(
+def test_every_statement_of_the_reports_stays_within_the_maximum(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
 ) -> None:
     repo = _seed(owner, clock)
@@ -232,7 +232,7 @@ def test_every_statement_of_the_reports_stays_within_100_ms(
 
 
 @pytest.mark.timing
-def test_every_statement_of_the_merge_bases_and_links_stays_within_100_ms(
+def test_every_statement_of_the_merge_bases_and_links_stays_within_the_maximum(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
 ) -> None:
     """The same volume, where every open head lacks its merge base and all their checks wait; `PLACED` checks stand on

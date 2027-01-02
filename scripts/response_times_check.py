@@ -21,7 +21,9 @@ A row whose `ignored_until` lies ahead, by at most 30 days, holds nothing back, 
 its result and its end. A time further ahead or one that cannot be read does not pass.
 
 Every row says the maximum of its endpoint (`max_ms`), and one above the default why (`max_reason`): a row without a
-maximum, or without the reason it needs, does not pass, ignored or not.
+maximum, or without the reason it needs, does not pass, ignored or not. That holds for every row of the file, also one
+without a route, which no measurement is due for, and for every line that is no row of its own (`Unread`): a line of
+another form and each line of an endpoint that stands twice are judged by the fields that say their maximum.
 
 A duration over the maximum of its own row does not decide this check, but every report names each one with its count. A
 row holds the slowest request of its last fed log. Every endpoint with a request over its maximum in the last log of
@@ -29,8 +31,8 @@ more than one request fed for it (`request-counts.csv` beside the file, when it 
 well, also when a later single measurement was within it. So is every endpoint that was over its maximum in production
 (`production-values.csv` beside the file) or in the volume scenes (`volume-values.csv`), whatever its row holds: a
 faster value of a test VM proves nothing about them, also one that is over the maximum itself. The first line counts
-both beside the rows over their maximum. A row without a route decides nothing either and is named as well;
-`tests/platform/test_response_times.py` refuses it.
+both beside the rows over their maximum. A row without a route decides nothing either, but for its maximum, and is
+named as well; `tests/platform/test_response_times.py` refuses it.
 
 Output: the first line is a message of at most 140 characters, for a commit status; then a summary in Markdown. `--json`
 writes the verdict for programs, with every route of each reason: those are the measurements that are due. Exit code: 0
@@ -99,7 +101,7 @@ class Verdict(NamedTuple):
     now: datetime
     routes: int
     problems: dict[str, list[str]]
-    """The routes of each reason of `REASONS` that holds, sorted."""
+    """The routes of each reason of `REASONS` that holds, sorted; for a maximum the rows without a route after them."""
     oldest: datetime | None
     """The time of the oldest measurement of a route, None when no route has a readable one."""
     over: dict[str, str]
@@ -120,21 +122,47 @@ class Verdict(NamedTuple):
         return not self.problems
 
 
+class Unread(NamedTuple):
+    """What the lines of an endpoint still say when they are no row of its own: a line of another form, or one of
+    several lines of the same endpoint."""
+
+    unfit: tuple[str, ...]
+    """The reasons of `times.MAXIMUM_REASONS` the maximum fields of these lines do not pass for, each once."""
+
+
+MAXIMUM_FIELDS = tuple(times.HEADER.index(name) for name in ("max_ms", "max_reason"))
+"""Where a line of the file says its maximum and the reason of it."""
+
+
+def unread(lines: Sequence[Sequence[str]]) -> Unread:
+    """The lines of one endpoint that are no row of its own, judged by the fields that say their maximum: a line too
+    short to have one says none."""
+    found: set[str] = set()
+    for fields in lines:
+        maximum, reason = (fields[place] if place < len(fields) else "" for place in MAXIMUM_FIELDS)
+        found.add(times.maximum_problem(times.Row(fields[0], max_ms=maximum, max_reason=reason)))
+    return Unread(tuple(reason for reason in times.MAXIMUM_REASONS if reason in found))
+
+
 def rows_of(text: str) -> dict[str, Any]:
-    """The rows of the file by endpoint, None for a row that has another form or stands twice; blank lines between them
-    count as nothing. ValueError when the header is another one."""
+    """The rows of the file by endpoint, `Unread` for a row that has another form or stands twice, which still says how
+    its maximum fields are; blank lines between them count as nothing. ValueError when the header is another one."""
     reader = csv.reader(io.StringIO(text), strict=True)
     if tuple(next(reader, ())) not in (times.HEADER, *times.OLDER):
         raise ValueError(f"the header of the response-time file is not {','.join(times.HEADER)}")
-    rows: dict[str, Any] = {}
+    lines: dict[str, list[list[str]]] = {}
     for fields in filter(None, reader):
-        rows[fields[0]] = None if fields[0] in rows else times.row_of(fields)
+        lines.setdefault(fields[0], []).append(fields)
+    rows: dict[str, Any] = {}
+    for name, found in lines.items():
+        row = times.row_of(found[0]) if len(found) == 1 else None
+        rows[name] = unread(found) if row is None else row
     return rows
 
 
 def reason_of(row: Any, now: datetime) -> str | None:
     """Why the row of a route does not pass, None when it does."""
-    if row is None:
+    if row is None or isinstance(row, Unread):
         return "unreadable"
     if row.measured_at is None:
         return "not_measured"
@@ -153,7 +181,10 @@ def judge(
     volume: Mapping[str, Any] = MappingProxyType({}),
 ) -> Verdict:
     """The verdict over the rows of the file, at the time `now`; the `counts` of the fed logs and the values of
-    `production` and of the volume scenes only name."""
+    `production` and of the volume scenes only name. A row that is None or `Unread` is unreadable; only `Unread` says
+    how its maximum fields are, so `rows_of` gives no other."""
+    unfit = {name: row.unfit for name, row in rows.items() if isinstance(row, Unread)}
+    rows = {name: None if name in unfit else row for name, row in rows.items()}
     problems: dict[str, list[str]] = {reason: [] for reason in REASONS}
     measured: list[datetime] = []
     over: dict[str, str] = {}
@@ -165,8 +196,6 @@ def judge(
         until, wrong = times.ignored(row.ignored_until, now) if row is not None else (None, "")
         if wrong:
             problems[wrong].append(name)
-        if row is not None and (unfit := times.maximum_problem(row)):
-            problems[unfit].append(name)
         if until:
             ignored[name] = (REASONS[reason][0] if reason else f"{row.duration_ms} ms", until)
         elif reason:
@@ -175,13 +204,21 @@ def judge(
             measured.append(row.measured_at)
             if not times.within(row):
                 over[name] = f"{row.duration_ms} ms, maximum {row.maximum:g} ms"
+    others = sorted(rows.keys() - set(wanted))
+    # the maximum of every row the file holds, whichever of them is due and whatever else is wrong with it: a row
+    # without a route is one as well, and so is a line that is no row of its own
+    for name in (*wanted, *others):
+        held = rows.get(name)
+        for fault in unfit.get(name, () if held is None else (times.maximum_problem(held),)):
+            if fault:
+                problems[fault].append(name)
     return Verdict(
         now=now,
         routes=len(wanted),
         problems={reason: names for reason, names in problems.items() if names},
         oldest=min(measured, default=None),
         over=over,
-        others=sorted(rows.keys() - set(wanted)),
+        others=others,
         ignored=ignored,
         logs={name: counts[name] for name in wanted if name in counts and counts[name].over},
         production={name: production[name] for name in wanted if name in production},
@@ -213,6 +250,8 @@ def summary(verdict: Verdict) -> str:
         "",
         f"Judged at {times.written(verdict.now)}: each of the {verdict.routes} routes of the hub needs a measurement "
         f"that is at most {MAX_AGE_HOURS} hours old.",
+        f"Every row of the list, with or without a route, needs a maximum, and one over {times.DEFAULT_TEXT} ms its "
+        "reason.",
     ]
     if verdict.oldest:
         lines.append(f"The oldest measurement is of {times.written(verdict.oldest)}.")
@@ -243,7 +282,8 @@ def summary(verdict: Verdict) -> str:
                 for name, row in values.items()
             ]
     if verdict.others:
-        lines += ["", f"## {len(verdict.others)} rows without a route", "", "They do not decide this check.", ""]
+        words = "No measurement is due for them: only their maximum decides this check."
+        lines += ["", f"## {len(verdict.others)} rows without a route", "", words, ""]
         lines += [f"- `{name}`" for name in verdict.others]
     return "\n".join(lines).rstrip("\n") + "\n"
 

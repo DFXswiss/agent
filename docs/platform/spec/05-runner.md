@@ -619,6 +619,10 @@ Steps (each idempotent):
   The steps `vm_assigning` and `vm_ready` of a start that waits for the hub also go at once in a request of their own (`ahead: true`), beside the push that is on the way, while the newest device state says `starts_ahead: true`.
   They keep their numbers and stay in the outbox; a start with any other transition still waiting there goes with the outbox alone.
   Without an answer they go again after 10 s (`confirm.ASK_S`), with the read of the device state that was there before.
+  The steps after them, `sandbox_ready`, `agent_starting` and `prompt_delivering` or the `failed` that ends the start, go the same way while the device state says `start_steps_ahead: true` and another item waits in front of one of them (`sync/starts.py`).
+  `failed` goes with the outbox alone while an item before it there reports a prompt of the task as withdrawn or refused, an instruction of the session as refused, or the refusal of its model access (`access_refused`): the hub decides on the next attempt by them.
+  The first turn and what follows it go with the outbox alone, so a turn that is over never reads as work for as long as the outbox runs behind (KONZEPT E-106).
+  A daemon that starts takes up the starts whose steps an earlier one left in the outbox, and those the device state still names in a state of their start.
   Outbox content is kept as plaintext encrypted with
   the storage key (the combined body of a divided `runtime` item stands in the clear beside it, as it did in
   `runner.billing_item`: IDs, capacity and times); events are sealed at the first push attempt and the sealed bytes are reused for every retry,
@@ -676,21 +680,89 @@ Steps (each idempotent):
   `replayed` with the hub's position at the item was compared: the combined item is acknowledged; after the first measurement the item is divided and the others follow.
   Otherwise three answers in a row that agree decide, when at most 10 s lie between the start of each push and the answer to the next (`push.SERIES_S`; a hub that is restored is away for longer); else the runner goes on asking.
   The time is taken from a clock that goes on while the host sleeps.
-  A hub that answers more slowly is asked until 12 answers in a row agreed (`push.PATIENCE`), with no failed or refused request and no pause above 10 s between an answer and the next push: a hub that is away for longer fails one of them or answers it late.
-  So the first answer, also the one with the hub's position, that comes more than 10 s after the one before starts the count anew; later ones count, because this is how the hub answers.
-  Only when such a hub is restored in just the last of these requests may a late push make the runner give a charged item another number.
-  Three conflicts are a foreign item, and the conflict is handled like any other, when the hub's position comes within 10 s of the start of the last push or those 12 answers agreed; else the runner goes on asking (`position_late origin_seq=…`).
+  No number of slower answers decides instead, because the hub may have been restored between any two of them, and a rule of the runner's own about how many are enough would be a policy, which is the hub's (ADR-820 section 3).
+  The outbox of the device then waits until the hub answers in time; its backlog raises the alert `agent-runner-outbox-backlog`, and each answer writes a line `runtime_asked`.
+  The same holds while only the hub's position is missing.
+  Three conflicts are a foreign item, and the conflict is handled like any other, when the hub's position comes within 10 s of the start of the last push; else the runner goes on asking (`position_late origin_seq=…`).
+  The same time holds for the position after the one conflict of any other item, also in an open range: when it comes later, the item is sent again under its number, because the hub may have been restored since and may have taken the item from a push still under way.
   A conflict between two `replayed` proves that the receipt is there and the hub has the body that was `replayed`: the item counts as acknowledged and nothing follows (`runtime_taken origin_seq=… as=first|combined`).
   Three `replayed` from a hub beyond the item prove that the receipt is gone.
-  When the item met a conflict, alone or as one of several, and was written less than 30 minutes ago (the hub keeps a receipt for an hour), the hub never took it, and the conflict is handled like any other; an older one is fatal (`conflict_fatal reason=unproven`).
+  When the item met a conflict, alone or as one of several, this ends in a stop whatever its age (`conflict_fatal reason=unproven`).
+  The hub may have charged the item or its first measurement, or hold a foreign item there, and the age tells none of these apart, because the hub's clock may have been set forward for a while.
+  So no item gets another number for a receipt that is missing, only after conflicts the hub compared.
+  Nothing proves more about the other items stored by then, as far as the hub's position reaches.
+  They form the open range: the log names all of them (`conflict_range from=… to=… hub=… items=<kind>:<count>,…`), and `runner.sync_state` keeps that position (`outbox_unproven`).
+  The runner settles the range before it stops: its items go on alone, and an item written meanwhile gets a number behind the range.
+  `sync.outbox.step_range` is the only place that decides the numbers: an item of the range keeps its own, or gets one behind the range when the hub proved that it has a foreign one there (`item_moved origin_seq=… to=…`; `outbox_aside` keeps the former numbers of all that moved, and behind the range they stand in the order of these).
+  The later items of the range whose order counts and that the hub does not have yet stay behind it, because one may need it or replace what it says: the end of an operation comes after its result event and after its `executing`, and of these items the newest state of a session, an operation or a VM stays the last one.
+  A later item the hub has already keeps its number, so the moved one reaches the hub after it, a state as well as the first running time of a Mac.
+  Up to the hub's position the hub compares each of them first, so none it has already goes again under another number, and one that is foreign follows by itself.
+  That push holds a second item no hub can take, so nothing of it is ever stored: a hub restored to right before such an item names its position instead of taking the item before the one it has to follow, and the item moves as well.
+  Those behind the hub's position the hub does not have: they move at once (`item_moved … others=…`), also when it is restored to before them later (`range_again … others=…`).
+  The order of the kinds the hub adds up (`runtime`, `usage` and `run_usage`, `outbox.COUNTED`) does not count, since each names all it is charged by: they keep their numbers unless they are foreign themselves.
+  A `usage` item also replaces the context fill, the provider and the cost basis the hub shows for its session: after a foreign one moved these may be the older ones until the session's next item, which is accepted because every moved item risks being charged twice.
+  The exception is the `runtime` of a Mac, whose first item starts a booking or its minimum time: with a foreign one move the later ones of Macs the hub does not have.
+  Nothing behind the range is sent before one commit closes it, drops the position and sets the marker.
+  The steps of a start that go ahead of the outbox (ADR-048) are the exception, `vm_assigning` and `vm_ready` as well as the later ones, so a start never waits for the range: they carry no running time, and the hub stores them under no number.
+  The hub's position that closes the range must come within 10 s as well; a later one is asked for again (`position_late`), because the hub may have been restored since to before the end of the range.
+  So a hub that is not beyond the stored position has no item under a second number, whatever commits the store lost, and once the operator cleared the marker this conflict changes no number any more.
+  All states of an item while a range is open or was just closed; each row is one commit, and a runner that ends after it goes on with the row that fits what the store has:
+
+  | Item | Sent before | Hub's answer now | Receipt | Position in the store | What follows |
+  | --- | --- | --- | --- | --- | --- |
+  | In conflict, first of the range | yes | three times `replayed` | gone | not yet | the position is stored, the range is open |
+  | Of the range | yes or no | `replayed` | gone or not known | stored | acknowledged, named (`item_unproven`), no other number |
+  | Of the range | yes or no | `replayed`, the hub's position is the item | there | stored | acknowledged |
+  | Of the range | no, or lost by a restored hub | `ok` | there now | stored | charged under its number |
+  | Of the range | no | conflict, for a combined item three times | there, a foreign item | stored | this item moves behind the range, and with it the later ones whose order counts and the hub does not have |
+  | Of the range, an event that cannot be sealed | no | not asked | – | stored | waits in its scope's queue, no other number changes |
+  | None left, the hub is at the stored position | – | – | – | stored | range closed: the stored position counts as pushed |
+  | None left, the hub is before the stored position | – | – | – | stored | the numbers from there on are filled, as below |
+  | Of the range, the hub has its first measurement | yes | `replayed` to that one alone | there | stored | the others follow behind the range |
+  | In conflict or none left, the hub is beyond the stored position | not known, the store lost it | conflict, or – | any | stored | range closed: all up to the hub's position acknowledged and named (`conflict_range`), no other number |
+  | In conflict, a stored item does not open | no | conflict | there, a foreign item | stored | stop `outbox_corrupt`, no number changes, the range stays open |
+  | Of the range | lost by a restored hub | `origin_seq_gap` | none | stored | the items go again from there, free numbers are filled |
+  | Any, the hub is behind the item in conflict | – | position before the item | – | stored | stop `hub_behind`, the range stays open |
+  | Behind the range | no | not asked | none | stored | waits until the range is closed |
+  | Any, after the stop | no | `ok` | there | dropped | charged under the number it has |
+  | Any, after the stop | yes, the store lost it | `replayed` | there or gone | dropped | acknowledged under the number it has |
+
+  A hub beyond the stored position mostly has items that were sent after the range was closed: the store lost that commit in a power cut and no longer knows the numbers.
+  An item not sent before that power cut, or written only after it, may then stay uncharged, which its name in the log tells; once the hub deleted all its receipts, one written only after it is `replayed` without a name.
+  A hub restored to before the stored position takes only the next number, and no item may get a number of the range that is not its own.
+  So each number of the range without an item gets an audit `runner.alert` `{alert:"outbox_items_lost",value:1}`, always with the same body, so that it is `replayed` when a lost commit makes the runner write it again (`range_again from=… filled=…`, `runner.alert outbox_items_lost`).
+  One commit fills at most 5,000 numbers (`outbox.REFILL_BATCH`), so a long range needs neither much memory nor a long lock; once the hub has those, the next part is filled from its position then, and each part writes its own line `range_again`.
+  While a range is open, how far the hub is ahead does not matter (`too_far`).
+  A runner from before the open range gives a new item a number inside it, so this behaviour raises the runner version (`runner_raises/PR-5531.json`, ADR-1299).
+  Three cases stay as they are for every other repaired conflict, and the items are charged twice: after they were sent, a store loses also the commits from before the range was found, or a repair without an open range; or the hub is restored to before the range after its close, the items follow the restored position, and the store then loses that commit too.
+  A fourth one is the running time of a Mac that moved because the hub was restored to before it: a push still under way under its former number that reaches the hub right when it expects that number is charged as well.
+  Two more come from an event that waits for its key or its seal, when the store has no range open:
+  - An event that cannot be sealed leaves its number to the items behind it (`scope_held`), and the store loses that commit after they were sent: sealed after all, the event goes under its old number, and the items behind it, which the hub has under lower ones, go under theirs.
+  - The store loses only the sealed bytes of an event the hub has: sealed anew they differ; without the key the event leaves its number to the items behind it, which then go under lower ones than the hub has them.
+  In both the hub's answer to each number decides what follows, for the event as well as for every item behind it:
+  - The receipt is gone: the item is `replayed` and not charged again, also when the hub has another item there and never got this one.
+    So an event whose wait was lost can get lost itself, and so can an item written later that gets a number the hub has given already; no line names it when the runner knows of no conflict.
+  - The receipt is there, and the hub has another body: that is a conflict, and when it is repaired like a lost tail, the item and all behind it get new numbers, and the running time among them that the hub has is charged twice.
+  - The hub does not have the number yet: it takes the item, which is charged twice when it is running time the hub has under another number.
+  With a range open in the store, an event of the range is settled as in the table, and no running time of the range moves because the event moves or waits.
+  Running time behind the range gets a lower number when an event, or an item that waits with it, leaves the numbers there.
+  When the store loses that commit and the one that closed the range after the items were sent, the hub is beyond the stored position: the range is closed at the hub's position, and all that has a number up to there at that moment counts as acknowledged.
+  Running time that has a number behind it then is still to be sent, under that number or a lower one it gets later, and is charged twice when the hub has it already.
+  The sealed bytes and the numbers are stored before anything is sent, so all of these need a power cut that takes confirmed commits.
+  The event itself is not stored twice: the hub knows it by its ID and refuses other bytes under that ID alone.
   An item that met none counts as acknowledged, whatever its age (`runtime_taken … as=unproven`).
   A conflict of its first measurement alone is none of the item: mostly the hub has the combined item of a late push, and a foreign item there, which leaves the runtime uncharged, cannot be told from it once the receipt is gone.
   After a conflict of several items the last number of that push stands in `runner.sync_state` (`outbox_narrowed`) until the conflict is settled: up to it also a later process sends single items, and asks in the same way for a combined one written less than 30 minutes ago that is answered `replayed` by a hub beyond it.
-  An older one counts as acknowledged, because its receipt may have gone long before the conflict.
+  An older one counts as acknowledged, because its receipt may have gone long before the conflict, and so does one that is not combined.
+  The log names each (`item_unproven`), because the range of a stop behind it begins later.
   So does every item answered `replayed` without a conflict the runner knows of, also when the answer with a conflict was lost and the receipt went before the next push: a missing receipt alone is no proof that the hub never took the item, because the hub's clock may have been wrong for a while.
   The number of the item, and whether it met a conflict, stand in `runner.sync_state` (`outbox_asked`), so a later process asks for it as well, from the beginning.
   When the write of `outbox_asked` or `outbox_narrowed` fails, it is repeated in the transaction of the next push, before anything is sent.
+  When the process ends before that push and the receipt goes too, no later process knows of the conflict, and the item stays uncharged.
+  When only the confirmation of the commit that divides an item is lost, the store says whether it happened: the item goes on as a divided one, or is asked for again.
   A power cut that takes the commit which wrote the other measurements, after items behind them were pushed, leaves no proof which of them the hub has: nothing follows, so those not pushed stay uncharged and none is charged twice.
+  The log names the item (`runtime_undivided`).
+  When the power cut takes the commit of the division as well, it names the item (`runtime_taken … as=first`) only while the hub has its receipt; after that the item is `replayed` without a name, unless the store still has an open range, a conflict of several items or a question (`outbox_unproven`, `outbox_narrowed`, `outbox_asked`) that covers it.
   `status:"rejected"` items are logged and skipped (HOT-44: `runner.sync
   item_rejected origin_seq=… item_kind=… error=<code>`, a `session_transition` also with `from=<the hub's state>
   to=<the reported state>`; `runner.alert session_transition_rejected|outbox_item_rejected …`; counted in
@@ -739,8 +811,9 @@ Steps (each idempotent):
   A workgroup scope that has not begun yet is begun first, and a scope the device left or whose organization it stopped
   during a pull keeps its cursor.
   A runner that announces `wait.self_pull` gets the `events` hint only for the kinds a device consumes (ADR-1191,
-  `agent_hub.events.notify.HINTED_KINDS`), so it asks for every pull it waits for itself: a wraps run that stored a
-  key (`keys_stored`), a reconcile run whose verified logs give the device a scope its newest pull did not cover
+  `agent_hub.events.notify.HINTED_KINDS`) and not for `operation.params` and `operation.result`, which whoever needs
+  one fetches by its operation (`FETCHED_KINDS` there), so it asks for every pull it waits for itself: a wraps run that
+  stored a key (`keys_stored`), a reconcile run whose verified logs give the device a scope its newest pull did not cover
   (`scopes_added`), a workgroup the device got during a pull, a pull that ended at its round limit while the hub still
   had more, the hub's `reconcile` hint, which it also sends after hints of the device it lost (`hints_lost`), and a
   remote subagent's wait for its settled or late request (`_settled`, `_late`) each start a pull at once.
@@ -978,8 +1051,14 @@ point 9), or a subagent whose refused turn is still continued: then it waits wit
   per-instance lock (KOR-03).
 - Clone or start failure: delete the half-created instance (`limactl delete -f`), retry once with a new name;
   second failure → the requesting session fails with reason `vm_start_failed`; metrics `agent_runner_vm_start_failures_total`.
-- Guest unhealthy (health probe fails 3 times, 5 s apart) on a running VM: sessions → `failed`
-  (`guest_unreachable`), VM restarted once; repeated failure → VM `stopped` and reported.
+- Guest unhealthy (health probe fails 3 times, 5 s apart) on a running VM: its sessions are handled by the session area (`vm_unreachable`), then the VM is restarted once; repeated failure → VM `stopped` and reported.
+  A suspended session and one being resumed are left alone; every other session of the VM that has not ended fails `guest_unreachable`.
+  An idle one fails too: its agent ends with the VM, and suspended it could leave a turn unanswered whose prompt is reported accepted only afterwards.
+  The VM runs again with its own disk: a session its guest had suspended resumes there at its next prompt or instruction.
+  When the VM stays `stopped` (a second failure, or a restart that fails or finds no room), its sessions are handled once more after the stop, by the same rule: one resumed in between fails too.
+  Until then the reconcile suspends no session of that VM (`device_restart`); a restart of the daemon in between ends this, and the reconcile suspends them as after every device restart.
+  A VM left `stopped` is started again by that prompt or instruction.
+  For one that is set aside (next item) that prompt continues a main session on another VM from its newest checkpoint, and a suspended child fails `vm_start_failed` at its next instruction.
 - Restart of a stopped workgroup VM fails (`limactl start` twice, e.g. `lima_timeout` both times, or a guest that
   never becomes healthy for its workgroup; HOT-34): the VM is **set aside** (`runner.vm_broken`).
   It stays `stopped`
@@ -1526,7 +1605,7 @@ ends when a later checkpoint is complete (the session commits and pushes) or the
 could not be counted, which ends only when the session ends - a person ends the session in its task to release the VM,
 and a switch by hand (`Switch now`, ADR-093 section 5) does not override this hold: a walk above 100 000 entries
 (`files.MAX_ENTRIES`), reference lists above the guest's request limits (`TREE_DIRS_MAX` directories or
-`TREE_FILES_MAX` paths), reference lists above `TREE_REQUEST_BYTES` encoded, an export the guest refused as too
+`TREE_FILES_MAX` paths), reference lists above `TREE_REQUEST_BYTES` encoded with the file modes in each form the guest takes, an export the guest refused as too
 large with them (`size_exceeded`, taken again without them), or a repository whose commit's tree the runner could not
 learn (`gittree.record_unknown`: the parent of a `github.commit` had no recorded tree and GitHub did not list it;
 as the one exception, this cause also ends before the session's end: the next `github.commit` on the commit whose
@@ -1570,6 +1649,7 @@ a claim on the VM (`vm/claims.py`; a session start waits for it at most 30 s, §
    It asks those work VMs in `rests` and again in `release`, directly before the end; no answer within 5 s for all of them together and an unreadable answer count as a running job, and the next pass of task `vm-pool` tries again.
    A call that may start a job, and a start of a work VM in flight, count as a running job; the device looks for them after its last wait.
    From then on a call of a session that goes starts no job (tool error `unavailable`).
+   It may start one again only once the child's row says that the child stays; when that row could not be read, the slot pass reads it (§3.7).
    A task VM that another session leaves while the child is being stopped stays as long as a job runs in it; the slot pass deletes it afterwards (§3.7).
    The device still keeps a named child while an instruction is listed for it or being handed over, and for every reason above that it sees itself.
    Without the field - an older hub, no device state yet - such a child holds the VM as before.
@@ -1646,6 +1726,9 @@ stays as it is, and a start of the workgroup restarts it (§3.3 step 4).
 
 ### 3.7 Work VM slots (ADR-059 addendum 4)
 
+> Target of [ADR-5898](../adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (2027-01-02, rule [E-112](../KONZEPT.md#e-112)): a work VM that has done its work is deleted completely, no idle work VM is stopped with a kept disk, and only a work VM its session expressly ordered kept stays, stored centrally and not on a device.
+> This section changes with the pull requests of steps 3, 5 and 6 of ADR-5898 and describes today's state until each of them is merged.
+
 Today's state that [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) removes: the slot accounts on macOS go (hard limit L6); every VM runs as the launcher's one account, and the boundary that replaces them is open decision O-2020-2.
 
 Work VMs (13-work-vm.md) run in slots, one macOS account with its own Lima home and pinned SSH port each (13 §6.1).
@@ -1706,6 +1789,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   600–2592000).
 - **Freed at once** when the task is closed (reconcile step `workvm`, `task_closed`) or the session ends (observer of
   `session.state`, `session_ended`; the task VM when no session of the task is active any more).
+- **Never kept stopped** ([ADR-5782](../adr/5782-a-work-vm-works-or-is-deleted.md), 13-work-vm.md §7): where the points below stop a work VM, the runner deletes it (reason of the stop), and a stopped VM that still exists is deleted by the next idle pass without the keep time.
 - **Freed when idle**: every minute the idle pass stops (`limactl stop`, `workvm.state` `stopped`, reason `idle`) a
   task or session VM with no tool call for `decisions.idle.workvm_s`, no running job (`workvm-job list`) and no call in
   progress.
@@ -1831,6 +1915,12 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   - a `running` or `stopped` task VM whose task has no active session on the device, or session VM whose session is
     final or unknown → deleted (`session_ended`; the end was missed).
     After an end for a move of the workgroup VM (§3.6 step 0) it goes only once no job runs in it.
+    The rows of the VMs say so from before the stop on (`delete_reason` `session_ended` while the row is live), so a restart keeps it (ADR-093 addendum PR-5764).
+    Only a session that neither ended nor is ending takes this hold away, and only while no session of the task ends for a move.
+    Its row is locked and checked again in the transaction that removes the hold, so an end under way is waited for.
+    A session that ended without a report of its guest holds nothing after this pass (ADR-093 addendum PR-5608).
+    Its hold stays only while a VM of the task, on this or another device, is neither gone nor marked and no session keeps it.
+    A session VM is kept by its own session until that ended, the task VM by any session of the task that neither ended nor is ending.
     Log `runner.workvm slot_released workvm_id= state= cause=instance_missing|start_interrupted|not_running|sessions_ended`
     and `slot_settled`.
 - **Sweep** (task `workvm`, every minute after the slot pass; held while the volume of the slot homes is away): rows
@@ -2145,11 +2235,13 @@ file, a file of another owner, an unreadable file or directory) is `unread` with
 A tree also names its `executable` files (change `CONTEXT-TREE-MODES`, ADR-4681 section 8) where the runner knows that
 the directory held git's modes (`runner.git_tree.executable`): a tracked file with another execute bit, or a link in its
 place, then counts as changed.
+A guest with the change `CONTEXT-MODE-BITS` gets them as `executable_bits`, one bit per path of the tree in code point order, because the paths by name can double the request.
 Without them only contents are compared, and the runner takes a clean workspace as no answer for the session's rest.
+When the request body with these bits exceeds `TREE_REQUEST_BYTES`, the runner sends the names instead where they fit; it never leaves known modes out to make a request fit, since a changed mode would then count as saved.
 A runner that
 sends no `trees` gets `workspace: "omitted_too_large"`; it sends none when it is a runner before
 `CONTEXT-NO-WORKSPACE`, when the session has more than `TREE_DIRS_MAX` repository directories or more than
-`TREE_FILES_MAX` paths in all, when the request body would exceed `TREE_REQUEST_BYTES`, when the tree of a
+`TREE_FILES_MAX` paths in all, when the request body would exceed `TREE_REQUEST_BYTES` with the modes in each form the guest takes, when the tree of a
 repository's commit is unknown to it (`gittree.record_unknown`), and when it asks again
 without them after the guest refused the request with them as too large (`413 size_exceeded`) - the one list of these
 causes is `workspace_incomplete` in §3.6.
@@ -2597,6 +2689,7 @@ An
 wakes its delivery for the next one.
 A credit or model pause interrupts and suspends the session within that time; a held prompt without a turn whose session stays suspended loses its unused registration without a refusal, and like a held prompt after a device restart (`typed` + `suspended`) the runner hands it over again with the resume.
 The worker of the second program holds and drops its waiting prompts the same way (`sessions.SessionManager.suspend_piped`): for the same time after an `interrupt` a suspend comes first, otherwise a waiting prompt becomes the next turn and the suspend is `state_conflict`.
+A text typed in that program's terminal is admitted under the lock the suspend takes and counts as waiting until the program accepted it or the terminal was told that it was not taken; a pause within that time tells the terminal so, because the runner has no copy of it.
 A held continuation of an early stop (a registration that holds a turn, #2335) is refused `delivery_failed` instead, settled `held` by the runner and handed over anew by the hub's next listing, because the resume never hands a continuation again.
 Each registration of such a continuation carries the runner's identity of its attempt (`attempt`), which the guest names in the row's refusal and acceptance.
 The runner settles the continuation `held` by a refusal only when it names the attempt bound with it or none, so a refusal of an earlier registration never settles one the guest created anew (Review 2 of #2335 at 25f020d, finding 3).
@@ -2694,6 +2787,9 @@ A hub that went back to a version from before them gets none: what waits is writ
 A combined `runtime` item is never refused alone by a hub from before `ticks`: the push names what it needs and is refused as a whole, and the item is divided into one per measurement (section 2.3, ADR-062 section 3).
 
 ### 6.3 Control, idle, resume, stop
+
+> Target of [ADR-5806](../adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): the hub ends a session once its job is done and its final archive is complete; no session is suspended when idle or resumed, and a follow-up starts a successor from the archive at the hub.
+> This section changes with the pull requests of steps 8 and 9 of ADR-5806 and describes today's state until each of them is merged.
 
 - Interrupt: `tmux send-keys Escape`.
   Stop: `systemctl stop agent-session-<id>` (SIGTERM, 10 s, SIGKILL), close
@@ -2868,6 +2964,12 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
 
 ### 6.6 Context checkpoints and restore (KOR-33, ADR-072)
 
+> Target of [ADR-5806](../adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): every agent gets a final archive at the hub, a subagent included, kept per conversation, and a device keeps no copy of it once the hub holds it.
+> This section changes with the pull requests of steps 4, 5, 8 and 10 of ADR-5806 and describes today's state until each of them is merged.
+>
+> Target of [ADR-5898](../adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (2027-01-02, rule [E-112](../KONZEPT.md#e-112)): the local files of a session are synchronized to the central store during the work, each once and with a reference for what git holds, and a restored session gets them back.
+> This section changes with the pull requests of steps 8, 9 and 10 of ADR-5898 and describes today's state until each of them is merged.
+
 - Area `agent_runner/contexts/`.
   A checkpoint of a main session is due when the guest reports `idle`, `suspended`,
   `stopped` or `failed` (observer `contexts.checkpoint`), every `decisions.context.interval_s` (600) while it is
@@ -2884,7 +2986,9 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   When a terminal left, a new checkpoint is due before the next report.
   The report names as `attaches` how many terminals it covers.
   `workspace` is the newest answer of this rest (`context_session.workspace_state`), also from an export refused for its conversation (section 4.4); a later request without an answer takes none away.
-  A request that was `dropped` without an answer is made again an hour later while the VM exists (`store.mark_unanswered`).
+  A request of an idle or suspended session that was `dropped` without an answer is made again an hour later while the VM exists (`store.mark_unanswered`).
+  It is never made again for a session that ended, nor for one that is or was the main orchestrator (section 17.6).
+  An answer an update took back is asked for again once the corrected report is queued (`context_session.recheck`), by no time.
   Only a hub with `contexts.api` 3 or more gets it; one with 3 gets no `attaches`, and `unknown` instead of `git`.
   No report proves that a terminal may be granted; only the hub's answer to the join does (section 11, `Agent-Terminal-Held`).
 - The daemon task `contexts` runs two loops: exports (up to four at a time, one per session, coalesced) and uploads.
@@ -2927,6 +3031,7 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   session whose sealed size is above it is not sent at all (`refused`, log line `upload_skipped`); `404` after
   accepted chunks
   or a commit refused for missing chunks (the hub expired the upload) makes the checkpoint due again as a new object.
+  A session marked as a former orchestrator (section 17.6) is exported no more: its cached archive is sealed again as a new object with the time of the checkpoint, and goes up.
   Tables `runner.context_session`, `runner.context_object`, `runner.context_pr_link` (migration `0017_context.sql`).
   KOR-43 (migration `0022_test_runs.sql`): `runner.context_object.kind` (`context`, `log`; since the ADR-080
   addendum of 2026-12-12 no log is sealed and one an older runner sealed is never sent, 13-work-vm.md §12.3),
@@ -5286,6 +5391,20 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
   The login is through when the program ends by itself, whatever page is shown.
 - Progress `browser_started`, `email_entered`, `magic_link_received`, `mail_code_received`, `registered`,
   `verified`, `authorized`; the last three, `mail_code_received` and the `reason` only for a root with `extended`.
+- **Places** (`login/slots.py`, rule E-76): each automatic login holds a browser of its own, so it waits for a place before its program starts.
+  Any number may be asked for; the hub decides how many run and in which order the others follow.
+  The device reports every automatic sign-in it holds, its own renewals of §11.7 included, and its free memory (`login/memory.py`) with `POST /v1/device/sign-in-places`: at once when one comes or ends, and every 15 s while there are any.
+  A list of more than 5,000 goes in several reports one after the other, in the order the contract names, and the hub counts over the whole list.
+  The hub admits a login while 1 GiB is free for it and, when others run, 2 GiB beside it; one admitted less than 60 s ago counts with its whole 1 GiB, because the measurement does not show it yet.
+  One the device still reports as not running never heard of its admission: it is decided again, with its memory and its full 15 minutes.
+  A device that cannot measure its memory runs one at a time.
+  A login a person asked for comes before a renewal, among equals the older one.
+  The wait does not count: the expiry of the request moves while it waits, and its 15 minutes begin with its place.
+  The person sees since when the login waits and its place (`waits` of `GET /v1/device-requests/{id}`).
+  A login that falls back to the person gives its place back first, and a `manual` one needs none.
+- The device decides nothing of it and has no number of its own.
+  While the hub cannot be reached the logins wait; a hub that refuses the report ends them with `upstream_error`.
+  One plain bound stays on the device: with less than 512 MiB free it starts no login container (`memory_low`), whatever it was told.
 
 Any failure falls back to §11.2 step 3 with `{step:"authorize", url, automation:"failed", reason?}` (the web shows
 `login_automation_failed`); follow-ups `{click}`/`{relay}` that arrive while the runner waits for the code are passed
@@ -5355,7 +5474,9 @@ moved it to `resuming` and no request went to a guest since; one resume of a ses
 transition with the reason `terminal_wake` (a resume for a monitor run or a platform prompt, also a
 notice of the conflict watch or of a merge obligation, a fix order and the continuation after a model error, carries
 `platform_wake` and ends the same way, ADR-1495 section 7), kept as the row's
-`resume_reason` - and its pane awaited (180 s): once its guest reports the
+`resume_reason` - and its pane awaited (180 s from the start of the request, the resume and every lookup of the right and
+of the pane included, so the answer comes while the window still waits; a pane found only later is not granted; a resume
+that takes longer goes on, and the log names its error): once its guest reports the
 resumed agent ready (`prompt_delivering`, no transition from `resuming`) the journal makes it `idle`
 (`sessions/journal.py`), also when the window closed meanwhile; else `failed no_terminal`.
 The VM's host key (`agent-guest-attach.sh hostkey` over `limactl shell`; `failed
@@ -5363,7 +5484,7 @@ upstream_error` when it cannot be read) is read first; then the device
 joins `GET /v1/device/terminal/{request}`, sends the host key and a fresh tunnel key as `{step:"terminal", key, host_key}`
 and waits up to 120 s for the hub's `{"type":"paired","session","access"}`
 (`unpaired`; another session or no access: `refused`; a closed socket: `closed`).
-For a main session the device counts the terminal in its store before the join, and names session and number in the header `Agent-Terminal-Attach` of the join, so the hub holds the task open before it pairs anybody (ADR-4681 section 8).
+For a main session, also the main orchestrator's (§17.6), the device counts the terminal in its store before the join, and names session and number in the header `Agent-Terminal-Attach` of the join, so the hub holds the task open before it pairs anybody (ADR-4681 section 8).
 It sends the keys only once the hub holds the task: the hub's answer to the join names the number (`Agent-Terminal-Held`).
 Without that header, or with another number, the hub is of an older release: the answer is `failed flow_unavailable` and no key is sent, whatever `contexts.api` the hub named.
 When the join fails, it is `failed upstream_unreachable`.
@@ -5695,6 +5816,10 @@ That report covers only the item that names the prompt, since another one may ha
 others again.
 For a prompt of the coordinator it covers the jobs the runner kept with the prompt (`notice_covers`), for a notice of an
 open pull request the order and the marks of the refused rows kept the same way.
+Registrations of one prompt may name different jobs or rows, and the answer to each may be lost: the runner keeps what
+each one named with its attempt (`notice_attempts`), and the acceptance names the one the guest took, so exactly that
+one's are reported, also after a restart of the daemon.
+With a guest that names no attempt only what all of them named is reported.
 A job of the coordinator that another registered prompt holds waits for the guest's answer to that prompt, at most 15
 minutes of the session's rest, added up over its turns (`delivery.pending`).
 The task hears `NOTIFY runner_notices` on its own database connection, sent with the stored acceptance or refusal
@@ -5766,6 +5891,8 @@ The primary record of either provider is logged in like a further one; its login
 `quota.own_logins` keeps the waits for both, also through a restart of the daemon.
 The poller tries again after 6 h (`human_check`)
 or 1 h (the others), one login per record at a time, in the background; the logins end with the daemon.
+Each of these logins waits for a place like an automatic login of §11.3 (`login/slots.py`); the hub decides which of them run, and a login a person asked for comes first.
+Nobody asked for such a login, so its wait stands in the log (`runner.unattended waits_for_a_place place=… id=…`).
 A login that succeeded but whose token the usage endpoint refuses counts as `login_failed` of the new version, so repeated refusals never start one login after the other.
 Logged:
 `runner.unattended started|renewed|failed id=… reason=…` - never a token, code, URL, address or password.
@@ -6857,6 +6984,9 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
 > result.
 > Until then this section describes today's state.
 
+> Target of [ADR-5806](../adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): the hub ends a child once its job is done, nothing of a child is suspended or resumed, its conversation lies in an archive at the hub, and a further instruction starts a successor from that archive.
+> This section changes with the pull requests of steps 2 to 7 and step 9 of ADR-5806 and describes today's state until each of them is merged.
+
 - Created only after hub acceptance of `subagent.request` (the limits depth and total are settings of the hub,
   ADR-088 §2, enforced in check H4; the runner pre-checks them with the values of the device state's `limits`).
   How
@@ -7087,6 +7217,9 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   All of this only while the device state carries `capacity_move` (`remote.moving`): to another hub the runner
   sends no item `child_prompt` and no `jobs` (an instruction or stop of a remote child then fails `upstream_error`),
   starts no child listed with `parent_elsewhere` and keeps no `operation.params` of other devices.
+- **Jobs over a restart** (ADR-093 addendum PR-5608, `WorkVms.older_job`): after a restart of the daemon the child's device asks the work VMs of the child, of the sessions below it there and of their task for jobs of the daemon before.
+  It sends no `jobs` until they answered, counts an unreadable answer and a job list that may leave a running job out as a running job, and asks again every 5 s until none runs.
+  A work VM that runs no more is forgotten within the same 5 s, also while no child asks for it, and the questions under way end with the daemon task `subagents`.
 - **Beside its parent** (ADR-2928, gap V5 (a) of ADR-1774, `subagents.remote.BESIDE`): the runner announces `subagent.beside`.
   The hub may then place a child that waited since its registration, or an attempt, on the parent's own device; `sessions` lists it with `child_prompts` and without `parent_elsewhere`.
   The runner starts it from the parameters of the request it already holds, exactly as a child its session requested here, and follows it as a local child from then on: its turn marks, its pings and `get_subagent_result` are those of a local one, and an instruction or a stop that waited for it is handed over here.
@@ -7458,8 +7591,18 @@ Billing is unchanged.
 Nor is it suspended when idle (§6.3): a suspend would end its run, and the guest keeps
 the keys only while the session runs; the guest ends the orchestrator only when the session is stopped or failed (and
 when the runner ends it).
-The runner deletes the row once the session ended, together with a checkpoint still due
-for it.
+The runner deletes the row once the session ended or its pairing moved to the next main session (§17.7), together with a checkpoint still due
+for it and a terminal noted as open from before the pairing, whose end would ask for one.
+A session that once was the orchestrator never gets a checkpoint either: it keeps a mark in `runner.orchestrator_session` (runner migration `20270102034527_orchestrator_session`) that outlasts the row, so nothing that arrives late asks for one.
+The mark is written with the pairing, and for a takeover (§17.7) before the new session's guest gets the state.
+It ends a request still due, and one that arrives at the same moment holds neither the wipe of the task nor the next session's start.
+Since the turns of such a session make no request, a session that worked is held on its VM and its device (`workspace_incomplete`), whatever an earlier checkpoint said; the switch to a new golden still moves an orchestrator whose state is kept (§17.7).
+An export that began before the pairing is checked again in the transaction that would store its checkpoint: the archive is dropped, and its answer about the workspace does not count.
+The same check drops an export that ends after the wipe of its task: the session's row is gone, so nothing of it is stored again.
+A session at rest is reported without waiting for a request from before the pairing, which is never taken, and always as `unknown`: an answer about its workspace from before the pairing does not count.
+The pairing writes the session's row in `runner.context_session` where it has none, so a session paired before its first request is reported too.
+Once the mark is committed the export loop runs at once, so a session at rest is reported then and not at the loop's next poll.
+A person's terminal on it is counted and held like on every main session (ADR-4681 section 8).
 The relay also stops once the verified log no longer shows the organization private with the task owner as
 its only user (§17.2), and only the pairing's own key (`Agent-Key` = `agent.<pairing id hex>`) is relayed.
 

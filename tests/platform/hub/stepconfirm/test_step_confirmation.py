@@ -146,6 +146,28 @@ def test_both_sides_are_admitted_once_after_the_persons_confirmation(checkpoints
     ]
 
 
+def test_the_confirmation_of_a_revoked_agent_admits_nothing(checkpoints: Checkpoints) -> None:
+    """ADR-4880: a revocation ends the confirmations its agent has not used, also for a request that passed the hub's
+    entry just before it."""
+    owner = person(checkpoints)
+    hub = owner.hub
+    agent = local_client(checkpoints, owner.user_id)
+    ident = required(agent.delete(victim(hub, owner.user_id)))
+    assert owner.confirm(ident).status_code == 200
+    acting = agent.key.principal.attributes["agent_id"]
+    bound = rows(hub, "SELECT method, target, request_sha256 FROM hub.step_confirmation WHERE id = %s", UUID(ident))[0]
+    request = (hub.clock(), UUID(owner.user_id), acting, *bound, hub.clock())
+    assert owner.browser.delete(f"/v1/me/agents/{acting}").status_code == 200
+    assert rows(hub, gate._CONSUME, *request) == []
+    with hub.pool.connection() as connection:  # the same request while the agent is active
+        connection.execute(
+            "UPDATE hub.agent SET state = 'active', revoked_at = NULL, revoked_reason = NULL, bundle_ct = %s"
+            " WHERE id = %s",
+            (bytes(64), acting),
+        )
+    assert rows(hub, gate._CONSUME, *request) == [(UUID(ident),)]
+
+
 def test_another_body_or_target_is_not_admitted(checkpoints: Checkpoints) -> None:
     owner = person(checkpoints)
     hub = owner.hub

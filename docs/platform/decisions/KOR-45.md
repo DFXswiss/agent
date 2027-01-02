@@ -81,6 +81,7 @@ and [ADR-088](../adr/088-full-subagents-and-limits-as-settings.md), reviewed wit
 11. **Suspended children do not count as running**; resuming one for an instruction checks the running limit and the
     VM's room (`AGENT_RUNNER_SESSIONS_PER_VM`) first – 50 children in one 8 GiB VM would otherwise end in a crash
     instead of a message (design review, medium).
+    Amended by [ADR-5806](../adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): for the target design no child is suspended or resumed; a child is ended once its job is done, and an instruction to it starts a successor (steps 2 to 6), so this item holds for the built state only.
 12. **Older guests keep the one-shot child.**
     A guest before ADR-088 validates `get_subagent_result` against the
     former contract (no text while `idle`) and does not know the new operation types; children on such a VM end

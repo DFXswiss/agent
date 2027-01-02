@@ -8,14 +8,18 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
+import time
 from collections.abc import AsyncIterator, Callable, Mapping
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
-from agent_platform import devicereq, hubend, operate, tasks, vault, vnc
+from agent_platform import devicereq, hubend, operate, tasks, upkeep, vault, vnc
 from agent_platform.errors import PlatformError
 from agent_platform.hub import AgentClient, refused
 from agent_platform.operate import Local, Options, checked_step, parse_steps, web_address
@@ -24,7 +28,8 @@ from agent_platform.wsclient import HandshakeFailed
 from agent_runner.crypto import hpke
 from agent_runner.crypto.encoding import b64u_decode, b64u_encode
 from agent_runner.crypto.ids import uuid7
-from agent_runner.crypto.keys import x25519_public_raw
+from agent_runner.crypto.keys import Identity, x25519_public_raw
+from agent_runner.sync import http
 from agent_runner.vnc.messages import Channel, ChannelEnded
 from agent_runner.vnc.tunnel import DEVICE, SocketClosed, Tunnel, new_key
 
@@ -93,9 +98,15 @@ class Device:
         self.paired = vnc.PAIRED
         self.refusals: list[Exception] = []
         self.reason: str | None = "closed"
+        self.prepare: Callable[[], None] = lambda: None
+        """What the client does before its connection starts."""
 
     @contextlib.asynccontextmanager
-    async def connect(self, url: str, headers: Mapping[str, str]) -> AsyncIterator[End]:
+    async def connect(
+        self, url: str, headers: Mapping[str, str], *, start: Callable[[], None] = lambda: None
+    ) -> AsyncIterator[End]:
+        self.prepare()
+        start()
         if self.refusals:
             raise self.refusals.pop(0)
         request = url.rsplit("/", 1)[1]
@@ -295,12 +306,110 @@ def test_the_first_step_that_fails_ends_the_run(tool: Tool, device: Device, sess
         ('[{"do": "type", "target": "e1"}]', "type_source"),
         ('[{"do": "type", "target": "e1", "text": "a", "item": "b"}]', "type_source"),
         ('[{"do": "type", "target": "e1", "text": "a", "field": "b"}]', "type_source"),
+        ('[{"do": "type", "target": 7, "item": "01a2d277-c955-7e7a-ac3f-badcac16e368"}]', "step_value"),
     ],
 )
 def test_steps_are_checked_before_the_first_one_runs(text: str, reason: str) -> None:
     with pytest.raises(PlatformError) as wrong:
         parse_steps(text, Local())
     assert (wrong.value.code, wrong.value.fields["reason"]) == ("invalid_argument", reason)
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"do": "click"},
+        {"do": "click", "x": 1},
+        {"do": "click", "target": "e1", "x": 1, "y": 1},
+        {"do": "click", "x": 1280, "y": 1},
+        {"do": "navigate"},
+        {"do": "navigate", "url": "https://a.test/", "history": "back"},
+        {"do": "navigate", "url": "file:///etc/passwd"},
+        {"do": "wait"},
+        {"do": "wait", "timeout_ms": 5},
+        {"do": "wait", "ms": 20001},
+        {"do": "download", "output": "a"},
+        {"do": "press", "key": 7},
+        {"do": "press", "key": "a\0"},
+        {"do": "select", "target": "e1", "values": []},
+        {"do": "tabs", "action": "shut"},
+        {"do": "type", "target": "e1", "text": "a", "submit": "yes"},
+        {"do": "press", "key": "a", "snapshot": 1},
+    ],
+)
+def test_a_step_the_device_would_refuse_stops_the_run_before_its_first(
+    step: dict[str, Any], *, tool: Tool, hub: HubFake, device: Device, session: str, tmp_path: Path
+) -> None:
+    steps = json.dumps([{"do": "press", "key": "Enter"}, step])
+    code, found = act(tool, session, "run", "--output", str(tmp_path / "out"), stdin=steps)
+    assert (code, found["error"], found["reason"], found["step"]) == (1, "invalid_argument", "step_value", 2)
+    assert device.steps == []
+    assert not (tmp_path / "out").exists()
+    assert not [row for row in relay(hub).requests.values() if row["kind"] == devicereq.OPERATE_KIND]
+
+
+def test_every_saved_file_is_a_new_one(tool: Tool, device: Device, session: str, tmp_path: Path) -> None:
+    run = json.dumps([{"do": "screenshot", "output": "a"}])
+    out = tmp_path / "out"
+    out.mkdir()
+    for argv, text in (
+        (("screenshot", "--output", str(out / "a")), ""),
+        (("download", "--target", "e1", "--output", str(out / "a")), ""),
+        (("run", "--output", str(out)), run),
+    ):
+        former, other = out / "a", out / "other"
+        for path in (former, other):
+            path.unlink(missing_ok=True)
+        former.write_bytes(b"former content")
+        former.chmod(0o644)
+        other.hardlink_to(former)
+        device.answers = [({**page(), "file": {"name": "s", "bytes": 3}}, b"new")]
+        code, found = act(tool, session, *argv, stdin=text)
+        assert code == 0, found
+        assert (former.read_bytes(), former.stat().st_mode & 0o777) == (b"new", 0o600)
+        assert other.read_bytes() == b"former content"
+        assert sorted(path.name for path in out.iterdir()) == ["a", "other"]
+
+
+def test_a_file_that_cannot_be_saved_names_the_step_and_those_before(
+    tool: Tool, device: Device, session: str, tmp_path: Path
+) -> None:
+    out = tmp_path / "out"
+    (out / "folder").mkdir(parents=True)
+    (out / "target").write_bytes(b"kept")
+    (out / "link").symlink_to(out / "target")
+    for name in ("link", "folder"):
+        device.answers = [page(), ({**page(), "file": {"name": "s", "bytes": 1}}, b"S")]
+        steps = [{"do": "press", "key": "Tab"}, {"do": "screenshot", "output": name}]
+        code, found = act(tool, session, "run", "--output", str(out), stdin=json.dumps(steps))
+        assert (code, found["reason"], found["step"], len(found["steps"])) == (1, "output_unwritable", 2, 1)
+    assert (out / "target").read_bytes() == b"kept"
+    assert sorted(path.name for path in out.iterdir()) == ["folder", "link", "target"]
+
+
+def test_a_new_file_that_cannot_take_its_place_leaves_the_former_one(
+    tool: Tool, device: Device, session: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "a").write_bytes(b"former content")
+    written: list[bytes] = []
+
+    replace = os.replace
+
+    def full(part: str, path: str) -> None:
+        if Path(path) != out / "a":
+            return replace(part, path)
+        written.append(Path(part).read_bytes())
+        raise OSError("no space")
+
+    device.answers = [({**page(), "file": {"name": "s", "bytes": 3}}, b"new")]
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", full)
+        code, found = act(tool, session, "screenshot", "--output", str(out / "a"))
+    assert (code, found["error"], found["reason"]) == (1, "invalid_argument", "output_unwritable")
+    assert written == [b"new"]
+    assert [(path.name, path.read_bytes()) for path in out.iterdir()] == [("a", b"former content")]
 
 
 def test_a_file_name_of_a_step_leads_nowhere_else(tmp_path: Path) -> None:
@@ -406,6 +515,34 @@ def test_an_item_the_tool_cannot_prove_is_never_typed(
     assert device.steps == []
 
 
+@pytest.mark.parametrize("value", ["", "x" * 4097, "\U0001f600" * 2049, "\x01" * 4096])
+def test_a_value_of_no_length_the_browser_takes_stops_the_run_before_its_first_step(
+    value: str, *, tool: Tool, hub: HubFake, device: Device, session: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    argv = ("--kind", "login", "--name", "x", "--generate", "--url", "https://a.test")
+    item = str(tool.run("vault", "add", *argv)[1]["item_id"])
+    open_item = vault.open_item
+
+    def holding(account: Any, meta: Any) -> Any:
+        header, body = open_item(account, meta)
+        return header, {**body, "fields": {**body["fields"], "password": value}}
+
+    monkeypatch.setattr(vault, "open_item", holding)
+    steps = [{"do": "click", "target": "e1"}, {"do": "type", "target": "e2", "item": item}]
+    code, found = act(tool, session, "run", stdin=json.dumps(steps))
+    assert (code, found["error"], found["reason"], found["item_id"]) == (1, "invalid_argument", "item_length", item)
+    assert device.steps == []
+    assert not [row for row in relay(hub).requests.values() if row["kind"] == devicereq.OPERATE_KIND]
+
+
+@pytest.mark.parametrize("value", ["x", "\u00fc" * 4096, "\U0001f600" * 2048])
+def test_the_longest_value_the_browser_takes_is_typed(value: str) -> None:
+    secret = operate.Secret("https://a.test/", value)
+    assert operate._typable(secret)
+    sealed = operate.seal_secret(b64u_encode(x25519_public_raw(X25519PrivateKey.generate())), secret)
+    assert len(b64u_decode(sealed)) == len(operate._plaintext(secret)) + operate.SEAL_BYTES
+
+
 @pytest.mark.parametrize(
     ("url", "valid"),
     [
@@ -493,7 +630,7 @@ def test_a_device_that_offers_nothing_names_its_cause(
     relay(hub).script[devicereq.OPERATE_KIND] = []
     assert act(tool, session, "snapshot")[1]["failure"] == "timeout"
     with monkeypatch.context() as patch:
-        patch.setattr(operate, "device_keys", lambda _account, _device: None)
+        patch.setattr(operate, "device_keys", lambda *_: None)
         found = act(tool, session, "snapshot")[1]
         assert (found["error"], found["reason"]) == ("no_device", "device_not_assigned")
     platform = state_of(hub).rows[session]["device_id"]
@@ -579,6 +716,319 @@ def test_the_offer_of_a_device_is_asked_for_until_it_comes(monkeypatch: pytest.M
     account: Any = None
     assert operate._offer(account, {}, 10.0, options) == {"step": "operate"}
     assert slept == [0.5, 0.5]
+
+
+@pytest.mark.parametrize(
+    ("deadline", "device", "read_at"),
+    [(3.0, None, [0.0, 2.5]), (2.0, None, [0.0]), (0.5, "late", [0.0]), (0.0, "late", [])],
+)
+def test_a_late_session_is_neither_read_again_nor_asked_for_its_browser(
+    monkeypatch: pytest.MonkeyPatch, deadline: float, device: str | None, read_at: list[float]
+) -> None:
+    """Each read takes half a second here."""
+    now, asked, submitted = [0.0], list[float](), list[Any]()
+
+    def row(*_: Any) -> dict[str, Any]:
+        asked.append(now[0])
+        now[0] += 0.5
+        return {"session": {"device_id": device, "state": "requested"}}
+
+    def sleep(length: float) -> None:
+        now[0] += length
+
+    async def talk(_talk: Any) -> dict[str, Any]:
+        return {}
+
+    monkeypatch.setattr(operate, "session_row", row)
+    monkeypatch.setattr(operate, "_device", lambda *_: ("device", None))
+    monkeypatch.setattr(operate, "submit", lambda *named, **_: submitted.append(named))
+    options = Options(clock=lambda: now[0], sleep=sleep, poll=1.0)
+    account: Any = None
+    with pytest.raises(PlatformError) as failed:
+        operate._await_session(account, "session", deadline, options)
+    assert (failed.value.fields["reason"], asked) == ("session_not_started", read_at)
+    with pytest.raises(PlatformError) as failed:
+        operate.converse(account, "session", talk, options=options, deadline=deadline)
+    assert (failed.value.fields["reason"], failed.value.fields["failure"]) == ("not_offered", "timeout")
+    assert (asked, submitted) == (read_at, [])
+
+
+@pytest.mark.parametrize(
+    ("deadline", "began"),
+    [
+        (1, ["session"]),
+        (2, ["session", "keys"]),
+        (3, ["session", "keys", "features"]),
+        (5, ["session", "keys", "features", "submit", "offer"]),
+        (6, ["session", "keys", "features", "submit", "offer", "connect"]),
+    ],
+)
+def test_no_part_of_opening_begins_once_the_time_is_over(
+    monkeypatch: pytest.MonkeyPatch, deadline: int, began: list[str]
+) -> None:
+    """Each part takes a second here, and the connection is refused."""
+    now, parts = [0.0], list[str]()
+
+    def part(name: str, answer: Any) -> Any:
+        def answered(*_: Any, **_named: Any) -> Any:
+            parts.append(name)
+            now[0] += 1
+            return answer
+
+        return answered
+
+    def closed(*_: Any) -> Any:
+        parts.append("connect")
+        raise SocketClosed
+
+    class Hub:
+        def upgrade(self, _path: str) -> tuple[str, dict[str, str]]:
+            return "wss://hub.test", {}
+
+    row = {"session": {"device_id": "device", "state": "vm_ready"}}
+    monkeypatch.setattr(operate, "session_row", part("session", row))
+    monkeypatch.setattr(operate, "device_keys", part("keys", object()))
+    monkeypatch.setattr(operate, "device_features", part("features", [operate.FEATURE]))
+    monkeypatch.setattr(operate, "submit", part("submit", {"id": uuid7()}))
+    monkeypatch.setattr(operate, "_offer", part("offer", {"step": "operate", "key": b64u_encode(KEY)}))
+    monkeypatch.setattr(operate, "read", part("read", {}))
+    monkeypatch.setattr(operate, "steady", lambda _renew, _connect: closed)
+    monkeypatch.setattr(operate, "progress", lambda _: {"step": "failed", "reason": "timeout"})
+    account: Any = Hub()
+    with pytest.raises(PlatformError):
+        operate.converse(account, "session", AsyncMock(), options=Options(clock=lambda: now[0]), deadline=deadline)
+    assert [name for name in parts if name != "read"] == began
+
+
+@pytest.mark.parametrize("slow", ["home_wg", "_close_unprompted"])
+def test_no_sandbox_is_made_once_the_time_is_over(
+    slow: str,
+    *,
+    tool: Tool,
+    hub: HubFake,
+    device: Device,
+    sandboxes: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = [0.0]
+    asked = getattr(operate, slow)
+
+    def late(*args: Any) -> Any:
+        found = asked(*args)
+        now[0] += 10
+        return found
+
+    monkeypatch.setattr(operate, slow, late)
+    monkeypatch.setattr(operate, "OPTIONS", Options(connect=device.connect, poll=0.01, clock=lambda: now[0]))
+    device.answers = [_opened("stopped"), _opened()]  # the first sandbox is gone, so it is closed for another one
+    code, found = tool.run("browser", "open", "--wait", "5")
+    assert (code, found["reason"], found["failure"]) == (1, "not_offered", "timeout")
+    assert len(sandboxes) == (0 if slow == "home_wg" else 1)
+
+
+@pytest.mark.parametrize("given", [False, True])
+def test_no_request_of_opening_starts_once_the_time_is_over(
+    *,
+    given: bool,
+    tool: Tool,
+    hub: HubFake,
+    device: Device,
+    session: str,
+    sandboxes: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every request takes a second here, and the time ends after each of them once: also one deep in another module,
+    such as a log or the write of the task, starts only before it. What was made is closed again after it. The upkeep
+    around every writing command is none of it."""
+    now, sent, asked = [0.0], list[tuple[float, str, str]](), AgentClient._request
+    ends, bound = list[float](), operate._in_time
+
+    def in_time(deadline: float) -> Callable[[float], None]:
+        ends.append(deadline)
+        return bound(deadline)
+
+    monkeypatch.setattr(operate, "_in_time", in_time)
+    monkeypatch.setattr(upkeep, "around", lambda _account, work: work())
+    monkeypatch.setattr("agent_platform.account.PAGE", 1)  # every log has further pages
+
+    def request(client: AgentClient, method: str, path: str, body: object | None) -> Any:
+        sent.append((now[0], method, path))
+        try:
+            return asked(client, method, path, body)
+        finally:
+            now[0] += 1
+
+    monkeypatch.setattr(AgentClient, "_request", request)
+    monkeypatch.setattr(operate, "OPTIONS", Options(connect=device.connect, poll=0.01, clock=lambda: now[0]))
+    argv = ("--session", session) if given else ()
+    device.answers = [_opened()]
+    assert tool.run("browser", "open", *argv)[0] == 0
+    needed = len(sent)
+    assert [path for _at, _method, path in sent if "/log?after=" in path]
+    for seconds in range(1, needed):
+        now[0] = 0.0
+        sent.clear()
+        sandboxes.clear()
+        offered(hub, 2)
+        device.steps.clear()
+        device.answers = [_opened()]
+        code, found = tool.run("browser", "open", "--wait", str(seconds), *argv)
+        late = [(method, path) for at, method, path in sent if at >= ends[-1]]
+        if code == 0:  # a link of the answer is all that the time left out
+            assert late == []
+            continue
+        assert found["error"] == "browser_failed", (seconds, found)
+        assert sandboxes or late == [], (seconds, late)
+        closing = [f"/v1/tasks/{made['task_id']}/close" for made in sandboxes]
+        assert [path for method, path in late if method != "GET"] == closing, (seconds, late)
+        assert all(path.startswith(f"/v1/tasks/{made['task_id']}") for made in sandboxes for _method, path in late[:1])
+        assert device.steps == [] or found["reason"] == "conversation_ended"
+        for made in sandboxes:
+            assert hub.tasks[made["task_id"]]["task"]["state"] == "closed"
+
+
+def test_the_wait_for_the_limit_of_the_key_ends_with_the_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    client, asked, slept = AgentClient.__new__(AgentClient), list[float](), list[float]()
+    client.wait_rate = True
+    monkeypatch.setattr(client, "_request", MagicMock(side_effect=refused("rate_limited", 429, 30, None)))
+    monkeypatch.setattr("agent_platform.hub.time.sleep", slept.append)
+
+    def in_time(wait: float) -> None:
+        asked.append(wait)
+        if wait:
+            raise PlatformError("browser_failed")
+
+    client.before_request = in_time
+    with pytest.raises(PlatformError, match="browser_failed"):
+        client._call_rate("GET", "/v1/me", None)
+    assert (asked, slept) == ([0.0, 30.0], [])
+
+
+@pytest.mark.parametrize(
+    ("last", "attempts", "code"), [(3, 2, "hub_unreachable"), (2, 1, "hub_timeout"), (1, 0, "browser_failed")]
+)
+def test_a_signed_request_and_its_repeat_go_out_only_in_time(
+    monkeypatch: pytest.MonkeyPatch, last: int, attempts: int, code: str
+) -> None:
+    """Every attempt meets a connection the hub had closed, and the signature number `last` takes the time left."""
+    sent, signed, sign = list[str](), list[str](), http.Signer.sign
+
+    class Gone(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            sent.append(request.url.path)
+            await request.extensions["trace"]("http11.send_request_headers.started", {})
+            raise httpx.ReadError("closed")
+
+    def signing(signer: http.Signer, method: str, target: str, body: bytes) -> Any:
+        signed.append(target)
+        return sign(signer, method, target, body)
+
+    def in_time(_wait: float) -> None:
+        if len(signed) >= last:
+            raise PlatformError("browser_failed")
+
+    monkeypatch.setattr("agent_platform.hub.relay.transport", Gone)
+    monkeypatch.setattr(http.Signer, "sign", signing)
+    client = AgentClient("https://hub.test", uuid7(), Identity.generate(), bytes(Identity.generate().sig_public()))
+    client.before_request = in_time
+    try:
+        with pytest.raises(PlatformError) as failed:
+            client.call("POST", "/v1/tasks", {})
+    finally:
+        client.close()
+    assert failed.value.code == code
+    assert sent == ["/v1/tasks"] * attempts
+
+
+def test_the_probe_of_the_healing_needs_no_time_and_new_connections_ask_for_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent, asked = list[str](), list[float]()
+
+    class Gone(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            sent.append(request.url.path)
+            raise httpx.ConnectError("closed")
+
+    def late(wait: float) -> None:
+        asked.append(wait)
+        raise PlatformError("browser_failed")
+
+    monkeypatch.setattr("agent_platform.hub.relay.transport", Gone)
+    client = AgentClient("https://hub.test", uuid7(), Identity.generate(), bytes(Identity.generate().sig_public()))
+    client.before_request = late
+    try:
+        signed = client._client
+        assert client._loop.run_until_complete(signed._probe()) == "ConnectError"
+        assert (len(sent), asked) == (1, [])
+        monkeypatch.setattr(signed, "_probe", AsyncMock(return_value=None))
+        lane = signed._lanes[http.CONTROL]
+        client._loop.run_until_complete(signed._heal(lane, 1.0))
+        assert lane.rebuilds == 1
+        with pytest.raises(PlatformError, match="browser_failed"):
+            client._request("GET", "/v1/me", None)
+    finally:
+        client.close()
+    assert (len(sent), asked) == (1, [0.0])
+
+
+@pytest.mark.parametrize(("clock", "sent"), [(2.0, 1), (3.0, 0)])
+def test_the_step_that_opens_is_sent_only_in_time(monkeypatch: pytest.MonkeyPatch, clock: float, sent: int) -> None:
+    talk: Any = AsyncMock()
+    talk.ask.return_value = {"ok": True, "error": None}
+
+    def paired(_account: Any, _session: str, conversation: Any, **_: Any) -> Any:
+        return asyncio.run(conversation(talk))
+
+    monkeypatch.setattr(operate, "_await_session", lambda *_: None)
+    monkeypatch.setattr(operate, "converse", paired)
+    monkeypatch.setattr(operate, "OPTIONS", Options(clock=lambda: clock))
+    account: Any = None
+    with contextlib.nullcontext() if sent else pytest.raises(operate.Ended):
+        operate._opened(account, uuid7(), operate.Step("open", {}), 3.0)
+    assert talk.ask.await_count == sent
+
+
+@pytest.mark.parametrize(("seconds", "read_at"), [(2.5, [0.0, 1.0, 2.0]), (2.0, [0.0, 1.0]), (0.0, [])])
+def test_nothing_is_read_once_the_time_is_over(
+    monkeypatch: pytest.MonkeyPatch, seconds: float, read_at: list[float]
+) -> None:
+    """Neither the offer nor the device's word for an end is asked for at or after the deadline."""
+    now, asked = [0.0], list[float]()
+
+    def read(*_: Any) -> dict[str, Any]:
+        asked.append(now[0])
+        return {"state": "sent"}
+
+    def sleep(length: float) -> None:
+        now[0] += length
+
+    monkeypatch.setattr(operate, "read", read)
+    monkeypatch.setattr(operate, "progress", lambda _: {"step": "waiting"})
+    options = Options(clock=lambda: now[0], sleep=sleep, poll=1.0)
+    account: Any = None
+    assert operate._offer(account, {}, 10.0, options, seconds) == {"step": "waiting"}
+    assert (asked, now) == (read_at, [seconds])
+    now[0] = 0.0
+    asked.clear()
+    assert operate._why(account, {}, 10.0, options, seconds) == "unreachable"
+    assert (asked, now) == (read_at, [seconds])
+
+
+def test_a_command_without_a_time_asks_a_last_time_when_its_wait_is_over(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = [0.0]
+
+    def sleep(length: float) -> None:
+        now[0] += length
+
+    def progress(_: Any) -> dict[str, Any]:
+        return {"step": "waiting"} if now[0] < 5.0 else {"step": "failed", "reason": "idle"}
+
+    monkeypatch.setattr(operate, "read", lambda *_: {"state": "sent"})
+    monkeypatch.setattr(operate, "progress", progress)
+    options = Options(clock=lambda: now[0], sleep=sleep, poll=1.0)
+    account: Any = None
+    assert operate._offer(account, {}, 5.0, options)["step"] == "failed"
+    now[0] = 0.0
+    assert operate._why(account, {}, 4.5, options) == "idle"
 
 
 def test_the_browser_of_a_session_opens_and_closes_without_its_task(
@@ -708,7 +1158,22 @@ def test_a_sandbox_without_a_device_names_how_far_it_came(
     assert found["task_closed"] is False
 
 
-def _refuses(_account: Any, _task: str) -> None:
+@pytest.mark.parametrize(("code", "reason"), [("browser_failed", "session_not_started"), ("hub_unreachable", None)])
+def test_a_read_that_ends_with_the_time_leaves_the_last_state(
+    monkeypatch: pytest.MonkeyPatch, code: str, reason: str | None
+) -> None:
+    late = PlatformError(code, **({"reason": "not_offered"} if reason else {}))
+    read = MagicMock(side_effect=[{"session": {"state": "requested"}}, late])
+    monkeypatch.setattr(operate, "session_row", read)
+    account: Any = None
+    with pytest.raises(PlatformError) as failed:
+        operate._await_session(account, uuid7(), 5.0, Options(sleep=lambda _: None, clock=lambda: 0.0))
+    found = failed.value
+    assert (found.code, found.fields.get("reason"), read.call_count) == (code, reason, 2)
+    assert found.fields.get("session_state") == ("requested" if reason else None)
+
+
+def _refuses(_account: Any, _task: str, **_named: Any) -> None:
     raise PlatformError("hub_unreachable")
 
 
@@ -773,3 +1238,143 @@ def test_a_screen_the_user_never_had_is_said(
     assert (found["handed_over"], found["human_check"]) == (False, "page")
     assert "handover" in found["human_note"]
     assert act(tool, session, "handover", "--wait", "0")[1]["error"] == "invalid_argument"
+
+
+def test_the_first_page_and_the_idle_time_are_checked_before_a_sandbox_is_made(
+    tool: Tool, device: Device, sandboxes: list[dict[str, Any]]
+) -> None:
+    for argv in (("--url", "a.test"), ("--idle", "59")):
+        assert tool.run("browser", "open", *argv)[1]["reason"] == "step_value"
+    assert sandboxes == []
+
+
+def test_the_browser_of_a_session_names_its_task(tool: Tool, hub: HubFake, device: Device, session: str) -> None:
+    task = state_of(hub).rows[session]["task_id"]
+    device.answers = [_opened(), _opened(ok=False, error="no")]
+    assert tool.run("browser", "open", "--session", session)[1]["task_id"] == task
+    assert tool.run("browser", "open", "--session", session)[1]["task_id"] == task
+    relay(hub).script[devicereq.OPERATE_KIND] = [[({"step": "failed", "code": "no_session"}, True)]]
+    assert tool.run("browser", "open", "--session", session)[1]["task_id"] == task
+
+
+def test_a_prompt_that_arrives_while_the_sandbox_closes_keeps_its_task(
+    tool: Tool, hub: HubFake, device: Device, sandboxes: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    device.answers = [_opened(), {"ok": True, "result": {"closed": True, "reason": "browser_closed"}}]
+    made = tool.run("browser", "open")[1]
+    judge = operate._made_here
+
+    def judged(account: Any, task: str, wg: str) -> bool:
+        found = judge(account, task, wg)
+        tasks.task_prompt(account, task, "Go on")
+        return found
+
+    monkeypatch.setattr(operate, "_made_here", judged)
+    code, closed = tool.run("browser", "close", "--session", made["session_id"])
+    assert (code, closed["closed"], closed["task_closed"]) == (0, True, False), closed
+    assert hub.tasks[made["task_id"]]["task"]["state"] != "closed"
+
+
+def test_another_persons_sandbox_is_left_to_its_device(
+    tool: Tool, hub: HubFake, device: Device, sandboxes: list[dict[str, Any]]
+) -> None:
+    device.answers = [_opened()]
+    made = tool.run("browser", "open")[1]
+    hub.tasks[made["task_id"]]["task"]["owner_id"] = uuid7()
+    relay(hub).script[devicereq.OPERATE_KIND] = [[({"step": "failed", "code": "no_session"}, True)]]
+    code, found = tool.run("browser", "close", "--session", made["session_id"])
+    assert (code, found["reason"], found["failure"]) == (1, "not_offered", "no_session")
+    assert hub.tasks[made["task_id"]]["task"]["state"] != "closed"
+
+
+def test_a_window_of_the_same_title_is_no_sandbox(
+    tool: Tool, hub: HubFake, device: Device, sandboxes: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for title in ("Browser of an agent", operate._title(uuid7())):
+        device.answers = [_opened(), {"ok": True, "result": {"closed": True, "reason": "browser_closed"}}]
+        with monkeypatch.context() as patch:
+            patch.setattr(operate, "_title", lambda _task, title=title: title)
+            made = tool.run("browser", "open")[1]
+        code, closed = tool.run("browser", "close", "--session", made["session_id"])
+        assert (code, closed["task_closed"]) == (0, False), closed
+        assert hub.tasks[made["task_id"]]["task"]["state"] != "closed"
+
+
+def test_the_time_to_open_bounds_the_offer_the_other_end_and_the_step(
+    tool: Tool, hub: HubFake, device: Device, session: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = [0.0]
+    slept: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        now[0] += seconds
+
+    options = Options(connect=device.connect, poll=1.0, answer=5.0, sleep=sleep, clock=lambda: now[0])
+    monkeypatch.setattr(operate, "OPTIONS", options)
+    relay(hub).script[devicereq.OPERATE_KIND] = []
+    assert tool.run("browser", "open", "--session", session, "--wait", "3")[1]["failure"] == "timeout"
+    assert sum(slept) <= 4
+    offered(hub)
+    offer = operate._offer
+
+    def late(*args: Any) -> Any:
+        found = offer(*args)
+        now[0] += 60
+        return found
+
+    monkeypatch.setattr(operate, "_offer", late)
+    found = tool.run("browser", "open", "--session", session, "--wait", "3")[1]
+    assert (found["reason"], found["may_have_run"]) == ("conversation_ended", False)
+    assert device.steps == []
+
+
+def test_no_further_try_of_the_tunnel_starts_after_a_slow_renewal(
+    tool: Tool, device: Device, session: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Signing the second try takes the time that is left, without a pause the clock of the loop could end."""
+    now, signed, upgrade = [0.0], list[str](), AgentClient.upgrade
+
+    def slow(client: AgentClient, path: str) -> Any:
+        signed.append(path)
+        now[0] += 60.0 if len(signed) > 1 else 0.0
+        return upgrade(client, path)
+
+    monkeypatch.setattr(AgentClient, "upgrade", slow)
+    monkeypatch.setattr(operate, "OPTIONS", Options(connect=device.connect, poll=0.01, clock=lambda: now[0]))
+    device.refusals = [HandshakeFailed(403), HandshakeFailed(403)]
+    found = tool.run("browser", "open", "--session", session, "--wait", "30")[1]
+    assert (found["reason"], found["may_have_run"]) == ("conversation_ended", False)
+    assert (len(signed), len(device.refusals)) == (2, 1)
+    assert device.steps == []
+
+
+def test_no_connection_of_the_tunnel_starts_after_a_slow_preparation(
+    tool: Tool, device: Device, session: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The TLS context is made in one piece, which the clock of the loop cannot end."""
+    now = [0.0]
+
+    def slow() -> None:
+        now[0] += 60.0
+
+    device.prepare, device.refusals = slow, [HandshakeFailed(403)]
+    monkeypatch.setattr(operate, "OPTIONS", Options(connect=device.connect, poll=0.01, clock=lambda: now[0]))
+    found = tool.run("browser", "open", "--session", session, "--wait", "30")[1]
+    assert (found["reason"], found["may_have_run"]) == ("conversation_ended", False)
+    assert len(device.refusals) == 1  # the connection never started
+    assert device.steps == []
+
+
+def test_the_time_to_open_bounds_the_further_tries_and_the_question_why(
+    tool: Tool, device: Device, session: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(hubend, "PAUSES", (30.0,))
+    monkeypatch.setattr(operate, "REASON_SECONDS", 30.0)
+    device.refusals, device.reason = [HandshakeFailed(403), HandshakeFailed(403)], None
+    began = time.monotonic()
+    found = tool.run("browser", "open", "--session", session, "--wait", "1")[1]
+    assert time.monotonic() - began < 15
+    assert (found["reason"], found["failure"], found["may_have_run"]) == ("conversation_ended", "unreachable", False)
+    assert len(device.refusals) == 1  # no second try
+    assert device.steps == []

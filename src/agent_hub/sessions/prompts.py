@@ -55,8 +55,9 @@ The hub keeps no prompt table: everything is derived from rows it already has (a
   `withdrawn_at`: at once for a session without a device, else when the device reported `session.prompt_withdrawn`)
   leaves the routing by its event ID: it never counts as delivered and the rest keep their order. The device reports
   a withdrawal through the same ordered outbox as the transitions, so the hub learns of it before the acceptance of a
-  later prompt. A prompt that is pending in several sessions (the ended session and the one it was carried to) is
-  **held** by the last of them (`holders`).
+  later prompt; the failure of a start goes ahead of the outbox only while no such report waits before it (ADR-048). A
+  prompt that is pending in several sessions (the ended session and the one it was carried to) is **held** by the last
+  of them (`holders`).
 
 - **Starts (ADR-1191, KONZEPT E-87).** The routing of a main session depends on the ones before it only through what
   its predecessor hands on. A main session whose predecessor ended (`stopped`/`failed`) and hands it nothing is a
@@ -160,6 +161,22 @@ REPAIR_REASON = "platform_branch_repair"
 """The reason of the first transition of the session the hub starts for the repair of a red branch
 (`agent_hub.redrepair`, ADR-4983): the first one of a task it created, or the next one of a task whose session ended; it
 takes over like HOT-51's attempt."""
+ROW_REPAIR_REASON = "platform_row_repair"
+"""The reason of the first transition of the session the hub starts for a task that repairs an entry of a repository's
+lists (`agent_hub.tasks.repair_starts`, ADR-5456). It is the task's first main session, so it takes over nothing and is
+none of `RETRY_REASONS`."""
+ROW_REPAIR_SQL = (
+    "EXISTS (SELECT 1 FROM hub.session f JOIN hub.session_transition x ON x.session_id = f.id AND x.seq = 1"
+    f" AND x.reason = '{ROW_REPAIR_REASON}' WHERE f.task_id = s.task_id AND f.depth = 0)"
+)
+"""SQL over `hub.session s`: the hub started the task of the session to repair an entry of a list (ADR-5456)."""
+ROW_ORDER_SQL = (
+    f"{ROW_REPAIR_SQL} AND NOT EXISTS (SELECT 1 FROM hub.event e WHERE e.task_id = s.task_id AND e.kind = 'prompt')"
+)
+"""SQL over `hub.session s`: as `ROW_REPAIR_SQL`, and the order of the hub, a notice, is still the only instruction of
+the task."""
+NO_TURN_SQL = "NOT EXISTS (SELECT 1 FROM hub.session_transition w WHERE w.session_id = s.id AND w.state = 'working')"
+"""SQL over `hub.session s`: the session never had a turn."""
 HELD_FOR_MOVE = "(release_requested_at IS NOT NULL AND release_closed_at IS NULL)"
 """SQL over a `hub.session` row that has not begun to end: its mark `release_requested` is open, so the hub holds its
 prompts back (`agent_hub.capacity.marks`, ADR-631 section 3 step 1)."""
@@ -759,6 +776,17 @@ def first_author(connection: Connection, pending: Sequence[Prompt]) -> UUID:
     `triggered_by` (ADR-083 section 2) - the author, or the user of an agent author (ADR-082: an agent's prompt is its
     user's; `triggered_by` always names a person)."""
     return acting_user(connection, UUID(str(pending[0].author_id)))
+
+
+def order_unanswered(connection: Connection, session_id: UUID, *, broken_off: bool = False) -> bool:
+    """The session was to work on the hub's order to repair an entry of a list, which is no prompt (`ROW_ORDER_SQL`),
+    and never had a turn, or with `broken_off` its turn did not end: the hub's next attempt gets the order again
+    (`agent_hub.notices.row_repair`), so it is due without a prompt to take over."""
+    found = connection.execute(
+        f"SELECT 1 FROM hub.session s WHERE s.id = %s AND (%s OR {NO_TURN_SQL}) AND {ROW_ORDER_SQL}",
+        (session_id, broken_off),
+    ).fetchone()
+    return found is not None
 
 
 NOT_HELD = f" AND NOT {HELD_FOR_MOVE}"

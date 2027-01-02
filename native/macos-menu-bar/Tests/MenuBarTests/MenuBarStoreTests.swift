@@ -275,6 +275,8 @@ private actor Numbered: AgentReading {
 
 @MainActor
 final class MenuBarStoreTests: XCTestCase {
+    override func setUp() async throws { read(as: .en) }
+
     private func store(_ client: any AgentReading, now: @escaping () -> Date = Date.init) -> MenuBarStore {
         MenuBarStore(defaults: isolatedDefaults(), client: client, locate: { true }, now: now)
     }

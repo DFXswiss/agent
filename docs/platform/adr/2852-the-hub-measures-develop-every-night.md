@@ -23,6 +23,7 @@ Amended on 2027-01-01 ([#5052](https://github.com/DFXswiss/agent/pull/5052)): th
 Amended on 2027-01-01 ([#4984](https://github.com/DFXswiss/agent/pull/4984)): a repository can name a command that says after a red test run whether the VM itself still works, and a failure of the VM is no red result (point 6).
 Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): the transaction that writes a standstill also sends its frames, every event counts by its own time, the named reason is that of the run itself, and an error while the hub writes one is shown at the run (point 20).
 Amended on 2027-01-01 ([#5257](https://github.com/DFXswiss/agent/pull/5257)): a line that no reported duration covers is judged by the maximum it is written with, and the header of a list is no row (point 8).
+Amended on 2027-01-01 ([#5325](https://github.com/DFXswiss/agent/pull/5325)): a value without a reported duration enters a line with another maximum only while the row still says the same, and the header of a list is no row (point 8).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -98,8 +99,10 @@ Amended on 2027-01-01 ([#5257](https://github.com/DFXswiss/agent/pull/5257)): a 
    A line somebody renewed on develop meanwhile stays, so the commit never takes a newer result back.
    A row counts as renewed there only when a column of the run differs from the line as it was: `duration_ms` and `measured_at` of a response time, `last_run`, `duration_seconds`, `cpu_cores` and `result` of a test run.
    When anything else of the line changed on develop, such as new columns of the list, the new values of the run enter develop's line, which keeps its name, its maximum with the reason and its number of columns.
-   That maximum also decides whether a line enters that no reported duration covers: an endpoint whose VM reported a verdict alone is within or over it as the verdict says, and a value of production a row takes back is over it; else the row is not finished.
-   The header of a list is no row, also for a test run with the name of its first column.
+   A duration the VM reported is then judged by the maximum of develop's line.
+   That maximum also decides whether a line enters that no reported duration covers: an endpoint whose VM reported a verdict alone is within or over it as the verdict says, and a value of production a row takes back (point 18) is over it; else the row is not finished.
+   Such a line also enters only while the row is good or not good as in the VM's own line; else the line stays out and the row is named as not finished.
+   The header of a list is no row and never the line of one, also not for a test run named like its first column.
    A good result ends the ignore of that line; with any other one a list without entries keeps the ignore of develop's line, and a list with them takes that of the new line, because an entry may have taken back what develop's line still says.
    The hub judges the line as it enters it: one with an ignore the row does not have on develop, or with a later end, stays out, and the row is named as not finished.
    Beside entries it knows the ignores from its last reading of the list; where develop's files are others by now, every line with an ignore stays out.
@@ -135,6 +138,8 @@ Amended on 2027-01-01 ([#5257](https://github.com/DFXswiss/agent/pull/5257)): a 
     That is one device per repository at a time: the one its run has its VMs on, any one while it has none, and no further one while its VMs are on two.
     The share stays open to a renewal as to every run, so a second device can still take a VM of it by that rule.
     A CI check keeps its turn before it, because a pull request waits for its checks, and the run of the night and one by hand keep their place behind the test runs.
+    Only a VM of that share is placed beside a waiting check, for a renewal as for every run: without it the run of the night would go before an urgent renewal there.
+    The hub asks once more under the placement lock whether a VM is still urgent, and leaves one that is not to the next pass (amendment of 2027-01-01, [#5422](https://github.com/DFXswiss/agent/pull/5422)).
     It lifts nothing else: the free share for people, every bound, the device that stays for the CI, the low load for endpoints and the room of the device hold for it, and nothing that runs is ended for it.
     A guaranteed share keeps a run going whatever waits (amendment of 2026-12-31, [#4740](https://github.com/DFXswiss/agent/pull/4740)): while an organization has fewer placed measuring VMs than half of those its setting allows in all, rounded up, the next one is placed although a check or a test run waits.
     That is 4 of the default 8 VMs, and the setting moves it: no number of its own is set.
@@ -425,7 +430,9 @@ A row can still turn develop red by its age:
 - An urgent renewal is next among the measuring VMs, but the hub keeps no device free for it.
   A waiting test run is tried every 3 seconds and needs no free share, the renewal every 5 seconds and beside it, so on a full fleet a test run can still take room that comes free first.
   What the rule takes from the test runs is at most one device per repository that renews, and there never more than the bounds allow.
+  On that device its VMs follow one another without the 60 seconds, so a test run that needs the whole device can wait there as long as the renewal has VMs to place: at most 20 hours after the start of the run for those that measure and 24 hours for the one that enters, and then until the last of them has ended.
   It costs no further statement per pass: the one that reads the waiting VMs also reads the rows of the renewals under way.
+  Each placement of an urgent VM asks that once more for this VM.
 - The last limit of 20 hours leaves about 5 hours beside the 15.0 hours of the four for the fifth repository, whose list these figures do not hold, and for waiting.
   The VMs of a run of 02:00 that still wait at 22:00 end then; one placed just before starts within 15 minutes and lasts at most 2 hours, so the last results are entered from 00:15 on, and the VMs that enter them have ended by 04:15, before the start of the next night closes at 05:00.
 - In the night to 2026-12-31 two runs had every VM waiting from 02:00 on, and nobody was told before the limits of 12 and 20 hours; such a night is told at 04:15 (point 20).
