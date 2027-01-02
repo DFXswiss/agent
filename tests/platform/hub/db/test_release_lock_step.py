@@ -50,6 +50,7 @@ PENDING = frozenset(
         "merge_release_identity",
         "core_base_move_repo",
         "task_mode_reason_hub_leads_off",
+        "support_people_due",
     }
 )
 """The names of the migrations that release does not have, whose tables the step locks. One that is not there yet is
