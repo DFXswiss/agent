@@ -90,8 +90,8 @@ start and what to do instead, and not only when it expires.
 
 **No start this change admits causes a read of facts at GitHub** (KONZEPT E-93): neither one outside the core
 repositories, nor one past the review rule, nor one only the role of the organization lets an admin give
-(`ci_start.by_admin`: in a workgroup they hold no grant in, or in the one they name while the hub knows no creation).
-The controller follows no head for it. While its poll does not follow the head by itself it
+(`ci_start.by_admin`: in a workgroup they hold no write grant in, or in the one they name while the hub knows no
+creation). The controller follows no head for it. While its poll does not follow the head by itself it
 reports that (`WAITING`, `WAITS`): the start stays open and reads `waiting` until it is taken, and the person learns
 what changes it. The device reads those starts in the lists `past_review` and `poll_only` alone, which no controller
 from before the rule knows.
@@ -442,7 +442,8 @@ class Refused(HubError):
         by_admin: bool = False,
         named: UUID | None = None,
     ) -> None:
-        """`by_admin`: only the role of the organization let the user ask (`_writable`); `named`: the workgroup the
+        """`by_admin`: only the role of the organization let the user ask (`_writable`, and in `create` the workgroup
+        an admin named while the hub knows no creation); `named`: the workgroup the
         start belongs in (`other_workgroup`) or whose open start it repeats (`duplicate`), which the answer names."""
         super().__init__("conflict", detail={"reason": reason} | ({} if named is None else {"wg_id": str(named)}))
         self.reason = reason

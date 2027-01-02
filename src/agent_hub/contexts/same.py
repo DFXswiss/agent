@@ -225,6 +225,11 @@ class Recorded:
     held: frozenset[tuple[int, str]]
     before: Mapping[tuple[int, str], tuple[int, str] | None] = field(default_factory=dict)
 
+    def every(self, places: Sequence[tuple[int, str]]) -> list[tuple[int, str]]:
+        """`places`, the tags a request names, and after them those of the pull request's other links held here: who
+        created a pull request is read by its rows under all of them, whichever the request names."""
+        return [*places, *sorted(self.held - set(places))]
+
 
 def record(connection: Connection, wg_id: UUID, places: Sequence[tuple[int, str]]) -> list[Change]:
     """Mark the links of one pull request among `places` (`(epoch, tag)` of the workgroup) with their oldest link
