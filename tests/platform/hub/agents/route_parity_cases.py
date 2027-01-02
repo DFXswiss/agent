@@ -269,6 +269,13 @@ def screen_pass(stage: Stage) -> None:
     stage.actor.browser.post(f"/v1/vnc/{request}/passes", json={})
 
 
+@case("writer", session_refused=True)
+def screen_open(stage: Stage) -> None:
+    """A screen asked of a device (ADR-106 section 3b; from the hosted orchestrator ADR-5546)."""
+    desk, actor = stage.desk, stage.actor
+    desk.send(actor, desk.request(actor, stage.scene.device, "vnc.open", body={"kind": "login", "id": uuid7()}))
+
+
 @case("writer")
 def github_account(stage: Stage) -> None:
     """The account of the person's own GitHub record, and a pull request the person names to the hub."""

@@ -339,12 +339,6 @@ def person_act(stage: Stage) -> None:
 # --- group D: screens, bridges and secrets ----------------------------------------------------------------------------
 
 
-@case("writer", session_refused=True)
-def screen_open(stage: Stage) -> None:
-    desk, actor = stage.desk, stage.actor
-    desk.send(actor, desk.request(actor, stage.scene.device, "vnc.open", body={"kind": "login", "id": uuid7()}))
-
-
 @case("writer", session_refused=True, like="local")
 def laptop_bridge(stage: Stage) -> None:
     """The program on the person's laptop: switched on, it takes a command of the person's task and answers it."""

@@ -3,6 +3,7 @@
 | Route | Right |
 |---|---|
 | `GET /v1/vnc/{request}` (WebSocket) | `owner`: who signed the active root, or the user's agent with full access |
+| `POST /v1/device-requests` with a `vnc.open` | decided here for an agent (`screen_asked`) |
 | `POST /v1/vnc/{request}/passes` | `owner`: the user of its own root, or the user's agent with full access |
 | `GET /v1/device/vnc/{request}` (WebSocket) | `device_addressed`: the serving device of an active `vnc.open` root |
 
@@ -22,8 +23,10 @@ person holds the screens it asked for itself for its user (ADR-106 section 3b), 
 of another agent. One agent is no stranger to its person's screen: the agent to which the person gave full access takes
 the pass and joins the screen its person opened, as itself, decided in the transaction that admits it, audited
 `agent.proof` and told to the person (`agent_hub.agents.ownact`, ADR-5429). The client end ends with its key: a
-revoked agent or an ended session keeps no open screen (`relay.Tunnels.close_keys`). An agent paired to a platform
-session gets no screen (`require_computer`). The work happens in `agent_hub.vnc.relay`.
+revoked agent or an ended session keeps no open screen (`relay.Tunnels.close_keys`). The person's hosted orchestrator
+is that agent too: it asks a device for a screen and holds its client end through the relay of its session, decided,
+audited and told the same way (`screen_asked`, `joined_row`, ADR-5546). The agent of every other platform session acts
+as a session and gets no screen. The work happens in `agent_hub.vnc.relay`.
 """
 
 from __future__ import annotations
@@ -37,7 +40,7 @@ from uuid import UUID
 
 from starlette.websockets import WebSocket
 
-from agent_hub.agents import ownact
+from agent_hub.agents import fullaccess, ownact
 from agent_hub.agents.identity import actor
 from agent_hub.agents.scope import session_paired
 from agent_hub.audit.chain import AuditRow, append_audit
@@ -76,29 +79,31 @@ def open_root(connection: Any, request_id: UUID | None, now: datetime, kind: str
     return row
 
 
-def holder(principal: Principal) -> str | None:
-    """Who the connecting key acts as (`actor`): the user or the user's agent with its own identity; None for an agent
-    paired to a platform session, which holds no screen."""
-    return None if session_paired(principal) else actor(principal).id
+def screen_asked(
+    connection: Any, principal: Principal, row: store.RequestRow, now: datetime, *, replayed: bool = False
+) -> list[Notification]:
+    """The decision on a `vnc.open` an agent sends, in the transaction that stores it: the notice for the person, to
+    publish after the commit; nothing for every other request.
 
-
-def require_computer(principal: Principal, row: store.RequestRow) -> None:
-    """A `vnc.open` opens the viewer on the person's computer, so an agent paired to a platform session sends none
-    (`403 forbidden` `human_only`)."""
-    if row.kind == KIND and session_paired(principal):
-        raise HubError("forbidden", detail={"reason": "human_only"})
-
-
-def screen_key(connection: Any, principal: Principal, row: store.RequestRow, now: datetime) -> list[Notification]:
-    """A follow-up of a `vnc.open` asks the device for the key of a screen that is offered already
-    (`contracts/requests/vnc.open.request.json`). An agent with its own identity sends one only with full access,
-    decided in the transaction that stores it (`ownact.acted`, ADR-5429): the notice for the person, to publish after
-    the commit; nothing for every other request."""
-    if row.kind != KIND or not row.follows or principal.kind != "agent":
+    - An agent paired to a platform session sends one only as the person's hosted orchestrator with full access
+      (`ownact.acted`, ADR-5546): the root asks a device for a screen (`screen_open`), the follow-up for the key of a
+      screen that is offered already (`screen_key`). The agent of every other session is `403 forbidden`, a revoked one
+      `401 key_revoked`, and the transaction keeps nothing of the request.
+    - An agent on a computer of the person with its own identity sends the follow-up only with full access (`screen_key`,
+      ADR-5429); its root is the person's own act there (ADR-106 section 3b). The key that holds the person's identity
+      asks as the person.
+    - A request the hub stored before (`replayed`) is decided again and leaves no second row."""
+    if row.kind != KIND or principal.kind != "agent":
         return []
-    if actor(principal).id == str(user_id(principal)):
-        return []  # the key that holds the person's identity asks as the person
-    return ownact.acted(connection, principal, ownact.SCREEN_KEY, row.follows, now)
+    in_session = session_paired(principal)
+    if not in_session and (not row.follows or actor(principal).id == str(user_id(principal))):
+        return []
+    if replayed:
+        fullaccess.require_active_full(connection, principal)
+        return []
+    if row.follows:
+        return ownact.acted(connection, principal, ownact.SCREEN_KEY, row.follows, now)
+    return ownact.acted(connection, principal, ownact.SCREEN_OPEN, row.id, now)
 
 
 def client_row(
@@ -123,14 +128,21 @@ def joined_row(
     connection: Any, principal: Principal, request_id: UUID | None, now: datetime, told: list[Notification]
 ) -> store.RequestRow:
     """The request of the client end for the key `principal` without a pass (module docstring). The agent of the
-    person with its own identity joins the screen its person opened when it has full access, decided here in the
-    transaction that admits the end (`ownact.acted`, ADR-5429); the notice for the person is added to `told`."""
+    person with its own identity, and every agent paired to a platform session, joins the screen its person opened
+    only with full access, decided here in the transaction that admits the end (`ownact.acted`, ADR-5429); the notice
+    for the person is added to `told`. An agent paired to a platform session holds the end of the screen it asked for
+    itself only as the hosted orchestrator with full access, decided here again (ADR-5546): its act is the request,
+    which has its row, so the end leaves none."""
     user, sender = user_id(principal), actor(principal).id
+    in_session = session_paired(principal)
     row = open_root(connection, request_id, now)
-    if principal.kind == "agent" and sender != str(user) and persons(row, user):
+    if principal.kind == "agent" and (sender != str(user) or in_session) and persons(row, user):
         told.extend(ownact.acted(connection, principal, ownact.SCREEN_JOIN, row.id, now))
         return row
-    return client_row(connection, user, request_id, now, sender=holder(principal))
+    row = client_row(connection, user, request_id, now, sender=sender)
+    if in_session:
+        fullaccess.require_active_full(connection, principal)
+    return row
 
 
 def device_row(

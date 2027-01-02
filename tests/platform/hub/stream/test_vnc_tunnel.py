@@ -1,9 +1,10 @@
 """U-HUB-vnc (routes): `GET /v1/vnc/{request}` and `GET /v1/device/vnc/{request}` on a real uvicorn server with
 `websockets` clients (ADR-106 section 3): the one who signed the request - the user, or the user's agent with its own
 identity (section 3b) - and the addressed device are paired and their records relayed unchanged, and so is the user's
-agent with full access on a screen the user opened (ADR-5429); another user, an agent without full access
-that did not send the request, an agent paired to a session, another device, another kind, a follow-up, a closed or
-unknown request are refused before anything is relayed; the audit rows carry no content."""
+agent with full access on a screen the user opened (ADR-5429), and the user's hosted orchestrator on a screen it asked
+for itself (ADR-5546); another user, an agent without full access that did not send the request, the agent of an
+ordinary session, another device, another kind, a follow-up, a closed or unknown request are refused before anything
+is relayed; the audit rows carry no content."""
 
 from __future__ import annotations
 
@@ -17,13 +18,17 @@ from websockets.sync.client import ClientConnection
 from websockets.sync.client import connect as ws_connect
 
 from agent_hub.crypto.ids import uuid7
+from agent_hub.requests import routes as request_routes
 from agent_hub.vnc import relay, routes
 from agent_hub.vnc.passes import PASS_SECONDS
+from tests.platform.hub.agents.route_parity_stage import PROFILE, paired
 from tests.platform.hub.agents.support import TestAgent, stored_agent
+from tests.platform.hub.agents.test_orchestrator import execute, insert_session
 from tests.platform.hub.agents.test_own_identity_areas import admin_agent
 from tests.platform.hub.conftest import HubHarness, SigningKey, contracts_registry
 from tests.platform.hub.credentials.support import Desk
-from tests.platform.hub.orgs.support import Actor, World
+from tests.platform.hub.events.support import stored_org
+from tests.platform.hub.orgs.support import Actor, OrgDraft, World
 from tests.platform.hub.stream.support import LiveHub, signed_headers
 
 PAIRED = '{"type":"paired"}'
@@ -357,10 +362,16 @@ def test_the_users_agent_holds_the_client_end_of_its_own_request_only(
     _refused(live, agent.signing_key(), path)  # replayed after its end
 
 
-def test_an_agent_paired_to_a_session_gets_no_screen(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
-    """The viewer opens on the person's computer, which a session has not (ADR-106 section 3b): the hub stores no
-    `vnc.open` of it and closes the client end; its other requests and the person's agent are untouched."""
-    device, own_agent = desk.scene.device, admin_agent(desk)
+def _stored(hub: HubHarness, request_id: str) -> list[Any]:
+    with hub.pool.connection() as connection:
+        return connection.execute("SELECT id FROM hub.device_request WHERE id = %s", (request_id,)).fetchall()
+
+
+def test_the_agent_of_an_ordinary_session_gets_no_screen(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
+    """An agent paired to a session that is not the hosted orchestrator acts as a session: the hub stores no `vnc.open`
+    of it, neither a root nor the follow-up of the person's screen, closes the client end of the screen it asked for
+    before, and leaves no row and no notice; its other requests are untouched."""
+    device, own_agent, admin = desk.scene.device, admin_agent(desk), desk.scene.admin
     agent, actor = own_agent.agent, own_agent.actor
     target = {"kind": "session", "id": uuid7()}
 
@@ -375,20 +386,157 @@ def test_an_agent_paired_to_a_session_gets_no_screen(hub: HubHarness, live: Live
     assert device_end.recv(timeout=10) == PAIRED
     assert client_end.recv(timeout=10) == PAIRED
     client_end.close()
-    with hub.pool.connection() as connection:
-        connection.execute(
-            "UPDATE hub.agent SET session_id = %s, device_id = %s, device_sig = %s WHERE id = %s",
-            (uuid7(), device.id, bytes(64), agent.agent_id),
-        )
+    _in_session(hub, agent, device)
     refused, answer = ask()
     assert (answer.status_code, answer.json()["error"]) == (403, "forbidden")
-    assert answer.json()["detail"] == {"reason": "human_only"}
-    with hub.pool.connection() as connection:
-        found = connection.execute("SELECT id FROM hub.device_request WHERE id = %s", (refused,)).fetchall()
-    assert found == []
+    assert _stored(hub, refused) == []
     _refused(live, agent.signing_key(), f"/v1/vnc/{own}")
+    persons = _open(desk, admin, slot=uuid7())
+    joined = _asked(desk, actor, persons)
+    assert (joined.status_code, joined.json()["error"]) == (403, "forbidden")
+    _refused(live, agent.signing_key(), f"/v1/vnc/{persons}")
+    for request_id in (own, refused, persons):
+        assert _proofs(hub, request_id) == []
+    assert _told(hub, admin) == []
     other = desk.request(actor, device, "claude.login", body={"mode": "manual"})
     assert desk.send(actor, other).status_code == 200
+
+
+# --- the person's hosted orchestrator opens a screen itself (ADR-5546) ------------------------------------------------
+
+
+def _hosted(
+    hub: HubHarness, desk: Desk, agent: TestAgent, person: Actor, place: tuple[OrgDraft, Actor] | None = None
+) -> tuple[OrgDraft, Actor]:
+    """The agent as the person's hosted orchestrator: paired to the main session of a task with the orchestrator's
+    profile in the person's private organization (`route_parity_stage.staged`); `place`: that organization and its
+    platform device, when the person has them already."""
+    private, platform = place or (stored_org(desk.world, person, private=True), desk.world.device("platform"))
+    task, session = insert_session(hub, private, person, platform)
+    execute(hub, "UPDATE hub.task SET agent_profile = %s::jsonb WHERE id = %s", PROFILE, task)
+    paired(hub, agent.agent_id, session)
+    return private, platform
+
+
+def _screen(desk: Desk, actor: Actor) -> tuple[dict[str, Any], Any]:
+    """A root `vnc.open` of `actor` and the hub's answer."""
+    envelope = desk.request(actor, desk.scene.device, "vnc.open", body={"kind": "session", "id": uuid7()})
+    return envelope, desk.send(actor, envelope)
+
+
+def test_the_hosted_orchestrator_opens_and_uses_a_screen(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
+    """From the request to the records: the person's hosted orchestrator asks a device for a screen, holds its client
+    end as itself and is paired with the device. The request is the agent's own act in the audit, for its person, and
+    the person is told once; the same request again leaves no second row. The person ends it with the agent."""
+    own_agent, admin, device = admin_agent(desk), desk.scene.admin, desk.scene.device
+    agent, actor = own_agent.agent, own_agent.actor
+    _hosted(hub, desk, agent, admin)
+    envelope, answer = _screen(desk, actor)
+    assert answer.status_code == 200, answer.text
+    request_id = str(envelope["header"]["id"])
+    device_end = _connect(live, _device_key(desk, device), f"/v1/device/vnc/{request_id}")
+    client_end = _connect(live, agent.signing_key(), f"/v1/vnc/{request_id}")
+    assert device_end.recv(timeout=10) == PAIRED
+    assert client_end.recv(timeout=10) == PAIRED
+    device_end.send(b"sealed-record-from-the-device")
+    assert client_end.recv(timeout=10) == b"sealed-record-from-the-device"
+    client_end.send(b"sealed-record-from-the-agent")
+    assert device_end.recv(timeout=10) == b"sealed-record-from-the-agent"
+    who = ("user", admin.id, str(agent.agent_id))
+    assert _proofs(hub, request_id) == [(*who, _proof(agent, "screen_open"))]
+    assert _told(hub, admin) == [f"agent_act:{agent.agent_id}:screen_open:{request_id}"]
+    assert "sealed-record" not in json.dumps(_proofs(hub, request_id))
+    again = desk.send(actor, envelope)
+    assert (again.status_code, again.json().get("replayed")) == (200, True)
+    assert len(_proofs(hub, request_id)) == 1
+    assert len(_told(hub, admin)) == 1
+    # the person ends it with the agent: both ends close, and the agent opens and holds no screen again
+    assert admin.browser.delete(f"/v1/me/agents/{agent.agent_id}").status_code in (200, 204)
+    for end in (device_end, client_end):
+        with pytest.raises(ConnectionClosed):
+            end.recv(timeout=10)
+    with pytest.raises(InvalidStatus):
+        _connect(live, agent.signing_key(), f"/v1/vnc/{request_id}")
+    for late in (desk.send(actor, envelope), _screen(desk, actor)[1]):
+        assert (late.status_code, late.json()["error"]) == (401, "key_revoked")
+    assert len(_proofs(hub, request_id)) == 1
+
+
+def test_the_hosted_orchestrator_joins_the_screen_its_person_opened(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
+    """The key and the client end of a screen the person opened, from the session of the hosted orchestrator."""
+    own_agent, admin, device = admin_agent(desk), desk.scene.admin, desk.scene.device
+    agent, actor = own_agent.agent, own_agent.actor
+    _hosted(hub, desk, agent, admin)
+    request_id = _open(desk, admin, slot=uuid7())
+    asked = _asked(desk, actor, request_id)
+    assert asked.status_code == 200, asked.text
+    device_end = _connect(live, _device_key(desk, device), f"/v1/device/vnc/{request_id}")
+    client_end = _connect(live, agent.signing_key(), f"/v1/vnc/{request_id}")
+    assert device_end.recv(timeout=10) == PAIRED
+    assert client_end.recv(timeout=10) == PAIRED
+    who = ("user", admin.id, str(agent.agent_id))
+    assert _proofs(hub, request_id) == [(*who, _proof(agent, "screen_key")), (*who, _proof(agent, "screen_join"))]
+
+
+def test_nobody_but_the_persons_hosted_orchestrator_holds_its_screen(
+    hub: HubHarness, live: LiveHub, desk: Desk
+) -> None:
+    """The screen the hosted orchestrator asked for is its own: the person's key, another agent of the person, another
+    person and that person's hosted orchestrator, an orchestrator whose certificate is not its person's and a device
+    the request is not addressed to hold no end of it, and the person takes no pass to it."""
+    own_agent, admin, writer, device = admin_agent(desk), desk.scene.admin, desk.scene.writer, desk.scene.device
+    agent, actor = own_agent.agent, own_agent.actor
+    place = _hosted(hub, desk, agent, admin)
+    envelope, answer = _screen(desk, actor)
+    assert answer.status_code == 200, answer.text
+    request_id = str(envelope["header"]["id"])
+    path = f"/v1/vnc/{request_id}"
+    theirs = _agent(hub, writer)
+    _hosted(hub, desk, theirs, writer)
+    for key in (_user_key(admin), _agent(hub, admin, 2).signing_key(), theirs.signing_key(), _user_key(writer)):
+        _refused(live, key, path)
+    _refused(live, _device_key(desk, desk.scene.other_device), f"/v1/device/vnc/{request_id}")
+    assert admin.browser.post(f"{path}/passes", json={}).status_code == 403
+    # an agent of the person whose certificate is not the person's, paired to the same kind of session
+    uncertified = _agent(hub, admin, 3)
+    _hosted(hub, desk, uncertified, admin, place)
+    _sent_by(hub, request_id, uncertified)
+    _refused(live, uncertified.signing_key(), path)
+    _sent_by(hub, request_id, agent)
+    device_end = _connect(live, _device_key(desk, device), f"/v1/device/vnc/{request_id}")
+    client_end = _connect(live, agent.signing_key(), path)
+    assert device_end.recv(timeout=10) == PAIRED
+    assert client_end.recv(timeout=10) == PAIRED
+    who = ("user", admin.id, str(agent.agent_id))
+    assert _proofs(hub, request_id) == [(*who, _proof(agent, "screen_open"))]
+    assert _told(hub, writer) == []
+
+
+def test_a_hosted_orchestrator_revoked_during_the_request_opens_nothing(
+    hub: HubHarness, desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The person revokes the orchestrator after the gate admitted its request and before the act is decided: the
+    request is refused as `key_revoked` and leaves no request, no row and no notice."""
+    own_agent, admin = admin_agent(desk), desk.scene.admin
+    agent, actor = own_agent.agent, own_agent.actor
+    _hosted(hub, desk, agent, admin)
+    real = request_routes.account_change
+
+    def revoked_meanwhile(*args: Any, **kwargs: Any) -> Any:
+        found = real(*args, **kwargs)
+        with hub.pool.connection() as connection:
+            connection.execute(
+                "UPDATE hub.agent SET state = 'revoked', revoked_at = %s WHERE id = %s", (hub.clock(), agent.agent_id)
+            )
+        return found
+
+    monkeypatch.setattr(request_routes, "account_change", revoked_meanwhile)
+    envelope, answer = _screen(desk, actor)
+    assert (answer.status_code, answer.json()["error"]) == (401, "key_revoked")
+    request_id = str(envelope["header"]["id"])
+    assert _stored(hub, request_id) == []
+    assert _proofs(hub, request_id) == []
+    assert _told(hub, admin) == []
 
 
 def test_revoking_the_agent_ends_the_screen_it_has_open(hub: HubHarness, live: LiveHub, desk: Desk) -> None:

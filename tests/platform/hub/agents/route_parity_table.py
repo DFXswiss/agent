@@ -205,7 +205,6 @@ KEPT: tuple[Kept, ...] = (
     # C: acts on GitHub with the person's own account
     Kept("C1", "person_act", ("POST /v1/orgs/{org}/person-acts",), CONFIRM, UNCONFIRMED),
     # D: screens, bridges, secrets and what acts between two agents
-    Kept("D3", "screen_open", ("POST /v1/device-requests",), "`vnc.open` is refused", FORBIDDEN, ("hosted",), ()),
     Kept(
         "D4",
         "laptop_bridge",

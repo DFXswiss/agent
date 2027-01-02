@@ -1,4 +1,5 @@
-"""An act an agent with full access takes in the place of its person, where no gesture is asked (ADR-4749, ADR-5429).
+"""An act an agent with full access takes in the place of its person, where no gesture is asked (ADR-4749, ADR-5429,
+ADR-5546).
 
 Some steps were kept for the person without asking a passkey: the hub refused every agent there, or admitted the key
 that signed and nobody else. An agent to which its person gave full access takes such a step as itself. Its proof is
@@ -39,7 +40,9 @@ HOST_SWITCH = "host_switch"
 HOST_RELEASE = "host_release"
 """The release of the person's laptop bridge to a workgroup (`PUT /v1/workgroups/{wg}/host`) by the hosted
 orchestrator."""
-ACTS = frozenset({SCREEN_PASS, SCREEN_KEY, SCREEN_JOIN, HOST_SWITCH, HOST_RELEASE})
+SCREEN_OPEN = "screen_open"
+"""A screen the hosted orchestrator asks a device for itself (a root `vnc.open`, ADR-5546)."""
+ACTS = frozenset({SCREEN_PASS, SCREEN_KEY, SCREEN_JOIN, SCREEN_OPEN, HOST_SWITCH, HOST_RELEASE})
 
 
 def acted(
