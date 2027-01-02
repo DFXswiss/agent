@@ -811,8 +811,8 @@ def test_holds_of_one_unnamed_link_among_many_stay_below_100_ms(
                 found, ms = _timed(partial(connection.execute, statement, values))
                 assert found.fetchall() == []  # the one `off` holds them all
                 took.setdefault(f"one unnamed: {case}", []).append(ms)
-            found, ms = _timed(partial(connection.execute, outside_follow.LEFT, release))
-            assert found.fetchall() == []
+            left, ms = _timed(partial(outside_follow.still, ops.hub.pool, UUID(str(ops.desk.org))))
+            assert left == frozenset()
             took.setdefault("one unnamed: what is left, none", []).append(ms)
         # Review 2 of #4791: the held rows by their index, never by a walk of the table
         plan = "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + requests.RELEASE, release).fetchall())
@@ -911,10 +911,9 @@ def test_who_can_merge_many_held_pull_requests_follows_below_100_ms(
                 found, ms = _timed(partial(connection.execute, outside_follow.FOLLOW, follow))
                 assert found.rowcount == rows
                 took.setdefault(f"who can merge follows, {case}", []).append(ms)
-                left, ms = _timed(partial(connection.execute, outside_follow.LEFT, follow))
-                # of the more than 1,000 held rows the rest still has to, each by its ID
-                assert len(left.fetchall()) == (held - rows if rows else 0)
-                took.setdefault(f"what is left, {case}", []).append(ms)
+            left, ms = _timed(partial(outside_follow.still, ops.hub.pool, UUID(str(ops.desk.org))))
+            assert len(left) == (held - rows if rows else 0)  # of the more than 1,000 held rows the rest, by its IDs
+            took.setdefault(f"what is left, {case}", []).append(ms)
         assert owner.execute(who).fetchall() == moved
         owner.execute(back)
         owner.execute(setting, ("inherit", wg, epoch, tag_))

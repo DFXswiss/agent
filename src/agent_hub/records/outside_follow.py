@@ -81,6 +81,9 @@ LEFT: LiteralString = (
 )
 """The rows that still have to follow: those another transaction held while the statements above passed over them, and
 those changed since. The same conditions in the same ranges, without a lock."""
+NO_JIT: LiteralString = "SET LOCAL jit = off"
+"""Before `LEFT`, for its transaction alone: a statement that names every row counts as so dear that PostgreSQL compiles
+it, which took 255 of 282 ms with one unnamed link `off` for more than 1,000 rows (#5711)."""
 
 
 class Settled(NamedTuple):
@@ -100,6 +103,13 @@ def follow(connection: Any, org: UUID | None) -> list[UUID]:
     return [row[0] for row in connection.execute(FOLLOW, {"org": org}).fetchall()]
 
 
+def still(pool: Any, org: UUID) -> frozenset[UUID]:
+    """The rows of `org` that still have to follow (`LEFT`), read in a transaction of its own."""
+    with transaction(pool) as connection:
+        connection.execute(NO_JIT)
+        return frozenset(row[0] for row in connection.execute(LEFT, {"org": org}).fetchall())
+
+
 def settle(pool: Any, org: UUID) -> Settled:
     """End the holds of `org` whose reason is gone and let who can merge the others follow, each transaction announced
     after its commit, until one leaves nothing beyond its limits."""
@@ -116,6 +126,4 @@ def settle(pool: Any, org: UUID) -> Settled:
         followed += other
         if all(len(rows) < requests.RELEASE_ROWS for rows in released) and len(other) < FOLLOW_ROWS:
             break
-    with transaction(pool) as connection:
-        left = frozenset(row[0] for row in connection.execute(LEFT, {"org": org}).fetchall())
-    return Settled(ended, followed, left)
+    return Settled(ended, followed, still(pool, org))

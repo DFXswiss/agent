@@ -639,6 +639,18 @@ def test_a_row_that_stays_locked_hides_no_lost_event_of_another_row(ops: Ops, jo
     assert len(job.lost()) == 1  # the wake of the locked row came
 
 
+def test_the_rows_left_are_read_without_compiling_the_statement(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#5711: compiling it took ten times as long as running it. The setting ends with the transaction."""
+    compiled = "SELECT %(org)s::uuid WHERE pg_catalog.current_setting('jit') = 'on'"
+    org = UUID(str(ops.desk.org))
+    with ops.hub.pool.connection() as connection:
+        assert connection.execute(compiled, {"org": org}).fetchall() == [(org,)]
+    monkeypatch.setattr(outside_follow, "LEFT", compiled)
+    assert outside_follow.still(ops.hub.pool, org) == frozenset()
+    with ops.hub.pool.connection() as connection:
+        assert connection.execute(compiled, {"org": org}).fetchall() == [(org,)]
+
+
 def test_a_merge_blocker_ends_the_hold_also_after_a_read_that_failed(
     ops: Ops, job: Follower, frames_sent: list[str]
 ) -> None:
