@@ -31,9 +31,9 @@ STEP = 0.002
 def look(connection: Any, query: LiteralString = WAITING, params: tuple[Any, ...] = ()) -> int:
     """The number `query` counts in `pg_stat_activity` now, read on `connection`, also inside its open transaction.
 
-    The first read of the activity in a transaction is what every later one in it gets, until
+    The first read of the activity in a transaction keeps the list of the connections for every later one in it, until
     `pg_stat_clear_snapshot()`: without it a test that looks again and again on the connection that holds the lock
-    sees for ever what its first look saw."""
+    never sees a waiting connection that was opened after its first look, for example by the hub's pool."""
     connection.execute("SELECT pg_catalog.pg_stat_clear_snapshot()")
     found = connection.execute(query, params).fetchone()
     return int(found[0]) if found else 0

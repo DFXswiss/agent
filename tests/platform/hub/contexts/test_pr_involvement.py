@@ -505,7 +505,7 @@ def test_reports_behind_the_audit_lock_leave_connections_to_the_reads(
     with ThreadPoolExecutor(len(operations)) as callers:
         with ops.hub.pool.connection() as other, other.transaction():
             other.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-            assert look(other) == 0  # the first look comes before the waits: a later one has to see what came since
+            assert look(other) == 0  # the pool opens connections after this look: the later ones have to see them
             answers = [callers.submit(involve, ops, main, operation, "read") for operation in operations]
             until = time.monotonic() + LIMIT
             while len(asked) < len(operations) or look(other) < turns.WRITERS.most:

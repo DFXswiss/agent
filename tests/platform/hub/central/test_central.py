@@ -170,7 +170,6 @@ def racing(desk: Desk, device: Actor, first_sig: bytes | None) -> Any:
                 "INSERT INTO hub.central_certificate (device_id, seq, sig, created_at) VALUES (%s, %s, %s, %s)",
                 (device.id, body["cert"]["seq"], sig, desk.hub.clock()),
             )
-            assert look(connection) == 0  # the first look comes before the wait: a later one has to see what came since
             thread = threading.Thread(target=second)
             thread.start()
             # the second insert waits for this transaction's row: commit only then

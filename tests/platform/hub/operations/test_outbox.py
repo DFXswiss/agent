@@ -44,7 +44,6 @@ def test_a_failed_step_takes_the_audit_lock_before_the_operation_row(ops: Ops, m
     thread = threading.Thread(target=lambda: outcomes.append(ops.outbox.statuses(*items)))
     with psycopg.connect(migrated_db.writer_url) as holder, holder.transaction():
         holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-        assert look(holder) == 0  # the first look comes before the wait: a later one has to see what came since
         thread.start()
         deadline = time.monotonic() + WAIT_SECONDS
         while look(holder) < 1:
