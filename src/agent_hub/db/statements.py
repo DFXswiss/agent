@@ -29,9 +29,10 @@ import psycopg
 from psycopg import pq
 from psycopg._preparing import Prepare, PrepareManager
 
-BROKEN = frozenset({b"0A000", b"26000", b"42P05"})
-"""The SQLSTATEs of a prepared statement that does not fit: its answer changed its type (`feature_not_supported`), the
-server does not know it, or the server has another one of its name."""
+BROKEN = frozenset({b"0A000", b"26000"})
+"""The SQLSTATEs of a prepared statement that does not fit: its answer changed its type (`feature_not_supported`), or
+the server does not know it. That the server has another one of its name (`42P05`) never comes here: psycopg raises the
+error of preparing a statement before it calls `validate`. `keep_statements` keeps it from happening."""
 _CHANGES = re.compile(rb"^(?:DROP|ALTER|DISCARD ALL|DEALLOCATE ALL)\b")
 
 
@@ -52,21 +53,18 @@ class KeptStatements(PrepareManager):
         super().validate(key, prep, name, results)
 
     def clear(self) -> bool:
-        """psycopg calls it at every rollback and after a command that changes objects. Once the record may not fit, the
-        server drops its statements also when the record names none: it may hold some of the next names (`42P05`)."""
+        """psycopg calls it at every rollback and after a command that changes objects."""
         if not self.stale:
             return False
         self.stale = False
-        super().clear()
-        self._to_flush.clear()
-        self._to_flush.append(None)
-        return True
+        return super().clear()
 
 
 def keep_statements(connection: psycopg.Connection[Any]) -> None:
     """Give a new connection, which has prepared nothing yet, a `KeptStatements`. One that has it already, because it is
     set up once more, keeps it and drops its statements with its next command: a new record would count their names from
-    the start again, while the server still has them."""
+    the start again, while the server still has them. Call it outside a transaction, as `agent_hub.db.pool.configure`
+    does."""
     if isinstance(connection._prepared, KeptStatements):
         connection._prepared.stale = True
         connection._prepared.clear()
