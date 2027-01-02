@@ -180,10 +180,12 @@ async def turn_ended(conn: AsyncConnection[Any], session_id: str, *, rests: bool
 
 async def forget_rest(conn: AsyncConnection[Any], session_id: str) -> None:
     """A person's terminal was attached to the resting session and is gone (`terminal_open` ends): nothing known of its
-    workspace holds any more, and a session that could never be checkpointed is asked again as well (`_SETTLED`)."""
+    workspace holds any more, and a session that could never be checkpointed is asked again as well (`_SETTLED`). A
+    checkpoint under way may have read the files before the person changed them, so its answer does not count (the next
+    `due_seq`), also for an orchestrator's session, which `mark_due` leaves out."""
     await conn.execute(
         "UPDATE runner.context_session SET rest_reported = NULL, workspace_state = NULL, impossible_turns = NULL,"
-        " terminal_open = false WHERE session_id = %s",
+        " due_seq = due_seq + 1, terminal_open = false WHERE session_id = %s",
         (session_id,),
     )
 

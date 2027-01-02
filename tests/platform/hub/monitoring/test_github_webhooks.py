@@ -1183,18 +1183,17 @@ def test_polls_of_the_feed_with_a_moving_after_are_one_read(watch: Watch) -> Non
     assert feed_reads(watch.hub, platform.id, "read.device.github_events") == (1, [2])
 
 
-def test_the_feed_reads_one_delivery_per_hook_not_the_whole_history(watch: Watch) -> None:
-    # every device reads the feed after each hint: the hooks' last deliveries come from the index
-    # `github_delivery_hook`, one row per hook (a `Limit` over it), never from an aggregate over every past delivery
+def test_the_feed_reads_the_kept_time_per_hook_not_the_history(watch: Watch) -> None:
+    # every device reads the feed after each hint: the hooks' last deliveries come from the figures the feed's write
+    # keeps, one row per hook by its key, never from the feed, whose rows of a quiet hook lie far back
     where, params = store._active(watch.now())
     with watch.hub.pool.connection() as connection, connection.transaction():
         connection.execute("SET LOCAL enable_seqscan = off")
         plan = "\n".join(
             row[0] for row in connection.execute("EXPLAIN " + store.FEED_HOOKS.format(where=where), params)
         )
-    assert "github_delivery_hook" in plan, plan
-    assert "Limit" in plan, plan
-    assert "Seq Scan on github_delivery " not in plan, plan
+    assert "github_hook_delivered_pkey" in plan, plan
+    assert "github_delivery" not in plan, plan
 
 
 def test_operators_rotate_list_and_retire_hooks(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:

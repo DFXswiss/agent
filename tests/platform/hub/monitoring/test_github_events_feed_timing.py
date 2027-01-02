@@ -69,7 +69,11 @@ SELECT i, 'feed-' || i, h.id, CASE WHEN i %% 3 = 0 THEN 'pull_request' ELSE 'che
   %(now)s - interval '1 day' + i * interval '1 ms'
   FROM generate_series(1, %(rows)s) i
   JOIN (SELECT id, row_number() OVER (ORDER BY id) - 1 AS n FROM hub.github_hook) h ON h.n = i %% 400;
-ANALYZE hub.github_delivery
+INSERT INTO hub.github_hook_delivered (hook_id, deliveries, last_received_at)
+SELECT hook_id, count(*), max(received_at) FROM hub.github_delivery GROUP BY hook_id
+  ON CONFLICT (hook_id) DO UPDATE SET deliveries = EXCLUDED.deliveries, last_received_at = EXCLUDED.last_received_at;
+ANALYZE hub.github_delivery;
+ANALYZE hub.github_hook_delivered
 """
 
 

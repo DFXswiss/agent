@@ -20,7 +20,8 @@ end, the task fails with the reason and shows "Retry"):
 - the refused session is the **newest main session** of an **open** task (a refused child session, or a main session
   a follow-up already replaced, starts nothing);
 - the user did not stop it (audit `session.control` `stop`, like `agent_hub.sessions.prompts.carry_over`);
-- prompts are pending there (a resume the device started on its own has nothing to deliver);
+- prompts are pending there (a resume the device started on its own has nothing to deliver), or the order of a task the
+  hub started to repair an entry of a list, which is a notice (`prompts.order_unanswered`, ADR-5456);
 - **limit** (ADR-075 section 7, amending ADR-049): from `AGENT_HUB_CAPACITY_REFUSALS` refusals in a row for the same
   prompts on (`refusals`: the refused session and the attempts directly before it that were refused before they ever
   worked; a follow-up or a session that worked starts a new row) the attempt is still created, but it waits
@@ -72,7 +73,8 @@ def refusals(newest: list[tuple[Any, ...]]) -> int:
 
 @dataclass(frozen=True)
 class Attempt:
-    """The next attempt: its creation time and the author of the first prompt it takes over."""
+    """The next attempt: its creation time and the author of the first prompt it takes over, or the owner of the task
+    when it takes over none."""
 
     created: datetime
     triggered_by: UUID
@@ -103,13 +105,13 @@ def planned(connection: Connection, task: TaskRow, session_id: UUID, now: dateti
     if held:
         return None
     refused = prompts.routing(connection, [task.id])[str(session_id)]
-    if not refused.pending:
+    if not refused.pending and not prompts.order_unanswered(connection, session_id):
         return None
     created: datetime = newest[0][1]
-    at = max(now, refused.pending[-1].received_at + prompts.TICK, created + prompts.TICK)
+    at = max([now, created + prompts.TICK, *(prompt.received_at + prompts.TICK for prompt in refused.pending[-1:])])
     return Attempt(
         created=at,
-        triggered_by=prompts.first_author(connection, refused.pending),
+        triggered_by=prompts.first_author(connection, refused.pending) if refused.pending else task.owner_id,
         failover=failover.marks(connection, session_id),
     )
 

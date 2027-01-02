@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 95 | 24 | 95 | 214 |
 | total | 427 | 69 | 113 | 609 |
 
-609 items in 1096 modules; 570 modules decide nothing (their line in the module table names why).
+609 items in 1101 modules; 574 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -140,6 +140,8 @@ On 2027-01-02 two names the guard's lists had held as deciding nothing got the s
 `_scheduled` of `src/agent_runner/model/retry.py` takes the device's own waits and counts when the hub sends no schedule: MQ-37, verdict "moves", WP-22.
 `RECEIPT_S` of `src/agent_runner/sync/push.py` is the age of an item up to which a conflict whose receipt the hub deleted is repaired instead of stopping the push: CT-26, verdict "moves", WP-17.
 No item and no module line was added, and the figures were counted again from the summary and the module table, which held two module lines more than the counts above said, one of them without an item: 609 items, 1096 module lines, of which 570 name no item.
+On 2027-01-02 the module lines of `src/agent_runner/jsontext.py` and `src/agent_runner/workvm/browser_rules.py`, which #5582 had added to the detail files alone, were added; neither names an item.
+The figures were counted again, with module lines no count above included: 609 items, 1101 module lines, of which 574 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -6029,6 +6031,8 @@ covers that.
   - Items: none - starts the task of `release_order.py`
 - Module: `src/agent_runner/install/update.py`
   - Items: MI-35
+- Module: `src/agent_runner/jsontext.py`
+  - Items: none - formal check of a JSON value
 - Module: `src/agent_runner/lifecycle.py`
   - Items: none - own process lifecycle
 - Module: `src/agent_runner/login/__init__.py`
@@ -7051,6 +7055,8 @@ covers that.
   - Items: RV-12, WV-32, WV-35
 - Module: `src/agent_runner/workvm/browser_records.py`
   - Items: none - store rows only
+- Module: `src/agent_runner/workvm/browser_rules.py`
+  - Items: none - formal argument rules of the browser tools
 - Module: `src/agent_runner/workvm/calls.py`
   - Items: none - carries the calls of a work VM the hub placed on another device (ML-18) over the phase `calls` of the device sockets and hands the call key from the source to the target sealed and signed; it decides nothing: the placement and the admission of each end are the hub's (transport, format)
   - `KEY_SECONDS` (transport): how long the target waits for the key record after its end paired before it leaves the stream
