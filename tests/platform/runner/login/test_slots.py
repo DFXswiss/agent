@@ -164,6 +164,26 @@ def test_a_sign_in_waits_while_the_hub_cannot_be_reached(device: Device) -> None
     run(main)
 
 
+def test_a_sign_in_that_comes_does_not_cut_the_pause_the_hub_asked_for_short(device: Device) -> None:
+    async def main() -> None:
+        device.hub.errors = [HubRefusal(429, "rate_limited", retry_after=1)]
+        free = asyncio.Event()
+        started: list[str] = []
+        loop = asyncio.get_running_loop()
+        first = asyncio.create_task(device.hold("a", free, started))
+        await until(lambda: len(device.hub.reports) == 1, "the refused report")
+        refused = loop.time()
+        second = asyncio.create_task(device.hold("b", free, started))
+        await until(lambda: len(device.hub.reports) == 2, "the report after the pause")
+        assert loop.time() - refused > 0.8
+        assert {item["id"] for item in device.hub.reports[1]["sign_ins"]} == {"a", "b"}
+        await until(lambda: sorted(started) == ["a", "b"], "both started")
+        free.set()
+        await asyncio.gather(first, second)
+
+    run(main)
+
+
 @pytest.mark.parametrize("error", [HubRefusal(404, "not_found"), KeyError("places")])
 def test_a_hub_that_refuses_the_report_fails_the_waiting_ones_and_no_running_one(
     device: Device, error: Exception
@@ -248,9 +268,9 @@ def test_a_person_sees_no_stage_while_the_login_waits_and_its_time_begins_with_i
         assert "runner.login started" not in run.env.log()
         assert run.env.log().count("waits_for_a_place place=1") == 1
         hub.places = every_place
-        bodies = await run.wait_bodies(2, request_id)
+        bodies = await run.wait_bodies(3, request_id)
         assert bodies[0] == {"step": "progress", "stage": "browser_started"}
-        assert (bodies[1]["step"], bodies[1]["automation"]) == ("authorize", "failed")
+        assert (bodies[-1]["step"], bodies[-1].get("automation")) == ("authorize", "failed")
         # the person's turn now: the place is free again
         await until(lambda: hub.place_reports[-1]["sign_ins"] == [], "the place given back")
         assert {item["kind"] for report in hub.place_reports for item in report["sign_ins"]} == {"request"}

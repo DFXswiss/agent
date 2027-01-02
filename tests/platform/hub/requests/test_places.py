@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.device.features import PROGRAM_PERSONAL
 from agent_hub.requests import jobs, places
 from agent_hub.stream.publish import MemoryPublisher
 from agent_runner.crypto.ids import uuid7
@@ -27,8 +28,14 @@ NONE, PLENTY = 0, 1_000_000
 
 @pytest.fixture(params=("claude.login", "program.login"))
 def login(request: pytest.FixtureRequest, desk: Desk) -> str:
-    """The login request kind of either program; the device runs both."""
-    program_device(desk, desk.scene.device)
+    """The login request kind of either program; the device runs both, also for a subscription the request names."""
+    device = desk.scene.device
+    program_device(desk, device)
+    desk.world.rows(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s RETURNING id",
+        PROGRAM_PERSONAL,
+        device.id,
+    )
     return str(request.param)
 
 
@@ -308,5 +315,5 @@ def test_a_device_that_cannot_measure_its_memory_runs_one_at_a_time(desk: Desk) 
 )
 def test_a_malformed_report_is_refused(desk: Desk, change: Json) -> None:
     body = {"memory_available_mib": 1, "sign_ins": [], **change}
-    answer = desk.client(desk.scene.device).post(PATH, json=body, contract=False)
+    answer = desk.client(desk.scene.device).post(PATH, json=body)
     assert (answer.status_code, answer.json()["error"]) == (400, "request_invalid")

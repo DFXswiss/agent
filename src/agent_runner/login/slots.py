@@ -104,18 +104,21 @@ class Places:
         }
 
     async def report(self) -> float:
-        """One report with its answer; the seconds until the next one."""
+        """One report with its answer; the seconds until the next one. After one that did not get through the pause
+        passes here, so a sign-in that comes or ends meanwhile sends no report before the hub wants one."""
         sync = runtime(self.context)
         if sync is None:
             raise LoginFailed("upstream_error")
         try:
             answer: dict[str, Any] = await sync.client.request("POST", TARGET, self.body())
         except HubTransportError:
-            return RETRY_S
+            await asyncio.sleep(RETRY_S)
+            return 0.0
         except HubRefusal as refusal:
             if refusal.code != "rate_limited" and refusal.status < SERVER_ERROR:
                 raise
-            return float(refusal.retry_after or RETRY_S)
+            await asyncio.sleep(float(refusal.retry_after or RETRY_S))
+            return 0.0
         for item in answer["places"]:
             sign_in = self.held.get(item["id"])
             if sign_in is not None and not sign_in.decided.is_set():
