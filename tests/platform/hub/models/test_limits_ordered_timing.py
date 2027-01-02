@@ -5,9 +5,9 @@ with thousands of orders in the log (`ORDERS`) beside the orders of many other s
 
 Three histories, all on one subscription, so no earlier order is another access (`SHAPES`): a session that is refused
 and resumes again and again, one whose wait moves while it stays, and one that waited the whole time without an access.
-Each with a refusal observed now and with one dated before the session's first order, whose read goes through the whole
-history (`DATED`). The volume is an estimate: no production row was read. The time of a push is the hub's own measure
-(ADR-1191 section 2, `_hub_each`).
+Each with a refusal observed now, with one dated before the session's first order, whose read goes through the whole
+history, and with one whose date no calendar has (`DATED`). The volume is an estimate: no production row was read. The
+time of a push is the hub's own measure (ADR-1191 section 2, `_hub_each`).
 
 The bound is judged only by a measuring run (ADR-3753). What the read takes from the log is judged in every test run
 (`test_the_read_ends_at_the_first_order_that_settles_the_grace`): the same few rows however long the history of the
@@ -50,8 +50,10 @@ OTHERS = 300_000
 RESUMES, STAYS, WAITS = "resumes", "stays", "waits"
 SHAPES = {RESUMES: ("(%(count)s - i) %% 2 = 0", 60), STAYS: ("true", 60), WAITS: ("i = %(count)s", 300)}
 """Which of the orders 2 to `count` names the subscription, and the seconds between two orders."""
-NOW, EARLY = "observed now", "dated before the first order"
-DATED = (NOW, EARLY)
+NOW, EARLY, UNDATED = "observed now", "dated before the first order", "with an impossible date"
+DATED = (NOW, EARLY, UNDATED)
+IMPOSSIBLE = "2026-02-31T00:00:00.000Z"
+"""A date the contract lets through and no calendar has: the hub reads the order as for an observation of now."""
 READ = 12
 """The most rows of the log one read may take for an observation dated up to `limits.REACH` before the order: the order,
 and per pass over the earlier ones those of `GRACE` and `REACH` at one a minute, the last of which ends it."""
@@ -111,11 +113,11 @@ def _rows(node: dict[str, Any]) -> int:
     return own + sum(_rows(child) for child in node.get("Plans", []))
 
 
-def _taken(keys: Keys, session: str, seq: int, at: datetime) -> int:
-    """The rows of the log `limits.ordered_before` takes for an observation made at `at`."""
+def _taken(keys: Keys, session: str, seq: int, at: datetime | None) -> int:
+    """The rows of the log `limits.ordered_before` takes for an observation made at `at`, or without a time."""
     with keys.hub.pool.connection() as connection:
         statement = "EXPLAIN (ANALYZE, FORMAT JSON) " + limits._ORDERED
-        values = {"session": session, "seq": seq, "settled": at - limits.GRACE}
+        values = {"session": session, "seq": seq, "settled": None if at is None else at - limits.GRACE}
         [(found,)] = connection.execute(statement, values).fetchall()
     document = json.loads(found) if isinstance(found, str) else found
     return _rows(document[0]["Plan"])
@@ -139,6 +141,38 @@ def test_the_read_ends_at_the_first_order_that_settles_the_grace(
     body = {"session_id": session, "seq": 600, "status": "429", "at": format_time(at)}
     assert keys.status("access_observation", body, keys.device) == ("ok", None)
     assert _effects(keys, session) == ["deferred"]
+
+
+@each_kind()
+@pytest.mark.parametrize("shape", list(SHAPES))
+def test_an_impossible_date_is_answered_alike_after_a_long_history(
+    keys: Keys, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, shape: str, subscription_kind: str
+) -> None:
+    """A session with 600 orders and a refusal whose date no calendar has: an order the hub never made is `not_found`,
+    every one it made `request_invalid` - the newest one, the one before it, which names no access in two of the
+    shapes, and the first -, and nothing is kept. Whether the order is there is asked with a cutoff, so the read takes
+    the few rows of an observation of now. Red before for the first two shapes: it took the whole history."""
+    keys.kind = subscription_kind
+    session, _key = _history(keys, owner, shape, 600, 15_000)
+    asked: list[tuple[int, datetime | None]] = []
+    read = limits.ordered_before
+
+    def recorded(
+        connection: psycopg.Connection[Any], of: UUID, seq: int, at: datetime | None = None
+    ) -> tuple[str | None, datetime, bool] | None:
+        asked.append((seq, at))
+        return read(connection, of, seq, at)
+
+    monkeypatch.setattr(limits, "ordered_before", recorded)
+    answers = {601: "not_found", 600: "request_invalid", 599: "request_invalid", 1: "request_invalid"}
+    for seq, error in answers.items():
+        body = {"session_id": session, "seq": seq, "status": "429", "at": IMPOSSIBLE}
+        assert keys.status("access_observation", body, keys.device) == ("rejected", error)
+    assert _effects(keys, session) == []
+    # a push with a refused item runs once more with savepoints (`agent_hub.outbox.process`), so it asks twice
+    assert list(dict.fromkeys(seq for seq, _at in asked)) == list(answers)
+    if shape != WAITS:  # the wait right before the order is passed over whatever the cutoff
+        assert max(_taken(keys, session, seq, at) for seq, at in asked) <= READ
 
 
 @pytest.mark.timing
@@ -169,7 +203,7 @@ def test_a_refusal_of_a_session_with_thousands_of_orders_answers_within_the_maxi
             assert found is not None
             assert found[0] == key
         taken = _taken(keys, session, ORDERS, at)
-        pushes = [hub for hub, _client in _pushed(keys, session, behind, caplog)]
+        pushes = [hub for hub, _client in _pushed(keys, session, None if dated == UNDATED else behind, caplog)]
         for name, figures in (("limits.ordered_before", reads), ("POST /v1/device/outbox (429, hub)", pushes)):
             ordered = sorted(figures)
             print(
@@ -180,13 +214,17 @@ def test_a_refusal_of_a_session_with_thousands_of_orders_answers_within_the_maxi
         assert max(pushes) < BOUND, pushes
 
 
-def _pushed(keys: Keys, session: str, behind: int, caplog: pytest.LogCaptureFixture) -> list[tuple[float, float]]:
-    """`(hub, client)` seconds of `TRIES` pushes of a `429` dated `behind` s ago, each a second after the last."""
+def _pushed(
+    keys: Keys, session: str, behind: int | None, caplog: pytest.LogCaptureFixture
+) -> list[tuple[float, float]]:
+    """`(hub, client)` seconds of `TRIES` pushes of a `429` dated `behind` s ago, each a second after the last; None:
+    with an impossible date, which the hub refuses."""
+    answer = ("ok", None) if behind is not None else ("rejected", "request_invalid")
 
     def push() -> None:
-        at = format_time(_now(keys) - timedelta(seconds=behind))
+        at = IMPOSSIBLE if behind is None else format_time(_now(keys) - timedelta(seconds=behind))
         body = {"session_id": session, "seq": ORDERS, "status": "429", "at": at}
-        assert keys.status("access_observation", body, keys.device) == ("ok", None)
+        assert keys.status("access_observation", body, keys.device) == answer
 
     def settle() -> None:
         signals.wait()  # the decision the push leaves is no part of the next one

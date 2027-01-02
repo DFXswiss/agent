@@ -101,7 +101,7 @@ import itertools
 import logging
 import threading
 import time
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -131,6 +131,8 @@ from agent_hub.merging import policy as merging_policy
 from agent_hub.merging import resume
 from agent_hub.merging.requests import EXECUTE_JOB, HEAD_MOVED
 from agent_hub.notifications import constraints as constraints_alarm
+from agent_hub.pulls.told import JOB as FACTS_JOB
+from agent_hub.pulls.told import TOLD
 
 LOG = logging.getLogger("agent_hub.automerge")
 Connection = psycopg.Connection[Any]
@@ -1268,11 +1270,34 @@ def _name_left(pool: Any, clock: Any) -> int:
     return _name_pulls(pool, clock, left)
 
 
-def wake_writers(events: Collection[str]) -> None:
-    """After the commit of a device's report: the jobs that carry out what it decided (`store.decide`, its `events`)
-    begin at once, as after a decision of the hub's own (`decide_finished`)."""
-    if store.READIED in events:
-        wake(READY_JOB)
+def begin_ready(pulls: Iterable[Pull]) -> None:
+    """After the commit of a Ready the hub ordered for each of `pulls`, whichever path recorded it: the job that builds
+    the facts it needs (`agent_hub.pulls.ready`) and the one that writes it begin at once (ADR-2939 point 2).
+
+    Both, because a change between the facts the order was decided on and its commit was an event without an order: the
+    builder left that draft to the reader and forgot the event (`hubfacts._ORDERED`), and the writer defers on the old
+    facts (Review 2 of #5550). The pull request is named again, so a pass that runs already takes it as well. Nothing is
+    built where nothing changed: the order itself makes no facts due (KONZEPT E-93). A job no loop of this process runs
+    is logged with the pull request: the order then waits for a timed pass (E-105 point 6)."""
+    named = tuple(pulls)
+    if not named:
+        return
+    TOLD.tell(named)
+    for job in (FACTS_JOB, READY_JOB):
+        if not wake(job):
+            for repo_id, number in named:
+                LOG.warning(
+                    "event lost: the ordered Ready of %s#%d began no pass of %s and waits for its timer",
+                    repo_id,
+                    number,
+                    job,
+                )
+
+
+def wake_writers(events: Collection[str], acted: Iterable[tuple[Pull, Collection[str]]] = ()) -> None:
+    """After the commit of a device's report: the jobs that carry out what it decided (`store.decide`, its `events`, and
+    `acted` those of each pull request) begin at once, as after a decision of the hub's own (`decide_finished`)."""
+    begin_ready(pull for pull, of in acted if store.READIED in of)
     if "ordered" in events:
         wake(EXECUTE_JOB)
 
@@ -1484,7 +1509,7 @@ def _count(went: _Went, pull: Pull, events: list[str]) -> None:
         # a Ready, nothing more to decide until the reader sees it out of draft; or an outcome taken that orders
         # nothing on these facts
         if store.READIED in events:
-            wake(READY_JOB)
+            begin_ready([pull])
         return
     went.ordered.add(pull)  # its attempt is live now: asked in turn whether it ended (`_asked_live`)
     went.handed += 1  # kept with `ordered` only when the order reached the executor (`_unhanded_order`)

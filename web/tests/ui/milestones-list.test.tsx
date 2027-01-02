@@ -301,6 +301,10 @@ describe('the overview', () => {
     open(t, `/o/${t.org}/milestones`);
     expect(await screen.findByTestId('milestones.empty')).toBeInTheDocument();
     expect(screen.queryByTestId('milestones.create')).toBeNull();
+    // and no workgroup to choose
+    fireEvent.click(screen.getByTestId('milestones.filter.toggle'));
+    const choices = screen.getByTestId('milestones.filter.wg') as HTMLSelectElement;
+    expect([...choices.options].map((option) => option.value)).toEqual(['']);
   });
 });
 

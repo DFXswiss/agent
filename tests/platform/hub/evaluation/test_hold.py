@@ -18,7 +18,7 @@ from psycopg_pool import ConnectionPool
 
 from agent_hub.evaluation import decide, hold
 from agent_hub.features import E93_AGENT_DB_AUTHORITY, MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.merging import policy
 from agent_hub.openpulls import noted
 from agent_hub.pulls import frames, review_source, told
@@ -261,12 +261,13 @@ def test_the_events_that_change_the_hold_begin_the_next_pass(
 
 MANY = 3_000
 """Open pull requests of the measured pass, six pages of it: ten times the open ones of the core repositories."""
-BOUND_SECONDS = 0.100
+BOUND_SECONDS = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every statement within the maximum, each single one."""
 
 
 @pytest.mark.timing
 @pytest.mark.usefixtures("executor", "woken", "framed")
-def test_every_statement_of_a_pass_stays_below_100_ms(
+def test_every_statement_of_a_pass_stays_within_the_maximum(
     seed: Seed, clock: FixedClock, owner: Connection, migrated_db: HubDatabase
 ) -> None:
     """ADR-1191 at the hub: the first pass writes the hold of every pull request, the next ones find nothing to write,

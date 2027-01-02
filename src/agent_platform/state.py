@@ -21,6 +21,10 @@ the paired state above stays untouched until the pairing completes.
 again; a changed event is a new key and is verified. It is a cache of what the hub keeps (KONZEPT E-50): losing it
 costs only the next verification. It holds what the keys in this directory can open anyway.
 
+`kept/` (`0700`, files `0600`) keeps what the hub answered to the reading commands (`agent_platform.kept`): logs,
+sealed wraps and the hub's configuration, never an opened key. It is a cache like `titles.json`, and `delete` removes
+it with the state.
+
 `replacements.jsonl` (`0600`, ADR-082 section 9.14) keeps one line per pairing that replaced the state of this
 computer and per state deleted after `key_revoked` or by `agents revoke` of this agent: when, the agent replaced, the
 new agent (null for a deletion) and the reason - the one of `--replace --reason`, or a fixed one (`*_REASON`). A new
@@ -35,6 +39,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -55,6 +60,7 @@ PENDING_FILE = "pending.json"
 PENDING_KEY_FILE = "pending.key"
 REPLACEMENTS_FILE = "replacements.jsonl"
 TITLES_FILE = "titles.json"
+KEPT_DIR = "kept"
 TITLES_MAX = 20_000
 """The most verified task titles `titles.json` keeps (the newest ones)."""
 PARALLEL_REASON = "confirmed in the browser while another pairing completed on this computer (without --replace)"
@@ -222,15 +228,62 @@ class Home:
         one to finish wins, and a write that fails raises `OSError` for the caller, for whom it is only a cache loss."""
         kept = dict(list(titles.items())[-TITLES_MAX:])
         self.ensure_dir()
-        fd, temporary = tempfile.mkstemp(prefix=f".{TITLES_FILE}.", suffix=".tmp", dir=self.path)  # mode 0600
+        self._replace(self.titles_file, json.dumps({"v": 1, "titles": kept}, sort_keys=True) + "\n")
+
+    @staticmethod
+    def _replace(path: Path, text: str) -> None:
+        """Write `path` whole through a temporary file of its own name beside it, removed when the write fails."""
+        fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)  # mode 0600
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(json.dumps({"v": 1, "titles": kept}, sort_keys=True) + "\n")
-            os.replace(temporary, self.titles_file)
+                handle.write(text)
+            os.replace(temporary, path)
         except BaseException:
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(temporary)
             raise
+
+    # --- kept/ (agent_platform.kept) ---
+
+    @property
+    def kept_dir(self) -> Path:
+        return self.path / KEPT_DIR
+
+    def load_kept(self, name: str) -> dict[str, Any]:
+        """The kept file `name`; empty without it or when it is no JSON object (a cache, the hub answers it again). A
+        file or directory with another mode or owner, or a symlink, is `state_damaged` like every file here."""
+        try:
+            _check(self.kept_dir, directory=True)
+            text = self._read(self.kept_dir / name)
+        except FileNotFoundError:
+            return {}
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def save_kept(self, name: str, data: Mapping[str, Any]) -> None:
+        """Keep `data` as the file `name`; the last of several commands at once wins. A write that fails raises
+        `OSError` for the caller, for whom it is only a cache loss."""
+        self.ensure_dir()
+        try:
+            _check(self.kept_dir, directory=True)
+        except FileNotFoundError:
+            # like `ensure_dir`: the mode is set after the creation, so no umask decides it. Only the directory this
+            # command created gets its mode set: what another one put there meanwhile is checked, never changed.
+            with contextlib.suppress(FileExistsError):
+                self.kept_dir.mkdir(mode=0o700)
+                os.chmod(self.kept_dir, 0o700)
+            _check(self.kept_dir, directory=True)
+        self._replace(self.kept_dir / name, json.dumps(data) + "\n")
+
+    def drop_kept(self, name: str) -> None:
+        """Remove the kept file `name`; nothing to do without it. The directory is checked like for a read and a
+        write, so nothing is removed through a link or in a directory of another owner or mode (`state_damaged`)."""
+        with contextlib.suppress(FileNotFoundError):
+            _check(self.kept_dir, directory=True)
+            (self.kept_dir / name).unlink()
 
     # --- private keys ---
 
@@ -408,3 +461,9 @@ class Home:
         for path in (self.key_file, self.state_file):
             with contextlib.suppress(FileNotFoundError):
                 path.unlink()
+        if self.kept_dir.is_symlink():
+            # a link in its place is never followed: it goes, what it points to is not the state's
+            with contextlib.suppress(FileNotFoundError):
+                self.kept_dir.unlink()
+        else:
+            shutil.rmtree(self.kept_dir, ignore_errors=True)

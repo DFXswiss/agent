@@ -689,7 +689,7 @@ def register(tree: Tree) -> None:
     sub = tree.command(
         group,
         "show",
-        _show,
+        Account.keeping(_show),
         "a session with transitions, usage, VM and children",
         example="agent-platform session show --session <session_id>",
         words="sitzung details übergänge nutzung detail usage transitions",
