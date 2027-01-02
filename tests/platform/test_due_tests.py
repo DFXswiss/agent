@@ -3,6 +3,7 @@ and enters its row. The commands of these tests are real processes in a small re
 
 from __future__ import annotations
 
+import csv
 import fcntl
 import functools
 import hashlib
@@ -1026,6 +1027,32 @@ def test_the_history_of_develop_is_fetched_at_once(
     found = due.results.times.held_by(ask, Path(RESULTS), due.results.entries.TESTS, develop, asked)
     assert found == {(ONE, "2026-12-24T10:03:00Z")}
     assert trace.read_text("utf-8").count("built-in: git fetch") == 1
+
+
+@pytest.mark.parametrize(
+    "why",
+    ["", "01234567-89ab-7cde-8f01-23456789abcd", "506.2 ms: SELECT a FROM b", '506.2 ms: SELECT a, "b" FROM c'],
+    ids=["no reason", "a task", "an overrun", "a quoted overrun"],
+)
+def test_a_run_of_develop_is_found_in_an_entry_whatever_its_first_field_says(repository: Repository, why: str) -> None:
+    """The line of an ignored row names its task or its overrun after the mark, quoted where that has a comma. Red on
+    the old state with each of the three reasons: the search took the mark alone for the first field, so a branch that
+    only ignored such a row had the failure of develop counted as its own run."""
+    file = repository.root / RESULTS
+    repository.write(f"{RESULTS.removesuffix('.csv')}/README.md", "What these files are.\n")
+    repository.commit()
+    run = due.results.Run("2026-12-24T10:03:00Z", "1.000", "4", "fail", "2026-12-25T00:00:00Z")
+    due.results.save(file, due.results.held(file) | {ONE: run}, NOW, {ONE: why})
+    [text] = due.results.entries.held(file).values()
+    [first, *_values, name] = next(csv.reader(io.StringIO(text), strict=True))
+    assert (first.partition(" ")[2], name) == (why, ONE)
+    assert len(first.partition(" ")[0]) >= 64  # the mark with its random characters
+    assert text.startswith('"') is ("," in why)
+    develop = repository.commit()
+    ask = functools.partial(due.git, repository.root)
+    asked = {(ONE, "2026-12-24T10:03:00Z"), (ONE, "2026-12-24T10:04:00Z"), (UNITS, "2026-12-24T10:03:00Z")}
+    found = due.results.times.held_by(ask, Path(RESULTS), due.results.entries.TESTS, develop, asked)
+    assert found == {(ONE, "2026-12-24T10:03:00Z")}
 
 
 def test_an_entry_that_is_no_text_holds_the_branch_only_until_it_is_removed(

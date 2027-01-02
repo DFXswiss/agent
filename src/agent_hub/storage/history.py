@@ -1032,7 +1032,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "covered_pull": (
             Kept(ORG, ("id",), bumped=("responsible_task", "changed_at", "read_at", "asked_at", "due_at")),
         ),
-        "core_check": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        # `counted_at`, `known_at` and `paired_at`: 20270102084700_core_check_counted_at
+        "core_check": (Kept(ORG, ("id",), bumped=("read_at", "counted_at", "known_at", "paired_at")),),
         "core_review": (Kept(ORG, ("id",), bumped=("read_at",)),),
         # the to-dos of a task (docs/platform/pull-request-records.md, 20261223134000_pull_records): done, dropped and
         # opened again by `agent_hub.records.store`, never deleted; `pull_record` and `pull_finding` are append-only
