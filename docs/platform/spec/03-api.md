@@ -4492,7 +4492,8 @@ commit of the row, once per recipient, and the same number as the row's push pay
 count nothing themselves.
 The answer and the frame also say when the hub counted: `counted_at`, in microseconds of the database's clock at the start of a transaction that began after the commit.
 So of two counts the one with the later time is right, in whatever order they arrive, and a client keeps that one.
-A frame has no `counted_at` when the hub could not count after the commit; its count is then the one of the transaction that wrote the row, and replaces the shown one.
+A frame and the answer have no `counted_at` when the hub could not count after the commit; the count is then the one of the transaction that wrote the row or the marking, and replaces the shown one.
+The marking stands then, and its answer is a success.
 A notification the hub marks read by itself, such as the notice of a refused login once the login works again
 (ADR-4686), is sent once more as such a frame, now with `read_at`; it gives no push.
 
