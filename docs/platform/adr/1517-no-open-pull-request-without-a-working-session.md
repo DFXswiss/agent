@@ -319,7 +319,8 @@ The pass of every minute was the way by which a change reached the guard and the
   A new session never believed that the hub leads, so section 10 holds for it as for every start: none while only a person has the next step, while something runs, while the stored step is outdated for a moment, or beyond the limit.
   The base merge of section 11 does not hold it back either.
   Once a session has the next step, the start follows without the hour.
-  A start that section 10 retired because its step is done or runs still ends the debt, so its session gets no notice beyond the next step (amendment of 2027-01-02, #5873).
+  A start that section 10 retired before a device took it still ends the debt to its own task, so its session gets no notice beyond the next step (amendment of 2027-01-02, #5873).
+  It told no other task anything, so a task the hub stopped leading the pull request for is still owed the word once it is responsible again (`openpulls.store._told_nobody`).
   One retired for the Review 2 model it named is replaced by the same decision, where the next step and the limit allow it; otherwise the usual rules decide.
 - **No silence while the hub leads**: an order that waits while the hub leads the pull request is not listed, so no device can take it.
   The silence of section 10 therefore begins at the earliest at the end of that lead: when the mode of the task, or of another task the hub drove the pull request for, went off, or that task was closed (`openpulls.store._lead_ended`).

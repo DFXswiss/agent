@@ -217,9 +217,11 @@ another model for Review 2 than the head needs now is on offer no more, so every
 device took it. Once another task is responsible it is retired as every other order ("Retired"). In each case it told
 nobody, and the word is still owed. A new session never believed that the hub leads, so its start
 is only due without the hour: "The next step", an outdated one too, and "The limit" hold for it as for every start. A
-start that was retired still ends the debt: its session gets no order beyond "The next step". One retired for the model
-it named is replaced by the same pass, without the ten minutes of rule 4, where the next step and the limit allow it
-(`Pull.restarts`); else the usual rules decide. No first order waits for rule 6. "Waiting" and "Stopped" hold first.
+start that was retired before a device took it still ends the debt to its own task: its session gets no order beyond
+"The next step". To every other task of the pull request the word is still owed then (`_told_nobody`). One retired for
+the model it named is replaced by the same pass, without the ten minutes of rule 4, where the next step and the limit
+allow it (`Pull.restarts`); else the usual rules decide. No first order waits for rule 6. "Waiting" and "Stopped" hold
+first.
 
 **Locks.** First comes the turn of the pull request (`_turn`), before anything is read: an advisory lock of the
 transaction, tried and never waited for. Two hubs of a deployment can decide one pull request at once; without it the
@@ -378,26 +380,37 @@ def _drove(*, repo: str, number: str, key: str) -> str:
     )
 
 
+def _told_nobody(order: str) -> str:
+    """The SQL condition that the row `order` of `hub.core_pull_order` was retired before a device took it and leaves
+    the word owed to the task of the row `m` of `hub.task_mode` (module docstring, "Left by the hub"): a notice, or a
+    start made for another task. A retired start of that task itself counts as told, since its new session never
+    believed that the hub leads."""
+    return (
+        f"({order}.retired_at IS NOT NULL AND {order}.delivered_at IS NULL"
+        f" AND ({order}.kind = '{NOTICE}' OR {order}.task_id IS DISTINCT FROM m.task_id))"
+    )
+
+
 def _left(*, repo: str, repo_id: str, number: str, key: str) -> str:
     """The SQL condition that the mode `coordinator` of the row `m` of `hub.task_mode` went off while the machine drove
     the pull request `(repo_id, number)` for its task (`_drove`), and that no notice or start of the pull request was
-    ordered or handed since (module docstring, "Left by the hub"), other than a retired notice, which told nobody
-    (`wakes.gone`); a retired start counts, since its new session never believed that the hub leads. By the index
-    `core_pull_order_head`."""
+    ordered or handed since (module docstring, "Left by the hub"), other than a retired one that told nobody
+    (`_told_nobody`); a retired start of the task itself counts. By the index `core_pull_order_head`."""
     return (
         f"m.mode = %(mode)s AND m.state = 'off' AND {_drove(repo=repo, number=number, key=key)}"
         f" AND NOT EXISTS (SELECT 1 FROM hub.core_pull_order o WHERE o.repo_id = {repo_id} AND o.number = {number}"
         " AND o.kind = ANY(%(kinds)s) AND (o.ordered_at >= m.changed_at OR o.delivered_at >= m.changed_at)"
-        f" AND NOT {wakes.gone('o')})"
+        f" AND NOT {_told_nobody('o')})"
     )
 
 
 def _word(*, order: str, repo: str, started: bool = False) -> str:
     """The SQL condition that the row `order` of `hub.core_pull_order` carries the word to a resting session that the
     hub stopped leading (module docstring, "Left by the hub"): the first notice or start of its pull request since the
-    mode `coordinator` of its task went off while the machine drove it (`_left`, whose end this order is), when it is
-    a notice, with `started` also when it is a start; `repo` the SQL expression of the repository's name. By the primary
-    key of `hub.task_mode` and the index `core_pull_order_head`."""
+    mode `coordinator` of its task went off while the machine drove it (`_left`, whose end this order is), without the
+    retired ones that told nobody (`_told_nobody`), when it is a notice, with `started` also when it is a start; `repo`
+    the SQL expression of the repository's name. By the primary key of `hub.task_mode` and the index
+    `core_pull_order_head`."""
     kinds = f"'{NOTICE}', '{START}'" if started else f"'{NOTICE}'"
     return (
         f"({order}.kind IN ({kinds}) AND EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = {order}.task_id"
@@ -406,7 +419,7 @@ def _word(*, order: str, repo: str, started: bool = False) -> str:
         f" OR m.driver_state -> '{coordinator.OTHERS}' -> ({repo} || '#' || {order}.number) IS NOT NULL)"
         f" AND {order}.ordered_at >= m.changed_at AND NOT EXISTS (SELECT 1 FROM hub.core_pull_order x"
         f" WHERE x.repo_id = {order}.repo_id AND x.number = {order}.number AND x.kind IN ('{NOTICE}', '{START}')"
-        f" AND x.id <> {order}.id AND NOT {wakes.gone('x')} AND ((x.ordered_at >= m.changed_at"
+        f" AND x.id <> {order}.id AND NOT {_told_nobody('x')} AND ((x.ordered_at >= m.changed_at"
         f" AND (x.ordered_at, x.id) < ({order}.ordered_at, {order}.id))"
         f" OR (x.delivered_at >= m.changed_at AND x.delivered_at <= {order}.ordered_at)))))"
     )
