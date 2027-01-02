@@ -7246,7 +7246,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     Audit: the generic row of the request
 - Endpoint: `POST /v1/device/sign-in-places`
   - Right: an active device; a login counts only for the device its request is addressed to
-  - Request → Response: `{memory_available_mib,sign_ins:[{id,kind,running}],after?,more?}` → `{places:[{id,admitted,place,expires_at}]}`: the device reports every automatic sign-in it holds (`kind` `request` for a login a person asked for, `renewal` for its own) and its free memory, and the hub decides which of them run (05-runner.md §11.3, `agent_hub.requests.places`).
+  - Request → Response: `{memory_available_mib,sign_ins:[{id,kind,running}],after?,more?}` → `{places:[{id,admitted,place,expires_at}]}`: the device reports the automatic sign-ins it holds (`kind` `request` for a login a person asked for, `renewal` for its own, only of an older runner) and its free memory, and the hub decides which of them run (05-runner.md §11.3, `agent_hub.requests.places`).
     The report is the whole list, so a sign-in it does not name has ended.
     One that was admitted and is still reported as not running never heard of it, so it is decided again with its full 15 minutes.
     One report names at most 5,000 sign-ins; a longer list comes in several, the logins a person asked for first, then the renewals, each by ascending `id`.

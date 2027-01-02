@@ -396,7 +396,7 @@
 - kind: threshold
 - decides: `url_wait` 30 s, `prompt_wait` 30 s, `token_wait` 60 s, `code_margin` 5 s, `page_timeout` 30 s, `mail_poll` 5 s, `mail_wait` 600 s, `mail_turn_hold` 11 s, `mail_from`, `verify_wait` 180 s, and the mapping of the program's outcome to `timeout`, `code_invalid`, `login_cli_failed`, `token_invalid`.
   No login container starts with less than 512 MiB free (`LAST_MIB`, a plain bound of the device's memory).
-  How many automatic logins run at once and in which order the others follow the hub decides (`agent_hub.requests.places`); the device reports them and its free memory.
+  How many automatic logins a person asked for run at once and in which order the others follow the hub decides (`agent_hub.requests.places`); the device reports them and its free memory.
 - inputs: code constants; the program found in the service `PATH`.
 - hub knows today: only the request's 15-minute lifetime.
 - two devices differ: with different releases a login times out on one device and succeeds on another; a device without the login program fails `login_cli_failed`.

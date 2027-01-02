@@ -31,8 +31,8 @@ it confirmed (`automation.confirm`), as an `automatic` `program.login` would:
 - any other failure (`LOGIN_AUTOMATION` off, no sandbox, a page that is not as expected, no mail in time, the program
   failed, the write refused) is `login_failed`; a missing mailbox is `mailbox_missing` before anything starts.
 
-Several records may be due at once, and each login holds a browser of its own, so each waits for a place like a login a
-person asked for (`login.slots`). Which of them run the hub decides, and there a renewal comes after those.
+The login starts at once and asks the hub for no place. How often the platform makes one, and that the own logins of a
+device run one after the other, `quota.own_logins` says.
 
 `login` answers `renewed` or the blocker. It logs `runner.unattended started|renewed|failed id=… reason=…`, never a
 token, code, URL, address or password. The temporary directory and the sandbox are removed on every path.
@@ -51,7 +51,7 @@ from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.credentials.subscriptions import Subscription
 from agent_runner.crypto.ids import uuid7
-from agent_runner.login import automation, slots
+from agent_runner.login import automation
 from agent_runner.login.automation import AutomationFailed, DeviceCode, Plan, mailbox_fields
 from agent_runner.login.pages import Page
 from agent_runner.login.program_login import ProgramLogin
@@ -228,12 +228,10 @@ async def _run(context: Any, item: Subscription, plan: Plan) -> str:
 
 
 async def _outcome(context: Any, item: Subscription, job: Job, plan: Plan) -> str:
-    """`_run` without the check for humans: the login waits for its place (`login.slots`) and then runs."""
-    sign_in = slots.SignIn(job.id, slots.RENEWAL, lambda text: _line(context, f"{text} id={item.id}"))
+    """`_run` without the check for humans."""
+    _line(context, f"started id={item.id}")
     try:
-        async with slots.place(context, sign_in):
-            _line(context, f"started id={item.id}")
-            await LOGINS[BY_KIND[item.kind].family](context, item, job, plan)
+        await LOGINS[BY_KIND[item.kind].family](context, item, job, plan)
     except AutomationFailed as failed:
         return failed.answer
     except LoginFailed as failed:
