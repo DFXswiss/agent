@@ -1265,6 +1265,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the newest version of a record a device could not open, counted for an hour by the election of the"
             " measuring device alone (migration 20261228114003_renewal_claim)",
         ),
+        "sign_in_place": (
+            "3c",
+            "which automatic sign-ins of a device run or wait now, written anew by its next report; the login itself is"
+            " its device request with every transition in the audit, or a version of the record (migration"
+            " 20270102090112_sign_in_places)",
+        ),
         "ci_wait": (
             "3c",
             "a lease of 60 s: when a CI controller last asked for room and found none, renewed by its next question;"
@@ -2031,7 +2037,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never deleted; released_at is set once when its operation fails or expires (ADR-1145,"
             " 20261214181503_review_claims, operations/reviews.py)",
         ),
-        "device_request": ("kept", "never deleted; its state moves forward"),
+        "device_request": (
+            "kept",
+            "never deleted; its state moves forward, and the expiry of a login that waits for its place moves with the"
+            " wait (agent_hub.requests.places)",
+        ),
         "device_response": ("kept", "never deleted or changed"),
         "request_binding": (
             "kept",

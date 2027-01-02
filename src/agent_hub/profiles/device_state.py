@@ -22,8 +22,10 @@ the hub decided the device applies beyond the types (`model.applied`), each fiel
 `brief` and `children_at_hub` - for the built-in `task_orchestrator` `["Edit", "NotebookEdit", "Write"]`,
 `"orchestrator_session"` and `true`. The hub computes that profile only for the main session of a task handled by an
 orchestrator session, so that session gets them and none of its children does; runner and guest apply them without
-knowing the name. An older runner refuses unknown fields of a profile (it would fail the whole section), so it gets the
-profile without them; its guest still decides by the name, as before this change (ADR-1012 section 2).
+knowing the name. A profile that may open or change a pull request carries `children_at_hub` alone
+(`model.orders_reviews`), so its runner leaves the reviewer it orders to the hub's check as well. An older runner
+refuses unknown fields of a profile (it would fail the whole section), so it gets the profile without them; its guest
+still decides by the name, as before this change (ADR-1012 section 2).
 
 The section's presence tells a runner that this hub knows profiles; a runner without it (an older hub) knows none.
 """
