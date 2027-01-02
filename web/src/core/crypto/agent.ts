@@ -33,7 +33,9 @@
 //   "v"})`, signed once by the user's identity (`signCert`); every verifier checks it under the user's signing key
 //   from its verified log (`verifyCert`, `certVersion`). `gen` >= 1 is the generation the hub counts per user. `v` is
 //   2 (`CERT_VERSION`, ADR-432) for every certificate issued now, valid in a log only where its agent is added
-//   `alongside`; `v: 1` (`CERT_VERSION_REPLACING`, ADR-082) stays valid in both forms of the entry.
+//   `alongside`; `v: 1` (`CERT_VERSION_REPLACING`, ADR-082) stays valid in both forms of the entry. `v: 3`
+//   (`CERT_VERSION_ACCESS`, ADR-4880) also names the kind of access, `"access": "full"|"session"` (`certAccess`); an
+//   older certificate names none and proves none.
 // - `sealUser`/`openUser`: the agent's anchor, the user's public keys and the certificate, sealed like the identity
 //   (`k` from `r`, AES-GCM inner with AAD = info, HPKE outer) with `info = P || "agent-user\0" || ids` and the
 //   plaintext `canonical({"cert","kem","sig"})` (exact keys, canonical, else `header_invalid`).
@@ -41,13 +43,17 @@
 //   device that executes an orchestrator session over the fingerprint of the keys the session drew (ADR-082 §6.2).
 // - `orchestratorHandoverText`: `P || "orchestrator-handover\0" || canonical({"ct","pairing","session"})`, signed by
 //   the task owner's identity over the handover sealed to that session (`signText`, ADR-082 §9.8).
+// - `actText`: `P || "agent-act\0" || canonical({"act","agent","challenge","content","expires","person","target",
+//   "v"})`, signed by an agent with full access where its person makes a gesture (ADR-4880).
+// - `actTarget`: `<org>/<name>`, the target of an act that belongs to an organization, so the signature names the
+//   organization and holds in no other one.
 import { b64uDecode, b64uEncode } from '../encoding/b64u';
 import { concat, equalBytes } from '../encoding/bytes';
 import { bodyJson, canonical, parseJson } from '../encoding/json';
 import * as aead from './aead';
 import { bundlePlaintext, parseBundlePlaintext } from './bundle';
-import { type CryptoError, type ErrorCode, fail } from './errors';
-import { b64uBytes, requireInt, requireKeys, uuid } from './fields';
+import { CryptoError, type ErrorCode, fail } from './errors';
+import { b64uBytes, requireInt, requireKeys, time, uuid } from './fields';
 import * as hpke from './hpke';
 import { hkdf, hkdfAesKey } from './kdf';
 import {
@@ -407,6 +413,12 @@ export const CERT_VERSION = 2;
 export const CERT_VERSION_REPLACING = 1;
 /** Every known certificate version, the current one first. */
 export const CERT_VERSIONS: readonly number[] = [CERT_VERSION, CERT_VERSION_REPLACING];
+/** The form that also names the kind of access the user gives the agent (ADR-4880). */
+export const CERT_VERSION_ACCESS = 3;
+/** The kinds of access: `full` (the agent may do everything its user may) and `session` (an agent made from a session
+ *  keeps the limits of a session). */
+export const ACCESS = ['full', 'session'] as const;
+export type AgentAccess = (typeof ACCESS)[number];
 /** The highest certificate generation. */
 export const MAX_GEN = 2 ** 31 - 1;
 const PUB_KEYS = ['kem', 'sig'];
@@ -433,10 +445,20 @@ export interface CertFields {
 }
 
 /** The text the user's identity signs to make `pub` the keys of its agent, in the form `version` (`header_invalid` if
- *  malformed or of an unknown version). */
-export function certText(f: CertFields, version: number = CERT_VERSION): Uint8Array<ArrayBuffer> {
-  if (!CERT_VERSIONS.includes(version)) fail('header_invalid');
+ *  malformed or of an unknown version). `access` is the kind `CERT_VERSION_ACCESS` names: required there, refused in
+ *  every other version (`header_invalid`). */
+export function certText(
+  f: CertFields,
+  version: number = CERT_VERSION,
+  access: string | null = null,
+): Uint8Array<ArrayBuffer> {
+  const known =
+    version === CERT_VERSION_ACCESS
+      ? (ACCESS as readonly (string | null)[]).includes(access)
+      : CERT_VERSIONS.includes(version) && access === null;
+  if (!known) fail('header_invalid');
   const fields = {
+    ...(access === null ? {} : { access }),
     agent: uuid(f.agent),
     gen: requireInt(f.gen, 1, MAX_GEN),
     pub: publicKeysOf(f.pub),
@@ -447,8 +469,49 @@ export function certText(f: CertFields, version: number = CERT_VERSION): Uint8Ar
 }
 
 /** The certificate (b64u Ed25519 signature) by the user's signing key, in the current form unless `version`. */
-export async function signCert(userSig: CryptoKey, f: CertFields, version: number = CERT_VERSION): Promise<string> {
-  return b64uEncode(await ed25519Sign(userSig, certText(f, version)));
+export async function signCert(
+  userSig: CryptoKey,
+  f: CertFields,
+  version: number = CERT_VERSION,
+  access: string | null = null,
+): Promise<string> {
+  return b64uEncode(await ed25519Sign(userSig, certText(f, version, access)));
+}
+
+/** The kind of access a certificate text names (`certText`): what a client shows its user before the signature is read
+ *  from exactly the bytes it signs, never from an answer of the hub (ADR-4880); null for a form that names none. */
+export function certTextAccess(text: Uint8Array): AgentAccess | null {
+  const label = L.label(L.LABEL_AGENT_CERT);
+  if (!equalBytes(text.subarray(0, label.length), label)) fail('header_invalid');
+  const fields = parseJson(text.subarray(label.length)) as Record<string, unknown>;
+  if (fields.v !== CERT_VERSION_ACCESS) return null;
+  return ACCESS.find((kind) => kind === fields.access) ?? fail('header_invalid');
+}
+
+/** The kind of access `cert` proves: the kind the user signed (`CERT_VERSION_ACCESS`), null for the user's signature
+ *  over an older form, which names none; `signature_invalid` for neither, `header_invalid` for malformed fields or a
+ *  malformed signature. */
+export async function certAccess(userSigPub: Uint8Array, cert: unknown, f: CertFields): Promise<AgentAccess | null> {
+  for (const access of ACCESS) if (await certNames(userSigPub, cert, f, access)) return access;
+  await verifyCert(userSigPub, cert, f);
+  return null;
+}
+
+/** Whether `cert` is the user's signature over the certificate of exactly this kind of access. */
+export async function certNames(
+  userSigPub: Uint8Array,
+  cert: unknown,
+  f: CertFields,
+  access: string,
+): Promise<boolean> {
+  const text = certText(f, CERT_VERSION_ACCESS, access);
+  try {
+    await ed25519VerifyB64u(userSigPub, cert, text);
+  } catch (error) {
+    if (error instanceof CryptoError) return false;
+    throw error;
+  }
+  return true;
 }
 
 /** The first of `versions` under whose `certText` `cert` is the user's signature (`userSigPub`, raw);
@@ -544,6 +607,51 @@ export function orchestratorHandoverText(ct: unknown, pairingId: unknown, sessio
   b64uDecode(ct);
   const fields = { ct: ct as string, pairing: uuid(pairingId), session: uuid(sessionId) };
   return concat(L.label(L.LABEL_ORCHESTRATOR_HANDOVER), canonical(fields));
+}
+
+/** The version inside the statement of an act an agent proves with its own key (ADR-4880). */
+export const ACT_VERSION = 1;
+const CONTENT_BYTES = 32;
+const ACT_NAME = /^[a-z][a-z0-9_]{0,63}$/;
+const ACT_TARGET = /^[!-~]{1,256}$/;
+
+/** The fields of `actText`; `content` is the SHA-256 of what the act does exactly. */
+export interface ActFields {
+  readonly act: string;
+  readonly agentId: string;
+  readonly challenge: Uint8Array;
+  readonly content: Uint8Array;
+  readonly expires: string;
+  readonly person: string;
+  readonly target: string;
+}
+
+/** The statement an agent with full access signs with its own key where a person makes a gesture. */
+export function actText(f: ActFields): Uint8Array<ArrayBuffer> {
+  if (!ACT_NAME.test(f.act) || !ACT_TARGET.test(f.target)) fail('header_invalid');
+  const fields = {
+    act: f.act,
+    agent: uuid(f.agentId),
+    challenge: b64uEncode(requireRaw(f.challenge, CHALLENGE_BYTES)),
+    content: b64uEncode(requireRaw(f.content, CONTENT_BYTES)),
+    expires: time(f.expires),
+    person: uuid(f.person),
+    target: f.target,
+    v: ACT_VERSION,
+  };
+  return concat(L.label(L.LABEL_AGENT_ACT), canonical(fields));
+}
+
+const ACT_TARGET_NAME = /^[!-~]{1,219}$/;
+
+/**
+ * The target `<org>/<name>` of an act that belongs to the organization `org` (`header_invalid` for a malformed part).
+ * `actText` has no field for the organization, so the target carries it: the one who asks for the act and the one who
+ * verifies it both build the target here, the verifier from the organization it decides for.
+ */
+export function actTarget(org: unknown, name: unknown): string {
+  if (typeof name !== 'string' || !ACT_TARGET_NAME.test(name)) fail('header_invalid');
+  return `${uuid(org)}/${name}`;
 }
 
 /** The b64u Ed25519 signature of `key` over `text`. */

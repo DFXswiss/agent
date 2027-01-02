@@ -15,6 +15,7 @@ and a request without an admin get nothing. No central executor and no relay exi
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from datetime import timedelta
@@ -2475,10 +2476,11 @@ def _stored_request(studio: Studio, sender: Any, *, org: bool) -> UUID:
     request_id, now = UUID(uuid7()), studio.hub.clock()
     studio.execute(
         "INSERT INTO hub.device_request (id, user_id, device_id, kind, state, envelope, created_at, expires_at, org_id)"
-        " VALUES (%s, %s, %s, 'program.login', 'pending', 'sealed', %s, %s + interval '15 minutes', %s)",
+        " VALUES (%s, %s, %s, 'program.login', 'pending', %s, %s, %s + interval '15 minutes', %s)",
         request_id,
         sender.id,
         studio.scene.device.id,
+        json.dumps({"header": {"user": str(sender.id), "follows": ""}}),
         now,
         now,
         studio.org if org else None,
