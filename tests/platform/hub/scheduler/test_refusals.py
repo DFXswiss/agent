@@ -71,6 +71,8 @@ def ended(desk: Desk) -> list[datetime | None]:
 @pytest.fixture
 def alone(desk: Desk) -> Desk:
     """One device online, which reports its figures."""
+    # a heartbeat counts only for a device bound to its organization, as an enrollment stores it
+    desk.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", desk.org, desk.scene.device.id)
     desk.offline(desk.scene.other_device)
     desk.online(desk.scene.device, REPORT)
     return desk

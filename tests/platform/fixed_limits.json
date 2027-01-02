@@ -6911,6 +6911,7 @@
    "/$defs/device_storage_notice/properties/held_vms/anyOf/0/properties/reasons/maxItems": "answer",
    "/$defs/device_task_mode/properties/turns/anyOf/0/properties/quiet_operations/maxItems": "answer",
    "/$defs/device_task_mode/properties/version/maximum": "integer",
+   "/$defs/device_vm_refusal/properties/need_mib/maximum": "integer",
    "/$defs/direct_message_header/properties/keys/maxProperties": "answer",
    "/$defs/epoch/maximum": "integer",
    "/$defs/error/properties/detail/properties/allowed_methods/maxItems": "answer",
@@ -6953,6 +6954,7 @@
    "/$defs/test_vm_device/properties/test_vm_cpus/maxItems": "answer",
    "/$defs/vault_ssh_keys/maxItems": "answer",
    "/$defs/vault_vm_items/maxItems": "answer",
+   "/$defs/vm_refusal_reported/properties/need_mib/maximum": "integer",
    "/$defs/vm_upgrade/properties/holds/maxItems": "answer",
    "/$defs/vm_upgrade/properties/sessions/maxItems": "answer",
    "/$defs/work_seconds/maximum": "time"
