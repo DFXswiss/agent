@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-step-confirmation.response.json",
+  "title": "GET /v1/me/step-confirmations/{confirmation_id} response",
+  "description": "Body of a successful response to GET /v1/me/step-confirmations/{confirmation_id} (ADR-1750 gap G1, feature step_confirmation, contracts/changes/STEP-CONFIRMATION-STATE.md): the state of one confirmation of the caller, also of one that left the list of the open ones; 404 not_found for another user's and for an unknown one.",
+  "type": "object",
+  "properties": {
+    "confirmation_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "open",
+        "confirmed",
+        "declined",
+        "expired",
+        "used"
+      ],
+      "description": "by the hub's clock, the first that holds: used (it admitted its one request), expired (its time is over, whatever the person decided), confirmed or declined (the person's decision), open (undecided)"
+    },
+    "expires_at": {
+      "$ref": "../common.json#/$defs/time"
+    }
+  },
+  "required": [
+    "confirmation_id",
+    "state",
+    "expires_at"
+  ],
+  "additionalProperties": false
+}

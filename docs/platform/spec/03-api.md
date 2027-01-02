@@ -386,6 +386,10 @@ The hub is operated as exactly one process
 - Endpoint: `POST /v1/me/step-confirmations/search`
   - Right: as for the read
   - Request → Response: `{q, sort?, before?, limit?}` → one page of the read without `total`: the confirmations whose method, route or target holds `q` (§1, contracts/changes/LISTS-VIEWS.md)
+- Endpoint: `GET /v1/me/step-confirmations/{confirmation_id}`
+  - Right: as for the read
+  - Request → Response: → `{confirmation_id, state, expires_at}` (contracts/changes/STEP-CONFIRMATION-STATE.md): the state of one confirmation of the caller, also of one that left the list; another user's or an unknown one `404 not_found`; read audit `read.me.step_confirmation`
+  - State: by the hub's clock the first that holds: `used` (it admitted its one request), `expired` (its time is over, whatever the person decided), `confirmed` or `declined` (the person's decision), `open`
 - Endpoint: `POST /v1/me/step-confirmations/{confirmation_id}/confirm`
   - Right: user, a browser session only (an entry of `agents.scope.EXCEPTIONS`; for an agent with full access a defect to be opened, ADR-4749 section 4, A10)
   - Request → Response: `{assertion}` (a fresh assertion over the challenge of `POST /v1/me/recovery/begin`, checked as for `register/begin {add:true}`) → the confirmation with `outcome` `confirmed`; another user's or an unknown one `404 not_found`, a decided or expired one `409 conflict`;

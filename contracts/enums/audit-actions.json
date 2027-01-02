@@ -2142,6 +2142,10 @@
       "group": "read"
     },
     {
+      "action": "read.me.step_confirmation",
+      "group": "read"
+    },
+    {
       "action": "read.mailbox",
       "group": "read"
     },

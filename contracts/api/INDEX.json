@@ -4650,6 +4650,25 @@
       "owner": "LISTS-VIEWS"
     },
     {
+      "method": "GET",
+      "path": "/v1/me/step-confirmations/{confirmation_id}",
+      "name": "me-step-confirmation",
+      "section": "4.1",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "confirmation_id": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/me-step-confirmation.request.json",
+      "response": "api/me-step-confirmation.response.json",
+      "read_resource": "me.step_confirmation",
+      "streaming": false,
+      "owner": "STEP-CONFIRMATION-STATE"
+    },
+    {
       "method": "POST",
       "path": "/v1/me/step-confirmations/{confirmation_id}/confirm",
       "name": "me-step-confirmation-confirm-post",
