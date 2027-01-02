@@ -13,7 +13,6 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.audit import chain
 from agent_hub.crypto.encoding import format_time
 from agent_hub.failover import sweep
 from agent_hub.operations import jobs, waiting
@@ -173,13 +172,13 @@ def test_a_start_is_judged_by_the_time_its_push_was_stored(
     """Review 1 of #4842: while the push waits for its turn and its locks the operation passes the limit and a pass
     counts it; judged by the receive time, its start began no pass and the figure stayed too high."""
     operation = ops.decide(ops.session()[1])[0]
-    real = chain.append_audit
+    real = handlers_operation.operation_row_sent
 
     def waited(*args: Any, **named: Any) -> Any:
         ops.hub.clock.advance(10)
         return real(*args, **named)
 
-    monkeypatch.setattr(handlers_operation, "append_audit", waited)
+    monkeypatch.setattr(handlers_operation, "operation_row_sent", waited)
     ops.hub.clock.advance(115)
     assert ops.step(operation, "executing") == [(1, "ok", None)]
     assert begun == [waiting.GATHER_SECONDS]

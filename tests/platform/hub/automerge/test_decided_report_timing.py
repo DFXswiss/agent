@@ -70,7 +70,7 @@ def test_the_report_that_decides_many_links_stays_below_the_maximum(
 
 
 @pytest.mark.timing
-def test_the_report_of_a_workgroup_that_is_not_judged_stays_below_100_ms(
+def test_the_report_of_a_workgroup_that_is_not_judged_stays_below_the_maximum(
     checkpoints: Checkpoints,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,

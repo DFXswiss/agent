@@ -269,7 +269,7 @@ def test_an_omitted_run_without_jobs_is_recorded_and_passes(ops: Ops) -> None:
 @as_before
 def test_with_the_switch_off_the_field_is_ignored_and_nothing_is_stored(ops: Ops) -> None:
     """While `pull_records` or `pull_records_local_ci` is off the comment is decided and answered as before, with or
-    without the field and whatever `records_decide` says, and its audit row names nothing of H3g."""
+    without the field and whatever `records_decide` says, and no audit row names anything of H3g."""
     task, session = ops.session()
     seed(ops, task)
     body = report(ops, session)
@@ -278,7 +278,7 @@ def test_with_the_switch_off_the_field_is_ignored_and_nothing_is_stored(ops: Ops
     assert told(ops.register(report(ops, session, head_sha="b" * 40)).json()) == PLAIN
     assert told(ops.register(report(ops, session, number=8)).json()) == PLAIN
     assert records(ops) == []
-    assert audited(ops) == [("operation.accepted", None)] * 3
+    assert audited(ops) == []  # a plain acceptance leaves no row of its own (ADR-063 section 4)
 
 
 @records_decide
@@ -366,7 +366,7 @@ def test_a_comment_without_the_field_is_decided_as_before_in_the_three_states(op
     seed(ops, task)
     assert told(ops.register(ops.request(session, TYPE)).json()) == PLAIN
     assert records(ops) == []
-    assert audited(ops) == [("operation.accepted", None)]
+    assert audited(ops) == []  # a plain acceptance leaves no row of its own (ADR-063 section 4)
 
 
 @three_states

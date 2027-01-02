@@ -4,8 +4,9 @@ review.
 <!-- switch: records_decide -->
 
 - First look whether the head needs a review at all (DFXswiss/agent ADR-2930): the hub carries both records over to a
-  head that only takes the working branch (`develop` or the default branch) in and leaves the pull request's own change
-  as it was reviewed.
+  head that only takes the working branch (`develop` or the default branch) in without a change made by hand, also when
+  the merge touches files the pull request changes.
+  Where it carries nothing over to such a clean merge, name that in your answer as a defect of the hub.
   A CSV file is no change: a head whose new commits change nothing but CSV files keeps both records as well, with or
   without such a merge.
   It compares a new head within seconds, and the page of the pull request names the carried review; such a head needs

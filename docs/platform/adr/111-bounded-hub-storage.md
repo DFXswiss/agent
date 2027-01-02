@@ -11,6 +11,8 @@ hand, each with a placeholder.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the bound of the runner's log (`LOG_MAX_MIB`) is the hub's `log_max_mib` and the checkpoint interval (`CONTEXT_INTERVAL_SECONDS`) the hub's `context.interval_s`, sent in the device state's `decisions`.
 Amended by [ADR-3022](3022-what-the-hub-stops-keeping.md) (2026-12-26): the archive of removed context chunks keeps 72 hours, and `session.hook` and `platform.read` stay 14 days.
 Corrected 2026-12-27 (pull request #3401): the token files of the operator are no subscriptions any more ([ADR-538](538-a-runner-is-only-hardware.md) section 5a), so they add no readings and no samples.
+Amended by [ADR-5898](5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (2027-01-02, rule [E-112](../KONZEPT.md#e-112)) for the target design: the local files of a session are stored centrally, each once, outside the hub database; what git holds is kept as a reference, and git data lies in the Git mirror.
+Section 1 describes the built state until steps 8, 9 and 10 of ADR-5898 are merged.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67)
 - Deviates from DESIGN.md: no
@@ -271,6 +273,8 @@ back through history, stays in it.)
 The audit table (224 MB, 300 000 rows) is the hub's record and stays; nothing is
 changed.
 Its growth is one row per distinct read in five minutes, not per request.
+Update (ADR-063 §3, amendment of 2027-01-01): the repeats of an answered read are counted per hour, so its growth is one row per distinct answered read in an hour and one count.
+The query fingerprint stays part of the read key, so which pages and filters were read stays visible.
 
 ### 6. Measured (part 2)
 Measured before E-66: since section 7 `test_measured_sizes` applies only the class `terminal` (formerly the phase `terminal`) and asserts that the
@@ -360,7 +364,7 @@ Expected growth per day of what is now kept
   - Bytes per day: about 0.2 KB per signed request, kept for ever and exported with the owner of its key
   - Basis: every signed request inserts one nonce (`agent_hub/auth/gate.py:146` → `agent_hub/http/nonces.py:26-35`), which moves to the archive 600 s later;
     row from the column list: tuple header 24 B, `removed_seq` 8, `removed_at` 8, `seen_at` 8, `key_id` (`session.` and 32 hex, about 41 B), `nonce` (about 23 B) plus the primary key and the `(owner_kind, owner_id)` index plus `owner_kind`/`owner_id`, about 0.2 KB.
-    The repository has no count of signed requests: the audit (300 000 rows, 224 MB, section 5) is no proxy, because it writes one `read.<resource>` row per distinct read in 300 s and none for most writes of a device
+    The repository has no count of signed requests: the audit (300 000 rows, 224 MB, section 5) is no proxy, because it writes one `read.<resource>` row per distinct read in 300 s (since ADR-063 §3, amendment of 2027-01-01: per hour when it was answered) and none for most writes of a device
 - Table (what writes): `row_history`: `usage_counter` (`context_used_tokens` and the other latest values)
   - Rows per day: at most 8 640 per session that makes requests all day
   - Bytes per day: at most 2.9 MB per such session

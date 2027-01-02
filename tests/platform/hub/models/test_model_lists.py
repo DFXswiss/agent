@@ -2162,3 +2162,67 @@ def test_a_near_time_the_sweep_stores_wakes_the_named_job_at_the_commit_of_its_r
     assert woken == [committed]
     # the pass went on after it, with the pause of that row and of every pair that followed
     assert keys.hub.clock() > committed
+
+
+def test_a_nearer_time_stored_for_a_pair_the_running_pass_stored_is_computed_by_that_pass(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The named job stored the row of a pair in its running pass, and during its pause the row of that pair is
+    stored anew with a time that comes 0.07 s later, as the sweep stores it. The pass judges the pair by the time its
+    stored row names now: it computes the pair again when that time has come, before what is left of its batch (red
+    before: the pass judged it by the time of the row it had stored itself and left the pair to the next pass)."""
+    mine = _concerned(keys, keys.org)
+    assert len(mine) > 2
+    _settled(keys)
+    job = lists.Named()
+    monkeypatch.setattr(lists, "next_pass", lambda _name, _seconds: None)
+    computed = _computing(monkeypatch)
+    soon = keys.hub.clock() + timedelta(seconds=0.07)
+    nearer = "UPDATE hub.org_model_list SET due_at = %s WHERE org_id = %s AND user_id = %s"
+
+    def pause(seconds: float) -> None:
+        if len(computed) == 1:
+            keys.execute(nearer, soon, *mine[0])
+            lists.NEAREST.note(soon)  # what the sweep does at the commit of such a row, with its wake
+        keys.hub.clock.advance(seconds)
+
+    lists.on_moved(SIGNAL, {"org": keys.org})
+    assert job(keys.hub, sleep=pause) == len(mine) + 1
+    # the first pair, the second one, then the time has come: the first pair again, and what is left of the batch
+    assert computed[:3] == [mine[0], mine[1], mine[0]]
+    assert sorted(computed[3:]) == mine[2:]
+    at = "SELECT computed_at FROM hub.org_model_list WHERE org_id = %s AND user_id = %s"
+    assert keys.rows(at, *mine[0]) == [(soon,)]
+
+
+def test_the_pairs_a_job_leaves_out_are_bounded_and_a_pair_beyond_the_bound_is_due_again(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every pair fails in one pass. The job leaves out the pairs that failed last, at most `MOST_LEFT_OUT`, and a
+    pair beyond that number is due for its retry in the next pass, so nothing is lost with it (red before: the pairs
+    a job left out had no bound)."""
+    pairs = _pairs(keys)
+    assert len(pairs) >= 4
+    monkeypatch.setattr(lists, "MOST_LEFT_OUT", 2)
+    tried: list[Pair] = []
+
+    def compute(_connection: Any, org: UUID, user: UUID, _shared: lists.Shared) -> Json:
+        tried.append((org, user))
+        raise ValueError("no list")
+
+    monkeypatch.setattr(lists, "compute", compute)
+    job = lists.Pass()
+    assert _pass(keys, job) == 0
+    assert sorted(tried) == pairs
+    assert list(job.failed) == tried[-2:]
+    left = set(job.failed)
+    del tried[:]
+    # at once, within the minute a failed pair is left out: the pairs beyond the bound are retried, those two are not
+    assert _pass(keys, job) == 0
+    assert sorted(tried) == sorted(set(pairs) - left)
+    assert len(job.failed) == 2
+    # the values of the statements name the pairs a job leaves out, each once and in one order
+    assert lists.left_out([pairs[0], pairs[1]]) == {
+        "left_orgs": [pairs[0][0], pairs[1][0]],
+        "left_users": [pairs[0][1], pairs[1][1]],
+    }
