@@ -146,11 +146,12 @@ def told_of(two: Two, answer: list[dict[str, Any]]) -> None:
     two.scene.run(5)
 
 
-def settled(two: Two) -> None:
-    """Pull request 11 holds the red status of a heavy check, and both readers have read it with the passed run 22."""
+def settled(two: Two, answer: list[dict[str, Any]] | None = None) -> None:
+    """Pull request 11 holds the red status of a heavy check, and both readers have read it with the passed run 22, or
+    with `answer`, whose runs passed."""
     scene = two.scene
     pull = scene.github.repos[NAME].pulls[11]
-    pull.contexts, pull.rollup = run_22("SUCCESS", 1), "FAILURE"
+    pull.contexts, pull.rollup = answer or run_22("SUCCESS", 1), "FAILURE"
     for _ in range(5):
         two.both()
     heavy_facts(scene, pull.head_sha)
@@ -380,13 +381,74 @@ def test_an_awaited_result_outlasts_a_takeover_by_a_process_that_reconciled_befo
     assert kept(scene) == []
 
 
-def test_an_answer_is_not_stored_without_what_it_takes_back(two: Two, monkeypatch: pytest.MonkeyPatch) -> None:
-    """One transaction writes both: where the second part fails, the stored failure stays and the memory as well."""
+def test_an_awaited_result_outlasts_two_reads_that_overlap(two: Two, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #5749: the job's read began while the failure was awaited, the hub's read confirmed it meanwhile, and
+    the job's answer was outdated. It awaited the same as when it began, so it wrote nothing into the emptied row."""
+    scene = two.scene
+    settled(two)
+    for answer in (run_22("FAILURE", 2), run_22("SUCCESS", 1)):
+        told_of(two, answer)
+    assert kept(scene) == [(22, "failure")]
+    began = reader.Reader._before(scene.context, scene.repo(), 11)
+    told_of(two, run_22("FAILURE", 2))
+    assert (scene.pull(11, "ci"), kept(scene)) == (("failure",), [])
+    scene.github.repos[NAME].pulls[11].contexts = run_22("SUCCESS", 1)
+    change(scene, 11, "Changed without an event", event=False)
+    scene.clock.advance(60)
+    with monkeypatch.context() as patched:
+        patched.setattr(two.job, "_before", lambda *_: began)
+        reconciler.reconcile(scene.context)
+    assert scene.pull(11, "ci") == ("success",)
+    assert kept(scene) == [(22, "failure")]
+
+
+@pytest.mark.parametrize(("workflow", "awaited"), [("Nightly", []), ("CI", [(22, "failure")]), (None, [(22, "failure")])])
+def test_a_delivered_run_is_of_the_workflow_the_mirror_names(
+    two: Two, workflow: str | None, awaited: list[tuple[int, str]]
+) -> None:
+    """Review 2 of #5749: the delivery of the failed 22 named no workflow. As one of Nightly the listed 23 replaced it,
+    but beside 21 of CI nothing said so, and the pull request was read every ten minutes for good. As one of CI it is
+    missing in the answer. Where the mirror does not name its workflow, it is awaited, for it may be of either."""
+    scene = two.scene
+    settled(two, [ran(21, "SUCCESS"), LEFT])
+    head = scene.pull(11, "head_sha")[0]
+    with scene.writer.transaction():
+        for statement in (
+            "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_id, app_slug, status,"
+            " conclusion, fact_digest, seq, as_of, written_at, source, owner) SELECT 22, github_id, %(head)s, 'test',"
+            " 922, 15368, 'github-actions', 'completed', 'failure', sha256('f'), 1, %(now)s, %(now)s, 'delivery',"
+            " 'dfxswiss' FROM hub.core_repo WHERE id = %(repo)s",
+            "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, check_suite_id, status,"
+            " linked_numbers, fact_digest, seq, as_of, written_at, source, owner, workflow_name) SELECT 5, github_id,"
+            " %(head)s, 1, 922, 'completed', '{}', sha256('f'), 1, %(now)s, %(now)s, 'delivery', 'dfxswiss',"
+            " %(workflow)s FROM hub.core_repo WHERE id = %(repo)s",
+        ):
+            values = {"head": head, "now": scene.clock(), "repo": scene.repo().id, "workflow": workflow}
+            assert scene.writer.execute(statement, values).rowcount == 1
+    delivered(scene, head, 22, "failure")
+    told_of(two, [ran(21, "SUCCESS"), ran(23, "SUCCESS", "Nightly"), LEFT])
+    assert scene.pull(11, "ci") == ("success",)
+    assert kept(scene) == awaited
+    count = len(scene.github.queries)
+    for _ in range(3):
+        scene.clock.advance(600)
+        two.both()
+    assert bool(reads_of_11(scene, count)) == bool(awaited)
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_an_answer_is_not_stored_without_what_it_takes_back(
+    two: Two, monkeypatch: pytest.MonkeyPatch, known: bool
+) -> None:
+    """One transaction writes both: where the second part fails, the stored failure stays and the memory as well. Also
+    of a process that had no answer on the pull request yet: then it has none after it either."""
     scene = two.scene
     settled(two)
     told_of(two, run_22("FAILURE", 2))
     key = Key.pull(scene.repo().id, 11)
-    remembered = scene.reader.answers[key]
+    if not known:
+        del scene.reader.answers[key]
+    remembered = scene.reader.answers.get(key)
 
     def fails(*_: Any) -> None:
         raise RuntimeError("the connection is gone")
@@ -396,7 +458,8 @@ def test_an_answer_is_not_stored_without_what_it_takes_back(two: Two, monkeypatc
         with pytest.raises(RuntimeError, match="the connection is gone"):
             told_of(two, run_22("SUCCESS", 1))
     assert scene.pull(11, "ci") == ("failure",)
-    assert scene.reader.answers[key] == remembered
+    assert kept(scene) == []
+    assert scene.reader.answers.get(key) == remembered
 
 
 def test_an_awaited_result_outlasts_a_full_queue(two: Two, monkeypatch: pytest.MonkeyPatch) -> None:
