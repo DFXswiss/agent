@@ -54,7 +54,8 @@ Lock order of the writers of a pull request's links (stated here alone):
    writer that marks, re-roots or removes a link, or changes the time of a link that may be counted, takes it before
    it reads the links of the pull request: a device's link (`marked` with `aliases`, else `group`;
    `agent_hub.contexts.store.link_pr`, whose replacement of a person's link gives it a new time, then `settle`), an
-   involvement row with `aliases` (`marked`, `record`; `agent_hub.contexts.involvement.register`), `POST
+   involvement row with `aliases` (`marked`, `record`; `agent_hub.contexts.involvement.register`) or of a creation or
+   an adoption (`group`; the creator's takes over the adoption's link, `store.take_adopted`), `POST
    .../pr-links/same` (`record`) and a person's unlink (`hold`, `agent_hub.contexts.store.unlink`). So the set a
    writer reads cannot change before it commits: a link marked or re-rooted by another writer is committed before the
    read, never between the read and the delete or the mark.
@@ -67,9 +68,9 @@ Lock order of the writers of a pull request's links (stated here alone):
 4. The audit lock (`agent_hub.audit.chain`), after the rows (`agent_hub.contexts.watch._reread`). The outcome report
    takes it before the rows of its page, as every writer of a task's rows does (`agent_hub.sessions.taskstate`).
 
-A writer that changes no mark takes no workgroup lock: an involvement row without `aliases` (`new_link`), a person's
-new link and the outcome report add an unmarked link or a fact of a link, and never remove a link, change a mark or
-change the time of a stored link, so they cannot break the invariant.
+Any other writer that changes no mark takes no workgroup lock: an involvement row of another role without `aliases`
+(`new_link`), a person's new link and the outcome report add an unmarked link or a fact of a link, and never remove a
+link, change a mark or change the time of a stored link, so they cannot break the invariant.
 """
 
 from __future__ import annotations

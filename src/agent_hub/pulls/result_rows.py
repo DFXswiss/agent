@@ -18,9 +18,10 @@ for any pull request. As soon as it touches anything else, both reviews of its h
   that did not fail.
 
 The decisions read it in one place each: the facts of a head (`agent_hub.automerge.conditions.without_review`, which
-every assessment of the kept facts passes), the light checks the platform runs (`agent_hub.cicontrol.store.PULLS`) and a
-member's start of them (`agent_hub.cistart.store.PULL`). A review that was recorded for such a head all the same and
-names a defect still holds it.
+every assessment of the kept facts passes), the light checks the platform runs (`agent_hub.cicontrol.store.PULLS`), a
+member's start of them (`agent_hub.cistart.store.PULL`) and the obligation after a merge
+(`agent_hub.tasks.obligations.ROWS_ONLY`). A review that was recorded for such a head all the same and names a defect
+still holds it.
 """
 
 from __future__ import annotations

@@ -4653,8 +4653,8 @@ and status only and not retried; the notification stays in the app.
 - ADR-1892 (switch `org_subscriptions`): an active admin's `claude.login`, `mailbox.check` and `vnc.open` of an organization's subscription name the organization (`org_id`, and `owner` in the sealed body, also in every follow-up).
   They go to, are delivered to and stay with a device that holds the organization's key while the sender is an active admin (`store.serves`), and the device end of such a `vnc.open` tunnel is admitted by the same rule.
 - Endpoint: `GET /v1/vnc/{request}` (WebSocket)
-  - Right: user (owner) of an active `vnc.open` root, connecting with a key that acts as the one who signed that root: the user, or the user's agent for a root it sent itself (ADR-106 §3b).
-    Every other key of the user needs the person's pass below, and an agent paired to a platform session is refused.
+  - Right: user (owner) of an active `vnc.open` or `browser.operate` root, connecting with a key that acts as the one who signed that root: the user, or the user's agent for a root it sent itself (ADR-106 §3b).
+    Every other key of the user needs the person's pass below (`vnc.open` only), and an agent paired to a platform session is refused a `vnc.open`, not its own `browser.operate`.
     That agent's `POST /v1/device-requests` of the kind `vnc.open` is `403 forbidden` with `detail.reason` `human_only`, for the hosted orchestrator a defect to be opened like the join above (ADR-4749 section 4, D2 and D3)
   - Request → Response: the client's end of a VNC tunnel (ADR-106 §3): `{"type":"paired"}` once the device joined, then binary records relayed unchanged (end to end encrypted, at most 16 400 bytes each); refused before anything is relayed otherwise.
     The hub closes it with 1008 once the connecting key is revoked or its session ended (audit reason `key_ended`)
@@ -4670,6 +4670,11 @@ and status only and not retried; the notification stays in the app.
 A `vnc.open` (ADR-106) asks the device for a VNC connection to a screen that waits for a person; its tunnel joins the
 client's `GET /v1/vnc/{request}` and the device's `GET /v1/device/vnc/{request}` (§6.1) in the hub process's memory
 for at most the request's expiry, with the audit rows `vnc.connect` and `vnc.close {reason, seconds, bytes}`.
+
+A `browser.operate {session}` (ADR-5285; a slot of its own per request) asks the session's device for a conversation that operates the session's platform browser, 13-work-vm.md §13.4a.
+The device answers `{step: "operate", key}` and at the end `{step: "done", reason}` or `{step: "failed", code}`.
+It uses the same two endpoints and the same relay as `vnc.open`, with the audit rows `browser_operate.connect` and `browser_operate.close {reason, seconds, bytes}`.
+The hub sees and stores no step, page or file of it.
 
 A `terminal.attach {session, window, public_key}` (ADR-544, KONZEPT E-56; slot = the window) asks the session's
 device for the person's terminal on the session's tmux pane; its tunnel joins the person's
@@ -5570,11 +5575,13 @@ The catalogue, the ways of choosing and the drivers are specified in [18-working
 - Method and path: `PUT /v1/tasks/{task}/modes/{mode}`
   - Auth, right: browser, `wg:write` (`task:write`)
   - Answer: body `{}` → `{mode: task_mode}`; way `web` (browser) or `tool` (a person's agent); an agent paired in a session `403 mode_needs_instruction` unless it passes on a mode of its own task with `passes_on` to a task it created (way `inherited`); unknown mode `404`; needs off `409 mode_needs` with `detail.modes`; a repetition answers the record unchanged; audit `task.mode_on`;
-    the `task` frame and `reconcile {}` to the task's devices
+    the `task` frame and `reconcile {}` to the task's devices;
+    while another transaction holds the mode for longer than 0.25 seconds `503 unavailable` with `Retry-After: 1`, and nothing changed (ADR-1417)
 - Method and path: `DELETE /v1/tasks/{task}/modes/{mode}`
   - Auth, right: browser, `wg:write`
   - Answer: `{}`; also when off already; reason `person` (`session` for a session's agent); audit `task.mode_off`;
-    a session's agent never switches `coordinator` off while the task has an open pull request (`403 mode_stays_on`, ADR-1417)
+    a session's agent never switches `coordinator` off while the task has an open pull request (`403 mode_stays_on`, ADR-1417);
+    a held mode is answered `503 unavailable` as for the `PUT`
 - Method and path: `GET /v1/tasks/{task}/monitor` **(ADR-940)**
   - Auth, right: browser, `task:read`
   - Answer: `{monitor}` (`common.json#/$defs/monitor`): state (`off` while the mode is off or the task is closed: closing the task ends the monitor) and reason, interval, bounds, check version, last run, success and hit, the open hits by digest, wakes of the last hour, cost of the UTC day; a task with the mode on and no row yet shows the defaults and writes nothing;
@@ -6946,6 +6953,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     `sessions[].parent_elsewhere:true` with `child_prompts:[{operation_id,params_event_id,triggered_by}]` – a child the hub placed on this device for a parent on another device and its instructions the device has neither accepted nor refused yet, while their operation is `accepted` or `executing` (the `subagent.request` and the routed `subagent.instruct` operations;
     the device starts it although it did not ask for it; its model access is decided with its placement, §8.3), and with it `jobs:true` – the hub keeps a job of this child reported running (`jobs` of its `session_transition`; the device reports again while that differs from its own work VM jobs);
     `sessions[].parent_rests:true` (ADR-093 addendum PR-4761) – the parent of this `suspended` child and every ancestor rest and nobody is about to instruct it (05-runner.md §3.6 step 0): its device may end it before its outdated VM moves, also when the parent has no session on that device; left out otherwise;
+    `sessions[].jobs_below:true` (ADR-093 addendum PR-5503) – a job is reported running for a session at any depth below this `suspended` child, on any device: its device does not end it for the move of its VM, and `parent_rests` is left out; absent while no such job is reported;
     `remote_children:[{session_id,parent_session_id,state?,wait?,accepted?,refused?,setting_failure?}]` – children of this device's sessions placed on another device (until an hour after their end) with their state at the hub, the `subagent.instruct` operations the child's device accepted and those it refused for good (`refused:[{operation_id,code}]`, the device fails the operation with `code`),
     each while the parent's device has not completed the operation, and for a child that failed at its start because no model access serves the model it took from its owner's setting for subagents `setting_failure:{model_id,reason}` (ADR-1032 §3: the device fails the `subagent.request` with the sentence that names the setting, §8.3);
     `wait:{reason,since,until?}` names what a child between two turns waits for, since when and until which known time (a refused turn or a missing access, ADR-4686); it is absent when the hub knows no wait, and `get_subagent_result` then answers `unknown` while an instruction is open;
@@ -7020,7 +7028,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     A pull with either filter records no drained scopes.
     A runner names the kinds it reads and `heads=true` in every pull and sets the cursor of a drained scope to its head (05-runner.md §2.3)
 - Endpoint: `GET /v1/device/vnc/{request}` (WebSocket)
-  - Right: device_addressed: the device of an active `vnc.open` root
+  - Right: device_addressed: the device of an active `vnc.open` or `browser.operate` root
   - Request → Response: the device's end of a VNC tunnel (ADR-106 §3, §4.10): `{"type":"paired"}` once the owner's client joined, then binary records relayed unchanged
 - Endpoint: `GET /v1/device/terminal/{request}` (WebSocket)
   - Right: device_addressed: the device of an active `terminal.attach` root
@@ -7277,6 +7285,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
   - Right: device:wg
   - Request → Response: `{on, operation_id}` → `{mode: task_mode | null}`: the outcome of an `accepted`/`executing` `task.mode` of this task that the calling device registered (else `404`); on needs the operation's `triggered_by` with `wg:write` (`403`), who becomes `chosen_by` (way `sentence`); `409 mode_needs`;
     off for `coordinator` while the task has an open pull request is `403 mode_stays_on` (ADR-1417);
+    while another transaction holds the mode for longer than 0.25 seconds `503 unavailable` with `Retry-After: 1`, and nothing changed;
     audit `task.mode_on`/`task.mode_off` with the device as actor (18-working-modes.md §3)
 - Endpoint: `PUT /v1/device/tasks/{task}/monitor/runs/{run}` **(ADR-940)**
   - Right: device:wg
@@ -7314,6 +7323,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
   - Right: device:wg
   - Request → Response: `{driver: {step, counters, next_at, at}}` → `{on}`: the driver state as metadata while the mode is on (an older report changes nothing; a new step name is audited `task.mode_driver`); the device state section `task_modes {api, tasks}` carries the modes and the last reported state of the tasks of the device's live sessions
     A mode without a device driver (`drivers: []` in the catalogue, such as `auto_merge`, `monitor` and `coordinator`; ADR-1417) takes no report: `404 not_found`, nothing changes; its `driver` in `task_modes` is always null, since the hub keeps such a state for itself.
+    A held mode is answered `503 unavailable` as for the outcome of `task.mode`.
 - Endpoint: `POST /v1/device/pr-links`
   - Right: device:session
   - Request → Response: `{session_id,epoch,tag,sealed?}` → `{replayed}`: the opaque tag of a pull request a session of the task created - the main session or a subagent (a subagent's link was refused with `400` at `/session_id` before DRAFT-PR) - (ADR-072 §8) and its sealed body (`04-crypto.md` §4.11a, KOR-48;
@@ -8010,9 +8020,9 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     The row takes the operation's ID, the session's task and the hub's time of the operation's end; the same row again (also sealed anew, or with the stored tag among its `aliases`) is `replayed`, the ID with another pull request or role `409 id_conflict`; audit `pr.involved {epoch, role}`.
     One change of the role is taken: an `adopted` row of `github.create_pull_request` the same session sends again as `created` for the same pull request (its tag or one of its `aliases`) takes that role, audited the same way;
     a listed core repository's pull request then gets one more `core_pull_task` of the role `created` under an ID of its own.
-    **ADR-608 amendment of 2026-12-12:** a new row of `created` or `resolved_conflicts` for a tag no link names yet links that tag to the session's task with the row's sealed body, as the device's `POST /v1/device/pr-links` would (audit `session.pr_linked {epoch}`, the task's attention record and its `task` frame), so the conflict watch assigns it;
+    **ADR-608 amendment of 2026-12-12:** a new row of `created`, `adopted` or `resolved_conflicts` for a tag no link names yet links that tag to the session's task with the row's sealed body, as the device's `POST /v1/device/pr-links` would (audit `session.pr_linked {epoch}`, the task's attention record and its `task` frame), so the conflict watch assigns it;
     a tag linked already, to whichever task, stays as it is.
-    An `adopted` row links nothing (follow-up of #5050): it comes at once, and a tag keeps its first link, which is the creator's; the link of the adoption comes from `POST /v1/device/pr-links`, `ADOPTED_WAIT_S` after its operation at the earliest ([16 §18.6](16-ci-runners.md#186-pull-requests-of-every-pool-device-decided-2026-12-05)).
+    One exception: the link of a session that only adopted the pull request becomes that of the session whose `created` row comes later, in that row's transaction (task, session and sealed body; audit `pr.linked {epoch, replaced: true}`; the attention record and the `task` frame of both tasks; [16 §18.6](16-ci-runners.md#186-pull-requests-of-every-pool-device-decided-2026-12-05)).
     The row changed to `created` links like a new one.
     **PR-LINK-SAME:** the optional `aliases` mark the pull request's links with the oldest one as for `POST /v1/device/pr-links`, for a new row and a replay alike.
     **ADR-1137 §6:** the body may carry `pull {repo, number}` (`repo` `owner/name`, `number` 1–2147483647), the pull request in the clear, which a device sends only for a repository of `GET /v1/device/core-repos`;
@@ -8216,7 +8226,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     A failure at the step `model` (`details.step` of its `session.status` event) names none, also after a start set up again: it is decided before the request reaches the guest (decisions/CLI-355.md decision 9, amendment of 2026-12-23).
     ADR-631 (only to a hub that sends `capacity_move`, or `queue_move` for a release the hub asked for a stuck work VM start, ADR-953): reason `device_short` with `stopping`/`stopped` for a session the device released or cut for a move;
     a third form `{session_id,state:"stopping"|"stopped",reason:"device_short",at,cut:true,prompt_event_id}` for the `stopping` and the end of a session whose waiting turn was cut (`cut` and `prompt_event_id` required there and allowed nowhere else) - the hub records the cut from it, also after its timeout, and the next session repeats `prompt_event_id` (§4.6.5);
-    `jobs` (boolean, only for a child placed on this device for a parent on another device, `parent_elsewhere`): whether a job runs in one of the child's work VMs, sent with every change - the hub keeps the parent's task on its device while it is true and the child has not ended, also while the child is idle
+    `jobs` (boolean, only for a child placed on this device for a parent on another device, `parent_elsewhere`): whether a job runs in one of the child's work VMs or in one of a session below it on this device, sent with every change - the hub keeps the parent's task on its device while it is true and the child has not ended, also while the child is idle
 - `item_kind`: `session_release` **(ADR-631)**
   - Body: `{session_id,outcome:"releasing"|"cutting"|"busy",at,requested_at,prompt_event_id?}` (`prompt_event_id` exactly with `cutting`; `requested_at` the request's own, echoed)
   - Effect: the device's answer to `sessions[].release` of the device state, once per request (`requested_at`; the hub takes no answer to an earlier request for the current one), only from the device the session runs on (`404 not_found` / `403 forbidden`):

@@ -34,7 +34,7 @@ notification worker (`agent_hub.usage.outbox.frame_later`): the push only queues
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -42,6 +42,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.audit.agents import SessionActor
 from agent_hub.audit.chain import AuditHeld, try_audit_lock, wait_audit_lock
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
@@ -57,6 +58,7 @@ if TYPE_CHECKING:
     from agent_hub.clock import Clock
     from agent_hub.consumption.prices import Market
     from agent_hub.http.readlog import ReadLog
+    from agent_hub.outbox.bodies import AuditBody
 
 Connection = psycopg.Connection[Any]
 Write = Callable[["PushContext", list[Any]], None]
@@ -106,6 +108,16 @@ class PartsSpent(Exception):
     the part before, as at the limit: the runner pushes the rest, whose first part this one is then."""
 
 
+@dataclass(frozen=True)
+class Reporter:
+    """What the `audit` items of a session take from its row (`agent_hub.outbox.handlers_audit`)."""
+
+    scope: tuple[UUID, UUID, UUID, UUID]
+    """`(org_id, wg_id, task_id, session_id)`."""
+    device: UUID | None
+    actor: SessionActor
+
+
 @dataclass
 class PushContext:
     """What every item of one push shares: the transaction, the device, the receive time and the device's view."""
@@ -129,6 +141,15 @@ class PushContext:
     reads: set[tuple[Any, ...]] = field(default_factory=set)
     """The read keys (`agent_hub.http.readlog.read_key`) whose first row this push appended: an identical read later
     in the same push is counted in that row's window after the commit, not appended again."""
+    audit_bodies: Sequence[AuditBody] = ()
+    """The bodies of the part's new `audit` items, whose sessions and steps are read once for all of them."""
+    turned: frozenset[UUID] = frozenset()
+    """The sessions the part's new `session_transition` items name: a turn of them may begin in the part."""
+    reporters: dict[UUID, Reporter] | None = None
+    """The sessions of `audit_bodies`, read by the first of these items; None until then."""
+    open_reads: dict[tuple[UUID, str, str], list[tuple[Any, ...]]] | None = None
+    """What the reads among `audit_bodies` prove as told (`agent_hub.notifications.steps.reads_open`), read by the first
+    of them behind the audit lock, which every writer of a step's ping holds; None until then."""
     session_frames: dict[UUID, tuple[UUID, UUID]] = field(default_factory=dict)
     """The sessions whose `session` frame the push's `usage` items leave for after the commit, with their org and
     task (`agent_hub.usage.outbox.frame_later`): built once for all of them, however many items name a session."""
