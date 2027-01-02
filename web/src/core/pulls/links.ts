@@ -78,6 +78,7 @@ import {
   listLoading,
   type ListFigures,
   listPage,
+  listStopped,
   type PullLink,
   removeLink,
   setLinkAssignee,
@@ -85,6 +86,7 @@ import {
   type StalePerson,
 } from './state';
 import {
+  type LinkList,
   type LinkState,
   parseObligation,
   parseUntold,
@@ -384,19 +386,26 @@ async function readPage(
   task: string | null,
   cursor: string | null,
   limit: number,
+  signal?: AbortSignal,
 ): Promise<Page> {
-  return readLinks(context, org, wg, listQuery(task, cursor, limit), task);
+  return readLinks(context, org, wg, listQuery(task, cursor, limit), task, signal);
 }
 
-/** One page of links as the hub answers the query string `query` (of one task with `task`). */
+/** One page of links as the hub answers the query string `query` (of one task with `task`). With `signal` the request
+ *  is cancelled once it is aborted (`SignedClient.request`), and the read rejects with the signal's reason. */
 async function readLinks(
   context: TasksContext,
   org: string,
   wg: string,
   query: string,
   task: string | null,
+  signal?: AbortSignal,
 ): Promise<Page> {
-  const body = await context.client.request('GET', `/v1/workgroups/${encodeURIComponent(wg)}/pr-links?${query}`);
+  const target = `/v1/workgroups/${encodeURIComponent(wg)}/pr-links?${query}`;
+  // a read nobody may end stays a plain one, which the client shares while it is not sent yet
+  const body = await (signal === undefined
+    ? context.client.request('GET', target)
+    : context.client.request('GET', target, { signal }));
   const counts = isRecord(body) ? parseCounts(body.counts) : undefined;
   const stalePeople = isRecord(body) ? parseStalePeople(body.stale_people) : undefined;
   // the same form as `stale_people`: a person and a count of at least one each (PULLS-ONE-PAGE)
@@ -429,37 +438,82 @@ async function readLinks(
   return { items, nextCursor: body.next_cursor as string | null, figures };
 }
 
+/** The reads of the lists of a store: the number of the read that began last (`last`), and the number of the newest
+ *  read of each list (`lists`) of the store's generation `generation`. */
+interface Reads {
+  generation: number;
+  last: number;
+  readonly lists: Map<string, number>;
+}
+
 /** The number of the newest read of each list of a store (module comment: only the newest read writes its list). The
- *  reads are numbered over all lists of the store in the order they began, so the highest number held is the number of
- *  the read that began last: it holds numbers only, never an answer of the hub. */
-const newestReads = new WeakMap<Store, Map<string, number>>();
+ *  reads are numbered over all lists of the store in the order they began, by a counter of the store that a sign-out
+ *  does not set back, so a read never takes a number an earlier one had. The lists are those of the store's generation:
+ *  the first read after a sign-out drops the ones of before, whose reads write nothing any more. It holds numbers only,
+ *  never an answer of the hub. */
+const newestReads = new WeakMap<Store, Reads>();
 
 /** A read of a list: its number among all reads of the store's lists, in the order they began (`listPage` leaves a row
- *  that a read with a higher number wrote), and whether it is still the newest read of its own list. */
+ *  that a read with a higher number wrote), and whether it is still the newest read of its own list. `stop`: the read
+ *  was ended before its answer, so the read that was the newest one before it is that again and writes its answer. */
 interface Reading {
   readonly number: number;
   readonly newest: () => boolean;
+  readonly stop: () => void;
 }
 
-/** Begins a read of the list `key`. */
-function beginRead(store: Store, key: string): Reading {
+/** Begins a read of the list `key`: one step of the store's counter and one entry of its list, however many lists the
+ *  store read before. */
+export function beginRead(store: Store, key: string): Reading {
   let reads = newestReads.get(store);
   if (reads === undefined) {
-    reads = new Map();
+    reads = { generation: store.generation, last: 0, lists: new Map() };
     newestReads.set(store, reads);
   }
-  const newest = reads;
+  if (reads.generation !== store.generation) {
+    // a sign-out: the lists of before are gone from the store, and so are the numbers of their reads
+    reads.lists.clear();
+    reads.generation = store.generation;
+  }
   // every read takes the next number after the one that began last, whichever list that one reads
-  const number = Math.max(0, ...newest.values()) + 1;
-  newest.set(key, number);
-  return { number, newest: () => newest.get(key) === number };
+  reads.last += 1;
+  const { last: number, lists } = reads;
+  const before = lists.get(key);
+  lists.set(key, number);
+  const newest = () => lists.get(key) === number;
+  const stop = () => {
+    if (!newest()) return;
+    if (before === undefined) lists.delete(key);
+    else lists.set(key, before);
+  };
+  return { number, newest, stop };
+}
+
+/** Whether a read of the list `key` was ended because nobody needs it any more (`signal`, `core/pulls/queries.ts`
+ *  `ShownRead`). It writes neither an answer nor a failure then, and while it is still the newest read of its list the
+ *  list is as it was before the read began (`known`), with the read before it as the newest one again. */
+function ended(
+  store: Store,
+  key: string,
+  reading: Reading,
+  known: LinkList | undefined,
+  current: () => boolean,
+  signal: AbortSignal | undefined,
+): boolean {
+  if (signal?.aborted !== true) return false;
+  if (current()) {
+    reading.stop();
+    listStopped(store, key, known);
+  }
+  return true;
 }
 
 /**
  * The first page (`more` false) or the next page of the links of `wg` (of one task with `task`); a list that is loading
  * or has no further page is left alone. With `autoFix` the page is followed by the read of its pull requests' auto-fix (module
  * comment). With `again` as many pages are read as the list holds and shown at once, so a reader further down keeps the
- * place (`core/pulls/queries.ts` `watchQuery`).
+ * place (`core/pulls/queries.ts` `watchQuery`). With `signal` the read is ended once it is aborted: its request is
+ * cancelled, and it writes neither an answer nor a failure (`ended`).
  */
 export async function loadLinks(
   context: TasksContext,
@@ -470,6 +524,7 @@ export async function loadLinks(
   options: {
     readonly autoFix?: boolean;
     readonly again?: boolean;
+    readonly signal?: AbortSignal;
   } = {},
 ): Promise<void> {
   const { store } = context;
@@ -481,7 +536,8 @@ export async function loadLinks(
   // an answer after a sign-out, or of a read a newer read of the list overtook, writes nothing
   const current = () => store.generation === generation && reading.newest();
   const pages = options.again === true && known !== undefined ? Math.ceil(known.ids.length / LIST_LIMIT) : 1;
-  const read = (cursor: string | null) => readPage(context, org, wg, task, cursor, LIST_LIMIT);
+  const { signal } = options;
+  const read = (cursor: string | null) => readPage(context, org, wg, task, cursor, LIST_LIMIT, signal);
   listLoading(store, key);
   let page: Page;
   try {
@@ -491,6 +547,7 @@ export async function loadLinks(
       page = { ...page, items: [...page.items, ...further.items], nextCursor: further.nextCursor };
     }
   } catch (error) {
+    if (ended(store, key, reading, known, current, signal)) return;
     if (current()) listFailed(store, key, sendErrorCode(error));
     return;
   }
@@ -511,6 +568,7 @@ async function readOrdered(
   wg: string,
   params: URLSearchParams,
   cursor: string | null,
+  signal?: AbortSignal,
 ): Promise<Page> {
   const { sort, task, ...rest } = Object.fromEntries(params);
   const kind = task === undefined ? (rest.state ?? '') : 'task';
@@ -518,7 +576,7 @@ async function readOrdered(
   const { viewed, ...page } = await readViewed(context.client, `${wg} links of ${kind}`, view, cursor, (asked) => {
     const plain = new URLSearchParams(params);
     if (asked === null) plain.delete('sort');
-    return readLinks(context, org, wg, plain.toString(), task ?? null);
+    return readLinks(context, org, wg, plain.toString(), task ?? null, signal);
   });
   return { ...page, figures: { ...page.figures, viewed: viewed === true } };
 }
@@ -527,7 +585,8 @@ async function readOrdered(
  *  the rows, the total and the figures as the hub sent them. A list that is loading or has no further page is not read
  *  on, and only the newest read of a list writes it. `again` shows its pages at once, so a reader further down keeps the
  *  place. With `rows` false only the figures are kept: no row and no auto-fix is read for them. `asks`: the page offers
- *  an order only where the hub takes one (`readOrdered`). */
+ *  an order only where the hub takes one (`readOrdered`). With `signal` the read is ended once it is aborted, as
+ *  `loadLinks` says. */
 export async function loadQuery(
   context: TasksContext,
   org: string,
@@ -536,6 +595,7 @@ export async function loadQuery(
   mode: QueryRead = 'first',
   rows = true,
   asks = false,
+  signal?: AbortSignal,
 ): Promise<void> {
   const { store } = context;
   const key = queryKey(wg, search);
@@ -549,8 +609,8 @@ export async function loadQuery(
     const params = new URLSearchParams(search);
     if (cursor !== null) params.set('cursor', cursor);
     const page = asks
-      ? await readOrdered(context, org, wg, params, cursor)
-      : await readLinks(context, org, wg, params.toString(), params.get('task'));
+      ? await readOrdered(context, org, wg, params, cursor, signal)
+      : await readLinks(context, org, wg, params.toString(), params.get('task'), signal);
     return current() ? page : null;
   };
   const limit = Number(new URLSearchParams(search).get('limit'));
@@ -572,6 +632,7 @@ export async function loadQuery(
       next = further.nextCursor;
     }
   } catch (error) {
+    if (ended(store, key, reading, known, current, signal)) return;
     if (current()) listFailed(store, key, sendErrorCode(error));
     return;
   }

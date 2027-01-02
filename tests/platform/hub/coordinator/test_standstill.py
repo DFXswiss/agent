@@ -97,7 +97,7 @@ def test_a_failure_counts_once_it_is_shown_and_beside_every_other_cause(ops: Ops
     assert _counts(ops) == {**NONE, "silent": 1, "step_failed": 1}
     _keep(ops, task, {failing.FAILED: {key: shown, failing.NEWEST: shown, failing.SHARED: shown}})
     assert _counts(ops) == {**NONE, "step_failed": 3}
-    unread = {"a": "no entry", "b": {"count": "3"}, "c": {}, failing.SHARED: shown}
+    unread = {"a": "no entry", "b": {"count": "3"}, "c": {}, "d": {"count": 3.5}, failing.SHARED: shown}
     _keep(ops, task, {store.OTHERS: "no object", failing.FAILED: unread})
     assert _counts(ops) == {**NONE, "step_failed": 1}
     _keep(ops, task, {failing.FAILED: "no object"})
