@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner names every executable file in the export request, so a large clean repository passes the limit and is never counted, and it keeps a proof from before the file modes were compared"}

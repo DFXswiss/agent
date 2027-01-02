@@ -1,7 +1,7 @@
-"""MIG-01 for the migrations 20270101060020_core_pull_wait_lock_order, 20270101060030_release_lock_name_order,
-20270101060040_core_pull_order_lock_order, 20270101060050_rules_release_lock_order and
-20270101060100_release_tables_lock_order: the migrations that wait for the next release run beside a hub of the release
-before and beside a rebuild, and neither waits for the other."""
+"""MIG-01 for the migrations 20270101060010_list_totals_lock_order, 20270101060020_core_pull_wait_lock_order,
+20270101060030_release_lock_name_order, 20270101060040_core_pull_order_lock_order,
+20270101060050_rules_release_lock_order and 20270101060100_release_tables_lock_order: the migrations that wait for the
+next release run beside a hub of the release before and beside a rebuild, and neither waits for the other."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from agent_hub.db.migrate import run_migrate
 from tests.platform.hub.conftest import HubDatabase
 
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
-STEP = "20270101060020_core_pull_wait_lock_order"
+STEP = "20270101060010_list_totals_lock_order"
 NEWEST = "20270101205000_ci_placement_task_ended"
 """The newest migration of the release before."""
 DELIVERED = 810
@@ -50,6 +50,9 @@ PENDING = frozenset(
         "merge_release_identity",
         "core_base_move_repo",
         "task_mode_reason_hub_leads_off",
+        "list_totals_lock_order",
+        "pr_task_part",
+        "attention_org_total",
         "support_people_due",
     }
 )
@@ -57,6 +60,13 @@ PENDING = frozenset(
 left out, and none is named by its number, which an open pull request can still change."""
 EARLIER = frozenset({"core_base_move", "core_pull_lock_order", "core_pull_own_change"})
 """The pending migrations that run before the step, so they may lock no table a running hub uses."""
+WRITTEN = (
+    ("pr_link", "pr_involvement"),
+    ("pr_involvement", "pr_link"),
+    ("task_attention", "org_member"),
+    ("org_member", "task_attention"),
+)
+"""Pairs of tables that hub writes: the migrations only add triggers to them, which waits for a writer and no reader."""
 ALONE = frozenset({"core_head_write_newest"})
 """The pending migrations with `-- transaction: none`: they run after the others, which have given their locks back."""
 MODES = (
@@ -110,6 +120,7 @@ def test_every_migration_is_of_the_release_before_or_named() -> None:
         ("core_pull_order", "core_pull"),
         ("core_pull", "task_mode"),
         ("task_mode", "core_pull"),
+        *WRITTEN,
         ("core_pull", "core_pull_wait"),
         ("core_pull_wait", "core_pull"),
     ],
@@ -118,9 +129,10 @@ def test_every_migration_is_of_the_release_before_or_named() -> None:
 def test_the_pending_migrations_end_in_no_deadlock_with_a_running_hub(
     hub_db: HubDatabase, tmp_path: Path, tables: tuple[str, str]
 ) -> None:
-    """A hub of the release before reads the two tables in either order while the migrations run. Red before for the
+    """A hub of the release before uses the two tables in either order while the migrations run. Red before for the
     first order: the migrations held the release and waited for the pull requests, which that hub held."""
     _released(hub_db, tmp_path)
+    mode = "ROW EXCLUSIVE" if tables in WRITTEN else "ACCESS SHARE"
     waiting = (
         "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
         " AND (wait_event = 'PgSleep' OR cardinality(pg_catalog.pg_blocking_pids(pid)) > 0)"
@@ -131,14 +143,14 @@ def test_the_pending_migrations_end_in_no_deadlock_with_a_running_hub(
         ThreadPoolExecutor(max_workers=1) as threads,
     ):
         with reader.transaction():
-            reader.execute(f"SELECT count(*) FROM hub.{tables[0]}")
+            reader.execute(f"LOCK TABLE hub.{tables[0]} IN {mode} MODE")
             running = threads.submit(run_migrate, hub_db.migrate_env())
             end = time.monotonic() + 30
             while admin.execute(waiting).fetchone() == (0,):
                 assert time.monotonic() < end
                 assert not running.done()
                 time.sleep(0.01)
-            reader.execute(f"SELECT count(*) FROM hub.{tables[1]}")
+            reader.execute(f"LOCK TABLE hub.{tables[1]} IN {mode} MODE")
         assert running.result(60) == (f"applied {len(migrate.load_migrations())}", 0)
 
 
@@ -177,7 +189,7 @@ def test_the_pending_migrations_take_no_lock_the_step_did_not_take(hub_db: HubDa
 def test_the_step_takes_its_tables_in_the_order_of_a_rebuild() -> None:
     first = (MIGRATIONS / f"{STEP}.sql").read_text().partition("LOCK TABLE")[2].partition(" IN SHARE UPDATE")[0]
     tables = re.findall(r"hub\.(\w+)", first)
-    assert len(tables) == 20
+    assert len(tables) == 23
     assert tables == sorted(tables)
 
 

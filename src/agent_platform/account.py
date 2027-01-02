@@ -163,7 +163,7 @@ def open_anchor(agent: Identity, state: dict[str, Any]) -> dict[str, str]:
     agent_id, user_id = str(state["agent_id"]), str(state["user_id"])
     secret = b64u_decode(state["secret"], 32)
     anchor = agent_crypto.open_user(agent.kem, secret, agent_id, user_id, str(state["user_ct"]))
-    agent_crypto.verify_cert(
+    agent_crypto.cert_access(  # any form, also the one that names the kind of access (ADR-4880)
         b64u_decode(anchor["sig"], 32),
         anchor["cert"],
         agent_id=agent_id,
@@ -276,7 +276,24 @@ class Account:
             return {}
         gen = int(self.state["gen"])
         member = {"id": self.agent_id, "pub": self.agent.public(), "gen": gen, "cert": self.cert, "alongside": True}
-        return {"agent": member}
+        return {"agent": {**member, **self.stated_access()}}
+
+    def stated_access(self) -> dict[str, str]:
+        """`access` as an entry states it beside this agent's certificate (mode "own"): the kind the certificate names
+        (ADR-4880), nothing for a certificate that names none or is not the user's. A log refuses an entry that says
+        anything else than its certificate."""
+        try:
+            access = agent_crypto.cert_access(
+                self.user_sig_public(),
+                self.cert,
+                agent_id=self.agent_id,
+                pub=self.agent.public(),
+                user_id=self.user_id,
+                gen=int(self.state["gen"]),
+            )
+        except CryptoError:
+            return {}
+        return {} if access is None else {"access": access}
 
     def key_of(self, principal: str) -> bytes:
         """The signing key of the user (`principal` is the user) or else of the actor (callers name one of the two;
