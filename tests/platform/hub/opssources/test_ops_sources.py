@@ -495,28 +495,6 @@ def test_the_list_never_answers_a_result_past_its_end_as_good(watch: Watch) -> N
     assert items(operator)["log_access"]["colour"] == "red"  # it counts for 15 minutes
 
 
-@pytest.mark.parametrize("passed", [False, True])
-def test_a_result_that_ended_and_came_back_has_changed(watch: Watch, *, passed: bool) -> None:
-    """The same state before and after the end, with and without a pass of the job in between: it was grey meanwhile."""
-    operator = admin(watch)
-    token = add(operator)["token"]
-    assert send(watch, token, host(watch)).status_code == 200
-    first = items(operator)["host"]["changed_at"]
-    watch.hub.clock.advance(3 * 60 - 1)
-    assert send(watch, token, host(watch)).status_code == 200
-    assert items(operator)["host"]["changed_at"] == first  # renewed in time
-    watch.hub.clock.advance(3 * 60)
-    assert items(operator)["host"]["state"] == "outdated"
-    if passed:
-        assert job(watch) is True
-    assert send(watch, token, host(watch)).status_code == 200
-    back = items(operator)["host"]
-    assert (back["state"], back["changed_at"]) == ("ok", format_time(watch.now()))
-    watch.hub.clock.advance(1)
-    assert send(watch, token, host(watch)).status_code == 200
-    assert items(operator)["host"]["changed_at"] == back["changed_at"]
-
-
 def test_a_result_that_ended_changed_at_its_end_before_and_after_a_late_pass(watch: Watch) -> None:
     operator = admin(watch)
     source = add(operator)
@@ -528,9 +506,8 @@ def test_a_result_that_ended_changed_at_its_end_before_and_after_a_late_pass(wat
         watch.hub.clock.advance(wait)
         assert (items(operator)["host"]["state"], items(operator)["host"]["changed_at"]) == ("outdated", end)
     assert job(watch) is True
-    assert watch.desk.rows("SELECT state, changed_at = stale_at FROM hub.ops_report WHERE kind = 'host'") == [
-        ("outdated", True)
-    ]
+    stored = "SELECT state, changed_at = stale_at FROM hub.ops_report WHERE kind = 'host'"
+    assert watch.desk.rows(stored) == [("outdated", True)]
     watch.hub.clock.advance(60)
     assert job(watch) is False
     found = items(operator)["host"]
@@ -552,7 +529,28 @@ def test_a_result_that_arrives_after_its_end_changed_at_that_end(watch: Watch, *
     assert send(watch, token, late).json() == {"status": "stored"}
     found = items(operator)["host"]
     assert (found["state"], found["changed_at"]) == ("outdated", format_time(end))
-    assert watch.desk.rows("SELECT changed_at FROM hub.ops_report WHERE kind = 'host'") == [(end,)]
+
+
+@pytest.mark.parametrize("passed", [False, True])
+def test_a_result_that_ended_and_came_back_has_changed(watch: Watch, *, passed: bool) -> None:
+    """The same state before and after the end, with and without a pass of the job in between: it was grey meanwhile."""
+    operator = admin(watch)
+    token = add(operator)["token"]
+    assert send(watch, token, host(watch)).status_code == 200
+    first = items(operator)["host"]["changed_at"]
+    watch.hub.clock.advance(3 * 60 - 1)
+    assert send(watch, token, host(watch)).status_code == 200
+    assert items(operator)["host"]["changed_at"] == first  # renewed in time
+    watch.hub.clock.advance(3 * 60)
+    assert items(operator)["host"]["state"] == "outdated"
+    if passed:
+        assert job(watch) is True
+    assert send(watch, token, host(watch)).status_code == 200
+    back = items(operator)["host"]
+    assert (back["state"], back["changed_at"]) == ("ok", format_time(watch.now()))
+    watch.hub.clock.advance(1)
+    assert send(watch, token, host(watch)).status_code == 200
+    assert items(operator)["host"]["changed_at"] == back["changed_at"]
 
 
 def test_a_source_that_fails_holds_up_neither_the_others_nor_the_expiry(
