@@ -333,16 +333,31 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-swap --abort      # remove what a
 - **Left out of the copy** are the events the retention may remove at once: those its rules in the database name as expired and the audit job has counted ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)).
   The command has no rule of its own, and it books these events in `hub.event_pruned` like the retention does.
   `rows` and `swapped` name their number as `left_out`; the exchanged table still holds them until `--drop-old`, which removes them for good.
+- **Run it at a quiet time.**
+  The copy holds no lock but loads the disk: in the trial about 38 calls of the hub took more than 100 ms, the slowest 904 ms.
+  When the hub answers slowly, end the run with Ctrl-C and start it again with a longer pause between its steps, for example `--pause-ms 200` (default 20).
+- **How long:** the trial took 2 minutes for 10 GB.
+  A slower disk, a longer pause and the hub's own load make it longer, so plan an hour for a table of some tens of GB; `start` names its size in bytes.
 - The table is locked twice for a moment: when the run begins, to note every later change, and for the exchange.
   A lock that is not granted within `--lock-timeout-ms` (default 200) is given up and asked for again a second later, up to `--attempts` times (default 60).
+  An attempt whose locks and work between them take more than twice that time is given up as well.
+- A vacuum of the table is awaited up to 5 s per attempt, and no request of the hub waits meanwhile; PostgreSQL ends an automatic one after about a second.
+  Only a vacuum started by hand, or one against the wraparound of transaction IDs, can outlast the attempts: run the command again after it.
 - Before the exchange every row of the copy is compared with its row in `hub.event`, and every row that is missing must be one the rules name; a difference ends the run and leaves `hub.event` as it was.
 - **Room:** up to the size of `hub.event` with its indexes, until `--drop-old`.
-  With `AGENT_HUB_DATA_VOLUME_DIR` set the command refuses to start unless that and 10 GiB are free.
+  With `AGENT_HUB_DATA_VOLUME_DIR` set the command refuses to start unless that and 10 GiB are free, and also when that directory cannot be measured (exit 2).
+  Without it `start` shows `"free":null` and nothing is checked: compare the free space with `bytes` yourself first.
 - **Start it after the nightly backup and run `--drop-old` before the next one**: a dump of the whole database holds the second copy too.
   A backup that runs during the exchange holds a lock on `hub.event`, so the command gives up after its attempts.
-- Exit 1 names the reason on stderr and has changed nothing; the copy is removed again.
-  After a lost connection or a killed process the copy and its trigger stay, and every event is noted in the log until `--abort`.
+- Exit 1 names the reason on stderr; `hub.event` is as it was and the copy is removed again.
+  **When the message names `--abort`, the copy could not be removed**, for example because a backup still reads the table: the step `left` says the same.
+  Then run `--abort` once that reader is gone, because the copy takes its space and every event is noted in a growing log until then.
+  After a lost connection or a killed process the copy and its trigger stay as well, without a message: run `--abort`; it says `"removed":false` when nothing was left.
 - The output is one JSON line per step; `swapped` names how long the appends and the reads waited, in seconds.
+  `retention` follows where the retention keeps its place in the events: it looked past the rows left out.
+  Until then, some minutes, a page may miss old tool records without the note that they are no longer stored.
+- **Before `--drop-old`, which cannot be undone:** the run ended with exit 0 and a line `swapped`, an old and a new task show their messages in the browser, and a new message arrives in a running task.
+  If one of these fails, leave the old table in place: it holds every event of before the exchange.
 - After `swapped` the old table is only a second copy: new events are in `hub.event` alone, so never move it back.
 
 ## 5. The growth alert

@@ -26,7 +26,9 @@ missing.
 
 **The swap** (`_exchange`), one transaction of the first connection:
 
-1. `SHARE ROW EXCLUSIVE` on `hub.event`: the appends wait from here on, the reads go on.
+1. `SHARE UPDATE EXCLUSIVE` on `hub.event` (`_keep_vacuum_off`), which a vacuum needs and no request of the hub: while it
+   is awaited and held, nobody else waits. After PostgreSQL's `deadlock_timeout` an automatic vacuum gives way to it.
+   Then `SHARE ROW EXCLUSIVE`: the appends wait from here on, the reads go on.
 2. The second connection applies the rest of the log and commits. It applied all but a `FEW` keys just before the lock.
 3. A `REPEATABLE READ` transaction whose snapshot is older than the last applied row would miss it in the new table. It
    is awaited (`pg_stat_activity.backend_xmin`) for at most `SNAPSHOT_WAIT_SECONDS`; else the attempt is given up. The
@@ -37,12 +39,20 @@ missing.
 5. `ACCESS EXCLUSIVE`: the reads wait from here on. `hub.event` moves to the schema `event_swap_old`, the copy to `hub`.
    Both are entries of the catalog, no row is touched, and the names of table, indexes, constraints and triggers stay.
 
-Each lock is awaited for `lock_timeout_ms`, below PostgreSQL's `deadlock_timeout`, so this command gives way and never
-the hub. An attempt that is given up leaves both tables as they were; the next one follows after a pause.
+Each lock the hub may have to wait for is awaited for `lock_timeout_ms`, below PostgreSQL's `deadlock_timeout`, so this
+command gives way and never the hub. From asking for the first of them to getting the last one no more than
+`ATTEMPT_LOCK_TIMEOUTS` times that passes. An attempt that is given up leaves both tables as they were; the next one
+follows after a pause.
+
+**After the swap** (`_onward`), where the database has `hub.prune_events_onward`: the retention keeps the place up to
+which it looked at the events, and the hub names that place to say what is no longer stored. The rows left out lie behind
+it, so this command calls the retention's own function until it looked at everything it may. What is interrupted here
+the retention's job goes on with.
 
 **The old table stays** in `event_swap_old` with every row until `drop_old` (`--drop-old`), which frees its space.
 `abort` (`--abort`) removes what an interrupted copy left: the trigger, the log and the copy, never `hub.event` and
-never the old table.
+never the old table. A run that fails does the same itself (`_clean`); where the table stays locked or the connection is
+gone it cannot, and says so.
 
 Anything of the table this module does not carry over (`UNSUPPORTED`) refuses the run before it writes.
 """
@@ -78,8 +88,15 @@ APPLY_SECONDS = 0.1
 RESERVE_BYTES = 10 * 1024**3
 """What must stay free beside the largest possible copy."""
 DEFAULT_LOCK_TIMEOUT_MS = 200
-"""A request waits behind a lock this command asks for no longer than this: an attempt that fails stays below the
-500 ms an endpoint may take (ADR-1191)."""
+"""How long one lock is awaited that a request of the hub may have to wait behind."""
+ATTEMPT_LOCK_TIMEOUTS = 2
+"""The locks of an attempt and the work between them take at most this many times the lock timeout, by default 400 ms:
+so a request that waits for an attempt stays below the 500 ms an endpoint may take (ADR-1191)."""
+VACUUM_WAIT_MS = 5_000
+"""How long the lock is awaited that a vacuum holds. Longer than PostgreSQL's `deadlock_timeout` (1 s by default), after
+which an automatic vacuum ends for the one who waits; no request of the hub waits meanwhile."""
+ONWARD_EVENTS = 1000
+"""Events the retention looks at per statement after the swap; nearly all of them are kept."""
 DEFAULT_ATTEMPTS = 60
 DEFAULT_PAUSE_MS = 20
 RETRY_SECONDS = 1.0
@@ -138,6 +155,8 @@ COVERED = (
     """EXISTS (SELECT 1 FROM hub.event_audit_cover c WHERE c.scope_id = a.scope_id AND a.scope_seq <= c.covered_seq)"""
 )
 OPERATION_RULE = "hub.operation_event_expired(text, text, timestamptz)"
+ONWARD = "hub.prune_events_onward(integer, timestamptz)"
+LEFT = "the copy, its trigger and its log may still be there and fill the disk: run storage-swap --abort"
 
 
 class SwapError(Exception):
@@ -260,7 +279,8 @@ def _with_lock_timeout(run: Swap, connection: Connection, statements: list[sql.C
             run.sleep(RETRY_SECONDS)
         try:
             with connection.transaction():
-                _lock_timeout(run, connection)
+                _keep_vacuum_off(connection)
+                _lock_timeout(connection, run.settings.lock_timeout_ms)
                 for statement in statements:
                     connection.execute(statement)
             return
@@ -269,8 +289,14 @@ def _with_lock_timeout(run: Swap, connection: Connection, statements: list[sql.C
     raise Busy("hub.event stayed busy")
 
 
-def _lock_timeout(run: Swap, connection: Connection) -> None:
-    connection.execute("SELECT set_config('lock_timeout', %s, true)", (f"{run.settings.lock_timeout_ms}ms",))
+def _lock_timeout(connection: Connection, milliseconds: int) -> None:
+    connection.execute("SELECT set_config('lock_timeout', %s, true)", (f"{milliseconds}ms",))
+
+
+def _keep_vacuum_off(connection: Connection) -> None:
+    """Take the lock a vacuum needs until the transaction ends (module docstring); no request of the hub waits for it."""
+    _lock_timeout(connection, VACUUM_WAIT_MS)
+    connection.execute("LOCK TABLE hub.event IN SHARE UPDATE EXCLUSIVE MODE")
 
 
 def _prepare(run: Swap) -> None:
@@ -552,9 +578,12 @@ def _book(connection: Connection) -> int:
 def _exchange(run: Swap, columns: list[str]) -> tuple[float, float, int]:
     """One attempt of the swap (module docstring); how long the appends and the reads waited, in seconds, and
     the number of rows left out."""
-    holder = run.holder
+    holder, most = run.holder, run.settings.lock_timeout_ms
     with holder.transaction():
-        _lock_timeout(run, holder)
+        _keep_vacuum_off(holder)
+        _catch_up(run, columns)
+        _lock_timeout(holder, most)
+        asked = time.monotonic()
         holder.execute("LOCK TABLE hub.event IN SHARE ROW EXCLUSIVE MODE")
         appends = time.monotonic()
         while _apply(run, columns):
@@ -564,6 +593,10 @@ def _exchange(run: Swap, columns: list[str]) -> tuple[float, float, int]:
         _triggers(holder)
         _same(describe(holder, LIVE), describe(holder, NEW))
         left_out = _book(holder)
+        rest = ATTEMPT_LOCK_TIMEOUTS * most - int((time.monotonic() - asked) * 1000)
+        if rest <= 0:
+            raise Busy("the appends may wait no longer")
+        _lock_timeout(holder, min(most, rest))
         holder.execute("LOCK TABLE hub.event IN ACCESS EXCLUSIVE MODE")
         reads = time.monotonic()
         for statement in (
@@ -580,8 +613,26 @@ def _exchange(run: Swap, columns: list[str]) -> tuple[float, float, int]:
     return done - appends, done - reads, left_out
 
 
+def _onward(run: Swap) -> None:
+    """Let the retention look at the events up to its end (module docstring, "After the swap"), where it has a place."""
+    if not _one(run.worker, "SELECT to_regprocedure(%s) IS NOT NULL", (ONWARD,)):
+        return
+    started, looked, seen = time.monotonic(), 0, ONWARD_EVENTS
+    while seen == ONWARD_EVENTS:
+        seen = int(_one(run.worker, "SELECT seen_events FROM hub.prune_events_onward(%s, now())", (ONWARD_EVENTS,)))
+        looked += seen
+        run.sleep(run.settings.pause_ms / 1000)
+    run.emit("retention", looked_at=looked, seconds=round(time.monotonic() - started, 1))
+
+
 def swap(run: Swap, free_bytes: int | None = None) -> None:
-    """The whole run: copy, check and exchange. On any failure the copy is removed again and the error goes on."""
+    """The whole run: copy, check and exchange, then the retention's place. On a failure before the exchange the copy is
+    removed again and the error goes on."""
+    _swap(run, free_bytes)
+    _onward(run)
+
+
+def _swap(run: Swap, free_bytes: int | None) -> None:
     for connection in (run.holder, run.worker):
         # ranges of pages and lookups by key, whatever the planner knows of a table that just filled
         connection.execute("SET enable_seqscan = off; SET jit = off")
@@ -606,8 +657,8 @@ def swap(run: Swap, free_bytes: int | None = None) -> None:
             )
             return
         raise Busy("hub.event stayed busy")
-    except BaseException:
-        _clean(run)
+    except BaseException as error:
+        _clean(run, error)
         raise
 
 
@@ -616,17 +667,25 @@ def copy_or_clean(run: Swap, free_bytes: int | None) -> list[str]:
     before = _exists(run.worker, NEW)
     try:
         return copy(run, free_bytes)
-    except BaseException:
+    except BaseException as error:
         if not before:
-            _clean(run)
+            _clean(run, error)
         raise
 
 
-def _clean(run: Swap) -> None:
-    """`abort`, unless the connection itself is gone: then `--abort` is left to the operator."""
-    if run.worker.closed or run.worker.info.transaction_status != TransactionStatus.IDLE:
-        return
-    abort(run)
+def _clean(run: Swap, error: BaseException) -> None:
+    """`abort` after `error`. When the connection is gone or the table stays locked, it is left to the operator: the step
+    `left` says so, and so does the message of a run that gave up."""
+    if not run.worker.closed and run.worker.info.transaction_status == TransactionStatus.IDLE:
+        try:
+            abort(run)
+        except (Busy, psycopg.Error):
+            pass
+        else:
+            return
+    run.emit("left", next="storage-swap --abort")
+    if isinstance(error, (SwapError, Busy)):
+        raise SwapError(f"{error}; {LEFT}") from error
 
 
 def abort(run: Swap) -> None:

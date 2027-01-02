@@ -100,14 +100,15 @@ def test_the_swap_keeps_every_event_while_the_hub_appends_and_removes(store: Sto
             stop.set()
             writer.join(20)
     found = lines(run)
-    assert [line["step"] for line in found if line["step"] not in ("index", "busy")] == [
+    assert [line["step"] for line in found if line["step"] not in ("index", "busy", "retention")] == [
         "start",
         "rows",
         "log",
         "check",
         "swapped",
     ]
-    assert found[-1]["appends"] >= found[-1]["reads"] >= 0
+    [swapped] = [line for line in found if line["step"] == "swapped"]
+    assert swapped["appends"] >= swapped["reads"] >= 0
     assert added
     assert store.seqs(session, "session.output") == added
     assert not set(store.seqs(session, "session.hook")) & set(hooks[: len(added)])
@@ -250,6 +251,86 @@ def test_a_busy_table_is_left_alone(
     untouched(store, migrated_db, before)
 
 
+def beside(other: psycopg.Connection[Any], statement: str, then: Callable[[], None]) -> Callable[[float], None]:
+    """A pause of the run; in the first one `other` runs `statement` in a transaction it keeps open, then `then` runs."""
+    opened = list[bool]()
+
+    def sleep(_seconds: float) -> None:
+        if not opened:
+            opened.append(True)
+            other.execute(statement.encode())
+            then()
+
+    return sleep
+
+
+def test_a_copy_that_cannot_be_removed_is_named(store: Store, migrated_db: HubDatabase) -> None:
+    """A backup that reads the table longer than the run tries keeps the cleanup out as well."""
+    filled(store, 60)
+    before = rows(store)
+    with migrated_db.connect(migrated_db.writer_role) as reader:
+        sleep = beside(reader, "LOCK TABLE hub.event IN ACCESS SHARE MODE", lambda: None)
+        with run_of(migrated_db, sleep, pages=1, lock_timeout_ms=50, attempts=2) as run:
+            with pytest.raises(swap.SwapError, match="stayed busy; .* run storage-swap --abort"):
+                swap.swap(run)
+            assert lines(run)[-1] == {"step": "left", "next": "storage-swap --abort"}
+            assert rows(store) == before
+            reader.rollback()
+            swap.abort(run)
+    untouched(store, migrated_db, before)
+
+
+def test_a_vacuum_is_awaited_longer_than_a_request_may_wait(store: Store, migrated_db: HubDatabase) -> None:
+    """The lock of a vacuum outlasts the lock timeout; the only attempt waits for it, and the hub appends meanwhile."""
+    filled(store, 60)
+    session = store.session()
+    with migrated_db.connect(migrated_db.owner_role) as vacuum:
+        ended = threading.Timer(2.0, vacuum.rollback)
+        appended = threading.Timer(1.5, lambda: store.event(session, "session.output"))
+
+        def started() -> None:
+            ended.start()
+            appended.start()
+
+        sleep = beside(vacuum, "LOCK TABLE hub.event IN SHARE UPDATE EXCLUSIVE MODE", started)
+        with run_of(migrated_db, sleep, pages=1, lock_timeout_ms=200, attempts=1) as run:
+            swap.swap(run)
+        ended.join()
+        appended.join()
+    assert [line["attempts"] for line in lines(run) if line["step"] == "swapped"] == [1]
+    assert store.count("event") == 61
+
+
+def test_an_attempt_ends_when_its_locks_took_too_long(
+    store: Store, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The waits of an attempt add up to a bound: no time left for the last lock gives the attempt up."""
+    filled(store, 5)
+    before = rows(store)
+    monkeypatch.setattr(swap, "ATTEMPT_LOCK_TIMEOUTS", 0)
+    with run_of(migrated_db, attempts=1) as run, pytest.raises(swap.Busy):
+        swap.swap(run)
+    assert [line["reason"] for line in lines(run) if line["step"] == "busy"] == ["Busy"]
+    untouched(store, migrated_db, before)
+
+
+def test_the_retention_looks_past_the_rows_left_out(store: Store, migrated_db: HubDatabase) -> None:
+    """Where the retention keeps a place, its own function moves it after the swap, until it looked at fewer than asked."""
+    filled(store, 1)
+    with run_of(migrated_db) as run:
+        run.worker.execute("CREATE TABLE hub.looked (events integer)")
+        run.worker.execute(
+            "CREATE OR REPLACE FUNCTION hub.prune_events_onward(p_events integer, p_at timestamptz)"
+            " RETURNS TABLE (seen_events bigint, pruned_events bigint, pruned_bytes bigint) LANGUAGE plpgsql AS $$"
+            " BEGIN INSERT INTO hub.looked VALUES (p_events); RETURN QUERY SELECT"
+            " CASE WHEN (SELECT count(*) FROM hub.looked) < 3 THEN p_events::bigint ELSE 7::bigint END,"
+            " 0::bigint, 0::bigint; END $$"
+        )
+        swap.swap(run)
+    last = lines(run)[-1]
+    assert (last["step"], last["looked_at"]) == ("retention", 2 * swap.ONWARD_EVENTS + 7)
+
+
 @pytest.mark.parametrize(
     "damage",
     [
@@ -357,8 +438,13 @@ def test_the_swap_command(
         patch.setattr(os, "environ", environ(migrated_db))
         assert main(["storage-swap", "--abort"]) == 0
         steps = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-        assert [step["step"] for step in steps[-3:]] == ["swapped", "drop-old", "abort"]
+        assert [step["step"] for step in steps if step["step"] != "retention"][-3:] == ["swapped", "drop-old", "abort"]
         assert steps[-1]["removed"] is False
+        # a volume that is named but cannot be measured starts no copy; what frees space runs all the same
+        patch.setattr(os, "environ", environ(migrated_db, AGENT_HUB_DATA_VOLUME_DIR=str(tmp_path / "missing")))
+        assert main(["storage-swap"]) == cli.EXIT_CONFIG
+        assert "cannot be measured" in capsys.readouterr().err
+        assert main(["storage-swap", "--abort"]) == 0
     untouched(store, migrated_db, before)
 
 
@@ -383,7 +469,8 @@ def test_what_an_interrupted_run_left_is_removed(store: Store, migrated_db: HubD
         with pytest.raises(swap.SwapError, match="--abort"):
             swap.swap(run)
         run.worker.close()
-        swap._clean(run)  # a lost connection leaves it to the operator
+        swap._clean(run, KeyboardInterrupt())  # a lost connection leaves it to the operator
+        assert lines(run)[-1]["step"] == "left"
     with run_of(migrated_db) as run:
         swap.abort(run)
         assert lines(run) == [{"step": "abort", "removed": True}]

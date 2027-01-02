@@ -9,10 +9,10 @@
 - `agent-hub storage-swap [--abort | --drop-old] [--pause-ms N] [--lock-timeout-ms N] [--attempts N]`: rewrite
   `hub.event` beside the running hub and exchange the two with a short lock (`agent_hub.storage.swap`), as the owner.
 
-Exit codes: 0 done, 1 `storage-swap` changed nothing (the line on stderr says why), `storage-reclaim` skipped a table or
-`storage-cleanup --apply` a class (its lock timed out; run it again), 2 configuration error (the message names the
-variable, never its value; also `--apply` without `--class`), 3 the database cannot be reached within
-`CONNECT_TIMEOUT_SECONDS`.
+Exit codes: 0 done, 1 `storage-swap` gave up and `hub.event` is as it was (the line on stderr says why, and names
+`--abort` when the copy could not be removed), `storage-reclaim` skipped a table or `storage-cleanup --apply` a class
+(its lock timed out; run it again), 2 configuration error (the message names the variable, never its value; also
+`--apply` without `--class`), 3 the database cannot be reached within `CONNECT_TIMEOUT_SECONDS`.
 """
 
 from __future__ import annotations
@@ -124,7 +124,13 @@ def _owner_connection() -> psycopg.Connection[Any] | int:
 
 
 def swap_command(args: argparse.Namespace) -> int:
-    """Rewrite `hub.event` and exchange it, or remove what an earlier run left (module docstring)."""
+    """Rewrite `hub.event` and exchange it, or remove what an earlier run left (module docstring). A volume that is named
+    but cannot be measured refuses the run: its copy may need more than is free."""
+    named = os.environ.get(VOLUME_VARIABLE)
+    volume = textfile.volume(Path(named)) if named else None
+    if named and volume is None and not (args.abort or args.drop_old):
+        print(f"agent-hub: the directory of {VOLUME_VARIABLE} cannot be measured", file=sys.stderr)
+        return EXIT_CONFIG
     holder = _owner_connection()
     if isinstance(holder, int):
         return holder
@@ -137,7 +143,6 @@ def swap_command(args: argparse.Namespace) -> int:
                 pause_ms=args.pause_ms, lock_timeout_ms=args.lock_timeout_ms, attempts=args.attempts
             )
             run = swap.Swap(holder, worker, sys.stdout, settings)
-            volume = textfile.volume(Path(os.environ[VOLUME_VARIABLE])) if os.environ.get(VOLUME_VARIABLE) else None
             try:
                 if args.abort:
                     swap.abort(run)
